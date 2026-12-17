@@ -1,6 +1,8 @@
 //! Pure-Rust web asset packer for Native View Engine (`nativeview-web-pack`).
 //!
 //! Provides:
+//! - `bindgen` (`bindgen` feature): in-process `wasm-bindgen --target web` glue generation
+//!   (`bindgen_web`), keeping the default WASM URL the packer rewrites.
 //! - `wasm_opt` (`wasm-opt` feature): single-source WAT function size-sorting (`sort_wat`/`sort_funcs`)
 //!   and compression-tuned `wasm-opt` pass list (`WASM_OPT_PASSES`), without `oxc` or compression.
 //! - `wasm_split` (`bundle` feature): pure-Rust multi-chunk WebAssembly splitter consuming
@@ -11,6 +13,8 @@
 //! - `manifest_json`: reads and writes the asset manifest defined in `nativeview-web-delivery`.
 //! - `html`: standalone HTML entry URL rewriting and preload tag injection.
 
+#[cfg(feature = "bindgen")]
+pub mod bindgen;
 #[cfg(feature = "wasm-opt")]
 pub mod wasm_opt;
 

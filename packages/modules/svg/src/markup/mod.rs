@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use roxmltree::{Document, Node, ParsingOptions};
 
 use self::defs::{resolve_clip_path, resolve_filter, ResolvedClip};
@@ -103,6 +104,11 @@ impl fmt::Display for SvgMarkupError {
 
 impl std::error::Error for SvgMarkupError {}
 
+/// Most parsed markup pictures [`SvgPicture::from_markup`] keeps per thread.
+pub(crate) const MARKUP_CACHE_ENTRIES: usize = 256;
+/// Most markup bytes (the cache keys) [`SvgPicture::from_markup`] keeps per thread.
+pub(crate) const MARKUP_CACHE_BYTES: usize = 1 << 20;
+
 /// Byte and geometry budgets are selected at the entry point, independently of Cargo
 /// feature unification. Enabling macro support must never relax runtime parsing.
 pub(crate) struct MarkupLimits {
@@ -116,13 +122,32 @@ impl SvgPicture {
     /// Parses static `<svg>` XML markup (shapes, groups, `<defs>` gradients/clips/filters,
     /// `<use>`, dashed strokes, group opacity, and 2D transforms) into a content-hashed
     /// [`SvgPicture`].
+    ///
+    /// Parsed pictures are kept per thread in a bounded LRU keyed by the markup itself
+    /// ([`MARKUP_CACHE_ENTRIES`] / [`MARKUP_CACHE_BYTES`]): views that remount the same icon or
+    /// illustration (list rows, toggled panels) get the cached picture (an `Arc` clone) instead
+    /// of parsing the XML again. Errors are not cached.
     pub fn from_markup(markup: &str) -> Result<Self, SvgMarkupError> {
-        Self::parse_markup(markup, MarkupLimits {
+        thread_local! {
+            static PARSED: std::cell::RefCell<SlabLru<Box<str>, SvgPicture, FastBuildHasher>> =
+                std::cell::RefCell::new(SlabLru::with_initial_capacity_and_hasher(
+                    MARKUP_CACHE_ENTRIES,
+                    MARKUP_CACHE_BYTES,
+                    0,
+                    FastBuildHasher,
+                ));
+        }
+        if let Some(hit) = PARSED.with_borrow_mut(|cache| cache.get_mut(markup).cloned()) {
+            return Ok(hit);
+        }
+        let picture = Self::parse_markup(markup, MarkupLimits {
             bytes: MAX_SVG_MARKUP_BYTES,
             path_bytes: MAX_SVG_PATH_INPUT_BYTES,
             path_commands: MAX_SVG_PATH_COMMANDS,
             picture_commands: MAX_SVG_CMDS,
-        })
+        })?;
+        PARSED.with_borrow_mut(|cache| cache.insert(markup.into(), picture.clone(), markup.len()));
+        Ok(picture)
     }
 
     pub(crate) fn parse_markup(markup: &str, limits: MarkupLimits) -> Result<Self, SvgMarkupError> {

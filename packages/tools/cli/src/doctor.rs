@@ -35,7 +35,6 @@ pub(crate) fn cmd_doctor() {
         ("flutter", &["--version"]),
         ("adb", &["version"]),
         ("android", &["--version"]),
-        ("wasm-bindgen", &["--version"]),
     ];
 
     for (name, args) in tools {

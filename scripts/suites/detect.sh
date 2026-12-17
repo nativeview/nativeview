@@ -17,10 +17,6 @@ has_mingw_cross() {
     && rustup target list --installed | grep -qx 'x86_64-pc-windows-gnu'
 }
 
-has_wasm_bindgen() {
-  command -v "${WASM_BINDGEN:-wasm-bindgen}" >/dev/null 2>&1
-}
-
 has_node_websocket() {
   command -v node >/dev/null 2>&1 \
     && node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)' >/dev/null 2>&1

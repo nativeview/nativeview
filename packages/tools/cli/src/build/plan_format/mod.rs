@@ -94,7 +94,7 @@ pub(crate) fn format_app_plan(
             let pwa_dir = plan.out_dir.join("pwa");
             out.push_str(&format!("[1/3] WASM cdylib\n  cmd  cargo {wasm_cmd}\n\n"));
             out.push_str(&format!(
-                "[2/3] wasm-bindgen\n  cmd  wasm-bindgen --target web --no-typescript --out-dir {}/pkg <wasm>\n\n",
+                "[2/3] JS/WASM bindings (--target web)\n  out  {}/pkg\n\n",
                 pwa_dir.display()
             ));
             out.push_str(&format!("[3/3] Web bundle\n  pwa  {}\n", pwa_dir.display()));

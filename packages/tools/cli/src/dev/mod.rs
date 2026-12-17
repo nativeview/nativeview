@@ -365,8 +365,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 }
             };
 
-            // Decouple optional web WASM rebuild from native `DylibReload` so a wasm-bindgen
-            // mismatch never blocks Skia/TUI/iOS Simulator hot reload.
+            // Decouple optional web WASM rebuild from native `DylibReload` so a web build
+            // failure never blocks Skia/TUI/iOS Simulator hot reload.
             let mut web_hash: Option<String> = None;
             let mut web_err: Option<String> = None;
             if web_topology_for_build.is_enabled() {

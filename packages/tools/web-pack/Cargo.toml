@@ -19,6 +19,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 # so lightweight repo tooling can share WAT sorting.
 default = ["bundle"]
 wasm-opt = ["dep:regex"]
+# In-process `wasm-bindgen --target web` glue generation (`bindgen::bindgen_web`).
+bindgen = ["dep:wasm-bindgen-cli-support"]
 bundle = [
     "wasm-opt",
     "dep:base64",
@@ -48,6 +50,7 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 wasm-encoder = { workspace = true, optional = true }
+wasm-bindgen-cli-support = { workspace = true, optional = true }
 wasmparser = { workspace = true, optional = true, features = ["std", "validate", "features", "simd"] }
 
 [dev-dependencies]
@@ -56,6 +59,10 @@ tempfile = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }
+
+[[test]]
+name = "bindgen_init"
+required-features = ["bundle", "bindgen"]
 
 [[test]]
 name = "delivery"

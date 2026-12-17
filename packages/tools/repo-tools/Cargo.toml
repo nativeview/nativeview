@@ -15,7 +15,7 @@ path = "src/main.rs"
 # engine, codegen, Skia, `oxc`, or `brotli` by default.
 [features]
 default = []
-web-pack = ["nativeview-web-pack/bundle"]
+web-pack = ["nativeview-web-pack/bundle", "nativeview-web-pack/bindgen"]
 
 [dependencies]
 clap = { workspace = true }

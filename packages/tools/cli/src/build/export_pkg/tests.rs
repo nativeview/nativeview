@@ -80,7 +80,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(web_plan.contains("@nativeview/embed-card@0.1.0"));
     assert!(web_plan.contains("@nativeview/web (peerDependency)"));
     assert!(web_plan.contains("views:    EmbedCard"));
-    assert!(web_plan.contains("wasm-bindgen --target web --out-name embed_card_web"));
+    assert!(web_plan.contains("/pkg/embed_card_web.js, embed_card_web_bg.wasm, .d.ts"));
     assert!(!web_plan.contains("vendor/nv-host"), "web-pkg must not vendor host-ts");
 
     let rn_plan = run_build_command(

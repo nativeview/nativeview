@@ -6,7 +6,6 @@
 //! `.br` (quality 11) + `.gz` (level 9) sidecars, and `<out>/assets.manifest.json`.
 
 use std::collections::HashSet;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,7 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_cargo::artifact::{ArtifactOwner, parse_cdylib_artifact};
 use nativeview_web_delivery::manifest::AssetManifest;
-use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
+use nativeview_web_pack::bindgen::{BindgenOptions, Bindings, bindgen_web};
+use nativeview_web_pack::{PackOptions, pack_web_bundle};
 
 /// File stem of the docs-site cdylib and of everything `wasm-bindgen` writes for it
 /// (`<stem>.js`, `<stem>_bg.wasm`).
@@ -87,32 +87,13 @@ pub(crate) fn build_wasm_hydration_bundle(
         .map_err(|e| format!("failed to create {}: {e}", stage_dir.display()))?;
     let _guard = TempDirGuard(stage_dir.clone());
 
-    let wasm_bindgen = env::var("WASM_BINDGEN").unwrap_or_else(|_| "wasm-bindgen".to_string());
-    println!(
-        "==> Running {wasm_bindgen} --target web -> {}",
-        stage_dir.display()
-    );
-    let bg_status = Command::new(&wasm_bindgen)
-        .args([
-            "--target",
-            "web",
-            "--no-typescript",
-            "--remove-producers-section",
-            "--out-dir",
-        ])
-        .arg(&stage_dir)
-        .arg(&wasm_input)
-        .status()
-        .map_err(|e| {
-            format!(
-                "failed to run '{wasm_bindgen}' (install with `cargo install wasm-bindgen-cli`): {e}"
-            )
-        })?;
-    if !bg_status.success() {
-        return Err(format!("wasm-bindgen failed with status {bg_status}"));
-    }
-
-    pack_docs_wasm_from_bindgen_dir(&stage_dir, out_dir)
+    println!("==> Generating JS/WASM bindings -> {}", stage_dir.display());
+    let bindings = bindgen_web(
+        &wasm_input,
+        &stage_dir,
+        &BindgenOptions { remove_producers_section: true, ..Default::default() },
+    )?;
+    pack_docs_wasm(&bindings, out_dir)
 }
 
 /// Stable cache-invalidation stamp string capturing the hashed JS/WASM paths and SRI digests.
@@ -130,29 +111,10 @@ pub(crate) fn wasm_manifest_stamp(manifest: &AssetManifest) -> String {
     )
 }
 
-/// Packs staged `wasm-bindgen` output in `bindgen_dir` into `out_dir` using `nativeview-web-pack`,
-/// pruning any stale unhashed or previously hashed docs-site WASM/JS files and `snippets/`.
-pub(crate) fn pack_docs_wasm_from_bindgen_dir(
-    bindgen_dir: &Path,
-    out_dir: &Path,
-) -> Result<AssetManifest, String> {
-    let raw_js = bindgen_dir.join(format!("{BUNDLE_STEM}.js"));
-    let raw_wasm = bindgen_dir.join(format!("{BUNDLE_STEM}_bg.wasm"));
-    if !raw_js.is_file() {
-        return Err(format!(
-            "wasm-bindgen did not emit expected JS glue at {}",
-            raw_js.display()
-        ));
-    }
-    if !raw_wasm.is_file() {
-        return Err(format!(
-            "wasm-bindgen did not emit expected WASM binary at {}",
-            raw_wasm.display()
-        ));
-    }
-
+/// Packs the generated glue pair into `out_dir` using `nativeview-web-pack`, pruning any stale unhashed or previously hashed docs-site WASM/JS files and `snippets/`.
+pub(crate) fn pack_docs_wasm(bindings: &Bindings, out_dir: &Path) -> Result<AssetManifest, String> {
     println!("==> Packing docs-site web bundle via nativeview-web-pack...");
-    let input = BundleInput::single_wasm_bindgen(raw_js, raw_wasm);
+    let input = bindings.bundle_input();
     let opts = PackOptions::release(out_dir.to_path_buf());
     let packed = pack_web_bundle(&input, &opts).map_err(|e| format!("web-pack failed: {e}"))?;
 
@@ -233,8 +195,16 @@ fn clean_stale_docs_wasm_assets(
 mod tests {
     use super::*;
 
+    /// The glue pair `bindgen_web` writes into `dir`.
+    fn glue(dir: &Path) -> Bindings {
+        Bindings {
+            entry_js: dir.join(format!("{BUNDLE_STEM}.js")),
+            wasm: dir.join(format!("{BUNDLE_STEM}_bg.wasm")),
+        }
+    }
+
     #[test]
-    fn pack_docs_wasm_from_bindgen_dir_packs_hashed_bundle_and_prunes_stale() {
+    fn pack_docs_wasm_packs_hashed_bundle_and_prunes_stale() {
         let root = std::env::temp_dir().join(format!(
             "nv_docs_wasm_pack_test_{}",
             std::process::id()
@@ -268,7 +238,7 @@ export default async function init(p) {{
         let minimal_wasm = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
         fs::write(stage.join(format!("{BUNDLE_STEM}_bg.wasm")), minimal_wasm).expect("wasm");
 
-        let manifest = pack_docs_wasm_from_bindgen_dir(&stage, &out).expect("pack docs wasm");
+        let manifest = pack_docs_wasm(&glue(&stage), &out).expect("pack docs wasm");
         assert!(manifest.entry.path.starts_with(&format!("assets/{BUNDLE_STEM}.")));
         assert!(manifest.entry.path.ends_with(".js"));
         let wasm_rec = manifest.wasm.as_ref().expect("wasm record");
@@ -293,7 +263,7 @@ export default async function init(p) {{
         fs::write(stage.join(format!("{BUNDLE_STEM}.js")), "export const broken = (;\n")
             .expect("write broken js");
         assert!(
-            pack_docs_wasm_from_bindgen_dir(&stage, &out).is_err(),
+            pack_docs_wasm(&glue(&stage), &out).is_err(),
             "broken JS must fail web-pack"
         );
         assert!(

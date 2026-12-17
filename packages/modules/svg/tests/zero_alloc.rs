@@ -92,3 +92,30 @@ fn validate_visit_ops_and_presized_emit_are_zero_alloc() {
         "validate, visit_ops, has_defs, has_current_color, and pre-sized emit must allocate 0 bytes"
     );
 }
+
+#[test]
+fn reparsing_the_same_markup_hits_the_bounded_cache_without_allocating() {
+    let icon = |n: usize| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M{n} 0L24 24"/></svg>"#)
+    };
+    let first_markup = icon(0);
+    let (first, cold) = measure_allocs(|| SvgPicture::from_markup(&first_markup).expect("parse"));
+    assert!(cold.allocs > 0, "the first parse builds the picture");
+    let (again, warm) = measure_allocs(|| SvgPicture::from_markup(&first_markup).expect("cached"));
+    assert_eq!(warm.allocs, 0, "the same markup again is a cache hit");
+    assert_eq!(again.content_hash, first.content_hash);
+
+    let other = SvgPicture::from_markup(&icon(1)).expect("parse other");
+    assert_ne!(other.content_hash, first.content_hash, "different markup is a different picture");
+    assert!(SvgPicture::from_markup("<svg").is_err(), "errors are reported, not cached");
+    assert!(SvgPicture::from_markup("<svg").is_err());
+
+    // More distinct pictures than the cache keeps evict the least recently used one.
+    let markups: Vec<String> = (2..600).map(icon).collect();
+    for m in &markups {
+        SvgPicture::from_markup(m).expect("parse");
+    }
+    let (evicted, recold) = measure_allocs(|| SvgPicture::from_markup(&first_markup).expect("parse"));
+    assert!(recold.allocs > 0, "the cache is bounded: the oldest picture was evicted");
+    assert_eq!(evicted.content_hash, first.content_hash);
+}

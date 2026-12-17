@@ -152,7 +152,7 @@ nativeview-golden = { workspace = true }
 nativeview-studio-workspace-app = { workspace = true, features = ["web"], optional = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-web-delivery = { workspace = true }
-nativeview-web-pack = { workspace = true, features = ["bundle"] }
+nativeview-web-pack = { workspace = true, features = ["bundle", "bindgen"] }
 serde_json = { workspace = true }
 
 [build-dependencies]

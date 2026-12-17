@@ -1,11 +1,17 @@
-//! `wasm-bindgen --target web` (0.2.130) default-init shape through `bundle_esm_entry`: a bare
-//! `init()` must still fetch the rewritten hashed `.wasm` URL after flattening, split-loader
-//! wrapping, and minification, and `pack_web_bundle` refuses glue generated without that URL.
+//! `wasm-bindgen --target web` glue through the packer:
+//! - `bindgen_web` on a real `wasm32` crate, packed by `pack_web_bundle`: a bare `init()` loads
+//!   the hashed `.wasm` and the export runs in Node.
+//! - The 0.2.130 default-init shape through `bundle_esm_entry`: a bare `init()` still fetches the
+//!   rewritten hashed `.wasm` URL after flattening, split-loader wrapping, and minification.
+//! - `pack_web_bundle` refuses glue generated without that URL.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 
+use std::path::{Path, PathBuf};
+
+use nativeview_web_pack::bindgen::{BindgenOptions, bindgen_web};
 use nativeview_web_pack::js_bundle::{JsBundleOptions, WasmUrlRewrite, bundle_esm_entry};
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 
@@ -162,5 +168,71 @@ fn packing_glue_without_a_default_wasm_url_fails() {
             (false, Ok(_)) => panic!("glue without a default WASM URL must not pack"),
             (false, Err(e)) => assert!(e.to_string().contains("omit_default_module_path(false)"), "{e}"),
         }
+    }
+}
+
+/// Builds a one-function `wasm-bindgen` crate for `wasm32-unknown-unknown` (`None` when the
+/// target or the offline registry copy of `wasm-bindgen` is missing).
+fn build_fixture_wasm() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bindgen-fixture");
+    fs::create_dir_all(root.join("src")).expect("fixture dir");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nwasm-bindgen = \"=0.2.130\"\n\n[workspace]\n",
+    )
+    .expect("fixture manifest");
+    fs::write(
+        root.join("src/lib.rs"),
+        "use wasm_bindgen::prelude::*;\n#[wasm_bindgen]\npub fn add(a: u32, b: u32) -> u32 { a + b }\n",
+    )
+    .expect("fixture lib");
+    // The workspace target dir (parent of `CARGO_TARGET_TMPDIR`) already holds `wasm-bindgen`
+    // and its proc-macro hosts for the dev profile, so the fixture compiles only itself.
+    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().expect("target dir").to_path_buf();
+    let status = Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args(["build", "--offline", "--target", "wasm32-unknown-unknown"])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .status()
+        .expect("spawn cargo");
+    if !status.success() {
+        eprintln!("skipping: wasm32 fixture build failed (target or offline registry missing)");
+        return None;
+    }
+    Some(target_dir.join("wasm32-unknown-unknown/debug/app.wasm"))
+}
+
+#[test]
+fn bindgen_web_glue_packs_and_runs_from_a_bare_init() {
+    let Some(wasm) = build_fixture_wasm() else { return };
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bindings = bindgen_web(&wasm, &tmp.path().join("glue"), &BindgenOptions::default()).expect("bindgen");
+    let glue = fs::read_to_string(&bindings.entry_js).expect("glue");
+    assert!(glue.contains("new URL('app_bg.wasm', import.meta.url)"), "default WASM URL kept");
+    for (name, opts) in [("dev", PackOptions::dev(tmp.path().join("dev"))), ("release", {
+        let mut o = PackOptions::release(tmp.path().join("release"));
+        o.wasm_opt.run_wasm_opt = false;
+        o.wasm_opt.sort_funcs = false;
+        o
+    })] {
+        let out = opts.out_dir.clone();
+        let packed = pack_web_bundle(&bindings.bundle_input(), &opts).expect("pack");
+        let entry = out.join(&packed.manifest.entry.path);
+        let script = format!(
+            r#"import {{ readFile }} from "node:fs/promises";
+globalThis.fetch = async (u) => new Response(await readFile(new URL(u)), {{ headers: {{ "content-type": "application/wasm" }} }});
+const m = await import({url:?});
+await m.default();
+console.log(m.add(2, 3));
+"#,
+            url = format!("file://{}", entry.display()),
+        );
+        let output = match Command::new("node").args(["--input-type=module", "-e", &script]).output() {
+            Ok(out) => out,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(err) => panic!("failed to spawn node: {err}"),
+        };
+        assert!(output.status.success(), "{name}: node failed: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "5", "{name}");
     }
 }

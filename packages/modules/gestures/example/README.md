@@ -51,8 +51,9 @@ cargo run --manifest-path packages/modules/gestures/example/Cargo.toml -- --scre
 ```bash
 cargo build --manifest-path packages/modules/gestures/example/Cargo.toml \
   --lib --target wasm32-unknown-unknown --features web
-wasm-bindgen --target web --out-dir packages/modules/gestures/example/web/pkg \
-  packages/modules/gestures/example/target/wasm32-unknown-unknown/debug/nativeview_gestures_showcase.wasm
+cargo run -p nativeview-repo-tools --features web-pack -- wasm bindgen \
+  packages/modules/gestures/example/target/wasm32-unknown-unknown/debug/nativeview_gestures_showcase.wasm \
+  --out-dir packages/modules/gestures/example/web/pkg
 ```
 
 Serve `packages/modules/gestures/example/web/` with any static HTTP server and open

@@ -38,7 +38,7 @@ Running `nativeview-backend-web` natively on the server (or at build time via `n
 ::step{title="Compile per bundle with --profile wasm-release"}
 Pinned nightly, `-Zbuild-std` with `optimize_for_size`, `panic = "abort"` with panic messages and locations kept (a production panic logs `[NV Web Panic] panicked at <file>:<line>:<col>`), and the bundle's Cargo features (`--no-default-features --features app-studio` for studio).
 ::step{title="Generate ES module bindings"}
-`wasm-bindgen --target web --no-typescript` into a staging directory.
+`cargo run -p nativeview-repo-tools --features web-pack -- wasm bindgen <cdylib> --out-dir <stage> --remove-producers-section` generates the `--target web` glue in process (no `wasm-bindgen` CLI) into a staging directory.
 ::step{title="Sort functions by size"}
 `cargo repo wasm sort-funcs` (worth ~1 KB brotli / ~22 KB gzip).
 ::step{title="Compression-tuned wasm-opt, terser, precompression"}

@@ -4,34 +4,6 @@ use std::path::PathBuf;
 use super::*;
 
 #[test]
-fn parses_cargo_lock_and_wasm_bindgen_versions() {
-    let lock = r#"
-[[package]]
-name = "other"
-version = "1.0.0"
-
-[[package]]
-name = "wasm-bindgen"
-version = "0.2.130"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-
-[[package]]
-name = "wasm-bindgen-backend"
-version = "0.2.130"
-"#;
-    assert_eq!(
-        parse_cargo_lock_version(lock, "wasm-bindgen").as_deref(),
-        Some("0.2.130")
-    );
-    assert_eq!(parse_cargo_lock_version(lock, "missing-crate"), None);
-    assert_eq!(
-        parse_wasm_bindgen_version("wasm-bindgen 0.2.130\n").as_deref(),
-        Some("0.2.130")
-    );
-    assert_eq!(parse_wasm_bindgen_version("wasm-bindgen"), None);
-}
-
-#[test]
 fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_manifest() {
     let root = std::env::temp_dir().join(format!(
         "nv-cli-web-shell-stage-test-{}",
@@ -125,17 +97,7 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
         .canonicalize()
         .expect("canonicalize repo root");
 
-    let toolchain = match prepare_web_shell_toolchain(&repo_root) {
-        Ok(tc) => tc,
-        Err(err) => {
-            // Allow graceful skip only if `wasm-bindgen` is genuinely unavailable on a minimal CI host.
-            assert!(
-                err.contains("not found") || err.contains("version"),
-                "unexpected toolchain preflight failure: {err}"
-            );
-            return;
-        }
-    };
+    let toolchain = prepare_web_shell_toolchain(&repo_root).expect("web toolchain preflight");
 
     let meta = cargo_env::load_cargo_metadata(None).expect("load workspace metadata");
     let temp_root = std::env::temp_dir().join(format!(

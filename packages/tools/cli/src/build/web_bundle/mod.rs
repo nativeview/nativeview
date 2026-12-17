@@ -241,8 +241,8 @@ pub(crate) fn stage_web_associations(
     Ok(())
 }
 
-/// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
-/// toolchain validation for `app`, routing subprocess output through `log_sink` when provided.
+/// Performs one-time generated-policy codegen + `wasm32-unknown-unknown` target validation for
+/// `app`, routing subprocess output through `log_sink` when provided.
 pub(crate) fn prepare_web_app_toolchain_logged(
     app: &AppContext,
     sdk_root: Option<&NvSdkRoot>,
@@ -251,14 +251,12 @@ pub(crate) fn prepare_web_app_toolchain_logged(
     if let Some(sdk_root) = sdk_root {
         crate::codegen::ensure_sdk_abi_headers_logged(sdk_root, log_sink)?;
     }
-    let probe_root = sdk_root.map(NvSdkRoot::path).unwrap_or(&app.workspace_root);
-    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, probe_root)?;
     web_shell::ensure_wasm32_target_logged(&app.manifest_dir, log_sink)?;
-    Ok(WebShellToolchain { wasm_bindgen })
+    Ok(WebShellToolchain)
 }
 
-/// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
-/// toolchain validation for `app`.
+/// Performs one-time generated-policy codegen + `wasm32-unknown-unknown` target validation for
+/// `app`.
 pub(crate) fn prepare_web_app_toolchain(
     app: &AppContext,
     sdk_root: Option<&NvSdkRoot>,
@@ -274,8 +272,8 @@ pub(super) fn emit_web_info(log_sink: Option<&LogLineSink>, line: &str) {
     }
 }
 
-/// Lock-free staging phase: compiles `app` to `wasm32-unknown-unknown --features web`, runs
-/// `wasm-bindgen`, runs `nativeview-web-pack` (release: full flatten/minify/wasm-opt/hashing/
+/// Lock-free staging phase: compiles `app` to `wasm32-unknown-unknown --features web`, generates
+/// the glue (`nativeview_web_pack::bindgen`), runs `nativeview-web-pack` (release: full flatten/minify/wasm-opt/hashing/
 /// precompress/manifest/preload; debug: fast snippet flatten only), and populates unique sibling
 /// staging directories under `out_dir` without touching any existing live `pwa/` or `extension/`.
 pub(crate) fn stage_web_app_with_toolchain_logged(
@@ -284,7 +282,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     out_dir: &Path,
     profile: BuildProfile,
     extra_features: &[String],
-    toolchain: &WebShellToolchain,
+    _prepared: &WebShellToolchain,
     log_sink: Option<&LogLineSink>,
 ) -> Result<StagedStandaloneWeb, String> {
     if !app.has_web_feature {
@@ -331,7 +329,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         None
     };
 
-    emit_web_info(log_sink, "==> Generating JS/WASM bindings with wasm-bindgen...");
+    emit_web_info(log_sink, "==> Generating JS/WASM bindings...");
     let bindgen_out = raw_bindgen_guard
         .as_ref()
         .map(TempDirGuard::path)
@@ -341,12 +339,13 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     } else {
         bindgen_out.join("pkg")
     };
-    web_shell::run_wasm_bindgen_with_opts_logged(
-        &toolchain.wasm_bindgen,
+    let bindings = nativeview_web_pack::bindgen::bindgen_web(
         &wasm_path,
         &bindgen_target,
-        is_release,
-        log_sink,
+        &nativeview_web_pack::bindgen::BindgenOptions {
+            remove_producers_section: is_release,
+            ..Default::default()
+        },
     )?;
 
     let web_src = app.manifest_dir.join(&manifest.web.root);
@@ -377,7 +376,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     let release_manifest = if is_release {
         let state_root = app.workspace_root.join("target");
         Some(pack::pack_release_web_pwa(
-            &bindgen_target,
+            &bindings,
             pwa_guard.path(),
             &app.lib_name,
             &manifest.web,
@@ -386,7 +385,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
             log_sink,
         )?)
     } else {
-        pack::flatten_dev_web_pkg(&bindgen_target, &app.lib_name)?;
+        pack::flatten_dev_web_pkg(&bindings)?;
         None
     };
 
@@ -500,7 +499,7 @@ pub(crate) fn publish_staged_web_app(
     Ok(BuiltWebBundle { pwa_dir, extension_dir })
 }
 
-/// Compiles `app` to `wasm32-unknown-unknown --features web`, runs `wasm-bindgen`, and stages
+/// Compiles `app` to `wasm32-unknown-unknown --features web`, generates the glue, and stages
 /// `<out_dir>/pwa/` (plus `<out_dir>/extension/` when `[web.extension]` is present).
 pub(crate) fn build_web_app(
     app: &AppContext,

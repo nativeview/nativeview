@@ -71,6 +71,19 @@ enum SeedMode {
 enum Wasm {
     /// Order a module's functions by size (a `wasm-tools print`/`parse` round trip).
     SortFuncs { input: PathBuf, output: PathBuf },
+    /// Generate `--target web` JS glue for a compiled `wasm32` cdylib (`<stem>.js` +
+    /// `<stem>_bg.wasm`) in process, with the default WASM URL the packer rewrites.
+    #[cfg(feature = "web-pack")]
+    Bindgen {
+        /// The `wasm32-unknown-unknown` cdylib cargo built.
+        input: PathBuf,
+        /// Directory for the generated glue (created if missing).
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Strip the `producers` custom section (release bundles).
+        #[arg(long)]
+        remove_producers_section: bool,
+    },
     /// Pack a `wasm-bindgen --target web` bundle via `nativeview-web-pack` (oxc flatten/minify,
     /// wasm-opt, xxh64 content hashing, `.br`/`.gz`/`.dcb`, step cache, and manifests).
     #[cfg(feature = "web-pack")]
@@ -356,6 +369,19 @@ fn run(cmd: Cmd) -> Res<()> {
         },
         Cmd::Seed { mode, force } => run_seed(mode, force),
         Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
+        #[cfg(feature = "web-pack")]
+        Cmd::Wasm(Wasm::Bindgen { input, out_dir, remove_producers_section }) => {
+            nativeview_web_pack::bindgen::bindgen_web(
+                &input,
+                &out_dir,
+                &nativeview_web_pack::bindgen::BindgenOptions {
+                    remove_producers_section,
+                    ..Default::default()
+                },
+            )
+            .map(drop)
+            .or_else(fail)
+        }
         #[cfg(feature = "web-pack")]
         Cmd::Wasm(Wasm::Pack {
             entry_js,

@@ -118,18 +118,7 @@ if [[ "${TARGET_DIR}" != /* ]]; then
   TARGET_DIR="${REPO_ROOT}/${TARGET_DIR}"
 fi
 TARGET="wasm32-unknown-unknown"
-WASM_BINDGEN_BIN="${WASM_BINDGEN:-wasm-bindgen}"
 WASM_OPT_BIN="${WASM_OPT:-wasm-opt}"
-
-require "${WASM_BINDGEN_BIN}" "Install with: cargo install wasm-bindgen-cli"
-
-LOCKED_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' "${REPO_ROOT}/Cargo.lock" || true)
-CLI_VER=$("${WASM_BINDGEN_BIN}" --version | awk '{print $2}')
-if [[ -n "${LOCKED_VER}" && "${CLI_VER}" != "${LOCKED_VER}" ]]; then
-  echo "Error: wasm-bindgen CLI version (${CLI_VER}) != Cargo.lock wasm-bindgen (${LOCKED_VER})." >&2
-  echo "Fix with: cargo install -f wasm-bindgen-cli --version ${LOCKED_VER}" >&2
-  exit 1
-fi
 
 new_stage_dir() {
   mkdir -p "${PKG_ROOT}"
@@ -171,7 +160,7 @@ pack_and_publish_bundle() {
   mkdir -p "${tmp_out}"
 
   local -a pack_args=(
-    wasm pack
+    pack
     --entry-js "${stage_dir}/nativeview_web_shell.js"
     --wasm "${stage_dir}/nativeview_web_shell_bg.wasm"
     --out-dir "${tmp_out}"
@@ -193,8 +182,7 @@ pack_and_publish_bundle() {
     fi
   fi
 
-  nv_cargo run --locked --quiet --manifest-path "${REPO_ROOT}/Cargo.toml" \
-    -p nativeview-repo-tools --features web-pack -- "${pack_args[@]}"
+  repo_web_tool "${pack_args[@]}"
   rm -rf "${stage_dir}"
   rm -rf "${out_dir}"
   mv "${tmp_out}" "${out_dir}"
@@ -220,8 +208,7 @@ if [[ "${PROFILE}" == "debug" ]]; then
     (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo rustc --locked \
       -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}")
     stage_dir="$(new_stage_dir "${bundle}")"
-    "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
-      "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm"
+    repo_web_tool bindgen "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm" --out-dir "${stage_dir}"
     pack_and_publish_bundle "${bundle}" "${stage_dir}" "${out_dir}" dev
     echo "==> Built ${out_dir} (debug, manifest.json)"
   done
@@ -249,8 +236,7 @@ build_release_bundle() {
   WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nativeview_web_shell.wasm"
 
   stage_dir="$(new_stage_dir "${bundle}")"
-  "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
-    --remove-producers-section "${WASM_INPUT}"
+  repo_web_tool bindgen "${WASM_INPUT}" --out-dir "${stage_dir}" --remove-producers-section
 
   BUDGET=$(bundle_budget "${bundle}")
   [[ "${BUDGET}" =~ ^[0-9]+$ ]] || { echo "Error: invalid budget '${BUDGET}' for ${bundle}" >&2; exit 1; }

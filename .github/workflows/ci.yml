@@ -192,11 +192,6 @@ jobs:
             exit 1
           fi
 
-          LOCKED_VER="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)"
-          CLI_VER="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)"
-          if [ -n "$LOCKED_VER" ] && [ "$CLI_VER" != "$LOCKED_VER" ]; then
-            cargo install --locked wasm-bindgen-cli --version "$LOCKED_VER"
-          fi
           ./hosts/web-shell/build.sh --dev
           NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run.mjs --no-screenshot
 

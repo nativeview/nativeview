@@ -392,7 +392,7 @@ elif ! has_node_websocket; then
   skip_suite "Web WASM E2E (CDP)" "Node 22+ (global WebSocket) required"
 elif ! DETECTED_CHROME_BIN="$(detect_chrome_bin)"; then
   skip_suite "Web WASM E2E (CDP)" "Chrome/Chromium binary not found"
-elif command -v cargo >/dev/null 2>&1 && has_wasm_target && has_wasm_bindgen; then
+elif command -v cargo >/dev/null 2>&1 && has_wasm_target; then
   WEB_E2E_BUILD_BUNDLE=1
   run_suite "Web WASM E2E (CDP)" suite_web_wasm_e2e "build.sh --dev + headless Chrome CDP"
 elif [ -f "$WEB_PKG_MANIFEST" ]; then

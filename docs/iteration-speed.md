@@ -275,7 +275,7 @@ build/windows-shell/nv_windows_shell.exe --dylib target/debug/nativeview_example
 # Same app in the Skia desktop shell
 cargo run -p nativeview-skia-shell -- target/debug/nativeview_example_kitchen_sink.dll --no-ws
 
-# Web build + browser e2e in Edge (no Chrome needed); `rustup target add wasm32-unknown-unknown` and wasm-bindgen-cli first
+# Web build + browser e2e in Edge (no Chrome needed); `rustup target add wasm32-unknown-unknown` first
 bash hosts/web-shell/build.sh --dev kitchen-sink
 NV_CHROME_BIN="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" \
   NV_E2E_ONLY=close-requests node hosts/web-shell/e2e/run.mjs --dev --no-screenshot

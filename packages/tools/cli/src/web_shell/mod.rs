@@ -2,11 +2,11 @@
 //!
 //! Replaces Unix-only `./hosts/web-shell/build.sh --dev` spawning inside `nv dev` with direct
 //! `cargo rustc --target wasm32-unknown-unknown --message-format=json-render-diagnostics` +
-//! `wasm-bindgen` + lock-free content-hashed staging + atomic `manifest.json` publishing so
-//! Windows, macOS, and Linux behave identically without `bash`, `awk`, `find`, `xargs`, or
-//! `shasum`, and HTTP readers are never blocked across `cargo rustc` / `wasm-bindgen`.
+//! in-process glue generation (`nativeview_web_pack::bindgen`) + lock-free content-hashed staging
+//! + atomic `manifest.json` publishing so Windows, macOS, and Linux behave identically without
+//! `bash`, `awk`, `find`, `xargs`, `shasum`, or a `wasm-bindgen` executable, and HTTP readers are
+//! never blocked across `cargo rustc` / glue generation.
 
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
@@ -21,11 +21,9 @@ const WASM_TARGET: &str = "wasm32-unknown-unknown";
 const HASH_SEED: u64 = 0x4E56_4557_4542_3031;
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Verified `wasm-bindgen` + `wasm32-unknown-unknown` toolchain state prepared once at startup.
+/// Proof that the one-time web preparation (ABI codegen, `wasm32-unknown-unknown` target) ran.
 #[derive(Debug, Clone)]
-pub(crate) struct WebShellToolchain {
-    pub(crate) wasm_bindgen: String,
-}
+pub(crate) struct WebShellToolchain;
 
 /// Content-hashed staging directory ready for atomic publication into `<out_dir>/<hash>/`.
 ///
@@ -80,88 +78,6 @@ impl Drop for StageDirGuard {
             let _ = fs::remove_dir_all(dir);
         }
     }
-}
-
-/// Extracts the locked version of `crate_name` from a `Cargo.lock` document.
-pub(crate) fn parse_cargo_lock_version(lock_content: &str, crate_name: &str) -> Option<String> {
-    let needle = format!("name = \"{crate_name}\"");
-    let mut lines = lock_content.lines();
-    while let Some(line) = lines.next() {
-        if line.trim() == needle {
-            for next_line in lines.by_ref() {
-                let trimmed = next_line.trim();
-                if trimmed.is_empty() || trimmed.starts_with("[[") {
-                    break;
-                }
-                if let Some(rest) = trimmed.strip_prefix("version = \"")
-                    && let Some(ver) = rest.strip_suffix('"')
-                {
-                    return Some(ver.to_owned());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Parses the semver token from `wasm-bindgen --version` output (e.g. `"wasm-bindgen 0.2.130"`).
-pub(crate) fn parse_wasm_bindgen_version(stdout: &str) -> Option<String> {
-    stdout.split_whitespace().nth(1).map(str::to_owned)
-}
-
-/// Resolves the `wasm-bindgen` executable name (honoring `WASM_BINDGEN` env var) and checks it
-/// against `app_workspace_root/Cargo.lock` (falling back to `sdk_root/Cargo.lock`).
-pub(crate) fn verify_wasm_bindgen_for(app_workspace_root: &Path, sdk_root: &Path) -> Result<String, String> {
-    let bin = env::var("WASM_BINDGEN")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "wasm-bindgen".to_owned());
-    let lock_path = {
-        let app_lock = app_workspace_root.join("Cargo.lock");
-        if app_lock.is_file() { app_lock } else { sdk_root.join("Cargo.lock") }
-    };
-    let locked_ver = fs::read_to_string(&lock_path)
-        .ok()
-        .and_then(|s| parse_cargo_lock_version(&s, "wasm-bindgen"));
-    let run_dir = if app_workspace_root.is_dir() { app_workspace_root } else { sdk_root };
-
-    let out = ProcessCommand::new(&bin)
-        .current_dir(run_dir)
-        .arg("--version")
-        .output()
-        .map_err(|e| match locked_ver.as_deref() {
-            Some(ver) => format!(
-                "'{bin}' not found ({e}). Install with: cargo install --locked wasm-bindgen-cli --version {ver}"
-            ),
-            None => {
-                format!("'{bin}' not found ({e}). Install with: cargo install wasm-bindgen-cli")
-            }
-        })?;
-    if !out.status.success() {
-        return Err(format!("'{bin} --version' failed with {}", out.status));
-    }
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let cli_ver = parse_wasm_bindgen_version(&stdout).ok_or_else(|| {
-        format!(
-            "could not parse version from '{bin} --version' output: '{}'",
-            stdout.trim()
-        )
-    })?;
-    if let Some(locked) = locked_ver
-        && cli_ver != locked
-    {
-        return Err(format!(
-            "wasm-bindgen CLI version ({cli_ver}) != Cargo.lock wasm-bindgen ({locked}). Fix with: cargo install -f --locked wasm-bindgen-cli --version {locked}"
-        ));
-    }
-    Ok(bin)
-}
-
-/// Resolves the `wasm-bindgen` executable name and checks it against `repo_root/Cargo.lock`.
-pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
-    verify_wasm_bindgen_for(repo_root, repo_root)
 }
 
 /// Ensures `target` is installed for `dir`'s active rustup toolchain (sets `.current_dir(dir)`
@@ -219,36 +135,8 @@ pub(crate) fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
     ensure_wasm32_target_logged(repo_root, None)
 }
 
-/// Runs `wasm-bindgen --target web --no-typescript --out-dir <out_dir> <wasm_input>`, routing
-/// stdout/stderr through `log_sink` when provided.
-pub(crate) fn run_wasm_bindgen_logged(
-    wasm_bindgen_bin: &str,
-    wasm_input: &Path,
-    out_dir: &Path,
-    log_sink: Option<&cargo_env::LogLineSink>,
-) -> Result<(), String> {
-    run_wasm_bindgen_with_opts_logged(wasm_bindgen_bin, wasm_input, out_dir, false, log_sink)
-}
-
-/// Like [`run_wasm_bindgen_logged`], optionally passing `--remove-producers-section` for release builds.
-pub(crate) fn run_wasm_bindgen_with_opts_logged(
-    wasm_bindgen_bin: &str,
-    wasm_input: &Path,
-    out_dir: &Path,
-    remove_producers: bool,
-    log_sink: Option<&cargo_env::LogLineSink>,
-) -> Result<(), String> {
-    let mut cmd = ProcessCommand::new(wasm_bindgen_bin);
-    cmd.args(["--target", "web", "--no-typescript"]);
-    if remove_producers {
-        cmd.arg("--remove-producers-section");
-    }
-    cmd.arg("--out-dir").arg(out_dir).arg(wasm_input);
-    cargo_env::run_command_output_logged(&mut cmd, wasm_bindgen_bin, log_sink)
-}
-
-/// Performs one-time generated-policy codegen + toolchain validation (`wasm-bindgen` +
-/// `wasm32-unknown-unknown` target), routing subprocess output through `log_sink`.
+/// Performs one-time generated-policy codegen + `wasm32-unknown-unknown` target validation,
+/// routing subprocess output through `log_sink`.
 pub(crate) fn prepare_web_shell_toolchain_logged(
     repo_root: &Path,
     log_sink: Option<&cargo_env::LogLineSink>,
@@ -259,14 +147,12 @@ pub(crate) fn prepare_web_shell_toolchain_logged(
             log_sink,
         )?;
     }
-    let wasm_bindgen = verify_wasm_bindgen(repo_root)?;
     ensure_wasm32_target_logged(repo_root, log_sink)?;
-    Ok(WebShellToolchain { wasm_bindgen })
+    Ok(WebShellToolchain)
 }
 
-/// Performs one-time generated-policy codegen + toolchain validation (`wasm-bindgen` +
-/// `wasm32-unknown-unknown` target) so Tier-2 rebuilds do not repeatedly spawn `rustup` or
-/// `wasm-bindgen --version`.
+/// Performs one-time generated-policy codegen + `wasm32-unknown-unknown` target validation so
+/// Tier-2 rebuilds do not repeatedly spawn `rustup`.
 #[cfg(test)]
 pub(crate) fn prepare_web_shell_toolchain(repo_root: &Path) -> Result<WebShellToolchain, String> {
     prepare_web_shell_toolchain_logged(repo_root, None)
@@ -321,13 +207,13 @@ fn collect_files_sorted(
 }
 
 /// Lock-free stage phase: compiles `nativeview-web-shell` (`dev` bundle) to `wasm32-unknown-unknown`,
-/// runs `wasm-bindgen` into a unique sibling staging directory under `out_dir.parent()`, and
+/// generates the glue into a unique sibling staging directory under `out_dir.parent()`, and
 /// hashes the staged bundle. Never touches live files under `out_dir`.
 pub(crate) fn stage_web_shell_dev_bundle_logged(
     repo_root: &Path,
     target_dir: &Path,
     out_dir: &Path,
-    toolchain: &WebShellToolchain,
+    _prepared: &WebShellToolchain,
     extra_features: &[String],
     log_sink: Option<&cargo_env::LogLineSink>,
 ) -> Result<StagedWebShellBundle, String> {
@@ -387,7 +273,7 @@ pub(crate) fn stage_web_shell_dev_bundle_logged(
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
     let stage_guard = StageDirGuard(Some(stage_dir));
 
-    run_wasm_bindgen_logged(&toolchain.wasm_bindgen, &wasm_input, stage_guard.path(), log_sink)?;
+    nativeview_web_pack::bindgen::bindgen_web(&wasm_input, stage_guard.path(), &Default::default())?;
 
     let hash = hash_staged_bundle_dir(stage_guard.path())?;
     Ok(StagedWebShellBundle {

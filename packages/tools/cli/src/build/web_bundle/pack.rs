@@ -13,21 +13,21 @@ use nativeview_web_pack::html::{
 };
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use nativeview_web_delivery::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
-use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
+use nativeview_web_pack::bindgen::Bindings;
+use nativeview_web_pack::{PackOptions, pack_web_bundle};
 
 use crate::cargo_env::LogLineSink;
 
 use super::{copy_file_ensuring_parent, emit_web_info};
 
-/// Packs raw `wasm-bindgen --target web` output in `raw_bindgen_dir` into `pwa_stage` for a
-/// release build:
+/// Packs the generated glue pair (`bindings`) into `pwa_stage` for a release build:
 /// - Flattens all `./snippets/` and minifies JS via `oxc` (zero `snippets/` shipped).
 /// - Optimizes `.wasm` with WAT function size-sorting + compression-tuned `wasm-opt`.
 /// - Emits independent per-file `xxh64`-hashed assets under `pwa_stage/assets/` with `.br` (q11)
 ///   and `.gz` (level 9) sidecars plus `pwa_stage/assets.manifest.json`.
 /// - Rewrites `pwa_stage/<index_rel>` to import the hashed JS entry and preload JS + WASM.
 pub(crate) fn pack_release_web_pwa(
-    raw_bindgen_dir: &Path,
+    bindings: &Bindings,
     pwa_stage: &Path,
     lib_name: &str,
     web: &WebSection,
@@ -35,26 +35,11 @@ pub(crate) fn pack_release_web_pwa(
     state_root: Option<&Path>,
     log_sink: Option<&LogLineSink>,
 ) -> Result<AssetManifest, String> {
-    let raw_js = raw_bindgen_dir.join(format!("{lib_name}.js"));
-    let raw_wasm = raw_bindgen_dir.join(format!("{lib_name}_bg.wasm"));
-    if !raw_js.is_file() {
-        return Err(format!(
-            "wasm-bindgen did not emit expected JS entry '{}'",
-            raw_js.display()
-        ));
-    }
-    if !raw_wasm.is_file() {
-        return Err(format!(
-            "wasm-bindgen did not emit expected WASM binary '{}'",
-            raw_wasm.display()
-        ));
-    }
-
     emit_web_info(
         log_sink,
         "==> Packing release web bundle (oxc flatten/minify + wasm-opt + brotli/gzip)...",
     );
-    let mut input = BundleInput::single_wasm_bindgen(raw_js, raw_wasm);
+    let mut input = bindings.bundle_input();
     for font in &web.fonts {
         let source_path = font_search_roots
             .iter()
@@ -152,17 +137,14 @@ pub(crate) fn pack_release_web_pwa(
 /// Fast dev path for `nv dev --web` / debug `nv build -t web`: skips `wasm-opt`, minification,
 /// and `.br`/`.gz`, while flattening `pkg/snippets/` into `pkg/<lib_name>.js` when present so
 /// dev sessions stay fast with zero snippet waterfall and unchanged `./pkg/<lib_name>.js` paths.
-pub(crate) fn flatten_dev_web_pkg(pwa_pkg: &Path, lib_name: &str) -> Result<(), String> {
-    let snippets_dir = pwa_pkg.join("snippets");
+pub(crate) fn flatten_dev_web_pkg(bindings: &Bindings) -> Result<(), String> {
+    let entry_js = &bindings.entry_js;
+    let snippets_dir = entry_js.with_file_name("snippets");
     if !snippets_dir.is_dir() {
         return Ok(());
     }
-    let entry_js = pwa_pkg.join(format!("{lib_name}.js"));
-    if !entry_js.is_file() {
-        return Ok(());
-    }
     let bundled = bundle_esm_entry(
-        &entry_js,
+        entry_js,
         &JsBundleOptions {
             minify: false,
             wasm_rewrite: None,
@@ -255,6 +237,11 @@ fn is_text_script_or_html(path: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// The glue pair `bindgen_web` writes for `stem` into `dir`.
+    fn glue(dir: &Path, stem: &str) -> Bindings {
+        Bindings { entry_js: dir.join(format!("{stem}.js")), wasm: dir.join(format!("{stem}_bg.wasm")) }
+    }
+
     const MINIMAL_WASM: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
     fn write_fake_bindgen(dir: &Path, lib_name: &str) {
@@ -310,7 +297,7 @@ export default async function init(url) {{
             ..WebSection::default()
         };
         let manifest =
-            pack_release_web_pwa(&raw_dir, &pwa_dir, "demo_app", &web_cfg, &[], None, None)
+            pack_release_web_pwa(&glue(&raw_dir, "demo_app"), &pwa_dir, "demo_app", &web_cfg, &[], None, None)
                 .expect("pack release pwa");
 
         // Zero snippets/ and zero unhashed pkg/ in release PWA output.
@@ -388,7 +375,7 @@ export default async function init(url) {{
         let pkg_dir = tmp.path().join("pkg");
         write_fake_bindgen(&pkg_dir, "dev_app");
 
-        flatten_dev_web_pkg(&pkg_dir, "dev_app").expect("flatten dev pkg");
+        flatten_dev_web_pkg(&glue(&pkg_dir, "dev_app")).expect("flatten dev pkg");
         assert!(!pkg_dir.join("snippets").exists());
         let js = fs::read_to_string(pkg_dir.join("dev_app.js")).expect("read dev js");
         assert!(!js.contains("./snippets/"));
@@ -425,7 +412,7 @@ export default async function init(url) {{
             ..WebSection::default()
         };
         let m_a = pack_release_web_pwa(
-            &raw_a,
+            &glue(&raw_a, "app_alpha"),
             &pwa_a,
             "app_alpha",
             &web_cfg,
@@ -435,7 +422,7 @@ export default async function init(url) {{
         )
         .expect("pack alpha");
         let m_b = pack_release_web_pwa(
-            &raw_b,
+            &glue(&raw_b, "app_beta"),
             &pwa_b,
             "app_beta",
             &web_cfg,
@@ -504,7 +491,7 @@ export default async function init(url) {{
         };
 
         let manifest = pack_release_web_pwa(
-            &raw_dir,
+            &glue(&raw_dir, "font_app"),
             &pwa_dir,
             "font_app",
             &web_cfg,

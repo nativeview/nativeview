@@ -1,10 +1,9 @@
 //! Turnkey `--target web-pkg` builder: thin composable npm package (WASM cdylib +
-//! `wasm-bindgen --target web` + `generate_export_web_component` + npm manifests with peer `@nativeview/web`,
+//! `--target web` glue (`nativeview_web_pack::bindgen`) + `generate_export_web_component` + npm manifests with peer `@nativeview/web`,
 //! zero runtime vendoring).
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use super::manifests::{
     emit_web_pkg_index_ts, emit_web_pkg_package_json, emit_web_pkg_tsconfig_json,
@@ -13,26 +12,6 @@ use super::{prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportCo
 use crate::build::pipeline::{app_wasm_spec, BuildTarget, ResolvedBuildPlan, WASM_TARGET};
 use crate::cargo_env::{build_artifact, AppContext, BuildProfile, NvSdkRoot};
 use crate::web_shell;
-
-/// Runs `wasm-bindgen --target web --out-dir <out_dir> --out-name <out_name> <wasm_input>`
-/// emitting `.js`, `_bg.wasm`, and `.d.ts` bindings for embeddable npm web packages.
-fn run_wasm_bindgen_web_pkg(
-    wasm_bindgen_bin: &str,
-    wasm_input: &Path,
-    out_dir: &Path,
-    out_name: &str,
-) -> Result<(), String> {
-    let status = Command::new(wasm_bindgen_bin)
-        .args(["--target", "web", "--out-name", out_name, "--out-dir"])
-        .arg(out_dir)
-        .arg(wasm_input)
-        .status()
-        .map_err(|e| format!("failed to run '{wasm_bindgen_bin}': {e}"))?;
-    if !status.success() {
-        return Err(format!("'{wasm_bindgen_bin}' failed with {status}"));
-    }
-    Ok(())
-}
 
 /// Formats the deterministic `--dry-run` plan for `--target web-pkg`.
 pub(crate) fn format_web_pkg_plan(
@@ -57,7 +36,7 @@ pub(crate) fn format_web_pkg_plan(
     );
     out.push_str(&format!("[1/4] WASM cdylib ({WASM_TARGET})\n  cmd  cargo {wasm_cmd}\n\n"));
     out.push_str(&format!(
-        "[2/4] wasm-bindgen (--target web)\n  cmd  wasm-bindgen --target web --out-name {out_name} --out-dir {}/pkg <wasm>\n\n",
+        "[2/4] JS/WASM bindings (--target web)\n  out  {}/pkg/{out_name}.js, {out_name}_bg.wasm, .d.ts\n\n",
         plan.out_dir.display()
     ));
     out.push_str(&format!(
@@ -88,7 +67,6 @@ pub(crate) fn build_web_pkg(
         ));
     }
     crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
-    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;
 
     println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
@@ -104,7 +82,15 @@ pub(crate) fn build_web_pkg(
 
     let wasm_out_name = format!("{}_web", ctx.crate_lib_stem);
     println!("==> Generating JS/WASM bindings ({wasm_out_name}.js)...");
-    run_wasm_bindgen_web_pkg(&wasm_bindgen, &wasm_path, &pkg_dir, &wasm_out_name)?;
+    nativeview_web_pack::bindgen::bindgen_web(
+        &wasm_path,
+        &pkg_dir,
+        &nativeview_web_pack::bindgen::BindgenOptions {
+            out_name: Some(wasm_out_name.clone()),
+            typescript: true,
+            ..Default::default()
+        },
+    )?;
 
     println!("==> Generating Web Component + React TSX wrappers...");
     for view in &ctx.spec.views {

@@ -13,6 +13,8 @@ BUILT_SHELL_BIN=""
 
 # shellcheck source=scripts/capture/demos.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/demos.sh"
+# shellcheck source=scripts/lib/repo-tool.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/repo-tool.sh"
 
 log() { printf '[capture] %s\n' "$*"; }
 warn() { printf '[capture] WARN: %s\n' "$*" >&2; }
@@ -349,10 +351,6 @@ build_standalone_wasm_pkg() {
   if [ -f "$pkg_dir/${lib_stem}.js" ] && [ -f "$pkg_dir/${lib_stem}_bg.wasm" ] && [ "${NV_CAPTURE_REBUILD_WASM:-0}" != "1" ]; then
     return 0
   fi
-  command -v wasm-bindgen >/dev/null 2>&1 || {
-    echo "error: wasm-bindgen CLI is required to build $example_dir web bundle" >&2
-    return 1
-  }
   log "Building WASM bundle for $example_dir..."
   seed_standalone_lock "$example_dir"
   nv_cargo build --manifest-path "$example_dir/Cargo.toml" \
@@ -360,7 +358,7 @@ build_standalone_wasm_pkg() {
     --target-dir "$MODULE_EXAMPLES_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
   local wasm_in="$MODULE_EXAMPLES_TARGET/wasm32-unknown-unknown/$PROFILE_SUBDIR/${lib_stem}.wasm"
   mkdir -p "$pkg_dir"
-  wasm-bindgen --target web --out-dir "$pkg_dir" --no-typescript "$wasm_in"
+  repo_web_tool bindgen "$wasm_in" --out-dir "$pkg_dir"
 }
 
 ensure_web_shell_bundle() {

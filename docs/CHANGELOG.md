@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One in-process wasm-bindgen step; parsed SVG markup is cached
+
+- `nativeview-web-pack` `bindgen` feature: `bindgen_web(wasm, out_dir, &BindgenOptions)` turns a compiled `wasm32-unknown-unknown` cdylib into `<name>.js` + `<name>_bg.wasm` in process (`wasm-bindgen-cli-support`, pinned to the workspace `wasm-bindgen`). It keeps the default `new URL('<name>_bg.wasm', import.meta.url)` that the packer rewrites, which the library's own default leaves out. `Bindings::bundle_input()` feeds `pack_web_bundle`.
+- Every NativeView web build now uses it, and no `wasm-bindgen` executable is needed: `nv build -t web` (debug and release), `nv dev --web` (web shell and app bundles), `nv build -t web-pkg` (with `.d.ts`), the docs-site build, and the new `nv-repo wasm bindgen` (`--features web-pack`), which `hosts/web-shell/build.sh` and the demo capture scripts call through `repo_web_tool`. Removed: the CLI's `wasm-bindgen --version` check against `Cargo.lock`, the `WASM_BINDGEN` override, the `nv doctor` wasm-bindgen probe, the `has_wasm_bindgen` gate in `check-all.sh`, and the `wasm-bindgen-cli` install and cache steps in CI. `pack_release_web_pwa` and `flatten_dev_web_pkg` take the `Bindings` instead of re-deriving paths from a directory and a library name.
+- `SvgPicture::from_markup` keeps parsed pictures per thread in a bounded LRU (`SlabLru`: 256 pictures, 1 MiB of markup) keyed by the markup. Views that remount the same icon or illustration no longer parse the XML again; a hit clones an `Arc` and allocates nothing. Errors are not cached.
+- Tests: `nativeview-web-pack` `bindgen_init` builds a real `wasm-bindgen` crate, generates the glue with `bindgen_web`, packs it in dev and release, and calls an export from a bare `init()` in Node. `nativeview-svg` `zero_alloc`: a repeated parse allocates nothing, different markup gives a different picture, errors are reported every time, and more than the cap evicts the oldest picture.
+
 ## Android: the docs site renders in the Compose shell; ContextMenu native on both shells
 
 - Compose placed every node with `Modifier.size`, which clamps a child to its parent's constraints. The docs site has a 0 x 0 wrapper around its page, so the whole page shrank to nothing and the Compose shell showed a blank surface. `Modifier.nvExactSize` measures a node at exactly its runtime size and lets it overflow its parent, as CSS and Android Views do.

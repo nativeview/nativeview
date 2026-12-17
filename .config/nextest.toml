@@ -45,6 +45,12 @@ filter = """
 """
 test-group = "heavy-runner"
 
+[[profile.default.overrides]]
+# Compiles a `wasm32` fixture crate (cold: the `wasm-bindgen` proc-macro stack).
+filter = "package(nativeview-web-pack) & test(bindgen_web_glue_packs_and_runs_from_a_bare_init)"
+test-group = "heavy-runner"
+slow-timeout = { period = "120s", terminate-after = 5 }
+
 [profile.ci]
 test-threads = "num-cpus"
 slow-timeout = { period = "90s", terminate-after = 3 }

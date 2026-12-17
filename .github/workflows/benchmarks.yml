@@ -134,21 +134,12 @@ jobs:
         if: steps.check_recorded.outputs.skip != 'true'
         uses: Swatinem/rust-cache@v2
 
-      - name: Resolve locked wasm-bindgen version
-        if: steps.check_recorded.outputs.skip != 'true'
-        id: wbg
-        run: |
-          VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache wasm-bindgen-cli & wasm-tools binaries
+      - name: Cache wasm-tools binary
         if: steps.check_recorded.outputs.skip != 'true'
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/bin/wasm-bindgen
-            ~/.cargo/bin/wasm-tools
-          key: wasm-cli-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
+          path: ~/.cargo/bin/wasm-tools
+          key: wasm-tools-${{ runner.os }}-v1
 
       - name: Install WASM build tools and Skia link dependencies
         if: steps.check_recorded.outputs.skip != 'true'
@@ -158,9 +149,6 @@ jobs:
             brotli \
             libfreetype-dev \
             libfontconfig-dev
-          if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ]; then
-            cargo install --locked wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}"
-          fi
           if [ ! -x "$HOME/.cargo/bin/wasm-tools" ]; then
             cargo install --locked wasm-tools
           fi
