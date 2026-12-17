@@ -7,9 +7,13 @@
 //! the replaced content itself is moved out of view. The element, its attributes and its
 //! accessible name stay the same in every browser.
 
-use nativeview_backend_web::css::{write_pct, write_px};
+use nativeview_backend_web::css::write_pct;
+#[cfg(any(target_arch = "wasm32", test))]
+use nativeview_backend_web::css::write_px;
 use nativeview_backend_web::WebCap;
-use nativeview_image::{compute_placement, Framing, ObjectPosition};
+#[cfg(any(target_arch = "wasm32", test))]
+use nativeview_image::compute_placement;
+use nativeview_image::{Framing, ObjectPosition};
 
 /// Declarations hiding the `<img>`'s own content in browsers without `object-view-box`, emitted
 /// under `@supports not (...)` so the uncropped image never flashes before the emulation runs.
@@ -48,6 +52,7 @@ pub(crate) fn write_framing_css(framing: Framing, out: &mut String) {
 
 /// Measured geometry of an `<img>` for the emulation: border-box size, the author's border and
 /// padding widths per side (`top, right, bottom, left`), and the natural size.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Measured {
     pub border_box: (f32, f32),
@@ -57,6 +62,7 @@ pub(crate) struct Measured {
 }
 
 /// Properties the emulation sets (and removes again), in [`emulation_values`] order.
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EMULATION_PROPS: [&str; 10] = [
     "padding-top",
     "padding-right",
@@ -74,6 +80,7 @@ pub(crate) const EMULATION_PROPS: [&str; 10] = [
 /// The padding written is the author's plus the offset of the visible rect, so the content box
 /// (and `background-clip: content-box`) is exactly `dst_*`. `None` when nothing of the image is
 /// visible (the caller clears the emulation).
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn emulation_values(framing: Framing, m: Measured, url: &str) -> Option<[String; 10]> {
     let (b, padding) = (m.border, m.padding);
     let cw = m.border_box.0 - b[1] - b[3] - padding[1] - padding[3];

@@ -183,9 +183,9 @@ impl ImageRef<'_> {
 }
 
 impl ImageMut<'_> {
-    /// Writes `framing` into `fit`, `position_*` and `view_*`.
+    /// Writes `framing` into `fit`, `position_*` and `view_*` (like the generated setters, the
+    /// write happens here; the returned `Self` only continues the chain).
     #[inline]
-    #[must_use]
     pub fn framing(self, framing: Framing) -> Self {
         let (p, v) = (framing.position, framing.view_box);
         self.fit(framing.fit)

@@ -15,6 +15,7 @@ use nativeview_app::ReactiveRuntimeApp;
 pub use nativeview_backend_web::*;
 use nativeview_backend_web_runtime::{ReactiveWebApp, WebAppSession};
 use nativeview_engine::Viewport;
+#[cfg(feature = "ssr")]
 use nativeview_store::NodeStore;
 
 type WebTableRegistrar = Arc<dyn Fn(&mut WebTableRegistry) + Send + Sync>;
