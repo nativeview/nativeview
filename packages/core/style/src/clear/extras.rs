@@ -76,21 +76,25 @@ impl TypedStyle {
         node: NodeId,
         ov_extra: u64,
     ) {
+        let Some(ref extra) = self.extra else {
+            return;
+        };
         if !tx.store().has::<Scroll>(node) {
             return;
         }
+        let next_ex = next.and_then(|n| n.extra.as_deref());
         let drop_ox = (ov_extra & OVERRIDE_OVERSCROLL_X == 0)
-            && self.overscroll_behavior_x.is_some()
-            && next.is_none_or(|n| n.overscroll_behavior_x.is_none());
+            && extra.overscroll_behavior_x.is_some()
+            && next_ex.is_none_or(|n| n.overscroll_behavior_x.is_none());
         let drop_oy = (ov_extra & OVERRIDE_OVERSCROLL_Y == 0)
-            && self.overscroll_behavior_y.is_some()
-            && next.is_none_or(|n| n.overscroll_behavior_y.is_none());
+            && extra.overscroll_behavior_y.is_some()
+            && next_ex.is_none_or(|n| n.overscroll_behavior_y.is_none());
         let drop_oa = (ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0)
-            && self.overflow_anchor.is_some()
-            && next.is_none_or(|n| n.overflow_anchor.is_none());
+            && extra.overflow_anchor.is_some()
+            && next_ex.is_none_or(|n| n.overflow_anchor.is_none());
         let drop_fe = (ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0)
-            && self.fading_edge_length.is_some()
-            && next.is_none_or(|n| n.fading_edge_length.is_none());
+            && extra.fading_edge_length.is_some()
+            && next_ex.is_none_or(|n| n.fading_edge_length.is_none());
         if drop_ox || drop_oy || drop_oa || drop_fe {
             let mut sc = tx.edit::<Scroll>(node);
             if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
@@ -109,9 +113,16 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let Some(ref extra) = self.extra else {
+            return;
+        };
         let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-        for ext in self.extension.as_slice() {
-            if next.is_none_or(|n| !n.extension.contains_type_id(ext.ext_type_id())) {
+        for ext in extra.extension.as_slice() {
+            if next.is_none_or(|n| {
+                n.extra
+                    .as_deref()
+                    .is_none_or(|ne| !ne.extension.contains_type_id(ext.ext_type_id()))
+            }) {
                 ext.0.clear_from(tx, node, ov_channels);
             }
         }
@@ -128,21 +139,23 @@ impl TypedStyle {
         if !tx.store().has::<Interaction>(node) {
             return;
         }
+        let ex = self.extra.as_deref();
+        let next_ex = next.and_then(|n| n.extra.as_deref());
         let drop_cursor = (ov_extra & OVERRIDE_CURSOR == 0)
             && self.cursor.is_some()
             && next.is_none_or(|n| n.cursor.is_none());
         let drop_cap = (ov_extra & OVERRIDE_CAPTURE_MODE == 0)
-            && self.capture_mode.is_some()
-            && next.is_none_or(|n| n.capture_mode.is_none());
+            && ex.is_some_and(|e| e.capture_mode.is_some())
+            && next_ex.is_none_or(|n| n.capture_mode.is_none());
         let drop_ta = (ov_extra & OVERRIDE_TOUCH_ACTION == 0)
-            && self.touch_action.is_some()
-            && next.is_none_or(|n| n.touch_action.is_none());
+            && ex.is_some_and(|e| e.touch_action.is_some())
+            && next_ex.is_none_or(|n| n.touch_action.is_none());
         let drop_pe = (ov_extra & OVERRIDE_POINTER_EVENTS == 0)
             && self.pointer_events.is_some()
             && next.is_none_or(|n| n.pointer_events.is_none());
         let drop_group = (ov_extra & OVERRIDE_IS_GROUP == 0)
-            && self.is_group.is_some()
-            && next.is_none_or(|n| n.is_group.is_none());
+            && ex.is_some_and(|e| e.is_group.is_some())
+            && next_ex.is_none_or(|n| n.is_group.is_none());
         let drop_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
             && !self.state_rules().is_empty()
             && next.is_none_or(|n| n.state_rules().is_empty());
@@ -168,17 +181,21 @@ impl TypedStyle {
         overrides: Option<&StyleOverrideMask>,
         ov_extra: u64,
     ) {
+        let Some(ref extra) = self.extra else {
+            return;
+        };
         if !tx.store().has::<Responsive>(node) {
             return;
         }
-        let drop_show = self.show_on.is_some()
-            && next.is_none_or(|n| n.show_on.is_none())
+        let next_ex = next.and_then(|n| n.extra.as_deref());
+        let drop_show = extra.show_on.is_some()
+            && next_ex.is_none_or(|n| n.show_on.is_none())
             && overrides.is_none_or(|o| !o.has_show_on());
         let drop_rules = (ov_extra & OVERRIDE_RESPONSIVE == 0)
             && !self.responsive_rules().is_empty()
             && next.is_none_or(|n| n.responsive_rules().is_empty());
-        let drop_cname = self.container_name.is_some()
-            && next.is_none_or(|n| n.container_name.is_none());
+        let drop_cname = extra.container_name.is_some()
+            && next_ex.is_none_or(|n| n.container_name.is_none());
         let drop_crules = (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
             && !self.container_rules().is_empty()
             && next.is_none_or(|n| n.container_rules().is_empty());
@@ -190,11 +207,11 @@ impl TypedStyle {
             if drop_crules { row = row.container_rules(None); }
             let _ = row;
         }
-        if let Some(ref a) = self.anchor {
+        if let Some(ref a) = extra.anchor {
             let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
             let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
             if allow_decl || allow_pos {
-                let next_a = next.and_then(|n| n.anchor.as_deref());
+                let next_a = next_ex.and_then(|n| n.anchor.as_deref());
                 let drop_scope = allow_decl
                     && a.anchor_scope_all.is_some()
                     && next_a.is_none_or(|n| n.anchor_scope_all.is_none());

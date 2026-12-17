@@ -1,0 +1,173 @@
+//! Boxed cold-path storage ([`TypedStyleExtra`]), [`AnchorStyle`], and lazy [`ApplyHook`]
+//! helpers for [`crate::TypedStyle`].
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use nativeview_tables::filter::FilterList;
+use nativeview_tables::font_variation::FontVariations;
+use nativeview_tables::layout_ext::LayoutExt;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::shape::BoxShape;
+use nativeview_tables::tables::{
+    AnchorPlacement, AnchorSizeMatch, BoxShadow, Isolation, OverflowAnchor, OverscrollBehavior,
+    PointerCaptureMode, TouchAction,
+};
+use nativeview_tables::transform::Transform2D;
+
+use crate::apply::{ApplyLayoutExtFn, ApplyRulesFn};
+use crate::ext;
+use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStateRule};
+use crate::TextExt;
+
+/// Boxed optional element-anchoring style properties (`anchor-name`, `anchor-scope`,
+/// `position-anchor`, `anchor-fill` size matching, placement, and flip/shift flags).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnchorStyle {
+    /// Local or global `anchor-name` declared by this node.
+    pub anchor_name: Option<Cow<'static, str>>,
+    /// Target `position-anchor` name for an in-tree positioned element.
+    pub anchor_target: Option<Cow<'static, str>>,
+    /// Subtree anchor scoping (`anchor-scope: all`).
+    pub anchor_scope_all: Option<bool>,
+    /// Anchor dimension matching (`None`, `Width`, `Height`, or `Both` for `anchor-fill`).
+    pub anchor_size_match: Option<AnchorSizeMatch>,
+    /// Placement area relative to the target anchor (`Inset` or adjacent side/alignment).
+    pub anchor_placement: Option<AnchorPlacement>,
+    /// Main-axis gap in logical points for adjacent anchor placements.
+    pub anchor_offset_px: Option<f32>,
+    /// Enable collision flipping and `@container anchored(fallback: ...)` reporting.
+    pub anchor_flip: Option<bool>,
+    /// Enable viewport clamping shift.
+    pub anchor_shift: Option<bool>,
+}
+
+/// Internal function-pointer hook ignored by `PartialEq` so lazy apply paths stay invisible
+/// to style equality while letting LTO dead-strip unused subsystems (`LayoutExt`/Grid, staged rules).
+#[derive(Clone, Copy)]
+pub(crate) struct ApplyHook<F: Copy>(pub(crate) Option<F>);
+
+impl<F: Copy> Default for ApplyHook<F> {
+    #[inline]
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<F: Copy> PartialEq for ApplyHook<F> {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl<F: Copy> core::fmt::Debug for ApplyHook<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(if self.0.is_some() { "Some(..)" } else { "None" })
+    }
+}
+
+/// Boxed cold-path fields of [`crate::TypedStyle`], allocated on demand only when rarely-used
+/// visual, layout, interaction, or rule properties are configured.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TypedStyleExtra {
+    /// Explicit font family name or stack.
+    pub font_family: Option<Cow<'static, str>>,
+    /// OpenType variable-font axis settings (`font-variation-settings`).
+    pub font_variations: Option<FontVariations>,
+    /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
+    pub box_shadows: Option<Arc<[BoxShadow]>>,
+    /// `filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
+    pub filter: Option<Arc<FilterList>>,
+    /// `backdrop-filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
+    pub backdrop_filter: Option<Arc<FilterList>>,
+    /// Horizontal scroll-chaining / bounce overscroll behavior.
+    pub overscroll_behavior_x: Option<OverscrollBehavior>,
+    /// Vertical scroll-chaining / bounce overscroll behavior.
+    pub overscroll_behavior_y: Option<OverscrollBehavior>,
+    /// Scroll anchoring behavior when content above the viewport resizes.
+    pub overflow_anchor: Option<OverflowAnchor>,
+    /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
+    pub fading_edge_length: Option<f32>,
+    pub(crate) layout_ext: Option<Arc<LayoutExt>>,
+    pub(crate) extension: ext::StyleExtensions,
+    /// Explicit 2D affine transform (translate, scale, rotate, origin).
+    pub transform: Option<Transform2D>,
+    /// Gradient or multi-layer background fill overriding flat color.
+    pub background_fill: Option<BackgroundFill>,
+    /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
+    pub clip_path: Option<BoxShape>,
+    /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
+    pub border_shape: Option<BoxShape>,
+    /// Responsive visibility media query (`show_on`).
+    pub show_on: Option<MediaQuery>,
+    /// CSS `container-name` for named `@container` queries.
+    pub container_name: Option<Cow<'static, str>>,
+    /// Optional in-tree element anchoring (`anchor_name`, `anchor_scope`, `anchor_target`, `anchor-fill`).
+    pub anchor: Option<Box<AnchorStyle>>,
+    /// Out-of-line inherited typography: list markers (`list-style-*`, `::marker`), the line
+    /// clamp (`line-clamp`) and its `text-overflow` mark.
+    pub text_ext: Option<Box<TextExt>>,
+    pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
+    pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
+    /// Automatic pointer-capture policy on press.
+    pub capture_mode: Option<PointerCaptureMode>,
+    /// CSS `touch-action` gesture handoff mask.
+    pub touch_action: Option<TouchAction>,
+    /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
+    pub is_group: Option<bool>,
+    /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
+    pub isolation: Option<Isolation>,
+    pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
+    pub(crate) layout_ext_hook: ApplyHook<ApplyLayoutExtFn>,
+    pub(crate) rules_hook: ApplyHook<ApplyRulesFn>,
+}
+
+impl TypedStyleExtra {
+    /// Returns `true` when every cold field is unset.
+    pub fn is_empty(&self) -> bool {
+        self.font_family.is_none()
+            && self.font_variations.is_none()
+            && self.box_shadows.is_none()
+            && self.filter.is_none()
+            && self.backdrop_filter.is_none()
+            && self.overscroll_behavior_x.is_none()
+            && self.overscroll_behavior_y.is_none()
+            && self.overflow_anchor.is_none()
+            && self.fading_edge_length.is_none()
+            && self.layout_ext.is_none()
+            && self.extension.is_empty()
+            && self.transform.is_none()
+            && self.background_fill.is_none()
+            && self.clip_path.is_none()
+            && self.border_shape.is_none()
+            && self.show_on.is_none()
+            && self.container_name.is_none()
+            && self.anchor.is_none()
+            && self.text_ext.is_none()
+            && self.responsive.is_none()
+            && self.container_rules.is_none()
+            && self.capture_mode.is_none()
+            && self.touch_action.is_none()
+            && self.is_group.is_none()
+            && self.isolation.is_none()
+            && self.state_rules.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::TypedStyle;
+
+    #[test]
+    fn typed_style_stays_compact_on_stack() {
+        let size = core::mem::size_of::<TypedStyle>();
+        assert!(
+            size <= 256,
+            "TypedStyle must stay compact (<= 256 bytes, got {size} bytes) with cold fields boxed in TypedStyleExtra"
+        );
+        let plain = TypedStyle::col().padding(8.0).gap(4.0);
+        assert!(plain.extra.is_none(), "common styles must not allocate TypedStyleExtra");
+    }
+}

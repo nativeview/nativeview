@@ -65,18 +65,16 @@ impl TextExt {
 
 impl TypedStyle {
     fn text_ext_mut(&mut self) -> &mut TextExt {
-        self.text_ext.get_or_insert_with(Box::default)
+        self.extra_mut().text_ext.get_or_insert_with(Box::default)
     }
 
     /// Sets the marker counter style of list items (`list-style-type`).
-    #[inline]
     pub fn list_style_type(mut self, kind: ListStyleType) -> Self {
         self.text_ext_mut().list_kind = Some(kind);
         self
     }
 
     /// Sets where list item markers sit (`list-style-position`).
-    #[inline]
     pub fn list_style_position(mut self, position: ListStylePosition) -> Self {
         self.text_ext_mut().list_position = Some(position);
         self
@@ -85,14 +83,12 @@ impl TypedStyle {
     /// Sets a marker template (`::marker { content }`), e.g. `"Step {n}: "`: `{n}` becomes the
     /// item's counter in the list style type (`decimal` for `none`), the rest is literal. An empty
     /// template restores the default marker.
-    #[inline]
     pub fn list_marker(mut self, template: impl Into<Cow<'static, str>>) -> Self {
         self.text_ext_mut().marker = Some(template.into());
         self
     }
 
     /// Sets the marker color (`::marker { color }`).
-    #[inline]
     pub fn marker_color(mut self, color: ColorRgba) -> Self {
         self.text_ext_mut().marker_color = Some(color);
         self
@@ -100,7 +96,6 @@ impl TypedStyle {
 
     /// Clamps text to at most `lines` lines (`line-clamp`; `0` = unlimited). The cut is marked
     /// by [`Self::text_overflow`].
-    #[inline]
     pub fn max_lines(mut self, lines: u16) -> Self {
         self.text_ext_mut().max_lines = Some(NonZeroU16::new(lines));
         self
@@ -109,7 +104,6 @@ impl TypedStyle {
     /// Sets what marks the cut where [`Self::max_lines`] truncates text (`text-overflow`):
     /// [`TextOverflow::Ellipsis`] (default) or [`TextOverflow::Clip`]. For a custom string use
     /// [`Self::text_overflow_token`].
-    #[inline]
     pub fn text_overflow(mut self, mode: TextOverflow) -> Self {
         self.text_ext_mut().text_overflow = Some(mode);
         self
@@ -117,7 +111,6 @@ impl TypedStyle {
 
     /// Marks the cut where [`Self::max_lines`] truncates text with `token`, e.g. `"… more"`
     /// (`text-overflow: "<string>"`; an empty token clips).
-    #[inline]
     pub fn text_overflow_token(mut self, token: impl Into<Cow<'static, str>>) -> Self {
         let ext = self.text_ext_mut();
         ext.text_overflow = Some(TextOverflow::Token);
@@ -126,15 +119,15 @@ impl TypedStyle {
     }
 
     pub(crate) fn merge_text_ext(&mut self, other: &TypedStyle) {
-        if let Some(ref o) = other.text_ext {
+        if let Some(o) = other.text_ext_value() {
             self.text_ext_mut().merge_from(o);
         }
     }
 
     /// Writes the fields that differ from `prev` (all of them when `prev` is `None`).
     pub(crate) fn apply_text_ext(&self, prev: Option<&TypedStyle>, tx: &mut Transaction<'_>, node: NodeId) {
-        let Some(ref e) = self.text_ext else { return };
-        let p = prev.and_then(|p| p.text_ext.as_deref());
+        let Some(e) = self.text_ext_value() else { return };
+        let p = prev.and_then(TypedStyle::text_ext_value);
         macro_rules! apply {
             ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $conv:expr) => {
                 if let Some($v) = e.$f.clone().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
@@ -153,11 +146,11 @@ impl TypedStyle {
 
     /// Clears the fields `self` set that `next` no longer sets.
     pub(crate) fn clear_text_ext_diff(&self, next: Option<&TypedStyle>, tx: &mut Transaction<'_>, node: NodeId) {
-        let Some(ref e) = self.text_ext else { return };
+        let Some(e) = self.text_ext_value() else { return };
         if !tx.store().has::<Typography>(node) {
             return;
         }
-        let n = next.and_then(|n| n.text_ext.as_deref());
+        let n = next.and_then(TypedStyle::text_ext_value);
         macro_rules! clear {
             ($f:ident, $set:ident, $clear:ident $(, $($rest:tt)*)?) => {
                 if e.$f.is_some() && n.is_none_or(|n| n.$f.is_none()) {
@@ -172,7 +165,7 @@ impl TypedStyle {
     /// Adds the patchable fields to a state / responsive `patch`; returns `false` when a string
     /// field is set (strings do not travel in row patches).
     pub(crate) fn pack_text_ext(&self, patch: &mut RowPatch) -> bool {
-        let Some(ref e) = self.text_ext else { return true };
+        let Some(e) = self.text_ext_value() else { return true };
         macro_rules! pack {
             ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $conv:expr) => {
                 if let Some($v) = e.$f.clone() { patch.set(Typography::$prop, $conv); }

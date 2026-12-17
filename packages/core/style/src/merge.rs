@@ -29,21 +29,22 @@ impl TypedStyle {
     }
 
     #[inline]
-    pub(crate) const fn any_visual(&self) -> bool {
+    pub(crate) fn any_visual(&self) -> bool {
         (self.style_mask.bits() & S_VISUAL_BITS) != 0
-            || self.box_shadows.is_some()
             || self.overflow_axes != 0
-            || self.background_fill.is_some()
-            || self.clip_path.is_some()
-            || self.border_shape.is_some()
-            || self.filter.is_some()
-            || self.backdrop_filter.is_some()
+            || self.extra.as_deref().is_some_and(|e| {
+                e.box_shadows.is_some()
+                    || e.background_fill.is_some()
+                    || e.clip_path.is_some()
+                    || e.border_shape.is_some()
+                    || e.filter.is_some()
+                    || e.backdrop_filter.is_some()
+            })
     }
 
     #[inline]
-    pub(crate) const fn any_typography_non_mask(&self) -> bool {
-        self.font_family.is_some()
-            || self.line_height.is_some()
+    pub(crate) fn any_typography_non_mask(&self) -> bool {
+        self.line_height.is_some()
             || self.letter_spacing.is_some()
             || self.font_weight.is_some()
             || self.font_style.is_some()
@@ -53,12 +54,13 @@ impl TypedStyle {
             || self.text_decoration.is_some()
             || self.text_transform.is_some()
             || self.user_select.is_some()
-            || self.font_variations.is_some()
-            || self.text_ext.is_some()
+            || self.extra.as_deref().is_some_and(|e| {
+                e.font_family.is_some() || e.font_variations.is_some() || e.text_ext.is_some()
+            })
     }
 
     #[inline]
-    pub(crate) const fn any_typography(&self) -> bool {
+    pub(crate) fn any_typography(&self) -> bool {
         (self.style_mask.bits() & S_TYPO_BITS) != 0 || self.any_typography_non_mask()
     }
 
@@ -132,12 +134,11 @@ impl TypedStyle {
             if sm & S_FONT_SIZE != 0 { self.style.font_size = s.font_size; }
             self.style_mask |= sm;
             self.merge_extension(other, sm);
-        } else if !other.extension.is_empty() {
+        } else if other.has_extension() {
             self.merge_extension(other, 0);
         }
 
         if let Some(v) = other.flex_wrap { self.flex_wrap = Some(v); }
-        if let Some(ref v) = other.font_family { self.font_family = Some(v.clone()); }
         if let Some(v) = other.line_height { self.line_height = Some(v); }
         if let Some(v) = other.letter_spacing { self.letter_spacing = Some(v); }
         if let Some(v) = other.font_weight { self.font_weight = Some(v); }
@@ -148,10 +149,9 @@ impl TypedStyle {
         if let Some(v) = other.text_decoration { self.text_decoration = Some(v); }
         if let Some(v) = other.text_transform { self.text_transform = Some(v); }
         if let Some(v) = other.user_select { self.user_select = Some(v); }
-        if let Some(ref v) = other.font_variations { self.font_variations = Some(v.clone()); }
-        if let Some(ref v) = other.box_shadows { self.box_shadows = Some(Arc::clone(v)); }
-        if let Some(ref v) = other.filter { self.filter = Some(Arc::clone(v)); }
-        if let Some(ref v) = other.backdrop_filter { self.backdrop_filter = Some(Arc::clone(v)); }
+        if let Some(v) = other.cursor { self.cursor = Some(v); }
+        if let Some(v) = other.pointer_events { self.pointer_events = Some(v); }
+        if let Some(v) = other.visibility { self.visibility = Some(v); }
 
         if let Some((ox, oy)) = other.overflow {
             let other_axes = other.overflow_axes;
@@ -167,11 +167,28 @@ impl TypedStyle {
             }
         }
 
-        if let Some(v) = other.overscroll_behavior_x { self.overscroll_behavior_x = Some(v); }
-        if let Some(v) = other.overscroll_behavior_y { self.overscroll_behavior_y = Some(v); }
-        if let Some(v) = other.overflow_anchor { self.overflow_anchor = Some(v); }
-        if let Some(v) = other.fading_edge_length { self.fading_edge_length = Some(v); }
-        if let Some(ref other_ext) = other.layout_ext {
+        if let Some(ref other_ex) = other.extra {
+            self.merge_extra(other, other_ex, eff_dir);
+        } else if let Some(ref mut self_ex) = self.extra
+            && let Some(BoxShape::Rect { corners }) = &mut self_ex.border_shape
+        {
+            let sm = other.style_mask.bits();
+            for c in corners.iter_mut() {
+                if sm & S_BORDER_RADIUS != 0 { c.radius = DimCoord::px(other.style.border_radius); }
+                if sm & S_CORNER_CURVE != 0 { c.kind = corner_kind_for_curve(other.style.corner_curve); }
+            }
+        }
+        self
+    }
+
+    #[inline(never)]
+    fn merge_extra(
+        &mut self,
+        other: &TypedStyle,
+        other_ex: &crate::TypedStyleExtra,
+        eff_dir: Option<nativeview_tables::layout_ext::LayoutDirection>,
+    ) {
+        if let Some(ref other_ext) = other_ex.layout_ext {
             let em = other.layout_ext_mask.bits();
             if em != 0 {
                 if em & E_PAD_INLINE_ANY != 0 {
@@ -186,11 +203,21 @@ impl TypedStyle {
                 self.layout_ext_mask |= em;
             }
         }
-        if let Some(v) = other.transform { self.transform = Some(v); }
-        if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
-        if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
-        match (&mut self.border_shape, &other.border_shape) {
-            (dst, Some(v)) => *dst = Some(v.clone()),
+        let dst = self.extra_mut();
+        if let Some(ref v) = other_ex.font_family { dst.font_family = Some(v.clone()); }
+        if let Some(ref v) = other_ex.font_variations { dst.font_variations = Some(v.clone()); }
+        if let Some(ref v) = other_ex.box_shadows { dst.box_shadows = Some(Arc::clone(v)); }
+        if let Some(ref v) = other_ex.filter { dst.filter = Some(Arc::clone(v)); }
+        if let Some(ref v) = other_ex.backdrop_filter { dst.backdrop_filter = Some(Arc::clone(v)); }
+        if let Some(v) = other_ex.overscroll_behavior_x { dst.overscroll_behavior_x = Some(v); }
+        if let Some(v) = other_ex.overscroll_behavior_y { dst.overscroll_behavior_y = Some(v); }
+        if let Some(v) = other_ex.overflow_anchor { dst.overflow_anchor = Some(v); }
+        if let Some(v) = other_ex.fading_edge_length { dst.fading_edge_length = Some(v); }
+        if let Some(v) = other_ex.transform { dst.transform = Some(v); }
+        if let Some(ref v) = other_ex.background_fill { dst.background_fill = Some(v.clone()); }
+        if let Some(ref v) = other_ex.clip_path { dst.clip_path = Some(v.clone()); }
+        match (&mut dst.border_shape, &other_ex.border_shape) {
+            (dst_shape, Some(v)) => *dst_shape = Some(v.clone()),
             // An overlay that only sets `border_radius` / `corner_curve` must reshape an inherited
             // rect `border_shape`, exactly as the `radius` / `corner_curve` builders do.
             (Some(BoxShape::Rect { corners }), None) => {
@@ -202,34 +229,30 @@ impl TypedStyle {
             }
             (_, None) => {}
         }
-        if let Some(v) = other.show_on { self.show_on = Some(v); }
-        if let Some(ref v) = other.container_name { self.container_name = Some(v.clone()); }
-        if let Some(ref oa) = other.anchor {
-            let dst = self.anchor.get_or_insert_with(|| Box::new(crate::AnchorStyle::default()));
-            if let Some(ref v) = oa.anchor_name { dst.anchor_name = Some(v.clone()); }
-            if let Some(ref v) = oa.anchor_target { dst.anchor_target = Some(v.clone()); }
-            if let Some(v) = oa.anchor_scope_all { dst.anchor_scope_all = Some(v); }
-            if let Some(v) = oa.anchor_size_match { dst.anchor_size_match = Some(v); }
-            if let Some(v) = oa.anchor_placement { dst.anchor_placement = Some(v); }
-            if let Some(v) = oa.anchor_offset_px { dst.anchor_offset_px = Some(v); }
-            if let Some(v) = oa.anchor_flip { dst.anchor_flip = Some(v); }
-            if let Some(v) = oa.anchor_shift { dst.anchor_shift = Some(v); }
+        if let Some(v) = other_ex.show_on { dst.show_on = Some(v); }
+        if let Some(ref v) = other_ex.container_name { dst.container_name = Some(v.clone()); }
+        if let Some(ref oa) = other_ex.anchor {
+            let dst_a = dst.anchor.get_or_insert_with(|| Box::new(crate::AnchorStyle::default()));
+            if let Some(ref v) = oa.anchor_name { dst_a.anchor_name = Some(v.clone()); }
+            if let Some(ref v) = oa.anchor_target { dst_a.anchor_target = Some(v.clone()); }
+            if let Some(v) = oa.anchor_scope_all { dst_a.anchor_scope_all = Some(v); }
+            if let Some(v) = oa.anchor_size_match { dst_a.anchor_size_match = Some(v); }
+            if let Some(v) = oa.anchor_placement { dst_a.anchor_placement = Some(v); }
+            if let Some(v) = oa.anchor_offset_px { dst_a.anchor_offset_px = Some(v); }
+            if let Some(v) = oa.anchor_flip { dst_a.anchor_flip = Some(v); }
+            if let Some(v) = oa.anchor_shift { dst_a.anchor_shift = Some(v); }
+        }
+        if let Some(v) = other_ex.capture_mode { dst.capture_mode = Some(v); }
+        if let Some(v) = other_ex.touch_action { dst.touch_action = Some(v); }
+        if let Some(v) = other_ex.is_group { dst.is_group = Some(v); }
+        if let Some(v) = other_ex.isolation { dst.isolation = Some(v); }
+        merge_arc_rules(&mut dst.responsive, &other_ex.responsive);
+        merge_arc_rules(&mut dst.container_rules, &other_ex.container_rules);
+        merge_arc_rules(&mut dst.state_rules, &other_ex.state_rules);
+        if other_ex.rules_hook.0.is_some() {
+            dst.rules_hook = other_ex.rules_hook;
         }
         self.merge_text_ext(other);
-        merge_arc_rules(&mut self.responsive, &other.responsive);
-        merge_arc_rules(&mut self.container_rules, &other.container_rules);
-        if let Some(v) = other.cursor { self.cursor = Some(v); }
-        if let Some(v) = other.capture_mode { self.capture_mode = Some(v); }
-        if let Some(v) = other.touch_action { self.touch_action = Some(v); }
-        if let Some(v) = other.pointer_events { self.pointer_events = Some(v); }
-        if let Some(v) = other.is_group { self.is_group = Some(v); }
-        if let Some(v) = other.visibility { self.visibility = Some(v); }
-        if let Some(v) = other.isolation { self.isolation = Some(v); }
-        merge_arc_rules(&mut self.state_rules, &other.state_rules);
-        if other.rules_hook.0.is_some() {
-            self.rules_hook = other.rules_hook;
-        }
-        self
     }
 
     /// Fluent by-value counterpart to [`Self::merge`].

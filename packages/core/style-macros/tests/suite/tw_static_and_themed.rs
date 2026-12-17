@@ -39,8 +39,8 @@ fn static_fast_path_emits_non_themed_style_spec() {
     );
 
     let s = spec.resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(s.is_group, Some(true));
-    assert_eq!(s.container_name.as_deref(), Some("card"));
+    assert_eq!(s.is_group_value(), Some(true));
+    assert_eq!(s.container_name_value(), Some("card"));
     assert_eq!(s.layout_ext().map(|e| e.container_type), Some(ContainerType::InlineSize));
     assert_eq!(s.layout().flex_direction, FlexDirection::Row);
     assert_eq!(s.flex_wrap, Some(FlexWrap::Wrap));
@@ -75,20 +75,23 @@ fn static_fast_path_emits_non_themed_style_spec() {
     assert_eq!(s.overflow_wrap, Some(OverflowWrap::BreakWord));
     assert_eq!(s.user_select, Some(UserSelect::None));
     assert!((s.style().opacity - 0.75).abs() < 1e-5);
-    assert_eq!(s.box_shadows.as_deref().map(<[_]>::len), Some(0));
+    assert_eq!(s.box_shadows_value().map(<[_]>::len), Some(0));
     assert_eq!(s.overflow_value(), Some((Overflow::Hidden, Overflow::Hidden)));
-    assert_eq!(s.overscroll_behavior_x, Some(OverscrollBehavior::Contain));
+    assert_eq!(
+        s.extra().and_then(|e| e.overscroll_behavior_x),
+        Some(OverscrollBehavior::Contain)
+    );
     assert_eq!(s.cursor, Some(CursorKind::Pointer));
     assert_eq!(s.pointer_events, Some(PointerEvents::None));
-    assert_eq!(s.touch_action, Some(TouchAction::PAN_Y));
-    let tf = s.transform.expect("transform set");
+    assert_eq!(s.touch_action_value(), Some(TouchAction::PAN_Y));
+    let tf = s.transform_value().expect("transform set");
     assert!((tf.scale_x - 0.5).abs() < 1e-5);
     assert!((tf.scale_y - 1.5).abs() < 1e-5);
     assert!((tf.rotate_deg - 45.0).abs() < 1e-5);
     assert!((tf.translate_x - 10.0).abs() < 1e-5);
     assert!((tf.translate_y - 20.0).abs() < 1e-5);
     assert_eq!((tf.origin_x, tf.origin_y), (0.0, 0.0));
-    assert_eq!(s.isolation, Some(Isolation::Isolate));
+    assert_eq!(s.isolation_value(), Some(Isolation::Isolate));
     assert_eq!(s.visibility, Some(Visibility::Hidden));
 }
 
@@ -98,17 +101,17 @@ fn corner_shapes_and_per_corner_radii_compose_order_independently() {
 
     let a = tw!("rounded-xl corner-scoop").resolve(&ThemeValues::light(), &StyleEnv::default());
     let b = tw!("corner-scoop rounded-xl").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(a.border_shape, b.border_shape);
+    assert_eq!(a.border_shape_value(), b.border_shape_value());
     assert_eq!(
-        a.border_shape,
-        Some(BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
+        a.border_shape_value(),
+        Some(&BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
     );
 
     let c = tw!("rounded-[20px] corner-bevel").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(c.border_shape, Some(BoxShape::bevel(20.0)));
+    assert_eq!(c.border_shape_value(), Some(&BoxShape::bevel(20.0)));
 
     let d = tw!("corner-notch rounded-[16px]").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(d.border_shape, Some(BoxShape::notch(16.0)));
+    assert_eq!(d.border_shape_value(), Some(&BoxShape::notch(16.0)));
 
     let per = tw!(
         "rounded-tl-[18px] rounded-tr-[8px] rounded-br-none rounded-bl-[24px] \
@@ -116,8 +119,8 @@ fn corner_shapes_and_per_corner_radii_compose_order_independently() {
     )
     .resolve(&ThemeValues::light(), &StyleEnv::default());
     assert_eq!(
-        per.border_shape,
-        Some(BoxShape::Rect {
+        per.border_shape_value(),
+        Some(&BoxShape::Rect {
             corners: [
                 CornerSpec { radius: DimCoord::px(18.0), kind: CornerKind::Scoop },
                 CornerSpec { radius: DimCoord::px(8.0), kind: CornerKind::Bevel },
@@ -178,8 +181,8 @@ fn themed_utilities_resolve_tokens_density_text_scale_hairline_and_safe_area() {
     assert_eq!(s.style().background, expected_bg);
     assert_eq!(s.style().text_color, theme.color(SemanticColor::PrimaryForeground));
     assert!((s.style().font_size - LengthExpr::TextSize(SemanticTextSize::Sm).resolve_px(&theme, &env)).abs() < 1e-4);
-    assert_eq!(s.font_family.as_deref(), Some(theme.font_mono.as_ref()));
-    assert_eq!(s.box_shadows.as_deref().map(<[_]>::len), Some(theme.shadow(SemanticShadow::Md).len()));
+    assert_eq!(s.font_family_value(), Some(theme.font_mono.as_ref()));
+    assert_eq!(s.box_shadows_value().map(<[_]>::len), Some(theme.shadow(SemanticShadow::Md).len()));
 }
 
 #[test]
@@ -310,7 +313,7 @@ fn static_vs_themed_classification_and_edge_utilities_are_sound() {
     // -mt-2 with spacing_unit=4 * density_scale=1.5 => -12.0
     assert!((s_neg.layout().margin.top - (-12.0)).abs() < 1e-4);
     assert_eq!(s_neg.style().z_index.map(|z| z.0), Some(-10));
-    assert!((s_neg.transform.expect("transform").rotate_deg - (-45.0)).abs() < 1e-4);
+    assert!((s_neg.transform_value().expect("transform").rotate_deg - (-45.0)).abs() < 1e-4);
     assert_eq!(s_neg.white_space, Some(WhiteSpace::NoWrap));
     assert_eq!(s_neg.overflow_value(), Some((Overflow::Hidden, Overflow::Hidden)));
     // size-8 with spacing_unit=4 * density_scale=1.5 => 48.0 x 48.0

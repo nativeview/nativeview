@@ -169,17 +169,16 @@ impl TypedStyle {
     }
 
     /// CSS `container-name`: names this query container for `@container <name> (...)` rules.
-    #[inline]
     pub fn container_name(mut self, name: impl Into<std::borrow::Cow<'static, str>>) -> Self {
-        self.container_name = Some(name.into());
+        self.extra_mut().container_name = Some(name.into());
         self
     }
 
     // --- Element anchoring, subtree `anchor_scope`, `anchor-fill`, & fallback queries ---
 
-    #[inline]
     fn anchor_mut(&mut self) -> &mut crate::AnchorStyle {
-        self.anchor
+        self.extra_mut()
+            .anchor
             .get_or_insert_with(|| Box::new(crate::AnchorStyle::default()))
     }
 
@@ -408,7 +407,7 @@ impl TypedStyle {
     #[inline]
     pub fn direction_value(&self) -> Option<LayoutDirection> {
         if self.layout_ext_mask.contains(E_DIRECTION) {
-            self.layout_ext.as_deref().and_then(|e| e.direction)
+            self.layout_ext().and_then(|e| e.direction)
         } else {
             None
         }
@@ -446,7 +445,7 @@ impl TypedStyle {
         if (em & E_PAD_INLINE_ANY) != 0 {
             if clear_left != clear_right {
                 let lm = self.layout_mask.bits();
-                let (pad_start, pad_end) = self.layout_ext.as_deref().map_or((None, None), |e| {
+                let (pad_start, pad_end) = self.layout_ext().map_or((None, None), |e| {
                     (
                         ((em & E_PAD_INLINE_START) != 0).then_some(e.padding_inline.start).flatten(),
                         ((em & E_PAD_INLINE_END) != 0).then_some(e.padding_inline.end).flatten(),

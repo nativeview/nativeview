@@ -16,7 +16,7 @@ fn resolve(spec: nativeview_style::StyleSpec) -> TypedStyle {
 #[test]
 fn list_utilities_set_type_position_and_marker_color() {
     let s = resolve(tw!("list-decimal list-inside marker:text-red-500"));
-    let l = s.text_ext.as_deref().expect("list style");
+    let l = s.text_ext_value().expect("list style");
     assert_eq!(l.list_kind, Some(ListStyleType::Decimal));
     assert_eq!(l.list_position, Some(ListStylePosition::Inside));
     assert_eq!(l.marker_color, Some(ColorRgba::rgb(0xef, 0x44, 0x44)));
@@ -30,19 +30,19 @@ fn list_utilities_set_type_position_and_marker_color() {
         (tw!("list-[decimal-leading-zero]"), ListStyleType::DecimalLeadingZero),
         (tw!("list-[circle]"), ListStyleType::Circle),
     ] {
-        assert_eq!(resolve(spec).text_ext.and_then(|l| l.list_kind), Some(kind));
+        assert_eq!(resolve(spec).text_ext_value().and_then(|l| l.list_kind), Some(kind));
     }
     assert_eq!(
-        resolve(tw!("list-outside")).text_ext.and_then(|l| l.list_position),
+        resolve(tw!("list-outside")).text_ext_value().and_then(|l| l.list_position),
         Some(ListStylePosition::Outside)
     );
-    assert!(resolve(tw!("p-2")).text_ext.is_none());
+    assert!(resolve(tw!("p-2")).text_ext_value().is_none());
 }
 
 #[test]
 fn list_utilities_work_in_responsive_and_state_patches() {
     let s = resolve(tw!("list-disc md:list-decimal md:list-inside hover:marker:text-blue-500"));
-    assert_eq!(s.text_ext.as_deref().and_then(|l| l.list_kind), Some(ListStyleType::Disc));
+    assert_eq!(s.text_ext_value().and_then(|l| l.list_kind), Some(ListStyleType::Disc));
     assert_eq!(s.responsive_rules().len(), 1);
     assert_eq!(s.state_rules().len(), 1);
 }

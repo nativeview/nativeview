@@ -66,7 +66,7 @@ pub(crate) fn apply_layout_ext_hook(
     overrides: Option<&StyleOverrideMask>,
     phase: u8,
 ) {
-    let Some(ref ext) = style.layout_ext else {
+    let Some(ext) = style.extra.as_deref().and_then(|e| e.layout_ext.as_ref()) else {
         return;
     };
     let ov_lm = overrides.map_or(0, |o| o.layout.bits());
@@ -152,12 +152,13 @@ pub(crate) fn apply_layout_ext_hook(
         && let Some(ref g) = ext.grid
     {
         let same_ext_arc = prev
-            .and_then(|p| p.layout_ext.as_ref())
+            .and_then(|p| p.extra.as_deref())
+            .and_then(|e| e.layout_ext.as_ref())
             .is_some_and(|pe| Arc::ptr_eq(pe, ext));
         let prev_grid = if same_ext_arc {
             Some(g.as_ref())
         } else {
-            prev.and_then(|p| p.layout_ext.as_deref())
+            prev.and_then(|p| p.layout_ext())
                 .and_then(|e| e.grid.as_deref())
         };
         let prev_applied_em = prev.map_or(0, |p| p.layout_ext_mask.bits()) & !prev_ov_em;
@@ -212,15 +213,22 @@ pub(crate) fn apply_staged_rules(
     node: NodeId,
     overrides: Option<&StyleOverrideMask>,
 ) {
+    let Some(ref extra) = style.extra else {
+        return;
+    };
     let ov_extra = overrides.map_or(0, |o| o.extra);
     let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
+    let empty_state = None;
+    let empty_resp = None;
+    let empty_cont = None;
 
     if (ov_extra & OVERRIDE_STATE_RULES == 0)
-        && let Some(ref rules) = style.state_rules
+        && let Some(ref rules) = extra.state_rules
         && !rules.is_empty()
         && ((prev_ov_extra & OVERRIDE_STATE_RULES != 0)
             || !prev.is_some_and(|p| {
-                staged_rules_unchanged(p, style, &p.state_rules, &style.state_rules, |r| &r.patch)
+                let p_rules = p.extra.as_deref().map_or(&empty_state, |e| &e.state_rules);
+                staged_rules_unchanged(p, style, p_rules, &extra.state_rules, |r| &r.patch)
             }))
     {
         commit_staged_rules(
@@ -236,11 +244,12 @@ pub(crate) fn apply_staged_rules(
     }
 
     if (ov_extra & OVERRIDE_RESPONSIVE == 0)
-        && let Some(ref rules) = style.responsive
+        && let Some(ref rules) = extra.responsive
         && !rules.is_empty()
         && ((prev_ov_extra & OVERRIDE_RESPONSIVE != 0)
             || !prev.is_some_and(|p| {
-                staged_rules_unchanged(p, style, &p.responsive, &style.responsive, |r| &r.patch)
+                let p_rules = p.extra.as_deref().map_or(&empty_resp, |e| &e.responsive);
+                staged_rules_unchanged(p, style, p_rules, &extra.responsive, |r| &r.patch)
             }))
     {
         commit_staged_rules(
@@ -256,17 +265,12 @@ pub(crate) fn apply_staged_rules(
     }
 
     if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
-        && let Some(ref rules) = style.container_rules
+        && let Some(ref rules) = extra.container_rules
         && !rules.is_empty()
         && ((prev_ov_extra & OVERRIDE_CONTAINER_RULES != 0)
             || !prev.is_some_and(|p| {
-                staged_rules_unchanged(
-                    p,
-                    style,
-                    &p.container_rules,
-                    &style.container_rules,
-                    |r| &r.patch,
-                )
+                let p_rules = p.extra.as_deref().map_or(&empty_cont, |e| &e.container_rules);
+                staged_rules_unchanged(p, style, p_rules, &extra.container_rules, |r| &r.patch)
             }))
     {
         commit_staged_rules(

@@ -39,7 +39,6 @@ fn color_to_rgba(c: ColorRgba) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)
 }
 
-#[inline]
 fn write_transform(tx: &mut Transaction<'_>, node: NodeId, tf: Transform2D) {
     tx.edit::<Transform>(node)
         .translate_x(tf.translate_x)
@@ -51,7 +50,6 @@ fn write_transform(tx: &mut Transaction<'_>, node: NodeId, tf: Transform2D) {
         .origin_y(tf.origin_y);
 }
 
-#[inline]
 fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) {
     match q {
         Some(mq) => {
@@ -71,7 +69,6 @@ fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) 
 }
 
 impl ElementCore {
-    #[inline]
     pub(crate) fn set_style<M>(&mut self, prop: impl IntoProp<TypedStyle, M>) {
         match prop.into_static_or_prop() {
             Ok(style) => {
@@ -89,7 +86,6 @@ impl ElementCore {
         }
     }
 
-    #[inline]
     pub(crate) fn set_style_opt<M>(&mut self, prop: impl IntoOptProp<TypedStyle, M>) {
         match prop.into_static_or_opt_prop() {
             Ok(Some(style)) => {

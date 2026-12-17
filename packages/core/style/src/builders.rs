@@ -131,12 +131,13 @@ impl TypedStyle {
     /// If `border_shape` is already a [`crate::BoxShape::Rect`] (for example set via
     /// [`Self::corner_shape`] before `.radius(...)`), updates all four corners' radii while
     /// preserving their [`crate::CornerKind`].
-    #[inline]
     pub fn radius(mut self, radius: f32) -> Self {
         let r = Self::sanitize(radius).max(0.0);
         self.style.border_radius = r;
         self.style_mask |= S_BORDER_RADIUS;
-        if let Some(crate::BoxShape::Rect { ref mut corners }) = self.border_shape {
+        if let Some(ref mut extra) = self.extra
+            && let Some(crate::BoxShape::Rect { ref mut corners }) = extra.border_shape
+        {
             for c in corners.iter_mut() {
                 c.radius = crate::DimCoord::px(r);
             }
@@ -185,9 +186,8 @@ impl TypedStyle {
     // --- Typography / Shadow / Overflow ---
 
     /// Sets `font-family`.
-    #[inline]
     pub fn font_family(mut self, family: impl Into<Cow<'static, str>>) -> Self {
-        self.font_family = Some(family.into());
+        self.extra_mut().font_family = Some(family.into());
         self
     }
 
@@ -269,23 +269,22 @@ impl TypedStyle {
     }
 
     /// Sets the node's shadows (`[]` / `None` explicitly clears any previous shadows).
-    #[inline]
     pub fn box_shadows(mut self, shadows: impl IntoIterator<Item = BoxShadow>) -> Self {
         let mut iter = shadows.into_iter();
         let Some(first) = iter.next() else {
             static EMPTY: std::sync::LazyLock<Arc<[BoxShadow]>> =
                 std::sync::LazyLock::new(|| Arc::from([]));
-            self.box_shadows = Some(Arc::clone(&EMPTY));
+            self.extra_mut().box_shadows = Some(Arc::clone(&EMPTY));
             return self;
         };
-        self.box_shadows = Some(core::iter::once(first).chain(iter).collect::<Arc<[BoxShadow]>>());
+        self.extra_mut().box_shadows =
+            Some(core::iter::once(first).chain(iter).collect::<Arc<[BoxShadow]>>());
         self
     }
 
     /// Sets the node's shadows from a pre-shared `Arc<[BoxShadow]>` with zero heap allocations.
-    #[inline]
     pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
-        self.box_shadows = Some(shadows);
+        self.extra_mut().box_shadows = Some(shadows);
         self
     }
 
@@ -297,9 +296,8 @@ impl TypedStyle {
     }
 
     /// Sets CSS `isolation` stacking context policy (`Auto`, `Isolate`).
-    #[inline]
     pub fn isolation(mut self, isolation: Isolation) -> Self {
-        self.isolation = Some(isolation);
+        self.extra_mut().isolation = Some(isolation);
         self
     }
 
@@ -336,48 +334,46 @@ impl TypedStyle {
     }
 
     /// Sets both `overscroll-behavior-x` and `overscroll-behavior-y`.
-    #[inline]
     pub fn overscroll_behavior(mut self, mode: OverscrollBehavior) -> Self {
-        self.overscroll_behavior_x = Some(mode);
-        self.overscroll_behavior_y = Some(mode);
+        let ex = self.extra_mut();
+        ex.overscroll_behavior_x = Some(mode);
+        ex.overscroll_behavior_y = Some(mode);
         self
     }
 
     /// Sets `overscroll-behavior-x`.
-    #[inline]
     pub fn overscroll_behavior_x(mut self, mode: OverscrollBehavior) -> Self {
-        self.overscroll_behavior_x = Some(mode);
+        self.extra_mut().overscroll_behavior_x = Some(mode);
         self
     }
 
     /// Sets `overscroll-behavior-y`.
-    #[inline]
     pub fn overscroll_behavior_y(mut self, mode: OverscrollBehavior) -> Self {
-        self.overscroll_behavior_y = Some(mode);
+        self.extra_mut().overscroll_behavior_y = Some(mode);
         self
     }
 
     /// Sets `overflow-anchor`.
-    #[inline]
     pub fn overflow_anchor(mut self, mode: OverflowAnchor) -> Self {
-        self.overflow_anchor = Some(mode);
+        self.extra_mut().overflow_anchor = Some(mode);
         self
     }
 
     // --- Responsive visibility & `@media` style rules ---
 
     /// Shows this node only while `query` matches.
-    #[inline]
     pub fn show_on(mut self, query: MediaQuery) -> Self {
-        self.show_on = Some(query);
+        self.extra_mut().show_on = Some(query);
         self
     }
 
     /// Attaches a `@media` style rule applied while `query` matches.
-    #[inline]
     pub fn at(mut self, query: MediaQuery, patch: impl Into<PendingStylePatch>) -> Self {
         self.enable_rules_hook();
-        let rules = self.responsive.get_or_insert_with(|| Arc::new(Vec::new()));
+        let rules = self
+            .extra_mut()
+            .responsive
+            .get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingResponsiveRule {
             query,
             patch: patch.into(),
@@ -386,7 +382,6 @@ impl TypedStyle {
     }
 
     /// Fluent builder variant of [`Self::at`].
-    #[inline]
     pub fn at_with(
         self,
         query: MediaQuery,
@@ -399,7 +394,6 @@ impl TypedStyle {
 
     /// Applies `patch` while the nearest ancestor query container (see
     /// [`TypedStyle::container_type`]) matches `query`. Never matches without one.
-    #[inline]
     pub fn at_container(
         mut self,
         query: ContainerQuery,
@@ -407,6 +401,7 @@ impl TypedStyle {
     ) -> Self {
         self.enable_rules_hook();
         let rules = self
+            .extra_mut()
             .container_rules
             .get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingContainerRule {
@@ -418,7 +413,6 @@ impl TypedStyle {
     }
 
     /// Fluent builder variant of [`Self::at_container`].
-    #[inline]
     pub fn at_container_with(
         self,
         query: ContainerQuery,
@@ -429,7 +423,6 @@ impl TypedStyle {
 
     /// Applies `patch` while the nearest ancestor query container whose `container-name` equals
     /// `name` matches `query` (`@container <name> (...)`).
-    #[inline]
     pub fn at_named_container(
         mut self,
         name: impl Into<Arc<str>>,
@@ -438,6 +431,7 @@ impl TypedStyle {
     ) -> Self {
         self.enable_rules_hook();
         let rules = self
+            .extra_mut()
             .container_rules
             .get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingContainerRule {
@@ -487,9 +481,8 @@ impl TypedStyle {
     }
 
     /// Sets the automatic pointer-capture mode.
-    #[inline]
     pub fn capture_mode(mut self, mode: PointerCaptureMode) -> Self {
-        self.capture_mode = Some(mode);
+        self.extra_mut().capture_mode = Some(mode);
         self
     }
 
@@ -501,9 +494,8 @@ impl TypedStyle {
 
     /// CSS `touch-action`: the touch / pen gestures the core may take over from a contact that
     /// starts here (`TouchAction::NONE`: the app handles them all).
-    #[inline]
     pub fn touch_action(mut self, action: TouchAction) -> Self {
-        self.touch_action = Some(action);
+        self.extra_mut().touch_action = Some(action);
         self
     }
 

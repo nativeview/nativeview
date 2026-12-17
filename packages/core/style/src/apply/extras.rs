@@ -96,37 +96,40 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let Some(ref extra) = self.extra else {
+            return;
+        };
         let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
         let ov_extra = overrides.map_or(0, |o| o.extra);
         if (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
-            && let Some(ref shadows) = self.box_shadows
+            && let Some(ref shadows) = extra.box_shadows
         {
             let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
             tx.edit::<Visual>(node).box_shadows(bs.as_ref());
         }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
-            && let Some(ref fill) = self.background_fill
+            && let Some(ref fill) = extra.background_fill
         {
             tx.edit::<Visual>(node)
                 .background_fill(Some(&BackgroundFillRes(fill.clone())));
         }
         if (ov_extra & OVERRIDE_CLIP_PATH == 0)
-            && let Some(ref shape) = self.clip_path
+            && let Some(ref shape) = extra.clip_path
         {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).clip_path(res.as_ref());
         }
         if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
-            && let Some(ref shape) = self.border_shape
+            && let Some(ref shape) = extra.border_shape
         {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).border_shape(res.as_ref());
         }
-        if let Some(ref list) = self.filter {
+        if let Some(ref list) = extra.filter {
             tx.edit::<Visual>(node).filter(filter_res(list).as_ref());
         }
-        if let Some(ref list) = self.backdrop_filter {
+        if let Some(ref list) = extra.backdrop_filter {
             tx.edit::<Visual>(node).backdrop_filter(filter_res(list).as_ref());
         }
     }
@@ -140,53 +143,57 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let Some(ref extra) = self.extra else {
+            return;
+        };
+        let prev_ex = prev.and_then(|p| p.extra.as_deref());
         let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
         let ov_extra = overrides.map_or(0, |o| o.extra);
         let prev_ov_sm = prev_overrides.map_or(0, StyleOverrideMask::effective_style_bits);
         let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
 
         if (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
-            && let Some(ref shadows) = self.box_shadows
+            && let Some(ref shadows) = extra.box_shadows
             && ((prev_ov_extra & OVERRIDE_BOX_SHADOWS != 0)
-                || !prev.is_some_and(|p| arc_slice_eq(p.box_shadows.as_ref(), shadows)))
+                || !prev_ex.is_some_and(|p| arc_slice_eq(p.box_shadows.as_ref(), shadows)))
         {
             let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
             tx.edit::<Visual>(node).box_shadows(bs.as_ref());
         }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
-            && let Some(ref fill) = self.background_fill
+            && let Some(ref fill) = extra.background_fill
         {
             let prev_masked =
                 (prev_ov_sm & S_BG != 0) || (prev_ov_extra & OVERRIDE_BACKGROUND_FILL != 0);
-            if prev_masked || !prev.is_some_and(|p| p.background_fill.as_ref() == Some(fill)) {
+            if prev_masked || !prev_ex.is_some_and(|p| p.background_fill.as_ref() == Some(fill)) {
                 tx.edit::<Visual>(node)
                     .background_fill(Some(&BackgroundFillRes(fill.clone())));
             }
         }
         if (ov_extra & OVERRIDE_CLIP_PATH == 0)
-            && let Some(ref shape) = self.clip_path
+            && let Some(ref shape) = extra.clip_path
             && ((prev_ov_extra & OVERRIDE_CLIP_PATH != 0)
-                || !prev.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
+                || !prev_ex.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
         {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).clip_path(res.as_ref());
         }
         if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
-            && let Some(ref shape) = self.border_shape
+            && let Some(ref shape) = extra.border_shape
             && ((prev_ov_extra & OVERRIDE_BORDER_SHAPE != 0)
-                || !prev.is_some_and(|p| p.border_shape.as_ref() == Some(shape)))
+                || !prev_ex.is_some_and(|p| p.border_shape.as_ref() == Some(shape)))
         {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).border_shape(res.as_ref());
         }
-        if let Some(ref list) = self.filter
-            && prev.is_none_or(|p| p.filter.as_deref() != Some(&**list))
+        if let Some(ref list) = extra.filter
+            && prev_ex.is_none_or(|p| p.filter.as_deref() != Some(&**list))
         {
             tx.edit::<Visual>(node).filter(filter_res(list).as_ref());
         }
-        if let Some(ref list) = self.backdrop_filter
-            && prev.is_none_or(|p| p.backdrop_filter.as_deref() != Some(&**list))
+        if let Some(ref list) = extra.backdrop_filter
+            && prev_ex.is_none_or(|p| p.backdrop_filter.as_deref() != Some(&**list))
         {
             tx.edit::<Visual>(node).backdrop_filter(filter_res(list).as_ref());
         }
@@ -198,27 +205,30 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        if self.overscroll_behavior_x.is_some()
-            || self.overscroll_behavior_y.is_some()
-            || self.overflow_anchor.is_some()
-            || self.fading_edge_length.is_some()
-        {
-            self.apply_scroll_extras(tx, node, overrides);
-        }
-        if let Some(tf) = self.transform
-            && overrides.is_none_or(|o| !o.has_transform())
-        {
-            write_transform(tx, node, tf);
+        let ex = self.extra.as_deref();
+        if let Some(e) = ex {
+            if e.overscroll_behavior_x.is_some()
+                || e.overscroll_behavior_y.is_some()
+                || e.overflow_anchor.is_some()
+                || e.fading_edge_length.is_some()
+            {
+                self.apply_scroll_extras(tx, node, overrides);
+            }
+            if let Some(tf) = e.transform
+                && overrides.is_none_or(|o| !o.has_transform())
+            {
+                write_transform(tx, node, tf);
+            }
         }
         if self.cursor.is_some()
-            || self.capture_mode.is_some()
-            || self.touch_action.is_some()
             || self.pointer_events.is_some()
-            || self.is_group.is_some()
+            || ex.is_some_and(|e| {
+                e.capture_mode.is_some() || e.touch_action.is_some() || e.is_group.is_some()
+            })
         {
             self.apply_interaction_scalars(tx, node, overrides);
         }
-        if let Some(q) = self.show_on
+        if let Some(q) = ex.and_then(|e| e.show_on)
             && overrides.is_none_or(|o| !o.has_show_on())
         {
             let (w, env) = pack_media_query(q);
@@ -235,17 +245,20 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let Some(ref extra) = self.extra else {
+            return;
+        };
         let ov_extra = overrides.map_or(0, |o| o.extra);
-        let write_ox = self
+        let write_ox = extra
             .overscroll_behavior_x
             .filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
-        let write_oy = self
+        let write_oy = extra
             .overscroll_behavior_y
             .filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
-        let write_oa = self
+        let write_oa = extra
             .overflow_anchor
             .filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
-        let write_fe = self
+        let write_fe = extra
             .fading_edge_length
             .filter(|_| ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0);
         if write_ox.is_none() && write_oy.is_none() && write_oa.is_none() && write_fe.is_none() {
@@ -281,18 +294,21 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let ex = self.extra.as_deref();
         let ov_extra = overrides.map_or(0, |o| o.extra);
         let write_cursor = self.cursor.filter(|_| ov_extra & OVERRIDE_CURSOR == 0);
-        let write_cap = self
-            .capture_mode
+        let write_cap = ex
+            .and_then(|e| e.capture_mode)
             .filter(|_| ov_extra & OVERRIDE_CAPTURE_MODE == 0);
-        let write_ta = self
-            .touch_action
+        let write_ta = ex
+            .and_then(|e| e.touch_action)
             .filter(|_| ov_extra & OVERRIDE_TOUCH_ACTION == 0);
         let write_pe = self
             .pointer_events
             .filter(|_| ov_extra & OVERRIDE_POINTER_EVENTS == 0);
-        let write_group = self.is_group.filter(|_| ov_extra & OVERRIDE_IS_GROUP == 0);
+        let write_group = ex
+            .and_then(|e| e.is_group)
+            .filter(|_| ov_extra & OVERRIDE_IS_GROUP == 0);
         if write_cursor.is_none()
             && write_cap.is_none()
             && write_ta.is_none()
@@ -317,8 +333,9 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let Some(ref extra) = self.extra else { return; };
         let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-        for ext in self.extension.as_slice() {
+        for ext in extra.extension.as_slice() {
             ext.0.apply_to_tx(None, tx, node, ov_channels);
         }
     }
@@ -332,12 +349,15 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        let Some(ref extra) = self.extra else { return; };
         let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
         let prev_ov_channels =
             prev_overrides.map_or(0, StyleOverrideMask::effective_color_channels);
         let newly_unmasked = prev_ov_channels & !ov_channels;
-        for ext in self.extension.as_slice() {
-            let prev_match = prev.and_then(|p| p.extension.find_by_type_id(ext.ext_type_id()));
+        for ext in extra.extension.as_slice() {
+            let prev_match = prev
+                .and_then(|p| p.extra.as_deref())
+                .and_then(|p| p.extension.find_by_type_id(ext.ext_type_id()));
             let same_ext_arc = prev_match.is_some_and(|pe| Arc::ptr_eq(&pe.0, &ext.0));
             if newly_unmasked != 0 || !same_ext_arc {
                 let prev_ext = if newly_unmasked != 0 {
@@ -357,7 +377,7 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let Some(ref a) = self.anchor else { return; };
+        let Some(a) = self.anchor_value() else { return; };
         let ov_extra = overrides.map_or(0, |o| o.extra);
         let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
         let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
@@ -375,7 +395,7 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let Some(ref a) = self.anchor else { return; };
+        let Some(a) = self.anchor_value() else { return; };
         let ov_extra = overrides.map_or(0, |o| o.extra);
         let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
         let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
@@ -383,7 +403,7 @@ impl TypedStyle {
         let unmasked = (allow_decl && (prev_ov_extra & crate::OVERRIDE_ANCHOR_DECL != 0))
             || (allow_pos && (prev_ov_extra & crate::OVERRIDE_ANCHOR_POS != 0));
         if (allow_decl || allow_pos)
-            && (unmasked || !prev.is_some_and(|p| p.anchor.as_deref() == Some(a.as_ref())))
+            && (unmasked || !prev.is_some_and(|p| p.anchor_value() == Some(a)))
         {
             write_anchor_fields(a, tx, node, allow_decl, allow_pos);
         }

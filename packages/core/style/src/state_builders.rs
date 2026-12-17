@@ -39,28 +39,28 @@ macro_rules! state_rule_builders {
 
 impl TypedStyle {
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
-    #[inline]
     pub fn group(mut self) -> Self {
-        self.is_group = Some(true);
+        self.extra_mut().is_group = Some(true);
         self
     }
 
     /// Explicitly sets whether this node acts as a `group` ancestor (`Interaction::is_group`).
-    #[inline]
     pub fn is_group(mut self, group: bool) -> Self {
-        self.is_group = Some(group);
+        self.extra_mut().is_group = Some(group);
         self
     }
 
     /// Attaches a style patch activated while interaction `state` holds.
-    #[inline]
     pub fn on_state(
         mut self,
         state: InteractionState,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
         self.enable_rules_hook();
-        let rules = self.state_rules.get_or_insert_with(|| Arc::new(Vec::new()));
+        let rules = self
+            .extra_mut()
+            .state_rules
+            .get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingStateRule {
             state,
             patch: patch.into(),

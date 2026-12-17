@@ -6,9 +6,9 @@ use nativeview_tables::shape::{BoxShape, CornerKind, CornerSpec};
 use nativeview_tables::tables::CornerCurve;
 
 fn rect_corners(s: &TypedStyle) -> [CornerSpec; 4] {
-    match s.border_shape {
-        Some(BoxShape::Rect { corners }) => corners,
-        ref other => panic!("expected rect border_shape, got {other:?}"),
+    match s.border_shape_value() {
+        Some(BoxShape::Rect { corners }) => *corners,
+        other => panic!("expected rect border_shape, got {other:?}"),
     }
 }
 
@@ -26,7 +26,10 @@ fn merge_propagates_overlay_radius_and_curve_into_rect_border_shape() {
 
     // Merge result equals applying the same builders on the base directly.
     let both = base.clone().merged(&TypedStyle::new().radius(12.0).squircle());
-    assert_eq!(both.border_shape, base.clone().radius(12.0).squircle().border_shape);
+    assert_eq!(
+        both.border_shape_value(),
+        base.clone().radius(12.0).squircle().border_shape_value()
+    );
 
     // Overlay without radius/curve leaves the shape untouched; an overlay shape replaces it.
     assert_eq!(base.clone().merged(&TypedStyle::new().opacity(0.5)).border_shape, base.border_shape);

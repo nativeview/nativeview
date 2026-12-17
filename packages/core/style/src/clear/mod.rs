@@ -52,38 +52,43 @@ impl TypedStyle {
         }
 
         let ov_extra = overrides.map_or(0, |o| o.extra);
-
-        if self.overscroll_behavior_x.is_some()
-            || self.overscroll_behavior_y.is_some()
-            || self.overflow_anchor.is_some()
-            || self.fading_edge_length.is_some()
-        {
-            self.clear_scroll_diff(next, tx, node, ov_extra);
-        }
-        if !self.extension.is_empty() {
-            self.clear_extensions_diff(next, tx, node, overrides);
-        }
-        if self.transform.is_some()
-            && next.is_none_or(|n| n.transform.is_none())
-            && overrides.is_none_or(|o| !o.has_transform())
-        {
-            tx.detach::<Transform>(node);
+        let ex = self.extra.as_deref();
+        if let Some(e) = ex {
+            if e.overscroll_behavior_x.is_some()
+                || e.overscroll_behavior_y.is_some()
+                || e.overflow_anchor.is_some()
+                || e.fading_edge_length.is_some()
+            {
+                self.clear_scroll_diff(next, tx, node, ov_extra);
+            }
+            if !e.extension.is_empty() {
+                self.clear_extensions_diff(next, tx, node, overrides);
+            }
+            if e.transform.is_some()
+                && next.is_none_or(|n| n.transform_value().is_none())
+                && overrides.is_none_or(|o| !o.has_transform())
+            {
+                tx.detach::<Transform>(node);
+            }
         }
         if self.cursor.is_some()
-            || self.capture_mode.is_some()
-            || self.touch_action.is_some()
             || self.pointer_events.is_some()
-            || self.is_group.is_some()
-            || !self.state_rules().is_empty()
+            || ex.is_some_and(|e| {
+                e.capture_mode.is_some()
+                    || e.touch_action.is_some()
+                    || e.is_group.is_some()
+                    || e.state_rules.as_ref().is_some_and(|r| !r.is_empty())
+            })
         {
             self.clear_interaction_diff(next, tx, node, ov_extra);
         }
-        if self.show_on.is_some()
-            || !self.responsive_rules().is_empty()
-            || self.container_name.is_some()
-            || self.anchor.is_some()
-            || !self.container_rules().is_empty()
-        {
+        if ex.is_some_and(|e| {
+            e.show_on.is_some()
+                || e.responsive.as_ref().is_some_and(|r| !r.is_empty())
+                || e.container_name.is_some()
+                || e.anchor.is_some()
+                || e.container_rules.as_ref().is_some_and(|r| !r.is_empty())
+        }) {
             self.clear_responsive_diff(next, tx, node, overrides, ov_extra);
         }
     }
@@ -249,23 +254,28 @@ impl TypedStyle {
             | (u8::from(ov_extra & OVERRIDE_OVERFLOW_Y != 0) * OV_Y);
         let next_ov = next.map_or(0, |n| n.overflow_axes);
         let dropped_ov = (self.overflow_axes & !next_ov) & !ov_axes;
+        let ex = self.extra.as_deref();
+        let next_ex = next.and_then(|n| n.extra.as_deref());
         let drop_shadows = (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
-            && self.box_shadows.is_some()
-            && next.is_none_or(|n| n.box_shadows.is_none());
+            && ex.is_some_and(|e| e.box_shadows.is_some())
+            && next_ex.is_none_or(|n| n.box_shadows.is_none());
         let drop_fill = (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
-            && self.background_fill.is_some()
-            && next.is_none_or(|n| n.background_fill.is_none());
+            && ex.is_some_and(|e| e.background_fill.is_some())
+            && next_ex.is_none_or(|n| n.background_fill.is_none());
         let drop_clip = (ov_extra & OVERRIDE_CLIP_PATH == 0)
-            && self.clip_path.is_some()
-            && next.is_none_or(|n| n.clip_path.is_none());
+            && ex.is_some_and(|e| e.clip_path.is_some())
+            && next_ex.is_none_or(|n| n.clip_path.is_none());
         let drop_border_shape = (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
-            && self.border_shape.is_some()
-            && next.is_none_or(|n| n.border_shape.is_none());
-        let drop_filter = self.filter.is_some() && next.is_none_or(|n| n.filter.is_none());
-        let drop_backdrop = self.backdrop_filter.is_some() && next.is_none_or(|n| n.backdrop_filter.is_none());
+            && ex.is_some_and(|e| e.border_shape.is_some())
+            && next_ex.is_none_or(|n| n.border_shape.is_none());
+        let drop_filter = ex.is_some_and(|e| e.filter.is_some())
+            && next_ex.is_none_or(|n| n.filter.is_none());
+        let drop_backdrop = ex.is_some_and(|e| e.backdrop_filter.is_some())
+            && next_ex.is_none_or(|n| n.backdrop_filter.is_none());
         let drop_vis = self.visibility.is_some() && next.is_none_or(|n| n.visibility.is_none());
-        let drop_iso = self.isolation.is_some() && next.is_none_or(|n| n.isolation.is_none());
+        let drop_iso = ex.is_some_and(|e| e.isolation.is_some())
+            && next_ex.is_none_or(|n| n.isolation.is_none());
         if dropped == 0
             && dropped_ov == 0
             && !drop_shadows
@@ -332,9 +342,11 @@ impl TypedStyle {
         let dropped_size = (self.style_mask.bits() & S_FONT_SIZE != 0)
             && (next_sm & S_FONT_SIZE == 0)
             && (ov_sm & S_FONT_SIZE == 0);
+        let ex = self.extra.as_deref();
+        let next_ex = next.and_then(|n| n.extra.as_deref());
         let drop_ff = (ov_extra & OVERRIDE_FONT_FAMILY == 0)
-            && self.font_family.is_some()
-            && next.is_none_or(|n| n.font_family.is_none());
+            && ex.is_some_and(|e| e.font_family.is_some())
+            && next_ex.is_none_or(|n| n.font_family.is_none());
         let drop_lh = (ov_extra & OVERRIDE_LINE_HEIGHT == 0)
             && self.line_height.is_some()
             && next.is_none_or(|n| n.line_height.is_none());
@@ -366,8 +378,8 @@ impl TypedStyle {
             && self.user_select.is_some()
             && next.is_none_or(|n| n.user_select.is_none());
         let drop_fv = (ov_extra & OVERRIDE_FONT_VARIATIONS == 0)
-            && self.font_variations.is_some()
-            && next.is_none_or(|n| n.font_variations.is_none());
+            && ex.is_some_and(|e| e.font_variations.is_some())
+            && next_ex.is_none_or(|n| n.font_variations.is_none());
         if !(dropped_color
             || dropped_size
             || drop_ff

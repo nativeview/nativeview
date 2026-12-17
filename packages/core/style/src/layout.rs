@@ -430,7 +430,7 @@ impl TypedStyle {
 
         if (em & E_PAD_INLINE_ANY) == 0 {
             let (prev_l, prev_r) = if (em & E_PAD_PHYS_X) != 0 {
-                self.layout_ext.as_deref().map_or((0.0, 0.0), |e| e.padding_phys_x)
+                self.layout_ext().map_or((0.0, 0.0), |e| e.padding_phys_x)
             } else {
                 (0.0, 0.0)
             };
@@ -448,7 +448,7 @@ impl TypedStyle {
             return self;
         }
 
-        let (pad_start, pad_end, prev_l, prev_r) = match self.layout_ext.as_deref() {
+        let (pad_start, pad_end, prev_l, prev_r) = match self.layout_ext() {
             Some(ext) => (
                 ((em & E_PAD_INLINE_START) != 0).then_some(ext.padding_inline.start).flatten(),
                 ((em & E_PAD_INLINE_END) != 0).then_some(ext.padding_inline.end).flatten(),

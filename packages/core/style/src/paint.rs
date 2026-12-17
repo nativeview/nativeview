@@ -24,49 +24,43 @@ use crate::TypedStyle;
 impl TypedStyle {
     /// Sets a typed [`BackgroundFill`] (`Solid`, `WideSolid`, `Linear`, or `Radial`) with zero CSS
     /// string serialization.
-    #[inline]
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
-        self.background_fill = Some(fill);
+        self.extra_mut().background_fill = Some(fill);
         self
     }
 
     /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
     /// `Linear Display P3`) with zero dense-table word overhead.
-    #[inline]
     pub fn background_wide(mut self, color: WideColor) -> Self {
-        self.background_fill = Some(BackgroundFill::wide_solid(color));
+        self.extra_mut().background_fill = Some(BackgroundFill::wide_solid(color));
         self
     }
 
     /// Sets a Display P3 wide-gamut solid background fill (`r, g, b` in Display P3, `a` in `0..=1`).
-    #[inline]
     pub fn background_display_p3(self, r: f32, g: f32, b: f32, a: f32) -> Self {
         self.background_wide(WideColor::display_p3_alpha(r, g, b, a))
     }
 
     /// Sets OpenType variable-font axis settings (`font-variation-settings`).
-    #[inline]
     pub fn font_variations(mut self, variations: FontVariations) -> Self {
-        self.font_variations = Some(variations);
+        self.extra_mut().font_variations = Some(variations);
         self
     }
 
     /// Sets or updates a single OpenType variable-font axis (e.g. `FontAxisTag::WGHT`, `650.0`).
-    #[inline]
     pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
-        upsert_font_variation(&mut self.font_variations, tag, value);
+        upsert_font_variation(&mut self.extra_mut().font_variations, tag, value);
         self
     }
 
     /// Sets a typed CSS-aligned [`LinearGradient`] (`0°` = bottom->top, `90°` = left->right,
     /// `180°` = top->bottom).
-    #[inline]
     pub fn linear_gradient(
         mut self,
         angle_deg: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
-        self.background_fill = Some(BackgroundFill::Linear(LinearGradient::new(
+        self.extra_mut().background_fill = Some(BackgroundFill::Linear(LinearGradient::new(
             angle_deg, stops,
         )));
         self
@@ -74,7 +68,6 @@ impl TypedStyle {
 
     /// Sets a typed [`RadialGradient`] with normalized center (`0.0..=1.0`) and `radius`
     /// relative to box half-extent.
-    #[inline]
     pub fn radial_gradient(
         mut self,
         center_x: f32,
@@ -82,7 +75,7 @@ impl TypedStyle {
         radius: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
-        self.background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
+        self.extra_mut().background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
             center_x, center_y, radius, stops,
         )));
         self
@@ -96,11 +89,12 @@ impl TypedStyle {
     }
 
     /// Sets corner rounding curve (`CornerCurve::Circular` vs `CornerCurve::Continuous` squircle).
-    #[inline]
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
         self.style.corner_curve = curve;
         self.style_mask |= S_CORNER_CURVE;
-        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
+        if let Some(ref mut extra) = self.extra
+            && let Some(BoxShape::Rect { ref mut corners }) = extra.border_shape
+        {
             let kind = corner_kind_for_curve(curve);
             for c in corners.iter_mut() {
                 c.kind = kind;
@@ -130,31 +124,27 @@ impl TypedStyle {
     }
 
     /// Sets a typed CSS `clip-path` basic shape ([`BoxShape`]) with zero string serialization.
-    #[inline]
     pub fn clip_path(mut self, shape: BoxShape) -> Self {
-        self.clip_path = Some(shape);
+        self.extra_mut().clip_path = Some(shape);
         self
     }
 
     /// Sets a unified [`BoxShape`] redefining fill, inner border, shadow, outline, overflow clip,
     /// and hit-testing geometry.
-    #[inline]
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
-        self.border_shape = Some(shape);
+        self.extra_mut().border_shape = Some(shape);
         self
     }
 
     /// Sets the [`CornerKind`] for all four corners, promoting `border_shape` to a
     /// [`BoxShape::Rect`] while preserving any previously configured `border_radius`.
-    #[inline]
     pub fn corner_shape(mut self, kind: CornerKind) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.corner_shape(kind));
+        self.extra_mut().border_shape = Some(base.corner_shape(kind));
         self
     }
 
     /// Sets explicit per-corner specifications `[TL, TR, BR, BL]` on `border_shape`.
-    #[inline]
     pub fn corners(
         mut self,
         tl: CornerSpec,
@@ -162,76 +152,69 @@ impl TypedStyle {
         br: CornerSpec,
         bl: CornerSpec,
     ) -> Self {
-        self.border_shape = Some(BoxShape::corners(tl, tr, br, bl));
+        self.extra_mut().border_shape = Some(BoxShape::corners(tl, tr, br, bl));
         self
     }
 
     /// Overrides the corner radius (logical px) of a single [`Corner`], promoting `border_shape`
     /// to a [`BoxShape::Rect`] while preserving existing radii and corner kinds.
-    #[inline]
     pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
         let shape = self.take_or_promote_border_shape();
-        self.border_shape = Some(set_shape_corner_radius(shape, corner, radius));
+        self.extra_mut().border_shape = Some(set_shape_corner_radius(shape, corner, radius));
         self
     }
 
     /// Overrides the [`CornerKind`] of a single [`Corner`], promoting `border_shape` to a
     /// [`BoxShape::Rect`] while preserving existing radii and other corners' kinds.
-    #[inline]
     pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
         let shape = self.take_or_promote_border_shape();
-        self.border_shape = Some(set_shape_corner_kind(shape, corner, kind));
+        self.extra_mut().border_shape = Some(set_shape_corner_kind(shape, corner, kind));
         self
     }
 
     /// Carves a concave [`Cutout`] out of one box [`Corner`], preserving existing corner radii.
-    #[inline]
     pub fn cutout(mut self, corner: Corner, cutout: Cutout) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.cutout(corner, cutout));
+        self.extra_mut().border_shape = Some(base.cutout(corner, cutout));
         self
     }
 
     /// Carves a concave [`EdgeNotch`] along one box [`Side`], preserving existing corner radii.
-    #[inline]
     pub fn edge_notch(mut self, side: Side, notch: EdgeNotch) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.edge_notch(side, notch));
+        self.extra_mut().border_shape = Some(base.edge_notch(side, notch));
         self
     }
 
     /// Adds a triangular [`Callout`] arrow along one box [`Side`], preserving existing corner radii.
-    #[inline]
     pub fn callout(mut self, side: Side, callout: Callout) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.callout(side, callout));
+        self.extra_mut().border_shape = Some(base.callout(side, callout));
         self
     }
 
-    #[inline]
     fn take_or_promote_border_shape(&mut self) -> BoxShape {
-        let shape = self.border_shape.take();
+        let shape = self.extra.as_deref_mut().and_then(|e| e.border_shape.take());
         RuleBase { shape: shape.as_ref(), ..self.rule_base() }.to_shape()
     }
 
     /// The base values state/conditional rule edits (`border_shape` corners, filter functions)
     /// start from.
-    #[inline]
     pub(crate) fn rule_base(&self) -> RuleBase<'_> {
         let mask = self.style_mask.bits();
+        let ex = self.extra.as_deref();
         RuleBase {
-            shape: self.border_shape.as_ref(),
+            shape: ex.and_then(|e| e.border_shape.as_ref()),
             radius: if mask & S_BORDER_RADIUS != 0 { self.style.border_radius.max(0.0) } else { 0.0 },
             curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
-            filter: self.filter.as_deref(),
-            backdrop_filter: self.backdrop_filter.as_deref(),
+            filter: ex.and_then(|e| e.filter.as_deref()),
+            backdrop_filter: ex.and_then(|e| e.backdrop_filter.as_deref()),
         }
     }
 
     /// Sets scroll container `fadingEdgeLength` in logical pixels (`0.0` disables fading edges).
-    #[inline]
     pub fn fading_edge_length(mut self, dp: f32) -> Self {
-        self.fading_edge_length = Some(Self::sanitize(dp).max(0.0));
+        self.extra_mut().fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
     }
 

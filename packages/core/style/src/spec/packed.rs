@@ -245,7 +245,7 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
     }
 
     let em = style.layout_ext_mask.bits();
-    if let Some(ref ext) = style.layout_ext {
+    if let Some(ext) = style.layout_ext() {
         if em & E_LAYOUT_TABLE_BITS != 0 {
             if em & E_DISPLAY != 0 { patch.set(Layout::DISPLAY, ext.display); }
             if em & E_POSITION != 0 { patch.set(Layout::POSITION, ext.position); }
@@ -347,7 +347,7 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
         if style.overflow_axes & OV_Y != 0 { patch.set(Visual::OVERFLOW_Y, oy); }
     }
     if let Some(v) = style.visibility { patch.set(Visual::VISIBILITY, v); }
-    if let Some(iso) = style.isolation { patch.set(Visual::ISOLATION, iso); }
+    if let Some(iso) = style.isolation_value() { patch.set(Visual::ISOLATION, iso); }
 
     let tm = style.style_mask.bits() & S_TYPO_BITS;
     if tm & S_TEXT_COLOR != 0 { patch.set(Typography::COLOR, Rgba::from(style.style.text_color)); }
@@ -366,48 +366,48 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
         pure = false;
     }
 
-    if let Some(tf) = style.transform {
-        patch.set(Transform::TRANSLATE_X, tf.translate_x);
-        patch.set(Transform::TRANSLATE_Y, tf.translate_y);
-        patch.set(Transform::SCALE_X, tf.scale_x);
-        patch.set(Transform::SCALE_Y, tf.scale_y);
-        patch.set(Transform::ROTATE_DEG, tf.rotate_deg);
-        patch.set(Transform::ORIGIN_X, tf.origin_x);
-        patch.set(Transform::ORIGIN_Y, tf.origin_y);
-    }
-
     if let Some(c) = style.cursor { patch.set(Interaction::CURSOR, c); }
-    if let Some(cm) = style.capture_mode { patch.set(Interaction::CAPTURE_MODE, cm); }
-    if let Some(ta) = style.touch_action { patch.set(Interaction::TOUCH_ACTION, ta); }
     if let Some(pe) = style.pointer_events { patch.set(Interaction::POINTER_EVENTS, Some(pe)); }
-    if let Some(g) = style.is_group { patch.set(Interaction::IS_GROUP, g); }
 
-    if let Some(q) = style.show_on {
-        let (w, env) = pack_media_query(q);
-        patch.set(Responsive::SHOW_ON_WIDTHS, w);
-        patch.set(Responsive::SHOW_ON_ENV, env);
-    }
-
-    if style.font_family.is_some()
-        || style.font_variations.is_some()
-        || style.box_shadows.is_some()
-        || style.filter.is_some()
-        || style.backdrop_filter.is_some()
-        || style.background_fill.is_some()
-        || style.clip_path.is_some()
-        || style.border_shape.is_some()
-        || style.overscroll_behavior_x.is_some()
-        || style.overscroll_behavior_y.is_some()
-        || style.overflow_anchor.is_some()
-        || style.fading_edge_length.is_some()
-        || !style.extension.is_empty()
-        || style.container_name.is_some()
-        || style.anchor.is_some()
-        || style.state_rules.as_ref().is_some_and(|r| !r.is_empty())
-        || style.responsive.as_ref().is_some_and(|r| !r.is_empty())
-        || style.container_rules.as_ref().is_some_and(|r| !r.is_empty())
-    {
-        pure = false;
+    if let Some(ref extra) = style.extra {
+        if let Some(tf) = extra.transform {
+            patch.set(Transform::TRANSLATE_X, tf.translate_x);
+            patch.set(Transform::TRANSLATE_Y, tf.translate_y);
+            patch.set(Transform::SCALE_X, tf.scale_x);
+            patch.set(Transform::SCALE_Y, tf.scale_y);
+            patch.set(Transform::ROTATE_DEG, tf.rotate_deg);
+            patch.set(Transform::ORIGIN_X, tf.origin_x);
+            patch.set(Transform::ORIGIN_Y, tf.origin_y);
+        }
+        if let Some(cm) = extra.capture_mode { patch.set(Interaction::CAPTURE_MODE, cm); }
+        if let Some(ta) = extra.touch_action { patch.set(Interaction::TOUCH_ACTION, ta); }
+        if let Some(g) = extra.is_group { patch.set(Interaction::IS_GROUP, g); }
+        if let Some(q) = extra.show_on {
+            let (w, env) = pack_media_query(q);
+            patch.set(Responsive::SHOW_ON_WIDTHS, w);
+            patch.set(Responsive::SHOW_ON_ENV, env);
+        }
+        if extra.font_family.is_some()
+            || extra.font_variations.is_some()
+            || extra.box_shadows.is_some()
+            || extra.filter.is_some()
+            || extra.backdrop_filter.is_some()
+            || extra.background_fill.is_some()
+            || extra.clip_path.is_some()
+            || extra.border_shape.is_some()
+            || extra.overscroll_behavior_x.is_some()
+            || extra.overscroll_behavior_y.is_some()
+            || extra.overflow_anchor.is_some()
+            || extra.fading_edge_length.is_some()
+            || !extra.extension.is_empty()
+            || extra.container_name.is_some()
+            || extra.anchor.is_some()
+            || extra.state_rules.as_ref().is_some_and(|r| !r.is_empty())
+            || extra.responsive.as_ref().is_some_and(|r| !r.is_empty())
+            || extra.container_rules.as_ref().is_some_and(|r| !r.is_empty())
+        {
+            pure = false;
+        }
     }
 
     (patch, pure)

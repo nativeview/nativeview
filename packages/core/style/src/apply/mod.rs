@@ -35,13 +35,15 @@ pub(crate) use hooks::{
 impl TypedStyle {
     #[inline(always)]
     fn debug_assert_lazy_hooks(&self) {
-        debug_assert!(self.layout_ext.is_none() || self.layout_ext_hook.0.is_some());
-        debug_assert!(
-            (self.state_rules.is_none()
-                && self.responsive.is_none()
-                && self.container_rules.is_none())
-                || self.rules_hook.0.is_some()
-        );
+        if let Some(ref extra) = self.extra {
+            debug_assert!(extra.layout_ext.is_none() || extra.layout_ext_hook.0.is_some());
+            debug_assert!(
+                (extra.state_rules.is_none()
+                    && extra.responsive.is_none()
+                    && extra.container_rules.is_none())
+                    || extra.rules_hook.0.is_some()
+            );
+        }
     }
 
     /// Writes only the `{Layout, Visual, Typography}` tables selected by `layers` into `node`
@@ -156,7 +158,7 @@ impl TypedStyle {
             let _ = row;
         }
 
-        if let Some(hook) = self.layout_ext_hook.0 {
+        if let Some(hook) = self.extra.as_deref().and_then(|e| e.layout_ext_hook.0) {
             hook(self, None, None, tx, node, overrides, EXT_PHASE_LAYOUT);
         }
     }
@@ -198,17 +200,21 @@ impl TypedStyle {
             let _ = vis;
         }
         if let Some(v) = self.visibility { tx.edit::<Visual>(node).visibility(v); }
-        if let Some(iso) = self.isolation { tx.edit::<Visual>(node).isolation(iso); }
+        if let Some(iso) = self.extra.as_deref().and_then(|e| e.isolation) {
+            tx.edit::<Visual>(node).isolation(iso);
+        }
     }
 
     #[inline]
     fn has_visual_extras(&self) -> bool {
-        self.box_shadows.is_some()
-            || self.background_fill.is_some()
-            || self.clip_path.is_some()
-            || self.border_shape.is_some()
-            || self.filter.is_some()
-            || self.backdrop_filter.is_some()
+        self.extra.as_deref().is_some_and(|e| {
+            e.box_shadows.is_some()
+                || e.background_fill.is_some()
+                || e.clip_path.is_some()
+                || e.border_shape.is_some()
+                || e.filter.is_some()
+                || e.backdrop_filter.is_some()
+        })
     }
 
     fn apply_visual_layer_initial(
@@ -293,10 +299,10 @@ impl TypedStyle {
     ) {
         let ov_extra = overrides.map_or(0, |o| o.extra);
         let write_ff = (ov_extra & OVERRIDE_FONT_FAMILY == 0)
-            .then_some(self.font_family.as_deref())
+            .then_some(self.extra.as_deref().and_then(|e| e.font_family.as_deref()))
             .flatten();
         let write_fv = (ov_extra & OVERRIDE_FONT_VARIATIONS == 0)
-            .then_some(self.font_variations.as_ref())
+            .then_some(self.extra.as_deref().and_then(|e| e.font_variations.as_ref()))
             .flatten();
         self.apply_typography_fields(tx, node, overrides, write_ff, write_fv);
     }
@@ -312,19 +318,23 @@ impl TypedStyle {
         let ov_extra = overrides.map_or(0, |o| o.extra);
         let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
         let write_ff = (ov_extra & OVERRIDE_FONT_FAMILY == 0)
-            .then_some(self.font_family.as_ref())
+            .then_some(self.extra.as_deref().and_then(|e| e.font_family.as_ref()))
             .flatten()
             .filter(|ff| {
                 (prev_ov_extra & OVERRIDE_FONT_FAMILY != 0)
-                    || !prev.is_some_and(|p| p.font_family.as_ref() == Some(*ff))
+                    || !prev.is_some_and(|p| {
+                        p.extra.as_deref().and_then(|e| e.font_family.as_ref()) == Some(*ff)
+                    })
             })
             .map(|ff| ff.as_ref());
         let write_fv = (ov_extra & OVERRIDE_FONT_VARIATIONS == 0)
-            .then_some(self.font_variations.as_ref())
+            .then_some(self.extra.as_deref().and_then(|e| e.font_variations.as_ref()))
             .flatten()
             .filter(|fv| {
                 (prev_ov_extra & OVERRIDE_FONT_VARIATIONS != 0)
-                    || !prev.is_some_and(|p| p.font_variations.as_ref() == Some(*fv))
+                    || !prev.is_some_and(|p| {
+                        p.extra.as_deref().and_then(|e| e.font_variations.as_ref()) == Some(*fv)
+                    })
             });
         self.apply_typography_fields(tx, node, overrides, write_ff, write_fv);
     }
@@ -354,22 +364,27 @@ impl TypedStyle {
             nativeview_tables::STYLE_LAYER_ALL,
             overrides,
         );
-        if let Some(hook) = self.layout_ext_hook.0 {
+        self.apply_tail_scalars(tx, node, overrides);
+        let Some(ref extra) = self.extra else {
+            return;
+        };
+        if let Some(hook) = extra.layout_ext_hook.0 {
             hook(self, None, None, tx, node, overrides, EXT_PHASE_GRID);
         }
-        self.apply_tail_scalars(tx, node, overrides);
-        if !self.extension.is_empty() {
+        if !extra.extension.is_empty() {
             self.apply_extensions_initial(tx, node, overrides);
         }
-        if let Some(ref cname) = self.container_name {
+        if let Some(ref cname) = extra.container_name {
             tx.edit::<nativeview_tables::tables::Responsive>(node)
                 .container_name(cname.as_ref());
         }
-        if self.anchor.is_some() {
+        if extra.anchor.is_some() {
             self.apply_anchor_initial(tx, node, overrides);
         }
-        self.apply_text_ext(None, tx, node);
-        if let Some(hook) = self.rules_hook.0 {
+        if extra.text_ext.is_some() {
+            self.apply_text_ext(None, tx, node);
+        }
+        if let Some(hook) = extra.rules_hook.0 {
             hook(self, None, None, tx, node, overrides);
         }
     }
@@ -411,7 +426,11 @@ impl TypedStyle {
             nativeview_tables::STYLE_LAYER_ALL,
             overrides,
         );
-        if let Some(hook) = self.layout_ext_hook.0 {
+        self.apply_tail_scalars(tx, node, overrides);
+        let Some(ref extra) = self.extra else {
+            return;
+        };
+        if let Some(hook) = extra.layout_ext_hook.0 {
             hook(
                 self,
                 prev,
@@ -422,21 +441,22 @@ impl TypedStyle {
                 EXT_PHASE_GRID,
             );
         }
-        self.apply_tail_scalars(tx, node, overrides);
-        if !self.extension.is_empty() {
+        if !extra.extension.is_empty() {
             self.apply_extensions_diff(prev, prev_overrides, tx, node, overrides);
         }
-        if let Some(ref cname) = self.container_name
-            && !prev.is_some_and(|p| p.container_name.as_deref() == Some(cname.as_ref()))
+        if let Some(ref cname) = extra.container_name
+            && !prev.is_some_and(|p| p.container_name_value() == Some(cname.as_ref()))
         {
             tx.edit::<nativeview_tables::tables::Responsive>(node)
                 .container_name(cname.as_ref());
         }
-        if self.anchor.is_some() {
+        if extra.anchor.is_some() {
             self.apply_anchor_diff(prev, prev_overrides, tx, node, overrides);
         }
-        self.apply_text_ext(prev, tx, node);
-        if let Some(hook) = self.rules_hook.0 {
+        if extra.text_ext.is_some() {
+            self.apply_text_ext(prev, tx, node);
+        }
+        if let Some(hook) = extra.rules_hook.0 {
             hook(self, prev, prev_overrides, tx, node, overrides);
         }
     }

@@ -80,6 +80,7 @@ mod apply;
 mod builders;
 mod clear;
 mod ext;
+mod extra;
 mod filter;
 mod layout;
 mod layout_ext;
@@ -119,6 +120,8 @@ pub use tokens::{
 pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };
+pub use extra::{AnchorStyle, TypedStyleExtra};
+pub(crate) use extra::ApplyHook;
 pub use text_ext::TextExt;
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 #[cfg(feature = "physics")]
@@ -162,21 +165,16 @@ pub use nativeview_tables::shape::{
 pub use nativeview_tables::tables::Side;
 pub use nativeview_tables::filter::{ColorMatrix, Filter, FilterList};
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::Length;
-use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
-    AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Isolation, Overflow,
-    OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode,
-    PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction, UserSelect, Visibility,
-    WhiteSpace,
+    BoxShadow, FlexWrap, FontStyle, Isolation, Overflow, OverflowWrap, PointerEvents, TextAlign,
+    TextDecoration, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -198,52 +196,12 @@ impl From<MediaQuery> for ShowOn {
     }
 }
 
-/// Boxed optional element-anchoring style properties (`anchor-name`, `anchor-scope`,
-/// `position-anchor`, `anchor-fill` size matching, placement, and flip/shift flags).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct AnchorStyle {
-    /// Local or global `anchor-name` declared by this node.
-    pub anchor_name: Option<Cow<'static, str>>,
-    /// Target `position-anchor` name for an in-tree positioned element.
-    pub anchor_target: Option<Cow<'static, str>>,
-    /// Subtree anchor scoping (`anchor-scope: all`).
-    pub anchor_scope_all: Option<bool>,
-    /// Anchor dimension matching (`None`, `Width`, `Height`, or `Both` for `anchor-fill`).
-    pub anchor_size_match: Option<AnchorSizeMatch>,
-    /// Placement area relative to the target anchor (`Inset` or adjacent side/alignment).
-    pub anchor_placement: Option<AnchorPlacement>,
-    /// Main-axis gap in logical points for adjacent anchor placements.
-    pub anchor_offset_px: Option<f32>,
-    /// Enable collision flipping and `@container anchored(fallback: ...)` reporting.
-    pub anchor_flip: Option<bool>,
-    /// Enable viewport clamping shift.
-    pub anchor_shift: Option<bool>,
-}
-
-/// Internal function-pointer hook ignored by `PartialEq` so lazy apply paths stay invisible
-/// to style equality while letting LTO dead-strip unused subsystems (`LayoutExt`/Grid, staged rules).
-#[derive(Clone, Copy)]
-pub(crate) struct ApplyHook<F: Copy>(pub(crate) Option<F>);
-
-impl<F: Copy> PartialEq for ApplyHook<F> {
-    #[inline]
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-impl<F: Copy> core::fmt::Debug for ApplyHook<F> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(if self.0.is_some() { "Some(..)" } else { "None" })
-    }
-}
-
 /// Direct binary layout + visual + typography + interaction + responsive style payload.
 ///
 /// Writes directly into `NodeStore` word tables (`Layout`, `Visual`, `Typography`, `Transform`,
 /// `Interaction`, `Responsive`, `GridLayout`, `GridItem`, `Scroll`) without formatting or parsing
 /// any CSS strings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct TypedStyle {
     pub(crate) layout: LayoutSnapshot,
     pub(crate) style: VisualSnapshot,
@@ -251,10 +209,9 @@ pub struct TypedStyle {
     pub(crate) style_mask: StyleMask,
     pub(crate) layout_ext_mask: LayoutExtMask,
     pub(crate) overflow_axes: u8,
+    pub(crate) overflow: Option<(Overflow, Overflow)>,
     /// Flex container wrapping mode (`nowrap`, `wrap`, `wrap-reverse`).
     pub flex_wrap: Option<FlexWrap>,
-    /// Explicit font family name or stack.
-    pub font_family: Option<Cow<'static, str>>,
     /// Line height as points or percentage ratio.
     pub line_height: Option<Length>,
     /// CSS `letter-spacing` in logical pixels (px).
@@ -275,62 +232,47 @@ pub struct TypedStyle {
     pub text_transform: Option<TextTransform>,
     /// Text selection policy (`Auto`, `None`, `Text`, `All`).
     pub user_select: Option<UserSelect>,
-    /// OpenType variable-font axis settings (`font-variation-settings`).
-    pub font_variations: Option<FontVariations>,
-    /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
-    pub box_shadows: Option<Arc<[BoxShadow]>>,
-    /// `filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
-    pub filter: Option<Arc<FilterList>>,
-    /// `backdrop-filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
-    pub backdrop_filter: Option<Arc<FilterList>>,
-    pub(crate) overflow: Option<(Overflow, Overflow)>,
-    /// Horizontal scroll-chaining / bounce overscroll behavior.
-    pub overscroll_behavior_x: Option<OverscrollBehavior>,
-    /// Vertical scroll-chaining / bounce overscroll behavior.
-    pub overscroll_behavior_y: Option<OverscrollBehavior>,
-    /// Scroll anchoring behavior when content above the viewport resizes.
-    pub overflow_anchor: Option<OverflowAnchor>,
-    /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
-    pub fading_edge_length: Option<f32>,
-    pub(crate) layout_ext: Option<Arc<LayoutExt>>,
-    pub(crate) extension: ext::StyleExtensions,
-    /// Explicit 2D affine transform (translate, scale, rotate, origin).
-    pub transform: Option<Transform2D>,
-    /// Gradient or multi-layer background fill overriding flat color.
-    pub background_fill: Option<BackgroundFill>,
-    /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
-    pub clip_path: Option<BoxShape>,
-    /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
-    pub border_shape: Option<BoxShape>,
-    /// Responsive visibility media query (`show_on`).
-    pub show_on: Option<MediaQuery>,
-    /// CSS `container-name` for named `@container` queries.
-    pub container_name: Option<Cow<'static, str>>,
-    /// Optional in-tree element anchoring (`anchor_name`, `anchor_scope`, `anchor_target`, `anchor-fill`).
-    pub anchor: Option<Box<AnchorStyle>>,
-    /// Out-of-line inherited typography: list markers (`list-style-*`, `::marker`), the line
-    /// clamp (`line-clamp`) and its `text-overflow` mark.
-    pub text_ext: Option<Box<TextExt>>,
-    pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
-    pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
     /// Pointer cursor shape when hovering this node.
     pub cursor: Option<CursorKind>,
-    /// Automatic pointer-capture policy on press.
-    pub capture_mode: Option<PointerCaptureMode>,
-    /// CSS `touch-action` gesture handoff mask.
-    pub touch_action: Option<TouchAction>,
     /// Pointer hit-testing participation (`Auto` or `None`).
     pub pointer_events: Option<PointerEvents>,
-    /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
-    pub is_group: Option<bool>,
     /// Inherited CSS `visibility` (`Visible`, `Hidden`, `Inherit`).
     pub visibility: Option<Visibility>,
-    /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
-    pub isolation: Option<Isolation>,
-    pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
     pub(crate) semantic_colors: SemanticColorBindings,
-    pub(crate) layout_ext_hook: ApplyHook<apply::ApplyLayoutExtFn>,
-    pub(crate) rules_hook: ApplyHook<apply::ApplyRulesFn>,
+    /// Boxed cold-path style properties (`None` for 0-alloc common styles).
+    pub extra: Option<Box<TypedStyleExtra>>,
+}
+
+impl PartialEq for TypedStyle {
+    fn eq(&self, other: &Self) -> bool {
+        self.layout == other.layout
+            && self.style == other.style
+            && self.layout_mask == other.layout_mask
+            && self.style_mask == other.style_mask
+            && self.layout_ext_mask == other.layout_ext_mask
+            && self.overflow_axes == other.overflow_axes
+            && self.overflow == other.overflow
+            && self.flex_wrap == other.flex_wrap
+            && self.line_height == other.line_height
+            && self.letter_spacing == other.letter_spacing
+            && self.font_weight == other.font_weight
+            && self.font_style == other.font_style
+            && self.text_align == other.text_align
+            && self.white_space == other.white_space
+            && self.overflow_wrap == other.overflow_wrap
+            && self.text_decoration == other.text_decoration
+            && self.text_transform == other.text_transform
+            && self.user_select == other.user_select
+            && self.cursor == other.cursor
+            && self.pointer_events == other.pointer_events
+            && self.visibility == other.visibility
+            && self.semantic_colors == other.semantic_colors
+            && match (&self.extra, &other.extra) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a == b,
+                (Some(e), None) | (None, Some(e)) => e.is_empty(),
+            }
+    }
 }
 
 impl Default for TypedStyle {
@@ -355,8 +297,8 @@ impl TypedStyle {
             style_mask: StyleMask::EMPTY,
             layout_ext_mask: LayoutExtMask::EMPTY,
             overflow_axes: 0,
+            overflow: None,
             flex_wrap: None,
-            font_family: None,
             line_height: None,
             letter_spacing: None,
             font_weight: None,
@@ -367,38 +309,11 @@ impl TypedStyle {
             text_decoration: None,
             text_transform: None,
             user_select: None,
-            font_variations: None,
-            box_shadows: None,
-            filter: None,
-            backdrop_filter: None,
-            overflow: None,
-            overscroll_behavior_x: None,
-            overscroll_behavior_y: None,
-            overflow_anchor: None,
-            fading_edge_length: None,
-            layout_ext: None,
-            extension: ext::StyleExtensions::Empty,
-            transform: None,
-            background_fill: None,
-            clip_path: None,
-            border_shape: None,
-            show_on: None,
-            container_name: None,
-            anchor: None,
-            text_ext: None,
-            responsive: None,
-            container_rules: None,
             cursor: None,
-            capture_mode: None,
-            touch_action: None,
             pointer_events: None,
-            is_group: None,
             visibility: None,
-            isolation: None,
-            state_rules: None,
             semantic_colors: SemanticColorBindings::EMPTY,
-            layout_ext_hook: ApplyHook(None),
-            rules_hook: ApplyHook(None),
+            extra: None,
         }
     }
 
@@ -459,47 +374,151 @@ impl TypedStyle {
         self.overflow
     }
 
+    /// Read-only view of the boxed cold-path style properties, if allocated.
+    #[inline]
+    pub fn extra(&self) -> Option<&TypedStyleExtra> {
+        self.extra.as_deref()
+    }
+
+    #[inline(never)]
+    pub(crate) fn extra_mut(&mut self) -> &mut TypedStyleExtra {
+        self.extra.get_or_insert_with(Box::default)
+    }
+
     /// Read-only view of extended layout properties (mutate via builder methods so field masks
     /// stay in sync).
     #[inline]
     pub fn layout_ext(&self) -> Option<&LayoutExt> {
-        self.layout_ext.as_deref()
+        self.extra.as_deref().and_then(|e| e.layout_ext.as_deref())
     }
 
     /// Read-only slice of attached interaction-state rules (empty when unset).
     #[inline]
     pub fn state_rules(&self) -> &[PendingStateRule] {
-        self.state_rules.as_deref().map_or(&[], Vec::as_slice)
+        self.extra
+            .as_deref()
+            .and_then(|e| e.state_rules.as_deref())
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Read-only slice of attached `@media` responsive rules (empty when unset).
     #[inline]
     pub fn responsive_rules(&self) -> &[PendingResponsiveRule] {
-        self.responsive.as_deref().map_or(&[], Vec::as_slice)
+        self.extra
+            .as_deref()
+            .and_then(|e| e.responsive.as_deref())
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Read-only slice of attached `@container` rules (empty when unset).
     #[inline]
     pub fn container_rules(&self) -> &[PendingContainerRule] {
-        self.container_rules.as_deref().map_or(&[], Vec::as_slice)
+        self.extra
+            .as_deref()
+            .and_then(|e| e.container_rules.as_deref())
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Borrows the underlying `Arc` holding interaction-state rules when allocated.
     #[inline]
     pub fn state_rules_arc(&self) -> Option<&Arc<Vec<PendingStateRule>>> {
-        self.state_rules.as_ref()
+        self.extra.as_deref().and_then(|e| e.state_rules.as_ref())
     }
 
     /// Borrows the underlying `Arc` holding `@media` responsive rules when allocated.
     #[inline]
     pub fn responsive_rules_arc(&self) -> Option<&Arc<Vec<PendingResponsiveRule>>> {
-        self.responsive.as_ref()
+        self.extra.as_deref().and_then(|e| e.responsive.as_ref())
     }
 
     /// Borrows the underlying `Arc` holding `@container` rules when allocated.
     #[inline]
     pub fn container_rules_arc(&self) -> Option<&Arc<Vec<PendingContainerRule>>> {
-        self.container_rules.as_ref()
+        self.extra
+            .as_deref()
+            .and_then(|e| e.container_rules.as_ref())
+    }
+
+    /// Read-only view of `font_family` when set.
+    #[inline]
+    pub fn font_family_value(&self) -> Option<&str> {
+        self.extra.as_deref().and_then(|e| e.font_family.as_deref())
+    }
+
+    /// Read-only view of `box_shadows` when set.
+    #[inline]
+    pub fn box_shadows_value(&self) -> Option<&[BoxShadow]> {
+        self.extra.as_deref().and_then(|e| e.box_shadows.as_deref())
+    }
+
+    /// Read-only view of `filter` when set.
+    #[inline]
+    pub fn filter_value(&self) -> Option<&FilterList> {
+        self.extra.as_deref().and_then(|e| e.filter.as_deref())
+    }
+
+    /// Read-only view of `backdrop_filter` when set.
+    #[inline]
+    pub fn backdrop_filter_value(&self) -> Option<&FilterList> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.backdrop_filter.as_deref())
+    }
+
+    /// Read-only view of `transform` when set.
+    #[inline]
+    pub fn transform_value(&self) -> Option<Transform2D> {
+        self.extra.as_deref().and_then(|e| e.transform)
+    }
+
+    /// Read-only view of `border_shape` when set.
+    #[inline]
+    pub fn border_shape_value(&self) -> Option<&BoxShape> {
+        self.extra.as_deref().and_then(|e| e.border_shape.as_ref())
+    }
+
+    /// Read-only view of `clip_path` when set.
+    #[inline]
+    pub fn clip_path_value(&self) -> Option<&BoxShape> {
+        self.extra.as_deref().and_then(|e| e.clip_path.as_ref())
+    }
+
+    /// Read-only view of `container_name` when set.
+    #[inline]
+    pub fn container_name_value(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.container_name.as_deref())
+    }
+
+    /// Read-only view of `text_ext` when set.
+    #[inline]
+    pub fn text_ext_value(&self) -> Option<&TextExt> {
+        self.extra.as_deref().and_then(|e| e.text_ext.as_deref())
+    }
+
+    /// Read-only view of `anchor` when set.
+    #[inline]
+    pub fn anchor_value(&self) -> Option<&AnchorStyle> {
+        self.extra.as_deref().and_then(|e| e.anchor.as_deref())
+    }
+
+    /// Read-only view of `is_group` when set.
+    #[inline]
+    pub fn is_group_value(&self) -> Option<bool> {
+        self.extra.as_deref().and_then(|e| e.is_group)
+    }
+
+    /// Read-only view of `touch_action` when set.
+    #[inline]
+    pub fn touch_action_value(&self) -> Option<TouchAction> {
+        self.extra.as_deref().and_then(|e| e.touch_action)
+    }
+
+    /// Read-only view of `isolation` when set.
+    #[inline]
+    pub fn isolation_value(&self) -> Option<Isolation> {
+        self.extra.as_deref().and_then(|e| e.isolation)
     }
 
     #[inline]
@@ -521,18 +540,20 @@ impl TypedStyle {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     pub(crate) fn ext_mut(&mut self) -> &mut LayoutExt {
-        self.layout_ext_hook = ApplyHook(Some(apply::apply_layout_ext_hook));
+        let extra = self.extra_mut();
+        extra.layout_ext_hook = ApplyHook(Some(apply::apply_layout_ext_hook));
         Arc::make_mut(
-            self.layout_ext
+            extra
+                .layout_ext
                 .get_or_insert_with(|| Arc::new(LayoutExt::default())),
         )
     }
 
     #[inline]
     pub(crate) fn enable_rules_hook(&mut self) {
-        self.rules_hook = ApplyHook(Some(apply::apply_staged_rules));
+        self.extra_mut().rules_hook = ApplyHook(Some(apply::apply_staged_rules));
     }
 }
 

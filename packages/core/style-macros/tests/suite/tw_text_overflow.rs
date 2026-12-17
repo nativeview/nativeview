@@ -15,7 +15,7 @@ fn resolve(spec: nativeview_style::StyleSpec) -> TypedStyle {
 }
 
 fn ext(spec: nativeview_style::StyleSpec) -> nativeview_style::TextExt {
-    *resolve(spec).text_ext.expect("text ext")
+    resolve(spec).text_ext_value().expect("text ext").clone()
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn clamp_and_overflow_utilities() {
 fn truncate_is_a_one_line_ellipsis_clamp() {
     let s = resolve(tw!("truncate"));
     assert_eq!(s.white_space, Some(WhiteSpace::NoWrap));
-    let e = s.text_ext.as_deref().unwrap();
+    let e = s.text_ext_value().unwrap();
     assert_eq!(e.max_lines, Some(NonZeroU16::new(1)));
     assert_eq!(e.text_overflow, Some(TextOverflow::Ellipsis));
     // A later token keeps the one-line clamp.

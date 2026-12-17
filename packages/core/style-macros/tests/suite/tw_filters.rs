@@ -12,11 +12,11 @@ fn resolve(spec: nativeview_style::StyleSpec) -> TypedStyle {
 }
 
 fn filter(spec: nativeview_style::StyleSpec) -> Vec<Filter> {
-    resolve(spec).filter.as_deref().map(|l| l.as_slice().to_vec()).unwrap_or_default()
+    resolve(spec).filter_value().map(|l| l.as_slice().to_vec()).unwrap_or_default()
 }
 
 fn backdrop(spec: nativeview_style::StyleSpec) -> Vec<Filter> {
-    resolve(spec).backdrop_filter.as_deref().map(|l| l.as_slice().to_vec()).unwrap_or_default()
+    resolve(spec).backdrop_filter_value().map(|l| l.as_slice().to_vec()).unwrap_or_default()
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn tailwind_v4_scales() {
         filter(tw!("drop-shadow-none")),
         [Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: Rgba::TRANSPARENT }]
     );
-    assert_eq!(resolve(tw!("filter-none")).filter.as_deref(), Some(&FilterList::NONE));
+    assert_eq!(resolve(tw!("filter-none")).filter_value(), Some(&FilterList::NONE));
 }
 
 #[test]
@@ -70,10 +70,10 @@ fn backdrop_utilities() {
         Filter::Invert(1.0),
         Filter::Sepia(0.5),
     ]);
-    assert_eq!(resolve(tw!("backdrop-filter-none")).backdrop_filter.as_deref(), Some(&FilterList::NONE));
+    assert_eq!(resolve(tw!("backdrop-filter-none")).backdrop_filter_value(), Some(&FilterList::NONE));
     // `opacity-*` stays the layer opacity, never a filter.
     let s = resolve(tw!("opacity-50"));
-    assert!(s.filter.is_none());
+    assert!(s.filter_value().is_none());
     assert_eq!(s.style().opacity, 0.5);
 }
 

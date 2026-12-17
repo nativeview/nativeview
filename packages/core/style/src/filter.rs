@@ -49,9 +49,10 @@ impl FilterRule {
 
 impl TypedStyle {
     fn filter_slot(&mut self, target: FilterTarget) -> &mut Option<Arc<FilterList>> {
+        let ex = self.extra_mut();
         match target {
-            FilterTarget::Content => &mut self.filter,
-            FilterTarget::Backdrop => &mut self.backdrop_filter,
+            FilterTarget::Content => &mut ex.filter,
+            FilterTarget::Backdrop => &mut ex.backdrop_filter,
         }
     }
 
