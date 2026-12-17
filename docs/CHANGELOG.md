@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web backend detaches a removed subtree once
+
+- `ChangeSet::removed` lists descendants before ancestors, and the web backend called `el.remove()` in that order. Every element of a removed subtree therefore left the live document on its own: one style invalidation and one `MutationRecord` per node. Filtering the portfolio's project list removed 714 nodes one at a time in a single tap. The backend now walks `removed` backwards and detaches only elements that are still connected, so each subtree leaves the document once at its root. Bookkeeping (live elements, scroll, overlay anchors, box shapes, text, DOM shadow) still clears every removed node.
+- Test (`nativeview-backend-web` `wasm_dom_removal`, headless Chrome): removing a three-level subtree produces exactly one live removal (it was 10 before), and the sibling stays mounted.
+
 ## One Cargo artifact parser; repository docs links checked
 
 - `nativeview-cargo` (`packages/tools/cargo`): `find_workspace_root` and the Cargo JSON artifact parsers (`parse_lib_artifact`, `parse_cdylib_artifact`, `parse_bin_artifact` with `ArtifactOwner::{PackageId, Name}`). It replaces the copies in `nativeview-cli`, `nativeview-test-support`, `nativeview-golden` and the docs-site build binary.

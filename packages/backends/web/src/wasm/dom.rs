@@ -180,13 +180,18 @@ impl WebBackend {
         let mut core_muts = 0u32;
         self.renderer
             .remove_plugins(changes, self.id_scope.as_deref(), Some(&self.live_elements));
-        for &id in &changes.removed {
+        // `removed` lists descendants before ancestors: walking it backwards detaches each removed
+        // subtree once at its root, and its descendants are already out of the document (one live
+        // DOM mutation per subtree instead of one per node).
+        for &id in changes.removed.iter().rev() {
             self.clear_scroll_seq(id);
             let _ = self.overlay_anchors.remove(id);
             let _ = self.box_shapes.remove(id);
             self.renderer.dom_shadow.removed(id);
             self.own_text.set(id, None);
-            if let Some(el) = self.live_elements.remove(&id) {
+            if let Some(el) = self.live_elements.remove(&id)
+                && el.is_connected()
+            {
                 el.remove();
             }
             core_muts += 1;
