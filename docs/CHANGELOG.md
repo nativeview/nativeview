@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Calm module stages, native text insets, and a consistent docs sidebar
+
+- `nativeview_docs::DemoPanel` is the one composition for every live playground: a compact toolbar (`demo_choice` segmented control, `demo_toggle` labelled checkbox, `demo_action` small secondary button, all adaptive `nativeview-ui` controls), the demo centred on its canvas, and one quiet status line of `DemoStat` readouts. All 19 module playgrounds use it. Badges that repeated the selected setting and toggle buttons that flipped between Primary and Outline are gone. Stage titles are short and stay on one line, and a plain live stage no longer shows a "Live" pill beside its green dot.
+- The context menu stage chooses the presentation policy in one segmented control and reports what it resolved to on the host ("Custom overlay", "Native popup", "Native menu").
+- Docs sidebar: category headers are small labels in the author's casing without count pills. Folders are emphasised only where they head a section, so one tree level has one weight. Breadcrumb crumbs share one label box and one baseline.
+- AppKit / UIKit text views (`NvAppleStaticTextView`, `NvLabelTextField`, `NvIosLabelView`, `NvIosSelectableTextView`) lay their text out in the node's CSS content box (`NvContentBoxView`). Before, they drew it at the border box origin, so padded text (inline code chips, count badges, version pills, padded labels) sat in the top-left corner of its background.
+
 ## One in-process wasm-bindgen step; parsed SVG markup is cached
 
 - `nativeview-web-pack` `bindgen` feature: `bindgen_web(wasm, out_dir, &BindgenOptions)` turns a compiled `wasm32-unknown-unknown` cdylib into `<name>.js` + `<name>_bg.wasm` in process (`wasm-bindgen-cli-support`, pinned to the workspace `wasm-bindgen`). It keeps the default `new URL('<name>_bg.wasm', import.meta.url)` that the packer rewrites, which the library's own default leaves out. `Bindings::bundle_input()` feeds `pack_web_bundle`.
