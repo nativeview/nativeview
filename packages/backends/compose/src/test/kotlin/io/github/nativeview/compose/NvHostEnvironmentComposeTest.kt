@@ -11,7 +11,9 @@ import org.junit.jupiter.api.Test
 
 /** [NvSurfaceController] reports the Compose toolkit and its registry's table keys to the runtime. */
 class NvHostEnvironmentComposeTest {
-    private class Leaf(override val tableKey: Key64) : NvComposeComponent {
+    private class Leaf(override val tableKey: Key64) : NvComposePaintComponent {
+        override fun createPainter(): NvComposeComponentPainter = error("never drawn")
+
         override fun capture(
             scene: SceneReader,
             table: TableReader,

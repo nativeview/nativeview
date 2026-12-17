@@ -396,7 +396,7 @@ class NvStandardAndroidComponentsTest {
             null,
             40,
             40,
-            imgSnap.fit,
+            imgSnap.framing.fit,
         )
         assertNotNull("Compose image decoded real inline PNG", composeDecoded)
         assertEquals(imgColor, composeDecoded!!.getPixel(1, 1))
