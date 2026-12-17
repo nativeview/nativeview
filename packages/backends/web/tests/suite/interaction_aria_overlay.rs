@@ -593,7 +593,7 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
         let flip_ov = tx.create();
         tx.edit::<Layout>(flip_ov).container_type(ContainerType::InlineSize);
         tx.edit::<Overlay>(flip_ov)
-            .layer(OverlayLayer::Tooltip)
+            .layer(OverlayLayer::Hint)
             .placement(OverlayPlacement::Bottom)
             .anchor_id("active-tab")
             .size_match(AnchorSizeMatch::Width)

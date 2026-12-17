@@ -26,7 +26,8 @@ use nativeview_view::{
 
 pub use self::context_menu::ContextMenu;
 pub use self::dialog::{Dialog, Modal};
-pub use self::hover_card::{HoverCard, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
+pub use self::hover_card::HoverCard;
+pub use nativeview_primitives::hover_intent::{HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, InteractionProps};

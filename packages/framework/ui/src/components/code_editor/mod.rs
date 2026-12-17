@@ -46,7 +46,7 @@ use nativeview_view::{
 use nativeview_virtual_list::ScrollAlign;
 
 #[cfg(feature = "virtual-list")]
-use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 #[cfg(feature = "virtual-list")]
 use crate::components::virtual_window::{
     clamp_scroll, next_nonzero_seq, sanitize_extent, UniformVirtualWindow,
@@ -489,7 +489,7 @@ pub fn CodeEditor(
             let ts_ms = if ev.timestamp().0 != 0 {
                 ev.timestamp().0 / 1_000
             } else {
-                monotonic_now_ms().max(0.0) as u64
+                nativeview_timer::now_ms().max(0.0) as u64
             };
             let key = ev.key();
             let (shift, ctrl, alt, meta) = (ev.shift(), ev.ctrl(), ev.alt(), ev.meta());

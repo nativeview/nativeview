@@ -57,6 +57,10 @@ fn hover_card_corridor_tracks_pointer_move_over_unrelated_background_sibling() {
         .store()
         .find_by_test_id("hc-content")
         .expect("HoverCard should open on trigger enter");
+    // Hint layer: opening the card never closes an open popover; an outside press still does.
+    let ov = surface.store().row::<nativeview_tables::tables::Overlay>(card);
+    assert_eq!(ov.layer(), nativeview_tables::tables::OverlayLayer::Hint);
+    assert!(ov.options().contains(nativeview_tables::tables::OverlayFlags::LIGHT_DISMISS));
 
     // Supply layout rects: trigger above (180, 30, 80, 28), wide card below (100, 72, 280, 160).
     let mut b = EventBatchBuf::new();

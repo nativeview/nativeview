@@ -1,123 +1,147 @@
-//! Unstyled compound Tooltip primitive (`tooltip::{Root, Trigger, Content}`).
+//! Unstyled compound Tooltip primitive (`tooltip::{Root, Trigger, Content}`) over the shared
+//! [`crate::hover_intent`]: open delay, close grace, and the safe-polygon corridor that keeps the
+//! content reachable. [`super::hover_card`] is the same machinery for rich, interactive cards.
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
+use nativeview_reactive::{Callback, CopyProp, provide_context, try_use_context, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Interaction, OverlayLayer};
+use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
-    component, use_controlled_signal, AnyModifier, AnyView, AriaProps, ChildrenFn,
-    ControlledSignal, ModifierList, Node, OptProp, OptTextProp, Prop, Show, TypedEventModifier,
-    View,
+    AnyView, AriaProps, ChildrenFn, ControlledSignal, ModifierList, Node, OptProp, OptTextProp,
+    Prop, Show, View, component, use_controlled_signal,
 };
 
+use crate::hover_intent::{
+    HoverIntentController, TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, use_hover_intent,
+};
 use crate::id::use_instance_id;
-use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
+use crate::overlay::{overlay_modifiers, use_close_latch};
+
+/// Which hover-triggered overlay a compound root drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoverOverlayKind {
+    /// Plain description (`role="tooltip"`, `aria-describedby`); closes only on close requests.
+    Tooltip,
+    /// Rich interactive card (`aria-expanded` / `aria-controls`); an outside press closes it.
+    Card,
+}
 
 #[derive(Clone)]
-struct TooltipContext {
+struct HoverOverlayContext {
     open: ControlledSignal<bool>,
-    latch: CloseLatch,
+    intent: HoverIntentController,
     content_id: String,
+    kind: HoverOverlayKind,
 }
 
-impl TooltipContext {
-    fn set_open(&self, next: bool) {
-        if next {
-            if !untrack(|| self.open.get()) {
-                self.open.set(true);
-            }
-        } else {
-            let s = self.open.clone();
-            let _ = self.latch.close(move || s.set(false));
-        }
-    }
-}
-
-/// Root provider managing controlled or uncontrolled visibility for a Tooltip.
-#[component]
-pub fn Root(
-    #[prop(default)] open: OptProp<bool>,
-    #[prop(default = false)] default_open: bool,
-    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
-    #[prop(default)] id: OptTextProp,
+#[allow(clippy::too_many_arguments)]
+pub(super) fn root(
+    kind: HoverOverlayKind,
+    open: OptProp<bool>,
+    default_open: bool,
+    on_open_change: Option<Callback<bool>>,
+    id: OptTextProp,
+    open_delay_ms: Prop<u32>,
+    close_delay_ms: Prop<u32>,
     children: AnyView,
-) -> impl View {
+) -> AnyView {
     let open_sig = use_controlled_signal(open, default_open, on_open_change);
     let open_copy = CopyProp::from_derived({
         let s = open_sig.clone();
         move || s.get()
     });
     let latch = use_close_latch(open_copy);
+    let set_open = Callback::new({
+        let s = open_sig.clone();
+        move |next: bool| {
+            if next {
+                if !untrack(|| s.get()) {
+                    s.set(true);
+                }
+            } else {
+                let s = s.clone();
+                let _ = latch.close(move || s.set(false));
+            }
+        }
+    });
+    let (od, cd) = (open_delay_ms.into_copy(), close_delay_ms.into_copy());
+    let intent = use_hover_intent(
+        move || open_copy.get(),
+        move || (od.get(), cd.get()),
+        set_open,
+    );
     let explicit_id = untrack(|| id.get()).map(Cow::into_owned);
-    let base_id = use_instance_id("nv-tooltip", explicit_id.as_deref());
-    provide_context(TooltipContext {
+    let prefix = match kind {
+        HoverOverlayKind::Tooltip => "nv-tooltip",
+        HoverOverlayKind::Card => "nv-hover-card",
+    };
+    let base_id = use_instance_id(prefix, explicit_id.as_deref());
+    provide_context(HoverOverlayContext {
         open: open_sig,
-        latch,
+        intent,
         content_id: format!("{base_id}-content"),
+        kind,
     });
     children
 }
 
-/// Hover/focus trigger that opens the enclosing [`Root`] tooltip and binds `aria-describedby`.
-#[component]
-pub fn Trigger(
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
+pub(super) fn trigger(
+    test_id: OptTextProp,
+    class: Prop<StyleSpec>,
+    nv_style: OptProp<TypedStyle>,
+    with: ModifierList,
     children: AnyView,
-) -> impl View {
-    let ctx = try_use_context::<TooltipContext>();
+) -> Node {
+    let ctx = try_use_context::<HoverOverlayContext>();
     let nv_copy = nv_style.into_copy();
-    let mut mods = ModifierList::new();
-    let mut aria = AriaProps::new();
-    if let Some(c) = ctx.as_ref() {
-        let c_enter = c.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerEnter,
-            listener: Rc::new(move |_| c_enter.set_open(true)),
-        }));
-        let c_leave = c.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerLeave,
-            listener: Rc::new(move |_| c_leave.set_open(false)),
-        }));
-        let c_focus = c.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::Focus,
-            listener: Rc::new(move |_| c_focus.set_open(true)),
-        }));
-        let c_blur = c.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::Blur,
-            listener: Rc::new(move |_| c_blur.set_open(false)),
-        }));
-        aria = aria.described_by(c.content_id.clone());
-    }
-    mods.extend_list(with);
-
+    let slot = match ctx.as_ref().map(|c| c.kind) {
+        Some(HoverOverlayKind::Card) => "hover-card-trigger",
+        _ => "tooltip-trigger",
+    };
+    let tid = test_id.into_copy();
     let mut node = Node::new()
-        .data_slot("tooltip-trigger")
-        .aria(aria)
-        .class(class)
-        .with(mods);
+        .test_id(move || tid.get())
+        .data_slot(slot)
+        .class(class);
+    if let Some(c) = ctx {
+        let aria = match c.kind {
+            HoverOverlayKind::Tooltip => AriaProps::new().described_by(c.content_id.clone()),
+            HoverOverlayKind::Card => {
+                let open = c.open.clone();
+                AriaProps::new()
+                    .expanded(move || {
+                        Some(if open.get() {
+                            AriaTriState::True
+                        } else {
+                            AriaTriState::False
+                        })
+                    })
+                    .controls(c.content_id.clone())
+            }
+        };
+        let intent = c.intent;
+        node = intent
+            .bind_trigger(node.aria(aria))
+            .on_key(InteractionEvent::KeyDown, move |cx| {
+                intent.escape_key(cx);
+            });
+    }
+    node = node.with(with);
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
         node = node.style(move || nv_copy.get().unwrap_or_default());
     }
     node.child(children)
 }
 
-/// Floating tooltip content mounted in the tooltip overlay layer while [`Root`] is open.
-#[component]
-pub fn Content(
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
+pub(super) fn content(
+    test_id: OptTextProp,
+    class: Prop<StyleSpec>,
+    nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
-) -> impl View {
-    let ctx = try_use_context::<TooltipContext>();
+) -> AnyView {
+    let ctx = try_use_context::<HoverOverlayContext>();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let tid_copy = test_id.into_copy();
@@ -125,42 +149,86 @@ pub fn Content(
         let ctx = ctx.clone();
         move || ctx.as_ref().is_some_and(|c| c.open.get())
     }));
-    Show::new(is_open, move || {
-        let mut mods = ModifierList::new();
-        let mut cid = None;
-        let mut close_hook = None;
+    AnyView::new(Show::new(is_open, move || {
+        let mut node = Node::new()
+            .test_id(move || tid_copy.get())
+            .class(move || class_copy.get());
         if let Some(c) = ctx.as_ref() {
             let open_copy = CopyProp::from_derived({
                 let s = c.open.clone();
                 move || s.get()
             });
-            let c_close = c.clone();
-            let on_close = Callback::new(move |()| c_close.set_open(false));
-            mods.extend_list(overlay_modifiers(
-                OverlayLayer::Tooltip,
-                open_copy,
-                CopyProp::from_static(true),
-                CopyProp::from_static(false),
-            ));
-            cid = Some(c.content_id.clone());
-            close_hook = Some((open_copy, on_close));
-        }
-
-        let mut node = Node::new()
-            .test_id(move || tid_copy.get())
-            .data_slot("tooltip-content")
-            .aria(AriaProps::new().role(AriaRole::Tooltip))
-            .class(move || class_copy.get())
-            .with(mods);
-        if let Some(id) = cid {
-            node = node.debug_id(id);
-        }
-        if let Some((open_copy, on_close)) = close_hook {
-            node = with_overlay_close(node, open_copy, on_close);
+            let (slot, role, light_dismiss) = match c.kind {
+                HoverOverlayKind::Tooltip => ("tooltip-content", AriaRole::Tooltip, false),
+                HoverOverlayKind::Card => ("hover-card-content", AriaRole::Dialog, true),
+            };
+            node = c.intent.bind_content(
+                node.data_slot(slot)
+                    .aria(AriaProps::new().role(role))
+                    .debug_id(c.content_id.clone())
+                    .with(overlay_modifiers(
+                        OverlayLayer::Hint,
+                        open_copy,
+                        CopyProp::from_static(true),
+                        CopyProp::from_static(light_dismiss),
+                    )),
+            );
         }
         if nv_style_copy.is_reactive() || untrack(|| nv_style_copy.get().is_some()) {
             node = node.style(move || nv_style_copy.get().unwrap_or_default());
         }
         node.child(children.call())
-    })
+    }))
+}
+
+/// Root provider managing controlled or uncontrolled visibility and hover timing of a Tooltip.
+#[component]
+pub fn Root(
+    #[prop(default)] open: OptProp<bool>,
+    #[prop(default = false)] default_open: bool,
+    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
+    #[prop(default)] id: OptTextProp,
+    /// Hover open delay in ms.
+    #[prop(default = TOOLTIP_OPEN_DELAY_MS)]
+    open_delay_ms: Prop<u32>,
+    /// Close grace in ms while the pointer travels from the trigger to the content.
+    #[prop(default = TOOLTIP_CLOSE_DELAY_MS)]
+    close_delay_ms: Prop<u32>,
+    children: AnyView,
+) -> impl View {
+    root(
+        HoverOverlayKind::Tooltip,
+        open,
+        default_open,
+        on_open_change,
+        id,
+        open_delay_ms,
+        close_delay_ms,
+        children,
+    )
+}
+
+/// Hover/focus trigger of the enclosing [`Root`]: binds `aria-describedby`, hover intent,
+/// focus/blur, and `Escape`. Touch contacts never open it by hover; focus does.
+#[component]
+pub fn Trigger(
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
+    trigger(test_id, class, nv_style, with, children)
+}
+
+/// Floating tooltip content in the hint overlay layer (`OverlayLayer::Hint`) while [`Root`] is
+/// open. The pointer may move onto it without closing the tooltip.
+#[component]
+pub fn Content(
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    children: ChildrenFn,
+) -> impl View {
+    content(test_id, class, nv_style, children)
 }

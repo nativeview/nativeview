@@ -12,13 +12,42 @@ use nativeview_tables::tables::{Display, Layout as NvLayout};
 
 use crate::StoreLayoutEngine;
 
-use super::LaidOutScene;
+use super::{LaidOutScene, OverlayState};
 use super::style_cascade::StyleCascade;
 
 /// Sub-pixel hysteresis threshold in CSS/logical pixels shared with Web `ResizeObserver`:
 /// subsequent `LayoutEvent::Resize` observations with `|new_w - old_w| < 0.25 && |new_h - old_h| < 0.25`
 /// are suppressed. The initial measurement for a newly subscribed node always emits.
 pub const LAYOUT_HYSTERESIS_PX: f32 = 0.25;
+
+/// The rect a layout listener observes for `id`: its committed absolute pre-scroll layout box,
+/// except that a node in an open top-layer overlay reports where the overlay is placed (the
+/// resolved top-layer box, which never scrolls), as the browser's client rect does. Without this
+/// an anchored popover / hover card reported its unplaced `(0, 0)` origin on every core-overlay
+/// host, so geometry built from it (the hover corridor) pointed at the wrong place.
+fn listener_rect(
+    store: &NodeStore,
+    overlays: &OverlayState,
+    layout_of: impl Fn(NodeId) -> Option<LayoutRect>,
+    id: NodeId,
+) -> Option<LayoutRect> {
+    let mut rect = layout_of(id)?;
+    if overlays.open_overlays().is_empty() {
+        return Some(rect);
+    }
+    let mut cur = Some(id);
+    for _ in 0..crate::MAX_TREE_DEPTH {
+        let Some(n) = cur else { break };
+        if let Some(ro) = overlays.get(n) {
+            let base = layout_of(n)?;
+            rect.x += ro.origin_x - base.x;
+            rect.y += ro.origin_y - base.y;
+            break;
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    Some(rect)
+}
 
 /// Per-`NodeId::index()` `LayoutEvent::Resize` baseline and latest emitted size, keyed by
 /// `node` (generation-safe against slot reuse) and `layout_commit_epoch` so repeated listener
@@ -228,6 +257,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         let marks = &mut self.layout_emit_marks;
                         let last_sizes = &mut self.last_resize_sizes;
                         let layout = &self.layout;
+                        let overlays = &self.overlays;
                         for &id in rects.iter().chain(&td.nodes) {
                             if !store.is_live(id) || layout_listener_set(store, id).is_empty() {
                                 continue;
@@ -242,7 +272,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                             marks[idx] = epoch;
                             emitted += emit_candidate(
                                 store,
-                                layout.layout_of(id),
+                                listener_rect(store, overlays, |n| layout.layout_of(n), id),
                                 last_sizes,
                                 cap,
                                 commit_epoch,
@@ -253,11 +283,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     } else {
                         let last_sizes = &mut self.last_resize_sizes;
                         let layout = &self.layout;
+                        let overlays = &self.overlays;
                         for &id in rects {
                             if store.is_live(id) {
                                 emitted += emit_candidate(
                                     store,
-                                    layout.layout_of(id),
+                                    listener_rect(store, overlays, |n| layout.layout_of(n), id),
                                     last_sizes,
                                     cap,
                                     commit_epoch,
@@ -276,7 +307,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                             if store.is_live(id) {
                                 emitted += emit_candidate(
                                     store,
-                                    self.layout.layout_of(id),
+                                    listener_rect(store, &self.overlays, |n| self.layout.layout_of(n), id),
                                     &mut self.last_resize_sizes,
                                     cap,
                                     commit_epoch,
@@ -294,11 +325,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         } else if let Some(td) = layout_changes {
             let last_sizes = &mut self.last_resize_sizes;
             let layout = &self.layout;
+            let overlays = &self.overlays;
             for &id in &td.nodes {
                 if store.is_live(id) {
                     emitted += emit_candidate(
                         store,
-                        layout.layout_of(id),
+                        listener_rect(store, overlays, |n| layout.layout_of(n), id),
                         last_sizes,
                         cap,
                         commit_epoch,
@@ -498,5 +530,46 @@ mod tests {
             ],
             "adopting a pre-populated NodeStore with empty ChangeSet must emit Layout and Resize"
         );
+    }
+
+    #[test]
+    fn layout_events_inside_an_open_overlay_report_its_placed_box() {
+        use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport { width: 400.0, height: 600.0, scale_factor: 1.0 });
+        let (ov, child) = {
+            let mut tx = store.tx();
+            let ov = tx.create();
+            let child = tx.create();
+            tx.edit::<NvLayout>(ov)
+                .width(Length::points(100.0))
+                .height(Length::points(40.0))
+                .padding_left(Length::points(10.0))
+                .listeners(EventSet::one(LayoutEvent::Layout));
+            tx.edit::<NvLayout>(child)
+                .width(Length::points(20.0))
+                .height(Length::points(20.0))
+                .listeners(EventSet::one(LayoutEvent::Layout));
+            tx.edit::<Overlay>(ov)
+                .layer(OverlayLayer::Modal)
+                .options(OverlayFlags::OPEN);
+            tx.set_children(ov, &[child]);
+            tx.set_children(NodeId::ROOT, &[ov]);
+            tx.commit_into(&mut changes);
+            (ov, child)
+        };
+        scene.commit_frame(&store, &changes);
+        let ro = scene.resolved_overlay(ov).expect("open overlay resolves");
+        assert!(ro.origin_x > 0.0 && ro.origin_y > 0.0, "a modal is centered: {ro:?}");
+        let mut out = EventBatchBuf::new();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        let at = |n: NodeId| {
+            out.as_validated().iter().find(|e| e.node() == n).map(|e| (e.x(), e.y())).expect("event")
+        };
+        assert_eq!(at(ov), (ro.origin_x, ro.origin_y), "the overlay reports its placed origin");
+        assert_eq!(at(child), (ro.origin_x + 10.0, ro.origin_y), "descendants move with it");
     }
 }

@@ -245,7 +245,7 @@ fn modal_inertness_spares_its_subtree_and_overlays_painted_above_it() {
         for (id, layer) in [
             (popover, OverlayLayer::Popover),
             (modal, OverlayLayer::Modal),
-            (tooltip, OverlayLayer::Tooltip),
+            (tooltip, OverlayLayer::Hint),
         ] {
             tx.edit::<Overlay>(id).layer(layer).options(OverlayFlags::OPEN);
         }

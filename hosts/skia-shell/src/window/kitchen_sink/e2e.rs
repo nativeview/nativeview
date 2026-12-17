@@ -108,7 +108,7 @@ pub(in crate::window) fn click_test_id(session: &mut KitchenSinkSession, tid: &s
 
 /// Drives async work the way a woken host loop does (poll + render) until `done` holds; real
 /// `nativeview-timer` delays (tooltip open/close) elapse in wall-clock time.
-fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(&KitchenSinkSession) -> bool) {
+pub(in crate::window) fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(&KitchenSinkSession) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !done(session) {
         assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
@@ -376,7 +376,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .scene()
         .resolved_overlay(tip_id)
         .expect("Tooltip bubble must resolve in top-layer overlays");
-    assert_eq!(ro_tip.layer, nativeview_tables::tables::OverlayLayer::Tooltip);
+    assert_eq!(ro_tip.layer, nativeview_tables::tables::OverlayLayer::Hint);
     session
         .handle_pointer_move_logical(8.0, 8.0)
         .expect("leave tooltip trigger");

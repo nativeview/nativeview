@@ -1,47 +1,45 @@
 //! Accessible `Tooltip` component with `accessibilityRole="tooltip"`, `aria-describedby`
 //! delivered onto the real focusable control via [`TooltipTriggerContext`], live pointer hover
-//! (350ms delay, 0ms warm-group skip, 100ms hover-grace bridge over tooltip content) timed by
-//! `nativeview_timer` on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
-//! and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
+//! (350ms delay, 0ms warm-group skip, 100ms close grace with a safe-polygon corridor onto the
+//! tooltip text) from the shared `nativeview_primitives::hover_intent`, keyboard focus/blur,
+//! `Escape` dismissal without moving focus, and top-layer `popover="hint"` + `OverlayLayer::Hint`
+//! anchoring.
 
 #[cfg(feature = "overlays")]
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
-use nativeview_primitives::hover_corridor::{layout_to_rect, PointerSample};
+use nativeview_primitives::hover_intent::{TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS};
 #[cfg(feature = "overlays")]
-use nativeview_reactive::{create_effect, on_cleanup, provide_context, untrack, StoredValue, Task};
-use nativeview_reactive::{try_use_context, Callback, LocalSignal, Signal};
+use nativeview_primitives::use_hover_intent;
+use nativeview_reactive::{Callback, LocalSignal, Signal, try_use_context};
 #[cfg(feature = "overlays")]
-use nativeview_style::{SlotRecipe, StyleSpec};
+use nativeview_reactive::{create_effect, provide_context, untrack};
 use nativeview_style::TypedStyle;
 #[cfg(feature = "overlays")]
-use nativeview_tables::tables::{AriaRole, OverlayLayer};
+use nativeview_style::{SlotRecipe, StyleSpec};
 use nativeview_tables::tables::PointerEvents;
 #[cfg(feature = "overlays")]
+use nativeview_tables::tables::{AriaRole, OverlayLayer};
+#[cfg(feature = "overlays")]
 use nativeview_view::{
-    component, use_node_rect, use_node_ref, use_root_pointer_move, AnyView, AriaProps,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
+    component,
 };
 
 #[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
 #[cfg(feature = "overlays")]
-use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
+use crate::components::interactive::{InteractionProps, use_instance_id};
 #[cfg(feature = "overlays")]
 use crate::components::overlays::resolve_anchored_position;
-#[cfg(feature = "overlays")]
-use crate::components::tooltip_state::{
-    last_tooltip_close_ms, make_delay_action_callback, record_tooltip_close_ms, TooltipDelayState,
-    DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS,
-};
 #[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 #[cfg(feature = "overlays")]
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, TooltipRecipe, TooltipRecipeProps, TooltipSlots,
+    TooltipRecipe, TooltipRecipeProps, TooltipSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 #[cfg(feature = "overlays")]
-use crate::theme::{use_theme, Layer};
+use crate::theme::{Layer, use_theme};
 
 /// Reactive context provided by `Tooltip` to its wrapped interactive trigger control.
 ///
@@ -70,9 +68,7 @@ impl TooltipTriggerContext {
     /// Notifies an enclosing `Tooltip` (if any) that its enabled trigger gained focus.
     #[inline]
     pub fn notify_focus(ctx: Option<Self>, disabled: bool) {
-        if !disabled
-            && let Some(tip) = ctx
-        {
+        if !disabled && let Some(tip) = ctx {
             let _ = tip.on_focus.try_call(());
         }
     }
@@ -139,7 +135,7 @@ pub enum TooltipTrigger {
 
 /// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-describedby` on the real focusable
 /// control, hover open delay with warm-group skip & hover-grace bridge, keyboard focus + `Escape`
-/// dismiss) anchored in the top layer (`popover="hint"` + `OverlayLayer::Tooltip`).
+/// dismiss) anchored in the top layer (`popover="hint"` + `OverlayLayer::Hint`).
 #[cfg(feature = "overlays")]
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -152,10 +148,10 @@ pub fn Tooltip(
     #[prop(default)]
     trigger: Prop<TooltipTrigger>,
     /// Hover open delay in ms (`350ms` default; `0ms` while the warm group is active).
-    #[prop(default = DEFAULT_OPEN_DELAY_MS)]
+    #[prop(default = TOOLTIP_OPEN_DELAY_MS)]
     open_delay_ms: Prop<u32>,
     /// Hover-grace delay in ms (`100ms` default) for pointer travel onto the tooltip text.
-    #[prop(default = HOVER_GRACE_MS)]
+    #[prop(default = TOOLTIP_CLOSE_DELAY_MS)]
     hover_grace_ms: Prop<u32>,
     #[prop(default)] anchor_rect: OptProp<Rect>,
     #[prop(default)] overlay_size: OptProp<Size>,
@@ -192,23 +188,11 @@ pub fn Tooltip(
         label: slot_label,
     } = slots;
 
-    let delay_state = StoredValue::new(TooltipDelayState::new(
-        untrack(|| open_delay_copy.get()),
-        untrack(|| hover_grace_copy.get()),
-    ));
-    let pending = StoredValue::new(Option::<Task>::None);
-    on_cleanup(move || {
-        if let Some(task) = pending.with_mut(|slot| slot.take()) {
-            task.cancel();
-        }
-    });
-
     let internal_open = Signal::new(false);
     let is_open = move || open_copy.get().unwrap_or_else(|| internal_open.get());
 
-    let ctx_described_by: LocalSignal<Option<String>> = LocalSignal::new(
-        untrack(is_open).then(|| bubble_id.clone()),
-    );
+    let ctx_described_by: LocalSignal<Option<String>> =
+        LocalSignal::new(untrack(is_open).then(|| bubble_id.clone()));
     let ctx_wrapper_trigger =
         Signal::new(untrack(|| trigger_copy.get()) == TooltipTrigger::Wrapper);
 
@@ -216,13 +200,6 @@ pub fn Tooltip(
     create_effect(move || {
         let open_now = is_open();
         let wrap = trigger_copy.get() == TooltipTrigger::Wrapper;
-        let od = open_delay_copy.get();
-        let hg = hover_grace_copy.get();
-        delay_state.with_mut(|st| {
-            st.open_delay_ms = od;
-            st.hover_grace_ms = hg;
-            st.is_open = open_now;
-        });
         let next_desc = open_now.then(|| bubble_id_eff.clone());
         ctx_described_by.set_if_changed(next_desc);
         let _ = ctx_wrapper_trigger.try_set(wrap);
@@ -232,9 +209,6 @@ pub fn Tooltip(
     let set_open = Callback::new(move |next: bool| {
         let controlled = untrack(|| open_copy.get());
         let cur = controlled.unwrap_or_else(|| internal_open.peek());
-        if !next && cur {
-            record_tooltip_close_ms(monotonic_now_ms());
-        }
         if cur == next {
             return;
         }
@@ -247,16 +221,14 @@ pub fn Tooltip(
         }
     });
 
-    let apply_action = make_delay_action_callback(pending, delay_state, set_open);
+    let intent = use_hover_intent(
+        is_open,
+        move || (open_delay_copy.get(), hover_grace_copy.get()),
+        set_open,
+    );
 
-    let on_child_focus = Callback::new(move |()| {
-        let act = delay_state.with_mut(|st| st.on_focus());
-        let _ = apply_action.try_call(act);
-    });
-    let on_child_blur = Callback::new(move |()| {
-        let act = delay_state.with_mut(|st| st.on_blur());
-        let _ = apply_action.try_call(act);
-    });
+    let on_child_focus = Callback::new(move |()| intent.focus());
+    let on_child_blur = Callback::new(move |()| intent.blur());
     provide_context(TooltipTriggerContext {
         described_by: ctx_described_by,
         wrapper_trigger: ctx_wrapper_trigger,
@@ -276,20 +248,6 @@ pub fn Tooltip(
 
     let bubble_id_show = bubble_id.clone();
     let trigger_id_show = trigger_id.clone();
-    let trigger_ref = use_node_ref();
-    let trigger_rect_sig = use_node_rect(trigger_ref);
-    let bubble_ref = use_node_ref();
-    let bubble_rect_sig = use_node_rect(bubble_ref);
-
-    use_root_pointer_move(is_open, move |cx| {
-        let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
-        let bub_r = untrack(|| bubble_rect_sig.get()).map(layout_to_rect);
-        let sample = PointerSample::from_event(cx.event());
-        if let Some(act) = delay_state.with_mut(|st| st.on_pointer_move(sample, trig_r, bub_r)) {
-            let _ = apply_action.try_call(act);
-        }
-    });
-
     let bubble_view = Show::new(is_open, move || {
         let bubble_id_inner = bubble_id_show.clone();
         let trigger_id_inner = trigger_id_show.clone();
@@ -339,7 +297,7 @@ pub fn Tooltip(
             (
                 true,
                 OverlaySpec::anchored(
-                    OverlayLayer::Tooltip,
+                    OverlayLayer::Hint,
                     trigger_id_inner.clone(),
                     true,
                     default_tip_opts,
@@ -348,8 +306,8 @@ pub fn Tooltip(
             )
         });
 
-        Node::new()
-            .node_ref(bubble_ref)
+        intent
+            .bind_content(Node::new())
             .debug_id(bubble_id_inner.clone())
             .test_id(bubble_id_inner)
             .data_slot("tooltip-bubble")
@@ -362,18 +320,6 @@ pub fn Tooltip(
                     TypedStyle::new().z_index(Layer::Tooltip.z()),
                     computed,
                 )
-            })
-            .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                let act = delay_state.with_mut(|st| st.on_bubble_enter());
-                let _ = apply_action.try_call(act);
-            })
-            .on_pointer(InteractionEvent::PointerLeave, move |_| {
-                let act = delay_state.with_mut(|st| st.on_bubble_leave());
-                let _ = apply_action.try_call(act);
-            })
-            .on_custom("close", move |_| {
-                let act = delay_state.with_mut(|st| st.on_escape());
-                let _ = apply_action.try_call(act);
             })
             .child(
                 Text(move || content_copy.get())
@@ -399,53 +345,19 @@ pub fn Tooltip(
         })
         .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
-            Node::new()
-                .node_ref(trigger_ref)
+            intent
+                .bind_trigger(Node::new())
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
                 .data_slot("tooltip-trigger")
                 .aria(AriaProps::new().described_by(wrapper_desc))
-                .with(InteractionProps::new().tab_index(move || {
-                    ctx_wrapper_trigger.get().then_some(0i16)
-                }))
+                .with(
+                    InteractionProps::new()
+                        .tab_index(move || ctx_wrapper_trigger.get().then_some(0i16)),
+                )
                 .class(move || resolve_tip().trigger.merge(slot_trigger.clone()))
-                .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                    let act = delay_state.with_mut(|st| {
-                        st.on_trigger_enter(monotonic_now_ms(), last_tooltip_close_ms())
-                    });
-                    let _ = apply_action.try_call(act);
-                })
-                .on_pointer(InteractionEvent::PointerLeave, move |cx| {
-                    let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
-                    let bub_r = untrack(|| bubble_rect_sig.get()).map(layout_to_rect);
-                    let sample = PointerSample::from_event(cx.event());
-                    let act = delay_state
-                        .with_mut(|st| st.on_trigger_leave_at(sample, trig_r, bub_r));
-                    let _ = apply_action.try_call(act);
-                })
-                .on_focus(move |_| {
-                    let act = delay_state.with_mut(|st| st.on_focus());
-                    let _ = apply_action.try_call(act);
-                })
-                .on_blur(move |_| {
-                    let act = delay_state.with_mut(|st| st.on_blur());
-                    let _ = apply_action.try_call(act);
-                })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
-                    let ev = cx.event();
-                    if ev.is_composing()
-                        || ev.meta()
-                        || ev.ctrl()
-                        || ev.alt()
-                        || !matches!(ev.key(), "Escape" | "Esc")
-                    {
-                        return;
-                    }
-                    if untrack(is_open) {
-                        cx.stop_propagation();
-                    }
-                    let act = delay_state.with_mut(|st| st.on_escape());
-                    let _ = apply_action.try_call(act);
+                    intent.escape_key(cx);
                 })
                 .child(children),
         )

@@ -22,7 +22,7 @@ use crate::components::form_view::use_choice_form_value;
 #[cfg(feature = "text-input")]
 use crate::components::form_view::HiddenInput;
 use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
-use crate::components::interactive::{monotonic_now_ms, InteractionProps};
+use crate::components::interactive::InteractionProps;
 use crate::components::listbox::{listbox_popover_mod, ListOption};
 use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
 use crate::components::tooltip::{
@@ -271,7 +271,7 @@ pub fn Select(
                     options_copy.with(|opts| {
                         let selected = enabled_index_of(opts, cur.as_deref());
                         state.with_mut(|s| {
-                            s.handle_key(opts, selected, key, alt, monotonic_now_ms() as u64)
+                            s.handle_key(opts, selected, key, alt, nativeview_timer::now_ms() as u64)
                         })
                     })
                 });

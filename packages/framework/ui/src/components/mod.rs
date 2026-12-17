@@ -71,7 +71,7 @@ pub use feedback::tooltip;
 #[cfg(feature = "button")]
 pub use feedback::error_boundary;
 #[cfg(feature = "overlays")]
-pub use feedback::{toast, tooltip_state};
+pub use feedback::toast;
 #[cfg(feature = "motion")]
 pub use layout::disclosure;
 #[cfg(feature = "button")]
@@ -282,9 +282,8 @@ pub use stepper::Stepper;
 pub use time_picker::TimePicker;
 pub use tooltip::{use_tooltip_trigger, TooltipTrigger, TooltipTriggerContext};
 #[cfg(feature = "overlays")]
-pub use tooltip_state::{
-    TooltipDelayAction, TooltipDelayState, TooltipTriggerState, DEFAULT_OPEN_DELAY_MS,
-    HOVER_GRACE_MS, WARM_GROUP_WINDOW_MS,
+pub use nativeview_primitives::hover_intent::{
+    TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WARM_GROUP_WINDOW_MS,
 };
 #[cfg(feature = "overlays")]
 pub use sheet::{Sheet, SheetSide};

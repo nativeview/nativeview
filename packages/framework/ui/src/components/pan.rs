@@ -14,7 +14,6 @@ use nativeview_reactive::StoredValue;
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{LeafNode, Modifier, Node, TypedEventModifier};
 
-use crate::components::interactive::monotonic_now_ms;
 
 /// Lifecycle phase of a primary-pointer pan gesture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +101,7 @@ fn sample_ms(ev_ts_us: u64) -> u64 {
     if ev_ts_us != 0 {
         ev_ts_us / 1_000
     } else {
-        monotonic_now_ms().max(0.0) as u64
+        nativeview_timer::now_ms().max(0.0) as u64
     }
 }
 

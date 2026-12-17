@@ -19,6 +19,9 @@
  *    one, and a non-escapable one that swallows the request.
  * 6. `popover="hint"`: a hovered tooltip opens without closing an open `popover="auto"`, and
  *    `Escape` closes the hint first, then the popover.
+ * 7. A hovered `HoverCard` is a hint too: it opens over an open `popover="auto"` without closing it,
+ *    stays open while the real pointer crosses the gap to it diagonally, and a press outside
+ *    closes it (light dismiss).
  *
  * `runCloseRequestFallbackSuite` reloads with `window.CloseWatcher` deleted and
  * `popover-hint` missing from the published caps: the same headless sequence runs through the
@@ -141,6 +144,44 @@ async function runHintPhase({ cdp, evalJs, waitForCondition, clickElement, press
   console.log(`    PASS ${mode} tooltip coexists with popover="auto"; Escape closes the tooltip first`);
 }
 
+/** Phase 7: a hover card is a reachable hint that leaves an open popover="auto" open. */
+async function runHoverCardPhase({ cdp, evalJs, waitForCondition, clickElement, pressKey, capturePng, qaDir }, hintSupported) {
+  const cardOpen = `Boolean(${q("ks-hover-card-content")}?.matches(':popover-open'))`;
+  const popOpen = `Boolean(${q("ks-popover-content")}?.matches(':popover-open'))`;
+  const rect = (tid) => evalJs(cdp, `(() => { const b = ${q(tid)}.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`);
+  const move = (x, y) => cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+  await clickElement(cdp, q("ks-popover-trigger"), "open ks-popover");
+  await waitForCondition(cdp, "ks-popover open", `() => ${popOpen}`);
+  const t = await rect("ks-hover-card-trigger");
+  await move(t.x + t.w / 2, t.y + t.h / 2);
+  await waitForCondition(cdp, "hover card open on hover", `() => ${cardOpen}`);
+  const mode = await evalJs(cdp, `${q("ks-hover-card-content")}.getAttribute('popover')`);
+  const want = hintSupported ? "hint" : "manual";
+  if (mode !== want) throw new Error(`hover card popover="${mode}", expected "${want}"`);
+  await settle();
+  if (!(await evalJs(cdp, popOpen))) throw new Error(`opening the ${mode} hover card closed popover="auto"`);
+  // Leave the trigger's bottom edge and cross the gap toward the card's far corner in small
+  // steps, as a hand would (16 ms apart), then land inside the card.
+  const c = await rect("ks-hover-card-content");
+  const from = { x: t.x + t.w * 0.8, y: t.y + t.h - 1 };
+  const to = { x: c.x + c.w * 0.15, y: c.y + Math.min(24, c.h / 2) };
+  for (let i = 0; i <= 12; i++) {
+    await move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12);
+    await new Promise((r) => setTimeout(r, 16));
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  if (!(await evalJs(cdp, cardOpen))) throw new Error("hover card closed while the pointer crossed the gap to it");
+  if (!(await evalJs(cdp, popOpen))) throw new Error("crossing to the hover card closed popover=\"auto\"");
+  await capturePng?.(cdp, qaDir, `web-hover-card-crossed-${hintSupported ? "hint" : "manual"}`);
+  // Escape closes the hint first (the card holds no focus; the trigger handles Escape too).
+  await pressKey(cdp, ESCAPE);
+  await waitForCondition(cdp, "Escape closes the hover card", `() => !${cardOpen}`);
+  await pressKey(cdp, ESCAPE);
+  await waitForCondition(cdp, "second Escape closes the popover", `() => !${popOpen}`);
+  await move(5, 5);
+  console.log(`    PASS ${mode} hover card coexists with popover="auto" and stays open across the gap`);
+}
+
 /**
  * Reloads Kitchen Sink without `CloseWatcher` and without `popover-hint` in the published caps
  * (the first module to probe adopts `document.__nvHost.caps`), then reruns phases 5 and 6.
@@ -160,6 +201,7 @@ export async function runCloseRequestFallbackSuite(ctx) {
     await clickElement(cdp, q("ks-nav-overlays"), "Navigate to Overlays");
     await runHeadlessPhase(ctx, false);
     await runHintPhase(ctx, false);
+    await runHoverCardPhase(ctx, false);
   } finally {
     await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
@@ -281,4 +323,5 @@ export async function runCloseRequestSuite(ctx) {
   if (!caps.includes("close-watcher")) throw new Error(`this Chrome lacks CloseWatcher: ${caps}`);
   await runHeadlessPhase(ctx, true);
   await runHintPhase(ctx, caps.includes("popover-hint"));
+  await runHoverCardPhase(ctx, caps.includes("popover-hint"));
 }

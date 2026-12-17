@@ -135,13 +135,20 @@ impl OverlaySpec {
         self
     }
 
+    /// Whether an outside press closes this overlay (`OverlayFlags::LIGHT_DISMISS`); the
+    /// `Popover` / `Menu` layers imply it, a `Hint` (hover card) opts in.
+    pub(crate) fn with_light_dismiss(mut self, light_dismiss: bool) -> Self {
+        self.options.set(OverlayFlags::LIGHT_DISMISS, light_dismiss);
+        self
+    }
+
     /// The HTML `popover` mode these flags mean, so the browser's native top layer can never
     /// disagree with the runtime ([INV:close-request-single-path]).
     #[cfg(feature = "web-html")]
     pub(crate) fn html_popover_mode(&self) -> PopoverMode {
         let light_dismiss = self.options.light_dismiss_on(self.layer);
         match (self.options.closes_on_escape(), self.layer) {
-            (true, OverlayLayer::Tooltip) => PopoverMode::Hint,
+            (true, OverlayLayer::Hint) => PopoverMode::Hint,
             (true, _) if light_dismiss => PopoverMode::Auto,
             _ => PopoverMode::Manual,
         }
@@ -532,14 +539,20 @@ mod tests {
             PopoverMode::Auto
         );
         assert_eq!(
-            anchored(OverlayLayer::Tooltip).html_popover_mode(),
+            anchored(OverlayLayer::Hint).html_popover_mode(),
             PopoverMode::Hint
         );
         let sticky = anchored(OverlayLayer::Popover).with_close_on_escape(false);
         assert_eq!(sticky.html_popover_mode(), PopoverMode::Manual);
         assert!(sticky.options.light_dismiss_on(sticky.layer));
+        // A hover card: hint layer (opening it never closes an `auto` popover) that an outside
+        // press still closes.
+        let card = anchored(OverlayLayer::Hint).with_light_dismiss(true);
+        assert_eq!(card.html_popover_mode(), PopoverMode::Hint);
+        assert!(card.options.light_dismiss_on(card.layer));
+        assert!(!anchored(OverlayLayer::Hint).options.light_dismiss_on(OverlayLayer::Hint));
         assert_eq!(
-            anchored(OverlayLayer::Tooltip)
+            anchored(OverlayLayer::Hint)
                 .with_close_on_escape(false)
                 .html_popover_mode(),
             PopoverMode::Manual

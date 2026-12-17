@@ -9,6 +9,7 @@ pub mod collapsible;
 #[cfg(feature = "button")]
 pub mod dialog;
 pub mod forms;
+#[cfg(feature = "overlays")]
 pub mod hover_card;
 #[cfg(feature = "button")]
 pub mod menu;
@@ -27,4 +28,5 @@ pub mod slider;
 pub mod switch;
 #[cfg(feature = "button")]
 pub mod tabs;
+#[cfg(feature = "overlays")]
 pub mod tooltip;

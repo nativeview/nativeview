@@ -27,8 +27,10 @@ pub enum OverlayLayer {
     Popover = 0,
     /// Modal dialog layer blocking interaction with underlying content.
     Modal = 1,
-    /// Floating tooltip layer.
-    Tooltip = 2,
+    /// Hover/focus-triggered hint layer (tooltips, hover cards). Opening a hint never closes an
+    /// open popover or menu (`popover="hint"` on Web); it light-dismisses only with
+    /// [`OverlayFlags::LIGHT_DISMISS`].
+    Hint = 2,
     /// Context or dropdown menu layer.
     Menu = 3,
 }
@@ -68,7 +70,7 @@ impl From<OverlayLayer> for nativeview_abi::NvOverlayLayer {
 const _: () = {
     assert!(OverlayLayer::Popover as u8 == nativeview_abi::NvOverlayLayer::POPOVER.raw());
     assert!(OverlayLayer::Modal as u8 == nativeview_abi::NvOverlayLayer::MODAL.raw());
-    assert!(OverlayLayer::Tooltip as u8 == nativeview_abi::NvOverlayLayer::TOOLTIP.raw());
+    assert!(OverlayLayer::Hint as u8 == nativeview_abi::NvOverlayLayer::HINT.raw());
     assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MENU.raw());
     assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MAX.raw());
 };
@@ -487,7 +489,7 @@ impl ResolvedAnchorFallback {
 #[derive(NvTable)]
 #[nv_table(name = "nv.overlay", storage = "sparse", flags = "publish | out_of_flow")]
 pub struct Overlay {
-    /// Semantic top-layer tier (`Popover`, `Modal`, `Tooltip`, or `Menu`).
+    /// Semantic top-layer tier (`Popover`, `Modal`, `Hint`, or `Menu`).
     #[effect(realize, layout, paint)]
     pub layer: OverlayLayer,
     /// Anchor node `DebugId::id` or scoped `Responsive::anchor_name` (`""` = unanchored / viewport-centered modal).

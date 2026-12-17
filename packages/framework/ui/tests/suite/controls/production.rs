@@ -778,7 +778,7 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
     assert_eq!(
         h.overlay_row(bubble),
         Some((
-            nativeview_tables::tables::OverlayLayer::Tooltip,
+            nativeview_tables::tables::OverlayLayer::Hint,
             "hover-tip-trigger".to_owned(),
             nativeview_tables::tables::OverlayFlags::OPEN
                 | nativeview_tables::tables::OverlayFlags::FLIP

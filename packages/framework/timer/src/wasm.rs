@@ -42,6 +42,13 @@ extern "C" {
     fn nv_start_timer(ms: u32, cb: &JsValue) -> Function;
 }
 
+#[wasm_bindgen]
+extern "C" {
+    /// `performance.now()` of the global scope (window or worker).
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    pub(crate) fn performance_now() -> f64;
+}
+
 #[derive(Default)]
 struct TimerState {
     done: bool,

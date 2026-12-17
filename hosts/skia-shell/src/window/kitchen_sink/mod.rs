@@ -1,9 +1,10 @@
 //! Skia `DesktopSession` end-to-end tests on the real `KitchenSinkApp`: shared click/scroll
 //! helpers and the core walkthrough ([`e2e`]), inspector/forms/theme dogfooding ([`dogfood`]),
-//! the Markdown editor section ([`markdown`]), and the Motion section's animation card
-//! ([`motion`]).
+//! the Markdown editor section ([`markdown`]), the Motion section's animation card
+//! ([`motion`]), and a hover card reached across the gap over an open popover ([`hover_card`]).
 
 mod dogfood;
 pub(super) mod e2e;
+mod hover_card;
 mod markdown;
 mod motion;

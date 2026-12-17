@@ -251,9 +251,8 @@ pub use components::{
     DropdownMenu, HourCycle, HoverCard, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome,
     Select, SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue, ToastVariant,
-    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTriggerState,
-    DEFAULT_OPEN_DELAY_MS, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HOVER_GRACE_MS,
-    SELECT_PAGE_STEP, WARM_GROUP_WINDOW_MS,
+    ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, SELECT_PAGE_STEP,
+    TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WARM_GROUP_WINDOW_MS,
 };
 pub use components::{
     active_bg, compute_safe_panes, effective_bottom_inset, estimate_text_width,
@@ -360,7 +359,6 @@ pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,
 };
-pub use components::interactive::{clear_monotonic_clock_hook, set_monotonic_clock_hook};
 pub use form::{FieldHandle, FieldState, FormState, ValidationToken};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use form_draft::BrowserLocalStorageFormDraftStorage;

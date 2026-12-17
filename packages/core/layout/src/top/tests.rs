@@ -70,7 +70,7 @@ fn tree() -> Tree {
         tx.set_children(closed, &[inside]);
         open(tx, ov_a, OverlayLayer::Popover);
         open(tx, nested, OverlayLayer::Modal);
-        open(tx, ov_b, OverlayLayer::Tooltip);
+        open(tx, ov_b, OverlayLayer::Hint);
         tx.edit::<Overlay>(closed).layer(OverlayLayer::Menu);
         open(tx, inside, OverlayLayer::Popover);
     });

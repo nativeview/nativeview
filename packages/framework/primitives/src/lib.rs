@@ -15,6 +15,8 @@
 pub mod focus;
 #[cfg(feature = "overlays")]
 pub mod hover_corridor;
+#[cfg(feature = "overlays")]
+pub mod hover_intent;
 pub mod id;
 pub mod overlay;
 #[cfg(feature = "overlays")]
@@ -34,6 +36,8 @@ pub use hover_corridor::{
     PointerSample, DEFAULT_CORRIDOR_BUFFER_PX, DEFAULT_CORRIDOR_DWELL_MS,
     DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX,
 };
+#[cfg(feature = "overlays")]
+pub use hover_intent::{use_hover_intent, HoverIntent, HoverIntentAction, HoverIntentController};
 pub use id::use_instance_id;
 pub use overlay::{overlay_modifiers, use_close_latch, use_close_latch_with, CloseLatch};
 #[cfg(feature = "overlays")]
@@ -66,7 +70,9 @@ pub use widgets::selection_area::{
     use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
     SelectionHandle, SelectionPoint, SelectionRange,
 };
-pub use widgets::{hover_card, selection_area, slider, tooltip};
+pub use widgets::{selection_area, slider};
+#[cfg(feature = "overlays")]
+pub use widgets::{hover_card, tooltip};
 #[cfg(feature = "button")]
 pub use widgets::{
     accordion, collapsible, dialog, menu, popover, radio_group, select, sheet, switch, tabs,

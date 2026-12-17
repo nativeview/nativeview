@@ -140,8 +140,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_OVERLAY_LAYER_POPOVER: u8 = 0;
     /// `NvOverlayItem::layer`: modal dialog / sheet.
     pub const NV_OVERLAY_LAYER_MODAL: u8 = 1;
-    /// `NvOverlayItem::layer`: tooltip (`popover="hint"`).
-    pub const NV_OVERLAY_LAYER_TOOLTIP: u8 = 2;
+    /// `NvOverlayItem::layer`: hover/focus-triggered hint (tooltips, hover cards; `popover="hint"`).
+    pub const NV_OVERLAY_LAYER_HINT: u8 = 2;
     /// `NvOverlayItem::layer`: menu / listbox.
     pub const NV_OVERLAY_LAYER_MENU: u8 = 3;
     /// Largest valid `NvOverlayItem::layer`; readers reject anything above it.

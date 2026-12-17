@@ -19,8 +19,7 @@ Unstyled, accessible, compound headless UI primitives for [Native View Engine](h
   - `switch::{Root, Thumb}`
   - `radio_group::{Root, Item, Indicator}`
   - `select::{Root, Trigger, Value, Content, Item, ItemIndicator}`
-  - `tooltip::{Root, Trigger, Content}`
-  - `hover_card::{Root, Trigger, Content}`
+  - `tooltip::{Root, Trigger, Content}` and `hover_card::{Root, Trigger, Content}` (feature `overlays`): both use `hover_intent::use_hover_intent`, so the pointer can move from the trigger onto the content without it closing
   - `menu::{Root, Trigger, Content, Item, Separator}`
   - `slider::{Root, Track, Range, Thumb}`
 

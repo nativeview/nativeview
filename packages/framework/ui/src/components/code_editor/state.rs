@@ -4,7 +4,6 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::components::interactive::monotonic_now_ms;
 use crate::undo_redo::{coalesce_key, match_undo_redo_key, UndoRedoKeyAction};
 
 use super::piece_table::PieceTable;
@@ -545,7 +544,7 @@ impl CodeEditorState {
 
     /// Processes a W3C keyboard event (`KeyDown`) using the monotonic clock for typing coalescing.
     pub fn handle_key(&mut self, key: &str, shift: bool, ctrl: bool, alt: bool, meta: bool) -> CodeEditorAction {
-        self.handle_key_at(key, shift, ctrl, alt, meta, monotonic_now_ms().max(0.0) as u64)
+        self.handle_key_at(key, shift, ctrl, alt, meta, nativeview_timer::now_ms().max(0.0) as u64)
     }
 
     /// Processes a W3C keyboard event (`KeyDown`) with an explicit monotonic millisecond timestamp

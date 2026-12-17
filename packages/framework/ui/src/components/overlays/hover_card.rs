@@ -3,43 +3,38 @@
 //! optional click toggle, keyboard focus, and `Escape` dismissal.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_primitives::hover_corridor::{layout_to_rect, PointerSample};
-use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, Signal, StoredValue, Task};
+use nativeview_primitives::hover_intent::{HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
+use nativeview_primitives::use_hover_intent;
+use nativeview_reactive::{Callback, Signal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
-    component, use_node_rect, use_node_ref, use_root_pointer_move, AnyView, AriaProps, ChildrenFn,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    component,
 };
 
 use crate::components::actions::is_activation_key;
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
+use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
 };
-use crate::components::tooltip_state::{
-    last_tooltip_close_ms, make_delay_action_callback, record_tooltip_close_ms, TooltipDelayAction,
-    TooltipDelayState,
-};
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, HoverCardRecipe, HoverCardRecipeProps,
-    HoverCardSlots,
+    HoverCardRecipe, HoverCardRecipeProps, HoverCardSlots, merge_slot_and_class,
+    try_use_recipe_theme,
 };
-use crate::theme::{use_theme, Layer};
+use crate::theme::{Layer, use_theme};
 
-/// Default hover open delay for [`HoverCard`] in milliseconds.
-pub const HOVER_CARD_OPEN_DELAY_MS: u32 = 220;
-/// Default hover-grace close delay for [`HoverCard`] in milliseconds so the pointer can travel
-/// from the trigger onto interactive controls inside the card.
-pub const HOVER_CARD_CLOSE_DELAY_MS: u32 = 160;
-
-/// Anchored rich hover/click card (`OverlayLayer::Popover`) wrapping an arbitrary `trigger` view.
+/// Anchored rich hover/click card wrapping an arbitrary `trigger` view.
 ///
 /// Unlike [`crate::Tooltip`] (plain text only, `role="tooltip"`), `HoverCard` hosts arbitrary
 /// interactive `children` (links, actions, metadata previews) with hover-grace bridging and optional
-/// click toggle (`open_on_click`).
+/// click toggle (`open_on_click`). The pointer may cross the gap between trigger and card along
+/// the safe-polygon corridor without the card closing (`nativeview_primitives::hover_intent`).
+/// The card sits in the hint overlay layer (`OverlayLayer::Hint`, `popover="hint"` on Web), so
+/// opening it never closes an open popover or menu; an outside press or `Escape` closes it.
+/// Touch contacts never open it by hover: use `open_on_click` or keyboard focus.
 ///
 /// Positioning is resolved automatically at runtime via `Overlay::anchor_id` (CSS Anchor
 /// Positioning / JS fallback on Web; `LaidOutScene::compute_resolved_overlay` across Skia and all
@@ -104,45 +99,12 @@ pub fn HoverCard(
         }
     };
 
-    let delay_state = StoredValue::new(TooltipDelayState::new(
-        untrack(|| open_delay_copy.get()),
-        untrack(|| close_delay_copy.get()),
-    ));
-    let pending = StoredValue::new(Option::<Task>::None);
-    on_cleanup(move || {
-        if let Some(task) = pending.with_mut(|slot| slot.take()) {
-            task.cancel();
-        }
-    });
-
     let internal_open = Signal::new(false);
     let is_open = move || open_copy.get().unwrap_or_else(|| internal_open.get());
-
-    create_effect(move || {
-        let open_now = is_open();
-        let od = open_delay_copy.get();
-        let cd = close_delay_copy.get();
-        if !open_now {
-            if let Some(task) = pending.with_mut(|slot| slot.take()) {
-                task.cancel();
-            }
-        }
-        delay_state.with_mut(|st| {
-            st.open_delay_ms = od;
-            st.hover_grace_ms = cd;
-            if !open_now && st.is_open {
-                st.trigger = Default::default();
-            }
-            st.is_open = open_now;
-        });
-    });
 
     let set_open = Callback::new(move |next: bool| {
         let controlled = untrack(|| open_copy.get());
         let cur = controlled.unwrap_or_else(|| internal_open.peek());
-        if !next && cur {
-            record_tooltip_close_ms(monotonic_now_ms());
-        }
         if cur == next {
             return;
         }
@@ -153,21 +115,11 @@ pub fn HoverCard(
             let _ = handler.try_call(next);
         }
     });
-
-    let apply_action = make_delay_action_callback(pending, delay_state, set_open);
-    let trigger_ref = use_node_ref();
-    let trigger_rect_sig = use_node_rect(trigger_ref);
-    let card_ref = use_node_ref();
-    let card_rect_sig = use_node_rect(card_ref);
-
-    use_root_pointer_move(is_open, move |cx| {
-        let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
-        let card_r = untrack(|| card_rect_sig.get()).map(layout_to_rect);
-        let sample = PointerSample::from_event(cx.event());
-        if let Some(act) = delay_state.with_mut(|st| st.on_pointer_move(sample, trig_r, card_r)) {
-            let _ = apply_action.try_call(act);
-        }
-    });
+    let intent = use_hover_intent(
+        is_open,
+        move || (open_delay_copy.get(), close_delay_copy.get()),
+        set_open,
+    );
 
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();
@@ -206,20 +158,16 @@ pub fn HoverCard(
                     .unwrap_or_else(|| tid_inner.clone());
                 (
                     open_now,
-                    OverlaySpec::anchored(
-                        OverlayLayer::Popover,
-                        effective_anchor,
-                        open_now,
-                        opts,
-                    )
-                    .with_close_on_escape(close_esc_copy.get()),
+                    OverlaySpec::anchored(OverlayLayer::Hint, effective_anchor, open_now, opts)
+                        .with_close_on_escape(close_esc_copy.get())
+                        .with_light_dismiss(true),
                     data,
                 )
             });
 
             let sc = slot_content.clone();
-            Node::new()
-                .node_ref(card_ref)
+            intent
+                .bind_content(Node::new())
                 .debug_id(cid_inner.clone())
                 .test_id(cid_inner)
                 .data_slot("hover-card-content")
@@ -234,18 +182,6 @@ pub fn HoverCard(
                         computed,
                     )
                 })
-                .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                    let act = delay_state.with_mut(|st| st.on_bubble_enter());
-                    let _ = apply_action.try_call(act);
-                })
-                .on_pointer(InteractionEvent::PointerLeave, move |_| {
-                    let act = delay_state.with_mut(|st| st.on_bubble_leave());
-                    let _ = apply_action.try_call(act);
-                })
-                .on_custom("close", move |_| {
-                    let act = delay_state.with_mut(|st| st.on_escape());
-                    let _ = apply_action.try_call(act);
-                })
                 .child(children.call())
         },
     );
@@ -254,9 +190,7 @@ pub fn HoverCard(
         .test_id(base_id)
         .data_slot("hover-card")
         .with(with)
-        .class(move || {
-            merge_slot_and_class(resolve_hc().root, slot_root.clone(), class_copy.get())
-        })
+        .class(move || merge_slot_and_class(resolve_hc().root, slot_root.clone(), class_copy.get()))
         .style(move || {
             let base = if inline {
                 TypedStyle::new().display(nativeview_tables::tables::Display::Inline)
@@ -266,8 +200,8 @@ pub fn HoverCard(
             base.merge_opt(nv_style.get().as_ref())
         })
         .child(
-            Node::new()
-                .node_ref(trigger_ref)
+            intent
+                .bind_trigger(Node::new())
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
                 .data_slot("hover-card-trigger")
@@ -290,55 +224,18 @@ pub fn HoverCard(
                         })
                         .controls(content_id),
                 )
-                .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                    let act = delay_state.with_mut(|st| {
-                        st.on_trigger_enter(monotonic_now_ms(), last_tooltip_close_ms())
-                    });
-                    let _ = apply_action.try_call(act);
-                })
-                .on_pointer(InteractionEvent::PointerLeave, move |cx| {
-                    let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
-                    let card_r = untrack(|| card_rect_sig.get()).map(layout_to_rect);
-                    let sample = PointerSample::from_event(cx.event());
-                    let act = delay_state
-                        .with_mut(|st| st.on_trigger_leave_at(sample, trig_r, card_r));
-                    let _ = apply_action.try_call(act);
-                })
                 .on_press(move |_| {
                     if untrack(|| open_on_click_copy.get()) {
-                        let next = !untrack(is_open);
-                        let act = if next {
-                            delay_state.with_mut(|st| {
-                                st.is_open = true;
-                                TooltipDelayAction::OpenNow
-                            })
-                        } else {
-                            delay_state.with_mut(|st| st.on_escape())
-                        };
-                        let _ = apply_action.try_call(act);
+                        intent.toggle();
                     }
                 })
-                .on_focus(move |_| {
-                    let act = delay_state.with_mut(|st| st.on_focus());
-                    let _ = apply_action.try_call(act);
-                })
-                .on_blur(move |_| {
-                    let act = delay_state.with_mut(|st| st.on_blur());
-                    let _ = apply_action.try_call(act);
-                })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
-                    if matches!(cx.event().key(), "Escape" | "Esc") && untrack(|| close_esc_copy.get())
-                    {
-                        if untrack(is_open) {
-                            cx.stop_propagation();
-                        }
-                        let act = delay_state.with_mut(|st| st.on_escape());
-                        let _ = apply_action.try_call(act);
-                    } else if untrack(|| open_on_click_copy.get()) && is_activation_key(cx.event())
-                    {
+                    if untrack(|| close_esc_copy.get()) && intent.escape_key(cx) {
+                        return;
+                    }
+                    if untrack(|| open_on_click_copy.get()) && is_activation_key(cx.event()) {
                         cx.stop_propagation();
-                        let next = !untrack(is_open);
-                        let _ = set_open.try_call(next);
+                        intent.toggle();
                     }
                 })
                 .child(trigger),

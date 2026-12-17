@@ -406,7 +406,7 @@ final class SceneReaderTests: XCTestCase {
         let good = NvTestOverlayItem(
             node_id: NodeId(index: 2, generation: 1).raw,
             x: 24, y: 36, width: 220, height: 110,
-            flags: flags, layer: UInt8(nvOverlayLayerTooltip), placement: 0,
+            flags: flags, layer: UInt8(nvOverlayLayerHint), placement: 0,
             backdrop_color: 0x8C2A_170F, anchor_node_id: NodeId(index: 1, generation: 0).raw
         )
         // Slot 1 hidden (closed overlay root), slot 2 hoisted (the open overlay).

@@ -64,7 +64,7 @@ fn in_tree_anchored_fallback_queries_and_stale_clearing_on_hide_remove_and_overl
             .width(Length::points(100.0))
             .height(Length::points(40.0));
         tx.edit::<Overlay>(ov)
-            .layer(OverlayLayer::Tooltip)
+            .layer(OverlayLayer::Hint)
             .anchor_id("in-tree-btn")
             .placement(OverlayPlacement::Bottom)
             .offset_px(8.0)

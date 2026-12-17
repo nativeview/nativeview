@@ -60,6 +60,14 @@ name = "hover_corridor"
 required-features = ["overlays"]
 
 [[test]]
+name = "hover_card_reachable"
+required-features = ["overlays"]
+
+[[test]]
+name = "hover_intent"
+required-features = ["overlays"]
+
+[[test]]
 name = "context_menu_corridor"
 required-features = ["context-menu", "overlays"]
 

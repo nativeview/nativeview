@@ -269,7 +269,7 @@ fn overlay_and_in_tree_anchored_fallback_queries_drive_paint_and_layout_cascade(
             .width(Length::points(120.0))
             .height(Length::points(40.0));
         tx.edit::<Overlay>(tooltip)
-            .layer(OverlayLayer::Tooltip)
+            .layer(OverlayLayer::Hint)
             .anchor_id("tip-btn")
             .placement(OverlayPlacement::Bottom)
             .offset_px(8.0)
@@ -590,7 +590,7 @@ fn zero_alloc_guards_for_non_anchored_and_warm_anchored_relayout() {
                 .width(Length::points(80.0))
                 .height(Length::points(40.0));
             tx.edit::<Overlay>(tooltip)
-                .layer(OverlayLayer::Tooltip)
+                .layer(OverlayLayer::Hint)
                 .anchor_id("z-trig")
                 .placement(OverlayPlacement::Bottom)
                 .offset_px(8.0)

@@ -135,6 +135,36 @@ pub fn sleep_ms(ms: u32) -> Sleep {
     Sleep(imp::Sleep::new(ms))
 }
 
+/// Monotonic timestamp in milliseconds on every target: the [`set_guest_clock_hook`] clock when
+/// one is installed, else `Instant` on native targets, `performance.now()` on browser `wasm32`,
+/// and the host clock (`nv_host_clock_ms`) on non-browser `wasm32` guests.
+///
+/// Only differences between two readings are meaningful (the epoch is unspecified).
+///
+/// ```rust
+/// let a = nativeview_timer::now_ms();
+/// assert!(nativeview_timer::now_ms() >= a);
+/// ```
+pub fn now_ms() -> f64 {
+    if let Some(clock) = guest::guest_clock_hook() {
+        return clock() as f64;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::time::Instant;
+        static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    {
+        wasm::performance_now()
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+    {
+        guest_clock_ms() as f64
+    }
+}
+
 /// Boxed sleep future (`Send` on native targets, single-threaded on `wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxedSleepFuture = Pin<Box<dyn Future<Output = ()> + Send>>;

@@ -72,7 +72,6 @@ context-menu = ["dep:nativeview-context-menu", "button", "nativeview-primitives/
 virtual-list = ["dep:nativeview-virtual-list"]
 overlays = [
     "dep:nativeview-layout",
-    "dep:nativeview-timer",
     "nativeview-primitives/overlays",
     "context-menu",
     "button",
@@ -87,7 +86,7 @@ web-dom = [
     "dep:web-sys",
     "nativeview-i18n/web-dom",
     "nativeview-primitives/web-dom",
-    "nativeview-timer?/web-dom",
+    "nativeview-timer/web-dom",
 ]
 
 [dependencies]
@@ -134,7 +133,7 @@ nativeview-interop = { version = "=0.1.0", path = "../../core/interop", default-
 nativeview-motion = { workspace = true, optional = true }
 nativeview-tv = { version = "=0.1.0", path = "../../modules/tv", default-features = false, optional = true }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
-nativeview-timer = { version = "=0.1.0", path = "../timer", default-features = false, optional = true }
+nativeview-timer = { version = "=0.1.0", path = "../timer", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }

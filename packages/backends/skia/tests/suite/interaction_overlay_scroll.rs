@@ -441,7 +441,7 @@ fn skia_tooltip_caret_restyles_on_flip_block_and_anchor_fill_pill_tracks_active_
                 .height(Length::points(40.0));
             tx.edit::<Visual>(tooltip).background(Rgba::rgb(15, 23, 42));
             tx.edit::<Overlay>(tooltip)
-                .layer(OverlayLayer::Tooltip)
+                .layer(OverlayLayer::Hint)
                 .anchor_id("tip-trigger")
                 .placement(OverlayPlacement::Bottom)
                 .offset_px(8.0)

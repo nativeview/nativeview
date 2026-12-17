@@ -72,6 +72,12 @@ pub fn set_guest_clock_hook(hook: fn() -> u64) {
     });
 }
 
+/// The installed clock hook, if any (read by [`crate::now_ms`] after releasing the wheel borrow).
+#[inline]
+pub(crate) fn guest_clock_hook() -> Option<fn() -> u64> {
+    WHEEL.with(|w| w.borrow().clock_hook)
+}
+
 /// Clears any clock hook previously installed via [`set_guest_clock_hook`].
 #[inline]
 pub fn clear_guest_clock_hook() {

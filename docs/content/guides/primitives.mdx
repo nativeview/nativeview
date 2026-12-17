@@ -111,8 +111,8 @@ When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a
 | **Overlays & Menus** | `Sheet` (`sheet`) | Edge-anchored drawer/sheet (`Root`, `Trigger`, `Content`, `Title`, `Description`, `Close`) |
 | **Overlays & Menus** | `Menu` (`menu`) | Dropdown/action menu (`Root`, `Trigger`, `Content`, `Item`, `Separator`) with `RovingFocus` and typeahead |
 | **Overlays & Menus** | `ContextMenu` (`context_menu`) | `nv.context_menu` + `PresentationPolicy` (`Root`, `Trigger`, `Content`, `Item`, `CheckboxItem`, `Sub`, `SubTrigger`, `SubContent`, `Group`, `Label`, `Separator`, `Preview`, `AuxiliaryPreview`, `Deferred`) |
-| **Overlays & Menus** | `Tooltip` (`tooltip`) | Hover/focus tooltip (`Root`, `Trigger`, `Content`) with open/warm-group timing |
-| **Overlays & Menus** | `HoverCard` (`hover_card`) | Delayed hover preview card (`Root`, `Trigger`, `Content`) with safe-polygon hover grace |
+| **Overlays & Menus** | `Tooltip` (`tooltip`) | Hover/focus tooltip (`Root`, `Trigger`, `Content`): 350 ms open delay, no delay right after another tooltip closed, 100 ms close grace so the pointer can move onto the text |
+| **Overlays & Menus** | `HoverCard` (`hover_card`) | Hover/focus preview card (`Root`, `Trigger`, `Content`): 220 ms open delay; stays open while the pointer crosses from the trigger to the card; `Escape` or a press outside closes it; opening it leaves an open popover or menu open |
 | **Overlays & Menus** | `Toast` (`toast`) | Polite/assertive live-region notification queue (`Provider`, `Viewport`, `Root`, `Title`, `Description`, `Close`) |
 | **Disclosure & Navigation** | `Tabs` (`tabs`) | Horizontal/vertical `RovingFocus` tablist (`Root`, `List`, `Trigger`, `Content`) with `aria-controls` / `aria-selected` |
 | **Disclosure & Navigation** | `Accordion` (`accordion`) | Single or multi-open disclosure sections (`Root`, `Item`, `Trigger`, `Content`) |
@@ -128,6 +128,22 @@ When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a
 | **Compound Form Primitives** | `TagInput` (`tag_input`) | Multi-tag editor (`Root`, `Input`, `TagList`, `Tag`, `TagRemove`) with Enter/comma commit, duplicate filtering, and Backspace pop |
 | **Compound Form Primitives** | `Combobox` (`combobox`) | Filterable autocomplete (`Root`, `Input`, `Trigger`, `Content`, `Item`, `Empty`) with `aria-activedescendant` |
 | **Compound Form Primitives** | `Dropzone` (`dropzone`) | Native `nv.drag_drop` drop target (`Root`, `DropzoneConfig`, `validate_dropzone_files`) with MIME/extension, size, and count validation |
+
+Tooltips and hover cards share one hover-intent implementation, `hover_intent::use_hover_intent`, which you can use for your own hover-triggered overlays:
+
+```rust
+use nativeview_primitives::use_hover_intent;
+
+let intent = use_hover_intent(
+    move || open.get(),
+    || (300, 150), // (open delay, close grace) in ms
+    Callback::new(move |next| open.set(next)),
+);
+let trigger = intent.bind_trigger(Node::new()).child(label);
+let card = intent.bind_content(Node::new()).child(body);
+```
+
+When the pointer leaves the trigger toward the content, a triangle from the exit point to the content's edges keeps the content open; moving away from it closes the content at once, and pausing longer than the close grace closes it too. Touch contacts never open or close the content by hover; keyboard focus opens it immediately.
 
 Shared utility engines re-exported at the crate root include `FocusScope` / `FocusScopeProvider` / `FocusTrap` / `RovingFocus`, `compute_overlay_position` / `point_in_safe_polygon` (feature `overlays`), `CloseLatch` / `use_close_latch`, `TypeaheadBuffer`, and `use_instance_id`.
 
