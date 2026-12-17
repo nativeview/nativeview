@@ -224,13 +224,20 @@ fn radio_group_roving_tabindex_wraps_skips_disabled_and_follows_reorder() {
 fn SliderApp() -> impl View {
     let v = Signal::new(0.0_f64);
     let rtl = Signal::new(50.0_f64);
+    let commits = Signal::new((0u32, 0.0_f64));
     let vol_out = Text(move || v.get().to_string()).test_id("vol-out");
+    let commit_out = Text(move || {
+        let (n, last) = commits.get();
+        format!("{n}@{last}")
+    })
+    .test_id("vol-commits");
     let rtl_out = Text(move || rtl.get().to_string()).test_id("rtl-out");
 
     view! {
         ThemeProvider(theme: Theme::LIGHT) {
             {vol_out}
             {rtl_out}
+            {commit_out}
             Slider(
                 test_id: "vol",
                 label: "Volume",
@@ -240,6 +247,7 @@ fn SliderApp() -> impl View {
                 step: 3.0,
                 page_steps: 2i32,
                 on_change: move |x: f64| v.set(x),
+                on_commit: move |x: f64| commits.update(|(n, last)| { *n += 1; *last = x; }),
             )
             Slider(
                 test_id: "rtl",
@@ -273,6 +281,7 @@ fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
     // step=3 on 0..10: non-dividing max is reachable and steps back symmetrically.
     h.keydown("vol-track", "ArrowRight", false);
     assert_eq!(h.text_of("vol-out"), "3");
+    assert_eq!(h.text_of("vol-commits"), "1@3", "a key step is a finished interaction");
     h.keydown("vol-track", "End", false);
     assert_eq!(h.text_of("vol-out"), "10");
     h.keydown("vol-track", "ArrowLeft", false);
@@ -303,6 +312,10 @@ fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
     assert_eq!(h.text_of("vol-out"), "10");
     h.pointer_event_norm("vol-track", mv, 0.0, 0.0, -0.3, 0.5, 1, true);
     assert_eq!(h.text_of("vol-out"), "0");
+    let before_release = h.text_of("vol-commits");
+    h.pointer_event_norm("vol-track", InteractionEvent::PointerUp, 0.0, 0.0, -0.3, 0.5, 1, true);
+    assert_ne!(h.text_of("vol-commits"), before_release, "releasing the drag commits");
+    assert!(h.text_of("vol-commits").ends_with("@0"), "the drag commits its final value");
     // Uncaptured hover moves never change the value.
     h.pointer_event_norm("vol-track", mv, 0.0, 0.0, 0.9, 0.5, 0, false);
     assert_eq!(h.text_of("vol-out"), "0");

@@ -4,6 +4,7 @@ pub mod actions;
 #[cfg(feature = "button")]
 pub mod attachment_picker;
 pub mod drag_drop;
+pub(crate) mod field_text;
 pub(crate) mod form_bindings;
 pub mod form_view;
 pub mod forms;

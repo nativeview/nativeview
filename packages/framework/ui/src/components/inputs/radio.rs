@@ -9,7 +9,7 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, Memo, ReadSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaLive, AriaOrientation, AriaRole, AriaTriState, Interaction};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, Interaction};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
     component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
@@ -21,7 +21,8 @@ use crate::components::control_chrome::use_is_rtl;
 use crate::components::form_view::use_choice_form_value;
 #[cfg(feature = "text-input")]
 use crate::components::form_view::HiddenInput;
-use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::components::inputs::field_text::{field_base_id, FieldText};
+use crate::components::interactive::InteractionProps;
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
 };
@@ -120,16 +121,9 @@ pub fn RadioGroup(
 
     let id_init = untrack(|| id_copy.get()).map(Cow::into_owned);
     let tid_init = untrack(|| tid_copy.get()).map(Cow::into_owned);
-    let base_id = use_instance_id(
-        "nv-radiogroup",
-        id_init
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .or(tid_init.as_deref()),
-    );
-    let label_id_str = format!("{base_id}-label");
-    let error_id_str = format!("{base_id}-error");
-    let helper_id_str = format!("{base_id}-helper");
+    let field = FieldText::new(&field_base_id("nv-radiogroup", id_copy, tid_copy), label_copy, a11y_copy)
+        .with_messages(helper_copy, error_copy);
+    let base_id = field.base_id().to_owned();
 
     let on_nav = Callback::new(move |(from, key): (usize, &'static str)| {
         if untrack(|| disabled_copy.get()) {
@@ -160,24 +154,16 @@ pub fn RadioGroup(
         }
     });
 
-    let label_id_for_view = label_id_str.clone();
-    let label_view = Show::new(
-        move || label_copy.get().is_some(),
+    let label_view = field.label_view(
+        "radio-group-label",
         move || {
-            let lid = label_id_for_view.clone();
-            let sl = slot_label.clone();
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                .debug_id(lid.clone())
-                .test_id(lid)
-                .data_slot("radio-group-label")
-                .class(move || {
-                    let props = RadioGroupRecipeProps {
-                        disabled: disabled_copy.get(),
-                        ..RadioGroupRecipeProps::default()
-                    };
-                    resolve_rg(&props).label.merge(sl.clone())
-                })
+            let props = RadioGroupRecipeProps {
+                disabled: disabled_copy.get(),
+                ..RadioGroupRecipeProps::default()
+            };
+            resolve_rg(&props).label.merge(slot_label.clone())
         },
+        None,
     );
 
     #[cfg(feature = "text-input")]
@@ -237,51 +223,11 @@ pub fn RadioGroup(
 
     let group_id = id_init.unwrap_or_else(|| base_id.clone());
     let group_tid = tid_init.unwrap_or_else(|| base_id.clone());
-    let label_id_aria = label_id_str;
-    let err_id_aria = error_id_str.clone();
-    let help_id_aria = helper_id_str.clone();
-
-    let desc_view = Show::new(
-        move || error_copy.get().is_some(),
-        move || {
-            let eid = error_id_str.clone();
-            let se = slot_error.clone();
-            Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
-                .debug_id(eid.clone())
-                .test_id(eid)
-                .data_slot("radio-group-error")
-                .aria(
-                    AriaProps::new()
-                        .role(AriaRole::Alert)
-                        .live(AriaLive::Assertive),
-                )
-                .class(move || {
-                    resolve_rg(&RadioGroupRecipeProps::default())
-                        .error
-                        .merge(se.clone())
-                })
-        },
-    )
-    .fallback(move || {
-        let hid = helper_id_str.clone();
-        let sh = slot_helper.clone();
-        Show::new(
-            move || helper_copy.get().is_some(),
-            move || {
-                let hid = hid.clone();
-                let sh = sh.clone();
-                Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
-                    .debug_id(hid.clone())
-                    .test_id(hid)
-                    .data_slot("radio-group-helper")
-                    .class(move || {
-                        resolve_rg(&RadioGroupRecipeProps::default())
-                            .helper
-                            .merge(sh.clone())
-                    })
-            },
-        )
-    });
+    let desc_view = field.message_view(
+        ["radio-group-error", "radio-group-helper"],
+        move || resolve_rg(&RadioGroupRecipeProps::default()).error.merge(slot_error.clone()),
+        move || resolve_rg(&RadioGroupRecipeProps::default()).helper.merge(slot_helper.clone()),
+    );
 
     Node::new()
         .data_slot("radio-group")
@@ -304,36 +250,15 @@ pub fn RadioGroup(
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::RadioGroup)
-                        .label(OptTextProp::Derived(Box::new(move || {
-                            a11y_copy
-                                .get()
-                                .filter(|s| !s.is_empty())
-                                .or_else(|| label_copy.get())
-                        })))
+                        .label(field.name())
                         .orientation(move || {
                             Some(match orientation_copy.get() {
                                 Orientation::Horizontal => AriaOrientation::Horizontal,
                                 Orientation::Vertical => AriaOrientation::Vertical,
                             })
                         })
-                        .labelled_by(OptTextProp::Derived(Box::new(move || {
-                            if a11y_copy.get().is_some_and(|s| !s.is_empty()) {
-                                None
-                            } else {
-                                label_copy
-                                    .get()
-                                    .map(|_| Cow::Owned(label_id_aria.clone()))
-                            }
-                        })))
-                        .described_by(OptTextProp::Derived(Box::new(move || {
-                            if error_copy.get().is_some() {
-                                Some(Cow::Owned(err_id_aria.clone()))
-                            } else if helper_copy.get().is_some() {
-                                Some(Cow::Owned(help_id_aria.clone()))
-                            } else {
-                                None
-                            }
-                        })))
+                        .labelled_by(field.labelled_by())
+                        .described_by(field.described_by(None, None))
                         .invalid(move || error_copy.get().is_some()),
                 )
                 .with(

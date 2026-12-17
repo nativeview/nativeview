@@ -291,11 +291,15 @@ fn deliver_host_environment(app: &mut ReactiveRuntimeApp, toolkit: u32, keys: &[
 /// `(test id, native?)` for every leaf control: a native leaf carries its table and no children
 /// (the drawn Switch also writes `ToggleValue`, for semantics, but draws a track and thumb).
 fn leaf_states(app: &ReactiveRuntimeApp) -> Vec<(&'static str, bool)> {
+    leaf_states_in(app.surface().store())
+}
+
+/// Each control of [`controls_view`] with whether it mounted its OS-native leaf.
+fn leaf_states_in(store: &NodeStore) -> Vec<(&'static str, bool)> {
     fn native<V: TableValue>(store: &NodeStore, test_id: &'static str) -> (&'static str, bool) {
         let node = store.find_by_test_id(test_id).expect(test_id);
         (test_id, has_leaf::<V>(store, node) && store.children(node).is_empty())
     }
-    let store = app.surface().store();
     vec![
         native::<ToggleValue>(store, "ctrl-switch"),
         native::<CheckboxValue>(store, "ctrl-checkbox"),
@@ -495,4 +499,5 @@ fn an_open_popover_follows_a_presenter_reported_after_the_first_frame() {
     assert_eq!(read_overlay_states(&app), (OverlayPresentation::Inline, false), "fails closed again");
 }
 
+mod labels;
 mod switching;

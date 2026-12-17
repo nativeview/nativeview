@@ -1,6 +1,8 @@
 //! Accessible form controls: `Input`, `Checkbox`, and `Switch`.
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
+use std::rc::Rc;
+#[cfg(feature = "toggle")]
 use std::borrow::Cow;
 
 #[cfg(feature = "toggle")]
@@ -8,7 +10,7 @@ use nativeview_abi::ColorRgba;
 #[cfg(all(feature = "toggle", feature = "haptics"))]
 use nativeview_haptics::PressHaptic;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-use nativeview_reactive::{untrack, Callback};
+use nativeview_reactive::{untrack, Callback, CopyProp};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
@@ -17,7 +19,7 @@ use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::table_value;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
-    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View,
 };
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
@@ -32,6 +34,8 @@ use crate::components::native_switch::NativeSwitch;
 use crate::components::actions::PressHapticProp;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::form_view::CheckedFormField;
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
 #[cfg(feature = "text-input")]
 pub use crate::components::inputs::input::Input;
 #[cfg(feature = "checkbox")]
@@ -80,12 +84,30 @@ pub fn Checkbox(
     let presentation = presentation.into_copy();
     let nv_style = nv_style.into_copy();
 
+    let recipe_theme = try_use_recipe_theme();
+    let resolve_cb_slots = move || {
+        let state = checked.get();
+        let props = CheckboxRecipeProps {
+            checked: matches!(state, CheckboxState::Checked),
+            indeterminate: matches!(state, CheckboxState::Indeterminate),
+            disabled: disabled.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| rt.resolve_checkbox(&props)),
+            None => CheckboxRecipe.resolve_slots(&props),
+        }
+    };
+
     let native = {
         let name = name.clone();
         let action = action.clone();
         let with = with.clone();
+        let slots = slots.clone();
         move || {
-            let mut native = NativeCheckbox::builder()
+            let field = FieldText::new(&field_base_id("nv-checkbox", id, test_id), label_copy, a11y_copy);
+            let mut mods = with.call();
+            mods.push(field.labelled_by_aria());
+            let mut leaf = NativeCheckbox::builder()
                 .checked(checked)
                 .disabled(disabled)
                 .label(label_copy)
@@ -94,18 +116,35 @@ pub fn Checkbox(
                 .aria_describedby(aria_describedby)
                 .accessibility_label(a11y_copy)
                 .test_id(test_id)
-                .nv_style(nv_style)
-                .with(with.call());
+                .with(mods);
             if let Some(n) = name.clone() {
-                native = native.name(n);
+                leaf = leaf.name(n);
             }
             if let Some(cb) = on_change {
-                native = native.on_change(cb);
+                leaf = leaf.on_change(cb);
             }
             if let Some(act) = action.clone() {
-                native = native.action(act);
+                leaf = leaf.action(act);
             }
-            native.build()
+            let toggle = toggle_on_label_press(
+                disabled,
+                move || untrack(|| checked.get()).toggled_bool(),
+                on_change,
+                action.clone(),
+            );
+            let CheckboxSlots { root: slot_root, label: slot_label, .. } = slots.clone();
+            // The leaf, then its label, which toggles it like an HTML `<label>`.
+            field_root(
+                "checkbox-root",
+                move || merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get()),
+                nv_style,
+            )
+            .child(leaf.build())
+            .child(field.label_view(
+                "checkbox-label",
+                move || resolve_cb_slots().label.merge(slot_label.clone()),
+                Some(toggle),
+            ))
         }
     };
 
@@ -114,26 +153,13 @@ pub fn Checkbox(
         let name = name.clone();
         let action = action.clone();
         let with = with.call();
-        let recipe_theme = try_use_recipe_theme();
         let CheckboxSlots {
             root: slot_root,
             box_el: slot_box,
             indicator: slot_indicator,
             label: slot_label,
         } = slots;
-
-        let resolve_cb_slots = move || {
-            let state = checked.get();
-            let props = CheckboxRecipeProps {
-                checked: matches!(state, CheckboxState::Checked),
-                indeterminate: matches!(state, CheckboxState::Indeterminate),
-                disabled: disabled.get(),
-            };
-            match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_checkbox(&props)),
-                None => CheckboxRecipe.resolve_slots(&props),
-            }
-        };
+        let field = FieldText::new(&field_base_id("nv-checkbox", id, test_id), label_copy, a11y_copy);
 
         let mut mods = ModifierList::new();
         let action_invoke = if let Some(act) = action {
@@ -143,12 +169,10 @@ pub fn Checkbox(
         } else {
             None
         };
+        mods.push(field.labelled_by_aria());
         mods.extend_list(with);
 
         let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
-
-        let a11y_label =
-            OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
 
         let checkbox_box = Node::new()
             .data_slot("checkbox-box")
@@ -163,14 +187,10 @@ pub fn Checkbox(
                 .class(move || resolve_cb_slots().indicator.merge(slot_indicator.clone())),
             );
 
-        let label_view = Show::new(
-            move || label_copy.get().is_some(),
-            move || {
-                let sl = slot_label.clone();
-                Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                    .data_slot("checkbox-label")
-                    .class(move || resolve_cb_slots().label.merge(sl.clone()))
-            },
+        let label_view = field.label_view(
+            "checkbox-label",
+            move || resolve_cb_slots().label.merge(slot_label.clone()),
+            None,
         );
 
         let hidden_field = name.map(|field_name| {
@@ -206,7 +226,7 @@ pub fn Checkbox(
             })))
             .activation_keys(PressActivationKeys::SpaceOnly)
             .disabled(disabled)
-            .accessibility_label(a11y_label)
+            .accessibility_label(field.name())
             .aria_describedby(aria_describedby)
             .nv_style(nv_style)
             .with(mods)
@@ -278,12 +298,28 @@ pub fn Switch(
     let presentation = presentation.into_copy();
     let nv_style = nv_style.into_copy();
 
+    let recipe_theme = try_use_recipe_theme();
+    let resolve_sw_slots = move || {
+        let props = SwitchRecipeProps {
+            checked: checked.get(),
+            disabled: disabled.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| rt.resolve_switch(&props)),
+            None => SwitchRecipe.resolve_slots(&props),
+        }
+    };
+
     let native = {
         let name = name.clone();
         let action = action.clone();
         let with = with.clone();
+        let slots = slots.clone();
         move || {
-            let mut native = NativeSwitch::builder()
+            let field = FieldText::new(&field_base_id("nv-switch", id, test_id), label_copy, a11y_copy);
+            let mut mods = with.call();
+            mods.push(field.labelled_by_aria());
+            let mut leaf = NativeSwitch::builder()
                 .checked(checked)
                 .disabled(disabled)
                 .label(label_copy)
@@ -292,18 +328,35 @@ pub fn Switch(
                 .aria_describedby(aria_describedby)
                 .accessibility_label(a11y_copy)
                 .test_id(test_id)
-                .nv_style(nv_style)
-                .with(with.call());
+                .with(mods);
             if let Some(n) = name.clone() {
-                native = native.name(n);
+                leaf = leaf.name(n);
             }
             if let Some(cb) = on_change {
-                native = native.on_change(cb);
+                leaf = leaf.on_change(cb);
             }
             if let Some(act) = action.clone() {
-                native = native.action(act);
+                leaf = leaf.action(act);
             }
-            native.build()
+            let toggle = toggle_on_label_press(
+                disabled,
+                move || !untrack(|| checked.get()),
+                on_change,
+                action.clone(),
+            );
+            let SwitchSlots { root: slot_root, label: slot_label, .. } = slots.clone();
+            // The leaf, then its label, which toggles it like an HTML `<label>`.
+            field_root(
+                "switch-root",
+                move || merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get()),
+                nv_style,
+            )
+            .child(leaf.build())
+            .child(field.label_view(
+                "switch-label",
+                move || resolve_sw_slots().label.merge(slot_label.clone()),
+                Some(toggle),
+            ))
         }
     };
 
@@ -312,24 +365,13 @@ pub fn Switch(
         let name = name.clone();
         let action = action.clone();
         let with = with.call();
-        let recipe_theme = try_use_recipe_theme();
         let SwitchSlots {
             root: slot_root,
             track: slot_track,
             thumb: slot_thumb,
             label: slot_label,
         } = slots;
-
-        let resolve_sw_slots = move || {
-            let props = SwitchRecipeProps {
-                checked: checked.get(),
-                disabled: disabled.get(),
-            };
-            match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_switch(&props)),
-                None => SwitchRecipe.resolve_slots(&props),
-            }
-        };
+        let field = FieldText::new(&field_base_id("nv-switch", id, test_id), label_copy, a11y_copy);
 
         let mut mods = ModifierList::new();
         let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleValue {
@@ -349,10 +391,8 @@ pub fn Switch(
         };
 
         let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
+        mods.push(field.labelled_by_aria());
         mods.extend_list(with);
-
-        let a11y_label =
-            OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
 
         let track_view = Node::new()
             .data_slot("switch-track")
@@ -372,14 +412,10 @@ pub fn Switch(
                     .class(move || resolve_sw_slots().thumb.merge(slot_thumb.clone())),
             );
 
-        let label_view = Show::new(
-            move || label_copy.get().is_some(),
-            move || {
-                let sl = slot_label.clone();
-                Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                    .data_slot("switch-label")
-                    .class(move || resolve_sw_slots().label.merge(sl.clone()))
-            },
+        let label_view = field.label_view(
+            "switch-label",
+            move || resolve_sw_slots().label.merge(slot_label.clone()),
+            None,
         );
 
         let hidden_field = name.map(|field_name| {
@@ -415,7 +451,7 @@ pub fn Switch(
             })))
             .activation_keys(PressActivationKeys::EnterAndSpace)
             .disabled(disabled)
-            .accessibility_label(a11y_label)
+            .accessibility_label(field.name())
             .aria_describedby(aria_describedby)
             .nv_style(nv_style)
             .with(mods)
@@ -463,4 +499,27 @@ pub fn Switch(
         native,
         drawn,
     ))
+}
+
+/// The callback a checkable control's visible label fires on press: toggles it to `next()`
+/// through `on_change` and `action`, like pressing the control itself.
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+fn toggle_on_label_press(
+    disabled: CopyProp<bool>,
+    next: impl Fn() -> bool + 'static,
+    on_change: Option<Callback<bool>>,
+    action: Option<ToggleAction>,
+) -> Rc<dyn Fn()> {
+    Rc::new(move || {
+        if untrack(|| disabled.get()) {
+            return;
+        }
+        let next = next();
+        if let Some(handler) = on_change {
+            let _ = handler.try_call(next);
+        }
+        if let Some(act) = &action {
+            act.call(next);
+        }
+    })
 }

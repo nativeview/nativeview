@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
-use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
+use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, Memo, StoredValue};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
@@ -29,6 +29,7 @@ pub use crate::components::date_picker_state::{
     DateSegment, DateSegmentInput, DateSegmentOrder, DisabledDatePredicate, HourCycle,
     RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
 };
+use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{merge_slot_and_class, DatePickerSlots};
@@ -84,10 +85,17 @@ pub fn DatePicker(
     let nv_style_copy = nv_style.into_copy();
     let has_disabled_dates = disabled_dates.is_some();
 
+    let no_a11y_label = CopyProp::from_static(None);
+    let field_text = move || FieldText::new(&field_base_id("nv-date-picker", no_a11y_label, test_id), label_copy, no_a11y_label);
+
     #[cfg(feature = "date-picker")]
     let native = {
         let with = with.clone();
+        let slots = slots.clone();
         move || {
+            let field = field_text();
+            let mut mods = with.call();
+            mods.push(field.labelled_by_aria());
             let mut n = crate::components::native_date_picker::NativeDatePicker::builder()
                 .value(value_copy)
                 .min_date(min_copy)
@@ -95,15 +103,20 @@ pub fn DatePicker(
                 .disabled(disabled_copy)
                 .accessibility_label(label_copy)
                 .test_id(test_id)
-                .nv_style(nv_style_copy)
-                .with(with.call());
+                .with(mods);
             if let Some(cb) = on_change {
                 n = n.on_change(cb);
             }
-            n.build()
+            let DatePickerSlots { root: slot_root, label: slot_label, .. } = slots.clone();
+            let root_class = move || {
+                let root = resolve_dp(false, disabled_copy.get()).root;
+                merge_slot_and_class(root, slot_root.clone(), class_copy.get())
+            };
+            field_root("date-picker", root_class, nv_style_copy)
+                .child(dp_label_view(&field, disabled_copy, slot_label))
+                .child(n.build())
         }
     };
-
 
     let drawn = move || {
         let disabled_dates = disabled_dates.clone();
@@ -116,11 +129,10 @@ pub fn DatePicker(
             ..
         } = slots.clone();
 
-        let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
-        let base_id = use_instance_id("nv-date-picker", tid_init.as_deref());
+        let field = field_text();
+        let base_id = field.base_id().to_owned();
         let trigger_id = format!("{base_id}-trigger");
         let dialog_id = format!("{base_id}-dialog");
-        let label_id_str = format!("{base_id}-label");
         let value_tid = format!("{base_id}-value");
 
         let init_val = untrack(|| value_copy.get());
@@ -223,7 +235,7 @@ pub fn DatePicker(
             }),
         };
 
-        let label_view = dp_label_view(label_id_str.clone(), label_copy, disabled_copy, slot_label);
+        let label_view = dp_label_view(&field, disabled_copy, slot_label);
 
         let grid_memo = Memo::new(move || state.with(|s| s.grid()));
         let base_id_dialog = base_id.clone();
@@ -275,11 +287,7 @@ pub fn DatePicker(
                                 })
                             })
                             .controls(dialog_id)
-                            .labelled_by(OptTextProp::Derived(Box::new(move || {
-                                label_copy
-                                    .get()
-                                    .map(|_| Cow::Owned(label_id_str.clone()))
-                            }))),
+                            .labelled_by(field.labelled_by()),
                     )
                     .with(
                         InteractionProps::new()
@@ -417,9 +425,9 @@ pub fn DateRangePicker(
 
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-date-range-picker", tid_init.as_deref());
+    let field = FieldText::new(&base_id, label_copy, CopyProp::from_static(None));
     let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
-    let label_id_str = format!("{base_id}-label");
     let value_tid = format!("{base_id}-value");
 
     let init_val = untrack(|| value_copy.get());
@@ -534,7 +542,7 @@ pub fn DateRangePicker(
         }),
     };
 
-    let label_view = dp_label_view(label_id_str.clone(), label_copy, disabled_copy, slot_label);
+    let label_view = dp_label_view(&field, disabled_copy, slot_label);
 
     let grid_memo = Memo::new(move || state.with(|s| s.grid()));
     let base_id_dialog = base_id.clone();
@@ -585,11 +593,7 @@ pub fn DateRangePicker(
                             })
                         })
                         .controls(dialog_id)
-                        .labelled_by(OptTextProp::Derived(Box::new(move || {
-                            label_copy
-                                .get()
-                                .map(|_| Cow::Owned(label_id_str.clone()))
-                        }))),
+                        .labelled_by(field.labelled_by()),
                 )
                 .with(
                     InteractionProps::new()

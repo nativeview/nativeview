@@ -569,23 +569,15 @@ pub(crate) fn dp_pos(
     (opts, computed)
 }
 
+/// A date picker's visible label (see [`FieldText::label_view`]).
 pub(crate) fn dp_label_view(
-    label_id: String,
-    label_copy: nativeview_reactive::CopyProp<Option<std::borrow::Cow<'static, str>>>,
+    field: &crate::components::inputs::field_text::FieldText,
     disabled_copy: nativeview_reactive::CopyProp<bool>,
     slot_label: nativeview_style::StyleSpec,
-) -> impl View {
-    use nativeview_view::Show;
-    Show::new(
-        move || label_copy.get().is_some(),
-        move || {
-            let lid = label_id.clone();
-            let sl = slot_label.clone();
-            Text(move || label_copy.get().unwrap_or(std::borrow::Cow::Borrowed("")))
-                .debug_id(lid.clone())
-                .test_id(lid)
-                .data_slot("date-picker-label")
-                .class(move || resolve_dp(false, disabled_copy.get()).label.merge(sl.clone()))
-        },
+) -> impl View + use<> {
+    field.label_view(
+        "date-picker-label",
+        move || resolve_dp(false, disabled_copy.get()).label.merge(slot_label.clone()),
+        None,
     )
 }

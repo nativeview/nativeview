@@ -9,11 +9,11 @@ use std::borrow::Cow;
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaLive, AriaOrientation, AriaRole};
+use nativeview_tables::tables::{AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierFn, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
+    component, AnyView, AriaProps, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
+    Text, TextProp, View,
 };
 
 #[cfg(feature = "slider")]
@@ -21,19 +21,18 @@ use crate::components::native_slider::NativeSlider;
 use crate::presentation::PresentationPolicy;
 
 use crate::components::control_chrome::{
-    join_describedby, slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
+    slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
     use_is_rtl, SliderMetrics,
 };
 use crate::components::form_view::use_form_value;
 #[cfg(feature = "text-input")]
 use crate::components::form_view::HiddenInput;
-use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
+use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+use crate::components::interactive::{custom_event_f64, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::components::slider_state::{parse_slider_key, SliderKeyStep, SliderRange};
-use crate::components::tooltip::{
-    merge_aria_describedby, use_tooltip_trigger, TooltipTriggerContext,
-};
+use crate::components::tooltip::{use_tooltip_trigger, TooltipTriggerContext};
 use crate::focus::Orientation;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, SliderRecipe, SliderRecipeProps, SliderSlots,
@@ -42,6 +41,9 @@ use crate::theme::use_theme;
 
 /// Accessible single-value slider (`role="slider"` on the capturing track,
 /// `Arrow*`/`PageUp`/`PageDown`/`Home`/`End`, `setnumericvalue`, native `<form>` value).
+///
+/// `on_change` fires on every live edit; `on_commit` once an interaction finishes (a released
+/// drag, a key step, an assistive-technology adjustment), drawn or OS-native alike.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Slider(
@@ -51,6 +53,7 @@ pub fn Slider(
     #[prop(default = 1.0)] step: Prop<f64>,
     #[prop(default = 10)] page_steps: Prop<i32>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<f64>>,
+    #[prop(optional, strip_option, into)] on_commit: Option<Callback<f64>>,
     #[prop(default)] label: OptTextProp,
     #[prop(default)] value_text: OptTextProp,
     #[prop(default = false)] show_value: Prop<bool>,
@@ -91,11 +94,64 @@ pub fn Slider(
     let nv_style_copy = nv_style.into_copy();
     let presentation = presentation.into_copy();
 
+    let recipe_theme = try_use_recipe_theme();
+    let resolve_slider = move || {
+        let props = SliderRecipeProps {
+            vertical: orientation_copy.get() == Orientation::Vertical,
+            disabled: disabled_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| rt.resolve_slider(&props)),
+            None => SliderRecipe.resolve_slots(&props),
+        }
+    };
+    let range = CopyProp::from_derived(move || {
+        SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
+    });
+    let current = CopyProp::from_derived(move || range.get().quantize(value_copy.get()));
+    let field_text = move || {
+        FieldText::new(&field_base_id("nv-slider", id_copy, tid_copy), label_copy, a11y_copy)
+            .with_messages(helper_copy, error_copy)
+    };
+    let chrome = {
+        let slots = slots.clone();
+        // `drawn`: the root carries the control's base test id (a native leaf carries it itself).
+        move |field: &FieldText, control: AnyView, with: ModifierList, drawn: bool| {
+            let SliderSlots { root, label, value, helper, error, .. } = slots.clone();
+            let value_tid = format!("{}-value", field.base_id());
+            field_root(
+                "slider",
+                move || merge_slot_and_class(resolve_slider().root, root.clone(), class_copy.get()),
+                nv_style_copy,
+            )
+            .test_id(drawn.then(|| field.base_id().to_owned()))
+            .with(with)
+                .child(slider_header(
+                    field,
+                    show_value_copy,
+                    move || value_text_copy.get().unwrap_or_else(|| Cow::Owned(range.get().format(current.get()))),
+                    value_tid,
+                    move || resolve_slider().label.merge(label.clone()),
+                    move || resolve_slider().value.merge(value.clone()),
+                ))
+                .child(control)
+                .child(field.message_view(
+                    ["slider-error", "slider-helper"],
+                    move || resolve_slider().error.merge(error.clone()),
+                    move || resolve_slider().helper.merge(helper.clone()),
+                ))
+        }
+    };
+
     #[cfg(feature = "slider")]
     let native = {
         let name = name.clone();
         let with = with.clone();
+        let chrome = chrome.clone();
         move || {
+            let field = field_text();
+            let mut mods = with.call();
+            mods.push(field.labelled_by_aria());
             let mut native = NativeSlider::builder()
                 .value(value_copy)
                 .min(min_copy)
@@ -108,71 +164,36 @@ pub fn Slider(
                 .label(label_copy)
                 .value_text(value_text_copy)
                 .id(id_copy)
-                .aria_describedby(aria_desc_copy)
+                .aria_describedby(field.described_by(Some(aria_desc_copy), None))
                 .accessibility_label(a11y_copy)
                 .test_id(tid_copy)
-                .nv_style(nv_style_copy)
-                .with(with.call());
+                .with(mods);
             if let Some(n) = name.clone() {
                 native = native.name(n);
             }
             if let Some(cb) = on_change {
                 native = native.on_change(cb);
             }
-            native.build()
+            if let Some(cb) = on_commit {
+                native = native.on_commit(cb);
+            }
+            chrome(&field, AnyView::new(native.build()), ModifierList::new(), false)
         }
     };
 
     let drawn = move || {
-        let slots = slots.clone();
+        let SliderSlots { track: slot_track, rail: slot_rail, fill: slot_fill, thumb: slot_thumb, .. } =
+            slots.clone();
         let name = name.clone();
         let with = with.call();
         let tip_ctx = use_tooltip_trigger();
-        let recipe_theme = try_use_recipe_theme();
-        let SliderSlots {
-            root: slot_root,
-            label: slot_label,
-            value: slot_value,
-            track: slot_track,
-            rail: slot_rail,
-            fill: slot_fill,
-            thumb: slot_thumb,
-            helper: slot_helper,
-            error: slot_error,
-        } = slots;
-
-        let resolve_slider = move || {
-            let props = SliderRecipeProps {
-                vertical: orientation_copy.get() == Orientation::Vertical,
-                disabled: disabled_copy.get(),
-            };
-            match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_slider(&props)),
-                None => SliderRecipe.resolve_slots(&props),
-            }
-        };
-
-        let id_init = untrack(|| id_copy.get()).map(Cow::into_owned);
-        let tid_init = untrack(|| tid_copy.get()).map(Cow::into_owned);
-        let base_id = use_instance_id(
-            "nv-slider",
-            id_init
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .or(tid_init.as_deref()),
-        );
-        let label_id_str = format!("{base_id}-label");
-        let error_id_str = format!("{base_id}-error");
-        let helper_id_str = format!("{base_id}-helper");
-        let track_id = id_init.unwrap_or_else(|| format!("{base_id}-track"));
+        let field = field_text();
+        let base_id = field.base_id().to_owned();
+        let track_id = untrack(|| id_copy.get())
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| format!("{base_id}-track"), Cow::into_owned);
         let track_tid = format!("{base_id}-track");
         let thumb_tid = format!("{base_id}-thumb");
-        let value_tid = format!("{base_id}-value");
-
-        let range = CopyProp::from_derived(move || {
-            SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
-        });
-        let current = CopyProp::from_derived(move || range.get().quantize(value_copy.get()));
 
         use_form_value(
             name.clone(),
@@ -195,6 +216,12 @@ pub fn Slider(
                 let _ = handler.try_call(next);
             }
         };
+        // A finished interaction: a released drag, a key step, an assistive-technology set.
+        let commit = move |value: f64| {
+            if let Some(handler) = on_commit {
+                let _ = handler.try_call(value);
+            }
+        };
 
         let apply_norm = move |norm_x: Option<f32>, norm_y: Option<f32>| {
             let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
@@ -207,59 +234,7 @@ pub fn Slider(
             }
         };
 
-        let label_id_header = label_id_str.clone();
-        let header_view = Show::new(
-            move || label_copy.get().is_some() || show_value_copy.get(),
-            move || {
-                let lid = label_id_header.clone();
-                let vtid = value_tid.clone();
-                let sl = slot_label.clone();
-                let sv = slot_value.clone();
-                ScaledRow::builder()
-                    .nv_style(TypedStyle::new().flex_shrink(0.0))
-                    .children((
-                        Show::new(
-                            move || label_copy.get().is_some(),
-                            move || {
-                                let lid = lid.clone();
-                                let sl = sl.clone();
-                                Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                                    .debug_id(lid.clone())
-                                    .test_id(lid)
-                                    .data_slot("slider-label")
-                                    .class(move || resolve_slider().label.merge(sl.clone()))
-                            },
-                        ),
-                        Show::new(show_value_copy, move || {
-                            let vtid = vtid.clone();
-                            let sv = sv.clone();
-                            Text(move || {
-                                value_text_copy
-                                    .get()
-                                    .unwrap_or_else(|| Cow::Owned(range.get().format(current.get())))
-                            })
-                            .test_id(vtid)
-                            .data_slot("slider-value")
-                            .class(move || resolve_slider().value.merge(sv.clone()))
-                        }),
-                    ))
-                    .build()
-            },
-        );
-
-        let err_id_aria = error_id_str.clone();
-        let help_id_aria = helper_id_str.clone();
-        let merged_desc = OptTextProp::Derived(Box::new(move || {
-            let desc_id = if error_copy.get().is_some() {
-                Some(err_id_aria.clone())
-            } else if helper_copy.get().is_some() {
-                Some(help_id_aria.clone())
-            } else {
-                None
-            };
-            let own = aria_desc_copy.get().map(Cow::into_owned);
-            merge_aria_describedby(join_describedby(own, desc_id), tip_ctx).map(Cow::Owned)
-        }));
+        let merged_desc = field.described_by(Some(aria_desc_copy), tip_ctx);
 
         #[cfg(feature = "text-input")]
         let hidden_field = name.map(|field| {
@@ -275,73 +250,15 @@ pub fn Slider(
             let _ = name;
         };
 
-        let desc_view = Show::new(
-            move || error_copy.get().is_some(),
-            move || {
-                let eid = error_id_str.clone();
-                let se = slot_error.clone();
-                Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
-                    .debug_id(eid.clone())
-                    .test_id(eid)
-                    .data_slot("slider-error")
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::Alert)
-                            .live(AriaLive::Assertive),
-                    )
-                    .class(move || resolve_slider().error.merge(se.clone()))
-            },
-        )
-        .fallback(move || {
-            let hid = helper_id_str.clone();
-            let sh = slot_helper.clone();
-            Show::new(
-                move || helper_copy.get().is_some(),
-                move || {
-                    let hid = hid.clone();
-                    let sh = sh.clone();
-                    Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
-                        .debug_id(hid.clone())
-                        .test_id(hid)
-                        .data_slot("slider-helper")
-                        .class(move || resolve_slider().helper.merge(sh.clone()))
-                },
-            )
-        });
-
-        AnyView::new(
-            Node::new()
-                .test_id(base_id)
-            .data_slot("slider")
-            .with(with)
-            .class(move || {
-                merge_slot_and_class(resolve_slider().root, slot_root.clone(), class_copy.get())
-            })
-            .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
-            .child(header_view)
-            .child(
-                Node::new()
+        let track = Node::new()
                     .debug_id(track_id)
                     .test_id(track_tid)
                     .data_slot("slider-track")
                     .aria(
                         AriaProps::new()
                             .role(AriaRole::Slider)
-                            .label(OptTextProp::Derived(Box::new(move || {
-                                a11y_copy
-                                    .get()
-                                    .filter(|s| !s.is_empty())
-                                    .or_else(|| label_copy.get())
-                            })))
-                            .labelled_by(OptTextProp::Derived(Box::new(move || {
-                                if a11y_copy.get().is_some_and(|s| !s.is_empty()) {
-                                    None
-                                } else {
-                                    label_copy
-                                        .get()
-                                        .map(|_| Cow::Owned(label_id_str.clone()))
-                                }
-                            })))
+                            .label(field.name())
+                            .labelled_by(field.labelled_by())
                             .described_by(merged_desc)
                             .orientation(move || {
                                 Some(if orientation_copy.get() == Orientation::Vertical {
@@ -382,10 +299,12 @@ pub fn Slider(
                     })
                     .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
                     .on_pan(move |pan| {
-                        if !untrack(|| disabled_copy.get())
-                            && matches!(pan.phase, PanPhase::Start | PanPhase::Move)
-                        {
-                            apply_norm(pan.norm_x, pan.norm_y);
+                        if untrack(|| disabled_copy.get()) {
+                            return;
+                        }
+                        match pan.phase {
+                            PanPhase::Start | PanPhase::Move => apply_norm(pan.norm_x, pan.norm_y),
+                            PanPhase::End | PanPhase::Cancel => commit(untrack(|| current.get())),
                         }
                     })
                     .on_custom("setnumericvalue", move |cx| {
@@ -394,6 +313,7 @@ pub fn Slider(
                         {
                             let q = untrack(|| range.get().quantize(v));
                             emit(q);
+                            commit(q);
                         }
                     })
                     .on_key(InteractionEvent::KeyDown, move |cx| {
@@ -421,6 +341,7 @@ pub fn Slider(
                                 }
                             });
                             emit(next);
+                            commit(next);
                         }
                     })
                     .child(
@@ -468,11 +389,8 @@ pub fn Slider(
                                     tip_ctx,
                                 )
                             }),
-                    ),
-            )
-            .child(hidden_field)
-            .child(desc_view),
-        )
+                    );
+        AnyView::new(chrome(&field, AnyView::new((track, hidden_field)), with, true))
     };
 
     #[cfg(feature = "slider")]
@@ -486,4 +404,34 @@ pub fn Slider(
         let _ = presentation;
         drawn()
     }
+}
+
+/// The label and, with `show_value`, the current value above a slider. Both are hidden from
+/// assistive technology: the slider carries them itself (`aria-label`, `aria-valuetext`).
+fn slider_header<T, L, V>(
+    field: &FieldText,
+    show_value: CopyProp<bool>,
+    value_text: T,
+    value_tid: String,
+    label_class: L,
+    value_class: V,
+) -> impl View + use<T, L, V>
+where
+    T: Fn() -> Cow<'static, str> + Clone + 'static,
+    L: Fn() -> StyleSpec + Clone + 'static,
+    V: Fn() -> StyleSpec + Clone + 'static,
+{
+    let label = field.label_view("slider-label", label_class, None);
+    let value = Show::new(show_value, move || {
+        let value_text = value_text.clone();
+        Text(move || value_text())
+            .test_id(value_tid.clone())
+            .data_slot("slider-value")
+            .class(value_class.clone())
+            .aria(AriaProps::new().hidden(true))
+    });
+    ScaledRow::builder()
+        .nv_style(TypedStyle::new().flex_shrink(0.0))
+        .children((label, value))
+        .build()
 }

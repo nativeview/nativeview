@@ -8,25 +8,25 @@ use std::borrow::Cow;
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, LocalSignal, ReadSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaHasPopup, AriaLive, AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
 use nativeview_view::{
-    component, AnyView, AriaProps, For, ModifierFn, Node, OptProp, OptTextProp, Prop, Show,
-    Text, TextProp, View,
+    component, AnyView, AriaProps, For, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop,
+    Show, Text, TextProp, View,
 };
 
 #[cfg(feature = "select")]
 use crate::components::native_select::NativeSelect;
 use crate::presentation::PresentationPolicy;
 
-use crate::components::control_chrome::join_describedby;
 use crate::components::form_view::use_choice_form_value;
 #[cfg(feature = "text-input")]
 use crate::components::form_view::HiddenInput;
-use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
+use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+use crate::components::interactive::{monotonic_now_ms, InteractionProps};
 use crate::components::listbox::{listbox_popover_mod, ListOption};
 use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
 use crate::components::tooltip::{
-    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
+    apply_tooltip_disabled_pointer_events, use_tooltip_trigger,
     TooltipTriggerContext,
 };
 use crate::recipes::{
@@ -71,17 +71,55 @@ pub fn Select(
     let test_id = test_id.into_copy();
     let presentation = presentation.into_copy();
 
+    let recipe_theme = try_use_recipe_theme();
+    let resolve_select = move |props: &SelectRecipeProps| match recipe_theme {
+        Some(sig) => sig.with(|rt| rt.resolve_select(props)),
+        None => SelectRecipe.resolve_slots(props),
+    };
+    let field_text = move || {
+        FieldText::new(&field_base_id("nv-select", id, test_id), label_copy, a11y_copy)
+            .with_messages(helper_copy, error_copy)
+    };
+    let chrome = {
+        let slots = slots.clone();
+        // `drawn`: the root carries the control's base test id (a native leaf carries it itself).
+        move |field: &FieldText, control: AnyView, with: ModifierList, drawn: bool| {
+            let SelectSlots { root, label, helper, error, .. } = slots.clone();
+            let base = SelectRecipeProps::default;
+            field_root(
+                "select",
+                move || merge_slot_and_class(resolve_select(&base()).root, root.clone(), class_copy.get()),
+                nv_style_copy,
+            )
+            .test_id(drawn.then(|| field.base_id().to_owned()))
+            .with(with)
+                .child(field.label_view(
+                    "select-label",
+                    move || {
+                        let props = SelectRecipeProps { disabled: disabled_copy.get(), ..base() };
+                        resolve_select(&props).label.merge(label.clone())
+                    },
+                    None,
+                ))
+                .child(control)
+                .child(field.message_view(
+                    ["select-error", "select-helper"],
+                    move || resolve_select(&base()).error.merge(error.clone()),
+                    move || resolve_select(&base()).helper.merge(helper.clone()),
+                ))
+        }
+    };
+
     #[cfg(feature = "select")]
     let native = {
         let name = name.clone();
         let with = with.clone();
+        let chrome = chrome.clone();
         move || {
-            let effective_a11y = OptTextProp::Derived(Box::new(move || {
-                a11y_copy
-                    .get()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| label_copy.get())
-            }));
+            let field = field_text();
+            let mut mods = with.call();
+            mods.push(field.labelled_by_aria());
+            mods.push(AriaProps::new().invalid(move || error_copy.get().is_some()));
             let native_placeholder =
                 OptTextProp::Derived(Box::new(move || Some(placeholder_copy.get())));
             let mut native = NativeSelect::builder()
@@ -90,30 +128,22 @@ pub fn Select(
                 .placeholder(native_placeholder)
                 .disabled(disabled_copy)
                 .id(id)
-                .accessibility_label(effective_a11y)
-                .aria_describedby(aria_desc_copy)
+                .accessibility_label(field.name())
+                .aria_describedby(field.described_by(Some(aria_desc_copy), None))
                 .test_id(test_id)
-                .nv_style(nv_style_copy)
-                .with(with.call());
+                .with(mods);
             if let Some(n) = name.clone() {
                 native = native.name(n);
             }
             if let Some(cb) = on_change {
                 native = native.on_change(cb);
             }
-            native.build()
+            chrome(&field, AnyView::new(native.build()), ModifierList::new(), false)
         }
     };
 
     let drawn = move || {
-        let slots = slots.clone();
-        let name = name.clone();
-        let with = with.call();
-        let tip_ctx = use_tooltip_trigger();
-        let recipe_theme = try_use_recipe_theme();
         let SelectSlots {
-            root: slot_root,
-            label: slot_label,
             trigger: slot_trigger,
             value: slot_value,
             chevron: slot_chevron,
@@ -121,35 +151,22 @@ pub fn Select(
             option: slot_option,
             option_label: slot_option_label,
             indicator: slot_indicator,
-            helper: slot_helper,
-            error: slot_error,
-        } = slots;
-
-        let resolve_select = move |props: &SelectRecipeProps| match recipe_theme {
-            Some(sig) => sig.with(|rt| rt.resolve_select(props)),
-            None => SelectRecipe.resolve_slots(props),
-        };
+            ..
+        } = slots.clone();
+        let name = name.clone();
+        let with = with.call();
+        let tip_ctx = use_tooltip_trigger();
+        let field = field_text();
 
         let state = LocalSignal::new(SelectState::new());
         use_choice_form_value(name.clone(), value_copy, options_copy, on_change);
 
-        let id_init = untrack(|| id.get()).map(Cow::into_owned);
-        let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
-        let base_id = use_instance_id(
-            "nv-select",
-            id_init
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .or(tid_init.as_deref()),
-        );
-        let trigger_id = id_init
-            .as_deref()
+        let base_id = field.base_id().to_owned();
+        let trigger_id = untrack(|| id.get())
             .filter(|s| !s.is_empty())
-            .map_or_else(|| format!("{base_id}-trigger"), str::to_owned);
+            .map_or_else(|| format!("{base_id}-trigger"), Cow::into_owned);
         let listbox_id = format!("{base_id}-listbox");
-        let label_id_str = format!("{base_id}-label");
-        let error_id_str = format!("{base_id}-error");
-        let helper_id_str = format!("{base_id}-helper");
+        let label_id = field.label_id().to_owned();
         let value_tid = format!("{base_id}-value");
 
         let commit_idx = Callback::new(move |idx: usize| {
@@ -167,43 +184,9 @@ pub fn Select(
             }
         });
 
-        let label_id_view = label_id_str.clone();
-        let label_view = Show::new(
-            move || label_copy.get().is_some(),
-            move || {
-                let lid = label_id_view.clone();
-                let sl = slot_label.clone();
-                Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                    .debug_id(lid.clone())
-                    .test_id(lid)
-                    .data_slot("select-label")
-                    .class(move || {
-                        let props = SelectRecipeProps {
-                            disabled: disabled_copy.get(),
-                            ..SelectRecipeProps::default()
-                        };
-                        resolve_select(&props).label.merge(sl.clone())
-                    })
-            },
-        );
-
         let base_id_active = base_id.clone();
         let listbox_id_ctrl = listbox_id.clone();
-        let label_id_aria = label_id_str.clone();
-        let err_id_aria = error_id_str.clone();
-        let help_id_aria = helper_id_str.clone();
-
-        let merged_desc = OptTextProp::Derived(Box::new(move || {
-            let desc_id = if error_copy.get().is_some() {
-                Some(err_id_aria.clone())
-            } else if helper_copy.get().is_some() {
-                Some(help_id_aria.clone())
-            } else {
-                None
-            };
-            let own = aria_desc_copy.get().map(Cow::into_owned);
-            merge_aria_describedby(join_describedby(own, desc_id), tip_ctx).map(Cow::Owned)
-        }));
+        let merged_desc = field.described_by(Some(aria_desc_copy), tip_ctx);
 
         let trigger_node = Node::new()
             .debug_id(trigger_id.clone())
@@ -212,12 +195,7 @@ pub fn Select(
             .aria(
                 AriaProps::new()
                     .role(AriaRole::ComboBox)
-                    .label(OptTextProp::Derived(Box::new(move || {
-                        a11y_copy
-                            .get()
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| label_copy.get())
-                    })))
+                    .label(field.name())
                     .has_popup(AriaHasPopup::Listbox)
                     .expanded(move || {
                         Some(if state.with(|s| s.is_open()) {
@@ -235,15 +213,7 @@ pub fn Select(
                         let hl = options_copy.with(|opts| state.with(|s| s.highlighted(opts)));
                         hl.map(|i| Cow::Owned(format!("{base_id_active}-opt{i}")))
                     })))
-                    .labelled_by(OptTextProp::Derived(Box::new(move || {
-                        if a11y_copy.get().is_some_and(|s| !s.is_empty()) {
-                            None
-                        } else {
-                            label_copy
-                                .get()
-                                .map(|_| Cow::Owned(label_id_aria.clone()))
-                        }
-                    })))
+                    .labelled_by(field.labelled_by())
                     .described_by(merged_desc)
                     .invalid(move || error_copy.get().is_some()),
             )
@@ -356,7 +326,7 @@ pub fn Select(
         let base_id_pop = base_id.clone();
         let trigger_id_pop = trigger_id;
         let listbox_id_pop = listbox_id;
-        let label_id_pop = label_id_str;
+        let label_id_pop = label_id;
 
         let popup_view = Show::new(
             move || state.with(|s| s.is_open()),
@@ -528,67 +498,12 @@ pub fn Select(
             let _ = name;
         };
 
-        let desc_view = Show::new(
-            move || error_copy.get().is_some(),
-            move || {
-                let eid = error_id_str.clone();
-                let se = slot_error.clone();
-                Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
-                    .debug_id(eid.clone())
-                    .test_id(eid)
-                    .data_slot("select-error")
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::Alert)
-                            .live(AriaLive::Assertive),
-                    )
-                    .class(move || {
-                        resolve_select(&SelectRecipeProps::default())
-                            .error
-                            .merge(se.clone())
-                    })
-            },
-        )
-        .fallback(move || {
-            let hid = helper_id_str.clone();
-            let sh = slot_helper.clone();
-            Show::new(
-                move || helper_copy.get().is_some(),
-                move || {
-                    let hid = hid.clone();
-                    let sh = sh.clone();
-                    Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
-                        .debug_id(hid.clone())
-                        .test_id(hid)
-                        .data_slot("select-helper")
-                        .class(move || {
-                            resolve_select(&SelectRecipeProps::default())
-                                .helper
-                                .merge(sh.clone())
-                        })
-                },
-            )
-        });
-
-        AnyView::new(
-            Node::new()
-                .test_id(base_id)
-            .data_slot("select")
-            .with(with)
-            .class(move || {
-                merge_slot_and_class(
-                    resolve_select(&SelectRecipeProps::default()).root,
-                    slot_root.clone(),
-                    class_copy.get(),
-                )
-            })
-            .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
-            .child(label_view)
-            .child(trigger_node)
-            .child(popup_view)
-            .child(hidden_field)
-            .child(desc_view),
-        )
+        AnyView::new(chrome(
+            &field,
+            AnyView::new((trigger_node, popup_view, hidden_field)),
+            with,
+            true,
+        ))
     };
 
     #[cfg(feature = "select")]

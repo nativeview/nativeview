@@ -336,14 +336,17 @@ fn form_controls_aria_events_and_style_resets() {
     h.keydown("alerts-sw", "Space", false);
     assert_eq!(h.raw_str(sw, "ariaChecked"), Some("false"));
 
+    // Disabled dims the track and the label (each part, so an OS-native switch, which dims
+    // itself, composes the same label without dimming twice).
+    let dimmed = |h: &UiHarness| h.children_of(sw).iter().take(2).map(|&n| h.opacity(n)).collect::<Vec<_>>();
     h.press("toggle-sw-dis");
-    assert!((h.opacity(sw) - 0.5).abs() < 1e-3);
+    assert_eq!(dimmed(&h), [0.5, 0.5]);
     let mut sw_batch = nativeview_abi::EventBatchBuf::new();
     h.push_press(&mut sw_batch, "alerts-sw");
     assert!(!h.dispatch_events(sw_batch.as_validated()));
     assert_eq!(h.raw_str(sw, "ariaChecked"), Some("false"));
     h.press("toggle-sw-dis");
-    assert!((h.opacity(sw) - 1.0).abs() < 1e-3);
+    assert_eq!(dimmed(&h), [1.0, 1.0]);
 }
 
 #[component]

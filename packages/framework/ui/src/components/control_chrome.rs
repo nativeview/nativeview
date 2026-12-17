@@ -32,11 +32,6 @@ pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
     }
 }
 
-/// `{a} {b}` IDREF list of a control's own `aria-describedby` and its helper / error text id.
-pub(crate) fn join_describedby(own: Option<String>, desc_id: Option<String>) -> Option<String> {
-    nativeview_view::merge_aria_ids(own.as_deref(), desc_id.as_deref())
-}
-
 /// Dynamic-Type-scaled slider geometry.
 #[derive(Clone, Copy)]
 pub(crate) struct SliderMetrics {

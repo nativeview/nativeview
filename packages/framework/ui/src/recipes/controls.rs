@@ -322,7 +322,9 @@ recipe! {
             },
             disabled: bool {
                 true => {
-                    root: "opacity-50 cursor-not-allowed",
+                    root: "cursor-not-allowed",
+                    track: "opacity-50",
+                    label: "opacity-50",
                 },
             },
         },
@@ -356,7 +358,9 @@ recipe! {
             },
             disabled: bool {
                 true => {
-                    root: "opacity-50 cursor-not-allowed",
+                    root: "cursor-not-allowed",
+                    box_el: "opacity-50",
+                    label: "opacity-50",
                 },
             },
         },
