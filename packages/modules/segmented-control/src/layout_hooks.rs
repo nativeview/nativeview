@@ -1,8 +1,8 @@
 //! Opt-in zero-allocation [`LeafMeasureHook`] for standalone [`SegmentedControl`]
 //! (`nv.segmented_control`) nodes.
 
-use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
-use nativeview_tables::tables::{Layout, Visual, has_visual_children};
+use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size};
+use nativeview_tables::tables::has_visual_children;
 
 use crate::policy::{
     segmented_control_default_height, segmented_control_inner_inset,
@@ -30,26 +30,6 @@ impl LeafMeasureHook for SegmentedControlMeasureHook {
         }
         let row = ctx.store.try_row::<SegmentedControl>(ctx.node)?;
 
-        let pts = |len: nativeview_store::Length| -> f32 {
-            if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-                len.value()
-            } else {
-                0.0
-            }
-        };
-        let (exp_px, exp_py) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
-            (
-                pts(l.padding_left()) + pts(l.padding_right()),
-                pts(l.padding_top()) + pts(l.padding_bottom()),
-            )
-        });
-        let exp_bw = ctx
-            .store
-            .try_row::<Visual>(ctx.node)
-            .map(|v| v.border_width())
-            .filter(|bw| bw.is_finite() && *bw > 0.0)
-            .unwrap_or(0.0);
-
         let min_seg_w = segmented_control_min_segment_width();
         let pad_x = segmented_control_segment_padding_x();
         let inset = segmented_control_inner_inset();
@@ -74,20 +54,7 @@ impl LeafMeasureHook for SegmentedControlMeasureHook {
 
         let preferred_total_w = (count as f32) * max_seg_w + inset * 2.0;
         let min_total_w = (count as f32) * min_seg_w + inset * 2.0;
-        let content_w = (preferred_total_w - exp_px - exp_bw * 2.0).max(0.0);
-        let content_h = (segmented_control_default_height() - exp_py - exp_bw * 2.0).max(0.0);
-        let min_floor_w = (min_total_w - exp_px - exp_bw * 2.0).max(0.0);
-        let non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-
-        let intrinsic_w = match ctx.available_space.width {
-            AvailableSpace::Definite(w) => content_w.min(non_neg(w)),
-            AvailableSpace::MinContent => min_floor_w,
-            AvailableSpace::MaxContent => content_w,
-        };
-
-        let width = ctx.known_dimensions.width.map_or(intrinsic_w, non_neg);
-        let height = ctx.known_dimensions.height.map_or(content_h, non_neg);
-        Some(Size { width, height })
+        Some(ctx.clamped_box(preferred_total_w, segmented_control_default_height(), min_total_w))
     }
 }
 
@@ -103,6 +70,7 @@ mod tests {
     };
 
     use super::*;
+    use nativeview_layout::AvailableSpace;
     use crate::{SegmentOptionItem, SegmentedControlValue, SegmentedOptions};
 
     #[test]

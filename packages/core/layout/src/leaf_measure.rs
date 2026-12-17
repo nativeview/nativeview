@@ -5,7 +5,8 @@
 //! layout engine: an empty registry is 32 B inline and exits in 1 branch with zero heap
 //! allocations, while populated registries dispatch in O(1) via the node's `TableSet` bitmask.
 
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, Typography, Visual};
 
 use crate::{ResolvedTextStyle, TextMeasurer};
 
@@ -116,6 +117,114 @@ pub struct LeafMeasureContext<'a> {
     pub resolved_text: &'a ResolvedTextStyle,
     /// Resolved explicit CSS `aspect-ratio` (`width / height`, finite and `> 0.0`), if authored.
     pub aspect_ratio: Option<f32>,
+}
+
+/// Explicit `Layout` padding and `Visual` border that a leaf's content box excludes: Taffy and
+/// Yoga add them back around a [`LeafMeasureHook`]'s result, so hooks sizing a control's whole
+/// border box subtract them first (the Rust mirror of `NvLeafMeasureInput::{padding_x,
+/// padding_y, border_width}`).
+#[derive(Debug, Copy, Clone, PartialEq, Default)]
+pub struct LeafInsets {
+    /// Sum of explicit positive point `padding_left + padding_right`.
+    pub padding_x: f32,
+    /// Sum of explicit positive point `padding_top + padding_bottom`.
+    pub padding_y: f32,
+    /// Explicit positive `Visual::border_width` (`0.0` when unset).
+    pub border_width: f32,
+}
+
+impl LeafInsets {
+    /// Reads `node`'s explicit padding and border from `store` with zero allocations.
+    #[must_use]
+    pub fn of(store: &NodeStore, node: NodeId) -> Self {
+        let pts = |len: Length| {
+            if len.is_points() && len.value().is_finite() && len.value() > 0.0 { len.value() } else { 0.0 }
+        };
+        let (padding_x, padding_y) = store.try_row::<Layout>(node).map_or((0.0, 0.0), |l| {
+            (pts(l.padding_left()) + pts(l.padding_right()), pts(l.padding_top()) + pts(l.padding_bottom()))
+        });
+        let border_width = store
+            .try_row::<Visual>(node)
+            .map(|v| v.border_width())
+            .filter(|bw| bw.is_finite() && *bw > 0.0)
+            .unwrap_or(0.0);
+        Self { padding_x, padding_y, border_width }
+    }
+
+    /// Horizontal inset: `padding_x + 2 * border_width`.
+    #[inline]
+    #[must_use]
+    pub fn x(self) -> f32 {
+        self.padding_x + self.border_width * 2.0
+    }
+
+    /// Vertical inset: `padding_y + 2 * border_width`.
+    #[inline]
+    #[must_use]
+    pub fn y(self) -> f32 {
+        self.padding_y + self.border_width * 2.0
+    }
+}
+
+#[inline]
+fn non_neg(v: f32) -> f32 {
+    if v.is_finite() && v >= 0.0 { v } else { 0.0 }
+}
+
+impl LeafMeasureContext<'_> {
+    /// The leaf's explicit padding and border ([`LeafInsets::of`]).
+    #[inline]
+    #[must_use]
+    pub fn insets(&self) -> LeafInsets {
+        LeafInsets::of(self.store, self.node)
+    }
+
+    /// The leaf's authored `Typography` font size and weight, each falling back to the control's
+    /// own default (`default_size`, `default_weight`) rather than the inherited text style, the
+    /// way native controls ignore inherited body typography.
+    #[must_use]
+    pub fn authored_font_or(&self, default_size: f32, default_weight: u16) -> (f32, u16) {
+        let typo = self.store.try_row::<Typography>(self.node);
+        let size = typo
+            .as_ref()
+            .filter(|t| t.is_font_size_explicit() && t.font_size().is_finite() && t.font_size() > 0.0)
+            .map_or(default_size, |t| t.font_size());
+        let weight = typo
+            .as_ref()
+            .filter(|t| t.is_font_weight_explicit() && t.font_weight() > 0)
+            .map_or(default_weight, |t| t.font_weight());
+        (size, weight)
+    }
+
+    /// Content-box size of a fixed `box_w × box_h` border box (a switch capsule, a checkbox);
+    /// known dimensions win. Mirrors C++ `nv::host::leaf_measure_fixed_box`.
+    #[must_use]
+    pub fn fixed_box(&self, box_w: f32, box_h: f32) -> Size<f32> {
+        let insets = self.insets();
+        Size {
+            width: self.known_dimensions.width.map_or((box_w - insets.x()).max(0.0), non_neg),
+            height: self.known_dimensions.height.map_or((box_h - insets.y()).max(0.0), non_neg),
+        }
+    }
+
+    /// Content-box size of a control whose border box prefers `preferred_w × preferred_h`, shrinks
+    /// to a definite available width, and falls to `min_w` under `AvailableSpace::MinContent`;
+    /// known dimensions win. Mirrors C++ `nv::host::leaf_measure_clamped_box`.
+    #[must_use]
+    pub fn clamped_box(&self, preferred_w: f32, preferred_h: f32, min_w: f32) -> Size<f32> {
+        let insets = self.insets();
+        let content_w = (preferred_w - insets.x()).max(0.0);
+        let content_h = (preferred_h - insets.y()).max(0.0);
+        let intrinsic_w = match self.available_space.width {
+            AvailableSpace::Definite(w) => content_w.min(non_neg(w)),
+            AvailableSpace::MinContent => (min_w - insets.x()).max(0.0),
+            AvailableSpace::MaxContent => content_w,
+        };
+        Size {
+            width: self.known_dimensions.width.map_or(intrinsic_w, non_neg),
+            height: self.known_dimensions.height.map_or(content_h, non_neg),
+        }
+    }
 }
 
 /// Intrinsic content-box measurement hook registered per [`nativeview_store::TableSlot`] on

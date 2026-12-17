@@ -14,12 +14,12 @@ use nativeview_abi::{
 };
 use nativeview_engine::HotPatchMsg;
 use nativeview_layout::{
-    AvailableSpace, LeafMeasureContext, LeafMeasureHook, ParagraphMeasureCache, Size, TextMeasurer,
+    AvailableSpace, LeafInsets, LeafMeasureContext, LeafMeasureHook, ParagraphMeasureCache, Size, TextMeasurer,
     TextStyle, heuristic_hit_test_paragraph,
 };
 use nativeview_layout::{RunFontSettings, style_text_run};
-use nativeview_store::{Length, ResourceId, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual, WhiteSpace, has_visual_children};
+use nativeview_store::{ResourceId, TableSlot};
+use nativeview_tables::tables::{Typography, WhiteSpace, has_visual_children};
 
 use super::{host_bytes, required, runtime_catch_unwind, with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
@@ -167,15 +167,6 @@ pub(super) unsafe extern "C" fn rt_set_paragraph_measurer(
 }
 
 #[inline]
-fn positive_points(len: Length) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        0.0
-    }
-}
-
-#[inline]
 fn avail_space_parts(space: AvailableSpace) -> (f32, u8) {
     match space {
         AvailableSpace::Definite(v) => (finite_non_neg_f32(v), NV_AVAIL_SPACE_DEFINITE),
@@ -257,18 +248,7 @@ impl LeafMeasureHook for HostLeafMeasurer {
             }
             _ => ctx.resolved_text.font_weight,
         };
-        let (padding_x, padding_y) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
-            (
-                positive_points(l.padding_left()) + positive_points(l.padding_right()),
-                positive_points(l.padding_top()) + positive_points(l.padding_bottom()),
-            )
-        });
-        let border_width = ctx
-            .store
-            .try_row::<Visual>(ctx.node)
-            .map(|v| v.border_width())
-            .filter(|bw| bw.is_finite() && *bw > 0.0)
-            .unwrap_or(0.0);
+        let LeafInsets { padding_x, padding_y, border_width } = ctx.insets();
         let (avail_width, avail_width_kind) = avail_space_parts(ctx.available_space.width);
         let (avail_height, avail_height_kind) = avail_space_parts(ctx.available_space.height);
         let text_slab_bytes = ctx.store.text_slab();

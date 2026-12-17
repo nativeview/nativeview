@@ -99,7 +99,7 @@ pub use leaf_hit_test::{
     ForegroundLeafHitHook, LeafHitOutcome, LeafHitTestContext, LeafHitTestHook,
 };
 pub use leaf_measure::{
-    AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, replaced_intrinsic_size,
+    AvailableSpace, LeafInsets, LeafMeasureContext, LeafMeasureHook, Size, replaced_intrinsic_size,
 };
 #[cfg(feature = "devtools")]
 pub use inspector::{

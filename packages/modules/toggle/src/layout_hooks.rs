@@ -1,29 +1,10 @@
 //! Opt-in zero-allocation [`LeafMeasureHook`] for standalone [`Toggle`] (`nv.toggle`) nodes.
 
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size};
-use nativeview_store::Length;
-use nativeview_tables::tables::{Layout, Visual, has_visual_children};
+use nativeview_tables::tables::has_visual_children;
 
 use crate::Toggle;
 pub use crate::{TOGGLE_CAPSULE_HEIGHT, TOGGLE_CAPSULE_WIDTH};
-
-#[inline]
-fn clamp_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v >= 0.0 {
-        v
-    } else {
-        0.0
-    }
-}
-
-#[inline]
-fn positive_points(len: Length) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        0.0
-    }
-}
 
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Toggle`] (`nv.toggle`) nodes.
 ///
@@ -44,33 +25,8 @@ impl LeafMeasureHook for ToggleMeasureHook {
         }
         let _row = ctx.store.try_row::<Toggle>(ctx.node)?;
 
-        // `LeafMeasureHook` returns content-box dimensions (Taffy adds `Layout` padding + border),
-        // so subtract explicit padding/border from the default `44x24` capsule floor to avoid
-        // double-padding when callers style the switch container directly.
-        let (exp_px, exp_py) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
-            (
-                positive_points(l.padding_left()) + positive_points(l.padding_right()),
-                positive_points(l.padding_top()) + positive_points(l.padding_bottom()),
-            )
-        });
-        let exp_bw = ctx
-            .store
-            .try_row::<Visual>(ctx.node)
-            .map(|v| v.border_width())
-            .filter(|bw| bw.is_finite() && *bw > 0.0)
-            .unwrap_or(0.0);
-        let default_content_w = (TOGGLE_CAPSULE_WIDTH - exp_px - exp_bw * 2.0).max(0.0);
-        let default_content_h = (TOGGLE_CAPSULE_HEIGHT - exp_py - exp_bw * 2.0).max(0.0);
-
-        let width = ctx
-            .known_dimensions
-            .width
-            .map_or(default_content_w, clamp_non_neg);
-        let height = ctx
-            .known_dimensions
-            .height
-            .map_or(default_content_h, clamp_non_neg);
-        Some(Size { width, height })
+        // Content box: Taffy adds explicit `Layout` padding + border around the capsule.
+        Some(ctx.fixed_box(TOGGLE_CAPSULE_WIDTH, TOGGLE_CAPSULE_HEIGHT))
     }
 }
 

@@ -1,7 +1,7 @@
 //! Opt-in zero-allocation [`LeafMeasureHook`] for standalone [`TimePicker`] (`nv.time_picker`) nodes.
 
-use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
-use nativeview_tables::tables::{Layout, Visual, has_visual_children};
+use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size};
+use nativeview_tables::tables::has_visual_children;
 
 use crate::TimePicker;
 use crate::policy::{
@@ -27,40 +27,7 @@ impl LeafMeasureHook for TimePickerMeasureHook {
         }
         let _row = ctx.store.try_row::<TimePicker>(ctx.node)?;
 
-        let pts = |len: nativeview_store::Length| -> f32 {
-            if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-                len.value()
-            } else {
-                0.0
-            }
-        };
-        let (exp_px, exp_py) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
-            (
-                pts(l.padding_left()) + pts(l.padding_right()),
-                pts(l.padding_top()) + pts(l.padding_bottom()),
-            )
-        });
-        let exp_bw = ctx
-            .store
-            .try_row::<Visual>(ctx.node)
-            .map(|v| v.border_width())
-            .filter(|bw| bw.is_finite() && *bw > 0.0)
-            .unwrap_or(0.0);
-
-        let content_w = (time_picker_default_width() - exp_px - exp_bw * 2.0).max(0.0);
-        let content_h = (time_picker_default_height() - exp_py - exp_bw * 2.0).max(0.0);
-        let min_floor_w = (time_picker_min_width() - exp_px - exp_bw * 2.0).max(0.0);
-        let non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-
-        let intrinsic_w = match ctx.available_space.width {
-            AvailableSpace::Definite(w) => content_w.min(non_neg(w)),
-            AvailableSpace::MinContent => min_floor_w,
-            AvailableSpace::MaxContent => content_w,
-        };
-
-        let width = ctx.known_dimensions.width.map_or(intrinsic_w, non_neg);
-        let height = ctx.known_dimensions.height.map_or(content_h, non_neg);
-        Some(Size { width, height })
+        Some(ctx.clamped_box(time_picker_default_width(), time_picker_default_height(), time_picker_min_width()))
     }
 }
 
@@ -76,6 +43,7 @@ mod tests {
     };
 
     use super::*;
+    use nativeview_layout::AvailableSpace;
 
     #[test]
     fn time_picker_measure_hook_measures_box_clamps_min_content_padding_and_children() {
