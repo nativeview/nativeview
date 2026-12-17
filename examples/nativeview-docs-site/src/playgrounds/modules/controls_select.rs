@@ -2,7 +2,7 @@
 
 use nativeview_reactive::LocalSignal;
 use nativeview_docs::{DemoPanel, DemoStat, demo_action};
-use nativeview_ui::{Input, ListOption, NativeSegmentedControl, NativeSelect};
+use nativeview_ui::{Input, ListOption, NativeSegmentedControl, PresentationPolicy, Select};
 use nativeview_view::{View, component, view};
 
 use super::muted_text_style;
@@ -48,12 +48,13 @@ pub fn ModuleSelectDemo() -> impl View {
     ];
 
     let select = view! {
-        NativeSelect(
+        Select(
             test_id: "pg-mod-select-input",
             options: options,
             value: move || selected.get(),
             placeholder: "Choose target platform",
-            accessibility_label: "Target platform",
+            label: "Target platform",
+            presentation: PresentationPolicy::NATIVE,
             on_change: move |v: String| selected.set(Some(v)),
         )
     };

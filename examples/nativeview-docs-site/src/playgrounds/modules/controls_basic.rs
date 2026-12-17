@@ -4,8 +4,8 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_docs::{DemoPanel, DemoStat, demo_choice, demo_toggle};
 use nativeview_ui::{
-    ButtonSize, ButtonVariant, CheckboxState, NativeButton, NativeCheckbox, NativeSlider,
-    NativeStepper, NativeSwitch, Orientation,
+    ButtonSize, ButtonVariant, Checkbox, CheckboxState, NativeButton, NativeStepper, Orientation,
+    PresentationPolicy, Slider, Switch,
 };
 use nativeview_view::{View, component, view};
 
@@ -136,38 +136,33 @@ pub fn ModuleCheckboxDemo() -> impl View {
         3 => CheckboxState::Checked,
         _ => CheckboxState::Indeterminate,
     };
-    // `NativeCheckbox` is the bare OS leaf: its `label` is the accessible name, the visible
-    // label is composed beside it.
+    // `Checkbox` under `NATIVE` composes its visible label around the OS-native checkbox leaf.
     let item = move |test_id: &'static str, label: &'static str, signal: LocalSignal<bool>| {
         view! {
-            Node(style: control_row_style()) {
-                NativeCheckbox(
-                    test_id: test_id,
-                    checked: move || if signal.get() { CheckboxState::Checked } else { CheckboxState::Unchecked },
-                    label: label,
-                    on_change: move |v: bool| signal.set(v),
-                )
-                Text(label, style: label_text_style)
-            }
+            Checkbox(
+                test_id: test_id,
+                checked: move || if signal.get() { CheckboxState::Checked } else { CheckboxState::Unchecked },
+                label: label,
+                presentation: PresentationPolicy::NATIVE,
+                on_change: move |v: bool| signal.set(v),
+            )
         }
     };
 
     let tree = view! {
         Node(style: TypedStyle::col().gap(8.0)) {
-            Node(style: control_row_style()) {
-                NativeCheckbox(
-                    test_id: "pg-mod-checkbox-all",
-                    checked: parent_state,
-                    label: "All targets",
-                    on_change: move |_: bool| {
-                        let next = parent_state() != CheckboxState::Checked;
-                        item_web.set(next);
-                        item_apple.set(next);
-                        item_android.set(next);
-                    },
-                )
-                Text("All targets", style: label_text_style)
-            }
+            Checkbox(
+                test_id: "pg-mod-checkbox-all",
+                checked: parent_state,
+                label: "All targets",
+                presentation: PresentationPolicy::NATIVE,
+                on_change: move |_: bool| {
+                    let next = parent_state() != CheckboxState::Checked;
+                    item_web.set(next);
+                    item_apple.set(next);
+                    item_android.set(next);
+                },
+            )
             Node(style: TypedStyle::col().gap(8.0).padding_left(22.0)) {
                 {item("pg-mod-checkbox-web", "Web", item_web)}
                 {item("pg-mod-checkbox-apple", "Apple", item_apple)}
@@ -220,26 +215,22 @@ pub fn ModuleToggleDemo() -> impl View {
 
     let switches = view! {
         Node(style: TypedStyle::col().gap(10.0)) {
-            Node(style: control_row_style()) {
-                NativeSwitch(
-                    test_id: "pg-mod-toggle-sync",
-                    checked: auto_sync,
-                    disabled: disabled,
-                    label: "Auto-sync workspace",
-                    on_change: move |v: bool| auto_sync.set(v),
-                )
-                Text("Auto-sync workspace", style: label_text_style)
-            }
-            Node(style: control_row_style()) {
-                NativeSwitch(
-                    test_id: "pg-mod-toggle-motion",
-                    checked: reduced_motion,
-                    disabled: disabled,
-                    label: "Reduce motion",
-                    on_change: move |v: bool| reduced_motion.set(v),
-                )
-                Text("Reduce motion", style: label_text_style)
-            }
+            Switch(
+                test_id: "pg-mod-toggle-sync",
+                checked: auto_sync,
+                disabled: disabled,
+                label: "Auto-sync workspace",
+                presentation: PresentationPolicy::NATIVE,
+                on_change: move |v: bool| auto_sync.set(v),
+            )
+            Switch(
+                test_id: "pg-mod-toggle-motion",
+                checked: reduced_motion,
+                disabled: disabled,
+                label: "Reduce motion",
+                presentation: PresentationPolicy::NATIVE,
+                on_change: move |v: bool| reduced_motion.set(v),
+            )
         }
     };
 
@@ -283,7 +274,7 @@ pub fn ModuleSliderDemo() -> impl View {
     let commits = LocalSignal::new(0u32);
 
     let slider = view! {
-        NativeSlider(
+        Slider(
             test_id: "pg-mod-slider-input",
             value: value,
             min: 0.0,
@@ -291,6 +282,7 @@ pub fn ModuleSliderDemo() -> impl View {
             step: step,
             orientation: Orientation::Horizontal,
             label: "Output level",
+            presentation: PresentationPolicy::NATIVE,
             on_change: move |v: f64| value.set(v),
             on_commit: move |v: f64| {
                 value.set(v);
