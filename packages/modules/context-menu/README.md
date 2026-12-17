@@ -20,7 +20,9 @@ context menus:
 - iOS / iPadOS / visionOS: `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate`
   (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview)
 - macOS: AppKit `NSMenu` / `NSMenuItem` with submenus, subtitles, tri-state checkmarks, and right-click popup
-- SwiftUI: `.contextMenu` modifier with nested `Menu` and preview support
+- SwiftUI: the same OS menus over the canvas (`NSMenu` on macOS, `UIContextMenuInteraction` with
+  preview on iOS / visionOS) with open/close lifecycle; presses that open no menu reach the scene.
+  `.contextMenu` on tvOS, a sheet on watchOS. Part of the standard Swift pack
 - Web: `contextmenu` + touch long-press with top-layer `popover="manual"` `role="menu"` and roving focus
 - Android & Compose: `PopupMenu` and Material 3 `DropdownMenu`
 - Linux GTK4 (`GtkPopoverMenu` / `GMenu`), Qt 6 (`QMenu`), Windows (`TrackPopupMenuEx`),

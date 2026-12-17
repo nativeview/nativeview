@@ -151,14 +151,7 @@ extension NvSurfaceController {
             return (true, false, [])
         }
         guard let decision, decision.yield else { return false }
-        if decision.isLightDismiss, !decision.dismissIds.isEmpty {
-            let ts = timestampUs ?? NvEvent.nowUs()
-            dispatchBatch { batch in
-                for id in decision.dismissIds {
-                    batch.pushCustom(surface: surfaceId, node: id.raw, timestamp: ts, name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble)
-                }
-            }
-        }
+        if decision.isLightDismiss { dispatchClose(decision.dismissIds, timestampUs: timestampUs) }
         return true
     }
 
@@ -306,90 +299,146 @@ private struct NvScenePointerInputModifier: ViewModifier {
 struct NvPointerForwardingView: UIViewRepresentable {
     let forwarder: NvScenePointerForwarder
     var origin: CGPoint = .zero
-    func makeUIView(context: Context) -> View { View(forwarder, origin: origin) }
-    func updateUIView(_ view: View, context: Context) { view.forwarder = forwarder; view.origin = origin }
-    static func dismantleUIView(_ view: View, coordinator: ()) { view.forwarder.cancelAll() }
+    func makeUIView(context: Context) -> NvScenePointerUIView { NvScenePointerUIView(forwarder, origin: origin) }
+    func updateUIView(_ view: NvScenePointerUIView, context: Context) { view.forwarder = forwarder; view.origin = origin }
+    static func dismantleUIView(_ view: NvScenePointerUIView, coordinator: ()) { view.forwarder.cancelAll() }
+}
 
-    final class View: UIView {
-        var forwarder: NvScenePointerForwarder; var origin: CGPoint
-        init(_ forwarder: NvScenePointerForwarder, origin: CGPoint) {
-            self.forwarder = forwarder; self.origin = origin; super.init(frame: .zero)
-            isMultipleTouchEnabled = true; backgroundColor = .clear
-        }
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { !forwarder.isClaimingStream }
-        private func forward(_ touches: Set<UITouch>, ended: Bool = false, cancelled: Bool = false) {
-            for t in touches {
-                let kind: NvScenePointerForwarder.Kind = t.type == .pencil ? .pen : (t.type == .indirectPointer ? .mouse : .touch)
-                let pressure = t.maximumPossibleForce > 0 ? t.force / t.maximumPossibleForce : nil
-                let tsUs = t.timestamp > 0 ? UInt64(t.timestamp * 1_000_000) : nil
-                let p = t.location(in: self)
-                forwarder.sample(ObjectIdentifier(t), kind: kind, at: CGPoint(x: p.x + origin.x, y: p.y + origin.y), ended: ended, cancelled: cancelled, pressure: kind == .mouse ? nil : pressure, timestampUs: tsUs)
-            }
-        }
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches) }
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches) }
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, ended: true) }
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, cancelled: true) }
+/// A UIKit view over (part of) a scene canvas that hands every touch, Apple Pencil and iPad
+/// pointer contact to the scene as raw pointer samples, at `origin` + the local point. Native
+/// overlay views that must not swallow the scene's own input (a context-menu target) subclass it
+/// and add their interaction.
+open class NvScenePointerUIView: UIView {
+    var forwarder: NvScenePointerForwarder
+    /// Surface coordinates of this view's top-left corner.
+    public var origin: CGPoint
+
+    public init(controller: NvSurfaceController, origin: CGPoint = .zero) {
+        forwarder = controller.scenePointers; self.origin = origin; super.init(frame: .zero)
+        isMultipleTouchEnabled = true; backgroundColor = .clear
     }
+
+    init(_ forwarder: NvScenePointerForwarder, origin: CGPoint) {
+        self.forwarder = forwarder; self.origin = origin; super.init(frame: .zero)
+        isMultipleTouchEnabled = true; backgroundColor = .clear
+    }
+    @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    /// Ends every contact this view's scene has in flight (call when the view goes away).
+    public func cancelScenePointers() { forwarder.cancelAll() }
+
+    override open func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { !forwarder.isClaimingStream }
+    private func forward(_ touches: Set<UITouch>, ended: Bool = false, cancelled: Bool = false) {
+        for t in touches {
+            let kind: NvScenePointerForwarder.Kind = t.type == .pencil ? .pen : (t.type == .indirectPointer ? .mouse : .touch)
+            let pressure = t.maximumPossibleForce > 0 ? t.force / t.maximumPossibleForce : nil
+            let tsUs = t.timestamp > 0 ? UInt64(t.timestamp * 1_000_000) : nil
+            let p = t.location(in: self)
+            forwarder.sample(ObjectIdentifier(t), kind: kind, at: CGPoint(x: p.x + origin.x, y: p.y + origin.y), ended: ended, cancelled: cancelled, pressure: kind == .mouse ? nil : pressure, timestampUs: tsUs)
+        }
+    }
+    override open func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches) }
+    override open func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches) }
+    override open func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, ended: true) }
+    override open func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, cancelled: true) }
 }
 #elseif canImport(AppKit)
 /// AppKit fallback (macOS 13-14): every mouse button as raw samples.
 struct NvPointerForwardingView: NSViewRepresentable {
     let forwarder: NvScenePointerForwarder
     var origin: CGPoint = .zero
-    func makeNSView(context: Context) -> View { View(forwarder, origin: origin) }
-    func updateNSView(_ view: View, context: Context) { view.forwarder = forwarder; view.origin = origin }
-    static func dismantleNSView(_ view: View, coordinator: ()) { view.resetButtons(); view.forwarder.cancelAll() }
+    func makeNSView(context: Context) -> NvScenePointerNSView { NvScenePointerNSView(forwarder, origin: origin) }
+    func updateNSView(_ view: NvScenePointerNSView, context: Context) { view.forwarder = forwarder; view.origin = origin }
+    static func dismantleNSView(_ view: NvScenePointerNSView, coordinator: ()) { view.cancelScenePointers() }
+}
 
-    final class View: NSView {
-        var forwarder: NvScenePointerForwarder; var origin: CGPoint; private var pressedMask: UInt16 = 0
-        init(_ forwarder: NvScenePointerForwarder, origin: CGPoint) { self.forwarder = forwarder; self.origin = origin; super.init(frame: .zero) }
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-        override var isFlipped: Bool { true }
-        func resetButtons() { pressedMask = 0 }
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow == nil && (pressedMask != 0 || forwarder.hasActiveStreams) { pressedMask = 0; forwarder.cancelAll() }
-            super.viewWillMove(toWindow: newWindow)
-        }
-        private func forward(_ e: NSEvent, down: Bool = false, ended: Bool = false) {
-            let button = e.buttonNumber == 1 ? 2 : (e.buttonNumber == 2 ? 1 : 0)
-            let bit = NvScenePointerForwarder.w3cButtons(for: button)
-            if down { pressedMask |= bit } else if ended { pressedMask &= ~bit }
-            let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
-            let p = convert(e.locationInWindow, from: nil)
-            forwarder.sample(0, kind: .mouse, at: CGPoint(x: p.x + origin.x, y: p.y + origin.y), ended: ended && pressedMask == 0, button: button, buttons: pressedMask, timestampUs: tsUs)
-        }
-        override func mouseDown(with e: NSEvent) { forward(e, down: true) }
-        override func mouseDragged(with e: NSEvent) { forward(e) }
-        override func mouseUp(with e: NSEvent) { forward(e, ended: true) }
-        override func rightMouseDown(with e: NSEvent) { forward(e, down: true) }
-        override func rightMouseDragged(with e: NSEvent) { forward(e) }
-        override func rightMouseUp(with e: NSEvent) { forward(e, ended: true) }
-        override func otherMouseDown(with e: NSEvent) { forward(e, down: true) }
-        override func otherMouseDragged(with e: NSEvent) { forward(e) }
-        override func otherMouseUp(with e: NSEvent) { forward(e, ended: true) }
-        override func magnify(with e: NSEvent) { if !forwardTrackpad(e, .magnify, delta: NvAppKitTrackpad.scale(magnification: e.magnification)) { super.magnify(with: e) } }
-        override func rotate(with e: NSEvent) { if !forwardTrackpad(e, .rotate, delta: NvAppKitTrackpad.radians(rotation: e.rotation)) { super.rotate(with: e) } }
-        /// `true` when the core swallowed the sample (modal barrier, claimed or consumed stream).
-        private func forwardTrackpad(_ e: NSEvent, _ event: InteractionEventId, delta: Float) -> Bool {
-            guard let phase = NvAppKitTrackpad.phase(e.phase) else { return false }
-            let p = convert(e.locationInWindow, from: nil)
-            let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
-            let outcome = forwarder.trackpad(event, at: CGPoint(x: p.x + origin.x, y: p.y + origin.y), delta: delta, phase: phase,
-                                             flags: NvAppKitTrackpad.flags(e.modifierFlags), timestampUs: tsUs)
-            return (outcome & (NvScenePointerForwarder.keepStreamMask | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER))) != 0
-        }
-        override func scrollWheel(with e: NSEvent) {
-            let p = convert(e.locationInWindow, from: nil)
-            let pt = CGPoint(x: p.x + origin.x, y: p.y + origin.y)
-            let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 40
-            let delta = CGVector(dx: -e.scrollingDeltaX * scale, dy: -e.scrollingDeltaY * scale)
-            let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
-            let ended = e.phase == .ended || e.phase == .cancelled || e.momentumPhase == .ended
-            if !forwarder.scrollWheel(at: pt, delta: delta, timestampUs: tsUs, ended: ended) {
-                super.scrollWheel(with: e)
-            }
+/// An AppKit view over (part of) a scene canvas that hands every mouse button, scroll wheel and
+/// trackpad sample to the scene as raw input, at `origin` + the local point. A subclass that
+/// returns a menu from `sceneContextMenu(for:)` shows it on a secondary click (right click or
+/// control-click) instead; every other press still reaches the scene. `forwardsHover` also
+/// forwards mouse movement (for views not under a SwiftUI hover modifier).
+open class NvScenePointerNSView: NSView {
+    var forwarder: NvScenePointerForwarder
+    /// Surface coordinates of this view's top-left corner.
+    public var origin: CGPoint
+    public var forwardsHover = false { didSet { updateTrackingAreas() } }
+    private var pressedMask: UInt16 = 0
+    private var hoverArea: NSTrackingArea?
+
+    public init(controller: NvSurfaceController, origin: CGPoint = .zero) {
+        forwarder = controller.scenePointers; self.origin = origin; super.init(frame: .zero)
+    }
+
+    init(_ forwarder: NvScenePointerForwarder, origin: CGPoint) { self.forwarder = forwarder; self.origin = origin; super.init(frame: .zero) }
+    @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+    override open var isFlipped: Bool { true }
+
+    /// The menu a secondary click opens (`nil`: the click goes to the scene).
+    open func sceneContextMenu(for event: NSEvent) -> NSMenu? { nil }
+
+    /// Ends every contact and button this view's scene has in flight (call when the view goes away).
+    public func cancelScenePointers() { pressedMask = 0; forwarder.cancelAll() }
+
+    override open func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil && (pressedMask != 0 || forwarder.hasActiveStreams) { pressedMask = 0; forwarder.cancelAll() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    override open func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea); self.hoverArea = nil }
+        guard forwardsHover else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+    private func point(_ e: NSEvent) -> CGPoint {
+        let p = convert(e.locationInWindow, from: nil)
+        return CGPoint(x: p.x + origin.x, y: p.y + origin.y)
+    }
+    private func forward(_ e: NSEvent, down: Bool = false, ended: Bool = false) {
+        let button = e.buttonNumber == 1 ? 2 : (e.buttonNumber == 2 ? 1 : 0)
+        let bit = NvScenePointerForwarder.w3cButtons(for: button)
+        if down { pressedMask |= bit } else if ended { pressedMask &= ~bit }
+        let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
+        forwarder.sample(0, kind: .mouse, at: point(e), ended: ended && pressedMask == 0, button: button, buttons: pressedMask, timestampUs: tsUs)
+    }
+    /// Shows `sceneContextMenu(for:)` for a secondary click; `false`: no menu, forward it.
+    private func popUpContextMenu(_ e: NSEvent) -> Bool {
+        guard let menu = sceneContextMenu(for: e) else { return false }
+        NSMenu.popUpContextMenu(menu, with: e, for: self)
+        return true
+    }
+    override open func mouseDown(with e: NSEvent) {
+        if e.modifierFlags.contains(.control), popUpContextMenu(e) { return }
+        forward(e, down: true)
+    }
+    override open func mouseDragged(with e: NSEvent) { forward(e) }
+    override open func mouseUp(with e: NSEvent) { forward(e, ended: true) }
+    override open func rightMouseDown(with e: NSEvent) { if !popUpContextMenu(e) { forward(e, down: true) } }
+    override open func rightMouseDragged(with e: NSEvent) { forward(e) }
+    override open func rightMouseUp(with e: NSEvent) { forward(e, ended: true) }
+    override open func otherMouseDown(with e: NSEvent) { forward(e, down: true) }
+    override open func otherMouseDragged(with e: NSEvent) { forward(e) }
+    override open func otherMouseUp(with e: NSEvent) { forward(e, ended: true) }
+    override open func mouseMoved(with e: NSEvent) { if forwardsHover { forwarder.hover(point(e)) } }
+    override open func mouseExited(with e: NSEvent) { if forwardsHover { forwarder.hover(nil) } }
+    override open func magnify(with e: NSEvent) { if !forwardTrackpad(e, .magnify, delta: NvAppKitTrackpad.scale(magnification: e.magnification)) { super.magnify(with: e) } }
+    override open func rotate(with e: NSEvent) { if !forwardTrackpad(e, .rotate, delta: NvAppKitTrackpad.radians(rotation: e.rotation)) { super.rotate(with: e) } }
+    /// `true` when the core swallowed the sample (modal barrier, claimed or consumed stream).
+    private func forwardTrackpad(_ e: NSEvent, _ event: InteractionEventId, delta: Float) -> Bool {
+        guard let phase = NvAppKitTrackpad.phase(e.phase) else { return false }
+        let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
+        let outcome = forwarder.trackpad(event, at: point(e), delta: delta, phase: phase,
+                                         flags: NvAppKitTrackpad.flags(e.modifierFlags), timestampUs: tsUs)
+        return (outcome & (NvScenePointerForwarder.keepStreamMask | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER))) != 0
+    }
+    override open func scrollWheel(with e: NSEvent) {
+        let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 40
+        let delta = CGVector(dx: -e.scrollingDeltaX * scale, dy: -e.scrollingDeltaY * scale)
+        let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
+        let ended = e.phase == .ended || e.phase == .cancelled || e.momentumPhase == .ended
+        if !forwarder.scrollWheel(at: point(e), delta: delta, timestampUs: tsUs, ended: ended) {
+            super.scrollWheel(with: e)
         }
     }
 }

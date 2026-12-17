@@ -9,6 +9,7 @@ let visualModules = [
     "media-fit", "svg", "image", "canvas", "shader", "toggle", "gauge", "progress", "checkbox", "slider",
     "select", "date-picker", "time-picker", "stepper", "segmented-control", "color-picker",
     "date-text", "charts", "text-input", "button", "blur", "webview", "video", "native-component",
+    "context-menu",
 ]
 let visualProducts: [(String, String)] = [
     ("Svg", "svg"), ("Image", "image"), ("Canvas", "canvas"), ("Shader", "shader"),
@@ -19,6 +20,7 @@ let visualProducts: [(String, String)] = [
     ("ColorPicker", "color-picker"), ("DateText", "date-text"), ("Charts", "charts"),
     ("TextInput", "text-input"), ("Button", "button"), ("Blur", "blur"),
     ("WebView", "webview"), ("Video", "video"), ("NativeComponent", "native-component"),
+    ("ContextMenu", "context-menu"),
 ]
 
 let sharedTargetDeps: [Target.Dependency] = [

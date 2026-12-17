@@ -40,63 +40,62 @@ public struct NvContextMenuDescriptor: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Sends one `nv.context_menu` table event of a context-menu target node.
+@MainActor
+struct NvContextMenuEvents {
+    weak var controller: NvSurfaceController?
+    let nodeId: UInt32
+
+    func send(_ event: NvContextMenuTables.ContextMenu.Event, _ word: UInt32 = 0) {
+        guard let controller else { return }
+        controller.dispatchEvent(NvEvent(
+            surfaceId: controller.surfaceId,
+            nodeId: nodeId,
+            timestampUs: NvEvent.nowUs(),
+            kind: .tableEvent,
+            payload: .tableWords(table: NvContextMenuTables.ContextMenu.key, event: event.rawValue, p0: word)
+        ))
+    }
+}
+
+/// The SwiftUI preview card of a target whose spec asks for one (`ContextMenuSpec::preview`).
+struct NvContextMenuPreviewCard: View {
+    let title: String
+    let config: NvContextMenuPreviewConfig
+
+    var body: some View {
+        let radius = config.borderRadius >= 0
+            ? CGFloat(config.borderRadius)
+            : CGFloat(NvContextMenuModel.previewDefaultRadiusPx)
+        RoundedRectangle(cornerRadius: radius)
+            .fill(.regularMaterial)
+            .overlay {
+                if !title.isEmpty {
+                    Text(title).font(.headline).padding()
+                }
+            }
+            .frame(width: CGFloat(config.width), height: CGFloat(config.height))
+    }
+}
+
 internal struct NvSwiftUIContextMenuOverlayView: View {
     let descriptor: NvContextMenuDescriptor
     let controller: NvSurfaceController
 
-    @MainActor
-    internal func dispatchAction(_ itemId: UInt32) {
-        guard !descriptor.isDisabled else { return }
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvContextMenuTables.ContextMenu.key,
-                event: NvContextMenuTables.ContextMenu.Event.action.rawValue,
-                p0: itemId
-            )
-        ))
-    }
-
-    @MainActor
-    internal func dispatchDeferredRequest(_ deferredId: UInt32) {
-        guard !descriptor.isDisabled else { return }
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvContextMenuTables.ContextMenu.key,
-                event: NvContextMenuTables.ContextMenu.Event.deferredRequest.rawValue,
-                p0: deferredId
-            )
-        ))
-    }
-
-    #if os(watchOS)
-    @MainActor
-    internal func dispatchLifecycle(_ event: NvContextMenuTables.ContextMenu.Event) {
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvContextMenuTables.ContextMenu.key,
-                event: event.rawValue
-            )
-        ))
-    }
-    #endif
-
     var body: some View {
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
+        #if os(macOS) || os(iOS) || os(visionOS)
+        // A native target view over the visible part of the node: primary input goes on to the
+        // scene, a secondary click / long press opens the OS menu with its lifecycle.
+        NvContextMenuTarget(descriptor: descriptor, controller: controller, origin: outer.origin)
+            .frame(width: outer.width, height: outer.height)
+            .accessibilityLabel(descriptor.accessibilityLabel.isEmpty ? Text("") : Text(descriptor.accessibilityLabel))
+            .accessibilityHidden(descriptor.accessibilityHidden)
+        #else
         let resolved = descriptor.model.resolvedItems()
-
+        let events = NvContextMenuEvents(controller: controller, nodeId: descriptor.id.raw)
+        let enabled = !descriptor.isDisabled
         let hitArea = Color.clear
             .contentShape(Rectangle())
             .frame(width: frame.width, height: frame.height)
@@ -104,16 +103,9 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
                 disabled: descriptor.isDisabled || resolved.isEmpty,
                 title: descriptor.model.spec.title,
                 items: resolved,
-                previewConfig: descriptor.model.spec.preview,
-                onAction: { id in Task { @MainActor in dispatchAction(id) } },
-                onDeferredRequest: { id in Task { @MainActor in dispatchDeferredRequest(id) } },
-                onLifecycle: { event in
-                    #if os(watchOS)
-                    Task { @MainActor in dispatchLifecycle(event) }
-                    #else
-                    _ = event
-                    #endif
-                }
+                onAction: { id in Task { @MainActor in if enabled { events.send(.action, id) } } },
+                onDeferredRequest: { id in Task { @MainActor in if enabled { events.send(.deferredRequest, id) } } },
+                onLifecycle: { event in Task { @MainActor in events.send(event) } }
             ))
             .accessibilityLabel(descriptor.accessibilityLabel.isEmpty ? Text("") : Text(descriptor.accessibilityLabel))
             .accessibilityHidden(descriptor.accessibilityHidden)
@@ -124,14 +116,16 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
                 hitArea.offset(x: frame.minX - outer.minX, y: frame.minY - outer.minY)
             }
             .clipped()
+        #endif
     }
 }
 
+#if !(os(macOS) || os(iOS) || os(visionOS))
+/// tvOS (focus-driven `.contextMenu`, no pointer to pass through) and watchOS (long-press sheet).
 private struct NvContextMenuAttachmentModifier: ViewModifier {
     let disabled: Bool
     let title: String
     let items: [NvContextMenuItem]
-    let previewConfig: NvContextMenuPreviewConfig?
     let onAction: @Sendable (UInt32) -> Void
     let onDeferredRequest: @Sendable (UInt32) -> Void
     let onLifecycle: @Sendable (NvContextMenuTables.ContextMenu.Event) -> Void
@@ -149,56 +143,23 @@ private struct NvContextMenuAttachmentModifier: ViewModifier {
             onWillClose: { onLifecycle(.willClose) },
             onDidClose: { onLifecycle(.didClose) }
         ))
-        #elseif os(tvOS)
-        if disabled {
-            content
-        } else {
-            content.contextMenu {
-                NvContextMenuItemsBuilder(
-                    items: items,
-                    onAction: onAction,
-                    onDeferredRequest: onDeferredRequest
-                )
-            }
-        }
         #else
         if disabled {
             content
-        } else if let pv = previewConfig, pv.width > 0, pv.height > 0 {
-            let radius = pv.borderRadius >= 0
-                ? CGFloat(pv.borderRadius)
-                : CGFloat(NvContextMenuModel.previewDefaultRadiusPx)
-            content.contextMenu {
-                NvContextMenuItemsBuilder(
-                    items: items,
-                    onAction: onAction,
-                    onDeferredRequest: onDeferredRequest
-                )
-            } preview: {
-                RoundedRectangle(cornerRadius: radius)
-                    .fill(.regularMaterial)
-                    .overlay {
-                        if !title.isEmpty {
-                            Text(title).font(.headline).padding()
-                        }
-                    }
-                    .frame(width: CGFloat(pv.width), height: CGFloat(pv.height))
-            }
         } else {
             content.contextMenu {
-                NvContextMenuItemsBuilder(
-                    items: items,
-                    onAction: onAction,
-                    onDeferredRequest: onDeferredRequest
-                )
+                NvContextMenuItemsBuilder(items: items, onAction: onAction, onDeferredRequest: onDeferredRequest)
             }
         }
         #endif
     }
 }
+#endif
 
-/// Opt-in SwiftUI `NvSwiftUIOverlayComponent` attaching `.contextMenu` (with preview support)
-/// to any live node carrying `nv.context_menu` (`NvContextMenuTables.ContextMenu.key`).
+/// SwiftUI `NvSwiftUIOverlayComponent` presenting the OS context menu of every live node carrying
+/// `nv.context_menu` (`NvContextMenuTables.ContextMenu.key`): `NSMenu` on macOS,
+/// `UIContextMenuInteraction` (with preview) on iOS / visionOS, `.contextMenu` on tvOS, a sheet on
+/// watchOS. Every other press on the node still reaches the scene.
 public final class NvContextMenuOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     public init() {}
 

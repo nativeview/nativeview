@@ -9,6 +9,7 @@ import NativeViewCanvasApple
 import NativeViewCanvasSwiftUI
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
+import NativeViewContextMenuApple
 import NativeViewCheckboxApple
 import NativeViewCheckboxSwiftUI
 import NativeViewDatePickerApple
@@ -48,15 +49,17 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllTwentyFourComponents() {
+    func testStandardComponentsRegistersAllTwentyFiveComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 17)
-        XCTAssertEqual(registry.count, 24)
+        XCTAssertEqual(registry.overlayCount, 18)
+        XCTAssertEqual(registry.count, 25)
+        XCTAssertTrue(registry.realizedTableKeys.contains(NvContextMenuTables.ContextMenu.key),
+                      "the pack presents OS context menus, so the host declares nv.context_menu")
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 17)
-        XCTAssertEqual(registry.count, 24)
+        XCTAssertEqual(registry.overlayCount, 18)
+        XCTAssertEqual(registry.count, 25)
     }
 
     @MainActor

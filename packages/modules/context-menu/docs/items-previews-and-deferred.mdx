@@ -28,7 +28,7 @@ Trees support up to `MAX_CONTEXT_MENU_ITEMS` (512) total items and `MAX_CONTEXT_
 
 ## 3. Lifted Previews & Auxiliary Preview Nodes
 
-On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), and SwiftUI (`.contextMenu(preview:)`), attach a `PreviewConfig` to `ContextMenuSpec` to customize the lifted preview shown alongside the menu:
+On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), and SwiftUI on iOS / visionOS, attach a `PreviewConfig` to `ContextMenuSpec` to customize the lifted preview shown alongside the menu:
 
 - **`PreviewConfig::custom(node_id)`**: Renders a separate scene node as the lifted preview (`custom_node_id: None` snapshots the target view).
 - **`.size(width, height)`**: Preferred preview dimensions in logical px (`<= 0.0` uses intrinsic/platform defaults).

@@ -248,6 +248,21 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         row[Int(f.word) + 1] = span.len
     }
 
+    /// Records one dispatched batch (`dispatch_events` and `dispatch_events_ex`, which carries raw
+    /// pointer samples) as records and decoded events.
+    fileprivate static func record(_ batch: NvEventBatch) {
+        guard let reader = try? EventBatchReader.validate(batch: batch) else { return }
+        var recs: [EventRecord] = []
+        recs.reserveCapacity(reader.count)
+        for i in 0..<reader.count {
+            if let rec = reader.record(at: i) { recs.append(rec) }
+        }
+        shared.dispatchedRecords.append(recs)
+        let events = reader.decodeEvents()
+        shared.dispatchedBatches.append(events)
+        shared.onDispatchEvents?(events)
+    }
+
     public func makeController(
         surfaceId: UInt32 = 1,
         components: NvSwiftUIComponentRegistry = NvSwiftUIComponentRegistry()
@@ -304,20 +319,17 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
             let idx = NodeId(raw: id).index
             if idx < rows.count { facts.focusable[idx] = 1 }
         }
-        return NvSceneView(
-            schema_hash: NV_RUNTIME_SCHEMA_HASH, frame_id: frameId, node_capacity: UInt32(rows.count),
-            dirty_count: 0, removed_count: 0, text_slab_len: UInt32(textSlab.count),
-            children_slab_len: UInt32(children.count), table_count: UInt32(tableViews.count),
-            scroll_count: 0, scene_epoch: sceneEpoch, dirty_resource_count: UInt32(dirtyResources.count),
-            moved_count: 0, paragraph_count: 0, paragraph_run_count: 0, paragraph_text_len: 0,
-            overlay_count: 0, text_slab_epoch: 0, paragraph_epoch: 0,
-            rows: pin(rows), rects: pin(rects), text_slab: pin(textSlab),
-            children_slab: pin(children), dirty_indices: nil, removed_ids: nil,
-            tables: pin(tableViews), scroll_offsets: nil, dirty_resources: pin(dirtyResources),
-            moved_indices: nil, node_to_paragraph: nil, paragraphs: nil, paragraph_runs: nil,
-            paragraph_text: nil, overlays: nil, facts: UnsafePointer(facts.entries.baseAddress),
-            fact_count: facts.count
-        )
+        // Field by field from the zero view: fields this double leaves empty (paragraphs, compositor
+        // animations, ...) stay zero / nil as the ABI grows.
+        var v = NvSceneView()
+        v.schema_hash = NV_RUNTIME_SCHEMA_HASH; v.frame_id = frameId; v.node_capacity = UInt32(rows.count)
+        v.text_slab_len = UInt32(textSlab.count); v.children_slab_len = UInt32(children.count)
+        v.table_count = UInt32(tableViews.count); v.scene_epoch = sceneEpoch
+        v.dirty_resource_count = UInt32(dirtyResources.count)
+        v.rows = pin(rows); v.rects = pin(rects); v.text_slab = pin(textSlab); v.children_slab = pin(children)
+        v.tables = pin(tableViews); v.dirty_resources = pin(dirtyResources)
+        v.facts = UnsafePointer(facts.entries.baseAddress); v.fact_count = facts.count
+        return v
     }
 
     public static let api: UnsafePointer<NvRuntimeApi> = {
@@ -334,17 +346,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         a.tick = { _, _, ch in ch?.pointee = 1; return 0 }
         a.dispatch_events = { _, batch, ch in
             ch?.pointee = 0
-            if let reader = try? EventBatchReader.validate(batch: batch) {
-                var recs: [EventRecord] = []
-                recs.reserveCapacity(reader.count)
-                for i in 0..<reader.count {
-                    if let rec = reader.record(at: i) { recs.append(rec) }
-                }
-                NvSwiftUISceneDouble.shared.dispatchedRecords.append(recs)
-                let events = reader.decodeEvents()
-                NvSwiftUISceneDouble.shared.dispatchedBatches.append(events)
-                NvSwiftUISceneDouble.shared.onDispatchEvents?(events)
-            }
+            NvSwiftUISceneDouble.record(batch)
             return 0
         }
         a.hit_test = { _, _, _, out in out?.pointee = 0; return 0 }
@@ -401,8 +403,9 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
             outFlags?.pointee = 0
             return 0
         }
-        a.dispatch_events_ex = { _, _, changed, disposition in
+        a.dispatch_events_ex = { _, batch, changed, disposition in
             changed?.pointee = 0
+            NvSwiftUISceneDouble.record(batch)
             disposition?.pointee = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
             return 0
         }
@@ -411,6 +414,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
             return 0
         }
         a.set_gesture_settings = { _, _ in 0 }
+        a.set_compositor_anim_caps = { _, _ in 0 }
         a.set_reduced_motion = { _, _ in 0 }
         a.add_tick_hook = { _, _, _, outId in outId?.pointee = 1; return 0 }
         a.remove_tick_hook = { _, _ in 0 }
