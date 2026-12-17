@@ -104,15 +104,17 @@ fn single_line_token_and_clip_keep_the_longest_fitting_prefix() {
     // 60pt fits 10 chars: "Hello" + "…more" (5 + 5), trailing space trimmed.
     let f = Fixture::new("Hello wonderful world", 60.0, clamp(1, TextOverflow::Token, "…more"));
     assert_eq!(f.painted(), "Hello…more");
+    let spaced = Fixture::new("Hello wonderful world", 60.0, clamp(1, TextOverflow::Token, "… more"));
+    assert_eq!(spaced.painted(), "Hell… more", "spaces inside the token are kept");
     assert_eq!(f.measured(), "Hello wonderful world", "layout measures the full text");
     let f = Fixture::new("Hello wonderful world", 60.0, clamp(1, TextOverflow::Clip, ""));
     assert_eq!(f.painted(), "Hello wond");
     // An empty token clips.
     let f = Fixture::new("Hello wonderful world", 60.0, clamp(1, TextOverflow::Token, ""));
     assert_eq!(f.painted(), "Hello wond");
-    // The host's own ellipsis: core leaves the text alone.
+    // Ellipsis is the token `…` (the token string is ignored).
     let f = Fixture::new("Hello wonderful world", 60.0, clamp(1, TextOverflow::Ellipsis, "…more"));
-    assert_eq!(f.painted(), "Hello wonderful world");
+    assert_eq!(f.painted(), "Hello won…");
 }
 
 #[test]
@@ -201,11 +203,14 @@ fn inherited_token_and_responses_to_edits() {
     // Text that now fits republishes the full text.
     f.edit(|tx, n| { tx.edit::<TextContent>(n).text("Hi"); });
     assert_eq!(f.painted(), "Hi");
-    // Back to Ellipsis: the host's own mark.
+    // Back to Ellipsis.
     f.edit(|tx, n| {
         tx.edit::<TextContent>(n).text("Hello wonderful world");
         tx.edit::<Typography>(n).text_overflow(TextOverflow::Ellipsis);
     });
+    assert_eq!(f.painted(), "Hello wonderfu…");
+    // Dropping the clamp republishes the full text.
+    f.edit(|tx, n| { tx.edit::<Typography>(n).max_lines(None); });
     assert_eq!(f.painted(), "Hello wonderful world");
 
     // A parent's overflow reaches its text.

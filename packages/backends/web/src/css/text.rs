@@ -94,8 +94,7 @@ pub(crate) fn write_css_string(text: &str, out: &mut String) {
 ///
 /// One `nowrap` line clips with standard `text-overflow` (`-webkit-line-clamp: 1` with `nowrap`
 /// breaks in Chromium). A custom token is written after an `ellipsis` fallback: browsers without
-/// `text-overflow: <string>` (Chromium) drop the declaration they cannot parse and keep the
-/// ellipsis. Wrapping text clamps with `-webkit-line-clamp`, which always draws an ellipsis, so
+/// `text-overflow: <string>` drop the declaration they cannot parse and keep the ellipsis. Wrapping text clamps with `-webkit-line-clamp`, which always draws an ellipsis, so
 /// there a token falls back to the ellipsis; `clip` instead caps the height at `max_lines`
 /// line heights (`lh`).
 pub(crate) fn write_line_clamp_css(

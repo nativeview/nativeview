@@ -1,10 +1,11 @@
 //! `text-overflow` cuts computed once in core for every host: where `max_lines` truncates a
-//! paragraph whose root sets [`TextOverflow::Clip`] or [`TextOverflow::Token`], the longest
+//! paragraph, the longest
 //! grapheme prefix that still fits in `max_lines` lines with the token appended is found with
 //! the host's own [`TextMeasurer`], and the paragraph publishes that prefix plus the token as
 //! its painted text. Hosts render it as ordinary text; layout keeps measuring the full text
 //! ([`ParagraphStore::layout_paragraph_view`]), so a cut never changes a box's size.
-//! [`TextOverflow::Ellipsis`] stays with each host's native ellipsis.
+//! [`TextOverflow::Ellipsis`] is the token `…` (hosts' own ellipsis never triggers on text that
+//! fits, and hosts without one, such as Skia, get it too); [`TextOverflow::Clip`] the empty token.
 
 use nativeview_abi::{
     ArenaOffset, ByteLen, NodeId, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
@@ -20,6 +21,8 @@ use crate::measure::TextMeasurer;
 use super::measure::paragraph_wraps;
 use super::{ParagraphMeta, ParagraphStore};
 
+/// The mark of [`TextOverflow::Ellipsis`].
+const ELLIPSIS: &str = "\u{2026}";
 /// Width tolerance (points): a cut line may not exceed the content box by more than this.
 const WIDTH_EPS: f32 = 0.01;
 /// Height tolerance (points) between a candidate's unclamped and `max_lines`-clamped height.
@@ -50,10 +53,10 @@ impl ParagraphMeta {
         self.display.map_or(self.run_span, |d| d.runs)
     }
 
-    /// `true` when this paragraph's root asks core for its `text-overflow` cut.
+    /// `true` when this paragraph is clamped, so it may need a `text-overflow` cut.
     #[inline]
     fn cuts_in_core(&self, span: &NvParagraphSpan) -> bool {
-        span.max_lines > 0 && self.overflow.mode != TextOverflow::Ellipsis
+        span.max_lines > 0
     }
 }
 
@@ -109,8 +112,11 @@ impl ParagraphStore {
             return self.restore_display(slot);
         }
         let width = width.max(0.0);
-        let token = store.text(meta.overflow.token.span);
-        let token = if meta.overflow.mode == TextOverflow::Token { token } else { "" };
+        let token = match meta.overflow.mode {
+            TextOverflow::Ellipsis => ELLIPSIS,
+            TextOverflow::Clip => "",
+            TextOverflow::Token => store.text(meta.overflow.token.span),
+        };
         let mut h = Xxh64Hasher::new(0x5452_554E_4341_5445);
         h.update_u64(meta.layout_hash);
         h.update_u32(width.to_bits());
