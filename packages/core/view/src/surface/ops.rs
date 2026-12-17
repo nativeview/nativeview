@@ -53,6 +53,10 @@ impl ReactiveSurface {
     /// Runs the surface's frame-clock work due at frame-clock `now_ms` (registered
     /// [`crate::ViewFrameTick`]s, such as the Stage 3 gesture engine's deadlines); returns `true`
     /// when it ran app callbacks. Hosts call it on the frame [`Self::tick_demand`] asked for.
+    ///
+    /// It never mounts the root or flushes effects: a surface that was never
+    /// [`Self::reconcile`]d has no frame-clock work, so `tick` returns `false` and the store stays
+    /// empty. Mount with `reconcile(FrameId)` first.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         if !self.events.has_frame_ticks() {
             return false;

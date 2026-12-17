@@ -518,7 +518,7 @@ fn widget_style_builder_writes_transitions_monospaced_and_clamped_animation() {
                 .key_str("countdown"),
         )
     });
-    let _ = surface.tick(0);
+    let _ = surface.reconcile(nativeview_abi::FrameId(1));
     let store = surface.store();
 
     let node = find_node_by_test_id(store, "animated-counter").expect("animated-counter");
