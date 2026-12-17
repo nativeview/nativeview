@@ -220,11 +220,12 @@ impl KitchenSinkModule {
             return false;
         };
         if let Ok(mut guard) = self.store.lock() {
-            // Host environment (OS appearance, chrome mode, interactive text scale override, and
-            // desktop menu caps) is live runtime state, not snapshot state.
+            // Host environment (OS appearance, chrome mode, presentation policy, interactive text
+            // scale override, and desktop menu caps) is live runtime state, not snapshot state.
             *guard = KitchenSinkState {
                 os: guard.os,
                 chrome_mode: guard.chrome_mode,
+                presentation: guard.presentation,
                 text_scale_override: guard.text_scale_override,
                 desktop_menu_caps: guard.desktop_menu_caps,
                 desktop_menu_installed: guard.desktop_menu_installed,
@@ -475,34 +476,16 @@ impl NvApp for KitchenSinkModule {
     /// - `demo` / `section` (a [`GallerySection::from_id`] slug or alias, deep-links in place)
     /// - `theme` (`auto` | `system` | `light` | `dark`)
     /// - `chrome` (`full` | `minimal`)
+    /// - `presentation` (`adaptive` | `native` | `native-popup` | `custom`)
     /// - `initialCount` (reseeds the Overview counter and remounts)
     fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
-        let demo = props
-            .get("demo")
-            .or_else(|| props.get("section"))
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
-        let theme = props
-            .get("theme")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
-        let chrome = props
-            .get("chrome")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+        let options: Vec<(&'static str, String)> = ["demo", "section", "theme", "chrome", "presentation"]
+            .into_iter()
+            .filter_map(|key| props.get(key).and_then(|v| v.as_str()).map(|v| (key, v.to_owned())))
+            .collect();
 
         let bootstrap_changed = self.update_state(|st| {
-            let mut changed = false;
-            if let Some(ref d) = demo {
-                changed |= st.apply_bootstrap_option("demo", d);
-            }
-            if let Some(ref t) = theme {
-                changed |= st.apply_bootstrap_option("theme", t);
-            }
-            if let Some(ref c) = chrome {
-                changed |= st.apply_bootstrap_option("chrome", c);
-            }
-            changed
+            options.iter().fold(false, |changed, (option, value)| st.apply_bootstrap_option(option, value) | changed)
         });
 
         if let Some(c) = props

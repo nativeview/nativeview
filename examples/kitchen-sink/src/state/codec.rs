@@ -206,6 +206,7 @@ pub fn decode_kitchen_sink_state(bytes: &[u8]) -> Option<KitchenSinkState> {
         theme_mode,
         os: Appearance::DARK,
         chrome_mode: ChromeMode::Full,
+        presentation: nativeview_ui::PresentationPresetKey::Adaptive,
         platform_look,
         accent,
         text_scale_override: None,

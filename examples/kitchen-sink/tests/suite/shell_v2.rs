@@ -1,5 +1,5 @@
 //! Kitchen Sink v2 Slice 1 integration tests:
-//! - `NV_DEMO` / `NV_THEME` / `NV_CHROME` env bootstrap & demo aliases (`camera`, `drag-drop`, `virtualization`)
+//! - `NV_DEMO` / `NV_THEME` / `NV_CHROME` / `NV_PRESENTATION` env bootstrap & demo aliases (`camera`, `drag-drop`, `virtualization`)
 //! - `set_props` (`demo`, `section`, `theme`, `chrome`) live state updates & `ChromeMode::Minimal`
 //! - `reduced_motion` wiring into `Theme.motion`
 //! - `locale` (`ar-EG` / `en-US`) wiring into `LayoutDirection::Rtl` / `Ltr` on `kitchen-sink-root`
@@ -28,11 +28,20 @@ fn env_bootstrap_parses_demo_aliases_theme_and_chrome() {
         ("NV_DEMO", "camera"),
         ("NV_THEME", "light"),
         ("NV_CHROME", "minimal"),
+        ("NV_PRESENTATION", "native"),
     ]);
     let st = KitchenSinkState::from_env_lookup(|k| vars.get(k).map(|v| (*v).to_owned()));
     assert_eq!(st.active_section, GallerySection::Motion);
     assert_eq!(st.theme_mode, ThemeMode::Light);
     assert_eq!(st.chrome_mode, ChromeMode::Minimal);
+    assert_eq!(st.presentation, nativeview_ui::PresentationPresetKey::Native);
+
+    let mut st = KitchenSinkState::default();
+    assert_eq!(st.presentation, nativeview_ui::PresentationPresetKey::Adaptive);
+    assert!(!st.apply_bootstrap_option("presentation", "sideways"), "unknown presets are ignored");
+    assert!(st.apply_bootstrap_option("presentation", "custom"));
+    assert!(!st.apply_bootstrap_option("presentation", "custom"), "unchanged");
+    assert_eq!(st.presentation, nativeview_ui::PresentationPresetKey::Custom);
 
     for (slug, expected) in [
         ("overview", GallerySection::Overview),

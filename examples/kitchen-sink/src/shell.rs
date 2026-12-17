@@ -17,7 +17,7 @@ use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Interaction, Ove
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_is_apple_platform, use_shortcut, use_theme, Button, ButtonSize, ButtonVariant,
-    FocusScopeProvider, ModFlags, PhysicalKeyCode, PresentationPolicy, PresentationPolicyProvider,
+    FocusScopeProvider, ModFlags, PhysicalKeyCode, PresentationPolicyProvider,
     Separator, Sheet, SheetSide, ShortcutProvider, ShortcutSpec, ThemeProvider, ToastProvider,
 };
 use nativeview_view::{
@@ -128,7 +128,7 @@ pub fn KitchenSinkApp() -> impl View {
         trait_overrides_fn,
         view! {
             FocusScopeProvider {
-                PresentationPolicyProvider(policy: PresentationPolicy::ADAPTIVE) {
+                PresentationPolicyProvider(policy: move || state.with(|st| st.presentation.to_policy())) {
                     ThemeProvider(theme: theme_fn) {
                         ShortcutProvider {
                             ToastProvider(max_visible: 5, render_viewport: true) {

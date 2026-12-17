@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use nativeview_desktop_menu::DesktopMenuCapabilities;
 use nativeview_i18n::CalendarDate;
 use nativeview_tables::LayoutDirection;
-use nativeview_ui::{AppBrand, Appearance, DateRange, PlatformLook, Theme, ThemeConfig};
+use nativeview_ui::{
+    AppBrand, Appearance, DateRange, PlatformLook, PresentationPresetKey, Theme, ThemeConfig,
+};
 
 pub use codec::{
     decode_kitchen_sink_state, encode_kitchen_sink_state, KITCHEN_SINK_STATE_MAGIC,
@@ -37,6 +39,9 @@ pub struct KitchenSinkState {
     pub os: Appearance,
     /// Shell chrome visibility (`Full` vs `Minimal` stage-only mode, runtime/bootstrap state).
     pub chrome_mode: ChromeMode,
+    /// Control presentation policy for the whole gallery (`NV_PRESENTATION` / `presentation`
+    /// prop; runtime/bootstrap state, not persisted).
+    pub presentation: PresentationPresetKey,
     /// Active OS design-language look layered over the resolved theme.
     pub platform_look: PlatformLook,
     /// Optional OKLCH accent override from the Workbench popover.
@@ -78,6 +83,7 @@ impl Default for KitchenSinkState {
             theme_mode: ThemeMode::System,
             os: Appearance::DARK,
             chrome_mode: ChromeMode::Full,
+            presentation: PresentationPresetKey::Adaptive,
             platform_look: PlatformLook::Auto,
             accent: AccentPreset::Default,
             text_scale_override: None,
@@ -136,11 +142,15 @@ impl KitchenSinkState {
         if let Some(chrome) = lookup("NV_CHROME") {
             let _ = st.apply_bootstrap_option("chrome", &chrome);
         }
+        if let Some(presentation) = lookup("NV_PRESENTATION") {
+            let _ = st.apply_bootstrap_option("presentation", &presentation);
+        }
         st
     }
 
     /// Single shared parser for bootstrap options coming from env vars (`NV_DEMO`/`NV_THEME`/
-    /// `NV_CHROME`) or host `set_props` (`demo`/`section`, `theme`, `chrome`).
+    /// `NV_CHROME`/`NV_PRESENTATION`) or host `set_props` (`demo`/`section`, `theme`, `chrome`,
+    /// `presentation`).
     pub fn apply_bootstrap_option(&mut self, key: &str, value: &str) -> bool {
         match key {
             "demo" | "section" => {
@@ -163,6 +173,14 @@ impl KitchenSinkState {
                 if let Some(mode) = ChromeMode::parse(value) {
                     let changed = self.chrome_mode != mode;
                     self.chrome_mode = mode;
+                    return changed;
+                }
+                false
+            }
+            "presentation" => {
+                if let Some(key) = PresentationPresetKey::parse(value.trim()) {
+                    let changed = self.presentation != key;
+                    self.presentation = key;
                     return changed;
                 }
                 false
