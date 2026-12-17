@@ -88,6 +88,39 @@ NSAttributedString *create_ct_attributed_string(NSAttributedString *src) {
   return out;
 }
 
+/// Baseline offset (points, positive raises) a run carries (`NSBaselineOffsetAttributeName`, core's
+/// superscript / subscript shift).
+CGFloat run_baseline_offset(CTRunRef run) {
+  CFDictionaryRef attrs = CTRunGetAttributes(run);
+  NSNumber *n = attrs != nullptr
+                    ? (__bridge NSNumber *)CFDictionaryGetValue(attrs, (__bridge const void *)NSBaselineOffsetAttributeName)
+                    : nil;
+  return n != nil ? n.doubleValue : 0.0;
+}
+
+/// Draws `line` with its baseline at `(x, y)` in a flipped (y-down) context whose text matrix is
+/// `scale(1, -1)`. `CTLineDraw` moves a run with a baseline offset the wrong way under that text
+/// matrix (down for a positive offset); `CTRunDraw` maps it through the text matrix, so lines with
+/// shifted runs draw run by run.
+void draw_line_flipped(CGContextRef ctx, CTLineRef line, CGFloat x, CGFloat y) {
+  CFArrayRef runs = CTLineGetGlyphRuns(line);
+  const CFIndex count = runs != nullptr ? CFArrayGetCount(runs) : 0;
+  bool shifted = false;
+  for (CFIndex i = 0; i < count && !shifted; ++i) {
+    shifted = run_baseline_offset((CTRunRef)CFArrayGetValueAtIndex(runs, i)) != 0.0;
+  }
+  if (!shifted) {
+    CGContextSetTextPosition(ctx, x, y);
+    CTLineDraw(line, ctx);
+    return;
+  }
+  for (CFIndex i = 0; i < count; ++i) {
+    CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, i);
+    CGContextSetTextPosition(ctx, x, y);
+    CTRunDraw(run, ctx, CFRangeMake(0, 0));
+  }
+}
+
 struct LaidOutLine {
   CTLineRef line = nullptr;
   CGFloat x = 0.0;
@@ -495,8 +528,7 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
       CGContextClipToRect(ctx, CGRectMake(origin.x, origin.y + entry.top - 4.0, entry.clipWidth, entry.height + 8.0));
     }
     CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0, -1.0));
-    CGContextSetTextPosition(ctx, origin.x + entry.x, origin.y + entry.baselineY);
-    CTLineDraw(entry.line, ctx);
+    draw_line_flipped(ctx, entry.line, origin.x + entry.x, origin.y + entry.baselineY);
     if (entry.clipWidth > 0.0) CGContextRestoreGState(ctx);
 
     for (CFIndex ri = 0; ri < runCount; ++ri) {
