@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Windows live verification fixes (Direct2D, 2026-12-17)
+
+Running the kitchen sink on Windows 11 (scale 2) in the Direct2D shell, side by side with the Skia shell and Edge, found and fixed:
+
+- List markers painted in the text color on Windows, Qt and GTK: `nv::host::paragraph_needs_runs` ignored a run whose only difference was its color, so the paragraph was drawn as plain text. It now compares the run color too.
+- Text with OpenType features lost kerning and ligatures, and clamped text could wrap onto an extra line: any `IDWriteTypography` turns off DirectWrite's default features. Runs without features set no typography; runs with features keep `kern` / `liga` / `clig` / `calt` unless they set them.
+- Emoji painted as monochrome outlines in the text color; Direct2D text now draws with `D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT` (except for masked text and baseline-shifted runs, which paint per-run brushes).
+- Images in a rounded box with a border or padding had flat sides: replaced content is now clipped to the content-edge curve (CSS Backgrounds §5.3), not the border-box curve.
+- Superscript and subscript runs on Direct2D go through one tested `draw_text_layout` helper.
+- Verified with no change needed: corner shapes (squircle, bevel, scoop, notch) and their shadows, image `view_box` / position framing, truncation tokens with the full text in UI Automation, OpenType typography against Skia, and in Edge the close-request / `popover="hint"` and soft-keyboard e2e suites.
+
 ## OpenType features and superscripts on every host
 
 - `Typography::font_features` (`nv.res.font_features`) beside `font_variations`: both are one canonical tag-sorted `(FourCC, value)` list type (`nativeview_tables::font_settings::FontSettings`) with one wire format, so every host decodes axes and features with the same decoder. Features inherit as a whole, like CSS `font-feature-settings`.

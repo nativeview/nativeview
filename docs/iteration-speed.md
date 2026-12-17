@@ -256,3 +256,31 @@ node hosts/web-shell/e2e/run.mjs --no-screenshot
 node packages/tools/web-dom-bench/run.mjs --check        # edge cases + 1 verified frame per scenario (dev profile)
 node packages/tools/web-dom-bench/run.mjs                # 1k / 10k rows, `wasm-bench` profile; --out <json>
 ```
+
+## Native Windows loop (MSVC, Direct2D shell, Skia, Edge)
+
+Tested on Windows 11 with Visual Studio 18 Community (MSVC 14.51, its bundled CMake and Ninja), Windows SDK 10.0.26100, Rust 1.100 and Edge. Run the C++ steps from a shell that has called `vcvars64.bat` (`"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"`); serialize MSVC Ninja builds (see `docs/UPSTREAM.md`, `C1090`).
+
+```bash
+# Direct2D shell + its tests (Direct2D / DirectWrite / WIC suite runs only on Windows)
+cmake -S hosts/windows-shell -B build/windows-shell -G Ninja && cmake --build build/windows-shell
+ctest --test-dir build/windows-shell --output-on-failure
+
+# Kitchen sink in the Direct2D shell: live window, or one section to a BMP at scale 2
+cargo build -p nativeview-example-kitchen-sink
+build/windows-shell/nv_windows_shell.exe --dylib target/debug/nativeview_example_kitchen_sink.dll
+build/windows-shell/nv_windows_shell.exe --dylib target/debug/nativeview_example_kitchen_sink.dll \
+  --prop demo=motion --screenshot out.bmp --scale 2
+
+# Same app in the Skia desktop shell
+cargo run -p nativeview-skia-shell -- target/debug/nativeview_example_kitchen_sink.dll --no-ws
+
+# Web build + browser e2e in Edge (no Chrome needed); `rustup target add wasm32-unknown-unknown` and wasm-bindgen-cli first
+bash hosts/web-shell/build.sh --dev kitchen-sink
+NV_CHROME_BIN="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" \
+  NV_E2E_ONLY=close-requests node hosts/web-shell/e2e/run.mjs --dev --no-screenshot
+```
+
+- A failed `NV_CHECK` in a debug C++ test opens the MSVC abort dialog; the test binaries turn it off with `_set_abort_behavior`, so keep that line when adding a new test `main`.
+- With "Animation effects" off in Windows settings (`SPI_GETCLIENTAREAANIMATION`), the shell reports reduced motion and transitions jump to their end value; turn it on to watch animations live.
+
