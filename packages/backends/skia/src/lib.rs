@@ -212,6 +212,9 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
+    /// Nodes a focus change repaints: the old and new focus and every ancestor whose
+    /// `:focus-within` flips (reused, so steady-state focus moves allocate nothing).
+    pub(crate) focus_dirty_scratch: Vec<NodeId>,
     pub(crate) last_commit_dirty_kind: SceneDirtyKind,
     pub(crate) last_commit_chunks_delta: u32,
 }
@@ -273,6 +276,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_scratch: Vec::new(),
             motion_paint_scratch: Vec::new(),
             plugin_dirty_scratch: Vec::new(),
+            focus_dirty_scratch: Vec::new(),
             last_commit_dirty_kind: SceneDirtyKind::None,
             last_commit_chunks_delta: 0,
         }
@@ -392,6 +396,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_scratch: self.motion_scratch,
             motion_paint_scratch: self.motion_paint_scratch,
             plugin_dirty_scratch: self.plugin_dirty_scratch,
+            focus_dirty_scratch: self.focus_dirty_scratch,
             last_commit_dirty_kind: self.last_commit_dirty_kind,
             last_commit_chunks_delta: self.last_commit_chunks_delta,
         }

@@ -284,24 +284,28 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             self.focused_node = node_id;
             self.table_registry.for_each_edit_handler(|h| h.on_focus_changed(store, prev, node_id));
         }
-        let (mut dirty, mut n) = ([NodeId::ROOT; 4], 0usize);
-        let mut push_unique = |id: NodeId| {
-            if n < dirty.len() && !dirty[..n].contains(&id) { dirty[n] = id; n += 1; }
-        };
+        // Every node whose interaction state flips repaints: the old and new focus and each
+        // ancestor gaining or losing `:focus-within`, however deep the tree.
+        let mut dirty = core::mem::take(&mut self.focus_dirty_scratch);
+        dirty.clear();
         if prev != node_id {
             for id in [prev, node_id].into_iter().flatten() {
                 self.bump_plugin_epoch(id);
-                push_unique(id);
+                dirty.push(id);
             }
         }
         let change = self.layout_tree.scene_mut().set_focus_in_store(store, node_id, modality);
         let relayout = change.relayout;
-        for &id in change.dirty { push_unique(id); }
-        if n > 0 || relayout {
-            self.sync_frame_hooks(store, &dirty[..n]);
-            if relayout { self.sync_layout_delta(store, &dirty[..n]); }
-            else { self.update_scene_paint_nodes(store, &dirty[..n]); }
+        let focus_nodes = dirty.len();
+        for &id in change.dirty {
+            if !dirty[..focus_nodes].contains(&id) { dirty.push(id); }
         }
+        if !dirty.is_empty() || relayout {
+            self.sync_frame_hooks(store, &dirty);
+            if relayout { self.sync_layout_delta(store, &dirty); }
+            else { self.update_scene_paint_nodes(store, &dirty); }
+        }
+        self.focus_dirty_scratch = dirty;
     }
 
     /// Returns the owning paragraph root for an inline node `id` (O(1) via `ParagraphStore`).
