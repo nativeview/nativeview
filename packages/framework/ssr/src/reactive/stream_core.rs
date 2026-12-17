@@ -15,6 +15,10 @@ use nativeview_backend_web::{
     SsrDocumentOptions, SsrHydrationMode, StreamSlotState, StreamingDocumentOptions,
     StreamingError, StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
 };
+use nativeview_interop::traits::reactive::{
+    dispatch_window_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
+};
+use nativeview_interop::traits::{BuiltinTraits, HostToolkit, PlatformOs, TraitStore};
 use nativeview_query::{nv0q_entry_count, DehydrateCursor};
 use nativeview_query_view::{ErasedQueryClient, SsrBoundaryRegistry};
 use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, WaitForWork};
@@ -41,6 +45,7 @@ pub(crate) fn flush_reactive_until_quiescent(
         {
             let _enter = surface.runtime().enter();
             provide_context_in_scope(ScopeId::ROOT, MountBudget::EAGER);
+            provide_web_host_traits(backend);
         }
         surface
             .commit_to(FrameId(*frame_id), backend)
@@ -60,6 +65,19 @@ pub(crate) fn flush_reactive_until_quiescent(
 }
 
 #[inline]
+/// Roots the app's traits in the host it renders for: the browser (`PlatformOs::Web`) with the
+/// toolkit and realized tables `backend` reports to a hydrating client
+/// (`WebBackend::host_environment_batch`). Controls then choose the same native leaf or own
+/// drawing on the server as on the client, so hydration adopts every node.
+fn provide_web_host_traits(backend: &WebBackend) {
+    let traits = ReactiveTraitStore::new_root(TraitStore::from_builtins(BuiltinTraits::for_platform(
+        PlatformOs::Web,
+        HostToolkit::Headless,
+    )));
+    let _ = dispatch_window_events(&backend.host_environment_batch(), &traits);
+    provide_root_trait_store_in_scope(ScopeId::ROOT, traits);
+}
+
 const fn to_ssr_hydration_mode(mode: WebHydrationMode) -> SsrHydrationMode {
     match mode {
         WebHydrationMode::Full => SsrHydrationMode::Full,

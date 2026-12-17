@@ -26,6 +26,7 @@ Running `nativeview-backend-web` natively on the server (or at build time via `n
 
 - **Semantic tag mapping (`render_ssr`)** — Maps roles, heading levels, and links to real `<h1>`–`<h6>`, `<nav>`, `<main>`, `<article>`, `<a href>`, `<pre><code>`, plus deterministic `<style data-nv-base>`, `<style data-nv-ssr data-nv-hashes="...">`, Open Graph `<meta>`, and `sitemap.xml`.
 - **Measured SSR throughput** (`benchmarks/baseline.json`): **12.45 µs** for 100 rows and **65.05 µs** for 500 rows; **1.22 µs** for an incremental 10-node DOM patch.
+- **Controls render as the browser will** — `nativeview-ssr` (`ReactiveSsr`, streaming, WASI) mounts the app on the Web platform with the toolkit (`HostToolkit::WebDom`) and realized tables that its `WebBackend` reports to the hydrating client. A `Switch` under `PresentationPolicy::NATIVE` is server-rendered as the same `<input type="checkbox" role="switch">` the client mounts, and stays drawn under `PresentationPolicy::ADAPTIVE`, so hydration adopts it either way.
 - **Zero-flicker hydration (`hydrate_into`)** — Adopts existing `[data-nv-id]` DOM nodes in-place without wiping `innerHTML`, attaches root event delegation instead of per-node `wasm_bindgen::Closure` fan-out, and recovers gracefully if a subtree mismatches.
 - **Progressive islands** — Interactive `<LiveDemo>` / island subtrees support four hydration triggers: `load`, `visible` (`IntersectionObserver`), `interaction` (event capture & replay on first click/focus), and `idle` (`requestIdleCallback`).
 

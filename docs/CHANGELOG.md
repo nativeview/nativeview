@@ -4,10 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Server rendering targets the Web DOM host environment
+
+- `nativeview-ssr` mounted the app on a bare `ReactiveSurface` with no trait root, so it never saw a host report: every control with an OS-native leaf was drawn on the server. The hydrating browser client (`WebAppSession`) reports `NV_HOST_TOOLKIT_WEB_DOM` and the web backend's realized tables, so under `PresentationPolicy::NATIVE` it mounted the native leaf (`<input type="checkbox" role="switch">` for `Switch`) over the server's drawn markup and hydration replaced the subtree (two mismatches per `Switch`).
+- The SSR mount (`flush_reactive_until_quiescent`, shared by `ReactiveSsr::render_to_string*`, the Hyper streaming paths and the WASI Preview 2 handlers) now roots the app's traits in `PlatformOs::Web` and applies `WebBackend::host_environment_batch()` of the page's backend factory through the same `SERVICE_WINDOW` decoder the client uses. Server and client resolve every control against the same toolkit and tables.
+- `DisabledPressHaptic` (`nativeview-primitives`) is defined whenever `button` is on, so `nativeview-ui` without `haptics` compiles next to `nativeview-primitives` with default features.
+- Tests (`nativeview-ssr` `host_environment`): SSR plus native hydration through `WebAppSession` with zero mismatches under `NATIVE` (both sides render the native checkbox) and under `ADAPTIVE` (both sides draw).
 ## Web packer refuses glue that cannot load its WASM
 
 - `pack_web_bundle` now fails when the primary entry has a WASM input but no `new URL('<stem>_bg.wasm', import.meta.url)` to rewrite. `wasm_bindgen_cli_support::Bindgen::new()` defaults to `omit_default_module_path(true)` (the `wasm-bindgen` CLI does not). Glue generated that way packed without an error, and a bare `init()` then called `WebAssembly.instantiate(undefined)`, so no page using it started. The error names `Bindgen::omit_default_module_path(false)`.
 - Tests (`nativeview-web-pack` `bindgen_init`): the loader that `wasm-bindgen` 0.2.130 emits for `--target web`, bundled with and without minification and split chunks, makes a bare `init()` fetch the hashed `.wasm` in Node. Packing the same glue without the default URL fails.
+
 
 ## Native controls switch when the host reports late (reactive presentation)
 

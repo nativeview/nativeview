@@ -14,3 +14,4 @@ mod reactive;
 mod reactive_ssr_regression;
 #[cfg(feature = "wasip2")]
 mod wasip2;
+mod host_environment;
