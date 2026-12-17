@@ -19,7 +19,7 @@ use nativeview_query::{nv0q_entry_count, DehydrateCursor};
 use nativeview_query_view::{ErasedQueryClient, SsrBoundaryRegistry};
 use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, WaitForWork};
 use nativeview_store::NodeStore;
-use nativeview_view::ReactiveSurface;
+use nativeview_view::{MountBudget, ReactiveSurface};
 use nativeview_web_html::register_web_html_tables;
 use nativeview_web_delivery::boot_plan::WebHydrationMode;
 use nativeview_web_delivery::font::format_font_style_tag;
@@ -38,6 +38,10 @@ pub(crate) fn flush_reactive_until_quiescent(
     frame_id: &mut u64,
 ) -> Result<(), SsrError> {
     if !surface.is_mounted() {
+        {
+            let _enter = surface.runtime().enter();
+            provide_context_in_scope(ScopeId::ROOT, MountBudget::EAGER);
+        }
         surface
             .commit_to(FrameId(*frame_id), backend)
             .map_err(|err| SsrError::Render(err.to_string()))?;

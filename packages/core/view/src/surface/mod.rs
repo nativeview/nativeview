@@ -195,6 +195,13 @@ impl ReactiveSurface {
     /// [`NodeStore`] (ideal for synchronous SSR / snapshot testing).
     pub fn render_to_store<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> NodeStore {
         let mut surface = Self::new(SurfaceId::ROOT, root);
+        {
+            let _enter = surface.runtime.enter();
+            nativeview_reactive::provide_context_in_scope(
+                ScopeId::ROOT,
+                crate::control::MountBudget::EAGER,
+            );
+        }
         let _ = surface.reconcile(FrameId(1));
         // Dispose `ScopeId::ROOT` without a `PayloadCarrier` so reactive scopes/tasks tear down
         // while `on_node_cleanup` callbacks preserve the materialized nodes, then swap out `store`.

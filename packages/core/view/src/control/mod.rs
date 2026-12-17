@@ -4,6 +4,7 @@
 mod keyed;
 pub mod lazy;
 mod list;
+mod progressive;
 mod range;
 pub mod split;
 
@@ -23,6 +24,7 @@ use crate::view::{AnyView, View};
 pub use keyed::ForKeyed;
 pub use lazy::{LazyCache, LazyView};
 pub use list::For;
+pub use progressive::{Deferred, MountBudget, ProgressiveHandle, ProgressiveMount};
 pub use range::ForKeyedRange;
 pub use split::{
     clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,

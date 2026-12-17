@@ -113,10 +113,11 @@ pub use control::{
     clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
     reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
     split_export_symbol, validate_chunk_id,
-    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ErrorBoundary, For, ForKeyed, ForKeyedRange,
-    KeyedRemount, LazyCache, LazyView, LoadWasmChunkFuture, Match, MatchSwitch, Show, SplitChunk,
-    SplitChunkError, SuspenseBoundary, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN,
-    SPLIT_HOST_OBJECT, SPLIT_SYMBOL_PREFIX,
+    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, Deferred, ErrorBoundary, For, ForKeyed,
+    ForKeyedRange, KeyedRemount, LazyCache, LazyView, LoadWasmChunkFuture, Match, MatchSwitch,
+    MountBudget, ProgressiveHandle, ProgressiveMount, Show, SplitChunk, SplitChunkError,
+    SuspenseBoundary, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
+    SPLIT_SYMBOL_PREFIX,
 };
 pub use events::{
     on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
@@ -172,8 +173,9 @@ pub mod __macro_support {
 pub mod prelude {
     pub use crate::context::{ChildTarget, MountCx};
     pub use crate::control::{
-        BranchUpdate, ErrorBoundary, For, ForKeyed, KeyedRemount, LazyCache, LazyView, Match,
-        MatchSwitch, Show, SplitChunk, SplitChunkError, SuspenseBoundary,
+        BranchUpdate, Deferred, ErrorBoundary, For, ForKeyed, KeyedRemount, LazyCache, LazyView,
+        Match, MatchSwitch, MountBudget, ProgressiveHandle, ProgressiveMount, Show, SplitChunk,
+        SplitChunkError, SuspenseBoundary,
     };
     pub use crate::{define_split_view, lazy_split_view};
     pub use crate::events::{
