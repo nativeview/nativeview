@@ -76,6 +76,7 @@ struct TextPaint {
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
   std::vector<host::FontVariationAxis> font_variations;
+  std::vector<host::FontVariationAxis> font_features;  // OpenType features (`value` = feature value)
 
   [[nodiscard]] static TextPaint from(const host::TextStyle& s);
   /// Resolved typography from a paragraph view + primary run (no colour / alignment / decoration).
@@ -98,6 +99,8 @@ struct WinTextRun {
   uint8_t flags = 0u;
   std::string font_family;
   std::vector<host::FontVariationAxis> font_variations;
+  std::vector<host::FontVariationAxis> font_features;
+  float baseline_shift = 0.0f;  // DIPs, positive raises (paint only: layout ignores it)
 
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
@@ -140,6 +143,7 @@ struct WinNodeVisual {
   uint32_t border_shape_res = 0u;
   uint32_t background_fill_res = 0u;
   uint32_t font_variations_res = 0u;
+  uint32_t font_features_res = 0u;
   uint64_t redraw_count = 0u;  // paint-component invalidation count
   host::ScrollData scroll;
   host::InteractionData interaction;

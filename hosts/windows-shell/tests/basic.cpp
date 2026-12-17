@@ -392,7 +392,7 @@ void test_damage_follows_transformed_resize() {
   uint32_t shade = 0u;
   const auto expect_fresh_bounds = [&] {
     const Rect now = painted();
-    w.set(kChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(0, 0, ++shade));
+    w.set(kChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(0, 0, static_cast<uint8_t>(++shade)));
     flush(host);
     const Rect repaint = host.take_damage();
     NV_CHECK(approx(repaint.x, now.x, 0.5) && approx(repaint.y, now.y, 0.5));

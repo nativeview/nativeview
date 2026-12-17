@@ -1,9 +1,14 @@
-// NV host runtime: decoder, canonical encoder, and CSS/Pango formatters for `nv.res.font_variations`,
-// word-identical to `nativeview_tables::font_variation::FontVariations`:
+// NV host runtime: decoder, canonical encoder, and CSS/Pango formatters for `nv.res.font_variations`
+// and `nv.res.font_features`, word-identical to `nativeview_tables::font_settings::FontSettings`:
 //
 //   nv.res.font_variations  [u32 count (<= 32), (u32 tag_be_u32, f32 value_bits)*]
+//   nv.res.font_features    same words; every value is an exact integer in 0..=0xFFFF
 //                           little-endian u32 words; printable ASCII tag bytes (0x20..=0x7E);
 //                           strictly ascending tag_be_u32; finite value != -0.0 (0x80000000).
+//
+// Compiled paragraphs carry both kinds in one flat `NvFontSetting` slab
+// (`NvTextParagraphView::font_settings`), sliced per run by `font_var_{off,len}` (axes) and
+// `font_feat_{off,len}` (features).
 #pragma once
 
 #include <algorithm>
@@ -30,7 +35,13 @@ inline constexpr Key64 kFontVariationsKind = Key64::of("nv.res.font_variations")
 static_assert(kFontVariationsKind.value == NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS_RESOURCE_KIND,
               "kFontVariationsKind must match generated NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS_RESOURCE_KIND");
 
+inline constexpr Key64 kFontFeaturesKind = Key64::of("nv.res.font_features");
+static_assert(kFontFeaturesKind.value == NV_TABLE_TYPOGRAPHY_FONT_FEATURES_RESOURCE_KIND,
+              "kFontFeaturesKind must match generated NV_TABLE_TYPOGRAPHY_FONT_FEATURES_RESOURCE_KIND");
+
 inline constexpr uint32_t kMaxFontVariationAxes = 32u;
+/// Largest OpenType feature value (`u16` in `DWRITE_FONT_FEATURE` / `hb_feature_t` practice).
+inline constexpr float kMaxFontFeatureValue = 65535.0f;
 
 /// Single validated OpenType variable-font axis coordinate (`tag_be_u32`, `value`).
 struct FontVariationAxis {
@@ -109,6 +120,18 @@ inline void append_axis_float(std::string& out, float raw) {
     const float val = std::bit_cast<float>(val_bits);
     if (!std::isfinite(val)) return std::nullopt;
     out.push_back(FontVariationAxis{tag, val});
+  }
+  return out;
+}
+
+/// Validates and decodes an `nv.res.font_features` payload: the `font_variations` wire format whose
+/// values are exact integers in `0..=65535` (`value` holds the integer, e.g. `ss01 = 1`).
+[[nodiscard]] inline std::optional<std::vector<FontVariationAxis>> decode_font_features(
+    std::span<const uint8_t> bytes) {
+  auto out = decode_font_variations(bytes);
+  if (!out) return std::nullopt;
+  for (const FontVariationAxis& f : *out) {
+    if (f.value < 0.0f || f.value > kMaxFontFeatureValue || std::trunc(f.value) != f.value) return std::nullopt;
   }
   return out;
 }
@@ -197,17 +220,15 @@ inline void append_axis_float(std::string& out, float raw) {
   return out;
 }
 
-/// Copies `run`'s compiled variation axes from `paragraph` into validated `FontVariationAxis` records.
-[[nodiscard]] inline std::vector<FontVariationAxis> run_variations(const NvTextParagraphView& p,
-                                                                   const NvTextRun& r) {
+namespace detail {
+
+[[nodiscard]] inline std::vector<FontVariationAxis> slab_slice(const NvTextParagraphView& p, size_t off, size_t len) {
   std::vector<FontVariationAxis> out;
-  if (p.variations == nullptr || r.font_var_len == 0u) return out;
-  const size_t off = r.font_var_off;
-  const size_t len = r.font_var_len;
-  if (off > p.variation_count || len > p.variation_count - off) return out;
+  if (p.font_settings == nullptr || len == 0u) return out;
+  if (off > p.font_setting_count || len > p.font_setting_count - off) return out;
   out.reserve(len);
   for (size_t i = 0u; i < len; ++i) {
-    const NvFontVariationAxis& a = p.variations[off + i];
+    const NvFontSetting& a = p.font_settings[off + i];
     if (FontVariationAxis::is_valid_tag(a.tag) && std::isfinite(a.value)) {
       out.push_back(FontVariationAxis{a.tag, a.value == 0.0f ? 0.0f : a.value});
     }
@@ -215,13 +236,27 @@ inline void append_axis_float(std::string& out, float raw) {
   return out;
 }
 
-/// Owned paragraph view with per-run `NvTextRun::font_variations` resource IDs resolved into a
-/// flat `NvFontVariationAxis` pool (`view.variations` / `run.font_var_{off,len}`).
+}  // namespace detail
+
+/// Copies `run`'s compiled variation axes from `paragraph`'s settings slab into validated records.
+[[nodiscard]] inline std::vector<FontVariationAxis> run_variations(const NvTextParagraphView& p,
+                                                                   const NvTextRun& r) {
+  return detail::slab_slice(p, r.font_var_off, r.font_var_len);
+}
+
+/// Copies `run`'s compiled OpenType features (`value` = feature value) from `paragraph`'s settings slab.
+[[nodiscard]] inline std::vector<FontVariationAxis> run_features(const NvTextParagraphView& p, const NvTextRun& r) {
+  return detail::slab_slice(p, r.font_feat_off, r.font_feat_len);
+}
+
+/// Owned paragraph view with per-run `NvTextRun::font_variations` / `font_features` resource IDs
+/// resolved into one flat `NvFontSetting` slab (`view.font_settings`, sliced by
+/// `run.font_var_{off,len}` / `run.font_feat_{off,len}`).
 struct ResolvedParagraphVariations {
   NvTextParagraphView view{};
   std::vector<NvTextRun> runs;
-  std::vector<NvFontVariationAxis> axes;
-  bool any_variations = false;
+  std::vector<NvFontSetting> axes;  // variations and features of every run
+  bool any_variations = false;      // some run has axes or features
 };
 
 template <class LookupFn>
@@ -231,24 +266,28 @@ template <class LookupFn>
   out.view = para;
   if (para.runs == nullptr || para.run_count == 0u) return out;
   out.runs.assign(para.runs, para.runs + para.run_count);
-  for (NvTextRun& r : out.runs) {
-    r.font_var_off = 0u;
-    r.font_var_len = 0u;
-    if (r.font_variations == 0u) continue;
-    if (auto dec = decode_font_variations(lookup_bytes(r.font_variations)); dec && !dec->empty()) {
+  const auto append = [&](uint32_t res, auto&& decode, uint16_t& off, uint16_t& len) {
+    off = 0u;
+    len = 0u;
+    if (res == 0u) return;
+    if (auto dec = decode(lookup_bytes(res)); dec && !dec->empty()) {
       if (out.axes.size() + dec->size() <= std::numeric_limits<uint16_t>::max()) {
-        r.font_var_off = static_cast<uint16_t>(out.axes.size());
-        r.font_var_len = static_cast<uint16_t>(dec->size());
-        for (const FontVariationAxis& a : *dec) {
-          out.axes.push_back(NvFontVariationAxis{a.tag_be_u32, a.value});
-        }
+        off = static_cast<uint16_t>(out.axes.size());
+        len = static_cast<uint16_t>(dec->size());
+        for (const FontVariationAxis& a : *dec) out.axes.push_back(NvFontSetting{a.tag_be_u32, a.value});
         out.any_variations = true;
       }
     }
+  };
+  for (NvTextRun& r : out.runs) {
+    append(r.font_variations, [](std::span<const uint8_t> b) { return decode_font_variations(b); }, r.font_var_off,
+           r.font_var_len);
+    append(r.font_features, [](std::span<const uint8_t> b) { return decode_font_features(b); }, r.font_feat_off,
+           r.font_feat_len);
   }
   out.view.runs = out.runs.data();
-  out.view.variations = out.axes.empty() ? nullptr : out.axes.data();
-  out.view.variation_count = static_cast<uint32_t>(out.axes.size());
+  out.view.font_settings = out.axes.empty() ? nullptr : out.axes.data();
+  out.view.font_setting_count = static_cast<uint32_t>(out.axes.size());
   return out;
 }
 

@@ -225,7 +225,7 @@ void test_scene_inputs_and_pointer() {
   const auto* e_bad = img_comp->entry_for(kImgBad);
   NV_CHECK(e_url != nullptr && e_url->url == "data:image/png;base64,iVBORw0KGgo=" &&
             e_url->cache_key.empty() && e_url->cache_key_view() == e_url->url &&
-            e_url->fit == NV_IMAGE_FIT_CONTAIN);
+            e_url->framing.fit == NV_IMAGE_FIT_CONTAIN);
   NV_CHECK(e_bytes != nullptr && e_bytes->encoded == png_bytes &&
             e_bytes->cache_key_view().starts_with("bytes:"));
   NV_CHECK(e_bad != nullptr && e_bad->empty());

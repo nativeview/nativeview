@@ -65,6 +65,7 @@ TextPaint TextPaint::from(const NvTextParagraphView& para, const NvTextRun& run)
   t.text_decoration = run.text_decoration;
   TextPaint out = from(t);
   out.font_variations = host::run_variations(para, run);
+  out.font_features = host::run_features(para, run);
   return out;
 }
 
@@ -513,39 +514,38 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   v.visual = node.visual;
   if (v.background_solid_override.has_value()) v.visual.background = *v.background_solid_override;
   std::vector<host::FontVariationAxis> prev_fv = std::move(v.text_style.font_variations);
+  std::vector<host::FontVariationAxis> prev_ff = std::move(v.text_style.font_features);
   v.text_style = TextPaint::from(node.text_style);
-  if (tree->reread(v, v.font_variations_res, node.text_style.font_variations)) {
-    v.font_variations_res = node.text_style.font_variations;
-    if (node.text_style.font_variations != 0u) {
-      if (auto dec = host::decode_font_variations(
-              tree->resource(node.text_style.font_variations, host::kFontVariationsKind))) {
-        v.text_style.font_variations = std::move(*dec);
-      }
-    }
-  } else {
-    v.text_style.font_variations = std::move(prev_fv);
-  }
+  // `nv.res.font_variations` and `nv.res.font_features` share one wire format (features: integers).
+  const auto settings = [&](uint32_t res, bool features) {
+    const auto bytes = tree->resource(res, features ? host::kFontFeaturesKind : host::kFontVariationsKind);
+    auto dec = res == 0u ? std::nullopt : features ? host::decode_font_features(bytes) : host::decode_font_variations(bytes);
+    return dec ? std::move(*dec) : std::vector<host::FontVariationAxis>{};
+  };
+  const bool fv_changed = tree->reread(v, v.font_variations_res, node.text_style.font_variations);
+  const bool ff_changed = tree->reread(v, v.font_features_res, node.text_style.font_features);
+  v.font_variations_res = node.text_style.font_variations;
+  v.font_features_res = node.text_style.font_features;
+  v.text_style.font_variations = fv_changed ? settings(node.text_style.font_variations, false) : std::move(prev_fv);
+  v.text_style.font_features = ff_changed ? settings(node.text_style.font_features, true) : std::move(prev_ff);
   v.text.assign(node.text);
   v.text_runs.clear();
-  if (node.paragraph.has_value() && node.paragraph->runs != nullptr &&
+  const NvTextRun* first = node.paragraph.has_value() ? node.paragraph->runs : nullptr;
+  if (first != nullptr &&
       (node.paragraph->run_count > 1u ||
        (node.paragraph->run_count == 1u &&
-        ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
-         (node.paragraph->runs[0].background >> 24u) != 0u ||
-         node.paragraph->runs[0].font_variations != node.text_style.font_variations)))) {
+        ((first->run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u || (first->background >> 24u) != 0u ||
+         first->baseline_shift != 0.0f || first->font_variations != node.text_style.font_variations ||
+         first->font_features != node.text_style.font_features)))) {
     const NvTextParagraphView& pv = *node.paragraph;
     v.text_runs.reserve(pv.run_count);
     for (uint32_t i = 0u; i < pv.run_count; ++i) {
       const NvTextRun& r = pv.runs[i];
-      std::vector<host::FontVariationAxis> run_fv;
-      if (r.font_variations != 0u) {
-        if (auto dec = host::decode_font_variations(tree->resource(r.font_variations, host::kFontVariationsKind))) {
-          run_fv = std::move(*dec);
-        }
-      }
       v.text_runs.push_back(WinTextRun{r.text_off, r.text_len, r.color, r.background, r.font_size, r.letter_spacing,
                                        r.font_weight, r.font_style, r.text_decoration, r.run_flags,
-                                       std::string(host::run_font_family_view(pv, r)), std::move(run_fv)});
+                                       std::string(host::run_font_family_view(pv, r)),
+                                       settings(r.font_variations, false), settings(r.font_features, true),
+                                       r.baseline_shift});
     }
   }
   v.kind = node.kind;

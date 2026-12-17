@@ -58,6 +58,7 @@ struct TextStyle {
   uint8_t vertical_align = NV_VERTICAL_ALIGN_BASELINE;
   uint8_t user_select = NV_USER_SELECT_AUTO;
   uint32_t font_variations = 0u;  // `ResourceId` (`nv.res.font_variations`), 0 = none
+  uint32_t font_features = 0u;    // `ResourceId` (`nv.res.font_features`), 0 = none
 
   [[nodiscard]] constexpr TextWrap wrap() const noexcept { return text_wrap(white_space, word_break, overflow_wrap); }
 
@@ -107,6 +108,7 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   take(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN, [&]() noexcept { s.vertical_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_USER_SELECT, [&]() noexcept { s.user_select = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_USER_SELECT)); return true; });
   take(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS, [&]() noexcept { s.font_variations = r.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS); return true; });
+  take(NV_TABLE_TYPOGRAPHY_FONT_FEATURES, [&]() noexcept { s.font_features = r.bits(NV_TABLE_TYPOGRAPHY_FONT_FEATURES); return true; });
 }
 
 /// `parent` with node `index`'s explicit typography applied.

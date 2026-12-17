@@ -83,6 +83,7 @@ class DirectWriteTextMeasurer {
     if (const float lh = line_height(style); lh > 0.0f) {
       (void)layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, lh * 0.8f);
     }
+    if (!style.font_features.empty()) apply_features(layout, style.font_features, all);
     if (style.max_lines > 0u) clamp_lines(layout, style.max_lines);
     return layout;
   }
@@ -113,7 +114,8 @@ class DirectWriteTextMeasurer {
         (void)layout->SetStrikethrough((run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
-        if (l4 != nullptr && para.variations != nullptr) apply_run_variations(l4, host::run_variations(para, run), range);
+        if (l4 != nullptr && para.font_settings != nullptr) apply_run_variations(l4, host::run_variations(para, run), range);
+        if (para.font_settings != nullptr) apply_features(layout, host::run_features(para, run), range);
       }
       u16_pos += len;
     }
@@ -148,6 +150,7 @@ class DirectWriteTextMeasurer {
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
         if (l4 != nullptr) apply_run_variations(l4, run.font_variations, range);
+        apply_features(layout, run.font_features, range);
       }
       u16_pos += len;
     }
@@ -260,6 +263,20 @@ class DirectWriteTextMeasurer {
   }
 
  private:
+  /// OpenType features of `range` (`IDWriteTypography`; an empty list resets the range to the
+  /// font's defaults). Tags are `DWRITE_MAKE_OPENTYPE_TAG` (first character in the low byte).
+  void apply_features(IDWriteTextLayout* layout, std::span<const host::FontVariationAxis> features,
+                      DWRITE_TEXT_RANGE range) const {
+    IDWriteTypography* typography = nullptr;
+    if (factory_ == nullptr || FAILED(factory_->CreateTypography(&typography)) || typography == nullptr) return;
+    for (const host::FontVariationAxis& f : features) {
+      (void)typography->AddFontFeature(DWRITE_FONT_FEATURE{static_cast<DWRITE_FONT_FEATURE_TAG>(f.tag_le_u32()),
+                                                           static_cast<UINT32>(f.value)});
+    }
+    (void)layout->SetTypography(typography, range);
+    typography->Release();
+  }
+
   static void apply_run_variations(IDWriteTextLayout4* l4, std::span<const host::FontVariationAxis> axes,
                                    DWRITE_TEXT_RANGE range) {
     if (axes.empty()) {
