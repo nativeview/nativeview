@@ -46,3 +46,68 @@ fn tw_hover_transition_drives_skia_motion_driver() {
         mid.background.b
     );
 }
+
+/// Rasterizes the corner-shape tile; `NV_SHOTS_DIR` also saves it as `skia-<name>.ppm`.
+fn tile_frame(skia: &mut SkiaBackend, name: &str) -> nativeview_backend_skia::PixelBuffer {
+    let mut pb = nativeview_backend_skia::PixelBuffer::new(160, 160);
+    skia.rasterize(&mut pb, nativeview_abi::ColorRgba::BLACK);
+    if let Ok(dir) = std::env::var("NV_SHOTS_DIR") {
+        let mut ppm = format!("P6\n{} {}\n255\n", pb.width(), pb.height()).into_bytes();
+        ppm.extend(pb.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+        std::fs::write(format!("{dir}/skia-{name}.ppm"), ppm).expect("write ppm");
+    }
+    pb
+}
+
+#[test]
+fn tw_transition_shape_morphs_corner_styles_in_skia_pixels() {
+    register_core_tables();
+    let mut skia = SkiaBackend::new();
+    skia.register_frame_hook(MotionDriver::new());
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 160.0, height: 160.0, scale_factor: 1.0 });
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let round = tw!("w-[120px] h-[120px] m-[20px] bg-[#2563eb] rounded-[40px] corner-round transition-shape duration-200 ease-linear")
+        .resolve(&theme, &env);
+    let scoop = tw!("w-[120px] h-[120px] m-[20px] bg-[#2563eb] rounded-[40px] corner-scoop transition-shape duration-200 ease-linear")
+        .resolve(&theme, &env);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let tile = {
+        let mut tx = store.tx();
+        let tile = tx.create();
+        tx.set_children(NodeId::ROOT, &[tile]);
+        round.apply_to_tx(&mut tx, tile);
+        tx.commit_into(&mut changes);
+        tile
+    };
+    skia.commit(&store, &changes).expect("commit");
+    let start = tile_frame(&mut skia, "round");
+    // Tile spans 20..140; the corner probe (34, 34) is inside a round r40 corner, outside a scoop.
+    let blue = (37, 99, 235);
+    assert_eq!(start.get_rgb(34, 34), Some(blue));
+    assert_eq!(start.get_rgb(80, 80), Some(blue));
+
+    {
+        let mut tx = store.tx();
+        scoop.apply_to_tx(&mut tx, tile);
+        tx.commit_into(&mut changes);
+    }
+    skia.commit(&store, &changes).expect("commit");
+    assert!(skia.needs_next_frame(), "the corner-shape change animates");
+    assert!(skia.advance_animations(&store, 0.1));
+    let mid = tile_frame(&mut skia, "mid-round-scoop");
+    // Halfway in CSS half-corner units round -> scoop is bevel: (34, 34) lies past the chamfer
+    // (x + y < 60 + 40), the edge midpoint stays filled.
+    assert_ne!(mid.get_rgb(34, 34), Some(blue), "mid-flight the corner is cut like a bevel");
+    assert_eq!(mid.get_rgb(80, 21), Some(blue));
+    assert_eq!(mid.get_rgb(45, 45), Some(blue), "a bevel keeps the corner's inner half");
+    for _ in 0..20 {
+        skia.advance_animations(&store, 0.016);
+    }
+    let end = tile_frame(&mut skia, "scoop");
+    assert_ne!(end.get_rgb(45, 45), Some(blue), "a scoop cuts a quarter disk out of the corner");
+    assert_eq!(end.get_rgb(80, 80), Some(blue));
+    assert!(!skia.needs_next_frame());
+}
