@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web soft keyboard: best signal per browser
+
+- Chromium overlays the keyboard through the VirtualKeyboard API (`overlaysContent = true`) and reports its exact height from `geometrychange`; `KeyboardAvoidingView` pads above it like on iOS. Measured in Chrome 124 on an Android 15 emulator with Gboard: 312px, `os_adjusts_resize() == false`.
+- Firefox, Safari with `interactive-widget` support, and Chromium in `KeyboardMode::Resize` shrink the page above the keyboard and report it with `os_adjusts_resize()` (Chrome 124 on Android: 360px including the autofill bar, effective bottom 0). A layout height taller than the screen (Chrome briefly reports one when `overlaysContent` turns off) no longer becomes the resize baseline. Safari without it pans the page to the focused field; the runtime scrolls the pan back and reports the covered height.
+- On iOS the runtime adds `maximum-scale=1` to the viewport meta, so focusing a field with text under 16px no longer zooms the page (the zoom hid the keyboard from the page; pinch zoom still works). Measured on iOS Simulator Safari 27.0: focusing the kitchen-sink composer reports 330px with the page in place.
+- The focused text field scrolls above an open keyboard, also when focus moves to another field while the keyboard stays open.
+- `KeyboardMode { Auto, Overlay, Resize }` (`nativeview_tables::keyboard`) and `WebSurfaceController::set_keyboard_mode` choose overlay or resize per app. Split and floating keyboards, hardware keyboards and pinch zoom report no keyboard.
+
 ## Web window environment and browser capabilities
 
 - The soft keyboard now reaches web apps: `use_keyboard_insets()`, `KeyboardAvoidingView`, `KeyboardStickyView` and `LengthExpr::KeyboardBottom` follow the browser keyboard like on native hosts. Overlaying keyboards report the part of the page they cover from `window.visualViewport`; browsers that resize the page above the keyboard report it with `os_adjusts_resize()` so sticky bottom UI does not pad twice. iOS Safari 27.0 pans the page instead of resizing it and still reports no keyboard; the tiered keyboard work in the backlog covers it.

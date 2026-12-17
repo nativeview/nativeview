@@ -105,6 +105,9 @@ pub struct ViewportSample {
     pub editable_focus: bool,
     /// The document itself scrolls (the surface does not own the viewport).
     pub page_scrolls: bool,
+    /// The screen's longer side (`max(screen.width, screen.height)`); `0` when unknown. No layout
+    /// viewport is taller, so taller samples are transient and never become the baseline.
+    pub screen_extent: f32,
     /// `navigator.virtualKeyboard.boundingRect` (empty without the API).
     pub keyboard_rect: NvLayoutRect,
 }
@@ -174,9 +177,14 @@ impl KeyboardTracker {
     }
 
     /// Updates and returns the tallest layout height at the current width; a width change
-    /// (rotation, split view) restarts it. Unusable geometry leaves it alone and yields `None`.
+    /// (rotation, split view) restarts it. Unusable geometry, and heights past the screen (Chrome
+    /// for Android 124 briefly reports `100dvh` as layout + keyboard height when
+    /// `overlaysContent` turns off), leave it alone and yield `None`.
     fn track_baseline(&mut self, s: ViewportSample) -> Option<f32> {
         if !(s.layout_width.is_finite() && s.layout_height.is_finite() && s.layout_height > 0.0) {
+            return None;
+        }
+        if s.screen_extent.is_finite() && s.screen_extent > 0.0 && s.layout_height > s.screen_extent + 1.0 {
             return None;
         }
         let next = match self.baseline {

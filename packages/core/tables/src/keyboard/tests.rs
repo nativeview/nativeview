@@ -150,9 +150,10 @@ fn virtual_keyboard_rect_reports_the_docked_overlay_exactly() {
     let kb = keyboard_insets_from_virtual_keyboard(rect(0.0, 600.0, 412.0, 315.0), 412.0, 915.0, 1.0);
     assert_eq!(kb, KeyboardInsets::new(315.0, 0, KeyboardInsetFlags::VISIBLE));
     assert!(!kb.os_adjusts_resize());
-    // The keyboard ends above a gesture bar inside the dock slack: still docked, covers to the bottom.
-    let above_nav = keyboard_insets_from_virtual_keyboard(rect(0.0, 580.0, 412.0, 300.0), 412.0, 915.0, 1.0);
-    assert_eq!(above_nav.height, 335.0);
+    // Chrome for Android 124 (Android 15 emulator, Gboard), measured: a docked 312px keyboard over
+    // a 783px layout reported at y=52. Only the size counts.
+    let measured = keyboard_insets_from_virtual_keyboard(rect(0.0, 52.0, 411.0, 312.0), 411.43, 783.24, 1.0);
+    assert_eq!(measured, KeyboardInsets::new(312.0, 0, KeyboardInsetFlags::VISIBLE));
     // Closed (empty rect), hardware keyboard (empty rect / 48px suggestion strip): hidden.
     for closed in [rect(0.0, 0.0, 0.0, 0.0), rect(0.0, 915.0, 412.0, 0.0), rect(0.0, 867.0, 412.0, 48.0)] {
         assert_eq!(keyboard_insets_from_virtual_keyboard(closed, 412.0, 915.0, 1.0), KeyboardInsets::HIDDEN, "{closed:?}");
@@ -166,11 +167,14 @@ fn virtual_keyboard_rect_reports_the_docked_overlay_exactly() {
 fn virtual_keyboard_split_floating_zoom_and_garbage_report_hidden() {
     // iPad-style split keyboard: two halves → the rect spans less than the width.
     assert_eq!(keyboard_insets_from_virtual_keyboard(rect(0.0, 700.0, 400.0, 324.0), 1024.0, 1024.0, 1.0), KeyboardInsets::HIDDEN);
-    // Floating keyboard in the middle of the screen: full-ish width would still be undocked.
-    assert_eq!(keyboard_insets_from_virtual_keyboard(rect(0.0, 300.0, 412.0, 280.0), 412.0, 915.0, 1.0), KeyboardInsets::HIDDEN);
+    // Floating keyboards are narrower than the page.
     assert_eq!(keyboard_insets_from_virtual_keyboard(rect(60.0, 500.0, 300.0, 250.0), 412.0, 915.0, 1.0), KeyboardInsets::HIDDEN);
     // Pinch zoom.
     assert_eq!(keyboard_insets_from_virtual_keyboard(rect(0.0, 600.0, 412.0, 315.0), 412.0, 915.0, 1.5), KeyboardInsets::HIDDEN);
+    // Width at the dock ratio counts, just below does not.
+    let at_ratio = 412.0 * KEYBOARD_DOCK_MIN_WIDTH_RATIO;
+    assert!(keyboard_insets_from_virtual_keyboard(rect(0.0, 600.0, at_ratio, 315.0), 412.0, 915.0, 1.0).visible());
+    assert!(!keyboard_insets_from_virtual_keyboard(rect(0.0, 600.0, at_ratio - 1.0, 315.0), 412.0, 915.0, 1.0).visible());
     // Rect taller than the layout (landscape phone, keyboard reported in screen px): clamped.
     let tall = keyboard_insets_from_virtual_keyboard(rect(0.0, -20.0, 915.0, 420.0), 915.0, 400.0, 1.0);
     assert_eq!(tall.height, 400.0);
@@ -206,7 +210,7 @@ fn reveal_limit_sits_above_an_overlay_and_at_the_bottom_of_a_resized_page() {
     let overlay = KeyboardInsets::new(330.0, 0, KeyboardInsetFlags::VISIBLE);
     assert_eq!(keyboard_reveal_limit(714.0, overlay), Some(714.0 - 330.0 - KEYBOARD_REVEAL_MARGIN_PX));
     let resized = KeyboardInsets::new(330.0, 0, KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE);
-    assert_eq!(keyboard_reveal_limit(384.0, resized), Some(384.0));
+    assert_eq!(keyboard_reveal_limit(384.0, resized), Some(384.0 - KEYBOARD_REVEAL_MARGIN_PX));
     assert_eq!(keyboard_reveal_limit(714.0, KeyboardInsets::HIDDEN), None);
     // A keyboard taller than the page clamps to the top.
     assert_eq!(keyboard_reveal_limit(200.0, overlay), Some(0.0));
@@ -239,6 +243,7 @@ fn sample(w: f32, h: f32, vh: f32, focus: bool) -> ViewportSample {
         visual_scale: 1.0,
         editable_focus: focus,
         page_scrolls: false,
+        screen_extent: 0.0,
         keyboard_rect: NvLayoutRect::default(),
     }
 }
@@ -307,7 +312,7 @@ fn virtual_keyboard_tier_reports_the_exact_overlay_and_ignores_viewport_shrinks(
     // Rotation: landscape keyboard measured against the landscape layout.
     let land = insets(&mut t, vk_sample(915.0, 412.0, rect(0.0, 212.0, 915.0, 200.0)));
     assert_eq!(land, KeyboardInsets::new(200.0, 0, KeyboardInsetFlags::VISIBLE));
-    // Floating (undocked) and split (narrow) keyboards cover no bottom band.
+    // Floating and split keyboards (narrower than the page) cover no bottom band.
     assert_eq!(insets(&mut t, vk_sample(412.0, 915.0, rect(40.0, 400.0, 330.0, 250.0))), KeyboardInsets::HIDDEN);
     assert_eq!(insets(&mut t, vk_sample(1024.0, 1366.0, rect(0.0, 1000.0, 420.0, 366.0))), KeyboardInsets::HIDDEN);
     // Hardware keyboard: suggestion strip only.
@@ -388,6 +393,23 @@ fn url_bar_collapse_in_resize_mode_is_not_a_keyboard() {
     // above both, so the `OS_ADJUSTS_RESIZE` result still pads nothing.
     let kb = insets(&mut t, sample(393.0, 460.0, 460.0, true));
     assert_eq!(kb, KeyboardInsets::new(392.0, 0, RESIZED));
+}
+
+#[test]
+fn layout_heights_past_the_screen_never_become_the_baseline() {
+    // Chrome for Android 124, measured: switching `overlaysContent` off reported `100dvh` as
+    // 783 + 312 once; the next keyboard (layout 423) then read 672 instead of 360.
+    let s = |h: f32, focus: bool| ViewportSample { screen_extent: 915.0, ..sample(412.0, h, h, focus) };
+    let mut t = KeyboardTracker::new(BrowserKeyboardTier::VisualViewport, true);
+    t.read(s(783.0, false));
+    assert_eq!(t.read(s(1095.0, false)).insets, KeyboardInsets::HIDDEN);
+    assert_eq!(insets(&mut t, s(423.0, true)), KeyboardInsets::new(360.0, 0, RESIZED));
+    // The screen itself (layout = screen, e.g. fullscreen) still counts; unknown screens do not cap.
+    t.read(s(915.0, false));
+    assert_eq!(insets(&mut t, s(423.0, true)).height, 492.0);
+    let mut unknown = KeyboardTracker::new(BrowserKeyboardTier::VisualViewport, true);
+    unknown.read(sample(412.0, 1095.0, 1095.0, false));
+    assert_eq!(insets(&mut unknown, sample(412.0, 423.0, 423.0, true)).height, 672.0);
 }
 
 #[test]

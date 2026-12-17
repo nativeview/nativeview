@@ -140,6 +140,10 @@ impl EnvState {
             visual_scale,
             editable_focus: doc.and_then(|d| d.active_element()).is_some_and(|el| accepts_text(&el)),
             page_scrolls,
+            screen_extent: self.window.screen().ok().map_or(0.0, |sc| {
+                let (w, h) = (sc.width().unwrap_or(0), sc.height().unwrap_or(0));
+                w.max(h) as f32
+            }),
             keyboard_rect,
         }
     }

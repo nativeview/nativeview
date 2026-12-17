@@ -61,8 +61,8 @@ export async function runSoftKeyboardSuite({ cdp, evalJs, waitForCondition, clic
     throw new Error(`Focused composer not revealed above the keyboard: bottom ${bottom} > ${limit}`);
   }
   await capturePng(cdp, qaDir, "keyboard-01-virtual-keyboard-overlay");
-  // A floating keyboard (undocked) covers no bottom band.
-  await fakeRect([20, 200, 353, 260]);
+  // A floating keyboard (narrower than the page) covers no bottom band.
+  await fakeRect([40, 200, 300, 260]);
   await expectReadout("floating keyboard", 0, false, 0);
   await fakeRect(null);
   await expectReadout("closed again", 0, false, 0);

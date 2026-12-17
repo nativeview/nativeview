@@ -114,8 +114,8 @@ fn virtual_keyboard_tier_reports_geometrychange_rects_and_yields_to_resize_mode(
     fake_keyboard_rect(&vk, Some((0.0, layout - 280.0, width, 280.0)));
     assert_eq!(readout.text_content().as_deref(), Some("true:280:false:280"));
     assert!(ctrl.keyboard_visible() && !ctrl.keyboard_os_resize());
-    // A floating keyboard covers no bottom band.
-    fake_keyboard_rect(&vk, Some((20.0, 100.0, width - 40.0, 260.0)));
+    // A floating keyboard (narrower than the page) covers no bottom band.
+    fake_keyboard_rect(&vk, Some((20.0, 100.0, width * 0.6, 260.0)));
     assert_eq!(readout.text_content().as_deref(), Some("false:0:false:0"));
     fake_keyboard_rect(&vk, Some((0.0, layout - 300.0, width, 300.0)));
     assert_eq!(readout.text_content().as_deref(), Some("true:300:false:300"));

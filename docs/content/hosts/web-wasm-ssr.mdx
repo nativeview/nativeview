@@ -52,6 +52,39 @@ cargo test --locked -p nativeview-backend-web -p nativeview-web-shell \
 ./hosts/web-shell/build.sh
 ```
 
+## Soft Keyboard
+
+`use_keyboard_insets()`, `KeyboardAvoidingView`, `KeyboardStickyView` and `use_effective_bottom_inset()` read the browser keyboard the same way they read the keyboard on iOS and Android. The web runtime picks the best signal the browser offers:
+
+| Browser | Signal | `KeyboardInsets` |
+| --- | --- | --- |
+| Chromium-based browsers (`navigator.virtualKeyboard` present) | VirtualKeyboard API: the runtime sets `navigator.virtualKeyboard.overlaysContent = true` and reads `geometrychange` | Keyboard height, `os_adjusts_resize() == false`; the page keeps its size and `KeyboardAvoidingView` pads above the keyboard |
+| Firefox, Safari with `interactive-widget` support | The layout viewport shrinks above the keyboard (`interactive-widget=resizes-content`) | Keyboard height, `os_adjusts_resize() == true`; the `100dvh` surface already ends above the keyboard, so nothing is padded twice |
+| Safari without `interactive-widget` support | `visualViewport` shrinks; Safari would pan the page to the focused field | Keyboard height, `os_adjusts_resize() == false`; the runtime scrolls the pan back so the surface stays in place |
+
+While a keyboard is open, the focused text field is scrolled into view above it: every scrollable ancestor moves just far enough that the field ends 8px above the keyboard. Moving focus to another field with the keyboard open does the same. Wrap the content that must stay visible in `KeyboardAvoidingView` so the padding shrinks its scroll container.
+
+On iOS the runtime adds `maximum-scale=1` to the viewport meta. iOS zooms the page to a focused field whose text is smaller than 16px; that zoom would hide the keyboard from the page. iOS still allows pinch zoom with this setting.
+
+Split and floating keyboards (narrower than the page), hardware keyboards and pinch-zoomed pages report no keyboard.
+
+### Overlay or resize
+
+`KeyboardMode` chooses how the keyboard meets the surface. `Auto` (the default) overlays where the browser reports the keyboard's geometry (Chromium) and resizes elsewhere. Set it on the surface controller:
+
+```rust
+use nativeview_backend_web_runtime::mount_reactive_app_with;
+use nativeview_tables::keyboard::KeyboardMode;
+
+let controller = mount_reactive_app_with(app, "nv-root", |_| {})?;
+// Let the browser shrink the page instead of overlaying it.
+controller.set_keyboard_mode(KeyboardMode::Resize);
+```
+
+`Overlay` keeps the page size in every browser (`interactive-widget=resizes-visual` where the VirtualKeyboard API is missing); `Resize` turns `overlaysContent` off on Chromium. The setting applies to the whole document. In the web shell, `window.__nvController.set_keyboard_mode("resize")` and `window.__nvController.keyboard_tier()` (`"virtual-keyboard"` or `"visual-viewport"`) do the same from JavaScript.
+
+With `overlaysContent` on, Chromium also exposes the keyboard to CSS as `env(keyboard-inset-height)`, for plain CSS outside NV surfaces.
+
 ## Multi-Window & Live Browser Pairing
 
 `packages/backends/web-runtime/src/wasm/api.rs` manages multiple concurrent surfaces in `ACTIVE_SHELLS` (`BTreeMap<SurfaceId, ActiveShell>`) coordinated across tabs via `BroadcastChannel`. Opening the web shell with `?pair=ws://127.0.0.1:8092/ws/nvd&token=dev-secret` turns any desktop or mobile browser into a zero-install thin client receiving live `NvWireFrame` binary deltas and forwarding pointer/keyboard `EventBatch` frames back to `cargo nv pair`.
