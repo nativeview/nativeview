@@ -516,11 +516,13 @@ Every platform renders the same color math: the engine computes each color funct
 | Skia (desktop, iOS, Android) | yes | yes |
 | iOS (UIKit) | blur, color functions, drop shadow (no spread); no morphology or directional blur | yes |
 | macOS (AppKit) | yes, through Core Image; drop shadow without spread | yes |
-| SwiftUI | blur, color functions, drop shadow | — |
-| Android Views / Compose | Android 12+; morphology, directional blur and spread need Android 13+; below 12 only color functions (Views) | — |
-| Flutter | everything except drop shadows | yes (layer tree) |
-| GTK 4 | blur, color functions, drop shadow | — |
-| Qt Widgets | yes (on the CPU) | — |
+| SwiftUI | blur, color functions, drop shadow | not rendered |
+| Android Views | Android 12+; morphology, directional blur and spread need Android 13+; below 12 only color functions | Android 12+ (what is painted behind the view, refreshed every frame) |
+| Jetpack Compose | Android 12+; morphology, directional blur and spread need Android 13+ | not rendered |
+| Flutter | everything except drop shadows | yes |
+| GTK 4 | blur, color functions, drop shadow | not rendered |
+| Qt Widgets | yes (on the CPU) | not rendered |
+| Windows | not rendered | not rendered |
 
 ## Custom Shapes
 
