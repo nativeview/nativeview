@@ -34,6 +34,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSUInteger nvActiveSubviewStart;
 /// `view` is (inside) a subview at or above `nvActiveSubviewStart`.
 - (BOOL)nvIsInActiveLayer:(NvPlatformView *)view;
+/// Runs after the layer (with its root) joins a window: native popovers requested while the
+/// root had no window present then.
+@property (nonatomic, copy, nullable) void (^nvOnWindowAttach)(void);
 @end
 
 /// Full-surface backdrop behind an input-blocking (modal / `BACKDROP_SCRIM`) overlay: paints the
@@ -213,7 +216,8 @@ class TopLayerHost {
   std::vector<NvPlatformView *> stack_;
   /// Scratch: active native popover node IDs of the last `set`.
   std::vector<uint32_t> native_ids_;
-  std::unique_ptr<NativePopoverManager> native_popovers_;
+  /// Shared only so the overlay layer's window-attach block can hold it weakly.
+  std::shared_ptr<NativePopoverManager> native_popovers_;
 };
 
 }  // namespace nv::apple

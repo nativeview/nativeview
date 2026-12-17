@@ -43,6 +43,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) UIGestureRecognizer *pressRecognizer;
 #endif
 
+/// Open in Rust but not on screen yet (no window to attach to), and not dismissed by the OS.
+@property (nonatomic, readonly, getter=isPendingPresentation) BOOL pendingPresentation;
+/// The hosted overlay view, root and item of the last `openOrUpdate…`.
+@property (nonatomic, readonly, weak, nullable) NvPlatformView *hostedView;
+@property (nonatomic, readonly, weak, nullable) NvPlatformView *root;
+@property (nonatomic, readonly) NvOverlayItem item;
+
 - (instancetype)initWithNodeId:(uint32_t)nodeId NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -68,6 +75,10 @@ class NativePopoverManager {
 
   /// Opens or updates the native popover portal for `ov` hosting `view`.
   void open_or_update(const NvOverlayItem &ov, NvPlatformView *_Nonnull view, NvPlatformView *_Nullable root);
+  /// Presents every open portal that could not present while its root had no window (or, on
+  /// iOS, while its presenter was still transitioning in). Returns `true` while one still waits
+  /// with a windowed root.
+  bool present_pending();
   /// Closes and removes every portal whose `node_id` is not in `active_ids`.
   void prune(std::span<const uint32_t> active_ids);
   /// Closes all active portals (`closingFromRust = YES`) and clears bounce state.

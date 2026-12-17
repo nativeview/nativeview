@@ -36,6 +36,18 @@ using nv::host::TopLayerPolicy;
 }
 
 #if TARGET_OS_OSX
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.window != nil && self.nvOnWindowAttach != nil) self.nvOnWindowAttach();
+}
+#else
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (self.window != nil && self.nvOnWindowAttach != nil) self.nvOnWindowAttach();
+}
+#endif
+
+#if TARGET_OS_OSX
 - (BOOL)isFlipped { return YES; }
 
 - (NSView *)hitTest:(NSPoint)point {
@@ -98,6 +110,8 @@ namespace nv::apple {
 
 namespace {
 
+constexpr int kPresentPendingAttempts = 20;
+
 void fill_root(NvPlatformView *view, NvPlatformView *root) {
   if (!CGRectEqualToRect(view.frame, root.bounds)) view.frame = root.bounds;
 }
@@ -114,9 +128,21 @@ View *make_layer(NvPlatformView *root) {
   return v;
 }
 
+/// Presents the popovers `manager` could not present while the root had no window, a turn after
+/// it joined one (the window finishes ordering in / the presenter finishes appearing), retrying a
+/// few turns while one still waits.
+void present_pending_after_window_attach(std::weak_ptr<NativePopoverManager> manager, int attempts) {
+  constexpr int64_t kRetryNs = 50 * static_cast<int64_t>(NSEC_PER_MSEC);
+  const int64_t delay = attempts == kPresentPendingAttempts ? 0 : kRetryNs;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), dispatch_get_main_queue(), ^{
+    auto m = manager.lock();
+    if (m && m->present_pending() && attempts > 1) present_pending_after_window_attach(manager, attempts - 1);
+  });
+}
+
 }  // namespace
 
-TopLayerHost::TopLayerHost() : native_popovers_(std::make_unique<NativePopoverManager>()) {}
+TopLayerHost::TopLayerHost() : native_popovers_(std::make_shared<NativePopoverManager>()) {}
 TopLayerHost::~TopLayerHost() { clear(); }
 TopLayerHost::TopLayerHost(TopLayerHost &&) noexcept = default;
 TopLayerHost &TopLayerHost::operator=(TopLayerHost &&) noexcept = default;
@@ -129,7 +155,11 @@ void TopLayerHost::ensure(NvPlatformView *root) {
   if (root == nil) return;
   root_ = root;
   if (content == nil) content = make_layer<NvAppleContentContainerView>(root);
-  if (overlay == nil) overlay = make_layer<NvAppleOverlayContainerView>(root);
+  if (overlay == nil) {
+    overlay = make_layer<NvAppleOverlayContainerView>(root);
+    std::weak_ptr<NativePopoverManager> popovers = native_popovers_;
+    overlay.nvOnWindowAttach = ^{ present_pending_after_window_attach(popovers, kPresentPendingAttempts); };
+  }
   fill_root(content, root);
   fill_root(overlay, root);
   if (content.superview != root) [root addSubview:content];

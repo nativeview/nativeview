@@ -3,7 +3,8 @@
 // `TopLayerHost` exclusion of `NV_OVERLAY_FLAG_NATIVE` popovers from `NvAppleOverlayContainerView`,
 // flipped `NvApplePopoverContentView` mounting at `(0, 0, w, h)`, inline fallback without
 // `NV_OVERLAY_FLAG_NATIVE`, Rust-side close suppression (`closingFromRust`), and OS-dismiss
-// callback + `< 150ms` anchor trigger-click bounce suppression.
+// callback + `< 150ms` anchor trigger-click bounce suppression, and a popover open before its root
+// has a window presenting once the root joins one (but not again after the OS dismissed it).
 
 #import <nv/apple/top_layer.h>
 
@@ -11,6 +12,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -120,11 +122,78 @@ void test_top_layer_native_popover_portal() {
   }
 }
 
+bool spin_until(const std::function<bool()> &done) {
+  for (int i = 0; i < 200 && !done(); ++i) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  return done();
+}
+
+// A popover that is already open when its root first joins a window presents then (no new
+// overlay sync), and one the OS dismissed is not re-presented by a later window attach.
+void test_popover_open_before_window_presents_on_attach() {
+  @autoreleasepool {
+    [NSApplication sharedApplication];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 400.0, 300.0)];
+    NSView *anchorView = [[NSView alloc] initWithFrame:NSMakeRect(20.0, 20.0, 80.0, 32.0)];
+    NSView *popoverView = [[NSView alloc] initWithFrame:CGRectZero];
+    nv::apple::TopLayerHost host;
+    host.ensure(root);
+    [host.content addSubview:anchorView];
+    std::vector<uint32_t> osDismisses;
+    nv::apple::NativePopoverCallbacks cb;
+    cb.resolve_anchor = [anchorView](uint32_t anchorId) -> NSView * { return anchorId == 2u ? anchorView : nil; };
+    cb.on_os_dismiss = [&osDismisses](uint32_t ovId, uint32_t) { osDismisses.push_back(ovId); };
+    host.set_native_popover_callbacks(std::move(cb));
+
+    const NvOverlayItem item{
+        10u, 20.0f, 60.0f, 200.0f, 120.0f,
+        static_cast<uint16_t>(NV_OVERLAY_FLAG_NATIVE | NV_OVERLAY_FLAG_LIGHT_DISMISS),
+        NV_OVERLAY_LAYER_POPOVER, 4u /* BottomStart */, 0u, 2u};
+    const NvOverlayItem items[1] = {item};
+    NSView *views[1] = {popoverView};
+    host.set(nv::host::TopLayerPolicy{items, nv::host::TopLayerFacts{}}, views);
+    // No window yet: mounted in the portal but nothing on screen.
+    CHECK(host.has_native_popovers());
+    CHECK(popoverView.window == nil);
+
+    // Off-screen window: the root joins it with no further `set`.
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000.0, -10000.0, 400.0, 300.0)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    window.contentView = root;
+    [window orderFront:nil];
+    const auto shown = [&] {
+      return popoverView.window != nil && popoverView.window != window &&
+             host.find_popover_for_window(popoverView.window).has_value();
+    };
+    CHECK(spin_until(shown));
+
+    // The OS dismisses it (Escape in a transient popover): reported once, and a later window
+    // attach does not bring it back before Rust closes it.
+    CHECK([popoverView tryToPerform:@selector(cancelOperation:) with:nil]);
+    CHECK(spin_until([&] { return !osDismisses.empty(); }));
+    CHECK(osDismisses.size() == 1u && osDismisses.front() == 10u);
+    window.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+    window.contentView = root;
+    spin_until([] { return false; });
+    CHECK(popoverView.window == nil || !popoverView.window.visible);
+    CHECK(osDismisses.size() == 1u);
+
+    host.set(nv::host::TopLayerPolicy{}, {});
+    CHECK(!host.has_native_popovers());
+    [window orderOut:nil];
+  }
+}
+
 }  // namespace
 
 int main() {
   test_placement_edges();
   test_top_layer_native_popover_portal();
+  test_popover_open_before_window_presents_on_attach();
   if (g_failures != 0) {
     std::fprintf(stderr, "native_popover: %d failure(s)\n", g_failures);
     return 1;

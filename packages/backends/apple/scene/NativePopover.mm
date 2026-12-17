@@ -78,8 +78,12 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 
 @implementation NvAppleNativePopoverPortal {
   __weak NvPlatformView *_hostedView;
+  __weak NvPlatformView *_root;
+  NvOverlayItem _item;
   BOOL _lightDismiss;
   BOOL _presented;
+  /// The OS closed it (light dismiss): never re-presented before Rust closes or reopens it.
+  BOOL _dismissedByOs;
 }
 
 - (instancetype)initWithNodeId:(uint32_t)nodeId {
@@ -117,6 +121,8 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
                            view:(NvPlatformView *)view
                            root:(nullable NvPlatformView *)root
                      anchorView:(nullable NvPlatformView *)anchorView {
+  _item = ov;
+  _root = root;
   _anchorNodeId = ov.anchor_node_id;
   _viewportOrigin = CGPointMake(ov.x, ov.y);
   _lightDismiss = (ov.flags & NV_OVERLAY_FLAG_LIGHT_DISMISS) != 0u ? YES : NO;
@@ -137,9 +143,11 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   if (appearance != nil && _popover.appearance != appearance) {
     _popover.appearance = appearance;
   }
-  if (!_popover.shown) {
+  if (!_popover.shown && !_dismissedByOs) {
     NSView *posView = (anchorView != nil && anchorView.window != nil) ? anchorView : root;
-    if (posView != nil && posView.window != nil) {
+    // Without a visible window there is nothing to attach to: stays pending until the root joins
+    // one (`NativePopoverManager::present_pending`).
+    if (posView != nil && posView.window.visible) {
       const NSRect posRect =
           (posView == anchorView) ? anchorView.bounds : NSMakeRect(ov.x, ov.y, 1.0, 1.0);
       const NSRectEdge edge = nv::apple::popover_edge_for_placement(ov.placement, posView.isFlipped);
@@ -167,13 +175,25 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
                          : CGRectMake(ov.x, ov.y, 1.0, 1.0);
     ppc.permittedArrowDirections = nv::apple::popover_arrow_directions_for_placement(ov.placement);
   }
-  if (!_presented && _viewController.presentingViewController == nil) {
+  if (!_presented && !_dismissedByOs && _viewController.presentingViewController == nil) {
     UIViewController *presenter = nv::apple::find_presenting_view_controller(root);
-    if (presenter != nil && presenter.presentedViewController == nil) {
-      _presented = YES;
+    // A presenter outside a window refuses to present: stays pending until the root joins one
+    // (`NativePopoverManager::present_pending`).
+    if (presenter != nil && presenter.viewIfLoaded.window != nil && presenter.presentedViewController == nil) {
       [presenter presentViewController:_viewController animated:YES completion:nil];
+      // UIKit rejects a presentation while the presenter is still transitioning in.
+      _presented = _viewController.presentingViewController != nil;
     }
   }
+#endif
+}
+
+- (BOOL)isPendingPresentation {
+  if (_hostedView == nil || _closingFromRust || _dismissedByOs) return NO;
+#if TARGET_OS_OSX
+  return !_popover.shown;
+#else
+  return !_presented;
 #endif
 }
 
@@ -208,6 +228,7 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   (void)notification;
   _presented = NO;
   if (_closingFromRust) return;
+  _dismissedByOs = YES;
   NvAppleNativePopoverPortal *strongSelf = self;
   void (^cb)(uint32_t, uint32_t) = strongSelf->_onOsDismiss;
   if (cb != nil) cb(strongSelf->_nodeId, strongSelf->_anchorNodeId);
@@ -227,6 +248,7 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   (void)presentationController;
   _presented = NO;
   if (_closingFromRust) return;
+  _dismissedByOs = YES;
   NvAppleNativePopoverPortal *strongSelf = self;
   void (^cb)(uint32_t, uint32_t) = strongSelf->_onOsDismiss;
   if (cb != nil) cb(strongSelf->_nodeId, strongSelf->_anchorNodeId);
@@ -278,6 +300,22 @@ void NativePopoverManager::open_or_update(const NvOverlayItem &ov,
   NvPlatformView *anchorView =
       (ov.anchor_node_id != 0u && callbacks_.resolve_anchor) ? callbacks_.resolve_anchor(ov.anchor_node_id) : nil;
   [portal openOrUpdateWithOverlay:ov view:view root:root anchorView:anchorView];
+}
+
+bool NativePopoverManager::present_pending() {
+  bool waiting = false;
+  for (Entry &e : portals_) {
+    NvAppleNativePopoverPortal *portal = e.portal;
+    NvPlatformView *view = portal.hostedView;
+    NvPlatformView *root = portal.root;
+    if (!portal.isPendingPresentation || view == nil || root.window == nil) continue;
+    const NvOverlayItem ov = portal.item;
+    NvPlatformView *anchorView =
+        (ov.anchor_node_id != 0u && callbacks_.resolve_anchor) ? callbacks_.resolve_anchor(ov.anchor_node_id) : nil;
+    [portal openOrUpdateWithOverlay:ov view:view root:root anchorView:anchorView];
+    waiting = waiting || portal.isPendingPresentation;
+  }
+  return waiting;
 }
 
 void NativePopoverManager::prune(std::span<const uint32_t> active_ids) {
