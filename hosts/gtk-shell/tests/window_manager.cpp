@@ -157,9 +157,18 @@ void nv_test_gtk_window_manager() {
 #endif
   NV_GTK_WM_CHECK(gtk_window_get_decorated(resident.window_for_surface(2u)) == FALSE);
   NV_GTK_WM_CHECK(resident.measure_and_resize_flyout(2u, NvWmRect{0.0f, 0.0f, 1920.0f, 1080.0f}));
-  g_signal_emit_by_name(resident.window_for_surface(2u), "unmap");
+  // Real map / unmap (an OS hide), not synthetic signal emissions: emitting "unmap" on a window
+  // without a surface runs GTK's default handler on a null surface (a Gdk-CRITICAL).
+  GtkWidget* fly_win = GTK_WIDGET(resident.window_for_surface(2u));
+  const auto set_visible = [fly_win](bool visible) {
+    gtk_widget_set_visible(fly_win, visible ? TRUE : FALSE);
+    while (g_main_context_iteration(nullptr, FALSE)) {}  // let the backend settle the surface
+  };
+  set_visible(true);
+  NV_GTK_WM_CHECK(gtk_widget_get_mapped(fly_win) && !fly->is_hibernated());
+  set_visible(false);
   NV_GTK_WM_CHECK(fly->is_hibernated());
-  g_signal_emit_by_name(resident.window_for_surface(2u), "map");
+  set_visible(true);
   NV_GTK_WM_CHECK(!fly->is_hibernated());
   NV_GTK_WM_CHECK(resident.hibernate_window(2u) && fly->is_hibernated() && resident.visible_window_count() == 0u);
 #if NV_MOD_IMAGE
