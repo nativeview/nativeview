@@ -233,6 +233,7 @@ public final class NvBoxViews {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
+        final NvViewBackdrop.State backdrop = new NvViewBackdrop.State();
         private Path clipPath;
         private RectF clipRect;
         private boolean clipOverflow;
@@ -396,7 +397,16 @@ public final class NvBoxViews {
         }
 
         @Override
-        public void draw(Canvas c) { clipHelper.draw(this, c, 0f, 0f, superDraw); }
+        public void draw(Canvas c) {
+            NvViewBackdrop.draw(this, backdrop, c);
+            clipHelper.draw(this, c, 0f, 0f, superDraw);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            NvViewBackdrop.detach(backdrop);
+            super.onDetachedFromWindow();
+        }
 
         @Override
         protected void dispatchDraw(Canvas c) {

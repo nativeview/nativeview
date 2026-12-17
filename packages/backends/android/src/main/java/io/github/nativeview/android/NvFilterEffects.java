@@ -26,6 +26,16 @@ public final class NvFilterEffects {
      */
     @android.annotation.TargetApi(31)
     public static RenderEffect renderEffect(FilterStages stages, float density) {
+        return renderEffect(stages, density, Shader.TileMode.DECAL);
+    }
+
+    /**
+     * {@link #renderEffect(FilterStages, float)} with blurs sampling outside the input through
+     * {@code tile}: {@link Shader.TileMode#DECAL} (transparent) for content, {@link
+     * Shader.TileMode#CLAMP} for a backdrop, whose edges continue the pixels behind them.
+     */
+    @android.annotation.TargetApi(31)
+    public static RenderEffect renderEffect(FilterStages stages, float density, Shader.TileMode tile) {
         RenderEffect chain = null;
         for (int i = 0; i < stages.count(); i++) {
             switch (stages.kind(i)) {
@@ -33,8 +43,8 @@ public final class NvFilterEffects {
                     final float r = FilterStages.androidBlurRadius(stages.f(i, 0) * density);
                     if (r <= 0f) break;
                     chain = chain == null
-                            ? RenderEffect.createBlurEffect(r, r, Shader.TileMode.DECAL)
-                            : RenderEffect.createBlurEffect(r, r, chain, Shader.TileMode.DECAL);
+                            ? RenderEffect.createBlurEffect(r, r, tile)
+                            : RenderEffect.createBlurEffect(r, r, chain, tile);
                     break;
                 }
                 case FilterStages.MATRIX: {
@@ -71,15 +81,32 @@ public final class NvFilterEffects {
         return chain;
     }
 
-    /** Rectangular dilate (or erode) of the input by {@code rx} by {@code ry} px (AGSL, API 33+). */
+    /**
+     * Rectangular dilate (or erode) of the input by {@code rx} by {@code ry} px (AGSL, API 33+):
+     * a max (min) along x, then along y, which equals the rectangle's max (min) at a fraction of
+     * the taps; one 2-D loop over the rectangle is rejected by the shader compiler as too large.
+     */
     @android.annotation.TargetApi(33)
     static RenderEffect morphology(RenderEffect input, boolean erode, float rx, float ry) {
+        RenderEffect out = input;
+        if (rx > 0f) out = morphologyPass(out, erode, 1f, 0f, rx);
+        if (ry > 0f) out = morphologyPass(out, erode, 0f, 1f, ry);
+        return out;
+    }
+
+    @android.annotation.TargetApi(33)
+    private static RenderEffect morphologyPass(RenderEffect input, boolean erode, float dx, float dy, float radius) {
         final android.graphics.RuntimeShader shader = new android.graphics.RuntimeShader(MORPHOLOGY_AGSL);
-        shader.setFloatUniform("radius", Math.min(rx, MAX_RADIUS), Math.min(ry, MAX_RADIUS));
+        shader.setFloatUniform("dir", dx, dy);
+        shader.setFloatUniform("radius", Math.min(radius, MAX_RADIUS));
         shader.setIntUniform("erode", erode ? 1 : 0);
-        return input == null
-                ? RenderEffect.createRuntimeShaderEffect(shader, "content")
-                : RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"), input);
+        return shaderEffect(shader, input);
+    }
+
+    @android.annotation.TargetApi(33)
+    private static RenderEffect shaderEffect(android.graphics.RuntimeShader shader, RenderEffect input) {
+        final RenderEffect effect = RenderEffect.createRuntimeShaderEffect(shader, "content");
+        return input == null ? effect : RenderEffect.createChainEffect(effect, input);
     }
 
     /** A Gaussian of deviation {@code sigma} px along {@code angleDeg} (AGSL, API 33+). */
@@ -88,32 +115,34 @@ public final class NvFilterEffects {
         final android.graphics.RuntimeShader shader = new android.graphics.RuntimeShader(DIRECTIONAL_AGSL);
         final double a = Math.toRadians(angleDeg);
         shader.setFloatUniform("dir", (float) Math.cos(a), (float) Math.sin(a));
-        shader.setFloatUniform("sigma", Math.min(sigma, MAX_RADIUS / 3f));
-        return input == null
-                ? RenderEffect.createRuntimeShaderEffect(shader, "content")
-                : RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"), input);
+        final float s = Math.min(sigma, MAX_SIGMA);
+        shader.setFloatUniform("sigma", s);
+        // 65 taps cover +-3 sigma; past 32 px they spread out (bilinear samples in between).
+        shader.setFloatUniform("stride", Math.max(1f, 3f * s / 32f));
+        return shaderEffect(shader, input);
     }
 
-    /** Largest morphology radius / directional reach in px (bounds the shader loops). */
+    /** Largest morphology radius in px (bounds the shader loop). */
     private static final float MAX_RADIUS = 32f;
+    /** Largest directional deviation in px. */
+    private static final float MAX_SIGMA = 64f;
 
     private static final String MORPHOLOGY_AGSL = ""
-            + "uniform shader content; uniform float2 radius; uniform int erode;\n"
+            + "uniform shader content; uniform float2 dir; uniform float radius; uniform int erode;\n"
             + "half4 main(float2 p) {\n"
             + "  half4 acc = erode == 1 ? half4(1) : half4(0);\n"
-            + "  for (int y = -32; y <= 32; y++) { if (abs(float(y)) > radius.y) continue;\n"
-            + "    for (int x = -32; x <= 32; x++) { if (abs(float(x)) > radius.x) continue;\n"
-            + "      half4 c = content.eval(p + float2(x, y));\n"
-            + "      acc = erode == 1 ? min(acc, c) : max(acc, c); } }\n"
+            + "  for (int t = -32; t <= 32; t++) { if (abs(float(t)) > radius) continue;\n"
+            + "    half4 c = content.eval(p + dir * float(t));\n"
+            + "    acc = erode == 1 ? min(acc, c) : max(acc, c); }\n"
             + "  return acc; }\n";
 
     private static final String DIRECTIONAL_AGSL = ""
-            + "uniform shader content; uniform float2 dir; uniform float sigma;\n"
+            + "uniform shader content; uniform float2 dir; uniform float sigma; uniform float stride;\n"
             + "half4 main(float2 p) {\n"
             + "  half4 acc = half4(0); float sum = 0;\n"
-            + "  for (int t = -96; t <= 96; t++) { if (abs(float(t)) > 3.0 * sigma) continue;\n"
-            + "    float w = exp(-float(t * t) / (2.0 * sigma * sigma));\n"
-            + "    acc += content.eval(p + dir * float(t)) * w; sum += w; }\n"
+            + "  for (int t = -32; t <= 32; t++) { float x = float(t) * stride; if (abs(x) > 3.0 * sigma) continue;\n"
+            + "    float w = exp(-x * x / (2.0 * sigma * sigma));\n"
+            + "    acc += content.eval(p + dir * x) * w; sum += w; }\n"
             + "  return acc / sum; }\n";
 
     /** The product of the matrix stages (applied in order), or {@code null} without any. */

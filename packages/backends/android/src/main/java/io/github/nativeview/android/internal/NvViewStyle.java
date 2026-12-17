@@ -149,7 +149,7 @@ public final class NvViewStyle {
                     ? BoxShadows.decode(bytes) : null;
             st.lastBoxShadowsRes = boxShadowsRes;
         }
-        NvViewFilters.apply(view, st.filters, v, row, s, surface, density);
+        NvViewFilters.apply(view, st.filters, v, row, s, surface, density, radiusPx);
         final BackgroundFill fill = st.bgFill;
         final boolean hasBorderShape = st.borderShapeBytes != null;
         final boolean isWideSolid = fill != null && fill.isWideSolid();
@@ -359,7 +359,7 @@ public final class NvViewStyle {
                 || (st.lastClipPathRes != 0 && s.isResourceDirty(st.lastClipPathRes))
                 || (st.lastBorderShapeRes != 0 && s.isResourceDirty(st.lastBorderShapeRes))
                 || (st.lastBoxShadowsRes != 0 && s.isResourceDirty(st.lastBoxShadowsRes))
-                || (st.filters.lastRes != 0 && s.isResourceDirty(st.filters.lastRes));
+                || NvViewFilters.isDirty(s, st.filters);
     }
 
     /** Active {@code nv.res.box_shape} bytes of resource {@code res} ({@code clip_path} or {@code border_shape}). */
