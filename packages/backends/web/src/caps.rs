@@ -55,6 +55,10 @@ pub enum WebCap {
     InputSwitch,
     /// A touch screen (`navigator.maxTouchPoints > 0`).
     Touch,
+    /// `-webkit-touch-callout` (iOS WebKit only). Those browsers zoom the page to a focused field
+    /// whose text is under 16px unless the viewport sets `maximum-scale=1`, which there does not
+    /// block pinch zoom.
+    TouchCallout,
 }
 
 /// Global object a [`WebCapProbe::Has`] probe looks a property up on.
@@ -89,7 +93,7 @@ pub enum WebCapProbe {
 
 impl WebCap {
     /// Every capability, in bit order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::AnchorPositioning,
         Self::AnchoredContainerQueries,
         Self::CornerShape,
@@ -112,6 +116,7 @@ impl WebCap {
         Self::Vibrate,
         Self::InputSwitch,
         Self::Touch,
+        Self::TouchCallout,
     ];
 
     /// The single probe definition of `self`.
@@ -141,6 +146,7 @@ impl WebCap {
             Self::Vibrate => Has(T::Navigator, "vibrate"),
             Self::InputSwitch => Has(T::HtmlInputElement, "switch"),
             Self::Touch => WebCapProbe::TouchPoints,
+            Self::TouchCallout => Css("(-webkit-touch-callout:none)"),
         }
     }
 
@@ -177,6 +183,7 @@ impl WebCap {
             Self::Vibrate => "vibrate",
             Self::InputSwitch => "input-switch",
             Self::Touch => "touch",
+            Self::TouchCallout => "touch-callout",
         }
     }
 

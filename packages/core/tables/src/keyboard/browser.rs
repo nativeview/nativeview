@@ -3,6 +3,8 @@
 //! `window.visualViewport`, or a layout viewport that shrinks above the keyboard), when to undo
 //! iOS Safari's keyboard pan, and where a focused field has to end to stay above the keyboard.
 
+use nativeview_abi::NvLayoutRect;
+
 use super::{KeyboardInsetFlags, KeyboardInsets};
 
 /// Minimum vertical occlusion (CSS px) treated as a soft keyboard rather than browser chrome
@@ -89,28 +91,11 @@ pub fn keyboard_insets_from_layout_resize(baseline_height: f32, layout_height: f
     }
 }
 
-/// `navigator.virtualKeyboard.boundingRect` (CSS px, layout-viewport coordinates).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct KeyboardRect {
-    /// Left edge.
-    pub x: f32,
-    /// Top edge.
-    pub y: f32,
-    /// Width (`0` while hidden).
-    pub width: f32,
-    /// Height (`0` while hidden).
-    pub height: f32,
-}
-
-impl KeyboardRect {
-    fn is_finite(self) -> bool {
-        self.x.is_finite() && self.y.is_finite() && self.width.is_finite() && self.height.is_finite()
-    }
-}
-
 /// Derives [`KeyboardInsets`] from the VirtualKeyboard API with `overlaysContent = true`: the
 /// browser leaves both viewports alone and reports the keyboard's exact rectangle, so the
-/// occlusion is the layout viewport below the keyboard's top edge.
+/// occlusion is the layout viewport below the keyboard's top edge. `rect` is
+/// `navigator.virtualKeyboard.boundingRect` (CSS px, layout-viewport coordinates, empty while
+/// hidden).
 ///
 /// Only a docked keyboard occludes: one whose bottom edge reaches the layout bottom (within
 /// [`KEYBOARD_DOCK_SLACK_PX`]) and that spans the width ([`KEYBOARD_DOCK_MIN_WIDTH_RATIO`]).
@@ -118,7 +103,7 @@ impl KeyboardRect {
 /// [`VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX`]) and pinch-zoomed pages report hidden.
 #[inline]
 pub fn keyboard_insets_from_virtual_keyboard(
-    rect: KeyboardRect,
+    rect: NvLayoutRect,
     layout_width: f32,
     layout_height: f32,
     visual_scale: f32,

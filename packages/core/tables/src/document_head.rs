@@ -3,11 +3,8 @@
 //! `[INV:canonical-viewport-meta]`.
 
 macro_rules! viewport_content {
-    ($widget:literal) => {
-        concat!("width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=", $widget)
-    };
     () => {
-        viewport_content!("resizes-content")
+        "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     };
 }
 
@@ -39,14 +36,34 @@ pub enum InteractiveWidget {
 }
 
 impl InteractiveWidget {
-    /// The full `<meta name="viewport">` content with this `interactive-widget` value; the web
-    /// runtime writes it when the app's keyboard mode differs from the static default.
-    pub const fn viewport_meta_content(self) -> &'static str {
+    /// The viewport key's value (`resizes-content`, `resizes-visual`).
+    pub const fn value(self) -> &'static str {
         match self {
-            Self::ResizesContent => viewport_content!("resizes-content"),
-            Self::ResizesVisual => viewport_content!("resizes-visual"),
+            Self::ResizesContent => "resizes-content",
+            Self::ResizesVisual => "resizes-visual",
         }
     }
+}
+
+/// `content` (a `<meta name="viewport">` content list) with `key` set to `value`, or removed for
+/// `None`. Other keys keep their order and values; a set key keeps its position, a new one is
+/// appended. The web runtime edits the live meta this way, so a page's own keys survive.
+pub fn viewport_content_with(content: &str, key: &str, value: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut placed = false;
+    for entry in content.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let name = entry.split_once('=').map_or(entry, |(k, _)| k).trim();
+        if !name.eq_ignore_ascii_case(key) {
+            out.push(entry.to_owned());
+        } else if let Some(v) = value.filter(|_| !placed) {
+            out.push(format!("{key}={v}"));
+            placed = true;
+        }
+    }
+    if let Some(v) = value.filter(|_| !placed) {
+        out.push(format!("{key}={v}"));
+    }
+    out.join(", ")
 }
 
 /// Both meta tags, in the order pages carry them.
@@ -74,13 +91,29 @@ mod tests {
             assert!(VIEWPORT_META_CONTENT.split(", ").any(|p| p == part), "{part}");
         }
         assert!(!VIEWPORT_META_CONTENT.contains('"') && !COLOR_SCHEME_META_CONTENT.contains('"'));
-        assert_eq!(InteractiveWidget::ResizesContent.viewport_meta_content(), VIEWPORT_META_CONTENT);
+        let widget = format!("interactive-widget={}", InteractiveWidget::ResizesContent.value());
+        assert!(VIEWPORT_META_CONTENT.split(", ").any(|p| p == widget));
     }
 
     #[test]
-    fn interactive_widget_variants_differ_only_in_the_widget_key() {
-        let visual = InteractiveWidget::ResizesVisual.viewport_meta_content();
+    fn viewport_content_with_replaces_appends_and_removes_one_key() {
+        let visual = viewport_content_with(VIEWPORT_META_CONTENT, "interactive-widget", Some("resizes-visual"));
         assert_eq!(visual, VIEWPORT_META_CONTENT.replace("resizes-content", "resizes-visual"));
-        assert_eq!(visual.matches("interactive-widget=").count(), 1);
+        // Round trip back to the canonical content.
+        assert_eq!(viewport_content_with(&visual, "interactive-widget", Some("resizes-content")), VIEWPORT_META_CONTENT);
+        // Appended when missing, removed again.
+        let capped = viewport_content_with(VIEWPORT_META_CONTENT, "maximum-scale", Some("1"));
+        assert_eq!(capped, format!("{VIEWPORT_META_CONTENT}, maximum-scale=1"));
+        assert_eq!(viewport_content_with(&capped, "maximum-scale", None), VIEWPORT_META_CONTENT);
+        // Idempotent, case-insensitive keys, odd spacing, duplicates collapse to one entry.
+        assert_eq!(viewport_content_with(&capped, "maximum-scale", Some("1")), capped);
+        assert_eq!(
+            viewport_content_with("width=device-width,Maximum-Scale = 5 ,, maximum-scale=2", "maximum-scale", Some("1")),
+            "width=device-width, maximum-scale=1"
+        );
+        assert_eq!(viewport_content_with("", "maximum-scale", Some("1")), "maximum-scale=1");
+        assert_eq!(viewport_content_with("width=device-width", "maximum-scale", None), "width=device-width");
+        // A bare key (no `=`) is a key too.
+        assert_eq!(viewport_content_with("width=device-width, shrink-to-fit", "shrink-to-fit", None), "width=device-width");
     }
 }

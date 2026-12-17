@@ -1,42 +1,25 @@
-//! Soft-keyboard source of the window environment: which browser signal reports the keyboard
-//! ([`KeyboardTier`]), how the document is configured for it ([`KeyboardDocumentPolicy`]), and the
-//! per-sample tracker turning viewport geometry into a [`KeyboardReading`].
-//!
-//! Adding a tier means: a [`KeyboardTier`] variant, its [`KeyboardTier::detect`] condition over
-//! [`WebCaps`] and [`KeyboardMode`], the event sources it listens to
-//! ([`KeyboardTier::event_sources`]), its document policy, and its branch in
-//! [`KeyboardTracker::read`]. The window-environment guard installs listeners and delivers the
-//! result for every tier the same way.
+//! The browser keyboard tracker: which signal a browser reports the keyboard through
+//! ([`BrowserKeyboardTier`]), how the document is configured for it ([`KeyboardDocumentPolicy`]),
+//! and the per-sample state turning viewport geometry ([`ViewportSample`]) into a
+//! [`KeyboardReading`]. Pure: the web runtime reads the DOM into samples and applies the results.
 
-use nativeview_backend_web::{WebCap, WebCaps};
-use nativeview_tables::document_head::InteractiveWidget;
-use nativeview_tables::keyboard::{
+use nativeview_abi::NvLayoutRect;
+
+use super::browser::{
     keyboard_insets_from_layout_resize, keyboard_insets_from_virtual_keyboard,
-    keyboard_insets_from_visual_viewport, keyboard_pan_to_undo, KeyboardInsets, KeyboardMode,
-    KeyboardRect,
+    keyboard_insets_from_visual_viewport, keyboard_pan_to_undo,
 };
+use super::{KeyboardInsets, KeyboardMode};
+use crate::document_head::InteractiveWidget;
 
-/// Browser object a keyboard tier listens to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnvEventSource {
-    /// `window`.
-    Window,
-    /// `document` (focus moves between fields).
-    Document,
-    /// `window.visualViewport`.
-    VisualViewport,
-    /// `navigator.virtualKeyboard`.
-    VirtualKeyboard,
-}
-
-/// How the running browser reports the soft keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyboardTier {
+/// How a browser reports the soft keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BrowserKeyboardTier {
     /// Chromium's VirtualKeyboard API with `overlaysContent = true`: the keyboard overlays the page
     /// and `geometrychange` reports its exact rectangle.
     VirtualKeyboard,
-    /// `window.visualViewport` geometry, covering three browser behaviours sample by sample:
-    /// a layout viewport that shrinks above the keyboard (`interactive-widget=resizes-content`,
+    /// `window.visualViewport` geometry, covering three browser behaviours sample by sample: a
+    /// layout viewport that shrinks above the keyboard (`interactive-widget=resizes-content`:
     /// Firefox, Safari 27.3+, Chromium in resize mode), a visual viewport that shrinks over an
     /// unchanged page (`resizes-visual`), and older iOS Safari, which ignores `interactive-widget`
     /// and pans the visual viewport; that pan is undone ([`KeyboardReading::undo_pan`]).
@@ -48,12 +31,16 @@ pub enum KeyboardTier {
 pub struct KeyboardDocumentPolicy {
     /// `navigator.virtualKeyboard.overlaysContent` (`None`: the API is missing).
     pub overlays_content: Option<bool>,
-    /// The viewport meta's `interactive-widget` (`None`: leave the static meta alone; the
-    /// VirtualKeyboard API overrides it).
+    /// The viewport meta's `interactive-widget` (`None`: leave it; the VirtualKeyboard API
+    /// overrides it).
     pub interactive_widget: Option<InteractiveWidget>,
+    /// Set the viewport meta's `maximum-scale=1`: the browser zooms the page to focused fields
+    /// with small text (iOS WebKit), which would hide the keyboard behind a zoomed viewport. iOS
+    /// keeps pinch zoom with it.
+    pub suppress_focus_zoom: bool,
 }
 
-impl KeyboardTier {
+impl BrowserKeyboardTier {
     /// Every tier.
     pub const ALL: [Self; 2] = [Self::VirtualKeyboard, Self::VisualViewport];
 
@@ -65,48 +52,37 @@ impl KeyboardTier {
         }
     }
 
-    /// The tier for a browser with `caps` and an app asking for `mode`: the VirtualKeyboard API
-    /// unless the app wants the page resized, otherwise `visualViewport`.
-    pub const fn detect(caps: WebCaps, mode: KeyboardMode) -> Self {
-        if caps.has(WebCap::VirtualKeyboard) && !matches!(mode, KeyboardMode::Resize) {
+    /// The tier for a browser with (`virtual_keyboard_api`) or without the VirtualKeyboard API and
+    /// an app asking for `mode`: the API unless the app wants the page resized.
+    pub const fn detect(virtual_keyboard_api: bool, mode: KeyboardMode) -> Self {
+        if virtual_keyboard_api && !matches!(mode, KeyboardMode::Resize) {
             Self::VirtualKeyboard
         } else {
             Self::VisualViewport
         }
     }
 
-    /// Events (target, name) after which the tier re-samples. `focusin` re-reveals a newly
-    /// focused field while the keyboard stays open.
-    pub const fn event_sources(self) -> &'static [(EnvEventSource, &'static str)] {
+    /// The document settings for this tier under `mode`; `focus_zoom` says the browser zooms to
+    /// focused small-text fields.
+    pub const fn document_policy(
+        self,
+        virtual_keyboard_api: bool,
+        focus_zoom: bool,
+        mode: KeyboardMode,
+    ) -> KeyboardDocumentPolicy {
         match self {
-            Self::VirtualKeyboard => &[
-                (EnvEventSource::VirtualKeyboard, "geometrychange"),
-                (EnvEventSource::VisualViewport, "resize"),
-                (EnvEventSource::Window, "resize"),
-                (EnvEventSource::Document, "focusin"),
-            ],
-            Self::VisualViewport => &[
-                (EnvEventSource::VisualViewport, "resize"),
-                (EnvEventSource::VisualViewport, "scroll"),
-                (EnvEventSource::Window, "resize"),
-                (EnvEventSource::Document, "focusin"),
-            ],
-        }
-    }
-
-    /// The document settings for this tier in a browser with `caps` under `mode`.
-    pub const fn document_policy(self, caps: WebCaps, mode: KeyboardMode) -> KeyboardDocumentPolicy {
-        let has_vk = caps.has(WebCap::VirtualKeyboard);
-        match self {
-            Self::VirtualKeyboard => {
-                KeyboardDocumentPolicy { overlays_content: Some(true), interactive_widget: None }
-            }
+            Self::VirtualKeyboard => KeyboardDocumentPolicy {
+                overlays_content: Some(true),
+                interactive_widget: None,
+                suppress_focus_zoom: focus_zoom,
+            },
             Self::VisualViewport => KeyboardDocumentPolicy {
-                overlays_content: if has_vk { Some(false) } else { None },
+                overlays_content: if virtual_keyboard_api { Some(false) } else { None },
                 interactive_widget: Some(match mode {
                     KeyboardMode::Overlay => InteractiveWidget::ResizesVisual,
                     KeyboardMode::Auto | KeyboardMode::Resize => InteractiveWidget::ResizesContent,
                 }),
+                suppress_focus_zoom: focus_zoom,
             },
         }
     }
@@ -129,8 +105,8 @@ pub struct ViewportSample {
     pub editable_focus: bool,
     /// The document itself scrolls (the surface does not own the viewport).
     pub page_scrolls: bool,
-    /// `navigator.virtualKeyboard.boundingRect` (zero without the API).
-    pub keyboard_rect: KeyboardRect,
+    /// `navigator.virtualKeyboard.boundingRect` (empty without the API).
+    pub keyboard_rect: NvLayoutRect,
 }
 
 /// What one sample says about the keyboard.
@@ -143,16 +119,10 @@ pub struct KeyboardReading {
     pub undo_pan: bool,
 }
 
-impl KeyboardReading {
-    const fn insets(insets: KeyboardInsets) -> Self {
-        Self { insets, undo_pan: false }
-    }
-}
-
-/// Turns successive [`ViewportSample`]s into [`KeyboardReading`]s for one [`KeyboardTier`].
+/// Turns successive [`ViewportSample`]s into [`KeyboardReading`]s for one [`BrowserKeyboardTier`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyboardTracker {
-    tier: KeyboardTier,
+    tier: BrowserKeyboardTier,
     touch: bool,
     /// `(layout_width, tallest layout_height seen at that width)`.
     baseline: Option<(f32, f32)>,
@@ -160,17 +130,17 @@ pub struct KeyboardTracker {
 
 impl KeyboardTracker {
     /// A tracker for `tier`; `touch` enables layout-resize detection (desktop windows resize freely).
-    pub const fn new(tier: KeyboardTier, touch: bool) -> Self {
+    pub const fn new(tier: BrowserKeyboardTier, touch: bool) -> Self {
         Self { tier, touch, baseline: None }
     }
 
     /// The tier samples are read with.
-    pub const fn tier(&self) -> KeyboardTier {
+    pub const fn tier(&self) -> BrowserKeyboardTier {
         self.tier
     }
 
     /// Switches to `tier` (the app changed its keyboard mode); the layout baseline is kept.
-    pub fn set_tier(&mut self, tier: KeyboardTier) {
+    pub fn set_tier(&mut self, tier: BrowserKeyboardTier) {
         self.tier = tier;
     }
 
@@ -178,13 +148,16 @@ impl KeyboardTracker {
     pub fn read(&mut self, sample: ViewportSample) -> KeyboardReading {
         let baseline = self.track_baseline(sample);
         match self.tier {
-            KeyboardTier::VirtualKeyboard => KeyboardReading::insets(keyboard_insets_from_virtual_keyboard(
-                sample.keyboard_rect,
-                sample.layout_width,
-                sample.layout_height,
-                sample.visual_scale,
-            )),
-            KeyboardTier::VisualViewport => self.visual_viewport(sample, baseline),
+            BrowserKeyboardTier::VirtualKeyboard => KeyboardReading {
+                insets: keyboard_insets_from_virtual_keyboard(
+                    sample.keyboard_rect,
+                    sample.layout_width,
+                    sample.layout_height,
+                    sample.visual_scale,
+                ),
+                undo_pan: false,
+            },
+            BrowserKeyboardTier::VisualViewport => self.visual_viewport(sample, baseline),
         }
     }
 
@@ -214,6 +187,3 @@ impl KeyboardTracker {
         Some(next)
     }
 }
-
-#[cfg(test)]
-mod tests;

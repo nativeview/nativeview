@@ -11,7 +11,7 @@ use nativeview_tables::keyboard::{
 };
 use nativeview_view::{Text, View};
 
-use super::keyboard::{KeyboardTier, KeyboardTracker, ViewportSample};
+use nativeview_tables::keyboard::{BrowserKeyboardTier, KeyboardTracker, ViewportSample};
 use super::*;
 use crate::session::WebAppSession;
 
@@ -111,7 +111,7 @@ fn readout_session() -> WebAppSession {
 #[test]
 fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
     let mut session = readout_session();
-    let mut tracker = KeyboardTracker::new(KeyboardTier::VisualViewport, true);
+    let mut tracker = KeyboardTracker::new(BrowserKeyboardTier::VisualViewport, true);
     let sample = |h: f32, vh: f32, focus: bool| ViewportSample {
         layout_width: 393.0,
         layout_height: h,

@@ -7,11 +7,15 @@ use std::rc::{Rc, Weak};
 use nativeview_abi::FrameId;
 use nativeview_backend_web::{web_caps, DomListenerGuard, WebCap, WebCaps};
 use nativeview_interop::SafeAreaInsets;
-use nativeview_tables::keyboard::{KeyboardInsets, KeyboardMode, KeyboardRect};
+use nativeview_abi::NvLayoutRect;
+use nativeview_tables::document_head::viewport_content_with;
+use nativeview_tables::keyboard::{
+    BrowserKeyboardTier, KeyboardInsets, KeyboardMode, KeyboardTracker, ViewportSample,
+};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
-use super::keyboard::{EnvEventSource, KeyboardTier, KeyboardTracker, ViewportSample};
+use super::keyboard::{document_policy, event_sources, keyboard_tier, EnvEventSource};
 use super::reveal::reveal_focused_field;
 use super::{
     color_scheme_from_dark_match, encode_inset_changes, parse_css_px, EnvSignals, WindowEnv,
@@ -60,33 +64,38 @@ struct KeyboardFollowUp {
 impl EnvState {
     /// Chooses the keyboard tier for `mode` and configures the document for it.
     fn apply_keyboard_mode(&self, mode: KeyboardMode) {
-        let tier = KeyboardTier::detect(self.caps, mode);
-        let policy = tier.document_policy(self.caps, mode);
+        let tier = keyboard_tier(self.caps, mode);
+        let policy = document_policy(self.caps, tier, mode);
         if let (Some(vk), Some(overlays)) = (self.virtual_keyboard.as_ref(), policy.overlays_content) {
             let _ = js_sys::Reflect::set(vk, &JsValue::from_str("overlaysContent"), &JsValue::from_bool(overlays));
         }
-        if let Some(widget) = policy.interactive_widget
-            && let Some(meta) = self.window.document().and_then(|d| d.query_selector("meta[name=viewport]").ok().flatten())
-        {
-            let content = widget.viewport_meta_content();
-            if meta.get_attribute("content").as_deref() != Some(content) {
-                let _ = meta.set_attribute("content", content);
+        if let Some(meta) = self.window.document().and_then(|d| d.query_selector("meta[name=viewport]").ok().flatten()) {
+            let current = meta.get_attribute("content").unwrap_or_default();
+            let mut next = current.clone();
+            if let Some(widget) = policy.interactive_widget {
+                next = viewport_content_with(&next, "interactive-widget", Some(widget.value()));
+            }
+            if policy.suppress_focus_zoom {
+                next = viewport_content_with(&next, "maximum-scale", Some("1"));
+            }
+            if next != current {
+                let _ = meta.set_attribute("content", &next);
             }
         }
         self.keyboard.borrow_mut().set_tier(tier);
     }
 
-    fn keyboard_rect(&self) -> KeyboardRect {
+    fn keyboard_rect(&self) -> NvLayoutRect {
         let Some(rect) = self
             .virtual_keyboard
             .as_ref()
             .and_then(|vk| js_sys::Reflect::get(vk, &JsValue::from_str("boundingRect")).ok())
             .filter(|r| r.is_object())
         else {
-            return KeyboardRect::default();
+            return NvLayoutRect::default();
         };
         let num = |key: &str| js_sys::Reflect::get(&rect, &JsValue::from_str(key)).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-        KeyboardRect { x: num("x"), y: num("y"), width: num("width"), height: num("height") }
+        NvLayoutRect { x: num("x"), y: num("y"), width: num("width"), height: num("height") }
     }
 
     fn measure_safe_area(&self) -> SafeAreaInsets {
@@ -120,8 +129,8 @@ impl EnvState {
             .and_then(web_sys::Document::document_element)
             .is_some_and(|root| root.scroll_height() as f32 > layout_height + 1.0);
         let keyboard_rect = match self.keyboard.borrow().tier() {
-            KeyboardTier::VirtualKeyboard => self.keyboard_rect(),
-            KeyboardTier::VisualViewport => KeyboardRect::default(),
+            BrowserKeyboardTier::VirtualKeyboard => self.keyboard_rect(),
+            BrowserKeyboardTier::VisualViewport => NvLayoutRect::default(),
         };
         ViewportSample {
             layout_width,
@@ -263,7 +272,7 @@ impl WindowEnvHandle {
     }
 
     /// The keyboard tier samples are read with.
-    pub(crate) fn keyboard_tier(&self) -> KeyboardTier {
+    pub(crate) fn keyboard_tier(&self) -> BrowserKeyboardTier {
         self.0.keyboard.borrow().tier()
     }
 
@@ -303,7 +312,7 @@ impl WindowEnvGuard {
             virtual_keyboard,
             dark_query: window.match_media(PREFERS_DARK_MEDIA_QUERY).ok().flatten(),
             keyboard: RefCell::new(KeyboardTracker::new(
-                KeyboardTier::detect(caps, KeyboardMode::Auto),
+                keyboard_tier(caps, KeyboardMode::Auto),
                 caps.has(WebCap::Touch),
             )),
             last: Cell::new(WindowEnv::INITIAL),
@@ -333,8 +342,8 @@ impl WindowEnvGuard {
             route(target_of(source), name, EnvSignals::SAFE_AREA);
         }
         // Every tier's sources: the app may switch tiers through its keyboard mode.
-        for tier in KeyboardTier::ALL {
-            for &(source, name) in tier.event_sources() {
+        for tier in BrowserKeyboardTier::ALL {
+            for &(source, name) in event_sources(tier) {
                 route(target_of(source), name, EnvSignals::KEYBOARD);
             }
         }

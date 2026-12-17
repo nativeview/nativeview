@@ -1,16 +1,21 @@
 //! Cross-platform soft keyboard insets ([`KeyboardInsets`]), the app's keyboard presentation
 //! choice ([`KeyboardMode`]), double-padding-free avoidance geometry ([`effective_bottom_inset`]),
-//! and the browser keyboard geometry the web host derives insets from ([`browser`]).
+//! the browser keyboard geometry the web host derives insets from ([`browser`]), and the browser
+//! keyboard tracker built on it ([`tracker`]).
 
 pub mod browser;
 #[cfg(test)]
 mod tests;
+pub mod tracker;
 
 pub use browser::{
     keyboard_insets_from_layout_resize, keyboard_insets_from_virtual_keyboard,
-    keyboard_insets_from_visual_viewport, keyboard_pan_to_undo, keyboard_reveal_limit, KeyboardRect,
+    keyboard_insets_from_visual_viewport, keyboard_pan_to_undo, keyboard_reveal_limit,
     KEYBOARD_DOCK_MIN_WIDTH_RATIO, KEYBOARD_DOCK_SLACK_PX, KEYBOARD_REVEAL_MARGIN_PX,
     PINCH_ZOOM_SCALE, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+};
+pub use tracker::{
+    BrowserKeyboardTier, KeyboardDocumentPolicy, KeyboardReading, KeyboardTracker, ViewportSample,
 };
 
 use core::mem::{align_of, offset_of, size_of};
