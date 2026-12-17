@@ -8,7 +8,7 @@ mod loading;
 mod session;
 mod types;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -65,9 +65,11 @@ pub struct CompanionController {
     pub(super) config: CompanionConfig,
     pub(super) loader: Arc<ManifestLoader>,
     network_loads: loading::NetworkLoads,
-    wake_callback: WakeSlot,
+    pub(super) wake_callback: WakeSlot,
     pub(super) store: CompanionStore,
     pub(super) permissions: Arc<PermissionStore>,
+    pub(super) inspector_storage_cache: Arc<Mutex<HashMap<String, u64>>>,
+    pub(super) inspector_refresh_in_flight: Arc<AtomicBool>,
     pub(super) inner: Mutex<ControllerInner>,
     pub(super) guest_active: AtomicBool,
     commands: Mutex<VecDeque<CompanionCommand>>,
@@ -105,6 +107,8 @@ impl CompanionController {
             loader,
             store,
             permissions,
+            inspector_storage_cache: Arc::new(Mutex::new(HashMap::new())),
+            inspector_refresh_in_flight: Arc::new(AtomicBool::new(false)),
             inner: Mutex::new(ControllerInner {
                 primary: None,
                 dev_sheet: None,
@@ -298,6 +302,17 @@ impl CompanionController {
             );
         }
         res
+    }
+
+    /// Compiles and instantiates a pre-resolved [`LoadedGuestBundle`] on the background load
+    /// worker without stalling the UI thread. Mounts the loading surface immediately and attaches
+    /// the prepared guest on the next `poll_commands()` once ready.
+    pub fn open_loaded_bundle_async(
+        self: &Arc<Self>,
+        url: &str,
+        bundle: LoadedGuestBundle,
+    ) -> Result<(), CompanionError> {
+        self.start_bundle_load(url.to_owned(), bundle)
     }
 
     /// Convenience helper for loading raw `.wasm` bytes associated with `url` (validates

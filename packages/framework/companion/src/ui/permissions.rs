@@ -52,7 +52,7 @@ pub fn PermissionsInspector(
     let empty_origins = Show::new(
         move || {
             let _ = rev_empty.get();
-            ctrl_empty.list_origins().is_empty()
+            !ctrl_empty.has_known_origins()
         },
         move || {
             view! {
@@ -68,7 +68,7 @@ pub fn PermissionsInspector(
     let origin_rows = For::new(
         move || {
             let _ = rev.get();
-            ctrl_list.list_origins()
+            ctrl_list.list_origins_cached()
         },
         |item| item.origin_id.as_hex().to_owned(),
         move |item_sig| {
@@ -158,7 +158,7 @@ pub fn PermissionsInspector(
                             size: ButtonSize::Sm,
                             test_id: clear_tid,
                             on_press: move |()| {
-                                let _ = ctrl_clear.clear_origin_data(&clear_origin);
+                                let _ = ctrl_clear.clear_origin_data_async(&clear_origin);
                             },
                         ) {
                             "Clear Origin Data"

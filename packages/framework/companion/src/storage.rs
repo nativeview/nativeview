@@ -268,6 +268,18 @@ impl CompanionStore {
         removed
     }
 
+    /// Returns whether at least one visited origin is recorded (zero-allocation check).
+    #[must_use]
+    pub fn has_known_origins(&self) -> bool {
+        !self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .known_origins
+            .items
+            .is_empty()
+    }
+
     /// Returns all known visited origins ordered most-recent first.
     #[must_use]
     pub fn known_origins(&self) -> Vec<OriginRecord> {

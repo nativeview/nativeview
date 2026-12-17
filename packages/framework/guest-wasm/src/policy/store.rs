@@ -1,10 +1,12 @@
 //! Persistent per-origin [`PermissionStore`] backed by `nativeview-storage` (`KvStoreManager`),
 //! plus tracked `secure-store` key index and deterministic `clear_origin_data`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
+use std::sync::RwLock;
+use std::thread::{self, JoinHandle};
 
 use nativeview_abi::ReprEnum;
 use nativeview_storage::KvStoreManager;
@@ -100,10 +102,41 @@ pub struct ClearOriginReport {
     pub tmp_dir_removed: bool,
 }
 
+#[derive(Default)]
+struct PermissionCache {
+    decisions: HashMap<String, BTreeMap<Capability, PermissionDecision>>,
+    secure_keys: HashMap<String, BTreeSet<(String, String)>>,
+}
+
+enum KvWriteOp {
+    Put {
+        namespace: &'static str,
+        key: Vec<u8>,
+        val: Vec<u8>,
+    },
+    Delete {
+        namespace: &'static str,
+        key: Vec<u8>,
+    },
+}
+
 /// Persisted per-origin permission and `secure-store` key registry backed by `nativeview-storage`.
+/// Reads serve from an in-memory [`RwLock`] mirror with zero disk I/O; disk writes flush
+/// asynchronously on a single background thread (`nv-perm-kv`) and drain cleanly on [`Drop`].
 pub struct PermissionStore {
-    kv: Mutex<KvStoreManager>,
+    cache: RwLock<PermissionCache>,
+    writer_tx: Option<Sender<KvWriteOp>>,
+    writer_thread: Option<JoinHandle<()>>,
     data_root: Option<PathBuf>,
+}
+
+impl Drop for PermissionStore {
+    fn drop(&mut self) {
+        self.writer_tx.take();
+        if let Some(handle) = self.writer_thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Callback invoked during [`PermissionStore::clear_origin_data`] to delete each tracked
@@ -115,7 +148,9 @@ impl PermissionStore {
     #[must_use]
     pub fn in_memory() -> Self {
         Self {
-            kv: Mutex::new(KvStoreManager::in_memory()),
+            cache: RwLock::new(PermissionCache::default()),
+            writer_tx: None,
+            writer_thread: None,
             data_root: None,
         }
     }
@@ -128,9 +163,40 @@ impl PermissionStore {
     pub fn with_data_root(data_root: impl Into<PathBuf>) -> Self {
         let root = data_root.into();
         let meta_dir = root.join("companion_meta");
+        let mut kv = KvStoreManager::with_root_dir(meta_dir);
+        let initial = load_permission_cache(&mut kv);
+        let (tx, rx) = mpsc::channel::<KvWriteOp>();
+        let writer_thread = thread::Builder::new()
+            .name("nv-perm-kv".into())
+            .spawn(move || {
+                while let Ok(op) = rx.recv() {
+                    match op {
+                        KvWriteOp::Put { namespace, key, val } => {
+                            if let Ok(store) = kv.get_or_open(namespace) {
+                                let _ = store.put(&key, &val);
+                            }
+                        }
+                        KvWriteOp::Delete { namespace, key } => {
+                            if let Ok(store) = kv.get_or_open(namespace) {
+                                let _ = store.delete(&key);
+                            }
+                        }
+                    }
+                }
+            })
+            .ok();
         Self {
-            kv: Mutex::new(KvStoreManager::with_root_dir(meta_dir)),
+            cache: RwLock::new(initial),
+            writer_tx: writer_thread.as_ref().map(|_| tx),
+            writer_thread,
             data_root: Some(root),
+        }
+    }
+
+    #[inline]
+    fn enqueue_write(&self, op: KvWriteOp) {
+        if let Some(tx) = &self.writer_tx {
+            let _ = tx.send(op);
         }
     }
 
@@ -156,30 +222,49 @@ impl PermissionStore {
             .map(|r| r.join("origins").join(origin.as_hex()).join("tmp"))
     }
 
-    /// Queries the persisted [`PermissionDecision`] for `(origin, cap)`.
+    /// Queries the persisted [`PermissionDecision`] for `(origin, cap)` without disk I/O.
     #[must_use]
     pub fn decision(&self, origin: &OriginId, cap: Capability) -> PermissionDecision {
-        let key = perm_key(origin, cap);
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(store) = guard.get_or_open(NS_PERMISSIONS) else {
-            return PermissionDecision::Prompt;
-        };
-        match store.get_ref(&key) {
-            Ok(Some(bytes)) if !bytes.is_empty() => PermissionDecision::from_byte(bytes[0]),
-            _ => PermissionDecision::Prompt,
-        }
+        let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .decisions
+            .get(origin.as_hex())
+            .and_then(|caps| caps.get(&cap))
+            .copied()
+            .unwrap_or(PermissionDecision::Prompt)
     }
 
-    /// Sets and persists the [`PermissionDecision`] for `(origin, cap)`.
+    /// Sets and asynchronously persists the [`PermissionDecision`] for `(origin, cap)`.
     pub fn set_decision(&self, origin: &OriginId, cap: Capability, decision: PermissionDecision) {
-        let key = perm_key(origin, cap);
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(store) = guard.get_or_open(NS_PERMISSIONS) {
+        {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if decision == PermissionDecision::Prompt {
-                let _ = store.delete(&key);
+                if let Some(caps) = guard.decisions.get_mut(origin.as_hex()) {
+                    caps.remove(&cap);
+                    if caps.is_empty() {
+                        guard.decisions.remove(origin.as_hex());
+                    }
+                }
             } else {
-                let _ = store.put(&key, &[decision.to_byte()]);
+                guard
+                    .decisions
+                    .entry(origin.as_hex().to_owned())
+                    .or_default()
+                    .insert(cap, decision);
             }
+        }
+        let key = perm_key(origin, cap);
+        if decision == PermissionDecision::Prompt {
+            self.enqueue_write(KvWriteOp::Delete {
+                namespace: NS_PERMISSIONS,
+                key,
+            });
+        } else {
+            self.enqueue_write(KvWriteOp::Put {
+                namespace: NS_PERMISSIONS,
+                key,
+                val: vec![decision.to_byte()],
+            });
         }
     }
 
@@ -193,59 +278,114 @@ impl PermissionStore {
         self.set_decision(origin, cap, PermissionDecision::Denied);
     }
 
-    /// Lists all non-`Prompt` decisions recorded for `origin`.
+    /// Lists all non-`Prompt` decisions recorded for `origin` without disk I/O.
     #[must_use]
     pub fn list_decisions(&self, origin: &OriginId) -> BTreeMap<Capability, PermissionDecision> {
-        let mut out = BTreeMap::new();
-        for &cap in Capability::ALL {
-            let d = self.decision(origin, cap);
-            if d != PermissionDecision::Prompt {
-                out.insert(cap, d);
-            }
-        }
-        out
+        let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .decisions
+            .get(origin.as_hex())
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Records a rewritten `secure-store` `(prefixed_service, account)` entry owned by `origin`
     /// so [`Self::clear_origin_data`] can deterministically delete every secret.
     pub fn record_secure_key(&self, origin: &OriginId, prefixed_service: &str, account: &str) {
+        {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+            guard
+                .secure_keys
+                .entry(origin.as_hex().to_owned())
+                .or_default()
+                .insert((prefixed_service.to_owned(), account.to_owned()));
+        }
         let key = secure_index_key(origin, prefixed_service, account);
         let mut val = Vec::with_capacity(8 + prefixed_service.len() + account.len());
         val.extend_from_slice(&(prefixed_service.len() as u32).to_le_bytes());
         val.extend_from_slice(prefixed_service.as_bytes());
         val.extend_from_slice(&(account.len() as u32).to_le_bytes());
         val.extend_from_slice(account.as_bytes());
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(store) = guard.get_or_open(NS_SECURE_INDEX) {
-            let _ = store.put(&key, &val);
-        }
+        self.enqueue_write(KvWriteOp::Put {
+            namespace: NS_SECURE_INDEX,
+            key,
+            val,
+        });
     }
 
     /// Removes a tracked `secure-store` key from the origin's index.
     pub fn forget_secure_key(&self, origin: &OriginId, prefixed_service: &str, account: &str) {
-        let key = secure_index_key(origin, prefixed_service, account);
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(store) = guard.get_or_open(NS_SECURE_INDEX) {
-            let _ = store.delete(&key);
-        }
-    }
-
-    /// Lists all tracked `secure-store` `(prefixed_service, account)` pairs for `origin`.
-    #[must_use]
-    pub fn tracked_secure_keys(&self, origin: &OriginId) -> Vec<(String, String)> {
-        let prefix = format!("{}:", origin.as_hex());
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(store) = guard.get_or_open(NS_SECURE_INDEX) else {
-            return Vec::new();
-        };
-        let entries = store.scan_prefix(prefix.as_bytes(), u32::MAX);
-        let mut out = Vec::with_capacity(entries.len());
-        for entry in entries {
-            if let Some(pair) = decode_secure_index_val(&entry.value) {
-                out.push(pair);
+        {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(keys) = guard.secure_keys.get_mut(origin.as_hex()) {
+                keys.remove(&(prefixed_service.to_owned(), account.to_owned()));
+                if keys.is_empty() {
+                    guard.secure_keys.remove(origin.as_hex());
+                }
             }
         }
-        out
+        let key = secure_index_key(origin, prefixed_service, account);
+        self.enqueue_write(KvWriteOp::Delete {
+            namespace: NS_SECURE_INDEX,
+            key,
+        });
+    }
+
+    /// Lists all tracked `secure-store` `(prefixed_service, account)` pairs for `origin` without disk I/O.
+    #[must_use]
+    pub fn tracked_secure_keys(&self, origin: &OriginId) -> Vec<(String, String)> {
+        let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .secure_keys
+            .get(origin.as_hex())
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Removes all in-memory permission decisions and tracked secure keys for `origin` and
+    /// enqueues their asynchronous KV deletion. Returns `(permissions_cleared, tracked_keys)`
+    /// so callers can offload Keychain IPC and directory deletion to a background thread.
+    #[must_use]
+    pub fn take_origin_for_clear(&self, origin: &OriginId) -> (usize, Vec<(String, String)>) {
+        let (cleared_caps, tracked_keys) = {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+            let caps = guard
+                .decisions
+                .remove(origin.as_hex())
+                .map(|m| m.into_keys().collect::<Vec<_>>())
+                .unwrap_or_default();
+            let keys = guard
+                .secure_keys
+                .remove(origin.as_hex())
+                .map(|s| s.into_iter().collect::<Vec<_>>())
+                .unwrap_or_default();
+            (caps, keys)
+        };
+        for cap in &cleared_caps {
+            self.enqueue_write(KvWriteOp::Delete {
+                namespace: NS_PERMISSIONS,
+                key: perm_key(origin, *cap),
+            });
+        }
+        for (svc, acct) in &tracked_keys {
+            self.enqueue_write(KvWriteOp::Delete {
+                namespace: NS_SECURE_INDEX,
+                key: secure_index_key(origin, svc, acct),
+            });
+        }
+        (cleared_caps.len(), tracked_keys)
+    }
+
+    /// Removes per-origin `storage` and `tmp` directories on disk.
+    #[must_use]
+    pub fn remove_origin_dirs(&self, origin: &OriginId) -> (bool, bool) {
+        let storage_removed = self
+            .origin_storage_dir(origin)
+            .is_some_and(|dir| dir.exists() && fs::remove_dir_all(&dir).is_ok());
+        let tmp_removed = self
+            .origin_tmp_dir(origin)
+            .is_some_and(|dir| dir.exists() && fs::remove_dir_all(&dir).is_ok());
+        (storage_removed, tmp_removed)
     }
 
     /// Deterministically clears all permissions, origin `storage` dir, origin `tmp` dir, and
@@ -255,46 +395,68 @@ impl PermissionStore {
         origin: &OriginId,
         secure_deleter: Option<SecureStoreDeleter<'_>>,
     ) -> ClearOriginReport {
-        let mut report = ClearOriginReport::default();
-
-        // 1. Clear all capability permissions.
-        {
-            let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-            if let Ok(store) = guard.get_or_open(NS_PERMISSIONS) {
-                for &cap in Capability::ALL {
-                    if store.delete(&perm_key(origin, cap)).unwrap_or(false) {
-                        report.permissions_cleared += 1;
-                    }
-                }
-            }
-        }
-
-        // 2. Delete all tracked secure-store keys and clear index.
-        let keys = self.tracked_secure_keys(origin);
+        let (permissions_cleared, keys) = self.take_origin_for_clear(origin);
+        let mut secure_keys_deleted = 0;
         for (svc, acct) in &keys {
             if let Some(deleter) = secure_deleter {
                 deleter(svc, acct);
             }
-            self.forget_secure_key(origin, svc, acct);
-            report.secure_keys_deleted += 1;
+            secure_keys_deleted += 1;
         }
-
-        // 3. Remove per-origin storage and tmp directories on disk.
-        if let Some(storage_dir) = self.origin_storage_dir(origin)
-            && storage_dir.exists()
-            && fs::remove_dir_all(&storage_dir).is_ok()
-        {
-            report.storage_dir_removed = true;
+        let (storage_dir_removed, tmp_dir_removed) = self.remove_origin_dirs(origin);
+        ClearOriginReport {
+            permissions_cleared,
+            secure_keys_deleted,
+            storage_dir_removed,
+            tmp_dir_removed,
         }
-        if let Some(tmp_dir) = self.origin_tmp_dir(origin)
-            && tmp_dir.exists()
-            && fs::remove_dir_all(&tmp_dir).is_ok()
-        {
-            report.tmp_dir_removed = true;
-        }
-
-        report
     }
+}
+
+fn load_permission_cache(kv: &mut KvStoreManager) -> PermissionCache {
+    let mut cache = PermissionCache::default();
+    if let Ok(store) = kv.get_or_open(NS_PERMISSIONS) {
+        for entry in store.scan_prefix(b"", u32::MAX) {
+            if entry.value.is_empty() {
+                continue;
+            }
+            let Ok(key_str) = core::str::from_utf8(&entry.key) else {
+                continue;
+            };
+            let Some((origin_hex, cap_key)) = key_str.split_once(':') else {
+                continue;
+            };
+            let Some(cap) = Capability::from_key(cap_key) else {
+                continue;
+            };
+            let decision = PermissionDecision::from_byte(entry.value[0]);
+            if decision != PermissionDecision::Prompt {
+                cache
+                    .decisions
+                    .entry(origin_hex.to_owned())
+                    .or_default()
+                    .insert(cap, decision);
+            }
+        }
+    }
+    if let Ok(store) = kv.get_or_open(NS_SECURE_INDEX) {
+        for entry in store.scan_prefix(b"", u32::MAX) {
+            let Ok(key_str) = core::str::from_utf8(&entry.key) else {
+                continue;
+            };
+            let Some((origin_hex, _)) = key_str.split_once(':') else {
+                continue;
+            };
+            if let Some(pair) = decode_secure_index_val(&entry.value) {
+                cache
+                    .secure_keys
+                    .entry(origin_hex.to_owned())
+                    .or_default()
+                    .insert(pair);
+            }
+        }
+    }
+    cache
 }
 
 fn perm_key(origin: &OriginId, cap: Capability) -> Vec<u8> {

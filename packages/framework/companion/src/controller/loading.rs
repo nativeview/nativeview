@@ -23,7 +23,9 @@ use crate::ui::create_loading_app;
 type PreparedGuest = Result<(LoadedGuestBundle, WasmGuestApp), CompanionError>;
 
 struct Pending {
-    target: NormalizedTargetUrl,
+    url: String,
+    canonical_origin: String,
+    reload_source: ReloadSource,
     cancelled: Arc<AtomicBool>,
     ready: Option<PreparedGuest>,
 }
@@ -34,14 +36,18 @@ impl Drop for Pending {
     }
 }
 
+enum LoadSource {
+    Network { url: String, revalidate: bool },
+    Preloaded(Box<LoadedGuestBundle>),
+}
+
 struct LoadJob {
-    url: String,
+    source: LoadSource,
     cancelled: Arc<AtomicBool>,
     ready: SharedSignal<bool>,
     primary: SurfaceRuntimeRef,
     limits: WasmGuestLimits,
     allow_local_dev: bool,
-    revalidate: bool,
     permissions: Arc<PermissionStore>,
     cache_dir: Option<PathBuf>,
 }
@@ -73,7 +79,12 @@ impl NetworkLoads {
                     return false;
                 }
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    let bundle = loader.load_for_url_cancellable(&job.url, &job.cancelled, job.revalidate)?;
+                    let bundle = match job.source {
+                        LoadSource::Network { url, revalidate } => {
+                            loader.load_for_url_cancellable(&url, &job.cancelled, revalidate)?
+                        }
+                        LoadSource::Preloaded(bundle) => *bundle,
+                    };
                     if job.cancelled.load(Ordering::Relaxed) {
                         return Err(CompanionError::Manifest(nativeview_http::HttpError::Cancelled.to_string()));
                     }
@@ -108,12 +119,20 @@ impl NetworkLoads {
         Self { state, worker }
     }
 
-    fn enqueue(&self, target: NormalizedTargetUrl, payload: LoadJob) {
+    fn enqueue(
+        &self,
+        url: String,
+        canonical_origin: String,
+        reload_source: ReloadSource,
+        payload: LoadJob,
+    ) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.generation = state.generation.wrapping_add(1).max(1);
         let generation = state.generation;
         state.pending = Some(Pending {
-            target,
+            url,
+            canonical_origin,
+            reload_source,
             cancelled: Arc::clone(&payload.cancelled),
             ready: None,
         });
@@ -130,11 +149,16 @@ impl NetworkLoads {
         pending.is_some()
     }
 
-    fn take_ready(&self) -> Option<(NormalizedTargetUrl, PreparedGuest)> {
+    fn take_ready(&self) -> Option<(String, String, ReloadSource, PreparedGuest)> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let ready = state.pending.as_mut()?.ready.take()?;
         let pending = state.pending.take().expect("ready load has a pending request");
-        Some((pending.target.clone(), ready))
+        Some((
+            pending.url.clone(),
+            pending.canonical_origin.clone(),
+            pending.reload_source.clone(),
+            ready,
+        ))
     }
 }
 
@@ -150,42 +174,78 @@ impl CompanionController {
         target: NormalizedTargetUrl,
         revalidate: bool,
     ) -> Result<(), CompanionError> {
+        let url = target.full_url.clone();
+        let reload_source = ReloadSource::NetworkUrl(url.clone());
+        self.start_async_load(
+            url.clone(),
+            target.canonical_origin,
+            reload_source,
+            LoadSource::Network { url, revalidate },
+        )
+    }
+
+    pub(super) fn start_bundle_load(
+        self: &Arc<Self>,
+        url: String,
+        bundle: LoadedGuestBundle,
+    ) -> Result<(), CompanionError> {
+        let canonical_origin = bundle.canonical_origin.clone();
+        let reload_source = ReloadSource::InMemoryBundle {
+            url: url.clone(),
+            bundle: Box::new(bundle.clone()),
+        };
+        self.start_async_load(
+            url,
+            canonical_origin,
+            reload_source,
+            LoadSource::Preloaded(Box::new(bundle)),
+        )
+    }
+
+    fn start_async_load(
+        self: &Arc<Self>,
+        url: String,
+        canonical_origin: String,
+        reload_source: ReloadSource,
+        source: LoadSource,
+    ) -> Result<(), CompanionError> {
         let primary = self.primary_ref()?;
-        if self.mode() == CompanionMode::Loading(target.full_url.clone()) {
+        if self.mode() == CompanionMode::Loading(url.clone()) {
             return Ok(());
         }
         let ready = SharedSignal::new(false);
         let loading = create_loading_app(primary.surface_id(), Arc::clone(self), ready.clone());
         primary.attach_app(Box::new(loading))?;
-        let url = target.full_url.clone();
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.mode = CompanionMode::Loading(url.clone());
             inner.active_telemetry = None;
-            inner.reload_source = Some(ReloadSource::NetworkUrl(url.clone()));
+            inner.reload_source = Some(reload_source.clone());
         }
         self.guest_active.store(false, Ordering::Release);
-        self.network_loads.enqueue(target, LoadJob {
+        self.network_loads.enqueue(
             url,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            ready,
-            primary,
-            limits: self.config.guest_limits,
-            allow_local_dev: self.config.allow_local_dev,
-            revalidate,
-            permissions: Arc::clone(&self.permissions),
-            cache_dir: self.config.data_root.as_ref().map(|r| r.join("cache")),
-        });
+            canonical_origin,
+            reload_source,
+            LoadJob {
+                source,
+                cancelled: Arc::new(AtomicBool::new(false)),
+                ready,
+                primary,
+                limits: self.config.guest_limits,
+                allow_local_dev: self.config.allow_local_dev,
+                permissions: Arc::clone(&self.permissions),
+                cache_dir: self.config.data_root.as_ref().map(|r| r.join("cache")),
+            },
+        );
         self.bump_revision();
         Ok(())
     }
 
     pub(super) fn finish_network_load(self: &Arc<Self>) -> Result<bool, CompanionError> {
-        let Some((target, ready)) = self.network_loads.take_ready() else {
+        let Some((url, canonical_origin, reload, ready)) = self.network_loads.take_ready() else {
             return Ok(false);
         };
-        let url = target.full_url;
-        let reload = ReloadSource::NetworkUrl(url.clone());
         let outcome = ready.and_then(|(bundle, guest)| {
             self.attach_prepared_guest(&url, bundle, reload.clone(), guest)
         });
@@ -196,7 +256,7 @@ impl CompanionController {
                 (
                     "Failed to Start App",
                     err.to_string(),
-                    Some(OriginId::from_canonical_origin(&target.canonical_origin)),
+                    Some(OriginId::from_canonical_origin(&canonical_origin)),
                 )
             };
             self.enter_error_recovery(
