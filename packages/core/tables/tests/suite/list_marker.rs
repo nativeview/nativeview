@@ -71,7 +71,7 @@ fn bullets_ignore_the_value_and_none_counts_in_decimal() {
     for v in [i32::MIN, -1, 0, 1, 99] {
         assert_eq!(counter(T::Disc, v), "•");
         assert_eq!(counter(T::Circle, v), "◦");
-        assert_eq!(counter(T::Square, v), "▪");
+        assert_eq!(counter(T::Square, v), "▪\u{FE0E}");
     }
     assert_eq!(counter(T::None, 5), "5");
 }
@@ -82,7 +82,7 @@ fn default_markers_append_the_css_suffix() {
     assert_eq!(marker(T::LowerRoman, "", 4), "iv. ");
     assert_eq!(marker(T::UpperAlpha, "", 28), "AB. ");
     assert_eq!(marker(T::Disc, "", 3), "• ");
-    assert_eq!(marker(T::Square, "", 3), "▪ ");
+    assert_eq!(marker(T::Square, "", 3), "▪\u{FE0E} ");
     assert_eq!(marker(T::None, "", 3), "");
     assert!(!T::None.has_marker(""));
     assert!(T::None.has_marker("→ "));

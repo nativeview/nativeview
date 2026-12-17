@@ -30,7 +30,7 @@ macro_rules! list_base_css {
             ":where(li.nv){position:relative;counter-increment:nv-li}",
             ":where(ol.nv[reversed]>li.nv){counter-increment:nv-li -1}",
             ":where(.nv-mk){display:var(--nv-mkd,none);position:var(--nv-mkp,absolute);inset-inline-end:100%;top:0;",
-            "white-space:nowrap;text-transform:none;user-select:none;-webkit-user-select:none;color:var(--nv-mkk)}",
+            "white-space:pre;text-transform:none;user-select:none;-webkit-user-select:none;color:var(--nv-mkk)}",
             ":where(.nv-mk)::before{content:var(--nv-mkc,none)}",
         )
     };

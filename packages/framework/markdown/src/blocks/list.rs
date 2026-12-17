@@ -64,7 +64,19 @@ pub(super) fn ListView(
                 .data_slot("md-list-item")
                 .aria(AriaProps::new().role(AriaRole::ListItem))
                 .class(prose.class(|s| &s.slots.list_item))
-                .child(ListMarker().data_slot("md-list-marker").class(prose.class(|s| &s.slots.list_marker)));
+                .child(
+                    ListMarker()
+                        .data_slot("md-list-marker")
+                        .class(prose.class(|s| &s.slots.list_marker))
+                        // The marker sits on the item's first line: give it the body text's
+                        // size and line height.
+                        .style(|| {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.body.size)
+                                .line_height_ratio(theme.typography.docs_body.line_height)
+                        }),
+                );
             if checkbox.is_some() {
                 // A task shows its checkbox, not a marker.
                 li = li.style(TypedStyle::new().list_style_type(ListStyleType::None));

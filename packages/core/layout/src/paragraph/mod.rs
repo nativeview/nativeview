@@ -3,6 +3,7 @@
 //! UTF-8 text slabs with O(1) `owner_paragraph` lift and split `layout_hash` / `paint_hash`.
 
 mod compile;
+mod hash;
 pub mod marker;
 pub mod measure;
 pub mod measure_cache;

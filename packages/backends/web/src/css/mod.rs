@@ -96,9 +96,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(.nv-sx span.nv){max-width:none}",
     ":where(.nv-p){display:block}",
     ":where(.nv-i){display:inline}",
-    crate::css::list::list_base_css!(),
     ":where(.nv:is(b,strong,i,em,u,s,code,small,sup,sub,kbd,span)){display:inline}",
     ":where(br.nv){display:inline;width:auto;height:auto}",
+    crate::css::list::list_base_css!(),
     // Margins default to 0 like on native hosts: drop user-agent heading, paragraph, and `pre` margins.
     ":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}",
     ":where(pre.nv>code){display:flex;flex-direction:column;width:100%;min-width:0}",

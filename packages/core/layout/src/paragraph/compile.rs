@@ -3,7 +3,7 @@
 
 use nativeview_abi::{
     ArenaOffset, ByteLen, NodeId, NvFontVariationAxis, NvParagraphSpan, NvTextRun,
-    ParagraphRunCount, ParagraphRunIndex, TextRunFlags, Xxh64Hasher, xxh64, NV_BASE_DIR_AUTO,
+    ParagraphRunCount, ParagraphRunIndex, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_AUTO,
     NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT,
     NV_LINE_HEIGHT_POINTS, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
@@ -20,7 +20,8 @@ use nativeview_tables::tables::{
 
 use nativeview_tables::tables::list_marker::is_list_marker;
 
-use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
+use crate::measure::ResolvedTextStyle;
+use crate::text_inherit::resolve_inherited_text;
 use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
 use crate::responsive::PassPatches;
 use crate::responsive::text::{
@@ -28,6 +29,7 @@ use crate::responsive::text::{
 };
 use crate::MAX_TREE_DEPTH;
 
+use super::hash::compute_paragraph_hashes;
 use super::{InlineDfsFrame, ParagraphMeta, ParagraphStore};
 
 impl ParagraphStore {
@@ -77,10 +79,11 @@ impl ParagraphStore {
         let root_hidden_inline = resolve_effective_visibility_hidden(store, &root_cascade, pid);
 
         // A list marker (`::marker`) shows its item's counter on one line in the marker color,
-        // never text-transformed (CSS markers ignore `text-transform`).
+        // keeping the suffix's trailing space (`pre`), never text-transformed (CSS markers ignore
+        // `text-transform`).
         let marker = is_list_marker(store, pid);
         if marker {
-            root_style.white_space = WhiteSpace::NoWrap;
+            root_style.white_space = WhiteSpace::Pre;
             root_style.text_transform = TextTransform::None;
             if let Some(color) = root_style.list.color {
                 root_style.color = color;
@@ -605,60 +608,4 @@ fn build_text_run(
         font_var_off,
         font_var_len,
     }
-}
-
-fn compute_paragraph_hashes(
-    span: &NvParagraphSpan,
-    text_bytes: &[u8],
-    families_slab: &[u8],
-    runs: &[NvTextRun],
-    var_hash: u64,
-) -> (u64, u64) {
-    let mut lh = Xxh64Hasher::new(0x5041_5241_4C41_5931);
-    lh.update_u64(var_hash);
-    lh.update(&span.max_lines.to_le_bytes());
-    lh.update(&[
-        span.white_space,
-        span.word_break,
-        span.overflow_wrap,
-        span.base_direction,
-    ]);
-    lh.update_u64(text_bytes.len() as u64);
-    lh.update(text_bytes);
-    lh.update_u64(runs.len() as u64);
-    for r in runs {
-        let fam_hash = if r.font_family_len.raw() == 0 {
-            0u64
-        } else {
-            let start = r.font_family_off.as_usize();
-            let end = start.saturating_add(r.font_family_len.as_usize());
-            families_slab
-                .get(start..end)
-                .map_or(0, |b| xxh64(b, 0))
-        };
-        lh.update(&r.text_len.raw().to_le_bytes());
-        lh.update(&r.font_size.to_bits().to_le_bytes());
-        lh.update(&r.letter_spacing.to_bits().to_le_bytes());
-        lh.update(&r.line_height.to_bits().to_le_bytes());
-        lh.update_u64(fam_hash);
-        lh.update(&r.font_weight.to_le_bytes());
-        lh.update(&[
-            r.line_height_unit,
-            r.font_style,
-            r.vertical_align,
-            r.run_flags.raw() & TextRunFlags::NOWRAP.raw(),
-        ]);
-    }
-    let layout_hash = lh.digest();
-
-    let mut ph = Xxh64Hasher::new(0x5041_5241_5041_494E);
-    ph.update_u64(layout_hash);
-    ph.update(&[span.text_align, span.flags]);
-    for r in runs {
-        ph.update(&r.node_id.raw().to_le_bytes());
-        ph.update(&r.color.to_le_bytes());
-        ph.update(&r.background.to_le_bytes());
-        ph.update(&[r.text_decoration, r.run_flags.raw()]);
-    }
-    (layout_hash, ph.digest())
 }

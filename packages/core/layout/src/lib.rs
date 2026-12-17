@@ -77,6 +77,7 @@ pub mod interaction;
 mod leaf_hit_test;
 mod leaf_measure;
 mod measure;
+mod text_inherit;
 pub mod overlay;
 mod overlay_corridor;
 mod paragraph;
@@ -113,8 +114,8 @@ pub use inspector::{
 };
 pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,
-    resolve_inherited_text,
 };
+pub use text_inherit::resolve_inherited_text;
 pub use text_metrics::{
     CaretRect, TextHitPosition, TextMetrics, clamp_char_boundary, count_explicit_lines,
     fallback_line_metrics, paragraph_start_byte,

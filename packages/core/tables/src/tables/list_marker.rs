@@ -21,7 +21,7 @@ pub enum ListStyleType {
     Disc = 1,
     /// `◦`
     Circle = 2,
-    /// `▪`
+    /// `▪` (text presentation)
     Square = 3,
     /// `1.` `2.` `3.`
     Decimal = 4,
@@ -147,7 +147,9 @@ impl ListStyleType {
         match self.counter_style() {
             Self::Disc => out.extend_from_slice("•".as_bytes()),
             Self::Circle => out.extend_from_slice("◦".as_bytes()),
-            Self::Square => out.extend_from_slice("▪".as_bytes()),
+            // U+FE0E keeps the text presentation: U+25AA alone renders as a color emoji on Apple
+            // platforms, which ignores the marker color.
+            Self::Square => out.extend_from_slice("▪\u{FE0E}".as_bytes()),
             Self::DecimalLeadingZero => {
                 // `pad: 2 "0"`; a negative sign counts towards the padded width.
                 if (0..10).contains(&value) {

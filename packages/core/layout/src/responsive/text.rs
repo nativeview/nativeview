@@ -10,7 +10,8 @@ use nativeview_tables::tables::{Responsive, Typography};
 #[cfg(any(feature = "taffy", test))]
 use nativeview_tables::tables::{Layout, ResponsiveRules, Visual};
 
-use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
+use crate::measure::ResolvedTextStyle;
+use crate::text_inherit::resolve_inherited_text;
 use super::scope::{ContainerRecord, ContainerScope, GenSlots};
 #[cfg(feature = "taffy")]
 use super::mix64;
