@@ -38,10 +38,12 @@
 //!
 //! ## Key Types & Functions
 //!
-//! - [`register_web_html_systems`] — installs all 8 HTML5 & streaming plugins onto a [`WebTableRegistry`].
+//! - [`register_web_html_systems`] — installs all 9 HTML5, overlay & streaming plugins onto a [`WebTableRegistry`].
 //! - [`WebHtmlWebSystem`] — renders trusted [`WebHtml`] fragments and wrapper tags.
 //! - [`HtmlSemanticsWebSystem`] — maps semantic tags, `<dialog>`/`<details>` `open`, `[popover]`
 //!   top-layer state, and emulated outside-press light dismiss.
+//! - [`PlainOverlayWebSystem`] — routes close requests (`Escape`, Android back) to `Overlay` rows
+//!   on plain elements and to every overlay the browser does not watch (`CloseWatcher`).
 //! - [`HtmlFormWebSystem`] & [`HtmlFormControlWebSystem`] — `<form>` and submit-control attributes
 //!   plus lazy `submit` delegation.
 //! - [`HtmlInvokerWebSystem`], [`HtmlTableCellWebSystem`], [`HtmlDataAttrsWebSystem`], and
@@ -53,8 +55,11 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod close_watch;
 mod form;
 mod overlay;
+mod plain_overlay;
 mod semantics;
 mod stream_boundary;
 mod table_cell;
@@ -72,6 +77,7 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_web_html::{
     DataAttrList, HtmlDataAttrs, HtmlFormControl, HtmlInvoker, WebHtml,
 };
+pub use plain_overlay::PlainOverlayWebSystem;
 pub use semantics::HtmlSemanticsWebSystem;
 pub use stream_boundary::StreamBoundaryWebSystem;
 pub use table_cell::HtmlTableCellWebSystem;
@@ -91,6 +97,7 @@ pub fn register_web_html_systems(registry: &mut WebTableRegistry) {
     registry
         .register(WebHtmlWebSystem)
         .register(HtmlSemanticsWebSystem)
+        .register(PlainOverlayWebSystem)
         .register(HtmlInvokerWebSystem)
         .register(HtmlFormWebSystem)
         .register(HtmlFormControlWebSystem)

@@ -19,6 +19,10 @@
 //! DOWN like every native host; a drag from inside to outside never dismisses), with the one
 //! "hide popovers until" rule, `nativeview_layout::hide_popovers_until`, over the open overlays in show
 //! order. The `pointerdown` listener exists only while such an overlay is open.
+//!
+//! Close requests the browser does not route itself (plain `Overlay` rows, `manual` popovers, ...)
+//! follow the same show order through [`crate::close_watch`]; their `nvcloserequest` bridges into
+//! the app's `close` like a native close.
 
 /// An overlay's border box in client (viewport) coordinates.
 ///
@@ -55,7 +59,8 @@ impl ClientRect {
 pub use live::emulated_light_dismiss_count;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use live::{
-    CLOSE_BRIDGES, cleanup_removed_overlay, sweep_native_closes, sync_overlay_state,
+    CLOSE_BRIDGES, CLOSE_EVENT, OpenOverlay, TOP_LAYER, TopLayer, cleanup_removed_overlay, is_open,
+    sweep_native_closes, sync_overlay_state, sync_plain_overlay, untrack_overlay,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -73,6 +78,9 @@ mod live {
     use nativeview_layout::{PressOutcome, PressedOverlay, hide_popovers_until};
 
     use super::ClientRect;
+    use crate::close_watch::{
+        self, CloseOwner, KeyListener, TopLayerKind, Watcher, close_owner, live_popover_mode,
+    };
 
     #[wasm_bindgen(inline_js = "
 export function nv_sync_popover_state(el, open, sourceEl) {
@@ -128,11 +136,11 @@ export function nv_toggle_event_closed(ev) {
     const LIGHT_DISMISS_ATTR: &str = "data-nv-light-dismiss";
 
     /// Name of the `Custom` event a user/browser-initiated overlay close reports.
-    const CLOSE_EVENT: &str = "close";
+    pub(crate) const CLOSE_EVENT: &str = "close";
 
     /// Capture phase, delivered target-only: neither `close` nor `toggle` bubbles, so an
     /// `onclose`-less nested overlay never closes the enclosing `Dialog` / `Popover`.
-    pub(crate) static CLOSE_BRIDGES: [NativeEventBridge; 2] = [
+    pub(crate) static CLOSE_BRIDGES: [NativeEventBridge; 3] = [
         NativeEventBridge {
             event: "close",
             capture: true,
@@ -144,6 +152,12 @@ export function nv_toggle_event_closed(ev) {
             capture: true,
             bubbles: false,
             map: popover_closed,
+        },
+        NativeEventBridge {
+            event: close_watch::CLOSE_REQUEST_EVENT,
+            capture: true,
+            bubbles: false,
+            map: close_watch::close_requested,
         },
     ];
 
@@ -240,8 +254,16 @@ export function nv_toggle_event_closed(ev) {
                 || overlay
                     .as_ref()
                     .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
-            let emulated = light_dismiss && !(native_any && nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::DialogClosedBy));
-            track(el, open.then_some(OpenMode { light_dismiss, modal, emulated }), "");
+            let caps = nativeview_backend_web::web_caps();
+            let emulated = light_dismiss && !(native_any && caps.has(nativeview_backend_web::WebCap::DialogClosedBy));
+            // Without an `Overlay` row the attribute decides: a modal dialog without `closedby`
+            // closes on a close request, a non-modal one does not.
+            let escapable = overlay.as_ref().map_or_else(
+                || row.closed_by().map_or(modal, |cb| cb != ClosedBy::None),
+                |ov| ov.options().closes_on_escape(),
+            );
+            let close = close_owner(TopLayerKind::Dialog, escapable, modal, caps);
+            track(el, open.then_some(OpenMode { light_dismiss, modal, emulated, close }), "");
         } else if row.popover().is_some() {
             if super::should_preserve_native_auto_popover(
                 overlay.is_some(),
@@ -260,11 +282,17 @@ export function nv_toggle_event_closed(ev) {
                 .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
             // `popover="auto"` light-dismisses natively; a light-dismiss `manual` one is emulated.
             let emulated = light_dismiss && row.popover() == Some(PopoverMode::Manual);
+            let caps = nativeview_backend_web::web_caps();
+            let live_mode = row.popover().map_or(PopoverMode::Manual, |m| live_popover_mode(m, caps));
+            let escapable = overlay
+                .as_ref()
+                .map_or(live_mode != PopoverMode::Manual, |ov| ov.options().closes_on_escape());
+            let close = close_owner(TopLayerKind::Popover(live_mode), escapable, false, caps);
             let anchor_el = want_open
                 .then(|| find_scoped_in_surface(el, anchor_id))
                 .flatten();
             nv_sync_popover_state(el, want_open, anchor_el.as_ref());
-            let mode = OpenMode { light_dismiss, modal: false, emulated };
+            let mode = OpenMode { light_dismiss, modal: false, emulated, close };
             track(el, want_open.then_some(mode), anchor_id);
             if want_open {
                 let _ = el.set_attribute("data-nv-opened", "true");
@@ -351,34 +379,40 @@ export function nv_toggle_event_closed(ev) {
 
     /// How an open overlay takes part in the light-dismiss walk.
     #[derive(Clone, Copy)]
-    struct OpenMode {
+    pub(crate) struct OpenMode {
         light_dismiss: bool,
         modal: bool,
         /// The browser does not light-dismiss it: the `pointerdown` emulation closes it.
         emulated: bool,
+        /// Who answers a close request aimed at it ([`crate::close_watch`]).
+        pub(crate) close: CloseOwner,
     }
 
     /// One open overlay, in show order (the browser's top-layer order).
-    struct OpenOverlay {
-        el: web_sys::Element,
+    pub(crate) struct OpenOverlay {
+        pub(crate) el: web_sys::Element,
         anchor_id: String,
-        mode: OpenMode,
+        pub(crate) mode: OpenMode,
         /// Its close reached the app (or there is none to report: the sync left it natively
         /// closed, e.g. disconnected), so neither the sweep nor its bridge reports another.
         reported: bool,
+        /// Its `CloseWatcher` while it is a reachable [`CloseOwner::Emulated`] overlay.
+        pub(crate) watcher: Option<Watcher>,
     }
 
     type PointerListener = Closure<dyn Fn(web_sys::PointerEvent)>;
 
-    /// The open overlays and the `pointerdown` listener that exists only while one is emulated.
+    /// The open overlays, the `pointerdown` listener that exists only while one is emulated, and
+    /// the close-request `keydown` listener ([`ClosePlan::listen`]).
     #[derive(Default)]
-    struct TopLayer {
-        open: Vec<OpenOverlay>,
+    pub(crate) struct TopLayer {
+        pub(crate) open: Vec<OpenOverlay>,
         listener: Option<PointerListener>,
+        pub(crate) key_listener: Option<KeyListener>,
     }
 
     thread_local! {
-        static TOP_LAYER: RefCell<TopLayer> = RefCell::default();
+        pub(crate) static TOP_LAYER: RefCell<TopLayer> = RefCell::default();
         static APP_SYNC: Cell<bool> = const { Cell::new(false) };
         static EMULATED_DISMISSES: Cell<u32> = const { Cell::new(0) };
     }
@@ -413,6 +447,7 @@ export function nv_toggle_event_closed(ev) {
                     anchor_id: anchor_id.to_owned(),
                     mode,
                     reported: !is_open(el),
+                    watcher: None,
                 }),
                 (Some(i), None) => {
                     tl.open.remove(i);
@@ -439,6 +474,7 @@ export function nv_toggle_event_closed(ev) {
                     tl.listener = Some(cb);
                 }
             }
+            close_watch::sync_close_requests(&mut tl);
             was.unwrap_or((false, false))
         });
         match (was_marked, marker(mode)) {
@@ -455,12 +491,32 @@ export function nv_toggle_event_closed(ev) {
         }
     }
 
-    fn is_open(el: &web_sys::Element) -> bool {
-        el.dyn_ref::<web_sys::HtmlDialogElement>().map_or_else(
-            || el.matches(":popover-open").unwrap_or(false),
-            web_sys::HtmlDialogElement::open,
-        )
+    /// Whether the browser shows `el` open; a plain overlay element is open while tracked.
+    pub(crate) fn is_open(el: &web_sys::Element) -> bool {
+        if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
+            dialog.open()
+        } else if el.has_attribute("popover") {
+            el.matches(":popover-open").unwrap_or(false)
+        } else {
+            el.is_connected()
+        }
     }
+
+    /// Tracks an `Overlay` row rendered on a plain element (no `HtmlSemantics`): it takes part in
+    /// close requests ([`crate::close_watch`]) and blocks the light dismiss of overlays beneath
+    /// it when modal; it has no native light dismiss.
+    pub(crate) fn sync_plain_overlay(open: bool, escapable: bool, modal: bool, el: &web_sys::Element) {
+        let caps = nativeview_backend_web::web_caps();
+        let close = close_owner(TopLayerKind::Plain, escapable, modal, caps);
+        let mode = OpenMode { light_dismiss: false, modal, emulated: false, close };
+        app_sync(|| track(el, open.then_some(mode), ""));
+    }
+
+    /// Forgets an overlay element that unmounts or stops being an overlay.
+    pub(crate) fn untrack_overlay(el: &web_sys::Element) {
+        app_sync(|| track(el, None, ""));
+    }
+
 
     /// The press at client `(x, y)` on `target` lies inside `el`: within its subtree, except a hit
     /// on the element itself outside its box (a modal dialog's `::backdrop` targets the dialog).

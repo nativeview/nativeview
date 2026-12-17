@@ -5,6 +5,7 @@
 
 mod context_menu_card;
 mod dialogs_and_sheet;
+mod headless_close_card;
 mod popover_and_menu;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -18,6 +19,7 @@ use nativeview_view::{component, view, View};
 
 use self::context_menu_card::ContextMenuShowcaseStage;
 use self::dialogs_and_sheet::{ActiveOverlays, DialogsAndSheetRow};
+use self::headless_close_card::HeadlessCloseCard;
 use self::popover_and_menu::PopoverMenuStage;
 use crate::i18n_copy::copy;
 use crate::sections::desktop_menu_card::DesktopMenuDemoCard;
@@ -160,6 +162,8 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
             ContextMenuShowcaseStage(handle: handle)
 
             PortalClipDemoCard(pseudo: pseudo)
+
+            HeadlessCloseCard(pseudo: pseudo)
 
             DesktopMenuDemoCard(handle: handle)
 

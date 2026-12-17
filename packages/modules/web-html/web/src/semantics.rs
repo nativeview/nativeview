@@ -129,6 +129,8 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
             ctx.remove_attr(node, "closedby");
         }
         if let Some(pop) = row.popover() {
+            #[cfg(target_arch = "wasm32")]
+            let pop = crate::close_watch::live_popover_mode(pop, nativeview_backend_web::web_caps());
             ctx.set_attr(node, "popover", pop.as_html_attr());
         } else {
             ctx.remove_attr(node, "popover");
