@@ -9,7 +9,7 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
-use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
@@ -31,7 +31,6 @@ pub use crate::components::date_picker_state::{
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{merge_slot_and_class, DatePickerSlots};
-use crate::theme::use_theme;
 
 /// Accessible locale-aware single-date picker with segmented keyboard typing, localized
 /// 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`, `aria-selected`,
