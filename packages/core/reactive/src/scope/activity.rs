@@ -101,9 +101,11 @@ fn suspend_scope_inner(rt: &Rc<crate::runtime::RuntimeInner>, root: ScopeId) {
         let _ = sig.try_set(false);
     });
     hooks.drain_fifo(|(sid, hook)| {
-        if !rt.core.borrow().scopes.is_alive(sid) {
+        let core = rt.core.borrow();
+        if !core.scopes.is_alive(sid) || core.scopes.is_active(sid) {
             return;
         }
+        drop(core);
         let _scope_guard = ScopeRefGuard::enter(rt, sid);
         if let Err(captured) = catch_boundary_panic(move || {
             if let Ok(mut cb) = hook.try_borrow_mut() {

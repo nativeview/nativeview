@@ -6,16 +6,14 @@
 //! `RuntimeModule::reload()` can never dangle or UAF.
 
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_arch = "wasm32")]
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Weak};
 
-use nativeview_abi::{MemoryPressureLevel, NvPropsRef, NvRuntimeHandle, NvRuntimeMetrics, SurfaceId};
+use nativeview_abi::{NvPropsRef, NvRuntimeHandle, NvRuntimeMetrics, SurfaceId};
 use nativeview_engine::ext::frame::FrameWaker;
-use nativeview_resources::{
-    MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant, MemoryTrimRegistration,
-};
+use nativeview_resources::{MemoryPressureHub, MemoryTrimRegistration};
 
 use crate::app::RuntimeApp;
 use crate::builder::RuntimeError;
@@ -23,49 +21,11 @@ use crate::direct::unbind_and_drop_app_with_direct;
 use crate::hooks::{with_app, IntrinsicSizeNotifier};
 use crate::host_router::RuntimeHostRouter;
 use crate::lock::SceneLock;
+pub(crate) use crate::memory_pressure::SurfaceMemoryPressureSink;
 use crate::pair::{PairSession, WIRE_PAIRING_SUPPORTED};
 use crate::state::RuntimeInner;
 use crate::surface::SurfaceRuntime;
 use crate::wake::WakeBridge;
-
-/// Lock-free cross-thread bridge forwarding [`MemoryPressureHub`] broadcasts onto a surface's
-/// owner thread via an atomic pending severity level and [`WakeBridge`].
-pub(crate) struct SurfaceMemoryPressureSink {
-    pending: AtomicU8,
-    wake: Arc<WakeBridge>,
-}
-
-impl SurfaceMemoryPressureSink {
-    pub(crate) fn new(wake: Arc<WakeBridge>) -> Self {
-        Self {
-            pending: AtomicU8::new(0),
-            wake,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn take_pending(&self) -> Option<MemoryPressureLevel> {
-        let raw = self.pending.swap(0, Ordering::AcqRel);
-        if raw == 0 {
-            None
-        } else {
-            MemoryPressureLevel::try_from_u8(raw - 1)
-        }
-    }
-}
-
-impl MemoryTrimParticipant for SurfaceMemoryPressureSink {
-    fn name(&self) -> &'static str {
-        "surface-ui-bridge"
-    }
-
-    fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
-        let encoded = (level as u8).saturating_add(1);
-        self.pending.fetch_max(encoded, Ordering::AcqRel);
-        self.wake.trigger();
-        MemoryTrimOutcome::default()
-    }
-}
 
 pub(crate) struct SurfaceRuntimeCore {
     pub(crate) surface_id: SurfaceId,

@@ -26,7 +26,7 @@ use std::rc::Rc;
 use nativeview_abi::FlexAlign;
 use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
-    in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
+    in_scope, on_activate_in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
 };
 use nativeview_router::{KeepAliveSwitch, DEFAULT_SNAPSHOT_LRU_CAPACITY};
 use nativeview_style::TypedStyle;
@@ -39,8 +39,8 @@ use nativeview_ui::{
     SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, with_mount_cx, AnyView, AriaProps, Match, Modifier, MountCx, Node,
-    Show, TraitValueScope, View,
+    component, table_effect, with_mount_cx, AnyView, AriaProps, Modifier, MountCx, Node, Show,
+    TraitValueScope, View,
 };
 
 use crate::primitives::stage::{
@@ -68,6 +68,11 @@ impl Modifier for EntryScopedScrollModifier {
         let mut mounted: Option<(u64, ScopeId)> = None;
         let mut snapshots: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
         let mut local_seq: u32 = 0;
+        let reactivate_tick = Signal::new_in_scope(parent_scope, 0u64);
+        let mut last_reactivate_tick: u64 = 0;
+        on_activate_in_scope(parent_scope, move || {
+            reactivate_tick.update(|n| *n = n.wrapping_add(1));
+        });
 
         let bump_seq = move |seq: &mut u32, tx: &mut nativeview_store::Transaction<'_>| -> u32 {
             let cur = tx
@@ -82,9 +87,28 @@ impl Modifier for EntryScopedScrollModifier {
         let _ = cx;
         create_effect_with_payload_in_scope(parent_scope, move |payload| {
             let entry_id = state.history_entry_id();
+            let tick = reactivate_tick.get();
             if mounted.is_some_and(|(id, _)| id == entry_id) {
+                if tick == last_reactivate_tick {
+                    return;
+                }
+                last_reactivate_tick = tick;
+                if let Some(sig) = active_metrics.get() {
+                    let (ry, rh) = sig.peek();
+                    untrack(|| {
+                        let _ = with_mount_cx(payload, |cx| {
+                            state.seed_restored_scroll_metrics(ry, rh);
+                            let seq = bump_seq(&mut local_seq, &mut cx.tx);
+                            cx.tx
+                                .edit::<Scroll>(node)
+                                .requested_scroll_y(Some(ry.max(0.0)))
+                                .requested_scroll_seq(seq);
+                        });
+                    });
+                }
                 return;
             }
+            last_reactivate_tick = tick;
             let is_initial = mounted.is_none();
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
@@ -313,7 +337,7 @@ fn DocsShellRoot() -> impl View {
         ]
     });
 
-    let body_content = Match::new(
+    let body_content = KeepAliveSwitch::new(
         move || state.current_custom_page().is_some(),
         move |is_custom: &bool| {
             if *is_custom {
@@ -357,37 +381,26 @@ fn DocsShellRoot() -> impl View {
                         && state.current_page().is_none_or(|p| p.frontmatter.toc)
                 };
 
-                AnyView::new((
-                    // Keep the desktop sidebar mounted and toggle `Display::None` so navigating
-                    // into/out of collapsed-sidebar hub pages (e.g. `/docs/modules`) never
-                    // tears down and rebuilds 50+ sidebar rows.
-                    DocsSidebar::new(false),
+                AnyView::new(
                     Node::new()
-                        .test_id("docs-main-inset")
-                        .style(move || {
+                        .style(
                             TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_shrink(1.0)
                                 .min_width_px(0.0)
                                 .min_height_px(0.0)
+                                .width_pct(100.0)
                                 .height_pct(100.0)
-                                .flex_col()
-                                .at(
-                                    MediaQuery::min_width(DESKTOP_MIN_PX),
-                                    RowPatch::new().padding(8.0),
-                                )
-                        })
+                                .flex_row(),
+                        )
+                        // Keep the desktop sidebar mounted and toggle `Display::None` so navigating
+                        // into/out of collapsed-sidebar hub pages (e.g. `/docs/modules`) never
+                        // tears down and rebuilds 50+ sidebar rows.
+                        .child(DocsSidebar::new(false))
                         .child(
-                            page_scroll(Node::new(), state)
-                                .test_id("docs-main-scroll")
-                                .aria(AriaProps::new().role(AriaRole::Main))
-                                .on_layout(move |cx| {
-                                    let ev = cx.event();
-                                    state.record_main_scroll_layout(ev.y(), ev.height());
-                                })
+                            Node::new()
+                                .test_id("docs-main-inset")
                                 .style(move || {
-                                    let theme = use_theme();
-                                    let inset_border = theme.border.subtle;
                                     TypedStyle::new()
                                         .flex_grow(1.0)
                                         .flex_shrink(1.0)
@@ -395,29 +408,57 @@ fn DocsShellRoot() -> impl View {
                                         .min_height_px(0.0)
                                         .height_pct(100.0)
                                         .flex_col()
-                                        .align_items(FlexAlign::Center)
-                                        .bg(surface::reading(&theme))
                                         .at(
                                             MediaQuery::min_width(DESKTOP_MIN_PX),
-                                            RowPatch::new()
-                                                .bg(surface::elevated(&theme))
-                                                .border(1.0, inset_border)
-                                                .radius(12.0),
+                                            RowPatch::new().padding(8.0),
                                         )
                                 })
                                 .child(
-                                    Node::new()
-                                        .test_id("docs-article-container")
-                                        .style(container_style)
-                                        .child(Show::new(toc_enabled_mobile, DocsTocMobile::new))
-                                        .child(stage_host::PersistentStageArticle::new()),
+                                    page_scroll(Node::new(), state)
+                                        .test_id("docs-main-scroll")
+                                        .aria(AriaProps::new().role(AriaRole::Main))
+                                        .on_layout(move |cx| {
+                                            let ev = cx.event();
+                                            state.record_main_scroll_layout(ev.y(), ev.height());
+                                        })
+                                        .style(move || {
+                                            let theme = use_theme();
+                                            let inset_border = theme.border.subtle;
+                                            TypedStyle::new()
+                                                .flex_grow(1.0)
+                                                .flex_shrink(1.0)
+                                                .min_width_px(0.0)
+                                                .min_height_px(0.0)
+                                                .height_pct(100.0)
+                                                .flex_col()
+                                                .align_items(FlexAlign::Center)
+                                                .bg(surface::reading(&theme))
+                                                .at(
+                                                    MediaQuery::min_width(DESKTOP_MIN_PX),
+                                                    RowPatch::new()
+                                                        .bg(surface::elevated(&theme))
+                                                        .border(1.0, inset_border)
+                                                        .radius(12.0),
+                                                )
+                                        })
+                                        .child(
+                                            Node::new()
+                                                .test_id("docs-article-container")
+                                                .style(container_style)
+                                                .child(Show::new(
+                                                    toc_enabled_mobile,
+                                                    DocsTocMobile::new,
+                                                ))
+                                                .child(stage_host::PersistentStageArticle::new()),
+                                        ),
                                 ),
-                        ),
-                    Show::new(toc_enabled_desktop, DocsToc::new),
-                ))
+                        )
+                        .child(Show::new(toc_enabled_desktop, DocsToc::new)),
+                )
             }
         },
-    );
+    )
+    .max_entries(2);
 
     Node::new()
         .test_id("docs-root")

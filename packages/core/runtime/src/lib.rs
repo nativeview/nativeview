@@ -85,6 +85,7 @@ mod hooks;
 pub mod host_router;
 pub mod input;
 mod lock;
+mod memory_pressure;
 pub mod module;
 mod pair;
 pub mod linking_c_api;

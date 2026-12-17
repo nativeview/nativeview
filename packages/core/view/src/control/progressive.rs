@@ -115,7 +115,8 @@ impl Default for MountBudget {
 struct HandleState {
     mounted: Rc<Cell<usize>>,
     requested: Rc<Cell<usize>>,
-    total: Cell<usize>,
+    /// `None` until the bound [`ProgressiveMount`] mounts and reports its item count.
+    total: Cell<Option<usize>>,
     sync_floor: Cell<usize>,
     target_signal: Cell<Option<Signal<u64>>>,
 }
@@ -134,11 +135,16 @@ impl ProgressiveHandle {
         Self::default()
     }
 
-    /// Guarantees that items `0..=index` (clamped to total) are mounted on the next reconcile pass,
-    /// bypassing the per-frame time budget up to that floor.
+    /// Guarantees that items `0..=index` (clamped to total once mounted) are mounted on the next
+    /// reconcile pass, bypassing the per-frame time budget up to that floor. Calls before the
+    /// bound [`ProgressiveMount`] mounts raise the floor its first frame mounts through.
     pub fn ensure_mounted(&self, index: usize) {
-        let total = self.inner.total.get();
-        let wanted = index.saturating_add(1).min(total);
+        let wanted = index.saturating_add(1);
+        let wanted = self
+            .inner
+            .total
+            .get()
+            .map_or(wanted, |total| wanted.min(total));
         if wanted <= self.inner.mounted.get() {
             return;
         }
@@ -161,13 +167,19 @@ impl ProgressiveHandle {
     /// Returns `(mounted_count, total_count)`.
     #[inline]
     pub fn progress(&self) -> (usize, usize) {
-        (self.inner.mounted.get(), self.inner.total.get())
+        (
+            self.inner.mounted.get(),
+            self.inner.total.get().unwrap_or(0),
+        )
     }
 
     /// Returns `true` when all items have been mounted.
     #[inline]
     pub fn is_complete(&self) -> bool {
-        self.inner.mounted.get() >= self.inner.total.get()
+        self.inner
+            .total
+            .get()
+            .is_some_and(|total| self.inner.mounted.get() >= total)
     }
 }
 
@@ -355,7 +367,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let total = self.items.len();
         let handle = self.handle.unwrap_or_default();
-        handle.inner.total.set(total);
+        handle.inner.total.set(Some(total));
 
         if total == 0 {
             handle.inner.mounted.set(0);

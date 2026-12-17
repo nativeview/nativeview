@@ -365,8 +365,8 @@ impl SurfaceRuntime {
         let (outcome, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
             let _ = self.core.wake.take_pending();
-            if let Some(level) = self.core.memory_pressure_sink.take_pending()
-                && let Some(ref mut app) = inner.app
+            if let Some(ref mut app) = inner.app
+                && let Some(level) = self.core.memory_pressure_sink.take_pending()
             {
                 app.notify_memory_pressure(level);
                 inner.state.needs_render = true;

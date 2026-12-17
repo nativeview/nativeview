@@ -199,6 +199,10 @@ impl RuntimeApp for ReactiveRuntimeApp {
         })
     }
 
+    fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
+        self.surface.notify_memory_pressure(level);
+    }
+
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         let _ = self.bind_direct_host_sync(env);
     }

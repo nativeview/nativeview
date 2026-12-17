@@ -1,6 +1,8 @@
 //! Dogfooding tests for Track D: `BlocksView` progressive mount + `#anchor` deep links and
 //! `DocsShell` `KeepAliveSwitch` revisit latency & `Display::None` toggling.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -12,9 +14,10 @@ use nativeview_docs::{
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_markdown::BlocksView;
 use nativeview_mdx::{CompileOptions, SiteSource, compile_document, compile_site};
+use nativeview_reactive::Signal;
 use nativeview_tables::tables::{Display, Layout, TextContent, register_core_tables};
 use nativeview_ui::ThemeProvider;
-use nativeview_view::{Node, ReactiveSurface};
+use nativeview_view::{MountBudget, Node, ReactiveSurface};
 
 fn long_markdown_doc(title: &str, section_count: usize) -> String {
     let mut md = format!("---\ntitle: {title}\n---\n\n# {title}\n\nIntro paragraph.\n\n");
@@ -82,7 +85,7 @@ fn blocks_view_mounts_progressively_and_honors_anchor_deep_link() {
         ThemeProvider::new().children(
             Node::new().child(
                 BlocksView::new(blocks_anchor, "anchor".to_owned())
-                    .ensure_anchor(Some("#section-19".to_owned())),
+                    .ensure_anchor(Some(Rc::new(|| Some("#section-19".to_owned())))),
             ),
         )
     });
@@ -94,6 +97,54 @@ fn blocks_view_mounts_progressively_and_honors_anchor_deep_link() {
         "deep-link anchor must mount synchronously on Frame 1"
     );
     eprintln!("BlocksView Frame 1 progressive mount: {frame1_us} us");
+}
+
+#[test]
+fn blocks_view_reactive_anchor_mounts_through_later_hash_changes() {
+    register_core_tables();
+    let blocks =
+        compile_document("/anchors", "anchors.mdx", &long_markdown_doc("Anchors", 60)).blocks;
+    let anchor: Rc<Cell<Option<Signal<Option<String>>>>> = Rc::new(Cell::new(None));
+    let anchor_slot = Rc::clone(&anchor);
+    let mut surface = ReactiveSurface::new(SurfaceId::new(42, 0), move || {
+        let hash = Signal::new(None::<String>);
+        anchor_slot.set(Some(hash));
+        ThemeProvider::new().children(
+            Node::new().child(
+                BlocksView::new(blocks, "reactive".to_owned())
+                    .budget(Some(MountBudget {
+                        initial_count: 4,
+                        max_items_per_frame: 1,
+                        frame_budget_us: 1,
+                        eager: false,
+                    }))
+                    .ensure_anchor(Some(Rc::new(move || hash.get()))),
+            ),
+        )
+    });
+    surface.reconcile(FrameId(1));
+    let has = |s: &ReactiveSurface, needle: &str| collect_texts(s).iter().any(|t| t == needle);
+    assert!(
+        !has(&surface, "Section 40"),
+        "no anchor: only the initial budget mounts"
+    );
+
+    // A ToC click to a not-yet-mounted heading mounts through it on the next reconcile.
+    {
+        let _enter = surface.runtime().enter();
+        anchor.get().unwrap().set(Some("#section-40".to_owned()));
+    }
+    surface.reconcile(FrameId(2));
+    assert!(has(&surface, "Section 40"));
+    assert!(!has(&surface, "Section 55"));
+
+    // An unknown hash is ignored without mounting anything extra.
+    {
+        let _enter = surface.runtime().enter();
+        anchor.get().unwrap().set(Some("#missing".to_owned()));
+    }
+    surface.reconcile(FrameId(3));
+    assert!(!has(&surface, "Section 55"));
 }
 
 #[test]

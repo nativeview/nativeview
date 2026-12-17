@@ -5,15 +5,18 @@ mod list;
 mod table;
 pub(crate) mod tasks;
 
+use std::rc::Rc;
 use std::slice;
 
 use nativeview_abi::FlexAlign;
 use nativeview_mdx::{Block, Inline};
+use nativeview_reactive::create_effect;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, UserSelect};
 use nativeview_ui::{Separator, link_href_modifier, use_theme, with_subtle_nav_states};
 use nativeview_view::{
-    AnyView, AriaProps, MountBudget, Node, ProgressiveMount, Text, View, component,
+    AnyView, AriaProps, MountBudget, Node, ProgressiveHandle, ProgressiveMount, Text, View,
+    component,
 };
 
 use crate::code_block::CodeBlockView;
@@ -31,23 +34,32 @@ use list::ListView;
 use table::TableView;
 use tasks::task_offsets;
 
-fn block_contains_anchor(block: &Block, target: &str) -> bool {
+/// Appends `(heading id, top-level block index)` for every heading reachable from `block`.
+fn collect_block_anchors(block: &Block, block_idx: usize, out: &mut Vec<(String, usize)>) {
     match block {
-        Block::Heading { id, .. } => id == target,
-        Block::Blockquote { blocks, .. } => blocks.iter().any(|b| block_contains_anchor(b, target)),
-        Block::List { items, .. } => items
-            .iter()
-            .any(|item| item.blocks.iter().any(|b| block_contains_anchor(b, target))),
-        _ => false,
+        Block::Heading { id, .. } if !id.is_empty() => out.push((id.clone(), block_idx)),
+        Block::Blockquote { blocks, .. } => {
+            for b in blocks {
+                collect_block_anchors(b, block_idx, out);
+            }
+        }
+        Block::List { items, .. } => {
+            for b in items.iter().flat_map(|item| &item.blocks) {
+                collect_block_anchors(b, block_idx, out);
+            }
+        }
+        _ => {}
     }
 }
 
-fn find_anchor_block_index(blocks: &[Block], anchor: &str) -> Option<usize> {
+fn find_anchor_in_index(anchors: &[(String, usize)], anchor: &str) -> Option<usize> {
     let target = anchor.trim().trim_start_matches('#');
     if target.is_empty() {
         return None;
     }
-    blocks.iter().position(|b| block_contains_anchor(b, target))
+    anchors
+        .iter()
+        .find_map(|(id, idx)| (id == target).then_some(*idx))
 }
 
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
@@ -65,18 +77,41 @@ pub fn BlocksView(
     /// (`0` for a document root); nested renderers pass each subtree its exact offset.
     #[prop(default)]
     task_base: usize,
-    /// Optional `#anchor` heading ID to mount synchronously through on Frame 1.
+    /// Optional reactive `#anchor` getter: Frame 1 mounts synchronously through the matching
+    /// heading block, and every later change (a ToC click before progressive mount finishes, a
+    /// cached page revisited with a new `#hash`) raises the mount floor through it again.
     #[prop(default)]
-    ensure_anchor: Option<String>,
+    ensure_anchor: Option<Rc<dyn Fn() -> Option<String>>>,
     /// Optional explicit [`MountBudget`] overriding the context default.
     #[prop(default)]
     budget: Option<MountBudget>,
 ) -> impl View {
     // Resolve the document's prose slots once for every descendant (no-op inside `MarkdownView`).
     let _ = use_prose_cx();
-    let ensure_idx = ensure_anchor
-        .as_deref()
-        .and_then(|a| find_anchor_block_index(&blocks, a));
+    let mut ensure_idx = None;
+    let handle = ensure_anchor.and_then(|read_anchor| {
+        let mut anchors = Vec::new();
+        for (idx, block) in blocks.iter().enumerate() {
+            collect_block_anchors(block, idx, &mut anchors);
+        }
+        if anchors.is_empty() {
+            return None;
+        }
+        ensure_idx = read_anchor()
+            .as_deref()
+            .and_then(|a| find_anchor_in_index(&anchors, a));
+        let handle = ProgressiveHandle::new();
+        let handle_for_fx = handle.clone();
+        create_effect(move || {
+            if let Some(idx) = read_anchor()
+                .as_deref()
+                .and_then(|a| find_anchor_in_index(&anchors, a))
+            {
+                handle_for_fx.ensure_mounted(idx);
+            }
+        });
+        Some(handle)
+    });
     let bases = task_offsets(task_base, blocks.iter().map(slice::from_ref));
     let items: Vec<(Block, usize)> = blocks.into_iter().zip(bases).collect();
     let mut progressive = ProgressiveMount::new(items, move |(block, base), idx| {
@@ -84,6 +119,9 @@ pub fn BlocksView(
     })
     .ensure_index(ensure_idx)
     .estimated_item_height(48.0);
+    if let Some(handle) = handle {
+        progressive = progressive.handle(handle);
+    }
     if let Some(b) = budget {
         progressive = progressive.budget(b);
     }

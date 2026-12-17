@@ -5,9 +5,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_engine::ext::frame::TickDemand;
-use nativeview_reactive::{
-    create_child_scope, current_scope_id, set_scope_activity, ScopeActivity, ScopeId, Signal,
-};
+use nativeview_reactive::{current_scope_id, set_scope_activity, ScopeActivity, ScopeId, Signal};
 use nativeview_tables::tables::{register_core_tables, TextContent};
 use nativeview_view::{
     Deferred, MountBudget, Node, ProgressiveHandle, ProgressiveMount, ReactiveSurface, Show, Text,
@@ -120,6 +118,59 @@ fn ensure_index_and_ensure_mounted_jump_synchronously() {
 }
 
 #[test]
+fn ensure_mounted_before_mount_raises_the_first_frame_floor() {
+    register_core_tables();
+    let handle = ProgressiveHandle::new();
+    // Unmounted: nothing is complete, and a jump is not clamped by an unknown total.
+    assert!(!handle.is_complete());
+    assert_eq!(handle.progress(), (0, 0));
+    handle.ensure_mounted(11);
+    let h_mount = handle.clone();
+    let budget = MountBudget {
+        initial_count: 2,
+        max_items_per_frame: 2,
+        frame_budget_us: 1_000_000,
+        eager: false,
+    };
+    let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(5), move || {
+        Node::new().child(
+            ProgressiveMount::new(0usize..20, |n, _| Text(format!("row-{n}")))
+                .budget(budget)
+                .handle(h_mount),
+        )
+    });
+    surface.reconcile(FrameId(1));
+    assert_eq!(handle.progress(), (12, 20));
+    assert!(collect_texts(&surface).contains(&String::from("row-11")));
+
+    // Once mounted, an out-of-range jump clamps to the item count.
+    {
+        let _enter = surface.runtime().enter();
+        handle.ensure_mounted(usize::MAX - 1);
+    }
+    surface.reconcile(FrameId(2));
+    assert_eq!(handle.progress(), (20, 20));
+    assert!(handle.is_complete());
+}
+
+#[test]
+fn empty_progressive_mount_is_complete_once_mounted() {
+    register_core_tables();
+    let handle = ProgressiveHandle::new();
+    let h_mount = handle.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(6), move || {
+        Node::new().child(
+            ProgressiveMount::new(Vec::<usize>::new(), |n, _| Text(format!("row-{n}")))
+                .handle(h_mount),
+        )
+    });
+    assert!(!handle.is_complete());
+    surface.reconcile(FrameId(1));
+    assert!(handle.is_complete());
+    assert_eq!(handle.progress(), (0, 0));
+}
+
+#[test]
 fn suspended_or_disposed_scope_stops_ticking_and_resumes_on_reactivate() {
     register_core_tables();
     let scope_slot: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
@@ -200,7 +251,9 @@ fn deferred_swaps_fallback_on_next_frame_and_render_to_store_is_eager() {
     // `render_to_store` installs `MountBudget::EAGER` so both ProgressiveMount & Deferred emit 100%.
     let store = ReactiveSurface::render_to_store(|| {
         Node::new()
-            .child(ProgressiveMount::new(0usize..25, |n, _| Text(format!("eager-{n}"))))
+            .child(ProgressiveMount::new(0usize..25, |n, _| {
+                Text(format!("eager-{n}"))
+            }))
             .child(Deferred::new(|| Text("deferred-eager")).fallback(|| Text("never")))
     });
     let mut texts = Vec::new();
