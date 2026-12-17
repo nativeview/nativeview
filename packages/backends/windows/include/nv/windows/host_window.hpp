@@ -143,6 +143,7 @@ class D2DPaintCache {
     float height = -1.0f;
     float radius = 0.0f;
     float border_width = 0.0f;
+    bool continuous = false;  // squircle corners (`NV_CORNER_CURVE_CONTINUOUS`)
     std::vector<host::BoxShadow> shadows;
     std::vector<uint8_t> shape;  // `border_shape` bytes the graphs follow (empty: rounded rect)
     std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> effects;  // in `shadows` order (painted reversed)

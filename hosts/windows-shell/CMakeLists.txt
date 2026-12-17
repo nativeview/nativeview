@@ -210,6 +210,7 @@ if(WIN32)
     tests/rendering/d2d_svg.cpp
     tests/rendering/d2d_transform.cpp
     tests/rendering/d2d_filters.cpp
+    tests/rendering/d2d_corners.cpp
     tests/runtime_os_live.cpp
     tests/window_hooks.cpp
   )

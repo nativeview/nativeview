@@ -25,12 +25,13 @@ constexpr float kMaxCachedShadowArea = 1024.0f * 1024.0f;
 constexpr uint32_t kOpaqueBlack = 0xFF000000u;
 
 /// One shadow shape in box coordinates: `bytes` (a `border_shape`) at `r` offset by `inset_px`,
-/// or without bytes the rect `r` rounded by `radius`.
+/// or without bytes the rect `r` rounded by `radius` (`continuous`: squircle corners).
 struct ShadowShape {
   Rect r;
   float radius = 0.0f;
   std::span<const uint8_t> bytes;
   float inset_px = 0.0f;
+  bool continuous = false;
 };
 
 /// A command list of `s` in `rgba`: an effect input (opaque: its alpha is the shape's coverage).
@@ -39,13 +40,16 @@ ComPtr<ID2D1Image> shape_list(ID2D1DeviceContext* recorder, ID2D1SolidColorBrush
                               uint32_t rgba, bool& empty) {
   empty = false;
   ComPtr<ID2D1PathGeometry> geometry;
+  ComPtr<ID2D1Factory> factory;
+  recorder->GetFactory(&factory);
   if (!s.bytes.empty()) {
-    ComPtr<ID2D1Factory> factory;
-    recorder->GetFactory(&factory);
     geometry.Attach(d2d_internal::build_box_shape_geometry(factory.Get(), s.r, s.bytes, s.inset_px));
     empty = !geometry;
   } else {
     empty = s.r.empty();
+    if (!empty && s.continuous && s.radius > 0.0f) {
+      geometry.Attach(d2d_internal::build_continuous_rrect_geometry(factory.Get(), s.r, s.radius));
+    }
   }
   if (empty) return nullptr;
   ComPtr<ID2D1CommandList> list;
@@ -107,13 +111,13 @@ ComPtr<ID2D1Image> blurred(ID2D1DeviceContext* dc, ID2D1Image* shape, float blur
 /// The shape shadow `s` casts (outer) or leaves unshaded (inset hole) for a `width` x `height` box
 /// at the origin: along `shape` (padding inset `bw`) when given, else rounded by `radius`.
 ShadowShape cast_shape(const host::BoxShadow& s, float width, float height, float radius,
-                       std::span<const uint8_t> shape, float bw) noexcept {
+                       std::span<const uint8_t> shape, float bw, bool continuous) noexcept {
   if (!shape.empty()) {
     return ShadowShape{Rect{s.offset_x, s.offset_y, width, height}, 0.0f, shape,
                        s.inset ? bw + s.spread_radius : -s.spread_radius};
   }
   const host::BoxShadowShape sh = host::box_shadow_shape(s, width, height, radius);
-  return ShadowShape{Rect{sh.x, sh.y, sh.width, sh.height}, sh.radius, {}, 0.0f};
+  return ShadowShape{Rect{sh.x, sh.y, sh.width, sh.height}, sh.radius, {}, 0.0f, continuous};
 }
 
 /// The graph of shadow `s` for a `width` x `height` box at the origin (`box`: the box's border
@@ -122,8 +126,8 @@ ShadowShape cast_shape(const host::BoxShadow& s, float width, float height, floa
 /// the shadow paints nothing at all (its shape is empty).
 ComPtr<ID2D1Effect> shadow_graph(ID2D1DeviceContext* dc, ID2D1DeviceContext* recorder, ID2D1SolidColorBrush* brush,
                                  ID2D1Image* box, const host::BoxShadow& s, float width, float height, float radius,
-                                 std::span<const uint8_t> shape, float bw, bool& nothing) {
-  const ShadowShape cast = cast_shape(s, width, height, radius, shape, bw);
+                                 std::span<const uint8_t> shape, float bw, bool continuous, bool& nothing) {
+  const ShadowShape cast = cast_shape(s, width, height, radius, shape, bw, continuous);
   const bool blur = s.blur_radius > 0.0f;
   ComPtr<ID2D1Effect> out;
   nothing = false;
@@ -183,26 +187,28 @@ void D2DPaintCache::paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc,
                                                border_box.height - 2.0f * bw}
                                         : border_box;
   const float rr = shape.empty() && inset ? std::max(0.0f, radius - bw) : radius;
+  const bool continuous = shape.empty() && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && rr > 0.0f;
   if (r.empty()) return;
   bind_target(rt);
   ShadowGraphs& c = inset ? shadows_[n.id].inset : shadows_[n.id].outer;
-  if (c.width != r.width || c.height != r.height || c.radius != rr || c.border_width != bw || c.shadows != n.shadows ||
+  if (c.width != r.width || c.height != r.height || c.radius != rr || c.border_width != bw || c.continuous != continuous ||
+      c.shadows != n.shadows ||
       !std::ranges::equal(c.shape, shape)) {
     ID2D1DeviceContext* rec = recorder(dc);
     if (rec == nullptr) return;
     bool empty = false;
     const ComPtr<ID2D1Image> box = shape_list(
-        rec, recorder_brush_.Get(), ShadowShape{Rect{0.0f, 0.0f, r.width, r.height}, rr, shape, bw}, kOpaqueBlack, empty);
+        rec, recorder_brush_.Get(), ShadowShape{Rect{0.0f, 0.0f, r.width, r.height}, rr, shape, bw, continuous}, kOpaqueBlack, empty);
     if (!box) {
-      if (empty) c = ShadowGraphs{r.width, r.height, rr, bw, n.shadows, {shape.begin(), shape.end()}, {}};
+      if (empty) c = ShadowGraphs{r.width, r.height, rr, bw, continuous, n.shadows, {shape.begin(), shape.end()}, {}};
       return;  // collapsed padding shape: nothing to shade; otherwise retried on the next paint
     }
-    ShadowGraphs built{r.width, r.height, rr, bw, n.shadows, {shape.begin(), shape.end()}, {}};
+    ShadowGraphs built{r.width, r.height, rr, bw, continuous, n.shadows, {shape.begin(), shape.end()}, {}};
     for (const host::BoxShadow& s : n.shadows) {
       if (s.inset != inset || (s.color >> 24u) == 0u) continue;
       bool nothing = false;
       ComPtr<ID2D1Effect> g =
-          shadow_graph(dc, rec, recorder_brush_.Get(), box.Get(), s, r.width, r.height, rr, shape, bw, nothing);
+          shadow_graph(dc, rec, recorder_brush_.Get(), box.Get(), s, r.width, r.height, rr, shape, bw, continuous, nothing);
       if (!g && !nothing) return;  // not cached: retried on the next paint
       if (g) built.effects.push_back(std::move(g));
     }
