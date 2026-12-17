@@ -9,8 +9,8 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
 use nativeview_engine::{AppFrame, RuntimeApp, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_web_auth::{box_web_auth_host_ops, MemoryAuthMode, MemoryWebAuth};
 use nativeview_web_auth_showcase::create_web_auth_surface;
 
@@ -99,7 +99,7 @@ impl WebAuthHarness {
     }
 
     fn text_of(&self, test_id: &str) -> String {
-        collect_node_text(self.store(), self.node(test_id))
+        subtree_text(self.store(), self.node(test_id), TextScope::All)
     }
 
     fn press(&mut self, test_id: &str) {
@@ -115,17 +115,6 @@ impl WebAuthHarness {
         self.app.dispatch_events(batch.as_validated());
         self.commit();
     }
-}
-
-fn collect_node_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_node_text(store, child));
-    }
-    out
 }
 
 #[test]

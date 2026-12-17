@@ -27,20 +27,10 @@ use nativeview_splash_showcase::cards::{
     CARD_ID_EVERYDAY, CARD_ID_SAVINGS, CARD_ID_TRAVEL, LAYOUT_GROUP_NAME,
 };
 use nativeview_splash_showcase::create_splash_surface;
-use nativeview_store::{Length, NodeId, NodeStore};
-use nativeview_tables::tables::{Layout, TextContent};
+use nativeview_store::{Length, NodeStore};
+use nativeview_tables::tables::Layout;
 use nativeview_tables::TestIdExt;
-
-fn collect_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_text(store, child));
-    }
-    out
-}
+use nativeview_test_support::text::{subtree_text, TextScope};
 
 fn expected_scoped_key(card_id: &str) -> Key64 {
     Key64::of(LAYOUT_GROUP_NAME).combine(Key64::of(card_id))
@@ -134,7 +124,7 @@ fn headless_splash_handoff_shared_elements_and_replay_lifecycle() {
     let diag_node = store
         .get_by_test_id("cove-splash-state")
         .expect("splash diagnostics readout");
-    let diag_text = collect_text(store, diag_node);
+    let diag_text = subtree_text(store, diag_node, TextScope::All);
     assert!(
         diag_text.contains("Splash: Hidden") && diag_text.contains("Instant"),
         "unexpected diagnostics text: {diag_text}"
@@ -160,12 +150,13 @@ fn headless_splash_handoff_shared_elements_and_replay_lifecycle() {
 
     press_test_id(app.surface_mut(), "cove-enter-btn").expect("re-enter after fade");
     app.surface_mut().commit_to(FrameId(6), &mut backend).expect("frame 6");
-    let diag_after = collect_text(
+    let diag_after = subtree_text(
         app.surface().store(),
         app.surface()
             .store()
             .get_by_test_id("cove-splash-state")
             .expect("diag readout"),
+        TextScope::All,
     );
     assert!(
         diag_after.contains("Fade 240ms"),

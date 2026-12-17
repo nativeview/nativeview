@@ -52,6 +52,7 @@ nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-assets = { path = ".", features = ["native"] }
+nativeview-test-support = { workspace = true, features = ["text"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -14,7 +14,8 @@ use nativeview_system_env::{
     box_system_env_host_ops, emit_system_env_theme_changed,
 };
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{TextContent, Typography, Visual};
+use nativeview_tables::tables::{Typography, Visual};
+use nativeview_test_support::text::{TextScope, subtree_texts};
 use nativeview_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 use nv_runtime::direct::{
     DirectDrainScratch, DirectSurfaceBinding, next_global_reload_gen, nv_runtime_direct_event_sink,
@@ -119,22 +120,15 @@ fn title_font_size(app: &CameraDemoNvApp) -> f32 {
 }
 
 fn button_label(app: &CameraDemoNvApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let node = store.get_by_test_id(test_id).expect("button must exist");
-    let mut out = String::new();
-    let mut stack = vec![node];
-    while let Some(cur) = stack.pop() {
-        if let Some(row) = store.try_row::<TextContent>(cur) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(row.text());
-        }
-        for &child in store.children(cur).iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
+    subtree_texts(
+        app.surface().store(),
+        app.surface()
+            .store()
+            .get_by_test_id(test_id)
+            .expect("button must exist"),
+        TextScope::All,
+    )
+    .join(" ")
 }
 
 #[test]

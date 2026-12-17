@@ -8,19 +8,13 @@ use nativeview_engine::devtools::{
 use nativeview_engine::Viewport;
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
 use super::*;
 use crate::MemoryFilesystem;
-
-fn store_texts(store: &NodeStore) -> Vec<String> {
-    store
-        .live_nodes()
-        .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
 
 fn find_by_test_id(store: &NodeStore, tid: &str) -> Option<nativeview_abi::NodeId> {
     store
@@ -155,7 +149,7 @@ fn surface_roundtrip_filter_toggle_and_clear_log_button() {
     });
     host.reconcile(FrameId(1));
 
-    let texts = store_texts(host.store());
+    let texts = live_texts(host.store());
     assert!(texts.iter().any(|t| t == "/mem/data/app.db"), "texts: {texts:?}");
     assert!(texts.iter().any(|t| t == "/mem/cache/out.tmp"), "texts: {texts:?}");
     assert!(texts.iter().any(|t| t == "/mem/documents"), "sandbox roots must appear: {texts:?}");
@@ -171,7 +165,7 @@ fn surface_roundtrip_filter_toggle_and_clear_log_button() {
     host.run_in_runtime(|| frame_slot.get().unwrap().set(Some(delta)));
     host.reconcile(FrameId(2));
 
-    let filtered_texts = store_texts(host.store());
+    let filtered_texts = live_texts(host.store());
     assert!(
         !filtered_texts.iter().any(|t| t == "/mem/data/app.db"),
         "non-error read must be hidden under Errors Only: {filtered_texts:?}"
@@ -193,7 +187,7 @@ fn surface_roundtrip_filter_toggle_and_clear_log_button() {
     host.reconcile(FrameId(3));
 
     assert!(rec.entries().is_empty());
-    let after_clear = store_texts(host.store());
+    let after_clear = live_texts(host.store());
     assert!(
         after_clear.iter().any(|t| t == "No failed filesystem operations."),
         "empty state expected after clear: {after_clear:?}"

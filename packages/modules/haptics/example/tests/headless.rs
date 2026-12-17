@@ -22,8 +22,8 @@ use nativeview_haptics_showcase::create_haptics_surface;
 use nativeview_haptics_showcase::state::{HAPTICS_PRESETS, TRIGGER_OPTIONS};
 use nativeview_haptics_web::HapticWebSystem;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_text, TextScope};
 
 struct HapticsHarness {
     app: ReactiveRuntimeApp,
@@ -102,7 +102,7 @@ impl HapticsHarness {
 
     fn text_of(&self, test_id: &str) -> String {
         let id = self.node(test_id);
-        collect_text(self.store(), id)
+        subtree_text(self.store(), id, TextScope::All)
     }
 
     fn dispatch_press(&mut self, test_id: &str) {
@@ -140,17 +140,6 @@ impl HapticsHarness {
         self.app.dispatch_events(batch.as_validated());
         self.commit();
     }
-}
-
-fn collect_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_text(store, child));
-    }
-    out
 }
 
 #[test]

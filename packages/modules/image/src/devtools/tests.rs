@@ -10,7 +10,8 @@ use nativeview_engine::Viewport;
 use nativeview_media_fit::{ImageFit, ImageSampling};
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -134,12 +135,7 @@ fn image_plugin_surface_view_roundtrip_and_node_inspector_section() {
     host.reconcile(FrameId(1));
 
     let has_text = |surface: &ReactiveSurface, needle: &str| {
-        surface.store().live_nodes().any(|id| {
-            surface
-                .store()
-                .try_row::<TextContent>(id)
-                .is_some_and(|t| t.text().contains(needle))
-        })
+        live_texts(surface.store()).iter().any(|t| t.contains(needle))
     };
     assert!(has_text(&host, "https://cdn.example.com/hero.png"));
     assert!(has_text(&host, "256x128"));

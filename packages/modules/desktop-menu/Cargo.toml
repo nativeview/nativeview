@@ -49,7 +49,7 @@ harness = false
 
 [dev-dependencies]
 nativeview-desktop-menu = { workspace = true, features = ["native"] }
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 
 [lints]
 workspace = true

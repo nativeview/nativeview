@@ -8,23 +8,13 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
 use nativeview_filesystem_showcase::app::FilesystemShowcaseApp;
 use nativeview_filesystem_showcase::desktop::FilesystemDesktopBridge;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nv_runtime::direct::DirectHostPump;
 
 static GLOBAL_OPS_LOCK: Mutex<()> = Mutex::new(());
 
 fn text_of(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let id = app
-        .surface()
-        .store()
-        .get_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    app.surface()
-        .store()
-        .try_row::<TextContent>(id)
-        .map(|r| r.text().to_owned())
-        .unwrap_or_default()
+    app.surface().store().text_by_test_id(test_id).expect("node with test_id must exist").to_owned()
 }
 
 #[test]

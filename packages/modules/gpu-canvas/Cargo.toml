@@ -51,7 +51,7 @@ nativeview-view = { workspace = true, optional = true }
 [dev-dependencies]
 nativeview-graph-layout = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

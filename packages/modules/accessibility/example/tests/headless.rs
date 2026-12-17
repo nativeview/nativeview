@@ -9,20 +9,11 @@ use nativeview_accessibility_showcase::state::run_live_accesskit_audit;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
-use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, AriaTriState, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, AriaTriState};
 use nativeview_tables::TestIdExt;
 
 fn a11y_text(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let id = app
-        .surface()
-        .store()
-        .get_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    app.surface()
-        .store()
-        .try_row::<TextContent>(id)
-        .map(|r| r.text().to_owned())
-        .unwrap_or_default()
+    app.surface().store().text_by_test_id(test_id).expect("node with test_id must exist").to_owned()
 }
 
 #[test]

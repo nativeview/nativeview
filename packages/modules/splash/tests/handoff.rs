@@ -24,16 +24,9 @@ use nativeview_splash::{
     box_splash_host_ops, provide_splash_backend, MemorySplash, NvModSplashHostOps, SplashBackend,
     SplashExit, SplashHandoff, SplashMetrics, SplashState,
 };
-use nativeview_tables::tables::{register_core_tables, TextContent};
+use nativeview_tables::tables::register_core_tables;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::{Node, ReactiveSurface, Text};
-
-fn surface_texts(surface: &ReactiveSurface) -> Vec<String> {
-    surface
-        .store()
-        .live_nodes()
-        .filter_map(|id| surface.store().try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
 
 struct TestDirectHost {
     ops: OwnedHostOps<NvModSplashHostOps>,
@@ -101,7 +94,7 @@ fn instant_shared_element_handoff_dismisses_post_paint_not_mid_reconcile() {
     assert!(mem.auto_hide_prevented());
     assert_eq!(mem.prevent_auto_hide_calls(), 1);
     assert_eq!(seen_metrics.get(), Some(expected_metrics));
-    assert_eq!(surface_texts(&surface), vec!["InAppSplash"]);
+    assert_eq!(live_texts(surface.store()), vec!["InAppSplash"]);
     assert_eq!(mem.state(), Ok(SplashState::Visible));
     assert_eq!(mem.hide_calls(), 0);
     assert_eq!(surface.tick_demand(0), TickDemand::NextFrame);
@@ -121,7 +114,7 @@ fn instant_shared_element_handoff_dismisses_post_paint_not_mid_reconcile() {
         ready_slot.get().unwrap().set(true);
     }
     surface.reconcile(FrameId(2));
-    assert_eq!(surface_texts(&surface), vec!["MainContent"]);
+    assert_eq!(live_texts(surface.store()), vec!["MainContent"]);
     assert_eq!(surface.tick_demand(32), TickDemand::Idle);
     assert_eq!(mem.hide_calls(), 1);
 
@@ -131,7 +124,7 @@ fn instant_shared_element_handoff_dismisses_post_paint_not_mid_reconcile() {
         ready_slot.get().unwrap().set(false);
     }
     surface.reconcile(FrameId(3));
-    assert_eq!(surface_texts(&surface), vec!["InAppSplash"]);
+    assert_eq!(live_texts(surface.store()), vec!["InAppSplash"]);
     assert_eq!(mem.hide_calls(), 1);
 
     {
@@ -139,7 +132,7 @@ fn instant_shared_element_handoff_dismisses_post_paint_not_mid_reconcile() {
         ready_slot.get().unwrap().set(true);
     }
     surface.reconcile(FrameId(4));
-    assert_eq!(surface_texts(&surface), vec!["MainContent"]);
+    assert_eq!(live_texts(surface.store()), vec!["MainContent"]);
     assert_eq!(mem.hide_calls(), 1);
 }
 
@@ -165,7 +158,7 @@ fn fade_handoff_holds_native_splash_until_ready_then_hides_post_paint() {
     assert_eq!(mem.state(), Ok(SplashState::Visible));
     assert_eq!(mem.hide_calls(), 0);
     assert_eq!(surface.tick_demand(0), TickDemand::Idle);
-    assert!(surface_texts(&surface).is_empty());
+    assert!(live_texts(surface.store()).is_empty());
 
     // Frame 2 (`ready == true`): content mounts; `hide(Fade(240))` deferred to post-paint tick.
     {
@@ -173,7 +166,7 @@ fn fade_handoff_holds_native_splash_until_ready_then_hides_post_paint() {
         ready_slot.get().unwrap().set(true);
     }
     surface.reconcile(FrameId(2));
-    assert_eq!(surface_texts(&surface), vec!["AppHome"]);
+    assert_eq!(live_texts(surface.store()), vec!["AppHome"]);
     assert_eq!(mem.hide_calls(), 0);
     assert_eq!(surface.tick_demand(16), TickDemand::NextFrame);
 
@@ -211,7 +204,7 @@ fn ready_already_true_on_frame_zero_for_both_modes() {
     });
     surface_a.reconcile(FrameId(1));
     assert_eq!(splash_renders.get(), 0);
-    assert_eq!(surface_texts(&surface_a), vec!["ImmediateContent"]);
+    assert_eq!(live_texts(surface_a.store()), vec!["ImmediateContent"]);
     assert_eq!(mem_instant.hide_calls(), 0);
     assert!(surface_a.tick(16));
     assert_eq!(mem_instant.hide_calls(), 1);

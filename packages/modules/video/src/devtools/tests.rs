@@ -8,19 +8,13 @@ use nativeview_engine::devtools::{
 use nativeview_engine::Viewport;
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
 use super::*;
 use crate::{MemoryVideo, VideoBackend, VideoEvent, VideoPlayerConfig, VideoResizeMode};
-
-fn store_texts(store: &NodeStore) -> Vec<String> {
-    store
-        .live_nodes()
-        .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
 
 fn find_by_test_id(store: &NodeStore, tid: &str) -> Option<NodeId> {
     store
@@ -185,7 +179,7 @@ fn surface_roundtrip_clear_log_and_node_attached_inspector_section() {
     });
     inspector_host.reconcile(FrameId(1));
 
-    let node_texts = store_texts(inspector_host.store());
+    let node_texts = live_texts(inspector_host.store());
     assert!(node_texts.iter().any(|t| t == "Video Player"), "node_texts: {node_texts:?}");
     assert!(node_texts.iter().any(|t| t == "PLAYING"), "status badge: {node_texts:?}");
     assert!(node_texts.iter().any(|t| t == "MUTED"), "muted badge: {node_texts:?}");
@@ -214,7 +208,7 @@ fn surface_roundtrip_clear_log_and_node_attached_inspector_section() {
     });
     host.reconcile(FrameId(1));
 
-    let tab_texts = store_texts(host.store());
+    let tab_texts = live_texts(host.store());
     assert!(tab_texts.iter().any(|t| t == "PLAYING"), "tab_texts: {tab_texts:?}");
     assert!(
         tab_texts.iter().any(|t| t == "https://cdn.nv.dev/clip.mp4"),
@@ -233,7 +227,7 @@ fn surface_roundtrip_clear_log_and_node_attached_inspector_section() {
     host.reconcile(FrameId(2));
 
     assert!(rec.log().is_empty());
-    let after_clear = store_texts(host.store());
+    let after_clear = live_texts(host.store());
     assert!(
         after_clear.iter().any(|t| t == "No playback events recorded."),
         "empty log state expected: {after_clear:?}"

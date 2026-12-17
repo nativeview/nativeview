@@ -23,9 +23,8 @@ use nativeview_camera::{
     emit_camera_thermal_state_changed,
 };
 use nativeview_engine::{NvApp, WakeBridge};
-use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::{test_id_text, TextScope};
 use nv_runtime::direct::{
     DirectDrainScratch, DirectSurfaceBinding, next_global_reload_gen, nv_runtime_direct_event_sink,
 };
@@ -76,35 +75,7 @@ fn press_button(
 }
 
 fn text_of(app: &CameraDemoNvApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let node = store
-        .get_by_test_id(test_id)
-        .expect("expected node with test_id");
-    if let Some(row) = store.try_row::<TextContent>(node) {
-        let s = row.text();
-        if !s.is_empty() {
-            return s.to_owned();
-        }
-    }
-    collect_subtree_text(store, node)
-}
-
-fn collect_subtree_text(store: &nativeview_store::NodeStore, node: NodeId) -> String {
-    let mut out = String::new();
-    let mut stack = vec![node];
-    while let Some(cur) = stack.pop() {
-        if let Some(row) = store.try_row::<TextContent>(cur) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(row.text());
-        }
-        let children = store.children(cur);
-        for &child in children.iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
+    test_id_text(app.surface().store(), test_id, TextScope::All)
 }
 
 fn preview_row(

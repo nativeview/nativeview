@@ -24,22 +24,10 @@ use nativeview_clipboard_showcase::create_clipboard_surface;
 use nativeview_clipboard_showcase::desktop::{
     global_direct_env, run_clipboard_smoke, ClipboardDesktopBridge, WINDOW_HEIGHT, WINDOW_WIDTH,
 };
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_text, TextScope};
 
 static GLOBAL_CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
-
-fn collect_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_text(store, child));
-    }
-    out
-}
 
 #[test]
 fn skia_headless_smoke_renders_and_exercises_clipboard_transitions() {
@@ -180,7 +168,7 @@ fn clipboard_desktop_bridge_registers_exercises_app_and_unregisters_direct_ffi_o
         .get_by_test_id("clipboard-plain-readout")
         .expect("clipboard-plain-readout exists");
     assert_eq!(
-        collect_text(app.surface().store(), readout_id),
+        subtree_text(app.surface().store(), readout_id, TextScope::All),
         "Plain: Hello, Native View! 🚀"
     );
 

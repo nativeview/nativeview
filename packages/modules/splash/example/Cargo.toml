@@ -54,6 +54,7 @@ nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
 nativeview-splash-skia = { path = "../skia" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-test-support = { path = "../../../tools/test-support", features = ["text"] }
 nativeview-backend-headless = { path = "../../../backends/headless" }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 usvg = { version = "0.51", default-features = false }

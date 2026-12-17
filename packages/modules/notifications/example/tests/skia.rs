@@ -23,22 +23,11 @@ use nativeview_notifications_showcase::desktop::{
     NotificationsDesktopBridge, WINDOW_HEIGHT, WINDOW_WIDTH, global_direct_env,
     run_notifications_smoke,
 };
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::{TextScope, subtree_text};
 
 static GLOBAL_NOTIFICATIONS_LOCK: Mutex<()> = Mutex::new(());
-
-fn collect_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_text(store, child));
-    }
-    out
-}
 
 #[test]
 fn skia_headless_smoke_renders_and_exercises_notification_transitions() {
@@ -182,7 +171,7 @@ fn notifications_desktop_bridge_registers_exercises_app_and_unregisters_direct_f
         .get_by_test_id("notifications-delivered-readout")
         .expect("notifications-delivered-readout exists");
     assert_eq!(
-        collect_text(app.surface().store(), readout_id),
+        subtree_text(app.surface().store(), readout_id, TextScope::All),
         "Delivered: chat-alex"
     );
 

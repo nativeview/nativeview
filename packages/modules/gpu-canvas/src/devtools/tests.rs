@@ -8,7 +8,8 @@ use nativeview_engine::devtools::{
 use nativeview_engine::Viewport;
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -129,12 +130,7 @@ fn gpu_canvas_plugin_surface_view_roundtrip_and_node_inspector_section() {
     host.reconcile(FrameId(1));
 
     let has_text = |surface: &ReactiveSurface, needle: &str| {
-        surface.store().live_nodes().any(|id| {
-            surface
-                .store()
-                .try_row::<TextContent>(id)
-                .is_some_and(|t| t.text().contains(needle))
-        })
+        live_texts(surface.store()).iter().any(|t| t.contains(needle))
     };
     assert!(has_text(&host, "surface_id=7"));
     assert!(has_text(&host, "960 verts"));

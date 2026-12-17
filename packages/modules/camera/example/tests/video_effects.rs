@@ -13,8 +13,8 @@ use nativeview_engine::{NvApp, WakeBridge};
 use nv_runtime::direct::{
     next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
 };
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 
 use nativeview_camera_demo::{create_camera_demo_app, CameraDemoNvApp};
 
@@ -74,22 +74,15 @@ fn press_button(
 }
 
 fn text_of(app: &CameraDemoNvApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let node = store.get_by_test_id(test_id).expect("expected test_id");
-    let mut out = String::new();
-    let mut stack = vec![node];
-    while let Some(cur) = stack.pop() {
-        if let Some(row) = store.try_row::<TextContent>(cur) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(row.text());
-        }
-        for &child in store.children(cur).iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
+    subtree_texts(
+        app.surface().store(),
+        app.surface()
+            .store()
+            .get_by_test_id(test_id)
+            .expect("expected test_id"),
+        TextScope::All,
+    )
+    .join(" ")
 }
 
 #[test]

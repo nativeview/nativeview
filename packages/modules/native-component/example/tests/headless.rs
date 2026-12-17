@@ -19,18 +19,10 @@ use nativeview_example_native_component::rating_card::{self, RatingCardRateEvent
 use nativeview_example_native_component::{RATING_CARD_ELEMENT_TAG, UNREGISTERED_COMPONENT_NAME};
 use nativeview_native_component::{placeholder_label, NativeComponent, NativeComponentProps};
 use nativeview_native_component_web::NativeComponentWebSystem;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 
 fn node_text(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let id = store
-        .get_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    store
-        .try_row::<TextContent>(id)
-        .map(|row| row.text().to_owned())
-        .unwrap_or_default()
+    app.surface().store().text_by_test_id(test_id).expect("node with test_id must exist").to_owned()
 }
 
 fn custom_event(node: nativeview_store::NodeId, name: &str, data: &[u8]) -> EventBatchBuf {

@@ -4517,6 +4517,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-view",
  "nativeview-workspace-hack",
  "sha2 0.11.3",

@@ -15,7 +15,8 @@ use nativeview_storage::{
     StorageDevToolsTarget, STORAGE_DEVTOOLS_PLUGIN_ID,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -73,21 +74,8 @@ impl MirroredPluginHarness {
         }
     }
 
-    fn all_texts(&self) -> Vec<String> {
-        self.host
-            .store()
-            .live_nodes()
-            .filter_map(|id| {
-                self.host
-                    .store()
-                    .try_row::<TextContent>(id)
-                    .map(|t| t.text().to_owned())
-            })
-            .collect()
-    }
-
     fn has_text_containing(&self, needle: &str) -> bool {
-        self.all_texts().iter().any(|t| t.contains(needle))
+        live_texts(self.host.store()).iter().any(|t| t.contains(needle))
     }
 
     fn click_test_id(&mut self, plugin: &mut dyn DevToolsPlugin, test_id: &str) {

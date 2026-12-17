@@ -16,7 +16,6 @@ use nativeview_engine::{TickDemand, Viewport};
 use nativeview_gestures_showcase::GestureShowcaseApp;
 use nativeview_gestures_showcase::state::LIFT_MS;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::TextContent;
 
 type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 
@@ -38,9 +37,7 @@ fn lab() -> Session {
 }
 
 fn text(s: &Session, test_id: &str) -> String {
-    let store = s.store();
-    let id = store.get_by_test_id(test_id).expect(test_id);
-    store.try_row::<TextContent>(id).map(|r| r.text().to_owned()).unwrap_or_default()
+    s.store().text_by_test_id(test_id).expect(test_id).to_owned()
 }
 
 fn center(s: &Session, test_id: &str) -> (f32, f32) {

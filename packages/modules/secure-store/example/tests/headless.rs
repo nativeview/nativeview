@@ -9,23 +9,13 @@ use nativeview_backend_skia_desktop::press_test_id;
 use nativeview_secure_store::SecureStoreBackend as _;
 use nativeview_secure_store_showcase::app::SecureStoreShowcaseApp;
 use nativeview_secure_store_showcase::desktop::SecureStoreDesktopBridge;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nv_runtime::direct::DirectHostPump;
 
 static GLOBAL_OPS_LOCK: Mutex<()> = Mutex::new(());
 
 fn text_of(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let id = app
-        .surface()
-        .store()
-        .get_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    app.surface()
-        .store()
-        .try_row::<TextContent>(id)
-        .map(|r| r.text().to_owned())
-        .unwrap_or_default()
+    app.surface().store().text_by_test_id(test_id).expect("node with test_id must exist").to_owned()
 }
 
 #[test]

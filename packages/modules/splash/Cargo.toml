@@ -83,7 +83,7 @@ nativeview-reactive = { workspace = true }
 nativeview-splash = { path = ".", features = ["view"] }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-view = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

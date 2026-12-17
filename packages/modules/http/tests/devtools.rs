@@ -18,7 +18,8 @@ use nativeview_http::{
 };
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::has_live_text;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -49,12 +50,6 @@ fn make_ctx(store: &NodeStore) -> PluginInspectContext<'_> {
         selected_node: None,
         dark_mode: true,
     }
-}
-
-fn store_has_text(store: &NodeStore, expected: &str) -> bool {
-    store
-        .live_nodes()
-        .any(|id| store.try_row::<TextContent>(id).is_some_and(|t| t.text() == expected))
 }
 
 fn click_test_id(
@@ -289,14 +284,14 @@ fn http_devtools_plugin_headless_and_ui_roundtrip() {
     });
     host.reconcile(FrameId(1));
 
-    assert!(store_has_text(host.store(), "Total: 2"));
-    assert!(store_has_text(host.store(), "https://api.nv.dev/users"));
-    assert!(store_has_text(host.store(), "https://api.nv.dev/orders"));
+    assert!(has_live_text(host.store(), "Total: 2"));
+    assert!(has_live_text(host.store(), "https://api.nv.dev/users"));
+    assert!(has_live_text(host.store(), "https://api.nv.dev/orders"));
 
     // Click Offline toggle in mirrored UI -> mutates recorder state immediately.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-offline", 2);
     assert!(rec.is_offline());
-    assert!(store_has_text(host.store(), "OFFLINE"));
+    assert!(has_live_text(host.store(), "OFFLINE"));
 
     // Click 250ms, 1000ms, and 0ms latency presets.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-lat-250", 3);
@@ -312,13 +307,13 @@ fn http_devtools_plugin_headless_and_ui_roundtrip() {
 
     // Click Errors Only -> hides 200 GET row, keeps 503 POST row.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-errors-only", 7);
-    assert!(!store_has_text(host.store(), "https://api.nv.dev/users"));
-    assert!(store_has_text(host.store(), "https://api.nv.dev/orders"));
+    assert!(!has_live_text(host.store(), "https://api.nv.dev/users"));
+    assert!(has_live_text(host.store(), "https://api.nv.dev/orders"));
 
     // Click Clear -> empties recorder and updates UI summary to Total: 0.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-clear", 8);
     assert!(rec.is_empty());
-    assert!(store_has_text(host.store(), "Total: 0"));
+    assert!(has_live_text(host.store(), "Total: 0"));
 
     // Headless invoke actions toggle controls back cleanly and reject invalid args.
     plugin

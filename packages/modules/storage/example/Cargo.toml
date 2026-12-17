@@ -47,6 +47,7 @@ nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-test-support = { path = "../../../tools/test-support", features = ["text"] }
 nativeview-backend-headless = { path = "../../../backends/headless" }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
 nativeview-engine = { path = "../../../core/engine" }

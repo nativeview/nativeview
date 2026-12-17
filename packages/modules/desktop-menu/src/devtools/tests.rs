@@ -9,7 +9,8 @@ use nativeview_engine::devtools::{
 use nativeview_engine::Viewport;
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -18,13 +19,6 @@ use crate::{
     DesktopMenuBackend, DesktopMenuEvent, MemoryDesktopMenu, MenuBuilder, MenuEventSource,
     PredefinedMenuRole, TrayIconSpec,
 };
-
-fn store_texts(store: &NodeStore) -> Vec<String> {
-    store
-        .live_nodes()
-        .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
 
 fn find_by_test_id(store: &NodeStore, tid: &str) -> Option<nativeview_abi::NodeId> {
     store
@@ -182,7 +176,7 @@ fn surface_roundtrip_one_click_trigger_and_clear_log() {
     });
     host.reconcile(FrameId(1));
 
-    let texts = store_texts(host.store());
+    let texts = live_texts(host.store());
     assert!(texts.iter().any(|t| t == "Save (#10)"), "texts: {texts:?}");
     assert!(texts.iter().any(|t| t == "CmdOrCtrl+S"), "accelerator must show: {texts:?}");
     assert!(texts.iter().any(|t| t == "CHECKED"), "checked state must show: {texts:?}");
@@ -203,7 +197,7 @@ fn surface_roundtrip_one_click_trigger_and_clear_log() {
     host.reconcile(FrameId(2));
 
     assert_eq!(fired.lock().unwrap().len(), 1);
-    let after_trigger = store_texts(host.store());
+    let after_trigger = live_texts(host.store());
     assert!(
         after_trigger.iter().any(|t| t == "#1 Save (id=10)"),
         "activation log must update live: {after_trigger:?}"
@@ -221,7 +215,7 @@ fn surface_roundtrip_one_click_trigger_and_clear_log() {
     host.reconcile(FrameId(3));
 
     assert!(rec.log().is_empty());
-    let after_clear = store_texts(host.store());
+    let after_clear = live_texts(host.store());
     assert!(
         after_clear
             .iter()

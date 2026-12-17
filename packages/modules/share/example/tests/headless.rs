@@ -12,20 +12,9 @@ use nativeview_engine::{RuntimeApp as _, StoreBackend, Viewport};
 use nativeview_share::{box_share_host_ops, MemoryShare, ShareOutcome, ShareResult};
 use nativeview_share_showcase::create_share_surface;
 use nativeview_share_showcase::desktop::pump_direct_state;
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
+use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
-
-fn collect_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_text(store, child));
-    }
-    out
-}
+use nativeview_test_support::text::{subtree_text, TextScope};
 
 #[test]
 fn headless_share_showcase_exercises_completed_validation_and_dismissed() {
@@ -52,7 +41,7 @@ fn headless_share_showcase_exercises_completed_validation_and_dismissed() {
         .store()
         .get_by_test_id("badge-can-share")
         .expect("can-share badge");
-    assert_eq!(collect_text(app.surface().store(), cap_id), "Can Share: Yes");
+    assert_eq!(subtree_text(app.surface().store(), cap_id, TextScope::All), "Can Share: Yes");
 
     press_test_id(app.surface_mut(), "action-share").expect("press action-share");
     pump_direct_state(&mut app, &direct);
@@ -63,7 +52,7 @@ fn headless_share_showcase_exercises_completed_validation_and_dismissed() {
         .get_by_test_id("share-outcome-readout")
         .expect("outcome readout");
     assert_eq!(
-        collect_text(app.surface().store(), readout_id),
+        subtree_text(app.surface().store(), readout_id, TextScope::All),
         "Outcome: Completed (activity: memory.share)"
     );
 
@@ -72,7 +61,7 @@ fn headless_share_showcase_exercises_completed_validation_and_dismissed() {
     pump_direct_state(&mut app, &direct);
     app.surface_mut().commit_to(FrameId(3), &mut backend).expect("frame 3");
     assert_eq!(
-        collect_text(app.surface().store(), readout_id),
+        subtree_text(app.surface().store(), readout_id, TextScope::All),
         "Outcome: ValidationError"
     );
 
@@ -85,7 +74,7 @@ fn headless_share_showcase_exercises_completed_validation_and_dismissed() {
     pump_direct_state(&mut app, &direct);
     app.surface_mut().commit_to(FrameId(4), &mut backend).expect("frame 4");
     assert_eq!(
-        collect_text(app.surface().store(), readout_id),
+        subtree_text(app.surface().store(), readout_id, TextScope::All),
         "Outcome: Dismissed"
     );
 }

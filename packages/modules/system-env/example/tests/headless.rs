@@ -19,8 +19,8 @@ use nativeview_system_env::{
 use nativeview_system_env_showcase::create_system_env_surface;
 use nativeview_system_env_showcase::desktop::SystemEnvDesktopBridge;
 use nativeview_system_env_showcase::state::MemorySystemEnvHandle;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
 
 static HEADLESS_GLOBAL_OPS_LOCK: Mutex<()> = Mutex::new(());
@@ -124,7 +124,7 @@ impl SystemEnvHarness {
 
     fn text_of(&self, test_id: &str) -> String {
         let id = self.node(test_id);
-        gather_node_text(self.store(), id)
+        subtree_text(self.store(), id, TextScope::All)
     }
 
     fn press(&mut self, test_id: &str) {
@@ -140,17 +140,6 @@ impl SystemEnvHarness {
         self.app.dispatch_events(batch.as_validated());
         self.commit();
     }
-}
-
-fn gather_node_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&gather_node_text(store, child));
-    }
-    out
 }
 
 #[test]

@@ -15,8 +15,8 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_engine::RuntimeApp;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{test_id_text, TextScope};
 use nativeview_video::{
     MemoryVideo, VideoPlayer, VideoResizeMode, EVENT_READY, NV_MOD_VIDEO_SERVICE_ID,
 };
@@ -28,20 +28,7 @@ use nv_runtime::direct::DirectHostPump;
 static HEADLESS_VIDEO_LOCK: Mutex<()> = Mutex::new(());
 
 fn video_node_text(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let id = store
-        .find_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    let mut out = String::new();
-    if let Some(row) = store.try_row::<TextContent>(id) {
-        out.push_str(row.text());
-    }
-    for &child in store.children(id) {
-        if let Some(row) = store.try_row::<TextContent>(child) {
-            out.push_str(row.text());
-        }
-    }
-    out
+    test_id_text(app.surface().store(), test_id, TextScope::All)
 }
 
 #[test]

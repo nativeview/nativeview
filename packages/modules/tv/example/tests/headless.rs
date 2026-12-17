@@ -5,21 +5,11 @@ use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_tv_showcase::app::TvShowcaseApp;
 
 fn tv_text(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let id = app
-        .surface()
-        .store()
-        .get_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    app.surface()
-        .store()
-        .try_row::<TextContent>(id)
-        .map(|r| r.text().to_owned())
-        .unwrap_or_default()
+    app.surface().store().text_by_test_id(test_id).expect("node with test_id must exist").to_owned()
 }
 
 #[test]

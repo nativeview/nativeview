@@ -15,9 +15,9 @@ use nativeview_blur_showcase::state::{
 };
 use nativeview_blur_web::BlurWebSystem;
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_store::{NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::TextContent;
+use nativeview_store::{NodeStore, NvTable};
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_view::ReactiveSurface;
 
 struct BlurHarness {
@@ -92,7 +92,7 @@ impl BlurHarness {
         let node = store
             .find_by_test_id(test_id)
             .expect("text test_id must exist");
-        collect_subtree_text(store, node)
+        subtree_text(store, node, TextScope::All)
     }
 
     fn blur_card_inline_style(&self) -> String {
@@ -122,17 +122,6 @@ impl BlurHarness {
             .expect("closing quote for blur-surface-card style attribute");
         open_tag[style_start..style_end].to_owned()
     }
-}
-
-fn collect_subtree_text(store: &NodeStore, id: NodeId) -> String {
-    let mut out = String::new();
-    if let Some(tc) = store.try_row::<TextContent>(id) {
-        out.push_str(tc.text());
-    }
-    for &child in store.children(id) {
-        out.push_str(&collect_subtree_text(store, child));
-    }
-    out
 }
 
 #[test]

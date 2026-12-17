@@ -13,20 +13,10 @@ use nativeview_linking_showcase::app::LinkingShowcaseApp;
 use nativeview_linking_showcase::desktop::LinkingDesktopBridge;
 use nativeview_linking_showcase::state::DEMO_INBOX_URL;
 use nativeview_linking_web::install_linking_web;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 
 fn text_of(app: &ReactiveRuntimeApp, test_id: &str) -> String {
-    let id = app
-        .surface()
-        .store()
-        .get_by_test_id(test_id)
-        .expect("node with test_id must exist");
-    app.surface()
-        .store()
-        .try_row::<TextContent>(id)
-        .map(|r| r.text().to_owned())
-        .unwrap_or_default()
+    app.surface().store().text_by_test_id(test_id).expect("node with test_id must exist").to_owned()
 }
 
 #[test]
