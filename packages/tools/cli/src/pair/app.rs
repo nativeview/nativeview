@@ -17,6 +17,11 @@ pub(crate) trait PairedApp {
     /// client's browser close watchers close the overlay natively, reporting the bridged `close`
     /// upstream ([INV:close-request-single-path]).
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult;
+    /// Delivers an `NvHostEventBatch` (the paired host's window state: host environment,
+    /// insets), returning `true` when the app must re-render.
+    fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool {
+        false
+    }
     fn set_props(&mut self, _entries: &[NvMapEntry]) -> bool {
         false
     }
@@ -67,6 +72,9 @@ impl PairedApp for PairedHotApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
         let dirty = self.instance.dispatch_events(events);
         DispatchResult::from_parts(dirty, self.instance.take_close_request(), self.instance.take_key_outcome())
+    }
+    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        self.instance.dispatch_host_events(batch)
     }
     fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
         self.instance.set_props(entries)

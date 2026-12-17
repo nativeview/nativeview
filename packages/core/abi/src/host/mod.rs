@@ -58,6 +58,9 @@ impl fmt::Display for HostRequestId {
 pub mod batch;
 #[cfg(test)]
 mod tests;
+pub mod window_state;
+
+pub use window_state::{LatchIntercept, WindowStateLatch};
 
 pub use batch::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,

@@ -525,16 +525,29 @@ pub fn run_paired_desktop_preview_with_bridge(pair_config: PairConnectConfig, op
     DesktopWindowHost::new_paired_with_bridge(pair_config, options, host_bridge)?.run()
 }
 
+/// How long a paired headless screenshot waits for one more remote frame before it treats the
+/// remote app as settled.
+const PAIRED_SCREENSHOT_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Headlessly connects to a remote `nv pair` server using [`MinimalDesktopHostBridge`],
-/// rasterizes Frame 1 to PNG or `P6` PPM, and disconnects cleanly.
+/// rasterizes the settled remote scene to PNG or `P6` PPM, and disconnects cleanly.
 pub fn render_paired_headless_screenshot(pair_config: PairConnectConfig, options: DesktopPreviewOptions, screenshot_path: PathBuf) -> Result<(), DesktopHostError> {
     render_paired_headless_screenshot_with_bridge(pair_config, options, screenshot_path, MinimalDesktopHostBridge::new())
 }
 
-/// Headlessly connects to a remote `nv pair` server using `host_bridge`, rasterizes Frame 1 to
-/// PNG or `P6` PPM, and disconnects cleanly.
+/// Headlessly connects to a remote `nv pair` server using `host_bridge`, rasterizes the settled
+/// remote scene to PNG or `P6` PPM, and disconnects cleanly.
+///
+/// Frame 1 is what the remote app rendered before this client connected. The connection itself
+/// changes the app (this host's viewport and host environment go upstream), so the screenshot
+/// waits until the remote frames go quiet for [`PAIRED_SCREENSHOT_QUIET`], within the pair
+/// config's initial frame timeout.
 pub fn render_paired_headless_screenshot_with_bridge(pair_config: PairConnectConfig, options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
+    let deadline = std::time::Instant::now() + pair_config.initial_frame_timeout;
     let mut host = DesktopWindowHost::new_paired_with_bridge(pair_config, options, host_bridge)?;
+    while std::time::Instant::now() < deadline && host.session_mut().app_mut().wait_for_frame(PAIRED_SCREENSHOT_QUIET).is_ok() {
+        host.session_mut().ingest_frame()?;
+    }
     host.session_mut().write_screenshot(&screenshot_path)?;
     host.session_mut().app_mut().disconnect();
     Ok(())

@@ -4,6 +4,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+<<<<<<< HEAD
 ## SwiftUI presents native popovers and context menus
 
 - SwiftUI on macOS, iOS and visionOS now presents `NATIVE` popover overlays itself: `NSPopover` on macOS, `UIPopoverPresentationController` on iOS / visionOS (staying a popover in compact width). The OS popover hosts the overlay subtree the way the AppKit portal hosts its view: the subtree painted at its own origin, its native controls (segmented controls, switches, ...), selectable text, VoiceOver elements, and raw pointer input mapped back to surface coordinates. The top-layer canvas no longer draws or hit-captures it. A light dismiss or Escape closes it through the same non-bubbling `close` as an in-canvas light dismiss. `pushHostEnvironment` declares `NV_HOST_CAP_NATIVE_OVERLAY` on those platforms (tvOS and watchOS keep drawing popovers).
@@ -21,6 +22,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - `nativeview-cargo` (`packages/tools/cargo`): `find_workspace_root` and the Cargo JSON artifact parsers (`parse_lib_artifact`, `parse_cdylib_artifact`, `parse_bin_artifact` with `ArtifactOwner::{PackageId, Name}`). It replaces the copies in `nativeview-cli`, `nativeview-test-support`, `nativeview-golden` and the docs-site build binary.
 - `nativeview-ui` tests: `UiHarness::mirrored_to_web` replaces the private dual-backend harness of `tier1_foundations`, and `subtree_text` with a `TextScope` (`All`, `Accessible`, `Visible`) replaces the test-local text collectors.
 - `docs/*.md`: about 200 inline-code paths and Markdown links that pointed at moved or deleted files now point at the current files, or are plain text when the file is gone. The UPSTREAM entry for the removed UDP transport is gone. The docs link test (`nativeview-docs` `docs_repo_path_links_resolve_to_existing_files`) now also covers `docs/*.md`, including relative Markdown links.
+=======
+## Paired apps follow the thin client's host (`NvWireKind::HostEvents`)
+
+- The pairing protocol carried no host events, so a remote app never learned the toolkit or realized tables of the host that renders it: on every `nv://pair` thin client its controls stayed drawn, and insets never arrived either.
+- `NvWireKind::HostEvents = 20` (`Control`, client to server) carries an `NvHostEventBatch` of `SERVICE_WINDOW` state: `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, safe-area and keyboard insets. `NvWireClientSession::encode_host_events` (sans-I/O, Web) and `ReconnectingWireClient::send_host_events` encode it.
+- The runtime's window latch moved to `nativeview-abi` as `WindowStateLatch` (`try_intercept`, new `ingest_batch`, `rearm`, `drain_into`), so the runtime host router, the thin clients and `nv pair` share one latest-wins state machine. Each client sends the latched state when a session starts (connect and every reconnect) and again on each change; unchanged reports are not resent.
+- Thin clients: native hosts through `SurfaceRuntime` (`pair_connect`) forward what they push with `push_host_event` (the tick drains the host router's latch into the session instead of a local app); the Skia shell's `PairReplicaClient::report_host_events` receives the Skia backend's environment (`DesktopApp::dispatch_host_batch`); the Web thin client (`PairedWebSession`) sends its `WebBackend` environment on every handshake.
+- `nv pair` latches what its peers report (latest wins across peers), hands it to the app through `PairedApp::dispatch_host_events` (the `cdylib`'s `dispatch_host_events`), re-renders, and replays it to the app after a `cdylib` reload.
+- Tests: `pair_integration::host_events` over a real pair session (`SurfaceRuntime`: state on connect, environment first, no resend of an unchanged report, only the changed record, replay of the latest state after a server restart; `PairReplicaClient`: only window state forwarded, replay on reconnect); `nv pair` `host_events_tests` (a live `SurfaceRuntime` client's AppKit report reaches the app and its re-rendered frame reaches the client, a second peer's Skia report wins, a reload replays it); the Web pair e2e (`HostEvents` with `NV_HOST_TOOLKIT_WEB_DOM` and the backend's tables right after the handshake); `WindowStateLatch::ingest_batch`.
+>>>>>>> a9bc78623a (feat(wire,runtime,cli): forward the thin client's host window state to paired apps)
 
 ## Server rendering targets the Web DOM host environment
 
@@ -28,6 +39,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - The SSR mount (`flush_reactive_until_quiescent`, shared by `ReactiveSsr::render_to_string*`, the Hyper streaming paths and the WASI Preview 2 handlers) now roots the app's traits in `PlatformOs::Web` and applies `WebBackend::host_environment_batch()` of the page's backend factory through the same `SERVICE_WINDOW` decoder the client uses. Server and client resolve every control against the same toolkit and tables.
 - `DisabledPressHaptic` (`nativeview-primitives`) is defined whenever `button` is on, so `nativeview-ui` without `haptics` compiles next to `nativeview-primitives` with default features.
 - Tests (`nativeview-ssr` `host_environment`): SSR plus native hydration through `WebAppSession` with zero mismatches under `NATIVE` (both sides render the native checkbox) and under `ADAPTIVE` (both sides draw).
+
 ## Web packer refuses glue that cannot load its WASM
 
 - `pack_web_bundle` now fails when the primary entry has a WASM input but no `new URL('<stem>_bg.wasm', import.meta.url)` to rewrite. `wasm_bindgen_cli_support::Bindgen::new()` defaults to `omit_default_module_path(true)` (the `wasm-bindgen` CLI does not). Glue generated that way packed without an error, and a bare `init()` then called `WebAssembly.instantiate(undefined)`, so no page using it started. The error names `Bindgen::omit_default_module_path(false)`.

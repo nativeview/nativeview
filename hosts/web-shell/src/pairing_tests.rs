@@ -76,6 +76,22 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     assert_eq!(web_session.frames_received(), 1);
     assert!(web_session.render_html().contains("Count: 0"));
 
+    // On the handshake the server first receives this browser host's environment: the DOM
+    // toolkit and the tables its `WebBackend` realizes, exactly what a local app would get.
+    let env_msg = server
+        .recv_inbound_timeout(Duration::from_secs(2))
+        .expect("server received the host environment");
+    assert_eq!(env_msg.frame.kind, NvWireKind::HostEvents);
+    assert_eq!(
+        env_msg.frame.payload,
+        web_session.backend().host_environment_batch(),
+        "the paired app gets the web host's own environment report"
+    );
+    let env = nativeview_abi::NvHostEventBatchRef::parse(&env_msg.frame.payload).unwrap();
+    let env = nativeview_abi::HostEnvironmentRef::parse(env.iter().next().unwrap().payload).unwrap();
+    assert_eq!(env.host_toolkit, nativeview_abi::NV_HOST_TOOLKIT_WEB_DOM);
+    assert!(env.table_keys().len() > 0, "the dev web systems realize tables");
+
     // Server receives initial Layout EventBatch and FrameAck(1) after keyframe commit.
     let layout_msg = server
         .recv_inbound_timeout(Duration::from_secs(2))

@@ -4,7 +4,10 @@
 
 use std::collections::VecDeque;
 
-use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, NvHostEventBatchBuilder, SurfaceId, TimestampUs, WindowStateLatch,
+    ROOT_NODE_ID,
+};
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{BackendError, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
@@ -167,6 +170,15 @@ impl PairClientMachine {
             .map_err(|e| e.to_string())
     }
 
+    /// Encodes an upstream `HostEvents` frame (the rendering host's window state batch) once
+    /// connected.
+    pub fn encode_host_events(&mut self, batch: &[u8]) -> Option<Vec<u8>> {
+        if !self.is_connected() {
+            return None;
+        }
+        self.session.encode_host_events(batch).ok()
+    }
+
     /// Encodes a keyframe resync request when connected.
     pub fn build_keyframe_request(&mut self) -> Option<Vec<u8>> {
         if !self.is_connected() {
@@ -192,6 +204,10 @@ pub struct PairedWebSession {
     replica: StoreWireReplica<WebBackend>,
     viewport: Viewport,
     outbound_queue: VecDeque<Vec<u8>>,
+    /// This browser host's window state (its `WebBackend` environment): sent to the remote app
+    /// on every handshake and again whenever it changes.
+    window_state: WindowStateLatch,
+    window_batch: NvHostEventBatchBuilder,
 }
 
 impl PairedWebSession {
@@ -218,6 +234,8 @@ impl PairedWebSession {
         backend.set_viewport(surface_id, viewport);
         nativeview_tables::tables::register_core_tables();
         register_tables();
+        let window_state = WindowStateLatch::new();
+        let _ = window_state.ingest_batch(&backend.host_environment_batch());
         let replica = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
         Self {
             surface_id,
@@ -225,6 +243,31 @@ impl PairedWebSession {
             replica,
             viewport,
             outbound_queue: VecDeque::new(),
+            window_state,
+            window_batch: NvHostEventBatchBuilder::new(),
+        }
+    }
+
+    /// Reports this host's window state (an `NvHostEventBatch`: host environment, insets; other
+    /// records are ignored) to the remote app. Queues an outbound frame when it changed and the
+    /// session is connected; the latest state is sent again after every handshake.
+    pub fn report_host_events(&mut self, batch: &[u8]) {
+        if self.window_state.ingest_batch(batch) {
+            self.queue_window_state();
+        }
+    }
+
+    /// Queues the window state the remote app has not seen yet.
+    fn queue_window_state(&mut self) {
+        if !self.client.is_connected() {
+            return;
+        }
+        self.window_batch.clear();
+        if self.window_state.drain_into(&mut self.window_batch) == 0 {
+            return;
+        }
+        if let Some(pkt) = self.client.encode_host_events(self.window_batch.as_bytes()) {
+            self.outbound_queue.push_back(pkt);
         }
     }
 
@@ -317,6 +360,11 @@ impl PairedWebSession {
                 .build_frame_ack(seq, nativeview_wire_core::FRAME_ACK_STATUS_APPLIED)
         {
             self.outbound_queue.push_back(ack);
+        }
+        if outcome.handshake_completed {
+            // A new session: the remote app has none of this host's state yet.
+            let _ = self.window_state.rearm();
+            self.queue_window_state();
         }
         if outcome.handshake_completed
             && self.viewport.width.is_finite()

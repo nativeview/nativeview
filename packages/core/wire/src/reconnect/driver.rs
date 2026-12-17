@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, Receiver};
-use nativeview_wire_core::{NvWireFrame, NvWireMetrics, NvWireTransportKind, NvWireUri};
+use nativeview_wire_core::{NvWireFrame, NvWireKind, NvWireMetrics, NvWireTransportKind, NvWireUri};
 use tokio::sync::{mpsc, Notify};
 
 use super::loop_task::{activate_session, reconnect_loop, OutboundCmd};
@@ -587,6 +587,11 @@ impl ReconnectingWireClient {
     pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NvWireTransportError> { self.send_events_tracked(event_ring_bytes).map(|_| ()) }
     /// Queues a reliable [`NvWireFrame`] onto the active session.
     pub fn send_frame(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> { self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame { session_id, frame }) }
+    /// Queues an upstream [`nativeview_wire_core::NvWireKind::HostEvents`] frame (the window
+    /// state batch the client's rendering host reported) onto the active session.
+    pub fn send_host_events(&self, host_event_batch: &[u8]) -> Result<(), NvWireTransportError> {
+        self.send_frame(NvWireFrame::new(NvWireKind::HostEvents, 0, host_event_batch.to_vec()))
+    }
     /// Queues an unreliable RFC 9221 datagram [`NvWireFrame`] onto the active session.
     pub fn send_datagram(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> { self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram { session_id, frame }) }
     /// Queues an explicit `KeyframeRequest` on the active session.

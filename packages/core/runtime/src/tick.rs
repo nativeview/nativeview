@@ -489,7 +489,11 @@ impl RuntimeInner {
         }
 
         let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
-            self.drain_pair_frames(&mut has_changes)
+            let drained = self.drain_pair_frames(&mut has_changes);
+            if let Some(ref mut pair) = self.pair {
+                pair.flush_window_state(host_router.window_state());
+            }
+            drained
         } else {
             (false, false)
         };

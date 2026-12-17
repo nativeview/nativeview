@@ -30,6 +30,7 @@ Every packet on the wire uses a fixed 16-byte little-endian, 8-byte aligned **`N
 | `CrdtDelta` | `StateSync (4)` | Bidirectional | `NvCrdtDelta` (`XXH64`) state synchronization |
 | `Presence` | `Presence (5)` | Bidirectional | Unreliable RFC 9221 QUIC/WebTransport datagrams |
 | `HotPatch` / `Ping` / `Pong` / `KeyframeRequest` / `Bye` | `Control (0)` | Bidirectional | Tier-1 hot patches, keepalives, keyframe resync, and clean teardown |
+| `HostEvents` | `Control (0)` | Client → Host | The thin client's window state as an `NvHostEventBatch`: host environment (toolkit and realized tables), safe-area and keyboard insets |
 
 ## Running a Paired Session
 
@@ -74,5 +75,9 @@ http://127.0.0.1:8080/?pair=https://127.0.0.1:8091/nativeview-wire&ws=wss://127.
 :::
 
 When `cargo nv pair` (or `cargo nv dev --pair`) binds to `0.0.0.0`, it automatically detects the workstation's LAN IPv4 address, adds it to the generated ECDSA P-256 certificate SANs, emits `pair_lan_uri` in `session.json`, and renders a scannable terminal QR code for `nv://pair?host=<lan-ip>&...`. Scan the QR code with an iPhone Camera once `hosts/ios-shell` is installed (or run `cargo nv run -t ios --pair-dev` — see [iPhone (Physical Device)](/hosts/iphone)).
+
+### Controls follow the thin client
+
+A paired app renders for the host that shows it, not for the workstation. Each thin client sends the window state its rendering host reports (`NV_EVENT_WINDOW_HOST_ENVIRONMENT` plus safe-area and keyboard insets) in a `HostEvents` frame when a session starts and again whenever it changes; `nv pair` hands it to the app the way a local host would, and replays it to the app after a `cdylib` reload. Controls such as `Switch` or `Select` under `PresentationPolicy::ADAPTIVE` therefore become AppKit leaves on a paired macOS shell and stay drawn on the Skia shell. With several thin clients connected, the most recent report wins.
 
 When `cargo nv pair` binds its sockets, it prints `NV_PAIR_READY` along with the QUIC/WebTransport and `wss://` endpoints, certificate SHA-256 hash, and pairing token for automated CI and E2E harnesses.

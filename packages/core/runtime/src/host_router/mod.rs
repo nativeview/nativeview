@@ -6,7 +6,6 @@
 //! steady-state batch draining inside `SurfaceRuntime::tick`.
 
 mod slots;
-mod window_latch;
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -14,8 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use nativeview_abi::{
-    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostEventBatchBuilder,
-    NvHostStatus, METHOD_WINDOW_REQUEST_FRAME, NV_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
+    HostRequestId, HostServiceId, LatchIntercept, NvBufferSlice, NvHostCallbacks,
+    NvHostEventBatchBuilder, NvHostStatus, WindowStateLatch, METHOD_WINDOW_REQUEST_FRAME,
+    NV_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
 };
 use nativeview_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
 
@@ -24,7 +24,6 @@ use crate::wake::WakeBridge;
 
 pub(crate) use slots::OwnerBindingHandle;
 use slots::{lookup_owner_binding, CallbacksSlot, SlotCallGuard};
-use window_latch::{LatchIntercept, WindowInsetsLatch};
 
 enum HostBackend {
     None,
@@ -72,7 +71,7 @@ impl Drop for InFlightGuard<'_> {
 /// Shared state backing [`RuntimeHostRouter`] and every per-attach [`OwnerBindingHandle`].
 pub(crate) struct HostRouterShared {
     sink: CompletionSink,
-    window_latch: WindowInsetsLatch,
+    window_state: WindowStateLatch,
     backend: RwLock<HostBackend>,
     wake: Arc<WakeBridge>,
     has_queued: Arc<AtomicBool>,
@@ -100,7 +99,7 @@ impl HostRouterShared {
         drop(backend.read());
         Self {
             sink,
-            window_latch: WindowInsetsLatch::new(),
+            window_state: WindowStateLatch::new(),
             backend,
             wake,
             has_queued,
@@ -187,7 +186,7 @@ impl RuntimeHostRouter {
         self.shared.sink.set_on_ready(None);
         self.set_callbacks(None);
         self.shared.sink.discard_all_pending();
-        self.shared.window_latch.clear();
+        self.shared.window_state.clear();
         self.shared.sink_has_queued.store(false, Ordering::Release);
         self.shared.has_queued.store(false, Ordering::Release);
     }
@@ -195,7 +194,7 @@ impl RuntimeHostRouter {
     /// Re-arms any latched window insets (`KeyboardInsets` / `SafeAreaInsets`) when a new app
     /// attaches (cold start or Tier-2 `cdylib` hot reload) so tick 0 always sees current insets.
     pub(crate) fn on_app_attached(&self) -> bool {
-        if self.shared.window_latch.rearm_for_attach() {
+        if self.shared.window_state.rearm() {
             self.shared.has_queued.store(true, Ordering::SeqCst);
             true
         } else {
@@ -230,7 +229,7 @@ impl RuntimeHostRouter {
     pub fn push_event(&self, service_id: HostServiceId, event_id: u32, payload: &[u8]) {
         match self
             .shared
-            .window_latch
+            .window_state
             .try_intercept(service_id.raw(), event_id, payload)
         {
             LatchIntercept::Updated => {
@@ -272,7 +271,7 @@ impl RuntimeHostRouter {
         }
         self.shared.has_queued.store(false, Ordering::SeqCst);
         builder.clear();
-        let mut written = self.shared.window_latch.drain_into(builder);
+        let mut written = self.shared.window_state.drain_into(builder);
         if self.shared.sink_has_queued.swap(false, Ordering::SeqCst) {
             written += self
                 .shared
@@ -289,11 +288,19 @@ impl RuntimeHostRouter {
         (dirtied, more)
     }
 
+    /// The latched `SERVICE_WINDOW` state (host environment, insets) the host pushed. A paired
+    /// surface has no local app to drain it into: its pairing session forwards it to the remote
+    /// app instead (`PairSession::flush_window_state`).
+    #[inline]
+    pub(crate) fn window_state(&self) -> &WindowStateLatch {
+        &self.shared.window_state
+    }
+
     /// The latched `SERVICE_WINDOW` state (host environment, insets) as one host-event batch
     /// (empty when the host pushed none), for an app prepared before it attaches.
     pub fn window_state_events(&self) -> Vec<u8> {
         let mut builder = NvHostEventBatchBuilder::new();
-        self.shared.window_latch.write_current_into(&mut builder);
+        self.shared.window_state.write_current_into(&mut builder);
         if builder.is_empty() {
             return Vec::new();
         }

@@ -5,6 +5,7 @@
 
 mod close_request;
 mod frame_ack;
+mod host_events;
 mod lifecycle;
 mod recovery;
 

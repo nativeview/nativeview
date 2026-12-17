@@ -28,6 +28,9 @@ impl DesktopApp for PairReplicaClient {
     }
     fn ack_presented_frame(&mut self) { PairReplicaClient::ack_presented_frame(self); }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.send_events(events) }
+    /// Forwards the window state (host environment, insets) to the remote app; the local replica
+    /// itself does not change.
+    fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool { let _ = self.report_host_events(batch); false }
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
     fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("paired remote session does not support local dylib reload".into())) }
     fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) { self.set_wake_callback(Some(wake)); }

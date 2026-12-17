@@ -9,6 +9,8 @@ pub(crate) mod close_keys;
 pub(crate) mod replica;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub(crate) mod rpc;
+#[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+mod window_state;
 
 /// Inbound pairing event delivered in order from the embedded `nativeview-wire` client.
 #[cfg_attr(
@@ -40,6 +42,7 @@ mod enabled {
 
     use nativeview_abi::{
         DispatchResult, EventBatchBuf, NvRuntimeMetrics, SurfaceId, SurfaceToken, ValidatedEvents,
+        WindowStateLatch,
     };
     use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
     use nativeview_wire::{
@@ -54,6 +57,7 @@ mod enabled {
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
     use super::rpc::PairHostRpcBridge;
+    use super::window_state::WindowStateUplink;
     use crate::wake::WakeBridge;
 
     pub(crate) struct ValidatedPairUri {
@@ -72,6 +76,7 @@ mod enabled {
         pending_ack_seq: AtomicU32,
         pending_close_keys: PendingCloseKeys,
         pending_outcomes: Vec<(u64, u32, DispatchResult)>,
+        window_state: WindowStateUplink,
     }
 
     impl PairSession {
@@ -133,6 +138,7 @@ mod enabled {
                 pending_ack_seq: AtomicU32::new(0),
                 pending_close_keys: PendingCloseKeys::new(),
                 pending_outcomes: Vec::new(),
+                window_state: WindowStateUplink::default(),
             })
         }
 
@@ -163,6 +169,14 @@ mod enabled {
             }
             self.resync
                 .on_session_started(session_id, reconnected, has_prior_state);
+            self.window_state.on_session_started();
+        }
+
+        /// Forwards the window state the host pushed (`latch`: the surface's host router) that the
+        /// remote app has not seen yet: everything after a session start, then each change.
+        #[inline]
+        pub(crate) fn flush_window_state(&mut self, latch: &WindowStateLatch) {
+            let _ = self.window_state.flush(latch, &self.client);
         }
 
         #[inline]
@@ -358,6 +372,7 @@ mod disabled {
 
     use nativeview_abi::{
         DispatchResult, EventBatchBuf, NvRuntimeMetrics, SurfaceId, ValidatedEvents,
+        WindowStateLatch,
     };
     use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 
@@ -401,6 +416,8 @@ mod disabled {
             _has_prior_state: bool,
         ) {
         }
+
+        pub(crate) fn flush_window_state(&mut self, _latch: &WindowStateLatch) {}
 
         pub(crate) fn on_overflowed(&mut self, _session_id: u64) {}
 

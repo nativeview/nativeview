@@ -16,7 +16,10 @@ use std::time::{Duration, Instant};
 pub(crate) type PairErrorLog = Arc<dyn Fn(&str) + Send + Sync>;
 
 use crossbeam_channel::{Receiver, Sender};
-use nativeview_abi::{DispatchResult, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_abi::{
+    DispatchResult, EventBatchBuf, FrameId, NvHostEventBatchBuilder, SurfaceId, TimestampUs,
+    WindowStateLatch,
+};
 use nativeview_cli::pair_host::{PairByteTransport, PairHostRegistration};
 use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::NodeStore;
@@ -107,6 +110,10 @@ pub(crate) struct PairSession<A: PairedApp> {
     started_at: Instant,
     last_telemetry: Option<SyncTelemetrySnapshot>,
     last_telemetry_push: Instant,
+    /// The window state (host environment, insets) the paired hosts reported over
+    /// `NvWireKind::HostEvents`: latest wins across peers, replayed to a reloaded app.
+    window_state: WindowStateLatch,
+    window_batch: NvHostEventBatchBuilder,
 }
 
 impl<A: PairedApp> PairSession<A> {
@@ -195,6 +202,8 @@ impl<A: PairedApp> PairSession<A> {
             started_at: now,
             last_telemetry: None,
             last_telemetry_push: now,
+            window_state: WindowStateLatch::new(),
+            window_batch: NvHostEventBatchBuilder::new(),
         };
         let _ = session.push_telemetry_if_needed(true);
         let _ = session.render_and_broadcast(true)?;
@@ -323,6 +332,16 @@ impl<A: PairedApp> PairSession<A> {
         Ok(true)
     }
 
+    /// Hands the app the paired host's window state it has not seen yet. `true` when the app
+    /// must re-render.
+    fn deliver_window_state(&mut self) -> bool {
+        self.window_batch.clear();
+        if self.window_state.drain_into(&mut self.window_batch) == 0 {
+            return false;
+        }
+        self.app.dispatch_host_events(self.window_batch.as_bytes())
+    }
+
     fn alloc_control_seq(&mut self) -> u32 {
         let seq = self.next_control_seq;
         self.next_control_seq = self.next_control_seq.wrapping_add(1).max(1);
@@ -385,7 +404,12 @@ impl<A: PairedApp> PairSession<A> {
                         }
                     }
                     PairControlMsg::DylibReload { generation, path } => match self.app.reload(&path) {
-                        Ok(_) => match self.render_and_broadcast_with_kind(true, true) {
+                        Ok(_) => match {
+                            // The reloaded app starts without the paired host's environment.
+                            let _ = self.window_state.rearm();
+                            let _ = self.deliver_window_state();
+                            self.render_and_broadcast_with_kind(true, true)
+                        } {
                             Ok(broadcasted) => {
                                 let wire_seq = if broadcasted {
                                     outcome.frames_broadcast += 1;
@@ -473,6 +497,14 @@ impl<A: PairedApp> PairSession<A> {
                             );
                         }
                     }
+                    NvWireKind::HostEvents => {
+                        outcome.events_dispatched += 1;
+                        let dirty = self.window_state.ingest_batch(&frame.payload)
+                            && self.deliver_window_state();
+                        if self.render_and_broadcast(dirty).unwrap_or(false) {
+                            outcome.frames_broadcast += 1;
+                        }
+                    }
                     NvWireKind::KeyframeRequest => {
                         self.send_fresh_keyframe_to_peer(session_id);
                     }
@@ -533,5 +565,7 @@ fn emit_pair_error(log_err: Option<&PairErrorLog>, msg: &str) {
 
 #[cfg(test)]
 mod close_request_tests;
+#[cfg(test)]
+mod host_events_tests;
 #[cfg(test)]
 mod tests;

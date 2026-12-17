@@ -4,7 +4,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{DispatchResult, EventBatchBuf, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_abi::{
+    DispatchResult, EventBatchBuf, SurfaceId, SurfaceToken, ValidatedEvents, WindowStateLatch,
+};
 use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 use nativeview_store::wire::WireDecoder;
 use nativeview_wire::{
@@ -18,6 +20,7 @@ use super::close_keys::{
     route_pending_dispatch_outcomes_queue, send_events_tracking_close_keys, PendingCloseKeys,
 };
 use super::rpc::PairHostRpcBridge;
+use super::window_state::WindowStateUplink;
 use crate::builder::RuntimeError;
 
 const MAX_PENDING_REMOTE_FRAMES: usize = 256;
@@ -61,6 +64,8 @@ pub struct PairReplicaClient {
     pending_ack: Option<(u64, u32)>,
     pending_close_keys: PendingCloseKeys,
     pending_outcomes: Vec<(u64, u32, DispatchResult)>,
+    window_state: WindowStateLatch,
+    window_uplink: WindowStateUplink,
 }
 
 impl PairReplicaClient {
@@ -125,7 +130,18 @@ impl PairReplicaClient {
             pending_ack: None,
             pending_close_keys: PendingCloseKeys::new(),
             pending_outcomes: Vec::new(),
+            window_state: WindowStateLatch::new(),
+            window_uplink: WindowStateUplink::default(),
         }
+    }
+
+    /// Reports the rendering host's window state (an `NvHostEventBatch` with
+    /// `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, safe-area or keyboard insets; other records are
+    /// ignored) to the remote app. The latest state is sent now when it changed, and again on
+    /// every reconnect. Returns `true` when a batch went upstream.
+    pub fn report_host_events(&mut self, batch: &[u8]) -> bool {
+        let _ = self.window_state.ingest_batch(batch);
+        self.window_uplink.flush(&self.window_state, &self.client)
     }
 
     /// Returns the cumulative number of authentication rejections from the paired host.
@@ -232,6 +248,8 @@ impl PairReplicaClient {
                 }
                 self.resync
                     .on_session_started(session_id, reconnected, self.has_seen_frame);
+                self.window_uplink.on_session_started();
+                let _ = self.window_uplink.flush(&self.window_state, &self.client);
                 None
             }
             WireInboundItem::Overflowed { session_id } => {

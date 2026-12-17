@@ -2,20 +2,23 @@
 //! (`NV_EVENT_WINDOW_KEYBOARD_INSETS`, `NV_EVENT_WINDOW_SAFE_AREA_INSETS`,
 //! `NV_EVENT_WINDOW_HOST_ENVIRONMENT`).
 //!
-//! Intercepts inset pushes BEFORE `CompletionSink` (zero heap allocations, bit-identical dedup,
-//! latest-wins coalescing under 120 Hz keyboard drags) and re-arms dirty flags whenever a new
-//! app attaches (cold start or Tier-2 `cdylib` hot reload) so tick 0 always receives current
-//! host insets and the host environment (toolkit and realized tables).
+//! The window state a host reports is a latest-wins value, not a stream: the latch keeps the
+//! last valid record of each kind (bit-identical dedup, latest-wins coalescing under 120 Hz
+//! keyboard drags, zero heap allocations on the hot path) and re-arms it for whoever needs the
+//! current state again. The runtime re-arms it when an app attaches (cold start or Tier-2
+//! `cdylib` hot reload) so tick 0 sees current insets and the host environment (toolkit and
+//! realized tables); a paired thin client re-arms it when a pairing session starts, and the
+//! paired server when it reloads its app.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use nativeview_abi::{
-    HostEnvironmentRef, NvHostEventBatchBuilder, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
-    NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
-    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_WINDOW_KEYBOARD_INSETS_BYTES,
-    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+use super::batch::{NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind};
+use super::{
+    HostEnvironmentRef, NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_HOST_ENVIRONMENT_HEADER_BYTES,
+    NV_HOST_ENVIRONMENT_MAX_TABLES, NV_KEYBOARD_INSET_FLAG_VISIBLE,
+    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
@@ -50,9 +53,9 @@ fn sanitize_keyboard_payload(mut bytes: [u8; KEYBOARD_LEN]) -> [u8; KEYBOARD_LEN
     bytes
 }
 
-/// Result of attempting to intercept a host push event in [`WindowInsetsLatch`].
+/// Result of offering a host push event to [`WindowStateLatch::try_intercept`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LatchIntercept {
+pub enum LatchIntercept {
     /// Not a latched window inset event; caller must enqueue normally in `CompletionSink`.
     PassThrough,
     /// Latched value changed; caller must mark `has_queued` and wake `WakeBridge`.
@@ -72,13 +75,22 @@ struct LatchState {
     host_env_dirty: bool,
 }
 
-pub(crate) struct WindowInsetsLatch {
+/// Latest-wins latch of the `SERVICE_WINDOW` state a host reported (see the module docs).
+/// Thread-safe: hosts push from any thread, the owner drains on its own.
+pub struct WindowStateLatch {
     has_dirty: AtomicBool,
     state: Mutex<LatchState>,
 }
 
-impl WindowInsetsLatch {
-    pub(crate) fn new() -> Self {
+impl Default for WindowStateLatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WindowStateLatch {
+    /// An empty latch (its mutex storage primed so hot-path pushes never allocate it lazily).
+    pub fn new() -> Self {
         let state = Mutex::new(LatchState {
             keyboard: None,
             keyboard_dirty: false,
@@ -95,8 +107,10 @@ impl WindowInsetsLatch {
         }
     }
 
-    /// Intercepts `(SERVICE_WINDOW, KEYBOARD_INSETS | SAFE_AREA_INSETS)` inline with 0 allocs.
-    pub(crate) fn try_intercept(
+    /// Latches one `SERVICE_WINDOW` state record (`KEYBOARD_INSETS`, `SAFE_AREA_INSETS`,
+    /// `HOST_ENVIRONMENT`) with 0 allocs after the first host environment;
+    /// [`LatchIntercept::PassThrough`] for every other record.
+    pub fn try_intercept(
         &self,
         service_id: u32,
         event_id: u32,
@@ -159,9 +173,29 @@ impl WindowInsetsLatch {
         }
     }
 
-    /// Re-arms dirty flags for any previously latched insets so newly attached or hot-reloaded
-    /// apps receive current keyboard and safe-area geometry on tick 0.
-    pub(crate) fn rearm_for_attach(&self) -> bool {
+    /// Latches every `SERVICE_WINDOW` state push of an `NvHostEventBatch` (other records and a
+    /// malformed batch are ignored). `true` when any latched value changed.
+    pub fn ingest_batch(&self, batch: &[u8]) -> bool {
+        let Ok(parsed) = NvHostEventBatchRef::parse(batch) else {
+            return false;
+        };
+        let mut updated = false;
+        for rec in parsed.iter() {
+            if rec.kind == NvHostEventKind::Push {
+                updated |= self.try_intercept(
+                    rec.service_id.raw(),
+                    rec.method_or_event_or_channel,
+                    rec.payload,
+                ) == LatchIntercept::Updated;
+            }
+        }
+        updated
+    }
+
+    /// Marks every latched value dirty again so the next [`Self::drain_into`] resends the
+    /// current state (a newly attached or hot-reloaded app, a new pairing session).
+    /// `false` when nothing is latched.
+    pub fn rearm(&self) -> bool {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut any = false;
         if g.keyboard.is_some() {
@@ -182,8 +216,9 @@ impl WindowInsetsLatch {
         any
     }
 
-    /// Writes any dirty latched inset records directly into `builder` with zero heap allocations.
-    pub(crate) fn drain_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
+    /// Writes the dirty latched records into `builder` (environment first) and clears their dirty
+    /// flags, with zero heap allocations. Returns the number of records written.
+    pub fn drain_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
         if !self.has_dirty.load(Ordering::Acquire) {
             return 0;
         }
@@ -236,7 +271,7 @@ impl WindowInsetsLatch {
 
     /// Writes every latched record (environment first, dirty or not) into `builder`, leaving the
     /// dirty flags alone: the current window state for an app the runtime has not attached yet.
-    pub(crate) fn write_current_into(&self, builder: &mut NvHostEventBatchBuilder) {
+    pub fn write_current_into(&self, builder: &mut NvHostEventBatchBuilder) {
         let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(env) = g.host_env.as_ref() {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_HOST_ENVIRONMENT, env.as_slice());
@@ -249,8 +284,8 @@ impl WindowInsetsLatch {
         }
     }
 
-    /// Clears all latched inset state on runtime shutdown.
-    pub(crate) fn clear(&self) {
+    /// Forgets all latched state (runtime shutdown).
+    pub fn clear(&self) {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.keyboard = None;
         g.keyboard_dirty = false;
@@ -263,145 +298,4 @@ impl WindowInsetsLatch {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_abi::{
-        encode_host_environment, NvHostEventBatchRef, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA,
-        NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS,
-    };
-
-    fn env(toolkit: u32, keys: &[u64]) -> Vec<u8> {
-        let mut out = Vec::new();
-        encode_host_environment(toolkit, keys, &mut out);
-        out
-    }
-
-    /// `(event id, payload)` of every record `drain_into` / `write_current_into` produced.
-    fn records(builder: &NvHostEventBatchBuilder) -> Vec<(u32, Vec<u8>)> {
-        NvHostEventBatchRef::parse(builder.as_bytes())
-            .expect("valid batch")
-            .iter()
-            .map(|r| (r.method_or_event_or_channel, r.payload.to_vec()))
-            .collect()
-    }
-
-    #[test]
-    fn host_environment_is_latched_deduplicated_and_replayed_first_on_attach() {
-        let latch = WindowInsetsLatch::new();
-        let appkit = env(NV_HOST_TOOLKIT_APPKIT, &[7, 3]);
-        let push = |p: &[u8]| latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_HOST_ENVIRONMENT, p);
-        assert_eq!(push(&appkit), LatchIntercept::Updated);
-        assert_eq!(push(&appkit), LatchIntercept::Unchanged);
-
-        // Malformed payloads never replace the latched value.
-        assert_eq!(push(&appkit[..appkit.len() - 1]), LatchIntercept::IgnoredInvalid);
-        assert_eq!(push(&[]), LatchIntercept::IgnoredInvalid);
-        let mut too_many = env(NV_HOST_TOOLKIT_APPKIT, &[]);
-        too_many[4..8].copy_from_slice(&(NV_HOST_ENVIRONMENT_MAX_TABLES + 1).to_le_bytes());
-        assert_eq!(push(&too_many), LatchIntercept::IgnoredInvalid);
-
-        let mut safe = [0u8; SAFE_AREA_LEN];
-        safe[0..4].copy_from_slice(&44.0f32.to_le_bytes());
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &safe),
-            LatchIntercept::Updated
-        );
-
-        let mut b = NvHostEventBatchBuilder::new();
-        assert_eq!(latch.drain_into(&mut b), 2);
-        let first = records(&b);
-        assert_eq!(first[0], (NV_EVENT_WINDOW_HOST_ENVIRONMENT, appkit.clone()));
-        assert_eq!(first[1].0, NV_EVENT_WINDOW_SAFE_AREA_INSETS);
-        b.clear();
-        assert_eq!(latch.drain_into(&mut b), 0, "drained state is not resent");
-
-        // A newly attached app gets the current environment again, still first.
-        assert!(latch.rearm_for_attach());
-        b.clear();
-        assert_eq!(latch.drain_into(&mut b), 2);
-        assert_eq!(records(&b)[0], (NV_EVENT_WINDOW_HOST_ENVIRONMENT, appkit));
-
-        // A different environment replaces it in place (the max-size payload fits inline).
-        let keys: Vec<u64> = (0..u64::from(NV_HOST_ENVIRONMENT_MAX_TABLES)).collect();
-        let skia = env(NV_HOST_TOOLKIT_SKIA, &keys);
-        assert_eq!(push(&skia), LatchIntercept::Updated);
-        b.clear();
-        assert_eq!(latch.drain_into(&mut b), 1);
-        assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_HOST_ENVIRONMENT, skia.clone())]);
-
-        // The snapshot for a guest prepared before attach holds everything, dirty or not.
-        b.clear();
-        latch.write_current_into(&mut b);
-        let snapshot = records(&b);
-        assert_eq!(snapshot.len(), 2);
-        assert_eq!(snapshot[0], (NV_EVENT_WINDOW_HOST_ENVIRONMENT, skia));
-        b.clear();
-        assert_eq!(latch.drain_into(&mut b), 0, "the snapshot leaves dirty flags alone");
-
-        latch.clear();
-        b.clear();
-        latch.write_current_into(&mut b);
-        assert!(b.is_empty());
-        assert!(!latch.rearm_for_attach());
-    }
-
-    #[test]
-    fn empty_frame_keyboard_show_normalizes_to_hide_in_latch() {
-        let latch = WindowInsetsLatch::new();
-        let mut open = [0u8; KEYBOARD_LEN];
-        open[0..4].copy_from_slice(&320.0f32.to_le_bytes());
-        open[4..6].copy_from_slice(&250u16.to_le_bytes());
-        open[6..8].copy_from_slice(
-            &((NV_KEYBOARD_INSET_FLAG_VISIBLE | NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) as u16)
-                .to_le_bytes(),
-        );
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &open),
-            LatchIntercept::Updated
-        );
-
-        // Show payload with height=0 and VISIBLE bit set must transition to hide (`VISIBLE` cleared).
-        let mut empty_show = [0u8; KEYBOARD_LEN];
-        empty_show[0..4].copy_from_slice(&0.0f32.to_le_bytes());
-        empty_show[4..6].copy_from_slice(&250u16.to_le_bytes());
-        empty_show[6..8].copy_from_slice(
-            &((NV_KEYBOARD_INSET_FLAG_VISIBLE | NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) as u16)
-                .to_le_bytes(),
-        );
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &empty_show),
-            LatchIntercept::Updated
-        );
-        let latched = latch.state.lock().unwrap().keyboard.expect("latched");
-        assert_eq!(f32::from_le_bytes(latched[0..4].try_into().unwrap()), 0.0);
-        assert_eq!(
-            u16::from_le_bytes(latched[6..8].try_into().unwrap()),
-            NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16
-        );
-        // Subsequent explicit hide deduplicates identically.
-        let mut explicit_hide = empty_show;
-        explicit_hide[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16).to_le_bytes());
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &explicit_hide),
-            LatchIntercept::Unchanged
-        );
-        // `DidHide` settle event with animation_duration_ms=0 and identical (height, flags) deduplicates.
-        let mut did_hide = explicit_hide;
-        did_hide[4..6].copy_from_slice(&0u16.to_le_bytes());
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &did_hide),
-            LatchIntercept::Unchanged
-        );
-        // `WillShow(320, 250)` followed by `DidShow(320, 0)` deduplicates cleanly.
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &open),
-            LatchIntercept::Updated
-        );
-        let mut did_show = open;
-        did_show[4..6].copy_from_slice(&0u16.to_le_bytes());
-        assert_eq!(
-            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &did_show),
-            LatchIntercept::Unchanged
-        );
-    }
-}
+mod tests;

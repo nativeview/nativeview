@@ -95,6 +95,11 @@ pub enum NvWireKind {
     /// Server -> client dispatch outcome for a peer's `EventBatch` carrying
     /// `(event_sequence: u32 LE, dispatch_flags: u32 LE)` (`DispatchResult` bits).
     DispatchOutcome = 19,
+    /// Client -> server `NvHostEventBatch` carrying the `SERVICE_WINDOW` state the thin client's
+    /// rendering host reported (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`, safe-area and keyboard
+    /// insets). Latest wins: the client sends the current state when a session starts and again
+    /// whenever it changes, and the server hands it to its app like a local host would.
+    HostEvents = 20,
 }
 
 /// Fixed payload length of [`NvWireKind::FrameAck`] (`u32 LE acked_sequence` + `u8 status`).
@@ -172,7 +177,8 @@ impl NvWireKind {
             | Self::Bye
             | Self::HotPatch
             | Self::FrameAck
-            | Self::DispatchOutcome => NvWireChannel::Control,
+            | Self::DispatchOutcome
+            | Self::HostEvents => NvWireChannel::Control,
             Self::SceneKeyframe | Self::CommandDelta => NvWireChannel::UiScene,
             Self::EventBatch => NvWireChannel::InputEvents,
             Self::CrdtDelta => NvWireChannel::StateSync,

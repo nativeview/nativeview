@@ -266,6 +266,15 @@ impl NvWireClientSession {
         Ok(bytes)
     }
 
+    /// Encodes one upstream [`NvWireKind::HostEvents`] frame carrying the window state batch
+    /// (`NvHostEventBatch`) the client's rendering host reported.
+    pub fn encode_host_events(&mut self, host_event_batch: &[u8]) -> Result<Vec<u8>, NvWireError> {
+        let seq = self.alloc_seq();
+        let bytes = NvWireFrame::new(NvWireKind::HostEvents, seq, host_event_batch.to_vec()).encode()?;
+        self.metrics.wire_bytes_tx += bytes.len() as u64;
+        Ok(bytes)
+    }
+
     /// Encodes a `StateSync` (`CrdtDelta`) payload into a freshly allocated wire frame.
     pub fn encode_state_sync(
         &mut self,
@@ -528,7 +537,8 @@ impl NvWireClientSession {
             NvWireKind::Hello
             | NvWireKind::EventBatch
             | NvWireKind::KeyframeRequest
-            | NvWireKind::FrameAck => {
+            | NvWireKind::FrameAck
+            | NvWireKind::HostEvents => {
                 Err(NvWireError::InvalidPayload(
                     "client received server-bound frame kind",
                 ))
