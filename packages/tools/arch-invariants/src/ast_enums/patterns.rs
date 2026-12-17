@@ -26,6 +26,8 @@ const MAX_TUPLE_OR_EXPANSION: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MirrorAtom {
     Str(String),
+    /// A float literal, kept by its decimal spelling (`f:<value>`).
+    Float(String),
     Int(i128),
     Char(char),
     Bool(bool),
@@ -42,7 +44,7 @@ impl MirrorAtom {
 
     pub(super) fn key_ignoring_qualifier(&self) -> MirrorKey {
         match self {
-            Self::Str(s) => MirrorKey::Str(s.clone()),
+            Self::Str(s) | Self::Float(s) => MirrorKey::Str(s.clone()),
             Self::Int(n) => MirrorKey::Int(*n),
             Self::Char(c) => MirrorKey::Char(*c),
             Self::Bool(b) => MirrorKey::Bool(*b),
@@ -538,7 +540,7 @@ pub(super) fn lit_to_key_and_atom(lit: &Lit, neg: bool) -> Option<(String, Mirro
         Lit::Float(f) => {
             let v = f.base10_parse::<f64>().ok()?;
             let signed = if neg { -v } else { v };
-            Some((format!("f:{signed}"), MirrorAtom::Str(format!("f:{signed}"))))
+            Some((format!("f:{signed}"), MirrorAtom::Float(format!("f:{signed}"))))
         }
         Lit::Bool(b) if !neg => {
             let s = if b.value { "true" } else { "false" };

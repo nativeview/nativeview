@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, ValidatedWords};
 
-use crate::shape::rect_shape::{WordSink, write_rect_like};
+use crate::shape::rect::{WordSink, write_rect_like};
 use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd};
 use crate::tables::resources::MAX_ITEMS;
 

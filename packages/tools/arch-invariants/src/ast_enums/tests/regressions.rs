@@ -641,3 +641,22 @@ fn tagged_union_variant_injection_from_allowed_but_unrelated_and_unit_rejected()
     assert!(violations.iter().any(|v| v.reason.contains("From<Unrelated> for Adaptive")), "{violations:?}");
     assert!(violations.iter().any(|v| v.reason.contains("From<SystemColor> for Unrelated")), "{violations:?}");
 }
+
+#[test]
+fn core_enum_to_float_tables_are_not_keyword_tables() {
+    // Numeric parameters of variants (e.g. a corner kind's superellipse exponent) are data, not
+    // CSS/HTML keyword spellings.
+    let floats = r#"
+        impl CornerKind {
+            pub fn param(self) -> f32 { match self { Self::Round => 1.0, Self::Bevel => 0.0, Self::Scoop => -1.0, Self::Squircle => 2.0 } }
+        }
+    "#;
+    let ast = syn::parse_file(floats).expect("valid");
+    let mut v = Vec::new();
+    scan_match_tables("packages/core/tables/src/shape/morph.rs", floats, &ast, &mut v);
+    assert!(v.is_empty(), "float tables are not keyword tables: {v:?}");
+    let strings = floats.replace("-1.0", "\"scoop\"").replace("1.0", "\"round\"").replace("0.0", "\"bevel\"").replace("2.0", "\"squircle\"").replace("-> f32", "-> &'static str");
+    let ast = syn::parse_file(&strings).expect("valid");
+    scan_match_tables("packages/core/tables/src/shape/morph.rs", &strings, &ast, &mut v);
+    assert_eq!(v.len(), 1, "string keyword tables in core are still reported");
+}

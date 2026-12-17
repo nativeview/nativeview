@@ -479,7 +479,7 @@ fn mirror_atoms_compatible(
     site_y: &MatchSite,
 ) -> bool {
     match (x, y) {
-        (MirrorAtom::Str(a), MirrorAtom::Str(b)) => a == b,
+        (MirrorAtom::Str(a), MirrorAtom::Str(b)) | (MirrorAtom::Float(a), MirrorAtom::Float(b)) => a == b,
         (MirrorAtom::Int(a), MirrorAtom::Int(b)) => a == b,
         (MirrorAtom::Char(a), MirrorAtom::Char(b)) => a == b,
         (MirrorAtom::Bool(a), MirrorAtom::Bool(b)) => a == b,

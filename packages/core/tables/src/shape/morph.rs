@@ -12,7 +12,7 @@
 //! un-smooths to `Round`, then moves along the axis, splitting the time by path length (the
 //! smoothing branch counts as long as the `round` → `squircle` stretch of the axis).
 
-use crate::shape::rect_shape::RectShape;
+use crate::shape::rect::RectShape;
 use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord};
 
 /// Normalized half corner of CSS `superellipse(k)` (CSS Borders 4 "superellipse interpolation"):

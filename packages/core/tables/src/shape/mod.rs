@@ -8,7 +8,7 @@ pub mod builders;
 mod corner;
 pub mod geometry;
 mod morph;
-mod rect_shape;
+mod rect;
 mod polygon;
 pub mod resource;
 pub mod squircle;
@@ -20,7 +20,7 @@ pub use geometry::{
     box_shape_contains_point, box_shape_view_contains_point, emit_box_shape, emit_box_shape_view,
 };
 pub use morph::{superellipse_from_half_corner, superellipse_half_corner};
-pub use rect_shape::{RECT_SHAPE_WORDS, RectShape, RectShapeWords};
+pub use rect::{RECT_SHAPE_WORDS, RectShape, RectShapeWords};
 pub use resource::{BoxShapeRes, BoxShapeView, PolyVerticesView, ShapeCmdsView};
 pub use squircle::{
     CONTINUOUS_CORNER_EXTENSION, ContinuousCornerParams, PathVerb, emit_continuous_rrect,

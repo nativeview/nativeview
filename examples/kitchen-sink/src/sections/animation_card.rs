@@ -35,7 +35,7 @@ fn label_style() -> TypedStyle {
         .color(theme.text.tertiary)
 }
 
-fn row() -> TypedStyle {
+pub(crate) fn row() -> TypedStyle {
     TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(10.0)
 }
 

@@ -2,16 +2,15 @@
 //! `bevel`, `scoop`, and `notch` corners (and two corner radii) with `transition_shape`, and a
 //! second tile toggles its corner curve between circular and continuous.
 
-use nativeview_abi::FlexAlign;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::shape::CornerKind;
 use nativeview_tables::tables::CornerCurve;
-use nativeview_tables::FlexWrap;
 use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant};
 use nativeview_view::{component, view, AnyView, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::animation_card::row;
 use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
@@ -24,10 +23,6 @@ const KINDS: [(&str, CornerKind); 5] = [
 ];
 const TILE: f32 = 132.0;
 const MORPH_MS: u32 = 700;
-
-fn row() -> TypedStyle {
-    TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(10.0)
-}
 
 fn kind_buttons(kind: LocalSignal<usize>, pseudo: impl Fn() -> bool + Copy + 'static) -> Vec<AnyView> {
     KINDS
