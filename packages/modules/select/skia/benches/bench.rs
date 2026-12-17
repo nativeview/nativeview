@@ -24,6 +24,7 @@ mod native {
             ])),
             selected_index: 1,
             placeholder: "Choose".to_owned(),
+            sizing_labels: String::new(),
             disabled: false,
             label: "Country".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),

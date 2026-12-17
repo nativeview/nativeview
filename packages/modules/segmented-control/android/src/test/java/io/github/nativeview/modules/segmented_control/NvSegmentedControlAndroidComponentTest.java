@@ -165,7 +165,7 @@ public final class NvSegmentedControlAndroidComponentTest {
         // Visual children must defer cleanly in both model and component measureLeaf.
         in.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
         assertFalse(SegmentedControlModel.measureLeaf(in, 3, 40f, wh));
-        assertFalse(SegmentedControlModel.measureLeafDefault(in, wh));
+        assertFalse(SegmentedControlModel.measureLeaf(null, in, wh));
     }
 
     @SuppressWarnings("deprecation")
@@ -283,18 +283,24 @@ public final class NvSegmentedControlAndroidComponentTest {
         row.setEnabled(true);
         assertFalse(comp.ownsNativePointer(deferred, NvSegmentedControlAndroidComponent.SUBTAG_CONTAINER));
 
-        // Mounted measureLeaf uses decoded 3-segment count; Frame-0 unmounted uses 2-segment default; visual children defer.
+        // measureLeaf sizes from the row's `sizing_labels` (3 segments at the minimum width without a
+        // text measurer); visual children defer.
+        final byte[] labelSlab = "Day\nWeek\nMonth".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        final int[] rowWords = new int[NvSegmentedControlTables.SegmentedControl.WORDS];
+        rowWords[NvSegmentedControlTables.SegmentedControl.SIZING_LABELS.word] = 0;
+        rowWords[NvSegmentedControlTables.SegmentedControl.SIZING_LABELS.word + 1] = labelSlab.length;
         final LeafMeasure.Input in = new LeafMeasure.Input();
         in.set(s.id(2), 0, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
                 NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT,
-                0f, 0f, 0f, Float.NaN, 13f, 500, null, null);
+                0f, 0f, 0f, Float.NaN, 13f, 500, rowWords, java.nio.ByteBuffer.wrap(labelSlab));
         final float[] outWh = new float[2];
         assertTrue(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
         assertEquals(3f * 64f + 4f, outWh[0], 0.01f);
         assertEquals(32f, outWh[1], 0.01f);
-        in.nodeId = 9999;
-        assertTrue(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
-        assertEquals(2f * 64f + 4f, outWh[0], 0.01f);
+        // A text measurer widens each segment to the widest label plus padding.
+        assertTrue(comp.measureLeaf(activity, 1f, 1f,
+                (text, size, weight, maxWidth, out) -> { out[0] = text.length() * 20f; out[1] = 16f; }, in, outWh));
+        assertEquals(3f * (100f + 24f) + 4f, outWh[0], 0.01f);
         in.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
         assertFalse(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
     }

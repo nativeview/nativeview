@@ -77,25 +77,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
     public boolean measureLeaf(
             Context context, float density, float fontScale,
             NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
-        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
-        final NodeState st = states.get(in.nodeId);
-        if (st == null) return SegmentedControlModel.measureLeafDefault(in, outWh);
-        if (st.options.isEmpty()) return SegmentedControlModel.measureLeaf(in, 1, 0f, outWh);
-        final int count = Math.min(st.options.size(), SegmentedControlModel.MAX_SEGMENTS);
-        float widestLabelDp = 0f;
-        if (textMeasurer != null) {
-            final float fontSize = Float.isFinite(in.fontSize) && in.fontSize > 0f ? in.fontSize : 13f;
-            final int fontWeight = in.fontWeight > 0 ? in.fontWeight : 500;
-            final float[] meas = new float[2];
-            for (int i = 0; i < count; i++) {
-                final String lbl = st.options.get(i).label();
-                if (!lbl.isEmpty()) {
-                    textMeasurer.measure(lbl, fontSize, fontWeight, Float.POSITIVE_INFINITY, meas);
-                    if (Float.isFinite(meas[0]) && meas[0] > widestLabelDp) widestLabelDp = meas[0];
-                }
-            }
-        }
-        return SegmentedControlModel.measureLeaf(in, count, widestLabelDp, outWh);
+        return SegmentedControlModel.measureLeaf(textMeasurer, in, outWh);
     }
 
     @Override public void onReconcileStart() { reconcileDepth++; }

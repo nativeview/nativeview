@@ -17,12 +17,14 @@ mod native {
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let node = tx.create();
+        let options = SegmentedOptions::new(vec![
+            SegmentOptionItem::new("day", "Day"),
+            SegmentOptionItem::new("week", "Week"),
+            SegmentOptionItem::new("month", "Month"),
+        ]);
         SegmentedControlValue {
-            options: Some(SegmentedOptions::new(vec![
-                SegmentOptionItem::new("day", "Day"),
-                SegmentOptionItem::new("week", "Week"),
-                SegmentOptionItem::new("month", "Month"),
-            ])),
+            sizing_labels: options.sizing_labels(),
+            options: Some(options),
             selected_index: 1,
             disabled: false,
             label: "Period".to_owned(),

@@ -76,12 +76,14 @@ fn main() {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
 
+        let options = SelectOptions::new(vec![
+            SelectOptionItem::new("light", "Light"),
+            SelectOptionItem::new("dark", "Dark"),
+            SelectOptionItem::new("system", "System"),
+        ]);
         SelectValue {
-            options: Some(SelectOptions::new(vec![
-                SelectOptionItem::new("light", "Light"),
-                SelectOptionItem::new("dark", "Dark"),
-                SelectOptionItem::new("system", "System"),
-            ])),
+            sizing_labels: options.sizing_labels(),
+            options: Some(options),
             selected_index: 2,
             placeholder: "Theme".to_owned(),
             disabled: false,

@@ -151,16 +151,10 @@ void test_navigation_hit_testing_and_measure() {
   assert(resolve_segment_nav(SegmentNavKey::ArrowLeft, std::nullopt, mask, 3u, false) == 2u);
   assert(!resolve_segment_nav(SegmentNavKey::ArrowRight, 0u, 0b111u, 3u, false).has_value());
 
-  // `measure_segmented_control_leaf` helper (`nv/host/leaf_measure.hpp`).
-  const std::array<SegmentOptionView, 3> items{{
-      {"a", "Day", false},
-      {"b", "Extended Label", false},
-      {"c", "Year", false},
-  }};
-  const std::vector<uint8_t> bytes = encode_segmented_options_bytes(items);
-  const auto opts = SegmentedOptions::from_bytes(bytes);
-  assert(opts.has_value());
-
+  // `measure_segmented_control_leaf`: equal segments fitting the widest `sizing_labels` line.
+  const char slab[] = "Day\nExtended Label\nYear";
+  std::array<uint32_t, NV_TABLE_SEGMENTED_CONTROL_WORDS> row{};
+  std::memcpy(row.data(), NV_TABLE_SEGMENTED_CONTROL_DEFAULTS, sizeof(row));
   NvLeafMeasureInput in{};
   in.known_width = std::numeric_limits<float>::quiet_NaN();
   in.known_height = std::numeric_limits<float>::quiet_NaN();
@@ -168,6 +162,9 @@ void test_navigation_hit_testing_and_measure() {
   in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
   in.font_size = 13.0f;
   in.font_weight = 500u;
+  in.row_words = row.data();
+  in.row_word_count = NV_TABLE_SEGMENTED_CONTROL_WORDS;
+  in.text_slab = NvStrSlice{reinterpret_cast<const uint8_t*>(slab), sizeof(slab) - 1u};
   in.measure_text = [](void*, NvStrSlice text, float, uint16_t, float, float* w, float* h) noexcept {
     *w = static_cast<float>(text.len) * 8.0f;  // "Extended Label" = 14 * 8 = 112px -> +24 = 136px
     *h = 16.0f;
@@ -175,28 +172,30 @@ void test_navigation_hit_testing_and_measure() {
 
   float w = 0.0f;
   float h = 0.0f;
-  assert(measure_segmented_control_leaf(in, &*opts, w, h));
+  // No labels: one empty segment at the minimum width.
+  assert(measure_segmented_control_leaf(in, w, h));
+  assert(std::fabs(w - (policy_min_segment_width_px() + policy_inner_inset_px() * 2.0f)) < 0.01f);
+  write_field_str(row.data(), NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, 0u, sizeof(slab) - 1u);
+  assert(measure_segmented_control_leaf(in, w, h));
   const float expected_pref = 3.0f * (112.0f + 24.0f) + 4.0f;
   assert(std::fabs(w - expected_pref) < 0.01f);
   assert(std::fabs(h - policy_default_height_px()) < 0.01f);
+  // A toolkit control height replaces the policy height.
+  assert(measure_segmented_control_leaf(in, w, h, 24.0f) && std::fabs(h - 24.0f) < 0.01f);
+  // Short labels floor each segment at the minimum segment width.
+  write_field_str(row.data(), NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, 0u, 3u);
+  assert(measure_segmented_control_leaf(in, w, h));
+  assert(std::fabs(w - (policy_min_segment_width_px() + 4.0f)) < 0.01f);
+  write_field_str(row.data(), NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, 0u, sizeof(slab) - 1u);
 
   // MinContent falls back to `3 * min_segment_width + inset * 2`.
   in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
-  assert(measure_segmented_control_leaf(in, &*opts, w, h));
+  assert(measure_segmented_control_leaf(in, w, h));
   assert(std::fabs(w - (3.0f * policy_min_segment_width_px() + 4.0f)) < 0.01f);
 
   // Visual children cause deferral (`false`).
   in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
-  assert(!measure_segmented_control_leaf(in, &*opts, w, h));
-
-  // Vector overload distinguishes `nullptr` (Frame-0 2-segment fallback) from empty vector (1-segment floor).
-  in.flags = 0u;
-  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
-  assert(measure_segmented_control_leaf(in, static_cast<const std::vector<SegmentOption>*>(nullptr), w, h));
-  assert(std::fabs(w - (policy_min_segment_width_px() * 2.0f + policy_inner_inset_px() * 2.0f)) < 0.01f);
-  const std::vector<SegmentOption> empty_vec;
-  assert(measure_segmented_control_leaf(in, &empty_vec, w, h));
-  assert(std::fabs(w - (policy_min_segment_width_px() + policy_inner_inset_px() * 2.0f)) < 0.01f);
+  assert(!measure_segmented_control_leaf(in, w, h));
 }
 
 void test_geometry_light_dark_and_scene_resolution() {
@@ -327,13 +326,9 @@ void test_geometry_light_dark_and_scene_resolution() {
   nv::host::ResourceBinder binder(users, 0u);
   SegmentedOptionsCache cache;
   const uint32_t dirty[] = {3u, 4u, 6u};
-  assert(!cache.take_layout_dirty());
   cache.prepare_batch(*reader, *tbl, dirty, {}, {}, binder, res_lookup, true);
-  assert(cache.take_layout_dirty());
-  assert(!cache.take_layout_dirty());
-  // Re-running with identical resource bytes does not re-dirty layout.
+  // Re-running with identical resource bytes keeps the decoded options.
   cache.prepare_batch(*reader, *tbl, dirty, {}, {}, binder, res_lookup, false);
-  assert(!cache.take_layout_dirty());
 
   SegmentedControlResolvedState s3;
   assert(resolve_segmented_control_state(*reader, tables, *tbl, 3u, cache.find(3u), s3));
@@ -354,18 +349,15 @@ void test_geometry_light_dark_and_scene_resolution() {
   size_t invalidations = 0u;
   nv::host::PaintInvalidator inv{[](void* u, uint32_t) noexcept { ++(*static_cast<size_t*>(u)); }, &invalidations};
   paint_state.prepare_batch(*reader, tables, *tbl, dirty, {}, {}, binder, res_lookup, inv, true);
-  assert(paint_state.take_layout_dirty());
-  assert(!paint_state.take_layout_dirty());
   assert(paint_state.size() == 3u && invalidations == 3u);
   assert(paint_state.find(3u) != nullptr && paint_state.find(3u)->style.is_dark);
 
-  // In-place resource mutation updates options, dirties layout, and invalidates node 3.
+  // In-place resource mutation updates options and invalidates node 3.
   const std::array<SegmentOptionView, 3> opt_views2{
       {{"d", "24h", false}, {"w", "7d", false}, {"m", "30d", false}}};
   res_map[20u] = encode_segmented_options_bytes(opt_views2);
   const uint32_t res_dirty[] = {3u};
   paint_state.prepare_batch(*reader, tables, *tbl, {}, {}, res_dirty, binder, res_lookup, inv, false);
-  assert(paint_state.take_layout_dirty());
   assert(paint_state.find(3u)->options[2].label == "30d" && invalidations == 4u);
 }
 

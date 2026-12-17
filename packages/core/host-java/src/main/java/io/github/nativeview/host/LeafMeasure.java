@@ -105,6 +105,39 @@ public final class LeafMeasure {
     }
 
     /**
+     * Measures each line of {@code lines} (labels joined one per line, e.g. a {@code sizing_labels}
+     * row field) unwrapped with {@code measurer} ({@code null}: zero widths, lines still counted) and
+     * writes {@code [maxWidth, sumWidth, maxHeight, count]} (widths and height rounded up) to
+     * {@code out}. Mirrors C++ {@code nv::host::leaf_measure_lines}.
+     */
+    public static void measureLines(
+            NativeRuntime.TextMeasurer measurer, String lines, float fontSize, int fontWeight, float[] out) {
+        out[0] = 0f;
+        out[1] = 0f;
+        out[2] = 0f;
+        out[3] = 0f;
+        if (lines == null || lines.isEmpty()) return;
+        final float[] size = new float[2];
+        int start = 0;
+        while (true) {
+            final int end = lines.indexOf('\n', start);
+            final String line = end < 0 ? lines.substring(start) : lines.substring(start, end);
+            out[3] += 1f;
+            if (!line.isEmpty() && measurer != null) {
+                size[0] = 0f;
+                size[1] = 0f;
+                measurer.measure(line, fontSize, fontWeight, Float.POSITIVE_INFINITY, size);
+                final float w = (float) Math.ceil(clampNonNeg(size[0]));
+                out[0] = Math.max(out[0], w);
+                out[1] += w;
+                out[2] = Math.max(out[2], (float) Math.ceil(clampNonNeg(size[1])));
+            }
+            if (end < 0) return;
+            start = end + 1;
+        }
+    }
+
+    /**
      * Resolves content-box size for a fixed-size leaf control (e.g. switch capsule or checkbox),
      * subtracting explicit {@code Layout} padding and {@code Visual} border and honoring
      * {@code knownWidth}/{@code knownHeight}.

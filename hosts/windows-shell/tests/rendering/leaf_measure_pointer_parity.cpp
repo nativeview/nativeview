@@ -121,10 +121,12 @@ void build_eleven_controls_scene(h::Nv02Writer& w) {
   w.define_resource(kSelRes, nv::select::kSelectOptionsKind, nv::select::encode_select_options_bytes(sel_opts));
   w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_OPTIONS, kSelRes);
   w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, 0u);
+  (void)w.set_str(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SIZING_LABELS, "Alpha\nBeta");
   w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_VALUE, 20261208u);
   w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
                     nv::segmented_control::encode_segmented_options_bytes(seg_opts));
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegRes);
+  (void)w.set_str(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, "Day\nWeek\nMonth");
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
   w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235));
   w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
@@ -148,7 +150,8 @@ void assert_eleven_controls_measured(NvWinHost& host) {
            approx(scene_rect(host, 6u).height, NV_SLIDER_THICKNESS_PX));
   NV_CHECK(approx(scene_rect(host, 7u).width, NV_SLIDER_THICKNESS_PX) &&
            approx(scene_rect(host, 7u).height, NV_SLIDER_DEFAULT_LENGTH_PX));
-  NV_CHECK(approx(scene_rect(host, 8u).width, NV_SELECT_DEFAULT_WIDTH_PX) &&
+  // Content-sized trigger: "Alpha" + padding, chevron and gap, not a fixed box.
+  NV_CHECK(scene_rect(host, 8u).width >= NV_SELECT_MIN_WIDTH_PX - 0.5f && scene_rect(host, 8u).width < 140.0f &&
            approx(scene_rect(host, 8u).height, NV_SELECT_DEFAULT_HEIGHT_PX));
   NV_CHECK(approx(scene_rect(host, 9u).width, NV_DATE_PICKER_DEFAULT_WIDTH_PX) &&
            approx(scene_rect(host, 9u).height, NV_DATE_PICKER_DEFAULT_HEIGHT_PX));
@@ -175,12 +178,14 @@ void assert_segmented_dynamic_relayout(h::Nv02Writer& w, NvWinHost& host) {
   }};
   w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
                     nv::segmented_control::encode_segmented_options_bytes(wide_opts));
+  (void)w.set_str(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, "Quarterly Forecast\nAnnual Overview\nCustom Range");
   flush(host);
   NV_CHECK(scene_rect(host, kSeg).width > seg_min3 + 40.0f);
 
   const std::array<nv::segmented_control::SegmentOptionView, 0> empty_opts{};
   w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
                     nv::segmented_control::encode_segmented_options_bytes(empty_opts));
+  (void)w.set_str(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, "");
   flush(host);
   const float seg_min1 =
       static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
@@ -258,6 +263,7 @@ void test_win_owns_native_pointer_and_top_layer() {
   w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
                     nv::segmented_control::encode_segmented_options_bytes(seg_opts));
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegRes);
+  (void)w.set_str(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, "Day\nWeek\nMonth");
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
   w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VALUE, 50.0f);
   w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 0.0f);

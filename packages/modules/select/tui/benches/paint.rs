@@ -29,6 +29,7 @@ fn bench_select_tui_paint(c: &mut Criterion) {
                 ])),
                 selected_index: i % 3,
                 placeholder: "Select...".into(),
+                sizing_labels: String::new(),
                 disabled: i == 3,
                 label: format!("Select {i}"),
                 tint: None,

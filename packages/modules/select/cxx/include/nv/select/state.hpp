@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -44,9 +45,6 @@ inline constexpr uint32_t kSelectOptionFlagDisabled = 1u << 0u;
 /// Sentinel `u32` payload indicating no option is selected (`None`).
 inline constexpr uint32_t kSelectNone = UINT32_MAX;
 
-[[nodiscard]] constexpr float policy_default_width_px() noexcept {
-  return static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX);
-}
 [[nodiscard]] constexpr float policy_default_height_px() noexcept {
   return static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX);
 }
@@ -64,6 +62,12 @@ inline constexpr uint32_t kSelectNone = UINT32_MAX;
 }
 [[nodiscard]] constexpr float policy_chevron_size_px() noexcept {
   return static_cast<float>(NV_SELECT_CHEVRON_SIZE_PX);
+}
+[[nodiscard]] constexpr float policy_chevron_gap_px() noexcept {
+  return static_cast<float>(NV_SELECT_CHEVRON_GAP_PX);
+}
+[[nodiscard]] constexpr float policy_font_size_px() noexcept {
+  return static_cast<float>(NV_SELECT_FONT_SIZE_PX);
 }
 [[nodiscard]] constexpr host::Rgba policy_bg_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SELECT_BG_RGBA)};
@@ -96,12 +100,70 @@ inline constexpr uint32_t kSelectNone = UINT32_MAX;
   return static_cast<float>(NV_SELECT_DISABLED_ALPHA_PCT) / 100.0f;
 }
 
-/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `SelectMeasureHook`.
+/// Preferred border-box trigger width for a label `text_w` wide: the label, chevron, gap and
+/// default padding (topped up past explicit padding), plus explicit padding and border, floored at
+/// the minimum width. Mirrors Rust `nativeview_select::policy::select_preferred_width`.
+[[nodiscard]] inline float preferred_trigger_width(const NvLeafMeasureInput& input, float text_w) noexcept {
+  const float exp_px = host::leaf_clamp_non_neg(input.padding_x);
+  const float inset_x = exp_px + host::leaf_clamp_non_neg(input.border_width) * 2.0f;
+  const float topped_up_padding = std::max(0.0f, policy_padding_x_px() * 2.0f - exp_px);
+  const float chrome = policy_chevron_size_px() + policy_chevron_gap_px() + topped_up_padding;
+  return std::max(host::leaf_clamp_non_neg(text_w) + chrome + inset_x, policy_min_width_px());
+}
+
+/// Whether a trigger shows its placeholder: no option selected or the index out of the
+/// `option_count` options. Mirrors Rust `nativeview_select::select_shows_placeholder`.
+[[nodiscard]] constexpr bool select_shows_placeholder(int32_t selected_index, uint32_t option_count) noexcept {
+  return selected_index < 0 || static_cast<uint32_t>(selected_index) >= option_count;
+}
+
+/// Calls `f(label)` for every non-empty label a trigger must fit: each `sizing_labels` line (every
+/// option label; measurers cannot see the options resource), and `placeholder` while no option is
+/// selected.
+template <typename F>
+inline void for_each_trigger_label(const NvLeafMeasureInput& input, F&& f) {
+  uint32_t options = 0u;
+  host::leaf_for_each_line(host::leaf_row_str(input, NV_TABLE_SELECT_SIZING_LABELS), [&](std::string_view label) {
+    ++options;
+    if (!label.empty()) f(label);
+  });
+  const auto selected = static_cast<int32_t>(host::leaf_row_bits(input, NV_TABLE_SELECT_SELECTED_INDEX,
+                                                                 static_cast<uint32_t>(-1)));
+  if (select_shows_placeholder(selected, options)) {
+    const std::string_view placeholder = host::leaf_row_str(input, NV_TABLE_SELECT_PLACEHOLDER);
+    if (!placeholder.empty()) f(placeholder);
+  }
+}
+
+/// Widest trigger label (`for_each_trigger_label`) at `font_size` / `font_weight`, measured with
+/// `input.measure_text`.
+[[nodiscard]] inline host::LeafLineWidths measure_trigger_labels(const NvLeafMeasureInput& input, float font_size,
+                                                                 uint16_t font_weight) noexcept {
+  host::LeafLineWidths out{};
+  for_each_trigger_label(input, [&](std::string_view label) {
+    const host::LeafLineWidths line = host::leaf_measure_lines(input, label, font_size, font_weight);
+    out.max_width = std::max(out.max_width, line.max_width);
+    out.max_height = std::max(out.max_height, line.max_height);
+    ++out.count;
+  });
+  return out;
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `SelectMeasureHook`: the trigger fits
+/// the widest of its option labels (and placeholder while unselected) at the authored (else policy) font, at least
+/// `min_height` tall (the toolkit's control height; the policy height by default).
 [[nodiscard]] inline bool measure_select_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
-                                              float default_w = policy_default_width_px(),
-                                              float default_h = policy_default_height_px(),
-                                              float min_w = policy_min_width_px()) noexcept {
-  return host::leaf_measure_clamped_box(input, default_w, default_h, min_w, out_w, out_h);
+                                              float min_height = policy_default_height_px()) noexcept {
+  if (host::leaf_has_visual_children(input)) return false;
+  float font_size = 0.0f;
+  uint16_t font_weight = 0u;
+  host::leaf_authored_font_or(input, policy_font_size_px(), 400u, font_size, font_weight);
+  const host::LeafLineWidths text = measure_trigger_labels(input, font_size, font_weight);
+  const float inset_y =
+      host::leaf_clamp_non_neg(input.padding_y) + host::leaf_clamp_non_neg(input.border_width) * 2.0f;
+  return host::leaf_measure_clamped_box(input, preferred_trigger_width(input, text.max_width),
+                                        std::max(min_height, text.max_height + inset_y), policy_min_width_px(), out_w,
+                                        out_h);
 }
 
 /// Encodes an optional zero-based option index into `payload[0]` (`kSelectNone` for `nullopt`).

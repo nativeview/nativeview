@@ -23,11 +23,13 @@
 //! let node = tx.create();
 //! tx.set_children(NodeId::ROOT, &[node]);
 //!
+//! let options = SelectOptions::new(vec![
+//!     SelectOptionItem::new("us", "United States"),
+//!     SelectOptionItem::new("de", "Germany"),
+//! ]);
 //! SelectValue {
-//!     options: Some(SelectOptions::new(vec![
-//!         SelectOptionItem::new("us", "United States"),
-//!         SelectOptionItem::new("de", "Germany"),
-//!     ])),
+//!     sizing_labels: options.sizing_labels(),
+//!     options: Some(options),
 //!     selected_index: 1,
 //!     placeholder: "Choose a country".to_owned(),
 //!     disabled: false,
@@ -94,6 +96,11 @@ pub struct Select {
     /// Placeholder text displayed when `selected_index < 0` or out of bounds.
     #[effect(measure, paint, semantics)]
     pub placeholder: Str,
+    /// Every option label, one per line ([`SelectOptions::sizing_labels`]): the trigger is sized
+    /// to fit the widest. Carried on the row because native host measurers read row words, not
+    /// resources.
+    #[effect(measure)]
+    pub sizing_labels: Str,
     /// Whether user interaction is disabled.
     #[effect(paint, semantics)]
     pub disabled: bool,
@@ -103,6 +110,14 @@ pub struct Select {
     /// Optional custom accent tint color.
     #[effect(paint)]
     pub tint: Option<Rgba>,
+}
+
+/// Whether a select trigger shows its placeholder: no option selected (`selected_index < 0`) or
+/// the index is out of the `option_count` options. Measurers size to the placeholder only then.
+#[inline]
+#[must_use]
+pub const fn select_shows_placeholder(selected_index: i32, option_count: u32) -> bool {
+    selected_index < 0 || selected_index as u32 >= option_count
 }
 
 /// Reads an `nv.res.select_options` flat resource from `store` with zero heap allocations.
@@ -148,7 +163,7 @@ impl SelectEventBufExt for EventBatchBuf {
 }
 
 const _: () = assert!(Select::DESC.key.0 == Key64::of("nv.select").0);
-const _: () = assert!(Select::DESC.fields.len() == 6);
+const _: () = assert!(Select::DESC.fields.len() == 7);
 const _: () = assert!(core::mem::size_of::<SelectEvent>() == 1);
 
 #[cfg(doctest)]
@@ -187,6 +202,7 @@ mod tests {
             ])),
             selected_index: 2,
             placeholder: "Pick one".to_owned(),
+            sizing_labels: "Alpha\nBeta\nΓάμμα".to_owned(),
             disabled: true,
             label: "Greek letter".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),
@@ -198,6 +214,7 @@ mod tests {
         assert!(def_row.options().is_none());
         assert_eq!(def_row.selected_index(), -1);
         assert_eq!(def_row.placeholder(), "");
+        assert_eq!(def_row.sizing_labels(), "");
         assert!(!def_row.disabled());
         assert_eq!(def_row.label(), "");
         assert_eq!(def_row.tint(), None);
@@ -205,6 +222,7 @@ mod tests {
         let row = store.try_row::<Select>(n).expect("written select row");
         assert_eq!(row.selected_index(), 2);
         assert_eq!(row.placeholder(), "Pick one");
+        assert_eq!(row.sizing_labels(), "Alpha\nBeta\nΓάμμα");
         assert!(row.disabled());
         assert_eq!(row.label(), "Greek letter");
         assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));

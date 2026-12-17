@@ -8,7 +8,7 @@
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Layout, Typography, Visual};
 
-use crate::{ResolvedTextStyle, TextMeasurer};
+use crate::{ResolvedTextStyle, TextMeasurer, TextStyle};
 
 /// Two-dimensional `(width, height)` measurement pair passed to and returned by [`LeafMeasureHook`].
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
@@ -166,6 +166,19 @@ impl LeafInsets {
     }
 }
 
+/// Widths of a newline-joined label list ([`LeafMeasureContext::measure_lines`]).
+#[derive(Debug, Copy, Clone, PartialEq, Default)]
+pub struct LineWidths {
+    /// Widest line in points (rounded up).
+    pub max_width: f32,
+    /// Sum of all line widths in points (each rounded up).
+    pub sum_width: f32,
+    /// Tallest line in points (rounded up).
+    pub max_height: f32,
+    /// Number of lines, empty ones included (`0` for empty text).
+    pub count: u32,
+}
+
 #[inline]
 fn non_neg(v: f32) -> f32 {
     if v.is_finite() && v >= 0.0 { v } else { 0.0 }
@@ -194,6 +207,29 @@ impl LeafMeasureContext<'_> {
             .filter(|t| t.is_font_weight_explicit() && t.font_weight() > 0)
             .map_or(default_weight, |t| t.font_weight());
         (size, weight)
+    }
+
+    /// Measures each line of `lines` (labels joined by [`nativeview_store::lines::join_lines`])
+    /// with this leaf's text measurer in `style`, unwrapped, widths rounded up to whole points.
+    /// Mirrors C++ `nv::host::leaf_measure_lines`.
+    #[must_use]
+    pub fn measure_lines(&self, lines: &str, style: &TextStyle<&str>) -> LineWidths {
+        let mut out = LineWidths::default();
+        if lines.is_empty() {
+            return out;
+        }
+        for line in lines.split('\n') {
+            out.count += 1;
+            if line.is_empty() {
+                continue;
+            }
+            let (w, h) = self.text_measurer.measure(line, style, None);
+            let w = non_neg(w).ceil();
+            out.max_width = out.max_width.max(w);
+            out.sum_width += w;
+            out.max_height = out.max_height.max(non_neg(h).ceil());
+        }
+        out
     }
 
     /// Content-box size of a fixed `box_w × box_h` border box (a switch capsule, a checkbox);

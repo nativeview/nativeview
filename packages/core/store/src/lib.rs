@@ -81,6 +81,7 @@ mod id;
 mod inherited;
 #[cfg(feature = "devtools")]
 pub mod inspect;
+pub mod lines;
 pub mod lru;
 mod node;
 mod resource;

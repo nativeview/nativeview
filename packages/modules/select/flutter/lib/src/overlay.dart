@@ -123,10 +123,27 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
   @override
   Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
     if (input.hasVisualChildren) return null;
+    // The trigger fits the widest of its option labels (`sizing_labels`).
+    final fontSize = input.hasExplicitFontSize && input.fontSize.isFinite && input.fontSize > 0.0
+        ? input.fontSize
+        : nvSelectFontSize;
+    final fontWeight = input.hasExplicitFontWeight && input.fontWeight > 0 ? input.fontWeight : 400;
+    final labels =
+        nvLeafMeasureLines(textMeasurer, input.rowStr(SelectTable.sizingLabels), fontSize: fontSize, fontWeight: fontWeight);
+    // The placeholder only shows (and so only sizes the trigger) without a valid selection.
+    final selected = input.rowBits(SelectTable.selectedIndex, fallback: 0xFFFFFFFF).toSigned(32);
+    final placeholder = selected >= 0 && selected < labels.count
+        ? const NvLeafLineWidths()
+        : nvLeafMeasureLines(textMeasurer, input.rowStr(SelectTable.placeholder), fontSize: fontSize, fontWeight: fontWeight);
+    final textW = labels.maxWidth > placeholder.maxWidth ? labels.maxWidth : placeholder.maxWidth;
+    final textH = labels.maxHeight > placeholder.maxHeight ? labels.maxHeight : placeholder.maxHeight;
+    final paddingX = NvLeafMeasureInput.clampNonNeg(input.paddingX);
+    final borderWidth = NvLeafMeasureInput.clampNonNeg(input.borderWidth);
+    final insetY = NvLeafMeasureInput.clampNonNeg(input.paddingY) + borderWidth * 2.0;
     final sz = input.measureClampedBox(
-      NvSelectPolicy.selectDefaultWidthPx.toDouble(),
-      NvSelectPolicy.selectDefaultHeightPx.toDouble(),
-      minWidth: NvSelectPolicy.selectMinWidthPx.toDouble(),
+      nvSelectPreferredTriggerWidth(textW, paddingX: paddingX, borderWidth: borderWidth),
+      textH + insetY > nvSelectDefaultHeight ? textH + insetY : nvSelectDefaultHeight,
+      minWidth: nvSelectMinWidth,
     );
     return sz == null ? null : Size(sz.width, sz.height);
   }

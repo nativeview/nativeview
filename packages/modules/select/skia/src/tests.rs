@@ -5,7 +5,7 @@ use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, Sk
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length};
-use nativeview_tables::tables::{Display, Layout, TextContent};
+use nativeview_tables::tables::{Direction, Display, Layout, TextContent};
 
 use super::*;
 
@@ -39,6 +39,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: "LTR".to_owned(),
         tint: Some(Rgba::rgb(0, 180, 0)),
@@ -49,6 +50,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: "ExplicitLTR".to_owned(),
         tint: Some(Rgba::rgb(0, 180, 0)),
@@ -60,6 +62,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: "RTL".to_owned(),
         tint: Some(Rgba::rgb(0, 180, 0)),
@@ -74,6 +77,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         )])),
         selected_index: 0,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: "RTLOverflow".to_owned(),
         tint: Some(Rgba::rgb(0, 180, 0)),
@@ -85,6 +89,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: String::new(),
         tint: Some(Rgba::rgb(0, 180, 0)),
@@ -96,6 +101,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: true,
         label: String::new(),
         tint: Some(Rgba::rgb(0, 200, 0)),
@@ -106,6 +112,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: true,
         label: String::new(),
         tint: Some(Rgba::rgb(0, 200, 0)),
@@ -117,6 +124,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts.clone()),
         selected_index: 0,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: String::new(),
         tint: None,
@@ -128,6 +136,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         options: Some(opts),
         selected_index: -1,
         placeholder: String::new(),
+        sizing_labels: String::new(),
         disabled: false,
         label: String::new(),
         tint: None,
@@ -164,7 +173,9 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
     assert!(!drew_child);
     assert_eq!(allocs, 0);
 
-    // Display::None child still paints (0 alloc).
+    // Display::None child still paints (0 alloc in steady state: the first paint initializes the
+    // process-wide shared text engine `PluginCanvas` measures with when it has no text driver).
+    let _ = SelectSkiaSystem.paint(&store, with_hidden, &target);
     let (drew_hid, allocs) = nativeview_test_support::count_allocs(|| {
         SelectSkiaSystem.paint(&store, with_hidden, &target)
     });
@@ -296,6 +307,7 @@ fn select_skia_full_scene_draws_selected_label_and_replays_zero_alloc_warm() {
         ])),
         selected_index: 0,
         placeholder: "Choose".to_owned(),
+        sizing_labels: String::new(),
         disabled: false,
         label: "Country".to_owned(),
         tint: Some(Rgba::rgb(37, 99, 235)),

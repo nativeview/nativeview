@@ -104,7 +104,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             NativeRuntime.TextMeasurer textMeasurer,
             LeafMeasure.Input in,
             float[] outWh) {
-        return SelectModel.measureLeaf(in, outWh);
+        return SelectModel.measureLeaf(textMeasurer, in, outWh);
     }
 
     @Override

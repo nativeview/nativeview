@@ -31,12 +31,14 @@ fn segmented_control_steady_state_reads_and_measure_hook_are_zero_alloc() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
+        let options = SegmentedOptions::new(vec![
+            SegmentOptionItem::new("day", "Day"),
+            SegmentOptionItem::new("week", "Week").disabled(true),
+            SegmentOptionItem::new("month", "Month"),
+        ]);
         SegmentedControlValue {
-            options: Some(SegmentedOptions::new(vec![
-                SegmentOptionItem::new("day", "Day"),
-                SegmentOptionItem::new("week", "Week").disabled(true),
-                SegmentOptionItem::new("month", "Month"),
-            ])),
+            sizing_labels: options.sizing_labels(),
+            options: Some(options),
             selected_index: 2,
             disabled: false,
             label: "Period".to_owned(),

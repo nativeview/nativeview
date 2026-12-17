@@ -42,6 +42,7 @@ fn main() {
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
     SelectValue {
+        sizing_labels: options.sizing_labels(),
         options: Some(options),
         selected_index: 0,
         placeholder: "Size".to_owned(),
@@ -110,19 +111,19 @@ Default geometry and light/dark palette tokens are single-sourced in `nativeview
 
 ```rust
 use nativeview_select::policy::{
-    select_bg_color, select_border_color, select_chevron_size, select_corner_radius,
-    select_default_height, select_default_width, select_disabled_alpha, select_min_width,
+    select_bg_color, select_border_color, select_chevron_gap, select_chevron_size,
+    select_corner_radius, select_default_height, select_disabled_alpha, select_min_width,
     select_padding_x, select_placeholder_color, select_text_color, select_tint_color,
 };
 use nativeview_store::Rgba;
 
 fn main() {
-    assert_eq!(select_default_width(), 180.0);
     assert_eq!(select_default_height(), 36.0);
     assert_eq!(select_min_width(), 64.0);
     assert_eq!(select_corner_radius(), 6.0);
     assert_eq!(select_padding_x(), 10.0);
     assert_eq!(select_chevron_size(), 14.0);
+    assert_eq!(select_chevron_gap(), 6.0);
     assert!((select_disabled_alpha() - 0.5).abs() < f32::EPSILON);
 
     assert_eq!(select_bg_color(), Rgba::WHITE);

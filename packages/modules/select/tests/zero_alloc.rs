@@ -34,6 +34,7 @@ fn select_steady_state_reads_options_view_and_measure_hook_are_zero_alloc() {
             ])),
             selected_index: 2,
             placeholder: "Country".to_owned(),
+            sizing_labels: String::new(),
             disabled: false,
             label: "Country selector".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),

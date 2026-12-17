@@ -28,14 +28,19 @@ final class SelectCheck {
 
 void runSelectSuite(SelectCheck c) {
   // Generated table + policy sanity.
-  c.eq(SelectTable.words, 10, 'SelectTable.words');
+  c.eq(SelectTable.words, 12, 'SelectTable.words');
   c.eq(SelectTable.eventChange, 0, 'SelectTable.eventChange');
-  c.ok(nvSelectDefaultWidth == 180.0, 'defaultWidth');
   c.ok(nvSelectDefaultHeight == 36.0, 'defaultHeight');
   c.ok(nvSelectMinWidth == 64.0, 'minWidth');
   c.ok(nvSelectCornerRadius == 6.0, 'cornerRadius');
   c.ok(nvSelectPaddingX == 10.0, 'paddingX');
   c.ok(nvSelectChevronSize == 14.0, 'chevronSize');
+  c.ok(nvSelectChevronGap == 6.0, 'chevronGap');
+  c.ok(nvSelectFontSize == 14.0, 'fontSize');
+  // Content-sized trigger: label + padding + chevron + gap, floored at the minimum width.
+  c.ok(nvSelectPreferredTriggerWidth(0.0) == nvSelectMinWidth, 'preferredWidth floor');
+  c.ok(nvSelectPreferredTriggerWidth(100.0) == 140.0, 'preferredWidth label');
+  c.ok(nvSelectPreferredTriggerWidth(100.0, paddingX: 32.0, borderWidth: 2.0) == 156.0, 'preferredWidth explicit padding');
   c.eq(nvSelectDisabledOpacity, 0.5, 'disabledOpacity');
   c.eq(nvSelectDefaultBgRgba, NvSelectPolicy.selectBgRgba, 'bgRgba');
   c.eq(nvSelectDefaultBorderRgba, NvSelectPolicy.selectBorderRgba, 'borderRgba');

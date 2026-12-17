@@ -8,7 +8,7 @@ use crate::policy::{
     segmented_control_default_height, segmented_control_inner_inset,
     segmented_control_min_segment_width, segmented_control_segment_padding_x,
 };
-use crate::{SegmentedControl, read_segmented_options};
+use crate::SegmentedControl;
 
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`SegmentedControl`]
 /// (`nv.segmented_control`) nodes.
@@ -35,25 +35,16 @@ impl LeafMeasureHook for SegmentedControlMeasureHook {
         let inset = segmented_control_inner_inset();
 
         let text_style = ctx.resolved_text.in_store(ctx.store);
-        let (count, max_seg_w) = match read_segmented_options(ctx.store, row.options()) {
-            Some(view) if !view.is_empty() => {
-                let mut widest = min_seg_w;
-                for opt in view.iter() {
-                    if !opt.label.is_empty() {
-                        let (mw, _) =
-                            ctx.text_measurer.measure(opt.label, &text_style, None);
-                        if mw.is_finite() {
-                            widest = widest.max(mw.ceil() + pad_x * 2.0);
-                        }
-                    }
-                }
-                (view.len(), widest)
-            }
-            _ => (1usize, min_seg_w),
+        let labels = ctx.measure_lines(row.sizing_labels(), &text_style);
+        let count = labels.count.max(1) as f32;
+        let max_seg_w = if labels.count == 0 {
+            min_seg_w
+        } else {
+            min_seg_w.max(labels.max_width + pad_x * 2.0)
         };
 
-        let preferred_total_w = (count as f32) * max_seg_w + inset * 2.0;
-        let min_total_w = (count as f32) * min_seg_w + inset * 2.0;
+        let preferred_total_w = count * max_seg_w + inset * 2.0;
+        let min_total_w = count * min_seg_w + inset * 2.0;
         Some(ctx.clamped_box(preferred_total_w, segmented_control_default_height(), min_total_w))
     }
 }
@@ -104,6 +95,7 @@ mod tests {
             ]);
 
             SegmentedControlValue {
+                sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
                 selected_index: 0,
                 disabled: false,
@@ -113,6 +105,7 @@ mod tests {
             .write(&mut tx, bare);
 
             SegmentedControlValue {
+                sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
                 selected_index: 1,
                 disabled: false,
@@ -125,6 +118,7 @@ mod tests {
                 .height(Length::points(40.0));
 
             SegmentedControlValue {
+                sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
                 selected_index: 0,
                 disabled: false,
@@ -140,6 +134,7 @@ mod tests {
             tx.edit::<Visual>(padded).border_width(2.0);
 
             SegmentedControlValue {
+                sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
                 selected_index: 0,
                 disabled: false,
@@ -151,6 +146,7 @@ mod tests {
             tx.set_children(with_hidden, &[hidden_child]);
 
             SegmentedControlValue {
+                sizing_labels: opts.sizing_labels(),
                 options: Some(opts),
                 selected_index: 0,
                 disabled: false,

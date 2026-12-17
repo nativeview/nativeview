@@ -39,9 +39,8 @@ class WinSegmentedControlComponent final : public nv::win::WinNativeViewComponen
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SEGMENTED_CONTROL_KEY; }
   [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
-    return nv::segmented_control::measure_segmented_control_leaf(input, options_cache_.find(input.node_id), out_w, out_h);
+    return nv::segmented_control::measure_segmented_control_leaf(input, out_w, out_h);
   }
-  [[nodiscard]] bool take_leaf_measure_dirty() noexcept override { return options_cache_.take_layout_dirty(); }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, const nv::win::WinNativeViewHandle& handle) const noexcept override {
     if (handle.hwnd == nullptr) return false;
     const auto it = entries_.find(node_id);

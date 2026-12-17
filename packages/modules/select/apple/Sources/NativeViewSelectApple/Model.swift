@@ -152,13 +152,14 @@ public struct NvSelectModel: Hashable, Sendable {
     }
 
     /// Single-sourced `SELECT_POLICY` geometry, colors, and alpha.
-    public static var defaultWidthPx: Double { Double(NvSelectPolicy.selectDefaultWidthPx) }
     public static var defaultHeightPx: Double { Double(NvSelectPolicy.selectDefaultHeightPx) }
     public static var minWidthPx: Double { Double(NvSelectPolicy.selectMinWidthPx) }
     public static var cornerRadiusPx: Double { Double(NvSelectPolicy.selectCornerRadiusPx) }
     public static var popupMaxRadiusPx: Double { Double(NvSelectPolicy.selectPopupMaxRadiusPx) }
     public static var paddingXPx: Double { Double(NvSelectPolicy.selectPaddingXPx) }
     public static var chevronSizePx: Double { Double(NvSelectPolicy.selectChevronSizePx) }
+    public static var chevronGapPx: Double { Double(NvSelectPolicy.selectChevronGapPx) }
+    public static var fontSizePx: Double { Double(NvSelectPolicy.selectFontSizePx) }
     public static var defaultBgColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectBgRgba)) }
     public static var defaultBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectBorderRgba)) }
     public static var defaultTextColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectTextRgba)) }
@@ -169,6 +170,15 @@ public struct NvSelectModel: Hashable, Sendable {
     public static var defaultDarkPlaceholderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectDarkPlaceholderRgba)) }
     public static var defaultTintColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectTintRgba)) }
     public static var disabledAlpha: Double { Double(NvSelectPolicy.selectDisabledAlphaPct) / 100.0 }
+
+    /// Preferred border-box trigger width for a label `textWidth` wide: the label, chevron, gap and
+    /// default padding (topped up past explicit `paddingX`), plus explicit padding and border,
+    /// floored at `minWidthPx`. Mirrors Rust `nativeview_select::policy::select_preferred_width`.
+    public static func preferredTriggerWidth(textWidth: Double, paddingX: Double, borderWidth: Double) -> Double {
+        let toppedUpPadding = Swift.max(0, paddingXPx * 2 - paddingX)
+        let chrome = chevronSizePx + chevronGapPx + toppedUpPadding
+        return Swift.max(Swift.max(0, textWidth) + chrome + paddingX + borderWidth * 2, minWidthPx)
+    }
 
     /// Light/dark trigger background color from `SELECT_POLICY`.
     public static func defaultBgColor(dark: Bool) -> Rgba {

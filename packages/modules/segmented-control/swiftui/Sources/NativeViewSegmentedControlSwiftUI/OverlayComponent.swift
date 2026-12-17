@@ -221,14 +221,24 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         #endif
     }
 
+    /// Equal segments fitting the widest `sizing_labels` line (every segment label), the same rule
+    /// as Rust `SegmentedControlMeasureHook`, at the native control height.
     public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
-        _ = textMeasurer
         if input.hasVisualChildren { return nil }
+        let fontSize = input.font_size.isFinite && input.font_size > 0 ? input.font_size : 13
+        let fontWeight = input.font_weight > 0 ? input.font_weight : 500
+        let labels = textMeasurer.measureLines(
+            input.rowString(NvSegmentedControlTables.SegmentedControl.sizingLabels),
+            fontSize: fontSize, fontWeight: fontWeight)
         let minSegW = CGFloat(NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx)
+        let padX = CGFloat(NvSegmentedControlPolicy.segmentedControlSegmentPaddingXPx)
         let inset = CGFloat(NvSegmentedControlPolicy.segmentedControlInnerInsetPx)
-        let defaultW = minSegW * 2 + inset * 2
-        let minW = minSegW + inset * 2
-        return input.measureClampedBox(defaultWidth: defaultW, defaultHeight: Self.resolveNativeHeight(), minWidth: minW)
+        let count = CGFloat(max(labels.count, 1))
+        let segW = labels.count == 0 ? minSegW : max(minSegW, labels.maxWidth + padX * 2)
+        return input.measureClampedBox(
+            defaultWidth: count * segW + inset * 2,
+            defaultHeight: Self.resolveNativeHeight(),
+            minWidth: count * minSegW + inset * 2)
     }
 
     public func makeDescriptor(

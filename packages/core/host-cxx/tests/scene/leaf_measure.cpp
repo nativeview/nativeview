@@ -466,10 +466,44 @@ void test_leaf_measurer_binder_lifecycle() {
 
 }  // namespace
 
+void test_leaf_measure_lines_and_authored_font() {
+  NvLeafMeasureInput in = base_input();
+  // 7.5pt per byte, 17.2pt tall.
+  in.measure_text = [](void*, NvStrSlice text, float, uint16_t, float, float* w, float* h) {
+    *w = static_cast<float>(text.len) * 7.5f;
+    *h = 17.2f;
+  };
+  auto l = nv::host::leaf_measure_lines(in, "", 14.0f, 400u);
+  EXPECT_TRUE(l.count == 0u);
+  EXPECT_NEAR(l.sum_width, 0.0f);
+  l = nv::host::leaf_measure_lines(in, "Rust", 14.0f, 400u);
+  EXPECT_TRUE(l.count == 1u);
+  EXPECT_NEAR(l.max_width, 30.0f);
+  EXPECT_NEAR(l.max_height, 18.0f);
+  // Widths round up per line; empty lines count but add no width; a trailing empty line counts.
+  l = nv::host::leaf_measure_lines(in, "C++\n\nKotlin\n", 14.0f, 400u);
+  EXPECT_TRUE(l.count == 4u);
+  EXPECT_NEAR(l.max_width, 45.0f);
+  EXPECT_NEAR(l.sum_width, 23.0f + 45.0f);
+
+  float size = 0.0f;
+  uint16_t weight = 0u;
+  in.font_size = 20.0f;
+  in.font_weight = 700u;
+  nv::host::leaf_authored_font_or(in, 14.0f, 400u, size, weight);
+  EXPECT_NEAR(size, 14.0f);
+  EXPECT_TRUE(weight == 400u);
+  in.flags = NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT | NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT;
+  nv::host::leaf_authored_font_or(in, 14.0f, 400u, size, weight);
+  EXPECT_NEAR(size, 20.0f);
+  EXPECT_TRUE(weight == 700u);
+}
+
 int main() {
   test_row_bits_and_str_bounds();
   test_fixed_box_and_clamped_box_modes();
   test_leaf_measure_text_helper();
+  test_leaf_measure_lines_and_authored_font();
   test_leaf_measurer_binder_lifecycle();
   return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

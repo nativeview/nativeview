@@ -25,6 +25,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
 
     tx.edit::<Interaction>(active).focusable(true);
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 2,
         disabled: false,
@@ -35,6 +36,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
 
     tx.edit::<Interaction>(non_focusable).focusable(false);
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: false,
@@ -47,6 +49,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
         .focusable(true)
         .tab_index(Some(2));
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: false,
@@ -56,6 +59,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     .write(&mut tx, custom_tab);
 
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: true,
@@ -69,6 +73,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
         .role(Some(AriaRole::RadioGroup))
         .label("Custom group");
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts),
         selected_index: 0,
         disabled: false,
@@ -180,12 +185,14 @@ fn segmented_control_web_tracks_commits_suppresses_redundant_click_and_compact_h
     let mut tx = store.tx();
     let n = tx.create();
     let hidden_child = tx.create();
+    let options = SegmentedOptions::new(vec![
+        SegmentOptionItem::new("a", "Alpha"),
+        SegmentOptionItem::new("b", "Beta").disabled(true),
+        SegmentOptionItem::new("c", "Gamma"),
+    ]);
     SegmentedControlValue {
-        options: Some(SegmentedOptions::new(vec![
-            SegmentOptionItem::new("a", "Alpha"),
-            SegmentOptionItem::new("b", "Beta").disabled(true),
-            SegmentOptionItem::new("c", "Gamma"),
-        ])),
+        sizing_labels: options.sizing_labels(),
+        options: Some(options),
         selected_index: 0,
         disabled: false,
         label: "Choice".to_owned(),

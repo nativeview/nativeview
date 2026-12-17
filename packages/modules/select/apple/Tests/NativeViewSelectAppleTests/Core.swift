@@ -242,13 +242,16 @@ final class NativeViewSelectAppleTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(NvSelectModel.defaultWidthPx, 180)
         XCTAssertEqual(NvSelectModel.defaultHeightPx, 36)
         XCTAssertEqual(NvSelectModel.minWidthPx, 64)
         XCTAssertEqual(NvSelectModel.cornerRadiusPx, 6)
         XCTAssertEqual(NvSelectModel.popupMaxRadiusPx, 12)
         XCTAssertEqual(NvSelectModel.paddingXPx, 10)
         XCTAssertEqual(NvSelectModel.chevronSizePx, 14)
+        XCTAssertEqual(NvSelectModel.chevronGapPx, 6)
+        XCTAssertEqual(NvSelectModel.fontSizePx, 14)
+        XCTAssertEqual(NvSelectModel.preferredTriggerWidth(textWidth: 0, paddingX: 0, borderWidth: 0), 64)
+        XCTAssertEqual(NvSelectModel.preferredTriggerWidth(textWidth: 100, paddingX: 0, borderWidth: 0), 140)
         XCTAssertEqual(NvSelectModel.defaultTintColor, Rgba(r: 0x25, g: 0x63, b: 0xEB, a: 0xFF))
         XCTAssertEqual(NvSelectModel.disabledAlpha, 0.5, accuracy: 1e-6)
         XCTAssertEqual(NvSelectModel.clampedPopupCornerRadius(999), 12)

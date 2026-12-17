@@ -52,12 +52,14 @@ fn main() {
     let mut tx = store.tx();
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
+    let options = SelectOptions::new(vec![
+        SelectOptionItem::new("a", "Alpha"),
+        SelectOptionItem::new("b", "Beta").disabled(true),
+        SelectOptionItem::new("c", "Gamma"),
+    ]);
     SelectValue {
-        options: Some(SelectOptions::new(vec![
-            SelectOptionItem::new("a", "Alpha"),
-            SelectOptionItem::new("b", "Beta").disabled(true),
-            SelectOptionItem::new("c", "Gamma"),
-        ])),
+        sizing_labels: options.sizing_labels(),
+        options: Some(options),
         selected_index: 0,
         placeholder: "Pick".to_owned(),
         disabled: false,
@@ -90,41 +92,36 @@ fn main() {
 
 ## 2. Testing Intrinsic Layout with `SelectMeasureHook`
 
-With `feature = "layout"`, `SelectMeasureHook` measures standalone `nv.select` nodes to `180x36` (from `SELECT_POLICY`), subtracts explicit `Layout` padding and `Visual` border width to avoid double-padding, respects `AvailableSpace::MinContent` (`64px` floor), ignores `Display::None` children, and defers (`None`) when visual children are present:
+With `feature = "layout"`, `SelectMeasureHook` sizes a standalone `nv.select` trigger to its content: the widest of `placeholder` and the `sizing_labels` lines (every option label) plus the padding, chevron and gap from `SELECT_POLICY` (`select_preferred_width`), at least `64px` wide and `36px` tall. Width shrinks to a narrower definite container and falls to the `64px` floor under `AvailableSpace::MinContent`; explicit `Layout` padding replaces the default padding, `Display::None` children are ignored, and visual children take over sizing (`None`). Native hosts (AppKit, UIKit, GTK, Qt, Windows, Android) apply the same rule, and AppKit sizes to the real `NSPopUpButton` instead:
 
 ```rust
 use std::sync::Arc;
 use nativeview_engine::Viewport;
 use nativeview_layout::LaidOutScene;
-use nativeview_select::policy::{select_default_height, select_default_width};
+use nativeview_select::policy::{select_default_height, select_min_width};
 use nativeview_select::{Select, SelectMeasureHook};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{AlignItems, Layout, Visual, register_core_tables};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
 
 fn main() {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
 
-    let (bare, padded) = {
+    let (short, long) = {
         let mut tx = store.tx();
-        let bare = tx.create();
-        let padded = tx.create();
-        tx.set_children(NodeId::ROOT, &[bare, padded]);
+        let short = tx.create();
+        let long = tx.create();
+        tx.set_children(NodeId::ROOT, &[short, long]);
         tx.edit::<Layout>(NodeId::ROOT)
             .width(Length::points(400.0))
             .height(Length::points(200.0))
             .align_items(AlignItems::FlexStart);
 
-        tx.edit::<Select>(bare).placeholder("Default");
-        tx.edit::<Select>(padded).placeholder("Padded");
-        tx.edit::<Layout>(padded)
-            .padding_left(Length::points(12.0))
-            .padding_right(Length::points(12.0));
-        tx.edit::<Visual>(padded).border_width(2.0);
-
+        tx.edit::<Select>(short).sizing_labels("Go");
+        tx.edit::<Select>(long).placeholder("Choose").sizing_labels("United States of America");
         tx.commit_into(&mut changes);
-        (bare, padded)
+        (short, long)
     };
 
     let mut scene = LaidOutScene::default();
@@ -132,13 +129,13 @@ fn main() {
     scene.register_measure_hook(Select::slot(), Arc::new(SelectMeasureHook));
     scene.commit_frame(&store, &changes);
 
-    let r_bare = scene.layout_of(bare).unwrap();
-    let r_padded = scene.layout_of(padded).unwrap();
-    assert!((r_bare.width - select_default_width()).abs() < 0.01);
-    assert!((r_bare.height - select_default_height()).abs() < 0.01);
-    // Padding and border are subtracted from the intrinsic content box so outer size stays 180x36.
-    assert!((r_padded.width - select_default_width()).abs() < 0.01);
-    assert!((r_padded.height - select_default_height()).abs() < 0.01);
+    let r_short = scene.layout_of(short).unwrap();
+    let r_long = scene.layout_of(long).unwrap();
+    // A short label floors at the minimum width; the trigger keeps the policy height.
+    assert!((r_short.width - select_min_width()).abs() < 0.01);
+    assert!((r_short.height - select_default_height()).abs() < 0.01);
+    // A long label widens the trigger to fit it.
+    assert!(r_long.width > r_short.width * 2.0);
 }
 ```
 

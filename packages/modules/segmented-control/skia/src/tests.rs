@@ -37,6 +37,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     ]);
 
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: false,
@@ -46,6 +47,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     .write(&mut tx, ltr);
 
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: false,
@@ -55,12 +57,14 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     .write(&mut tx, rtl);
     tx.edit::<Layout>(rtl).direction(Direction::Rtl);
 
+    let options = SegmentedOptions::new(vec![
+        SegmentOptionItem::new("day", "Day"),
+        SegmentOptionItem::new("week", "Week"),
+        SegmentOptionItem::new("month", "Month"),
+    ]);
     SegmentedControlValue {
-        options: Some(SegmentedOptions::new(vec![
-            SegmentOptionItem::new("day", "Day"),
-            SegmentOptionItem::new("week", "Week"),
-            SegmentOptionItem::new("month", "Month"),
-        ])),
+        sizing_labels: options.sizing_labels(),
+        options: Some(options),
         selected_index: 1,
         disabled: false,
         label: "Tinted".to_owned(),
@@ -69,6 +73,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     .write(&mut tx, tinted);
 
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: true,
@@ -78,6 +83,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     .write(&mut tx, disabled_node);
 
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
         selected_index: 0,
         disabled: false,
@@ -88,6 +94,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     tx.set_children(with_child, &[child]);
 
     SegmentedControlValue {
+        sizing_labels: opts.sizing_labels(),
         options: Some(opts),
         selected_index: 0,
         disabled: false,
@@ -228,12 +235,14 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     let mut scene_store = NodeStore::new();
     let mut stx = scene_store.tx();
     let sn = stx.create();
+    let options = SegmentedOptions::new(vec![
+        SegmentOptionItem::new("day", "Day"),
+        SegmentOptionItem::new("week", "Week"),
+        SegmentOptionItem::new("month", "Month"),
+    ]);
     SegmentedControlValue {
-        options: Some(SegmentedOptions::new(vec![
-            SegmentOptionItem::new("day", "Day"),
-            SegmentOptionItem::new("week", "Week"),
-            SegmentOptionItem::new("month", "Month"),
-        ])),
+        sizing_labels: options.sizing_labels(),
+        options: Some(options),
         selected_index: 1,
         disabled: false,
         label: "Period".to_owned(),

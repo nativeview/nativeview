@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.segmented_control;
 
 import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -169,7 +170,11 @@ public final class SegmentedControlModel {
         return luma >= 150 ? 0xFF2A170F : 0xFFFFFFFF;
     }
 
-    /** Resolves intrinsic leaf content-box size for standalone {@code nv.segmented_control}. */
+    /**
+     * Resolves intrinsic leaf content-box size for {@code segmentCount} equal segments the widest
+     * {@code widestLabelDp} wide ({@code segmentCount <= 0}: one empty segment). Mirrors C++
+     * {@code nv::segmented_control::segment_widths}.
+     */
     public static boolean measureLeaf(
             LeafMeasure.Input in, int segmentCount, float widestLabelDp, float[] outWh) {
         if (LeafMeasure.hasVisualChildren(in.flags)) return false;
@@ -177,7 +182,7 @@ public final class SegmentedControlModel {
         final float minSegW = minSegmentWidthDp();
         final float padX = segmentPaddingXDp();
         final float inset = innerInsetDp();
-        final float maxSegW = Float.isFinite(widestLabelDp) && widestLabelDp > 0f
+        final float maxSegW = segmentCount > 0 && Float.isFinite(widestLabelDp) && widestLabelDp > 0f
                 ? Math.max(minSegW, (float) Math.ceil(widestLabelDp) + padX * 2f)
                 : minSegW;
         final float preferredW = count * maxSegW + inset * 2f;
@@ -186,14 +191,18 @@ public final class SegmentedControlModel {
     }
 
     /**
-     * Stateless Frame-0 fallback intrinsic size when options have not been decoded yet: defaults to
-     * 2 segments preferred width with a 1-segment min-content floor (matching Apple/Select pattern).
+     * Resolves intrinsic leaf content-box size from the row's {@code sizing_labels} (every segment
+     * label, one per line) measured by {@code textMeasurer} ({@code null}: minimum segment widths),
+     * the same rule as Rust {@code SegmentedControlMeasureHook}.
      */
-    public static boolean measureLeafDefault(LeafMeasure.Input in, float[] outWh) {
-        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
-        final float minSegW = minSegmentWidthDp();
-        final float inset = innerInsetDp();
-        return LeafMeasure.clampedBox(in, 2f * minSegW + inset * 2f, defaultHeightDp(), minSegW + inset * 2f, outWh);
+    public static boolean measureLeaf(NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
+        final float fontSize = Float.isFinite(in.fontSize) && in.fontSize > 0f ? in.fontSize : 13f;
+        final int fontWeight = in.fontWeight > 0 ? in.fontWeight : 500;
+        final float[] labels = new float[4];
+        LeafMeasure.measureLines(textMeasurer,
+                LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSegmentedControlTables.SegmentedControl.SIZING_LABELS),
+                fontSize, fontWeight, labels);
+        return measureLeaf(in, (int) labels[3], labels[0], outWh);
     }
 
     /** Strictly validates and decodes an {@code nv.res.segmented_options} LE word buffer. */

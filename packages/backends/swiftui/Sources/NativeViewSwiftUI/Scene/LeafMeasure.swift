@@ -64,6 +64,40 @@ public struct NvLeafTextMeasurer {
     }
 }
 
+/// Widths of a newline-joined label list (`NvLeafTextMeasurer.measureLines`).
+public struct NvLeafLineWidths: Equatable, Sendable {
+    /// Widest line (rounded up).
+    public var maxWidth: CGFloat = 0
+    /// Sum of line widths (each rounded up).
+    public var sumWidth: CGFloat = 0
+    /// Tallest line (rounded up).
+    public var maxHeight: CGFloat = 0
+    /// Lines, empty ones included (`0` for empty text).
+    public var count: Int = 0
+
+    public init() {}
+}
+
+public extension NvLeafTextMeasurer {
+    /// Measures each line of `lines` (labels joined one per line, e.g. a `sizing_labels` row
+    /// field) unwrapped. Mirrors C++ `nv::host::leaf_measure_lines` and Rust
+    /// `LeafMeasureContext::measure_lines`.
+    func measureLines(_ lines: String, fontSize: Float, fontWeight: UInt16 = 400) -> NvLeafLineWidths {
+        var out = NvLeafLineWidths()
+        if lines.isEmpty { return out }
+        for line in lines.split(separator: "\n", omittingEmptySubsequences: false) {
+            out.count += 1
+            if line.isEmpty { continue }
+            let size = measure(String(line), fontSize: fontSize, fontWeight: fontWeight)
+            let w = size.width.rounded(.up)
+            out.maxWidth = max(out.maxWidth, w)
+            out.sumWidth += w
+            out.maxHeight = max(out.maxHeight, size.height.rounded(.up))
+        }
+        return out
+    }
+}
+
 public extension NvLeafMeasureInput {
     @inline(__always)
     static func clampNonNeg(_ value: Float) -> CGFloat {

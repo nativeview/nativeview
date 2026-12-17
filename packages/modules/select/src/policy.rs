@@ -27,8 +27,6 @@ nativeview_abi::nv_policy! {
             path: "packages/modules/select/dart/lib/",
         },
     ];
-    /// Default trigger box width in logical px.
-    pub const SELECT_DEFAULT_WIDTH_PX: u16 = 180;
     /// Default trigger box height in logical px.
     pub const SELECT_DEFAULT_HEIGHT_PX: u16 = 36;
     /// Minimum trigger box width in logical px (`AvailableSpace::MinContent` floor).
@@ -41,6 +39,10 @@ nativeview_abi::nv_policy! {
     pub const SELECT_PADDING_X_PX: u16 = 10;
     /// Default trailing chevron glyph size in logical px.
     pub const SELECT_CHEVRON_SIZE_PX: u16 = 14;
+    /// Gap between the trigger label and the chevron in logical px.
+    pub const SELECT_CHEVRON_GAP_PX: u16 = 6;
+    /// Trigger label font size in logical px when `Typography::font_size` is not authored.
+    pub const SELECT_FONT_SIZE_PX: u16 = 14;
     /// Default trigger background RGBA word (`#FFFFFF`).
     pub const SELECT_BG_RGBA: u64 = 0xFFFF_FFFF;
     /// Default trigger border stroke RGBA word (`#94A3B8`).
@@ -75,12 +77,6 @@ const _: () = {
     assert!(SELECT_TINT_RGBA == Rgba::rgb(0x25, 0x63, 0xEB).to_word() as u64);
 };
 
-/// Default trigger box width in logical px (`180px`).
-#[inline]
-pub const fn select_default_width() -> f32 {
-    SELECT_DEFAULT_WIDTH_PX as f32
-}
-
 /// Default trigger box height in logical px (`36px`).
 #[inline]
 pub const fn select_default_height() -> f32 {
@@ -91,6 +87,18 @@ pub const fn select_default_height() -> f32 {
 #[inline]
 pub const fn select_min_width() -> f32 {
     SELECT_MIN_WIDTH_PX as f32
+}
+
+/// Gap between the trigger label and the chevron in logical px (`6px`).
+#[inline]
+pub const fn select_chevron_gap() -> f32 {
+    SELECT_CHEVRON_GAP_PX as f32
+}
+
+/// Trigger label font size in logical px when not authored (`14px`).
+#[inline]
+pub const fn select_font_size() -> f32 {
+    SELECT_FONT_SIZE_PX as f32
 }
 
 /// Default trigger box corner radius in logical px (`6px`).
@@ -185,4 +193,15 @@ pub const fn select_tint_color() -> Rgba {
 #[inline]
 pub const fn select_disabled_alpha() -> f32 {
     (SELECT_DISABLED_ALPHA_PCT as f32) / 100.0
+}
+
+/// Preferred border-box trigger width for a label `text_w` wide: the label, the chevron chrome
+/// (default padding topped up past `explicit_padding_x`) and `inset_x`, floored at the minimum
+/// width. Mirrored by C++ `nv::select::preferred_trigger_width`.
+#[inline]
+#[must_use]
+pub fn select_preferred_width(text_w: f32, inset_x: f32, explicit_padding_x: f32) -> f32 {
+    let topped_up_padding = (select_padding_x() * 2.0 - explicit_padding_x).max(0.0);
+    let chrome = select_chevron_size() + select_chevron_gap() + topped_up_padding;
+    (text_w + chrome + inset_x).max(select_min_width())
 }

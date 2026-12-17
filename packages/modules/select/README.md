@@ -35,11 +35,13 @@ let mut tx = store.tx();
 let node = tx.create();
 tx.set_children(NodeId::ROOT, &[node]);
 
+let options = SelectOptions::new(vec![
+    SelectOptionItem::new("us", "United States"),
+    SelectOptionItem::new("de", "Germany"),
+]);
 SelectValue {
-    options: Some(SelectOptions::new(vec![
-        SelectOptionItem::new("us", "United States"),
-        SelectOptionItem::new("de", "Germany"),
-    ])),
+    sizing_labels: options.sizing_labels(),
+    options: Some(options),
     selected_index: 1,
     placeholder: "Choose a country".to_owned(),
     disabled: false,

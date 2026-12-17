@@ -77,76 +77,33 @@ namespace nv::segmented_control {
   return luma >= 150u ? policy_text_color(false) : host::rgba_color(255u, 255u, 255u, 255u);
 }
 
-/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `SegmentedControlMeasureHook`.
-[[nodiscard]] inline bool measure_segmented_control_leaf(const NvLeafMeasureInput& input,
-                                                         const SegmentedOptions* options, float& out_w,
-                                                         float& out_h) noexcept {
-  if (host::leaf_has_visual_children(input)) return false;
+/// Preferred and minimum border-box widths of `count` equal segments the widest `widest_label`
+/// wide (`count == 0`: one empty segment). Shared by every measurer of this module.
+struct SegmentWidths {
+  float preferred = 0.0f;
+  float min = 0.0f;
+};
+[[nodiscard]] inline SegmentWidths segment_widths(uint32_t count, float widest_label) noexcept {
   const float min_seg_w = policy_min_segment_width_px();
-  const float pad_x = policy_segment_padding_x_px();
   const float inset = policy_inner_inset_px();
-  const float font_size = (std::isfinite(input.font_size) && input.font_size > 0.0f) ? input.font_size : 13.0f;
-  const uint16_t font_weight = input.font_weight > 0u ? input.font_weight : 500u;
-
-  size_t count = 1u;
-  float widest = min_seg_w;
-  if (options != nullptr && !options->empty()) {
-    count = std::min(options->size(), kMaxSegments);
-    size_t visited = 0u;
-    options->for_each([&](SegmentOptionView opt) {
-      if (visited >= count) return;
-      ++visited;
-      if (!opt.label.empty()) {
-        float mw = 0.0f;
-        float mh = 0.0f;
-        host::leaf_measure_text(input, opt.label, font_size, font_weight, std::numeric_limits<float>::infinity(), mw,
-                                mh);
-        if (std::isfinite(mw)) {
-          widest = std::max(widest, std::ceil(mw) + pad_x * 2.0f);
-        }
-      }
-    });
-  }
-
-  const float preferred_w = static_cast<float>(count) * widest + inset * 2.0f;
-  const float min_w = static_cast<float>(count) * min_seg_w + inset * 2.0f;
-  return host::leaf_measure_clamped_box(input, preferred_w, policy_default_height_px(), min_w, out_w, out_h);
+  const float n = static_cast<float>(std::max<uint32_t>(count, 1u));
+  const float seg_w =
+      count == 0u ? min_seg_w : std::max(min_seg_w, std::ceil(widest_label) + policy_segment_padding_x_px() * 2.0f);
+  return SegmentWidths{n * seg_w + inset * 2.0f, n * min_seg_w + inset * 2.0f};
 }
 
-/// Overload consuming decoded `std::vector<SegmentOption>` cache (`nullptr`: Frame-0 2-segment
-/// fallback before `prepare_batch`; empty vector: 1-segment floor matching Rust `SegmentedControlMeasureHook`).
-[[nodiscard]] inline bool measure_segmented_control_leaf(const NvLeafMeasureInput& input,
-                                                         const std::vector<SegmentOption>* options, float& out_w,
-                                                         float& out_h,
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `SegmentedControlMeasureHook`: equal
+/// segments fitting the widest `sizing_labels` line (every segment label, read from the row), at
+/// least `default_h` tall (the toolkit's control height; the policy height by default).
+[[nodiscard]] inline bool measure_segmented_control_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
                                                          float default_h = policy_default_height_px()) noexcept {
   if (host::leaf_has_visual_children(input)) return false;
-  const float min_seg_w = policy_min_segment_width_px();
-  const float pad_x = policy_segment_padding_x_px();
-  const float inset = policy_inner_inset_px();
-  if (options == nullptr) {
-    return host::leaf_measure_clamped_box(input, min_seg_w * 2.0f + inset * 2.0f, default_h,
-                                          min_seg_w + inset * 2.0f, out_w, out_h);
-  }
-  if (options->empty()) {
-    return host::leaf_measure_clamped_box(input, min_seg_w + inset * 2.0f, default_h, min_seg_w + inset * 2.0f, out_w,
-                                          out_h);
-  }
   const float font_size = (std::isfinite(input.font_size) && input.font_size > 0.0f) ? input.font_size : 13.0f;
   const uint16_t font_weight = input.font_weight > 0u ? input.font_weight : 500u;
-  const size_t count = std::min(options->size(), kMaxSegments);
-  float widest = min_seg_w;
-  for (size_t i = 0u; i < count; ++i) {
-    const auto& opt = (*options)[i];
-    if (!opt.label.empty()) {
-      float mw = 0.0f;
-      float mh = 0.0f;
-      host::leaf_measure_text(input, opt.label, font_size, font_weight, std::numeric_limits<float>::infinity(), mw, mh);
-      if (std::isfinite(mw)) widest = std::max(widest, std::ceil(mw) + pad_x * 2.0f);
-    }
-  }
-  const float preferred_w = static_cast<float>(count) * widest + inset * 2.0f;
-  const float min_w = static_cast<float>(count) * min_seg_w + inset * 2.0f;
-  return host::leaf_measure_clamped_box(input, preferred_w, default_h, min_w, out_w, out_h);
+  const host::LeafLineWidths labels = host::leaf_measure_lines(
+      input, host::leaf_row_str(input, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS), font_size, font_weight);
+  const SegmentWidths widths = segment_widths(labels.count, labels.max_width);
+  return host::leaf_measure_clamped_box(input, widths.preferred, default_h, widths.min, out_w, out_h);
 }
 
 /// Lightweight per-node paint snapshot for Qt Quick and Windows Direct2D painters.
@@ -320,7 +277,6 @@ class SegmentedOptionsCache {
         if (inserted || !std::ranges::equal(bytes, c.raw_bytes)) {
           c.raw_bytes.assign(bytes.begin(), bytes.end());
           (void)decode_segmented_options(c.raw_bytes, c.options);
-          layout_dirty_ = true;
         }
       }
     };
@@ -332,12 +288,9 @@ class SegmentedOptionsCache {
     return it == entries_.end() ? nullptr : &it->second.options;
   }
 
-  [[nodiscard]] bool take_layout_dirty() noexcept { return std::exchange(layout_dirty_, false); }
-
   void erase(uint32_t node_id) { entries_.erase(node_id); }
   void clear() noexcept {
     entries_.clear();
-    layout_dirty_ = false;
   }
 
  private:
@@ -347,7 +300,6 @@ class SegmentedOptionsCache {
     std::vector<SegmentOption> options;
   };
   std::unordered_map<uint32_t, Cached> entries_;
-  bool layout_dirty_ = false;
 };
 
 /// Resolves one `nv.segmented_control` node's fields, decoded options, disabled state, style, and color scheme.
@@ -416,7 +368,6 @@ class SegmentedControlPaintState {
     return it == entries_.end() ? nullptr : &it->second;
   }
 
-  [[nodiscard]] bool take_layout_dirty() noexcept { return options_.take_layout_dirty(); }
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
   void clear() noexcept {
     options_.clear();

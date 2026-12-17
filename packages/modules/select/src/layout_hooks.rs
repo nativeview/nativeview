@@ -1,18 +1,22 @@
 //! Opt-in zero-allocation [`LeafMeasureHook`] for standalone [`Select`] (`nv.select`) nodes.
 
-use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
-use nativeview_tables::tables::{Layout, Visual, has_visual_children};
+use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, LineWidths, Size};
+use nativeview_tables::tables::has_visual_children;
 
-use crate::Select;
-use crate::policy::{select_default_height, select_default_width, select_min_width};
+use crate::{Select, select_shows_placeholder};
+use crate::policy::{
+    select_default_height, select_font_size, select_min_width, select_preferred_width,
+};
 
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Select`] (`nv.select`) nodes.
 ///
-/// Measures the `180x36` default trigger box from [`crate::policy::SELECT_POLICY`], clamps width to
-/// definite `available_space`, preserves `(min_width - exp_px - exp_bw * 2).max(0.0)` under
-/// `AvailableSpace::MinContent`, honors `known_dimensions`, subtracts explicit `Layout` padding +
-/// `Visual` border so callers never hit double-padding, and defers (`None`) when visual children
-/// exist (ignoring `Display::None` children).
+/// Sizes the trigger to its content: the widest `sizing_labels` line (every option label), and
+/// `placeholder` while no option is selected, plus the default horizontal padding, chevron and gap from
+/// [`crate::policy::SELECT_POLICY`], floored at `SELECT_MIN_WIDTH_PX`, at the policy trigger
+/// height. Width clamps to a definite `available_space` and falls to the floor under
+/// `AvailableSpace::MinContent`; known dimensions win, explicit `Layout` padding replaces the
+/// default padding, and the hook defers (`None`) when the node has visual children (ignoring
+/// `Display::None` children). Native host measurers (`nv/select/state.hpp`) apply the same rule.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SelectMeasureHook;
 
@@ -22,42 +26,26 @@ impl LeafMeasureHook for SelectMeasureHook {
         if has_visual_children(ctx.store, ctx.node) {
             return None;
         }
-        let _row = ctx.store.try_row::<Select>(ctx.node)?;
-
-        let pts = |len: nativeview_store::Length| -> f32 {
-            if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-                len.value()
-            } else {
-                0.0
-            }
+        let row = ctx.store.try_row::<Select>(ctx.node)?;
+        let (font_size, font_weight) = ctx.authored_font_or(select_font_size(), 400);
+        let mut style = ctx.resolved_text.in_store(ctx.store);
+        style.font_size = font_size;
+        style.font_weight = font_weight;
+        let labels = ctx.measure_lines(row.sizing_labels(), &style);
+        // The placeholder only shows (and so only sizes the trigger) without a valid selection.
+        let placeholder = if select_shows_placeholder(row.selected_index(), labels.count) {
+            ctx.measure_lines(row.placeholder(), &style)
+        } else {
+            LineWidths::default()
         };
-        let (exp_px, exp_py) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
-            (
-                pts(l.padding_left()) + pts(l.padding_right()),
-                pts(l.padding_top()) + pts(l.padding_bottom()),
-            )
-        });
-        let exp_bw = ctx
-            .store
-            .try_row::<Visual>(ctx.node)
-            .map(|v| v.border_width())
-            .filter(|bw| bw.is_finite() && *bw > 0.0)
-            .unwrap_or(0.0);
-
-        let content_w = (select_default_width() - exp_px - exp_bw * 2.0).max(0.0);
-        let content_h = (select_default_height() - exp_py - exp_bw * 2.0).max(0.0);
-        let min_floor_w = (select_min_width() - exp_px - exp_bw * 2.0).max(0.0);
-        let non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-
-        let intrinsic_w = match ctx.available_space.width {
-            AvailableSpace::Definite(w) => content_w.min(non_neg(w)),
-            AvailableSpace::MinContent => min_floor_w,
-            AvailableSpace::MaxContent => content_w,
-        };
-
-        let width = ctx.known_dimensions.width.map_or(intrinsic_w, non_neg);
-        let height = ctx.known_dimensions.height.map_or(content_h, non_neg);
-        Some(Size { width, height })
+        let text_w = labels.max_width.max(placeholder.max_width);
+        let text_h = labels.max_height.max(placeholder.max_height);
+        let insets = ctx.insets();
+        Some(ctx.clamped_box(
+            select_preferred_width(text_w, insets.x(), insets.padding_x),
+            select_default_height().max(text_h + insets.y()),
+            select_min_width(),
+        ))
     }
 }
 
@@ -66,39 +54,76 @@ mod tests {
     use std::sync::Arc;
 
     use nativeview_engine::Viewport;
-    use nativeview_layout::LaidOutScene;
+    use nativeview_layout::{
+        AvailableSpace, HeuristicTextMeasurer, LaidOutScene, ResolvedTextStyle, TextMeasurer,
+    };
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
     use nativeview_tables::tables::{
-        AlignItems, Display, Layout, TextContent, Visual, register_core_tables,
+        AlignItems, Display, Layout, TextContent, Typography, Visual, register_core_tables,
     };
 
     use super::*;
+    use crate::policy::{select_chevron_gap, select_chevron_size, select_padding_x};
+    use crate::{SelectOptionItem, SelectOptions, SelectValue};
+
+    /// Heuristic width of `text` at `font_size` (what `LaidOutScene` measures with by default).
+    fn text_w(text: &str, font_size: f32) -> f32 {
+        let resolved = ResolvedTextStyle::default();
+        let store = NodeStore::new();
+        let mut style = resolved.in_store(&store);
+        style.font_size = font_size;
+        HeuristicTextMeasurer.measure(text, &style, None).0.ceil()
+    }
+
+    fn chrome() -> f32 {
+        select_padding_x() * 2.0 + select_chevron_size() + select_chevron_gap()
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
+    }
 
     #[test]
-    fn select_measure_hook_measures_box_clamps_min_content_padding_and_children() {
+    fn select_measure_hook_fits_content_clamps_and_defers_to_children() {
         register_core_tables();
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
-        let (bare, explicit_sz, padded, with_hidden, with_visual) = {
+        let long = "United States of America";
+        let [bare, labelled, tiny, explicit_sz, padded, big_font, with_hidden, with_visual, narrow_box, narrow] = {
             let mut tx = store.tx();
-            let bare = tx.create();
-            let explicit_sz = tx.create();
-            let padded = tx.create();
-            let with_hidden = tx.create();
+            let ids: [NodeId; 10] = core::array::from_fn(|_| tx.create());
+            let [bare, labelled, tiny, explicit_sz, padded, big_font, with_hidden, with_visual, narrow_box, narrow] = ids;
             let hidden_child = tx.create();
-            let with_visual = tx.create();
             let visual_child = tx.create();
 
-            tx.set_children(
-                NodeId::ROOT,
-                &[bare, explicit_sz, padded, with_hidden, with_visual],
-            );
+            tx.set_children(NodeId::ROOT, &[bare, labelled, tiny, explicit_sz, padded, big_font, with_hidden, with_visual, narrow_box]);
+            tx.set_children(narrow_box, &[narrow]);
             tx.edit::<Layout>(NodeId::ROOT)
-                .width(Length::points(400.0))
-                .height(Length::points(400.0))
+                .width(Length::points(800.0))
+                .height(Length::points(800.0))
+                .align_items(AlignItems::FlexStart);
+            tx.edit::<Layout>(narrow_box)
+                .width(Length::points(120.0))
                 .align_items(AlignItems::FlexStart);
 
             tx.edit::<Select>(bare).placeholder("Choose");
+            let options = SelectOptions::new(vec![
+                SelectOptionItem::new("de", "Germany"),
+                SelectOptionItem::new("us", long),
+            ]);
+            SelectValue {
+                sizing_labels: options.sizing_labels(),
+                options: Some(options),
+                selected_index: 0,
+                placeholder: "Country".to_owned(),
+                ..SelectValue::default()
+            }
+            .write(&mut tx, labelled);
+            tx.edit::<Select>(narrow).placeholder("Choose").sizing_labels(&format!("Germany\n{long}"));
+            tx.edit::<Select>(tiny)
+                .sizing_labels("A\nB")
+                .selected_index(1)
+                .placeholder("A placeholder only shown without a selection");
 
             tx.edit::<Select>(explicit_sz).placeholder("Explicit");
             tx.edit::<Layout>(explicit_sz)
@@ -107,11 +132,14 @@ mod tests {
 
             tx.edit::<Select>(padded).placeholder("Padded");
             tx.edit::<Layout>(padded)
-                .padding_left(Length::points(12.0))
-                .padding_right(Length::points(12.0))
+                .padding_left(Length::points(16.0))
+                .padding_right(Length::points(16.0))
                 .padding_top(Length::points(4.0))
                 .padding_bottom(Length::points(4.0));
             tx.edit::<Visual>(padded).border_width(2.0);
+
+            tx.edit::<Select>(big_font).placeholder("Big");
+            tx.edit::<Typography>(big_font).font_size(40.0);
 
             tx.edit::<Select>(with_hidden).placeholder("Hidden");
             tx.edit::<Layout>(hidden_child).display(Display::None);
@@ -125,68 +153,70 @@ mod tests {
             tx.set_children(with_visual, &[visual_child]);
 
             tx.commit_into(&mut changes);
-            (bare, explicit_sz, padded, with_hidden, with_visual)
+            ids
         };
 
         let mut scene = LaidOutScene::default();
-        scene.set_viewport(Viewport {
-            width: 400.0,
-            height: 400.0,
-            scale_factor: 1.0,
-        });
+        scene.set_viewport(Viewport { width: 800.0, height: 800.0, scale_factor: 1.0 });
         scene.register_measure_hook(Select::slot(), Arc::new(SelectMeasureHook));
         scene.commit_frame(&store, &changes);
-
-        let def_w = select_default_width();
+        let rect = |n| scene.layout_of(n).expect("laid out");
         let def_h = select_default_height();
-        let r_bare = scene.layout_of(bare).expect("bare");
-        let r_exp = scene.layout_of(explicit_sz).expect("explicit");
-        let r_pad = scene.layout_of(padded).expect("padded");
-        let r_hid = scene.layout_of(with_hidden).expect("hidden");
-        let r_vis = scene.layout_of(with_visual).expect("visual");
 
-        assert!((r_bare.width - def_w).abs() < 0.01 && (r_bare.height - def_h).abs() < 0.01, "{r_bare:?}");
-        assert!((r_exp.width - 240.0).abs() < 0.01 && (r_exp.height - 44.0).abs() < 0.01, "{r_exp:?}");
-        assert!((r_pad.width - def_w).abs() < 0.01 && (r_pad.height - def_h).abs() < 0.01, "{r_pad:?}");
-        assert!((r_hid.width - def_w).abs() < 0.01 && (r_hid.height - def_h).abs() < 0.01, "{r_hid:?}");
-        assert!((r_vis.width - 52.0).abs() < 0.01 && (r_vis.height - 22.0).abs() < 0.01, "{r_vis:?}");
+        // Placeholder only: its text plus padding, chevron and gap, at the policy height.
+        let r = rect(bare);
+        assert!(close(r.width, text_w("Choose", 14.0) + chrome()) && close(r.height, def_h), "{r:?}");
+        // The widest option label, not the placeholder or selected label, sets the width.
+        let r = rect(labelled);
+        assert!(close(r.width, text_w(long, 14.0) + chrome()), "{r:?}");
+        // Short content floors at the minimum width; a selected trigger ignores its placeholder.
+        assert!(close(rect(tiny).width, select_min_width()), "{:?}", rect(tiny));
+        // Known dimensions win.
+        let r = rect(explicit_sz);
+        assert!(close(r.width, 240.0) && close(r.height, 44.0), "{r:?}");
+        // Explicit padding replaces the default padding; the border adds outside the content box.
+        let r = rect(padded);
+        let padded_w = text_w("Padded", 14.0) + select_chevron_size() + select_chevron_gap() + 32.0 + 4.0;
+        assert!(close(r.width, padded_w) && close(r.height, def_h), "{r:?}");
+        // Authored font size measures the label at that size and grows the height past the policy.
+        let r = rect(big_font);
+        assert!(close(r.width, text_w("Big", 40.0) + chrome()) && r.height > def_h, "{r:?}");
+        // Hidden children do not defer; visual children do.
+        assert!(close(rect(with_hidden).width, text_w("Hidden", 14.0) + chrome()), "{:?}", rect(with_hidden));
+        let r = rect(with_visual);
+        assert!(close(r.width, 52.0) && close(r.height, 22.0), "{r:?}");
+        // A definite narrower container clamps the width.
+        let r = rect(narrow);
+        assert!(close(r.width, 120.0), "{r:?}");
 
-        // MinContent floor subtracts explicit padding + border cleanly.
-        let measurer = nativeview_layout::HeuristicTextMeasurer;
-        let resolved = nativeview_layout::ResolvedTextStyle::default();
-        let min_bare = SelectMeasureHook
-            .measure(&LeafMeasureContext {
-                store: &store,
-                node: bare,
-                known_dimensions: Size { width: None, height: None },
-                available_space: Size {
-                    width: AvailableSpace::MinContent,
-                    height: AvailableSpace::MaxContent,
-                },
-                text_measurer: &measurer,
-                resolved_text: &resolved,
-                aspect_ratio: None,
-            })
-            .expect("bare MinContent");
-        assert!((min_bare.width - select_min_width()).abs() < 0.01, "{min_bare:?}");
+        // MinContent falls to the floor minus explicit padding and border.
+        let measurer = HeuristicTextMeasurer;
+        let resolved = ResolvedTextStyle::default();
+        let min_content = |node| {
+            SelectMeasureHook
+                .measure(&LeafMeasureContext {
+                    store: &store,
+                    node,
+                    known_dimensions: Size { width: None, height: None },
+                    available_space: Size { width: AvailableSpace::MinContent, height: AvailableSpace::MaxContent },
+                    text_measurer: &measurer,
+                    resolved_text: &resolved,
+                    aspect_ratio: None,
+                })
+                .expect("MinContent")
+        };
+        assert!(close(min_content(labelled).width, select_min_width()));
+        assert!(close(min_content(padded).width, select_min_width() - 32.0 - 4.0));
+    }
 
-        let min_pad = SelectMeasureHook
-            .measure(&LeafMeasureContext {
-                store: &store,
-                node: padded,
-                known_dimensions: Size { width: None, height: None },
-                available_space: Size {
-                    width: AvailableSpace::MinContent,
-                    height: AvailableSpace::MaxContent,
-                },
-                text_measurer: &measurer,
-                resolved_text: &resolved,
-                aspect_ratio: None,
-            })
-            .expect("padded MinContent");
-        assert!(
-            (min_pad.width - (select_min_width() - 24.0 - 4.0)).abs() < 0.01,
-            "{min_pad:?}"
-        );
+    #[test]
+    fn sizing_labels_lists_every_option_label() {
+        let options = SelectOptions::new(vec![
+            SelectOptionItem::new("a", "Rust"),
+            SelectOptionItem::new("b", "Type\nScript"),
+            SelectOptionItem::new("c", ""),
+        ]);
+        assert_eq!(options.sizing_labels(), "Rust\nType Script\n");
+        assert_eq!(SelectOptions::new(Vec::new()).sizing_labels(), "");
     }
 }

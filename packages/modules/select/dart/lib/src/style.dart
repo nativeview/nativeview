@@ -4,9 +4,6 @@ library;
 
 import 'nv_select_policy.generated.dart';
 
-/// Default trigger box width in logical px from [NvSelectPolicy].
-double get nvSelectDefaultWidth => NvSelectPolicy.selectDefaultWidthPx.toDouble();
-
 /// Default trigger box height in logical px from [NvSelectPolicy].
 double get nvSelectDefaultHeight => NvSelectPolicy.selectDefaultHeightPx.toDouble();
 
@@ -21,6 +18,22 @@ double get nvSelectPaddingX => NvSelectPolicy.selectPaddingXPx.toDouble();
 
 /// Default trailing chevron glyph size in logical px from [NvSelectPolicy].
 double get nvSelectChevronSize => NvSelectPolicy.selectChevronSizePx.toDouble();
+
+/// Gap between the trigger label and the chevron in logical px from [NvSelectPolicy].
+double get nvSelectChevronGap => NvSelectPolicy.selectChevronGapPx.toDouble();
+
+/// Trigger label font size in logical px when not authored, from [NvSelectPolicy].
+double get nvSelectFontSize => NvSelectPolicy.selectFontSizePx.toDouble();
+
+/// Preferred border-box trigger width for a label [textWidth] wide: the label, chevron, gap and
+/// default padding (topped up past explicit [paddingX]), plus explicit padding and border, floored
+/// at [nvSelectMinWidth]. Mirrors Rust `nativeview_select::policy::select_preferred_width`.
+double nvSelectPreferredTriggerWidth(double textWidth, {double paddingX = 0.0, double borderWidth = 0.0}) {
+  final toppedUpPadding = nvSelectPaddingX * 2.0 - paddingX;
+  final chrome = nvSelectChevronSize + nvSelectChevronGap + (toppedUpPadding > 0.0 ? toppedUpPadding : 0.0);
+  final width = (textWidth > 0.0 ? textWidth : 0.0) + chrome + paddingX + borderWidth * 2.0;
+  return width > nvSelectMinWidth ? width : nvSelectMinWidth;
+}
 
 /// Default trigger background RGBA word from [NvSelectPolicy].
 int get nvSelectDefaultBgRgba => NvSelectPolicy.selectBgRgba;

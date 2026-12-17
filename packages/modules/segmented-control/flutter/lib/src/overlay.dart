@@ -130,12 +130,21 @@ final class NvSegmentedControlFlutterOverlay
   @override
   Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
     if (input.hasVisualChildren) return null;
+    // Equal segments fitting the widest `sizing_labels` line (every segment label).
+    final fontSize = input.fontSize.isFinite && input.fontSize > 0.0 ? input.fontSize : 13.0;
+    final fontWeight = input.fontWeight > 0 ? input.fontWeight : 500;
+    final labels = nvLeafMeasureLines(textMeasurer, input.rowStr(SegmentedControlTable.sizingLabels),
+        fontSize: fontSize, fontWeight: fontWeight);
     final minSegW = NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx.toDouble();
+    final padX = NvSegmentedControlPolicy.segmentedControlSegmentPaddingXPx.toDouble();
     final inset = NvSegmentedControlPolicy.segmentedControlInnerInsetPx.toDouble();
+    final count = labels.count > 0 ? labels.count : 1;
+    final labelSegW = labels.maxWidth + padX * 2.0;
+    final segW = labels.count == 0 || labelSegW < minSegW ? minSegW : labelSegW;
     final sz = input.measureClampedBox(
-      minSegW * 2.0 + inset * 2.0,
+      count * segW + inset * 2.0,
       NvSegmentedControlPolicy.segmentedControlDefaultHeightPx.toDouble(),
-      minWidth: minSegW + inset * 2.0,
+      minWidth: count * minSegW + inset * 2.0,
     );
     return sz == null ? null : Size(sz.width, sz.height);
   }

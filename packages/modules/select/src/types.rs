@@ -117,6 +117,13 @@ impl SelectOptions {
         Self(items)
     }
 
+    /// Every option label, one per line ([`nativeview_store::lines::join_lines`]): the
+    /// `Select::sizing_labels` row field a trigger is sized to fit.
+    #[must_use]
+    pub fn sizing_labels(&self) -> String {
+        nativeview_store::lines::join_lines(self.0.iter().map(|o| o.label.as_str()))
+    }
+
     /// Returns the underlying option slice.
     #[inline]
     pub fn items(&self) -> &[SelectOptionItem] {

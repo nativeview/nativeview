@@ -38,12 +38,14 @@ fn main() {
     let mut tx = store.tx();
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
+    let options = SegmentedOptions::new(vec![
+        SegmentOptionItem::new("day", "Day"),
+        SegmentOptionItem::new("week", "Week"),
+        SegmentOptionItem::new("month", "Month"),
+    ]);
     SegmentedControlValue {
-        options: Some(SegmentedOptions::new(vec![
-            SegmentOptionItem::new("day", "Day"),
-            SegmentOptionItem::new("week", "Week"),
-            SegmentOptionItem::new("month", "Month"),
-        ])),
+        sizing_labels: options.sizing_labels(),
+        options: Some(options),
         selected_index: 1,
         disabled: false,
         label: "Calendar view".to_owned(),

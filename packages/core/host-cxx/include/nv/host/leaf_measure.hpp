@@ -67,6 +67,66 @@ inline void leaf_measure_text(const NvLeafMeasureInput& input,
   out_h = leaf_clamp_non_neg(out_h);
 }
 
+/// Widths of a newline-joined label list (`leaf_measure_lines`).
+struct LeafLineWidths {
+  float max_width = 0.0f;   ///< Widest line (rounded up).
+  float sum_width = 0.0f;   ///< Sum of line widths (each rounded up).
+  float max_height = 0.0f;  ///< Tallest line (rounded up).
+  uint32_t count = 0u;      ///< Lines, empty ones included (`0` for empty text).
+};
+
+/// Calls `f(line)` for every line of `lines` (labels joined one per line), empty lines included;
+/// nothing for empty text.
+template <typename F>
+inline void leaf_for_each_line(std::string_view lines, F&& f) {
+  if (lines.empty()) return;
+  size_t start = 0u;
+  while (true) {
+    const size_t end = lines.find('\n', start);
+    f(lines.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+    if (end == std::string_view::npos) return;
+    start = end + 1u;
+  }
+}
+
+/// Measures each line of `lines` (labels joined one per line, e.g. a `sizing_labels` row field)
+/// unwrapped via `input.measure_text`, with zero allocations. Mirrors Rust
+/// `LeafMeasureContext::measure_lines`.
+[[nodiscard]] inline LeafLineWidths leaf_measure_lines(const NvLeafMeasureInput& input,
+                                                       std::string_view lines,
+                                                       float font_size,
+                                                       uint16_t font_weight) noexcept {
+  LeafLineWidths out{};
+  leaf_for_each_line(lines, [&](std::string_view line) {
+    ++out.count;
+    if (line.empty()) return;
+    float w = 0.0f;
+    float h = 0.0f;
+    leaf_measure_text(input, line, font_size, font_weight, std::numeric_limits<float>::infinity(), w, h);
+    w = std::ceil(w);
+    out.max_width = std::max(out.max_width, w);
+    out.sum_width += w;
+    out.max_height = std::max(out.max_height, std::ceil(h));
+  });
+  return out;
+}
+
+/// The leaf's authored `Typography` font size and weight, each falling back to the control's own
+/// default rather than the inherited text style. Mirrors Rust `LeafMeasureContext::authored_font_or`.
+inline void leaf_authored_font_or(const NvLeafMeasureInput& input,
+                                  float default_size,
+                                  uint16_t default_weight,
+                                  float& out_size,
+                                  uint16_t& out_weight) noexcept {
+  out_size = (input.flags & NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0u && std::isfinite(input.font_size) &&
+                     input.font_size > 0.0f
+                 ? input.font_size
+                 : default_size;
+  out_weight = (input.flags & NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT) != 0u && input.font_weight > 0u
+                   ? input.font_weight
+                   : default_weight;
+}
+
 /// Resolves content-box dimensions for a fixed-size box control (e.g. switch capsule or checkbox)
 /// subtracting explicit `Layout` padding and `Visual` border and honoring `known_width`/`known_height`.
 [[nodiscard]] inline bool leaf_measure_fixed_box(const NvLeafMeasureInput& input,

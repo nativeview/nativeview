@@ -28,6 +28,7 @@ mod native {
                 options: Some(opts.clone()),
                 selected_index: (i % 5) - 1,
                 placeholder: "Choose country".to_owned(),
+                sizing_labels: String::new(),
                 disabled: i % 8 == 0,
                 label: "Country".to_owned(),
                 tint: Some(Rgba::rgb(37, 99, 235)),

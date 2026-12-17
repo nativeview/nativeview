@@ -26,12 +26,14 @@
 //!     let mut tx = store.tx();
 //!     let node = tx.create();
 //!     tx.set_children(NodeId::ROOT, &[node]);
+//!     let options = SegmentedOptions::new(vec![
+//!         SegmentOptionItem::new("day", "Day"),
+//!         SegmentOptionItem::new("week", "Week"),
+//!         SegmentOptionItem::new("month", "Month"),
+//!     ]);
 //!     SegmentedControlValue {
-//!         options: Some(SegmentedOptions::new(vec![
-//!             SegmentOptionItem::new("day", "Day"),
-//!             SegmentOptionItem::new("week", "Week"),
-//!             SegmentOptionItem::new("month", "Month"),
-//!         ])),
+//!         sizing_labels: options.sizing_labels(),
+//!         options: Some(options),
 //!         selected_index: 1,
 //!         disabled: false,
 //!         label: "Calendar view".to_owned(),
@@ -96,6 +98,11 @@ pub struct SegmentedControl {
     /// Ordered segment option list flat resource (`nv.res.segmented_options`).
     #[effect(measure, paint, semantics)]
     pub options: Res<SegmentedOptions>,
+    /// Every segment label, one per line ([`SegmentedOptions::sizing_labels`]): segments are sized
+    /// to fit the widest. Carried on the row because native host measurers read row words, not
+    /// resources.
+    #[effect(measure)]
+    pub sizing_labels: Str,
     /// Zero-based index of the currently selected segment (`< 0` = none selected).
     #[effect(measure, paint, semantics)]
     #[default(-1)]
@@ -158,7 +165,7 @@ impl SegmentedControlEventBufExt for EventBatchBuf {
 }
 
 const _: () = assert!(SegmentedControl::DESC.key.0 == Key64::of("nv.segmented_control").0);
-const _: () = assert!(SegmentedControl::DESC.fields.len() == 5);
+const _: () = assert!(SegmentedControl::DESC.fields.len() == 6);
 const _: () = assert!(core::mem::size_of::<SegmentedControlEvent>() == 1);
 
 #[cfg(doctest)]
@@ -180,12 +187,14 @@ mod tests {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[def_n, n]);
         let _ = tx.edit::<SegmentedControl>(def_n);
+        let options = SegmentedOptions::new(vec![
+            SegmentOptionItem::new("day", "Day"),
+            SegmentOptionItem::new("week", "Week").disabled(true),
+            SegmentOptionItem::new("month", "Μήνας"),
+        ]);
         SegmentedControlValue {
-            options: Some(SegmentedOptions::new(vec![
-                SegmentOptionItem::new("day", "Day"),
-                SegmentOptionItem::new("week", "Week").disabled(true),
-                SegmentOptionItem::new("month", "Μήνας"),
-            ])),
+            sizing_labels: options.sizing_labels(),
+            options: Some(options),
             selected_index: 2,
             disabled: true,
             label: "Time range".to_owned(),
@@ -207,6 +216,7 @@ mod tests {
             .try_row::<SegmentedControl>(n)
             .expect("written segmented control row");
         assert_eq!(row.selected_index(), 2);
+        assert_eq!(row.sizing_labels(), "Day\nWeek\nΜήνας");
         assert!(row.disabled());
         assert_eq!(row.label(), "Time range");
         assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));

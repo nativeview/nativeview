@@ -42,6 +42,45 @@ typedef NvLeafTextMeasurer = NvLeafMeasureSize Function(
   double maxWidth,
 });
 
+/// Widths of a newline-joined label list ([nvLeafMeasureLines]).
+final class NvLeafLineWidths {
+  const NvLeafLineWidths({this.maxWidth = 0.0, this.sumWidth = 0.0, this.maxHeight = 0.0, this.count = 0});
+
+  /// Widest line (rounded up).
+  final double maxWidth;
+
+  /// Sum of line widths (each rounded up).
+  final double sumWidth;
+
+  /// Tallest line (rounded up).
+  final double maxHeight;
+
+  /// Lines, empty ones included (`0` for empty text).
+  final int count;
+}
+
+/// Measures each line of [lines] (labels joined one per line, e.g. a `sizing_labels` row field)
+/// unwrapped with [measure]. Mirrors C++ `nv::host::leaf_measure_lines`.
+NvLeafLineWidths nvLeafMeasureLines(NvLeafTextMeasurer measure, String lines,
+    {required double fontSize, int fontWeight = 400}) {
+  if (lines.isEmpty) return const NvLeafLineWidths();
+  var maxWidth = 0.0;
+  var sumWidth = 0.0;
+  var maxHeight = 0.0;
+  var count = 0;
+  for (final line in lines.split('\n')) {
+    count++;
+    if (line.isEmpty) continue;
+    final s = measure(line, fontSize: fontSize, fontWeight: fontWeight, maxWidth: double.infinity);
+    final w = NvLeafMeasureInput.clampNonNeg(s.width).ceilToDouble();
+    if (w > maxWidth) maxWidth = w;
+    sumWidth += w;
+    final h = NvLeafMeasureInput.clampNonNeg(s.height).ceilToDouble();
+    if (h > maxHeight) maxHeight = h;
+  }
+  return NvLeafLineWidths(maxWidth: maxWidth, sumWidth: sumWidth, maxHeight: maxHeight, count: count);
+}
+
 /// Host intrinsic leaf-measurement callback invoked during runtime layout.
 /// Return `null` to defer (always return `null` when `input.hasVisualChildren` is `true`).
 typedef NvLeafMeasurer = NvLeafMeasureSize? Function(

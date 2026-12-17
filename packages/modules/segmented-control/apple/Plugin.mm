@@ -9,6 +9,7 @@
 #include <nv/paint_helpers.hpp>
 #include <nv/segmented_control/nv_segmented_control_policy.generated.h>
 #include <nv/segmented_control/nv_segmented_control_tables.generated.h>
+#include <nv/segmented_control/state.hpp>
 
 #include <algorithm>
 #include <array>
@@ -324,6 +325,37 @@ void apply_segmented_accessibility(NvPlatformView *view,
 #endif
 }
 
+std::string_view labels_of(const NvLeafMeasureInput &input) noexcept {
+  return nv::host::leaf_row_str(input, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS);
+}
+
+/// Border-box size of the real segmented control holding every `sizing_labels` line, measured on
+/// a probe control. Main thread only (AppKit/UIKit); `false` elsewhere or without a size.
+bool probe_native_segments(const NvLeafMeasureInput &input, float &out_w, float &out_h) {
+  if (![NSThread isMainThread]) return false;
+  NSMutableArray<NSString *> *labels = [NSMutableArray array];
+  nv::host::leaf_for_each_line(labels_of(input), [&](std::string_view line) { [labels addObject:nsstring_from_sv(line)]; });
+  if (labels.count == 0) [labels addObject:@""];
+  CGSize fit = CGSizeZero;
+  @autoreleasepool {
+#if TARGET_OS_OSX
+    NSSegmentedControl *probe = [NSSegmentedControl segmentedControlWithLabels:labels
+                                                                  trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                        target:nil
+                                                                        action:nil];
+    probe.segmentDistribution = NSSegmentDistributionFillEqually;
+    fit = probe.fittingSize;
+#else
+    UISegmentedControl *probe = [[UISegmentedControl alloc] initWithItems:labels];
+    fit = [probe sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+#endif
+  }
+  if (!(fit.width > 0.0 && fit.height > 0.0)) return false;
+  out_w = static_cast<float>(std::ceil(fit.width));
+  out_h = static_cast<float>(std::ceil(fit.height));
+  return true;
+}
+
 class SegmentedControlViewComponent final : public nv::apple::NativeViewComponent {
  public:
   uint64_t table_key() const noexcept override { return NV_TABLE_SEGMENTED_CONTROL_KEY; }
@@ -333,53 +365,25 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
     return measure_leaf_impl(input, out_w, out_h);
   }
+  /// Sizes the control to the real `NSSegmentedControl` / `UISegmentedControl` holding the row's
+  /// `sizing_labels` (every segment label), so segments never truncate and the frame keeps the
+  /// toolkit's control height. Off the main thread it falls back to the shared content measure at
+  /// the last native height.
   static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
-    const float policy_h = static_cast<float>(NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX);
-    float native_h = policy_h;
-#if TARGET_OS_OSX
-    static std::atomic<bool> probed{false};
-    static float cached_h = 0.0f;
-    if (probed.load(std::memory_order_acquire)) {
-      native_h = cached_h;
-    } else if ([NSThread isMainThread]) {
-      @autoreleasepool {
-        NSSegmentedControl *probe = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
-        probe.segmentCount = 2;
-        [probe setLabel:@"Item" forSegment:0];
-        [probe setLabel:@"Item" forSegment:1];
-        const CGFloat h = probe.fittingSize.height;
-        cached_h = h > 0.0 ? std::max(policy_h, static_cast<float>(std::ceil(h))) : policy_h;
-      }
-      probed.store(true, std::memory_order_release);
-      native_h = cached_h;
+    static std::atomic<float> s_native_h{0.0f};
+    float native_w = 0.0f;
+    float native_h = 0.0f;
+    if (probe_native_segments(input, native_w, native_h)) {
+      s_native_h.store(native_h, std::memory_order_relaxed);
+      uint32_t count = 0u;
+      nv::host::leaf_for_each_line(labels_of(input), [&](std::string_view) { ++count; });
+      const float min_w = std::min(native_w, segment_widths(count, 0.0f).min);
+      return nv::host::leaf_measure_clamped_box(input, native_w, native_h, min_w, out_w, out_h);
     }
-#else
-    static std::atomic<float> s_last_h{0.0f};
-    if ([NSThread isMainThread]) {
-      @autoreleasepool {
-        static NSString *s_cat = nil;
-        static float s_h = 0.0f;
-        NSString *curCat = UIApplication.sharedApplication.preferredContentSizeCategory;
-        if (s_h <= 0.0f || (curCat != s_cat && ![curCat isEqualToString:s_cat])) {
-          UISegmentedControl *probe = [[UISegmentedControl alloc] initWithItems:@[@"Item", @"Item"]];
-          const CGFloat h = [probe sizeThatFits:CGSizeZero].height;
-          s_h = h > 0.0 ? std::max(policy_h, static_cast<float>(std::ceil(h))) : policy_h;
-          s_cat = [curCat copy];
-          s_last_h.store(s_h, std::memory_order_relaxed);
-        }
-        native_h = s_h;
-      }
-    } else {
-      const float lh = s_last_h.load(std::memory_order_relaxed);
-      if (lh > 0.0f) native_h = lh;
-    }
-#endif
-    const float min_seg_w = static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX);
-    const float inset = static_cast<float>(NV_SEGMENTED_CONTROL_INNER_INSET_PX);
-    const float default_w = min_seg_w * 2.0f + inset * 2.0f;
-    const float min_w = min_seg_w + inset * 2.0f;
-    return nv::host::leaf_measure_clamped_box(input, default_w, native_h, min_w, out_w, out_h);
+    const float last_h = s_native_h.load(std::memory_order_relaxed);
+    return nv::segmented_control::measure_segmented_control_leaf(
+        input, out_w, out_h, last_h > 0.0f ? last_h : policy_default_height_px());
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {

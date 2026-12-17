@@ -80,8 +80,10 @@ pub fn NativeSelect(
                 .collect();
             (mapped, sel)
         });
+        let options = SelectOptions::new(items);
         SelectValue {
-            options: Some(SelectOptions::new(items)),
+            sizing_labels: options.sizing_labels(),
+            options: Some(options),
             selected_index,
             placeholder: placeholder_copy.get().map(Cow::into_owned).unwrap_or_default(),
             disabled: disabled_copy.get(),

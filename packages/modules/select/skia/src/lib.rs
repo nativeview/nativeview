@@ -12,7 +12,8 @@
 
 use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_select::policy::{
-    select_bg_color, select_border_color, select_chevron_size, select_corner_radius,
+    select_bg_color, select_border_color, select_chevron_gap, select_chevron_size, select_corner_radius,
+    select_font_size,
     select_disabled_alpha, select_padding_x, select_placeholder_color, select_text_color,
 };
 use nativeview_select::{Select, read_select_options};
@@ -182,7 +183,7 @@ impl SkiaTableSystem for SelectSkiaSystem {
         let inset_l = (pad_l + exp_bw).min(w * 0.5);
         let inset_r = (pad_r + exp_bw).min(w * 0.5);
         let chev_sz = select_chevron_size().min(h * 0.5).min((w - inset_l - inset_r).max(0.0));
-        let chev_gap = 6.0_f32.min(w * 0.1);
+        let chev_gap = select_chevron_gap().min(w * 0.1);
         let chev_cy = h * 0.5;
         let (chev_cx, text_left, text_right) = if is_rtl {
             let cx = inset_l + chev_sz * 0.5;
@@ -235,7 +236,7 @@ impl SkiaTableSystem for SelectSkiaSystem {
                 .as_ref()
                 .filter(|t| t.is_font_size_explicit() && t.font_size().is_finite() && t.font_size() > 0.0)
                 .map(|t| t.font_size())
-                .unwrap_or(14.0);
+                .unwrap_or(select_font_size());
             let font_weight = typo
                 .as_ref()
                 .filter(|t| t.is_font_weight_explicit() && t.font_weight() > 0)

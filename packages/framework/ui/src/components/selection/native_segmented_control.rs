@@ -94,8 +94,10 @@ pub fn NativeSegmentedControl(
                 .collect();
             (mapped, sel)
         });
+        let options = SegmentedOptions::new(items);
         SegmentedControlValue {
-            options: Some(SegmentedOptions::new(items)),
+            sizing_labels: options.sizing_labels(),
+            options: Some(options),
             selected_index,
             disabled: disabled_copy.get(),
             label: a11y_copy.get().map(Cow::into_owned).unwrap_or_default(),

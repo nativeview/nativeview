@@ -9,11 +9,16 @@
 #include <nv/paint_helpers.hpp>
 #include <nv/select/nv_select_policy.generated.h>
 #include <nv/select/nv_select_tables.generated.h>
+#include <nv/select/state.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -24,61 +29,15 @@ namespace nv::select::apple {
 
 namespace {
 
-constexpr uint32_t kMaxSelectOptions = 2048u;
-constexpr uint32_t kMaxSelectStrBytes = 1024u;
-constexpr uint32_t kOptionFlagDisabled = 1u << 0u;
-
-bool read_le_u32(const uint8_t *base, size_t word_count, size_t pos, uint32_t &out) noexcept {
-  if (pos >= word_count) return false;
-  uint32_t v = 0u;
-  std::memcpy(&v, base + pos * sizeof(uint32_t), sizeof(uint32_t));
-  out = v;
-  return true;
-}
-
-bool read_validated_str(const uint8_t *base, size_t word_count, size_t &pos, std::string &out) {
-  uint32_t byte_len = 0u;
-  if (!read_le_u32(base, word_count, pos, byte_len) || byte_len > kMaxSelectStrBytes) return false;
-  ++pos;
-  const size_t str_words = (static_cast<size_t>(byte_len) + 3u) / 4u;
-  if (str_words > word_count - pos) return false;
-  const uint8_t *str_bytes = base + pos * sizeof(uint32_t);
-  const size_t padded_bytes = str_words * sizeof(uint32_t);
-  for (size_t i = byte_len; i < padded_bytes; ++i) {
-    if (str_bytes[i] != 0u) return false;
-  }
-  if (byte_len > 0u && nv_utf8_valid(str_bytes, byte_len) == 0) return false;
-  out.assign(reinterpret_cast<const char *>(str_bytes), byte_len);
-  pos += str_words;
-  return true;
-}
-
-bool decode_select_options(NSData *_Nullable data, std::vector<SelectOption> &out) {
-  out.clear();
-  if (data == nil || data.length < sizeof(uint32_t) || (data.length % sizeof(uint32_t)) != 0u) return false;
-  const auto *base = static_cast<const uint8_t *>(data.bytes);
-  const size_t word_count = data.length / sizeof(uint32_t);
-  uint32_t count = 0u;
-  if (!read_le_u32(base, word_count, 0u, count) || count > kMaxSelectOptions) return false;
-  std::vector<SelectOption> parsed;
-  parsed.reserve(count);
-  size_t pos = 1u;
-  for (uint32_t i = 0u; i < count; ++i) {
-    uint32_t flags = 0u;
-    if (!read_le_u32(base, word_count, pos, flags) || (flags & ~kOptionFlagDisabled) != 0u) return false;
-    ++pos;
-    SelectOption opt{};
-    opt.disabled = (flags & kOptionFlagDisabled) != 0u;
-    if (!read_validated_str(base, word_count, pos, opt.value) ||
-        !read_validated_str(base, word_count, pos, opt.label)) {
-      return false;
-    }
-    parsed.push_back(std::move(opt));
-  }
-  if (pos != word_count) return false;
-  out = std::move(parsed);
-  return true;
-}
+/// Decoded `nv.select` + core disabled state applied to a native Apple select (`NSPopUpButton`/`UIButton`+`UIMenu`).
+struct SelectProps {
+  std::vector<SelectOption> options;
+  int32_t selected_index{-1};
+  std::string_view placeholder;
+  bool disabled{false};
+  std::string_view label;
+  std::optional<uint32_t> tint{std::nullopt};
+};
 
 NSString *nsstring_from_sv(std::string_view sv) {
   if (sv.empty()) return @"";
@@ -86,11 +45,61 @@ NSString *nsstring_from_sv(std::string_view sv) {
   return s != nil ? s : @"";
 }
 
-bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<SelectOption> &b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0u; i < a.size(); ++i) {
-    if (a[i].disabled != b[i].disabled || a[i].label != b[i].label || a[i].value != b[i].value) return false;
+#if !TARGET_OS_OSX
+/// The UIKit trigger's button configuration showing `title`: one source for the realized button and
+/// the measuring probe, so the measured size is the drawn size.
+API_AVAILABLE(ios(15.0))
+UIButtonConfiguration *trigger_configuration(UIButtonConfiguration *_Nullable base, NSString *title) {
+  UIButtonConfiguration *cfg = base != nil ? [base copy] : [UIButtonConfiguration grayButtonConfiguration];
+  cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+  cfg.title = title;
+  cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+  UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithScale:UIImageSymbolScaleSmall];
+  cfg.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:symCfg];
+  cfg.imagePlacement = NSDirectionalRectEdgeTrailing;
+  cfg.imagePadding = 6.0;
+  cfg.contentInsets = NSDirectionalEdgeInsetsMake(6.0, 12.0, 6.0, 12.0);
+  return cfg;
+}
+#endif
+
+/// Border-box size of the real trigger control fitting every row label (`for_each_trigger_label`),
+/// measured on a cached probe control. Main thread only (AppKit/UIKit), `false` elsewhere or when
+/// the toolkit reports no size.
+bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &out_h) {
+  if (![NSThread isMainThread]) return false;
+  CGFloat w = 0.0;
+  CGFloat h = 0.0;
+  @autoreleasepool {
+#if TARGET_OS_OSX
+    static NSPopUpButton *probe = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [probe removeAllItems];
+    NSMenu *menu = probe.menu;
+    for_each_trigger_label(input, [&](std::string_view label) {
+      [menu addItem:[[NSMenuItem alloc] initWithTitle:nsstring_from_sv(label) action:nil keyEquivalent:@""]];
+    });
+    if (menu.numberOfItems == 0) [menu addItem:[[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""]];
+    const NSSize fit = probe.fittingSize;
+    w = fit.width;
+    h = fit.height;
+#else
+    if (@available(iOS 15.0, *)) {
+      static UIButton *probe = [UIButton buttonWithType:UIButtonTypeSystem];
+      const CGSize unbounded = CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX);
+      const auto fit = [&](NSString *title) {
+        probe.configuration = trigger_configuration(nil, title);
+        const CGSize size = [probe sizeThatFits:unbounded];
+        w = std::max(w, size.width);
+        h = std::max(h, size.height);
+      };
+      for_each_trigger_label(input, [&](std::string_view label) { fit(nsstring_from_sv(label)); });
+      if (h <= 0.0) fit(@"");
+    }
+#endif
   }
+  if (!(w > 0.0 && h > 0.0)) return false;
+  out_w = static_cast<float>(std::ceil(w));
+  out_h = static_cast<float>(std::ceil(h));
   return true;
 }
 
@@ -129,7 +138,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
 
 @interface NvAppleSelectTarget : NSObject {
  @public
-  std::vector<nv::select::apple::SelectOption> options_;
+  std::vector<nv::select::SelectOption> options_;
 }
 @property (nonatomic, weak, nullable) NvAppleComponentHost *host;
 @property (nonatomic, assign) uint32_t nodeId;
@@ -253,18 +262,8 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
 
   UIColor *validColor = self.hasTint ? nv::apple::color_from_rgba(self.controlledTint) : [UIColor labelColor];
   if (@available(iOS 15.0, *)) {
-    UIButtonConfiguration *cfg = button.configuration != nil
-        ? [button.configuration copy]
-        : [UIButtonConfiguration grayButtonConfiguration];
-    cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
-    cfg.title = displayTitle;
-    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    UIButtonConfiguration *cfg = nv::select::apple::trigger_configuration(button.configuration, displayTitle);
     cfg.baseForegroundColor = hasValid ? validColor : [UIColor secondaryLabelColor];
-    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithScale:UIImageSymbolScaleSmall];
-    cfg.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:symCfg];
-    cfg.imagePlacement = NSDirectionalRectEdgeTrailing;
-    cfg.imagePadding = 6.0;
-    cfg.contentInsets = NSDirectionalEdgeInsetsMake(6.0, 12.0, 6.0, 12.0);
     button.configuration = cfg;
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     button.changesSelectionAsPrimaryAction = NO;
@@ -382,14 +381,22 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
     return measure_leaf_impl(input, out_w, out_h);
   }
+  /// Sizes the trigger to the real control (`NSPopUpButton` / configured `UIButton`) fitting its
+  /// placeholder and longest option label, so AppKit and UIKit draw it at their own control height
+  /// with the native bezel. Off the main thread it falls back to the shared content measure at the
+  /// last native height.
   static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
-#if TARGET_OS_OSX
-    const float h = static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX);
-#else
-    const float h = std::max(static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX), 38.0f);
-#endif
-    return nv::host::leaf_measure_clamped_box(input, static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX), h,
-                                              static_cast<float>(NV_SELECT_MIN_WIDTH_PX), out_w, out_h);
+    if (nv::host::leaf_has_visual_children(input)) return false;
+    static std::atomic<float> s_native_h{0.0f};
+    float native_w = 0.0f;
+    float native_h = 0.0f;
+    if (probe_native_trigger(input, native_w, native_h)) {
+      s_native_h.store(native_h, std::memory_order_relaxed);
+      const float min_w = policy_min_width_px();
+      return nv::host::leaf_measure_clamped_box(input, std::max(native_w, min_w), native_h, min_w, out_w, out_h);
+    }
+    const float last_h = s_native_h.load(std::memory_order_relaxed);
+    return nv::select::measure_select_leaf(input, out_w, out_h, last_h > 0.0f ? last_h : policy_default_height_px());
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
@@ -456,7 +463,10 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
     const uint32_t res_id = row.bits(NV_TABLE_SELECT_OPTIONS);
     if (res_id != 0u && ctx.resources != nil) {
       NSData *resData = ctx.resources(res_id, NV_TABLE_SELECT_OPTIONS_RESOURCE_KIND);
-      (void)decode_select_options(resData, props.options);
+      if (resData != nil) {
+        (void)decode_select_options(
+            std::span<const uint8_t>(static_cast<const uint8_t *>(resData.bytes), resData.length), props.options);
+      }
     }
     props.selected_index = row.i32(NV_TABLE_SELECT_SELECTED_INDEX);
     props.placeholder = row.str(NV_TABLE_SELECT_PLACEHOLDER, *ctx.scene);
@@ -479,7 +489,7 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
     bool options_changed = true;
     if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
       target = it->second;
-      options_changed = !select_options_equal(target->options_, props.options);
+      options_changed = target->options_ != props.options;
       if (options_changed) target->options_ = props.options;
       target.host = ctx.host;
       target.nodeId = ctx.node_id;

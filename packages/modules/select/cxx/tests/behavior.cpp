@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -25,13 +26,91 @@ using nv::testing::SyntheticTable;
 using nv::testing::write_field_bits;
 using nv::testing::write_field_str;
 
+// `measure_select_leaf`: content-sized trigger from the row's placeholder + sizing label.
+void test_measure_select_leaf() {
+  // Fake measurer: 7px per byte at 14px, scaled by font size; 17px line height.
+  const auto measure = [](void*, NvStrSlice text, float font_size, uint16_t, float, float* w, float* h) noexcept {
+    *w = static_cast<float>(text.len) * 7.0f * (font_size / 14.0f);
+    *h = font_size * 1.2f;
+  };
+  const char slab[] = "ChooseGermany\nUnited States of America";  // placeholder [0, 6), labels [6, 38)
+  std::array<uint32_t, NV_TABLE_SELECT_WORDS> row{};
+  std::memcpy(row.data(), NV_TABLE_SELECT_DEFAULTS, sizeof(row));
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.row_words = row.data();
+  in.row_word_count = NV_TABLE_SELECT_WORDS;
+  in.text_slab = NvStrSlice{reinterpret_cast<const uint8_t*>(slab), sizeof(slab) - 1u};
+  in.measure_text = measure;
+  const float chrome = policy_padding_x_px() * 2.0f + policy_chevron_size_px() + policy_chevron_gap_px();
+  const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+  float mw = 0.0f, mh = 0.0f;
+
+  // Empty row: minimum width, policy height.
+  assert(measure_select_leaf(in, mw, mh) && near(mw, policy_min_width_px()) && near(mh, policy_default_height_px()));
+  // Placeholder only.
+  write_field_str(row.data(), NV_TABLE_SELECT_PLACEHOLDER, 0u, 6u);
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 42.0f + chrome) && near(mh, policy_default_height_px()));
+  // The widest option label wins.
+  write_field_str(row.data(), NV_TABLE_SELECT_SIZING_LABELS, 6u, 32u);
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 168.0f + chrome));
+  // The placeholder sizes the trigger only while no option is selected.
+  write_field_str(row.data(), NV_TABLE_SELECT_SIZING_LABELS, 6u, 7u);  // one option: "Germany" (49)
+  write_field_str(row.data(), NV_TABLE_SELECT_PLACEHOLDER, 0u, 13u);   // "ChooseGermany" (91)
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 91.0f + chrome));
+  write_field_bits(row.data(), NV_TABLE_SELECT_SELECTED_INDEX, 0u);
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 49.0f + chrome));
+  write_field_bits(row.data(), NV_TABLE_SELECT_SELECTED_INDEX, 1u);  // out of range
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 91.0f + chrome));
+  write_field_bits(row.data(), NV_TABLE_SELECT_SELECTED_INDEX, static_cast<uint32_t>(-1));
+  write_field_str(row.data(), NV_TABLE_SELECT_PLACEHOLDER, 0u, 6u);
+  write_field_str(row.data(), NV_TABLE_SELECT_SIZING_LABELS, 6u, 32u);
+  // Explicit padding replaces the default padding; padding and border leave the content box.
+  in.padding_x = 32.0f;
+  in.border_width = 2.0f;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 168.0f + policy_chevron_size_px() + policy_chevron_gap_px()));
+  in.padding_x = 0.0f;
+  in.border_width = 0.0f;
+  // Authored font size scales the label and grows the height past the policy height.
+  in.flags = NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT;
+  in.font_size = 42.0f;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 504.0f + chrome) && near(mh, std::ceil(42.0f * 1.2f)));
+  // Inherited (non-authored) font size is ignored in favour of the policy font.
+  in.flags = 0u;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 168.0f + chrome));
+  // A toolkit control height replaces the policy height.
+  assert(measure_select_leaf(in, mw, mh, 22.0f) && near(mh, 22.0f));
+  // Definite space clamps; MinContent falls to the floor; known dimensions win.
+  in.avail_width_kind = NV_AVAIL_SPACE_DEFINITE;
+  in.avail_width = 100.0f;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 100.0f));
+  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, policy_min_width_px()));
+  in.known_width = 240.0f;
+  in.known_height = 44.0f;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, 240.0f) && near(mh, 44.0f));
+  // Without a text measurer the trigger still gets its chrome and floor.
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.measure_text = nullptr;
+  assert(measure_select_leaf(in, mw, mh) && near(mw, policy_min_width_px()));
+  // Visual children take over sizing.
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_select_leaf(in, mw, mh));
+}
+
 void test_policy_codec_and_options_validation() {
-  assert(policy_default_width_px() == static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX));
   assert(policy_default_height_px() == static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX));
   assert(policy_min_width_px() == static_cast<float>(NV_SELECT_MIN_WIDTH_PX));
   assert(policy_corner_radius_px() == static_cast<float>(NV_SELECT_CORNER_RADIUS_PX));
   assert(policy_padding_x_px() == static_cast<float>(NV_SELECT_PADDING_X_PX));
   assert(policy_chevron_size_px() == static_cast<float>(NV_SELECT_CHEVRON_SIZE_PX));
+  assert(policy_chevron_gap_px() == static_cast<float>(NV_SELECT_CHEVRON_GAP_PX));
+  assert(policy_font_size_px() == static_cast<float>(NV_SELECT_FONT_SIZE_PX));
   assert(policy_bg_color().packed == static_cast<uint32_t>(NV_SELECT_BG_RGBA));
   assert(policy_border_color().packed == static_cast<uint32_t>(NV_SELECT_BORDER_RGBA));
   assert(policy_text_color().packed == static_cast<uint32_t>(NV_SELECT_TEXT_RGBA));
@@ -100,18 +179,7 @@ void test_policy_codec_and_options_validation() {
   bad_utf8[12] = 0xFFu;
   assert(!SelectOptions::from_bytes(bad_utf8).has_value());
 
-  NvLeafMeasureInput in{};
-  in.known_width = std::numeric_limits<float>::quiet_NaN();
-  in.known_height = std::numeric_limits<float>::quiet_NaN();
-  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
-  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
-  float mw = 0.0f, mh = 0.0f;
-  assert(measure_select_leaf(in, mw, mh));
-  assert(std::fabs(mw - policy_default_width_px()) < 0.01f && std::fabs(mh - policy_default_height_px()) < 0.01f);
-  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
-  assert(measure_select_leaf(in, mw, mh) && std::fabs(mw - policy_min_width_px()) < 0.01f);
-  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
-  assert(!measure_select_leaf(in, mw, mh));
+  test_measure_select_leaf();
 
   const auto make_raw_one_opt = [](std::span<const uint8_t> val_bytes) {
     std::vector<uint8_t> out;

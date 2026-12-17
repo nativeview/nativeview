@@ -199,17 +199,35 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     public var hasLeafMeasurer: Bool { true }
 
+    /// Sizes the trigger to the widest of its option labels (`sizing_labels`), and its placeholder
+    /// while unselected, plus chevron chrome, the same rule as Rust `SelectMeasureHook`.
     public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
-        _ = textMeasurer
         if input.hasVisualChildren { return nil }
+        let fontSize = input.hasExplicitFontSize && input.font_size.isFinite && input.font_size > 0
+            ? input.font_size : Float(NvSelectModel.fontSizePx)
+        let fontWeight = input.hasExplicitFontWeight && input.font_weight > 0 ? input.font_weight : 400
+        let labels = textMeasurer.measureLines(
+            input.rowString(NvSelectTables.Select.sizingLabels), fontSize: fontSize, fontWeight: fontWeight)
+        // The placeholder only shows (and so only sizes the trigger) without a valid selection.
+        let selected = Int32(bitPattern: input.rowBits(NvSelectTables.Select.selectedIndex, fallback: UInt32.max))
+        let placeholder = selected >= 0 && Int(selected) < labels.count
+            ? NvLeafLineWidths()
+            : textMeasurer.measureLines(
+                input.rowString(NvSelectTables.Select.placeholder), fontSize: fontSize, fontWeight: fontWeight)
+        let text = CGSize(
+            width: max(labels.maxWidth, placeholder.maxWidth), height: max(labels.maxHeight, placeholder.maxHeight))
+        let paddingX = Double(NvLeafMeasureInput.clampNonNeg(input.padding_x))
+        let paddingY = Double(NvLeafMeasureInput.clampNonNeg(input.padding_y))
+        let borderWidth = Double(NvLeafMeasureInput.clampNonNeg(input.border_width))
         #if os(macOS)
-        let h = CGFloat(NvSelectModel.defaultHeightPx)
+        let policyHeight = NvSelectModel.defaultHeightPx
         #else
-        let h = max(CGFloat(NvSelectModel.defaultHeightPx), 38)
+        let policyHeight = max(NvSelectModel.defaultHeightPx, 38)
         #endif
         return input.measureClampedBox(
-            defaultWidth: CGFloat(NvSelectModel.defaultWidthPx),
-            defaultHeight: h,
+            defaultWidth: CGFloat(NvSelectModel.preferredTriggerWidth(
+                textWidth: Double(text.width), paddingX: paddingX, borderWidth: borderWidth)),
+            defaultHeight: CGFloat(max(policyHeight, Double(text.height) + paddingY + borderWidth * 2)),
             minWidth: CGFloat(NvSelectModel.minWidthPx)
         )
     }

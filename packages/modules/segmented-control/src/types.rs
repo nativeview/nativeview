@@ -141,6 +141,13 @@ impl SegmentedOptions {
         &self.0
     }
 
+    /// Every segment label, one per line ([`nativeview_store::lines::join_lines`]): the
+    /// `SegmentedControl::sizing_labels` row field segments are sized to fit.
+    #[must_use]
+    pub fn sizing_labels(&self) -> String {
+        nativeview_store::lines::join_lines(self.0.iter().map(|o| o.label.as_str()))
+    }
+
     /// Number of segments in the list.
     #[inline]
     pub fn len(&self) -> usize {

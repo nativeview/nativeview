@@ -200,7 +200,14 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
         let tm = NvLeafTextMeasurer { _, _, _, _ in .zero }
         let measured = try XCTUnwrap(comp.measureLeaf(bare, textMeasurer: tm))
-        XCTAssertEqual(measured.width, CGFloat(NvSelectModel.defaultWidthPx))
+        // No labels: the chrome alone is under the floor, so the trigger is the minimum width.
+        XCTAssertEqual(measured.width, CGFloat(NvSelectModel.minWidthPx))
+        let chrome = NvSelectModel.paddingXPx * 2 + NvSelectModel.chevronSizePx + NvSelectModel.chevronGapPx
+        XCTAssertEqual(NvSelectModel.preferredTriggerWidth(textWidth: 100, paddingX: 0, borderWidth: 0), 100 + chrome)
+        // Explicit padding replaces the default padding; the border adds on both sides.
+        XCTAssertEqual(
+            NvSelectModel.preferredTriggerWidth(textWidth: 100, paddingX: 32, borderWidth: 2),
+            100 + NvSelectModel.chevronSizePx + NvSelectModel.chevronGapPx + 32 + 4)
         XCTAssertGreaterThanOrEqual(measured.height, CGFloat(NvSelectModel.defaultHeightPx))
 
         var minInput = bare

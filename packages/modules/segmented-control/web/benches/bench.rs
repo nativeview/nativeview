@@ -24,6 +24,7 @@ mod native {
         for i in 0..16i32 {
             let n = tx.create();
             SegmentedControlValue {
+                sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
                 selected_index: i % 3,
                 disabled: false,

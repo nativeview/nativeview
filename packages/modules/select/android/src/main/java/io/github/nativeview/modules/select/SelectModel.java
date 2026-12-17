@@ -1,10 +1,12 @@
 package io.github.nativeview.modules.select;
 
 import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.select.generated.NvSelectPolicy;
 import io.github.nativeview.modules.select.generated.NvSelectTables;
@@ -107,11 +109,6 @@ public final class SelectModel {
         return word == SELECT_NONE || word < 0 ? -1 : word;
     }
 
-    /** Default trigger width in logical dp from generated {@link NvSelectPolicy}. */
-    public static float defaultWidthDp() {
-        return (float) NvSelectPolicy.SELECT_DEFAULT_WIDTH_PX;
-    }
-
     /** Default trigger height in logical dp from generated {@link NvSelectPolicy}. */
     public static float defaultHeightDp() {
         return (float) NvSelectPolicy.SELECT_DEFAULT_HEIGHT_PX;
@@ -135,6 +132,27 @@ public final class SelectModel {
     /** Default trailing chevron size in logical dp from generated {@link NvSelectPolicy}. */
     public static float defaultChevronSizeDp() {
         return (float) NvSelectPolicy.SELECT_CHEVRON_SIZE_PX;
+    }
+
+    /** Gap between the trigger label and the chevron in logical dp from generated {@link NvSelectPolicy}. */
+    public static float defaultChevronGapDp() {
+        return (float) NvSelectPolicy.SELECT_CHEVRON_GAP_PX;
+    }
+
+    /** Trigger label font size in logical dp when not authored, from generated {@link NvSelectPolicy}. */
+    public static float defaultFontSizeDp() {
+        return (float) NvSelectPolicy.SELECT_FONT_SIZE_PX;
+    }
+
+    /**
+     * Preferred border-box trigger width for a label {@code textWidth} wide: the label, chevron, gap
+     * and default padding (topped up past explicit {@code paddingX}), plus explicit padding and
+     * border, floored at {@link #minWidthDp()}. Mirrors Rust {@code select_preferred_width}.
+     */
+    public static float preferredTriggerWidthDp(float textWidth, float paddingX, float borderWidth) {
+        final float toppedUpPadding = Math.max(0f, defaultPaddingXDp() * 2f - paddingX);
+        final float chrome = defaultChevronSizeDp() + defaultChevronGapDp() + toppedUpPadding;
+        return Math.max(Math.max(0f, textWidth) + chrome + paddingX + borderWidth * 2f, minWidthDp());
     }
 
     /** Default trigger background RGBA word from generated {@link NvSelectPolicy}. */
@@ -210,9 +228,44 @@ public final class SelectModel {
         return Rgba.compositeOverOpaque(visBg, defaultBgRgba(darkBase));
     }
 
-    /** Resolves intrinsic leaf content-box size for standalone {@code nv.select}. */
-    public static boolean measureLeaf(LeafMeasure.Input in, float[] outWh) {
-        return LeafMeasure.clampedBox(in, defaultWidthDp(), defaultHeightDp(), minWidthDp(), outWh);
+    /**
+     * Resolves intrinsic leaf content-box size for standalone {@code nv.select}: the trigger fits the
+     * widest of its option labels ({@code sizing_labels}), and its placeholder while unselected, measured by
+     * {@code textMeasurer} (may be {@code null}: chrome and floor only), the same rule as Rust
+     * {@code SelectMeasureHook}.
+     */
+    public static boolean measureLeaf(NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
+        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
+        final float fontSize = (in.flags & NvRuntimeAbi.LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0
+                        && Float.isFinite(in.fontSize) && in.fontSize > 0f
+                ? in.fontSize
+                : defaultFontSizeDp();
+        final int fontWeight = (in.flags & NvRuntimeAbi.LEAF_MEASURE_FONT_WEIGHT_EXPLICIT) != 0 && in.fontWeight > 0
+                ? in.fontWeight
+                : 400;
+        final float[] labels = new float[4];
+        final float[] placeholder = new float[4];
+        LeafMeasure.measureLines(textMeasurer,
+                LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSelectTables.Select.SIZING_LABELS),
+                fontSize, fontWeight, labels);
+        // The placeholder only shows (and so only sizes the trigger) without a valid selection.
+        final int selected = LeafMeasure.rowBits(in.rowWords, NvSelectTables.Select.SELECTED_INDEX, -1);
+        if (selected < 0 || selected >= (int) labels[3]) {
+            LeafMeasure.measureLines(textMeasurer,
+                    LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSelectTables.Select.PLACEHOLDER),
+                    fontSize, fontWeight, placeholder);
+        }
+        final float textW = Math.max(labels[0], placeholder[0]);
+        final float textH = Math.max(labels[2], placeholder[2]);
+        final float paddingX = LeafMeasure.clampNonNeg(in.paddingX);
+        final float borderWidth = LeafMeasure.clampNonNeg(in.borderWidth);
+        final float insetY = LeafMeasure.clampNonNeg(in.paddingY) + borderWidth * 2f;
+        return LeafMeasure.clampedBox(
+                in,
+                preferredTriggerWidthDp(textW, paddingX, borderWidth),
+                Math.max(defaultHeightDp(), textH + insetY),
+                minWidthDp(),
+                outWh);
     }
 
     /**
