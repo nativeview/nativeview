@@ -4,6 +4,10 @@
 //! rules, open round-capped strokes, quadratic / cubic curves, and `viewBox` `xMidYMid meet`
 //! scaling across sizes and aspect ratios.
 
+mod image_framing;
+
+use image_framing::ImageFramingCard;
+
 use std::sync::LazyLock;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -21,7 +25,6 @@ use nativeview_view::{
 };
 
 use crate::i18n_copy::copy;
-use crate::sections::image_framing_card::ImageFramingCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::GallerySection;

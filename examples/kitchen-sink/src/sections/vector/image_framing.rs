@@ -2,7 +2,7 @@
 //! cropped avatar, aligned with `position`, and with a view box reaching past the image. Used for
 //! live verification of `view_box` / `position` on every host.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use nativeview_image::encode_rgba_png;
 use nativeview_reactive::LocalSignal;
@@ -32,9 +32,9 @@ const HUES: [[u8; 3]; 8] = [
     [216, 27, 96],
 ];
 
-/// 128x64 PNG: eight 32x32 cells, each a solid colour with `index + 1` white pips along its
+/// `data:` URI of a 128x64 PNG: eight 32x32 cells, each a solid colour with `index + 1` white pips along its
 /// bottom edge and a white top-left corner mark, so crops and frame numbers read at a glance.
-static SHEET: LazyLock<Arc<[u8]>> = LazyLock::new(|| {
+static SHEET: LazyLock<String> = LazyLock::new(|| {
     let (w, h) = (CELL * COLS, CELL * ROWS);
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
@@ -47,11 +47,26 @@ static SHEET: LazyLock<Arc<[u8]>> = LazyLock::new(|| {
             rgba.extend_from_slice(&[r, g, b, 255]);
         }
     }
-    Arc::from(encode_rgba_png(w, h, &rgba).expect("encode sheet"))
+    let png = encode_rgba_png(w, h, &rgba).expect("encode sheet");
+    format!("data:image/png;base64,{}", base64(&png))
 });
 
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= chunk.len() { TABLE[(n >> shift & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
 fn sheet() -> ImageSrc {
-    ImageSrc::EncodedBytes(Arc::clone(&SHEET))
+    ImageSrc::Url(SHEET.clone())
 }
 
 fn framed_box(w: f32, h: f32) -> TypedStyle {

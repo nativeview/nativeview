@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Image view box and object position
+
+- `nativeview-media-fit` frames content with `Framing` = `ImageFit` + `ObjectPosition` (CSS `object-position`, fractions) + `ViewBox` (CSS `object-view-box`, fractions of the natural size; `from_px`, `inset`, `grid_cell` for sprite sheets). `compute_placement` takes a bare fit or a full framing and returns the visible `src`/`dst` rectangles plus the whole image's rectangle (`image_*`), which replaces `unclipped_image_dest_rect`. A view box past the image stays transparent; an empty one draws nothing. `ViewBox::decode_target` tells decoders the size a zoomed crop is shown at.
+- The C++, Swift, Java and Dart mirrors implement the same algorithm and replay one Rust-written fixture (`packages/modules/media-fit/tests/golden/framing.txt`, 90 cases) in their test suites.
+- `nv.image` stores the framing (`position_x/y`, `view_x/y/w/h`; 13 words) and the `Image` component has `position` and `view_box` props. Every image leaf draws it: Skia, TUI, Qt and Direct2D sample the crop; AppKit, SwiftUI, Flutter use the shared placement; UIKit no longer uses `UIImageView.contentMode`, Android Views no longer use `ImageView.ScaleType`, Compose no longer uses `ContentScale`, and GTK no longer uses `GtkPicture` content fits (none of them could crop or align, and `none` / `scale-down` were approximations).
+- Web: `object-position` and `object-view-box` (`WebCap::ObjectViewBox`). In browsers without `object-view-box`, a runtime emulation paints the crop as the `<img>`'s background clipped through padding; the `@supports not` rule that hides the uncropped image uses the same condition as the runtime probe. Measured: Chrome 159 and Playwright WebKit 27.2 crop natively; Playwright Firefox 159 uses the emulation, and stepping the kitchen-sink sprite frame re-places it.
+- Verified live with the kitchen-sink "Image Framing" card on Chrome, Firefox, Skia desktop, the macOS AppKit shell, the iOS 27 Simulator, the Android 15 emulator (Views shell) and Flutter on `libnv_runtime`.
+
 ## Animated corner shapes and the `corner-shape` fallback
 
 - Corner radii, corner styles, and the corner curve animate: `TypedStyle::transition_shape()` / `tw!("transition-shape")` (`TransitionProperty::CornerShape`); `transition-all` includes them. Corner styles interpolate like CSS `corner-shape`, along the `superellipse()` scale (`notch`, `scoop`, `bevel`, `round`, `squircle`, square) in normalized half-corner units, so `scoop` to `round` passes through `bevel`. `round` to `squircle` and circular to continuous curves blend the continuous-corner smoothing (`CornerKind::Smooth(s)`, new). `Rect`, `Inset`, and `Capsule` shapes animate into each other.
