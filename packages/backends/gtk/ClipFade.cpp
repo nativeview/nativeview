@@ -358,7 +358,7 @@ GtkWidget* new_mask_fixed() {
   return GTK_WIDGET(g_object_new(nv_gtk_mask_fixed_get_type(), nullptr));
 }
 
-void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
+void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
   const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
   const bool has_clip_path = v != nullptr && host::box_shape_active(v->clip_path_bytes);
   const bool has_box_shape = v != nullptr && host::box_shape_active(v->border_shape_bytes);
@@ -461,3 +461,47 @@ bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, doub
 }  // namespace gtk_internal
 
 }  // namespace nv::gtk
+
+namespace nv::gtk::gtk_internal {
+
+/// Pushes the lowered `Visual::filter` stages of `stages` (stage 0 applies first, so it is pushed
+/// last / innermost): `gtk_snapshot_push_blur` (GSK radius = 2 sigma), `push_color_matrix`
+/// (unpremultiplied, offset in 0..1; graphene applies row vectors, so the 4x5 matrix goes in
+/// transposed), and `push_shadow`. Returns the pushes to pop.
+static int push_filter_stages(GtkSnapshot* snapshot, const host::FilterStages& stages) {
+  int pushed = 0;
+  for (uint32_t i = stages.count; i-- > 0;) {
+    const host::FilterStage& s = stages.items[i];
+    if (s.kind == NV_FILTER_STAGE_BLUR) {
+      gtk_snapshot_push_blur(snapshot, 2.0 * static_cast<double>(s.f[0]));
+    } else if (s.kind == NV_FILTER_STAGE_MATRIX) {
+      float t[16];
+      for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) t[col * 4 + row] = s.f[row * 5 + col];
+      }
+      graphene_matrix_t m;
+      graphene_matrix_init_from_float(&m, t);
+      graphene_vec4_t offset;
+      graphene_vec4_init(&offset, s.f[4], s.f[9], s.f[14], s.f[19]);
+      gtk_snapshot_push_color_matrix(snapshot, &m, &offset);
+    } else {
+      const GskShadow shadow{GdkRGBA{s.r(), s.g(), s.b(), s.a()}, s.f[0], s.f[1], 2.0f * s.f[2]};
+      gtk_snapshot_push_shadow(snapshot, &shadow, 1);
+    }
+    ++pushed;
+  }
+  return pushed;
+}
+
+void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
+  const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
+  if (v == nullptr || v->filter.empty()) {
+    snapshot_masked_child_unfiltered(parent, child, snapshot);
+    return;
+  }
+  int pushed = push_filter_stages(snapshot, v->filter);
+  snapshot_masked_child_unfiltered(parent, child, snapshot);
+  while (pushed-- > 0) gtk_snapshot_pop(snapshot);
+}
+
+}  // namespace nv::gtk::gtk_internal

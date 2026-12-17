@@ -311,6 +311,12 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
     }
     return bytes;
   };
+  const host::FilterStages next_filter = node.visual.filter == 0u ? host::FilterStages{}
+      : host::decode_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind)).value_or(host::FilterStages{});
+  if (!(next_filter == v.filter)) {
+    v.filter = next_filter;
+    if (GtkWidget* parent = w != nullptr ? gtk_widget_get_parent(w) : nullptr) gtk_widget_queue_draw(parent);
+  }
   std::vector<uint8_t> next_clip = box_shape_bytes(node.visual.clip_path);
   std::vector<uint8_t> next_shape = box_shape_bytes(node.visual.border_shape);
   std::optional<host::BackgroundFill> next_bg_fill;

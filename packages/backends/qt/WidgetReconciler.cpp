@@ -444,6 +444,8 @@ void NvQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& node
   v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
   if (parent != nullptr) v.widget->setVisible(v.visible);
   v.opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
+  v.filter = node.visual.filter == 0u ? host::FilterStages{}
+      : host::decode_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind)).value_or(host::FilterStages{});
   sync_layer_effect(v);  // the transform's origin follows the box
 }
 

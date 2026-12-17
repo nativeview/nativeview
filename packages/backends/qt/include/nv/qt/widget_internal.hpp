@@ -4,6 +4,7 @@
 #include <nv/qt/text.hpp>
 #include <nv/qt/widget.hpp>
 
+#include <nv/host/filter_stages.hpp>
 #include <nv/host/retained_tree.hpp>
 
 #include <QPointer>
@@ -158,6 +159,7 @@ struct QtNodeView {
   NvLayoutRect top_layer_box{};  // viewport-space box while an open overlay root (`top_layer`)
   host::Transform2D transform{};  // `nv.transform` and opacity, painted by `sync_layer_effect`
   float opacity = 1.0f;
+  host::FilterStages filter;  // `Visual::filter`, painted by `sync_layer_effect` (filtered on the CPU)
   int32_t z = 0;
   uint32_t order = 0u;  // index in the parent's scene children
   bool visible = true;

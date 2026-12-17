@@ -3,6 +3,7 @@
 #include <nv/gtk/host.hpp>
 
 #include <nv/host/ascii.hpp>
+#include <nv/host/filter_stages.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,7 @@ struct GtkNodeView {
   float border_radius = 0.0f;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
+  host::FilterStages filter;               // `Visual::filter` lowered stages
   std::vector<uint8_t> border_shape_bytes;
   std::vector<host::BoxShadow> shape_shadows;  // painted along `border_shape` (CSS box-shadow is rect-only)
   uint32_t background_rgba = 0u;

@@ -56,6 +56,7 @@ public final class NvViewStyle {
         public BackgroundFill bgFill;
         public byte[] borderShapeBytes;
         public BoxShadows boxShadows;
+        final NvViewFilters.State filters = new NvViewFilters.State();
         public final NvViewA11y.Delegate a11y = new NvViewA11y.Delegate();
         /** Non-editable text selectability last applied to a {@link TextView}. */
         public boolean textSelectable;
@@ -148,6 +149,7 @@ public final class NvViewStyle {
                     ? BoxShadows.decode(bytes) : null;
             st.lastBoxShadowsRes = boxShadowsRes;
         }
+        NvViewFilters.apply(view, st.filters, v, row, s, surface, density);
         final BackgroundFill fill = st.bgFill;
         final boolean hasBorderShape = st.borderShapeBytes != null;
         final boolean isWideSolid = fill != null && fill.isWideSolid();
@@ -356,7 +358,8 @@ public final class NvViewStyle {
         return (st.lastBgFillRes != 0 && s.isResourceDirty(st.lastBgFillRes))
                 || (st.lastClipPathRes != 0 && s.isResourceDirty(st.lastClipPathRes))
                 || (st.lastBorderShapeRes != 0 && s.isResourceDirty(st.lastBorderShapeRes))
-                || (st.lastBoxShadowsRes != 0 && s.isResourceDirty(st.lastBoxShadowsRes));
+                || (st.lastBoxShadowsRes != 0 && s.isResourceDirty(st.lastBoxShadowsRes))
+                || (st.filters.lastRes != 0 && s.isResourceDirty(st.filters.lastRes));
     }
 
     /** Active {@code nv.res.box_shape} bytes of resource {@code res} ({@code clip_path} or {@code border_shape}). */
