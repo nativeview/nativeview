@@ -431,6 +431,44 @@ On the web the browser lays out text, so the mark is CSS `text-overflow`:
 - One `nowrap` line (`truncate`): ellipsis, clip, and custom strings through `text-overflow: "<string>"` (drawn by Chrome 159, Firefox 159 and Safari 27.2). Browsers without string support show the ellipsis instead.
 - Several lines: `-webkit-line-clamp`, which always ends in an ellipsis, so a custom string shows as an ellipsis there. `text-clip` caps the height at the clamp's line height instead.
 
+## OpenType Features & Superscripts
+
+Fonts carry optional glyph variants: digits that all have the same width, old-style digits, real fractions, small capitals, stylistic sets. `font_features` turns them on; the list is inherited, so it can be set once on a container.
+
+| Utility / builder | Effect |
+| :--- | :--- |
+| `tabular-nums` / `.tabular_nums()` | Every digit has the same advance (`tnum`), so a changing number keeps its width |
+| `proportional-nums` / `.proportional_nums()` | Digits with their natural widths (`pnum`) |
+| `lining-nums` / `.lining_nums()`, `oldstyle-nums` / `.oldstyle_nums()` | Digits at cap height (`lnum`) or with ascenders and descenders (`onum`) |
+| `slashed-zero` / `.slashed_zero()` | A zero with a slash (`zero`) |
+| `diagonal-fractions` / `.diagonal_fractions()`, `stacked-fractions` / `.stacked_fractions()` | `1/2` drawn as one fraction (`frac` / `afrc`) |
+| `ordinal` / `.ordinal()` | Ordinal markers such as `1st` (`ordn`) |
+| `normal-nums` / `.normal_nums()` | Removes the numeric features above |
+| `.small_caps()`, `.all_small_caps()` | Small capitals (`smcp`, plus `c2sc` for capitals) |
+| `.stylistic_set(1)`, `.character_variant(2, 3)` | `ss01`..`ss20`, `cv01`..`cv99` |
+| `font-features-['ss01','cv02'_3,'liga'_off]` / `.font_feature(FontTag::LIGA, 0)` | Any OpenType feature: a bare tag is on, `_on` / `_off` / `_<n>` sets the value |
+
+Opposing numeric keywords replace each other (`tabular-nums proportional-nums` ends proportional); the others add up. A node that sets any feature replaces the list it would inherit, like CSS `font-feature-settings`, so set features where they belong together. A font without a feature ignores it.
+
+`vertical_align` places text relative to its line. `.superscript()` (`align-super`) and `.subscript()` (`align-sub`) raise or lower the text by a fraction of the surrounding font size (`VerticalAlign::SUPER_SHIFT_EM` / `SUB_SHIFT_EM`) and shrink an inherited size to `VerticalAlign::SCRIPT_FONT_SCALE` of it; an explicit `font_size` on the same text wins. The engine computes the size and offset itself, so they are the same on every platform and do not depend on whether the font has superscript glyphs. Nested superscripts add up. For a font's own superior or inferior glyphs instead, use `font-features-['sups']` / `['subs']`.
+
+```rust title="A balance whose width does not move when the amount changes"
+use nativeview::prelude::*;
+
+#[component]
+pub fn Balance() -> impl View {
+    let pence = LocalSignal::new(3250u32);
+    view! {
+        AttributedText(font_size: 44.0, nv_style: TypedStyle::new().font_weight(700).tabular_nums()) {
+            TextSpan(text: move || format!("£{}", pence.get() / 100))
+            TextSpan(text: move || format!(".{:02}", pence.get() % 100), nv_style: TypedStyle::new().superscript())
+        }
+    }
+}
+```
+
+On the web the features become `font-feature-settings`, and superscripts become `vertical-align` with the same size and offset. A superscript keeps the height of its line on Skia, Flutter and Windows; the native text engines of iOS, macOS, Android, GTK and Qt may make a line taller when a superscript or subscript reaches beyond it.
+
 ## Filters & Backdrop Filters
 
 `filter` applies to a node and everything inside it; `backdrop-filter` applies to what is painted behind the node, inside its border shape (a frosted panel). Both take a list of functions applied in order, with the CSS meanings.

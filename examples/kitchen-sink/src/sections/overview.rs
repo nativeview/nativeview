@@ -19,6 +19,7 @@ use crate::sections::lists_card::ListsCard;
 use crate::sections::styling_card::StylingShowcaseCard;
 use crate::sections::theme_studio_card::ThemeStudioCard;
 use crate::sections::truncation_card::TruncationCard;
+use crate::sections::typography_card::TypographyCard;
 use crate::sections::{
     responsive_two_col, responsive_two_col_cell, tv_focus_group, DemoStage, SectionHeader,
 };
@@ -162,6 +163,9 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 
             // Line clamps and their text-overflow mark: ellipsis, clip, custom tokens
             TruncationCard(pseudo: pseudo)
+
+            // OpenType features: tabular figures, a superscript-cents balance, fractions, small caps
+            TypographyCard(pseudo: pseudo)
 
             // Button Variants, Sizes, States & IconButton Matrix
             DemoStage(

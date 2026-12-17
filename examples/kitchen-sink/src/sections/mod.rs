@@ -20,6 +20,7 @@ pub mod selection;
 pub mod styling_card;
 pub mod theme_studio_card;
 pub mod truncation_card;
+pub mod typography_card;
 pub mod vector;
 pub mod virtualization;
 

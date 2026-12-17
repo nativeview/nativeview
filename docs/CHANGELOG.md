@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## OpenType features and superscripts on every host
+
+- `Typography::font_features` (`nv.res.font_features`) beside `font_variations`: both are one canonical tag-sorted `(FourCC, value)` list type (`nativeview_tables::font_settings::FontSettings`) with one wire format, so every host decodes axes and features with the same decoder. Features inherit as a whole, like CSS `font-feature-settings`.
+- `TypedStyle` / patch builders: `font_features`, `font_feature`, `numeric(FontNumeric)`, `tabular_nums`, `proportional_nums`, `lining_nums`, `oldstyle_nums`, `slashed_zero`, `diagonal_fractions`, `stacked_fractions`, `ordinal`, `normal_nums`, `small_caps`, `all_small_caps`, `stylistic_set`, `character_variant`, `vertical_align`, `superscript`, `subscript`; Tailwind `tabular-nums` … `normal-nums`, `font-features-['ss01','cv02'_3]`, `align-*`.
+- `vertical-align: super | sub` resolves in core: the run's size (`VerticalAlign::SCRIPT_FONT_SCALE` of an inherited size) and a `baseline_shift` in points travel in `NvTextRun` (ABI 22, 68 bytes; `vertical_align` left the run), so hosts only paint them. Row and `@media` / `@container` / state typography go through one fold (`fold_typography`).
+- Paragraph runs carry their features in the flat `NvTextParagraphView::font_settings` slab (renamed from `variations`), the compositor's `SceneParagraph` keeps that slab, and `style_text_run` is the one `TextStyle -> NvTextRun` mapping.
+- Hosts: Web (`font-feature-settings`, `vertical-align`), Skia (cosmic-text features, shifted glyphs), AppKit / UIKit (`kCTFontFeatureSettingsAttribute`, baseline offset), SwiftUI, Android Views (`setFontFeatureSettings`, `baselineShift` span) and Compose (`fontFeatureSettings`, `BaselineShift`), Flutter (`FontFeature`, shifted paint layers), GTK (`pango_attr_font_features_new`, rise), Qt (`QFont::setFeature` on 6.7+, `setBaselineOffset`), Windows (`IDWriteTypography`, shifted paint layers). One `nv::host::paragraph_needs_runs` decides when C++ hosts paint compiled runs.
+- Android / Compose measurers receive one `ParagraphRuns` object instead of 20 parallel JNI arrays; `NvViewText` holds the Android text sync split out of `NvViewStyle`.
+- Kitchen sink: an OpenType typography card (a `£` balance with tabular figures and superscript cents next to proportional figures, numeric variants, fractions, ordinals, small caps, stylistic sets, sub/superscripts).
+
 ## Filters and backdrop filters on every host
 
 - `Visual::filter` / `Visual::backdrop_filter` hold `FilterList`s (`nativeview_tables::filter`): CSS `blur`, `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia`, `drop-shadow` (with an optional `spread`), plus `Matrix`, `Dilate` / `Erode` and `DirectionalBlur`. Core lowers a list to five primitive stages (blur, 4×5 color matrix, drop shadow, morphology, directional blur) with the Filter Effects §13.1 matrices, folding adjacent matrices only when the earlier one keeps colors in range (so the per-step clamp of the spec is kept). Hosts read the stages from the resource; no host computes a color matrix.
