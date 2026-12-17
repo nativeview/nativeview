@@ -340,17 +340,27 @@ impl UiHarness {
 
     pub fn text_of(&self, tid: &str) -> String {
         let id = self.find(tid);
-        self.collect_text(id)
+        self.collect_text(id, false)
     }
 
-    fn collect_text(&self, id: NodeId) -> String {
+    /// Text assistive technology reads under `tid`: like [`Self::text_of`] but skipping
+    /// `aria-hidden` subtrees (decorative glyphs such as disclosure chevrons).
+    pub fn accessible_text_of(&self, tid: &str) -> String {
+        let id = self.find(tid);
+        self.collect_text(id, true)
+    }
+
+    fn collect_text(&self, id: NodeId, skip_aria_hidden: bool) -> String {
         let store = self.surface.store();
         let mut out = String::new();
+        if skip_aria_hidden && store.try_row::<Accessibility>(id).is_some_and(|a| a.hidden()) {
+            return out;
+        }
         if let Some(tc) = store.try_row::<TextContent>(id) {
             out.push_str(tc.text());
         }
         for &cid in store.children(id) {
-            out.push_str(&self.collect_text(cid));
+            out.push_str(&self.collect_text(cid, skip_aria_hidden));
         }
         out
     }

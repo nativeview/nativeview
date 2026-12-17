@@ -117,7 +117,7 @@ fn for_lists_update_keyed_items_reactively_across_all_five_components() {
     assert_eq!(h.raw_bool(h.find("sel-option-s1"), "disabled"), Some(false));
     assert_eq!(h.text_of("cb-option-c1"), "Combo Old");
     assert_eq!(h.raw_bool(h.find("cb-option-c1"), "disabled"), Some(false));
-    assert_eq!(h.text_of("acc-item-a1-summary"), "Acc Old");
+    assert_eq!(h.accessible_text_of("acc-item-a1-summary"), "Acc Old");
     assert_eq!(h.text_of("acc-item-a1-content"), "Body Old");
     assert_eq!(
         h.raw_bool(h.find("acc-item-a1-summary"), "disabled"),
@@ -152,7 +152,7 @@ fn for_lists_update_keyed_items_reactively_across_all_five_components() {
     h.press("cb-option-c1");
     assert_eq!(h.text_of("combo-log"), "", "disabled combobox option must not select");
 
-    assert_eq!(h.text_of("acc-item-a1-summary"), "Acc New");
+    assert_eq!(h.accessible_text_of("acc-item-a1-summary"), "Acc New");
     assert_eq!(h.text_of("acc-item-a1-content"), "Body New");
     assert_eq!(
         h.raw_bool(h.find("acc-item-a1-summary"), "disabled"),
