@@ -68,6 +68,12 @@ pub(super) fn generate_typestate_builder(
         })
         .collect();
 
+    let has_opts = !optional_props.is_empty();
+    let opts_name = format_ident!("{builder_name}Opts");
+
+    let mut opt_fields: Vec<TokenStream> = Vec::new();
+    let mut opt_init_fields: Vec<TokenStream> = Vec::new();
+    let mut opt_helper_methods: Vec<TokenStream> = Vec::new();
     let mut builder_fields: Vec<TokenStream> = Vec::new();
     let mut builder_init_fields: Vec<TokenStream> = Vec::new();
     let mut build_fields: Vec<TokenStream> = Vec::new();
@@ -78,9 +84,15 @@ pub(super) fn generate_typestate_builder(
         if prop.is_optional {
             let ty = &prop.ty;
             let init = prop.default_init_expr(view);
-            builder_fields.push(quote! { #(#doc_attrs)* #ident: #ty });
-            builder_init_fields.push(quote! { #ident: #init });
-            build_fields.push(quote! { #ident: self.#ident });
+            let set_fn = format_ident!("__nv_set_{ident}");
+            opt_fields.push(quote! { #(#doc_attrs)* #ident: #ty });
+            opt_init_fields.push(quote! { #ident: #init });
+            opt_helper_methods.push(quote! {
+                fn #set_fn(&mut self, value: #ty) {
+                    self.#ident = value;
+                }
+            });
+            build_fields.push(quote! { #ident: self.__nv_opts.#ident });
         } else {
             let r_param = &req_params[req_slot];
             req_slot += 1;
@@ -88,6 +100,10 @@ pub(super) fn generate_typestate_builder(
             builder_init_fields.push(quote! { #ident: #view::__macro_support::Unset });
             build_fields.push(quote! { #ident: self.#ident.0 });
         }
+    }
+    if has_opts {
+        builder_fields.push(quote! { __nv_opts: #opts_name #orig_ty_generics });
+        builder_init_fields.push(quote! { __nv_opts: #opts_name::__nv_new() });
     }
 
     let has_phantom = !lifetimes_arg.is_empty() || !types_arg.is_empty();
@@ -100,6 +116,33 @@ pub(super) fn generate_typestate_builder(
         has_phantom.then(|| quote! { __nv_phantom: ::core::marker::PhantomData });
     let build_phantom_init =
         has_struct_phantom.then(|| quote! { __nv_phantom: ::core::marker::PhantomData });
+
+    let opts_items = has_opts.then(|| {
+        quote! {
+            #(#shared_attrs)*
+            #[allow(non_camel_case_types, missing_docs)]
+            #[doc(hidden)]
+            struct #opts_name<#(#lifetimes_def,)* #(#types_def,)* #(#consts_def,)*>
+                #where_clause
+            {
+                #(#opt_fields,)*
+                #phantom_field_def
+            }
+
+            #(#shared_attrs)*
+            #[allow(dead_code)]
+            impl #orig_impl_generics #opts_name #orig_ty_generics #where_clause {
+                fn __nv_new() -> Self {
+                    Self {
+                        #(#opt_init_fields,)*
+                        #phantom_field_init
+                    }
+                }
+
+                #(#opt_helper_methods)*
+            }
+        }
+    });
 
     let mut req_setter_impls: Vec<TokenStream> = Vec::new();
     for (req_idx, (_, prop)) in required_props.iter().enumerate() {
@@ -141,9 +184,9 @@ pub(super) fn generate_typestate_builder(
             })
             .collect();
 
-        let mut move_fields: Vec<TokenStream> = all_props
+        let mut move_fields: Vec<TokenStream> = required_props
             .iter()
-            .map(|p| {
+            .map(|(_, p)| {
                 let f = &p.field_ident;
                 if f == ident {
                     quote! { #f: #view::__macro_support::Set(#conv) }
@@ -152,6 +195,9 @@ pub(super) fn generate_typestate_builder(
                 }
             })
             .collect();
+        if has_opts {
+            move_fields.push(quote! { __nv_opts: self.__nv_opts });
+        }
         if has_phantom {
             move_fields.push(quote! { __nv_phantom: ::core::marker::PhantomData });
         }
@@ -165,7 +211,6 @@ pub(super) fn generate_typestate_builder(
             {
                 #(#doc_attrs)*
                 #[allow(missing_docs)]
-                #[inline]
                 pub fn #ident #m_tok(
                     self,
                     #val_ident: #arg_ty,
@@ -183,6 +228,7 @@ pub(super) fn generate_typestate_builder(
         .map(|(_, prop)| {
             let doc_attrs = &prop.doc_attrs;
             let ident = &prop.field_ident;
+            let set_fn = format_ident!("__nv_set_{ident}");
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, view);
@@ -190,9 +236,8 @@ pub(super) fn generate_typestate_builder(
             quote! {
                 #(#doc_attrs)*
                 #[allow(missing_docs)]
-                #[inline]
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
-                    self.#ident = #conv;
+                    self.__nv_opts.#set_fn(#conv);
                     self
                 }
             }
@@ -200,6 +245,8 @@ pub(super) fn generate_typestate_builder(
         .collect();
 
     quote! {
+        #opts_items
+
         /// Typestate builder for this component.
         #(#shared_attrs)*
         #[allow(non_camel_case_types, missing_docs)]
@@ -213,7 +260,6 @@ pub(super) fn generate_typestate_builder(
         #(#shared_attrs)*
         impl #orig_impl_generics #struct_name #orig_ty_generics #where_clause {
             /// Creates a typestate builder for this component.
-            #[inline]
             pub fn builder(
             ) -> #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#unset_args,)* #(#consts_arg,)*> {
                 #builder_name {
@@ -239,7 +285,6 @@ pub(super) fn generate_typestate_builder(
             #where_clause
         {
             /// Finalizes this builder into the component struct.
-            #[inline]
             pub fn build(self) -> #struct_name #orig_ty_generics {
                 #struct_name {
                     #(#build_fields,)*
@@ -253,7 +298,6 @@ pub(super) fn generate_typestate_builder(
             for #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#set_args,)* #(#consts_arg,)*>
             #where_clause
         {
-            #[inline]
             fn mount(
                 self,
                 cx: &mut #view::MountCx<'_>,

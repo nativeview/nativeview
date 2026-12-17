@@ -46,7 +46,8 @@ pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> To
 }
 
 /// Lowers a `ViewBlock` into a single `View` expression (0 children -> `()`, 1 child without
-/// attributes -> child directly, >1 children or attributed children -> tuple chunked by <= 16).
+/// attributes -> child directly, >1 children or attributed children -> flat `AnyView::from_vec`
+/// so multi-child blocks never monomorphize per-call-site `(T0, ..., Tn)` tuple vtables).
 pub(crate) fn lower_block(
     block: &ViewBlock,
     flat: &FlatTokens,
@@ -58,7 +59,9 @@ pub(crate) fn lower_block(
     if block.children.len() == 1 && block.children[0].attrs().is_empty() {
         return lower_node(&block.children[0], flat, hoist);
     }
-    let mut items = Vec::with_capacity(block.children.len());
+    let view = &flat.view_root;
+    let count = block.children.len();
+    let mut pushes = Vec::with_capacity(count);
     for child in &block.children {
         let attrs = flat.attr_tokens(child.attrs());
         let child_hoist = if child.attrs().is_empty() {
@@ -67,24 +70,18 @@ pub(crate) fn lower_block(
             None
         };
         let expr = lower_node(child, flat, child_hoist)?;
-        items.push(quote! { #(#attrs)* #expr });
+        pushes.push(quote! {
+            #(#attrs)*
+            __nv_children.push(#view::AnyView::new(#expr));
+        });
     }
-    Ok(pack_view_tuple(items))
-}
-
-fn pack_view_tuple(items: Vec<TokenStream>) -> TokenStream {
-    if items.is_empty() {
-        return quote! { () };
-    }
-    if items.len() <= 16 {
-        return quote! { (#(#items,)*) };
-    }
-    // Chunk into nested <= 16-tuples so arbitrarily large blocks never hit the 16-tuple View limit.
-    let chunks: Vec<TokenStream> = items
-        .chunks(16)
-        .map(|chunk| quote! { (#(#chunk,)*) })
-        .collect();
-    pack_view_tuple(chunks)
+    Ok(quote! {
+        {
+            let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
+            #(#pushes)*
+            #view::AnyView::from_vec(__nv_children)
+        }
+    })
 }
 
 pub(crate) fn lower_node(

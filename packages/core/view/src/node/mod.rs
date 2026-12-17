@@ -322,14 +322,18 @@ impl Node {
     }
 
     /// Appends one child [`View`] to this container.
-    #[inline]
     pub fn child<V: View + 'static>(mut self, child: V) -> Self {
         self.children.push(AnyView::new(child));
         self
     }
 
+    /// Appends an already type-erased [`AnyView`] child without re-boxing it.
+    pub fn child_any(mut self, child: AnyView) -> Self {
+        self.children.push(child);
+        self
+    }
+
     /// Appends a [`View`] (tuple, `Vec`, `Option`, control flow, etc.) as children.
-    #[inline]
     pub fn children<V: View + 'static>(mut self, children: V) -> Self {
         self.children.push(AnyView::new(children));
         self

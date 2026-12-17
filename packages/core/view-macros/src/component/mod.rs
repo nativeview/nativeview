@@ -203,7 +203,7 @@ impl ComponentProp {
 
         match &self.kind {
             PropKind::AnyView => quote! { #view::AnyView::empty() },
-            PropKind::ChildrenFn => quote! { #view::ChildrenFn::new(|| ()) },
+            PropKind::ChildrenFn => quote! { #view::ChildrenFn::empty() },
             PropKind::OptAnyView | PropKind::OptChildrenFn | PropKind::OptionInner(_) => {
                 quote! { ::core::option::Option::None }
             }

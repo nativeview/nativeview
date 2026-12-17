@@ -18,31 +18,60 @@ pub trait View: Sized {
 
 type MountViewFn = Box<dyn FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)>;
 
-/// Type-erased [`View`] (`Box<dyn FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)>`).
+enum AnyViewInner {
+    Empty,
+    List(Vec<AnyView>),
+    Boxed(MountViewFn),
+}
+
+/// Type-erased [`View`] with zero-vtable fast paths for empty views and flat child lists.
 pub struct AnyView {
-    mount_fn: MountViewFn,
+    inner: AnyViewInner,
 }
 
 impl AnyView {
     /// Wraps any `'static` [`View`] into an [`AnyView`].
-    #[inline]
     pub fn new<V: View + 'static>(view: V) -> Self {
         Self {
-            mount_fn: Box::new(move |cx, target| view.mount(cx, target)),
+            inner: AnyViewInner::Boxed(Box::new(move |cx, target| view.mount(cx, target))),
         }
     }
 
-    /// Empty no-op [`AnyView`].
+    /// Empty no-op [`AnyView`] (zero allocations, zero `funcref` vtable).
     #[inline]
-    pub fn empty() -> Self {
-        Self::new(())
+    pub const fn empty() -> Self {
+        Self {
+            inner: AnyViewInner::Empty,
+        }
+    }
+
+    /// Wraps a flat list of [`AnyView`] children without boxing a per-tuple closure or vtable.
+    #[inline]
+    pub fn from_vec(views: Vec<AnyView>) -> Self {
+        if views.is_empty() {
+            Self::empty()
+        } else {
+            Self {
+                inner: AnyViewInner::List(views),
+            }
+        }
     }
 }
 
 impl View for AnyView {
-    #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        (self.mount_fn)(cx, target);
+        match self.inner {
+            AnyViewInner::Empty => {}
+            AnyViewInner::List(views) => {
+                for child in views {
+                    if cx.scope_is_faulted() {
+                        return;
+                    }
+                    child.mount(cx, target);
+                }
+            }
+            AnyViewInner::Boxed(mount_fn) => mount_fn(cx, target),
+        }
     }
 }
 
@@ -68,10 +97,19 @@ pub struct ChildrenFn {
 
 impl ChildrenFn {
     /// Wraps a repeatable render closure `Fn() -> V` into [`ChildrenFn`].
-    #[inline]
     pub fn new<V: View + 'static>(f: impl Fn() -> V + 'static) -> Self {
         Self {
             render: Rc::new(move || AnyView::new(f())),
+        }
+    }
+
+    /// Empty no-op [`ChildrenFn`] sharing a single function pointer across all callers.
+    pub fn empty() -> Self {
+        fn empty_view() -> AnyView {
+            AnyView::empty()
+        }
+        Self {
+            render: Rc::new(empty_view),
         }
     }
 
@@ -277,7 +315,6 @@ impl<V: View> View for Vec<V> {
 macro_rules! impl_view_tuple {
     ($(($idx:tt, $T:ident)),+ $(,)?) => {
         impl<$($T: View),+> View for ($($T,)+) {
-            #[inline]
             fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
                 $(
                     if cx.scope_is_faulted() {
