@@ -131,7 +131,26 @@ JNIEXPORT jlong JNICALL Java_io_github_nativeview_host_NativeRuntime_create(JNIE
       api, nv::host::RuntimeSession::default_config(id, nv::host::positive_or(width, 412.0f),
                                                      nv::host::positive_or(height, 915.0f),
                                                      nv::host::positive_or(scale, 1.0f)));
-  if (!session) return 0;
+  if (!session) {
+    // Say why: the runtime's thread-local last error (a panic while building the surface) is
+    // gone once another call on this thread overwrites it.
+    std::string why = "nv runtime surface creation failed: ";
+    if (api == nullptr) {
+      why += "libnv_runtime has no NvRuntimeApi for ABI version " + std::to_string(NV_RUNTIME_ABI_VERSION);
+    } else if (!nv::host::RuntimeSession::validate_api(api)) {
+      why += "libnv_runtime's NvRuntimeApi does not match this host (ABI version, struct size or schema hash)";
+    } else {
+      const size_t n = api->last_error(nullptr, 0u);
+      std::string err(n + 1u, '\0');
+      if (n > 0u) (void)api->last_error(reinterpret_cast<uint8_t*>(err.data()), err.size());
+      err.resize(err.find('\0'));
+      why += err.empty() ? std::string("the runtime returned no surface") : err;
+    }
+    if (env != nullptr) {
+      if (jclass ise = env->FindClass("java/lang/IllegalStateException")) env->ThrowNew(ise, why.c_str());
+    }
+    return 0;
+  }
   auto* s = new AndroidSurface();
   s->session = std::move(*session);
   s->surface_id = id;

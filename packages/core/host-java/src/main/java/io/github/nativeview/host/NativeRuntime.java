@@ -117,7 +117,10 @@ public final class NativeRuntime {
                 float[] outWh);
     }
 
-    /** New surface, or {@code 0} on failure. */
+    /**
+     * New surface. On failure throws {@link IllegalStateException} with the runtime's reason
+     * (missing / mismatched {@code NvRuntimeApi}, or the runtime's last error).
+     */
     public static native long create(int surfaceId, float width, float height, float scaleFactor);
 
     /**
