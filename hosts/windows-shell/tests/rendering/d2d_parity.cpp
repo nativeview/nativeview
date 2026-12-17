@@ -198,7 +198,7 @@ void test_eight_controls_d2d_fallback_pixels() {
   std::vector<ControlBox> boxes;
   std::vector<uint32_t> kids;
 
-  auto add_box = [&](const char* name, uint32_t id, UINT x, UINT y, UINT bw, UINT bh,
+  [[maybe_unused]] auto add_box = [&](const char* name, uint32_t id, UINT x, UINT y, UINT bw, UINT bh,
                      bool check_accent = false, uint8_t ar = 0u, uint8_t ag = 0u, uint8_t ab = 0u) {
     place_abs(w, id, static_cast<float>(x), static_cast<float>(y), static_cast<float>(bw), static_cast<float>(bh));
     kids.push_back(id);

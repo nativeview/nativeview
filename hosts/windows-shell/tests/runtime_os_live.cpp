@@ -63,15 +63,7 @@ using namespace nv::win;
 using namespace nv::win::test;
 namespace hy = nv::hybrid;
 
-constexpr NvSurfaceToken kLiveSurf{410u, 1u};
-
-void pump_msgs_brief() {
-  MSG msg{};
-  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessageW(&msg);
-  }
-}
+[[maybe_unused]] constexpr NvSurfaceToken kLiveSurf{410u, 1u};  // module-gated tests only
 
 bool is_interactive_winsta() noexcept {
   HWINSTA station = ::GetProcessWindowStation();
@@ -92,7 +84,7 @@ void test_live_mfplay_video_com() {
       WinHostWindowOptions{.title = "nv-mfplay-live", .width = 320, .height = 240, .quit_on_destroy = false});
   std::string err;
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &err));
-  pump_msgs_brief();
+  pump_win_messages();
 
   auto reg = nv::video_windows::create_isolated_registry();
   nv::video_windows::WinVideoHost host(reg);
@@ -110,7 +102,7 @@ void test_live_mfplay_video_com() {
 
   // Attach to the real Win32 HWND -> instantiates live COM `IMFPMediaPlayer` via `MFPCreateMediaPlayer`.
   NV_CHECK(nv::video_windows::attach_session_hwnd(reg, sid, window.hwnd(), NV_VIDEO_RESIZE_MODE_CONTAIN));
-  pump_msgs_brief();
+  pump_win_messages();
   NV_CHECK(nv::video_windows::session_has_live_player(reg, sid));
 
   host.setVolume(kLiveSurf, sid, 0.4f);
@@ -118,7 +110,7 @@ void test_live_mfplay_video_com() {
   host.setPlaybackRate(kLiveSurf, sid, 1.25f);
   host.pause(kLiveSurf, sid);
   nv::video_windows::update_session_video(reg, sid, NV_VIDEO_RESIZE_MODE_COVER);
-  pump_msgs_brief();
+  pump_win_messages();
 
   const hy::VideoPlaybackSnapshot snap = host.playbackState(kLiveSurf, sid);
   NV_CHECK(snap.muted && snap.volume >= 0.39f && snap.volume <= 0.41f);
@@ -130,7 +122,7 @@ void test_live_mfplay_video_com() {
   NV_CHECK(!nv::video_windows::session_has_live_player(reg, sid));
 
   window.close();
-  pump_msgs_brief();
+  pump_win_messages();
   if (SUCCEEDED(com_hr)) ::CoUninitialize();
 }
 #endif
@@ -170,13 +162,13 @@ void test_live_webview2_com() {
       WinHostWindowOptions{.title = "nv-wv2-live", .width = 360, .height = 240, .quit_on_destroy = false});
   std::string err;
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &err));
-  pump_msgs_brief();
+  pump_win_messages();
 
   auto wait_load_count = [&](uint32_t target, int seconds) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
     while (sink_state.load_ends.load(std::memory_order_acquire) < target &&
            std::chrono::steady_clock::now() < deadline) {
-      pump_msgs_brief();
+      pump_win_messages();
       ::Sleep(15u);
     }
     return sink_state.load_ends.load(std::memory_order_acquire) >= target;
@@ -195,7 +187,7 @@ void test_live_webview2_com() {
     });
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < deadline) {
-      pump_msgs_brief();
+      pump_win_messages();
       {
         std::lock_guard<std::mutex> lock(mu);
         if (done) break;
@@ -230,7 +222,7 @@ void test_live_webview2_com() {
   // 3. Untrusted script-initiated `data:text/html` navigation must be canceled by `nav_start_invoke`.
   (void)eval_js(sid, 79u, "window.location.href = 'data:text/html,<p id=\"pwn\">bad</p>'; 'sent'");
   for (int i = 0; i < 20; ++i) {
-    pump_msgs_brief();
+    pump_win_messages();
     ::Sleep(15u);
   }
   NV_CHECK(sink_state.load_ends.load(std::memory_order_acquire) == 2u);
@@ -243,7 +235,7 @@ void test_live_webview2_com() {
   NV_CHECK(nv::webview_windows::registry_session_count(reg) == 0u);
 
   window.close();
-  pump_msgs_brief();
+  pump_win_messages();
   if (SUCCEEDED(com_hr)) ::CoUninitialize();
   std::printf("live Edge WebView2 COM + pre/post-attach loadHtml + data:text/html block: ok\n");
 }
@@ -519,7 +511,7 @@ void test_live_share_probe() {
     NV_CHECK(window.create(::GetModuleHandleW(nullptr), &err));
     ::ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
     ::SetActiveWindow(window.hwnd());
-    pump_msgs_brief();
+    pump_win_messages();
     uint8_t can_win = 0u;
     NV_CHECK(nv_share_win_can_share(host, &can_win) == NV_SHARE_WIN_OK);
     if (::GetActiveWindow() == window.hwnd() || ::GetForegroundWindow() == window.hwnd()) {
@@ -528,7 +520,7 @@ void test_live_share_probe() {
       std::fprintf(stderr, "runtime_os_live: share test window did not acquire foreground activation\n");
     }
     window.close();
-    pump_msgs_brief();
+    pump_win_messages();
   } else {
     std::fprintf(stderr, "runtime_os_live: non-interactive window station; skipping active-HWND share check\n");
   }

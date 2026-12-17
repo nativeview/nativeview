@@ -26,8 +26,8 @@ using namespace nv::win::test;
 namespace h = nv::host;
 namespace hy = nv::hybrid;
 
-constexpr NvSurfaceToken kSurfA{301u, 1u};
-constexpr NvSurfaceToken kSurfB{302u, 1u};
+[[maybe_unused]] constexpr NvSurfaceToken kSurfA{301u, 1u};  // module-gated tests only
+[[maybe_unused]] constexpr NvSurfaceToken kSurfB{302u, 1u};
 
 void test_win_webview_and_video_direct_ffi() {
 #if defined(NV_MOD_WEBVIEW) && NV_MOD_WEBVIEW && defined(NV_MOD_VIDEO) && NV_MOD_VIDEO

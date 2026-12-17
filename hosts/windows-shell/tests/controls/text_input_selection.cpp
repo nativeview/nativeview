@@ -30,17 +30,9 @@ namespace ti = nv::text_input;
 
 constexpr uint32_t kSpansRes = 710u;
 
-void pump() {
-  MSG msg{};
-  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessageW(&msg);
-  }
-}
-
 void sync(NvWinHostWindow& window) {
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
-  pump();
+  pump_win_messages();
 }
 
 std::pair<DWORD, DWORD> edit_sel(HWND edit) {
@@ -106,7 +98,7 @@ void test_edit_and_richedit_selection_round_trips() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump();
+  pump_win_messages();
   const NvWinVisualTree& tree = window.host().visual_tree();
   HWND line = nv::text_input_windows::control_for_node(tree, kLine);
   HWND rich = nv::text_input_windows::control_for_node(tree, kRich);
@@ -151,7 +143,7 @@ void test_edit_and_richedit_selection_round_trips() {
   const size_t sel_before = count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kNotes);
   ::SendMessageW(notes, EM_SETSEL, 6, 6);
   ::SendMessageW(notes, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"\r\nX"));
-  pump();
+  pump_win_messages();
   const auto* ch = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
   NV_CHECK(ch != nullptr && ch->ev.node == kNotes && ch->text == "ab\ncd\nX" && payload_is(ch, 7u, 7u));
   NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kNotes) == sel_before);
@@ -179,7 +171,7 @@ void test_rejected_edit_selection_gen_and_control_recreation() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump();
+  pump_win_messages();
   const NvWinVisualTree& tree = window.host().visual_tree();
   HWND line = nv::text_input_windows::control_for_node(tree, kLine);
   NV_CHECK(line != nullptr);
@@ -188,7 +180,7 @@ void test_rejected_edit_selection_gen_and_control_recreation() {
   app.events.clear();
   ::SendMessageW(line, EM_SETSEL, 0, -1);
   ::SendMessageW(line, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L""));
-  pump();
+  pump_win_messages();
   NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_CHANGE, kLine) == 1u);
   NV_CHECK(nv::text_input_windows::control_text(line) == "hello");
   NV_CHECK(edit_sel(line) == std::make_pair(DWORD{3}, DWORD{3}));
@@ -219,7 +211,7 @@ void test_rejected_edit_selection_gen_and_control_recreation() {
   // A `selection_gen` bump in the same frame as a recreation wins over the carried selection
   // (backward anchor 5 -> focus 0 lands as the ordered range [0, 5)), without an echo.
   ::SendMessageW(rich, EM_SETSEL, 1, 4);
-  pump();
+  pump_win_messages();
   const size_t sel_changes = count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine);
   app.w.set_bool(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_MULTILINE, false);
   publish_selection(app.w, kLine, 5u, 0u, ++gen);

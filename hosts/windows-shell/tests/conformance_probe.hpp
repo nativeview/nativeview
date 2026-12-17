@@ -2,6 +2,7 @@
 
 #include "../Hooks.hpp"
 #include "d2d_offscreen.hpp"
+#include "helpers.hpp"
 
 #include <nv/host/utf16.hpp>
 
@@ -24,14 +25,6 @@
 #include <vector>
 
 namespace nv::win::test {
-
-inline void conformance_pump_messages() {
-  MSG msg{};
-  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessageW(&msg);
-  }
-}
 
 /// Maps a W3C `KeyboardEvent.key` string from the conformance key set to a Win32 `VK_*` code.
 inline WPARAM conformance_vk_of(std::string_view key) {
@@ -190,9 +183,9 @@ class UiaClientWorker {
       const DWORD wait = ::MsgWaitForMultipleObjects(1u, &done_event_, FALSE, 5000u, QS_ALLINPUT);
       if (wait == WAIT_OBJECT_0) break;
       NV_CHECK(wait == WAIT_OBJECT_0 + 1u);
-      conformance_pump_messages();
+      pump_win_messages();
     }
-    conformance_pump_messages();
+    pump_win_messages();
 
     std::lock_guard<std::mutex> lock(mu_);
     return std::move(result_);
@@ -336,9 +329,9 @@ class WinConformanceProbe final : public Suite::Probe {
   ~WinConformanceProbe() override {
     if (window_ != nullptr) {
       window_->close();
-      conformance_pump_messages();
+      pump_win_messages();
       window_.reset();
-      conformance_pump_messages();
+      pump_win_messages();
     }
   }
 
@@ -359,10 +352,10 @@ class WinConformanceProbe final : public Suite::Probe {
       if (setup_) setup_(window_->host());
       NV_CHECK(window_->host().attach_interface(&ScriptedApp::get_interface));
       window_->host().set_surface_size(width_, height_, window_->dpi_scale());
-      conformance_pump_messages();
+      pump_win_messages();
     } else {
       flush(window_->host());
-      conformance_pump_messages();
+      pump_win_messages();
     }
   }
 
@@ -392,7 +385,7 @@ class WinConformanceProbe final : public Suite::Probe {
                                  static_cast<int>(std::lround(y * s)));
     (void)::SendMessageW(window_->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lp);
     (void)::SendMessageW(window_->hwnd(), WM_LBUTTONUP, 0, lp);
-    conformance_pump_messages();
+    pump_win_messages();
   }
 
   void key(uint32_t node, std::string_view key) override {
@@ -401,7 +394,7 @@ class WinConformanceProbe final : public Suite::Probe {
     const WPARAM vk = conformance_vk_of(key);
     (void)::SendMessageW(window_->hwnd(), WM_KEYDOWN, vk, 0);
     (void)::SendMessageW(window_->hwnd(), WM_KEYUP, vk, 0);
-    conformance_pump_messages();
+    pump_win_messages();
   }
 
   std::vector<typename Suite::Event> take_events() override {
@@ -439,7 +432,7 @@ class WinConformanceProbe final : public Suite::Probe {
   void focus(uint32_t node) override {
     if (window_ == nullptr) return;
     (void)window_->host().set_focused_node(node);
-    conformance_pump_messages();
+    pump_win_messages();
   }
 
   uint32_t focused() override {
@@ -453,7 +446,7 @@ class WinConformanceProbe final : public Suite::Probe {
     const WinNodeVisual* v = window_->host().visual_tree().find(node);
     if (v == nullptr) return;
     (void)window_->host().dispatch_scroll(node, v->scroll_x + dx, v->scroll_y + dy);
-    conformance_pump_messages();
+    pump_win_messages();
   }
 
   std::optional<std::pair<float, float>> scroll_offset(uint32_t node) override {

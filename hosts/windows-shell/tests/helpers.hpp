@@ -31,6 +31,18 @@ namespace nv::win::test {
 using host::testing::ScratchDir;
 using host::testing::ScriptedApp;
 
+#if defined(_WIN32)
+/// Dispatches up to 200 queued Win32 messages on this thread (bounded so a self-reposting
+/// message cannot spin forever).
+inline void pump_win_messages() {
+  MSG msg{};
+  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
+    ::TranslateMessage(&msg);
+    ::DispatchMessageW(&msg);
+  }
+}
+#endif
+
 inline bool approx(double a, double b, double eps = 1.5) { return std::fabs(a - b) <= eps; }
 
 /// A host surface (the factory only fails without `libnv_runtime` / DirectWrite).

@@ -60,15 +60,7 @@ using namespace nv::win;
 using namespace nv::win::test;
 namespace h = nv::host;
 
-void pump_win_msgs() {
-  MSG msg{};
-  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessageW(&msg);
-  }
-}
-
-void place_ctl(h::Nv02Writer& w, uint32_t id, float x, float y, float width, float height) {
+[[maybe_unused]] void place_ctl(h::Nv02Writer& w, uint32_t id, float x, float y, float width, float height) {
   w.create(id);
   w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE);
   w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, h::length_points(x));
@@ -79,18 +71,18 @@ void place_ctl(h::Nv02Writer& w, uint32_t id, float x, float y, float width, flo
 void flush_win(NvWinHostWindow& window) {
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
   (void)window.host().pump();
-  pump_win_msgs();
+  pump_win_messages();
 }
 
 void test_all_eight_controls_live_hwnd() {
-  constexpr uint32_t kCb = 2u;
-  constexpr uint32_t kSl = 3u;
-  constexpr uint32_t kSel = 4u;
-  constexpr uint32_t kDp = 5u;
-  constexpr uint32_t kSeg = 6u;
-  constexpr uint32_t kCp = 7u;
-  constexpr uint32_t kSt = 8u;
-  constexpr uint32_t kTp = 9u;
+  [[maybe_unused]] constexpr uint32_t kCb = 2u;
+  [[maybe_unused]] constexpr uint32_t kSl = 3u;
+  [[maybe_unused]] constexpr uint32_t kSel = 4u;
+  [[maybe_unused]] constexpr uint32_t kDp = 5u;
+  [[maybe_unused]] constexpr uint32_t kSeg = 6u;
+  [[maybe_unused]] constexpr uint32_t kCp = 7u;
+  [[maybe_unused]] constexpr uint32_t kSt = 8u;
+  [[maybe_unused]] constexpr uint32_t kTp = 9u;
 
   ScriptedApp app;
   h::Nv02Writer& w = app.w;
@@ -193,9 +185,9 @@ void test_all_eight_controls_live_hwnd() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &err));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_win_msgs();
+  pump_win_messages();
 
-  auto& vt = window.host().visual_tree();
+  [[maybe_unused]] auto& vt = window.host().visual_tree();
   std::vector<HWND> mounted_hwnds;
 
   // 1. Checkbox: real Win32 BUTTON (BS_3STATE), BN_CLICKED -> Press, controlled state sync.
@@ -207,7 +199,7 @@ void test_all_eight_controls_live_hwnd() {
   const size_t cb_before = app.events.size();
   ::SendMessageW(window.hwnd(), WM_COMMAND, MAKEWPARAM(::GetDlgCtrlID(cb_hwnd), BN_CLICKED),
                  reinterpret_cast<LPARAM>(cb_hwnd));
-  pump_win_msgs();
+  pump_win_messages();
   NV_CHECK(app.events.size() > cb_before);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kCb) >= 1u);
   // Controlled: still unchecked until app writes back CHECKED.
@@ -226,7 +218,7 @@ void test_all_eight_controls_live_hwnd() {
   ::SendMessageW(sl_hwnd, TBM_SETPOS, TRUE, 7000);
   ::SendMessageW(window.hwnd(), WM_HSCROLL, MAKEWPARAM(TB_THUMBTRACK, 7000), reinterpret_cast<LPARAM>(sl_hwnd));
   ::SendMessageW(window.hwnd(), WM_HSCROLL, MAKEWPARAM(TB_ENDTRACK, 0), reinterpret_cast<LPARAM>(sl_hwnd));
-  pump_win_msgs();
+  pump_win_messages();
   const auto* sl_ch = app.last(NV_TABLE_SLIDER_KEY, NV_SLIDER_EVENT_CHANGE);
   const auto* sl_cm = app.last(NV_TABLE_SLIDER_KEY, NV_SLIDER_EVENT_COMMIT);
   NV_CHECK(sl_ch != nullptr && sl_cm != nullptr);
@@ -246,14 +238,14 @@ void test_all_eight_controls_live_hwnd() {
   ::SendMessageW(sel_hwnd, CB_SETCURSEL, 1, 0);
   ::SendMessageW(window.hwnd(), WM_COMMAND, MAKEWPARAM(::GetDlgCtrlID(sel_hwnd), CBN_SELCHANGE),
                  reinterpret_cast<LPARAM>(sel_hwnd));
-  pump_win_msgs();
+  pump_win_messages();
   NV_CHECK(app.events.size() == sel_dis_before);
   NV_CHECK(::SendMessageW(sel_hwnd, CB_GETCURSEL, 0, 0) == 0);
   // Select enabled option index 2 -> dispatches Change(2).
   ::SendMessageW(sel_hwnd, CB_SETCURSEL, 2, 0);
   ::SendMessageW(window.hwnd(), WM_COMMAND, MAKEWPARAM(::GetDlgCtrlID(sel_hwnd), CBN_SELCHANGE),
                  reinterpret_cast<LPARAM>(sel_hwnd));
-  pump_win_msgs();
+  pump_win_messages();
   const auto* sel_ev = app.last(NV_TABLE_SELECT_KEY, NV_SELECT_EVENT_CHANGE);
   NV_CHECK(sel_ev != nullptr && nv::select::decode_select_index(sel_ev->ev.payload[0]) == 2u);
 #endif
@@ -275,7 +267,7 @@ void test_all_eight_controls_live_hwnd() {
   dp_chg.st.wMonth = 12u;
   dp_chg.st.wDay = 25u;
   ::SendMessageW(window.hwnd(), WM_NOTIFY, dp_chg.nmhdr.idFrom, reinterpret_cast<LPARAM>(&dp_chg));
-  pump_win_msgs();
+  pump_win_messages();
   const auto* dp_ev = app.last(NV_TABLE_DATE_PICKER_KEY, NV_DATE_PICKER_EVENT_CHANGE);
   const auto d_expected = nv::date_picker::pack_date(2026, 12, 25);
   NV_CHECK(dp_ev != nullptr && d_expected.has_value() &&
@@ -296,12 +288,12 @@ void test_all_eight_controls_live_hwnd() {
   // but must emit zero `NV_SEGMENTED_CONTROL_EVENT_CHANGE` events.
   const int seg1_x = (seg_rc.right - seg_rc.left) / 2;
   ::SendMessageW(seg_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(seg1_x, seg_mid_y));
-  pump_win_msgs();
+  pump_win_messages();
   NV_CHECK(app.count(NV_TABLE_SEGMENTED_CONTROL_KEY, NV_SEGMENTED_CONTROL_EVENT_CHANGE, kSeg) == 0u);
   // Segment 2 ("Month") is in the rightmost third of the HWND.
   const int seg2_x = ((seg_rc.right - seg_rc.left) * 5) / 6;
   ::SendMessageW(seg_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(seg2_x, seg_mid_y));
-  pump_win_msgs();
+  pump_win_messages();
   const auto* seg_ev = app.last(NV_TABLE_SEGMENTED_CONTROL_KEY, NV_SEGMENTED_CONTROL_EVENT_CHANGE);
   NV_CHECK(seg_ev != nullptr && nv::segmented_control::decode_segment_index(seg_ev->ev.payload[0]) == 2u);
 #endif
@@ -371,7 +363,7 @@ void test_all_eight_controls_live_hwnd() {
   NV_CHECK(::IsWindowEnabled(dec_btn) == FALSE && ::IsWindowEnabled(inc_btn) != FALSE);
   ::SendMessageW(st_hwnd, WM_COMMAND, MAKEWPARAM(::GetDlgCtrlID(inc_btn), BN_CLICKED),
                  reinterpret_cast<LPARAM>(inc_btn));
-  pump_win_msgs();
+  pump_win_messages();
   const auto* st_ch = app.last(NV_TABLE_STEPPER_KEY, NV_STEPPER_EVENT_CHANGE);
   const auto* st_cm = app.last(NV_TABLE_STEPPER_KEY, NV_STEPPER_EVENT_COMMIT);
   NV_CHECK(st_ch != nullptr && st_cm != nullptr);
@@ -396,7 +388,7 @@ void test_all_eight_controls_live_hwnd() {
   tp_chg.st.wMinute = 45u;
   tp_chg.st.wSecond = 0u;
   ::SendMessageW(window.hwnd(), WM_NOTIFY, tp_chg.nmhdr.idFrom, reinterpret_cast<LPARAM>(&tp_chg));
-  pump_win_msgs();
+  pump_win_messages();
   const auto* tp_ev = app.last(NV_TABLE_TIME_PICKER_KEY, NV_TIME_PICKER_EVENT_CHANGE);
   const auto t_expected = nv::time_picker::pack_time(16u, 45u, 0u);
   NV_CHECK(tp_ev != nullptr && t_expected.has_value() &&
@@ -414,7 +406,7 @@ void test_all_eight_controls_live_hwnd() {
   }
 
   window.close();
-  pump_win_msgs();
+  pump_win_messages();
 }
 
 }  // namespace

@@ -25,14 +25,6 @@ using namespace nv::win;
 using namespace nv::win::test;
 namespace h = nv::host;
 
-void pump_messages() {
-  MSG msg{};
-  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessageW(&msg);
-  }
-}
-
 void test_window_inputs_and_wakes() {
   constexpr uint32_t kInput = 2u, kNumber = 3u, kLabel = 4u;
   ScriptedApp app;
@@ -74,11 +66,11 @@ void test_window_inputs_and_wakes() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
+  pump_win_messages();
   // An app-side change arrives through a queued wake (covered regardless of NV_MOD_TEXT_INPUT).
   (void)app.w.set_str(kLabel, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "woke");
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
-  pump_messages();
+  pump_win_messages();
   const WinNodeVisual* label_v = window.host().visual_tree().find(kLabel);
   NV_CHECK(label_v != nullptr && label_v->text == "woke");
 #if NV_MOD_TEXT_INPUT
@@ -87,7 +79,7 @@ void test_window_inputs_and_wakes() {
   NV_CHECK(edit != nullptr && nv::text_input_windows::control_text(edit) == "hi" &&
             nv::text_input_windows::control_text(digits) == "1");
   ::SetWindowTextW(edit, L"typed");  // EN_CHANGE -> TextChange -> app echo
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE)->text == "typed" &&
             app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE, kInput) == 1u);
   const auto snap = nv::text_input_windows::text_input_snapshot(window.host().visual_tree(), kInput);
@@ -99,13 +91,13 @@ void test_window_inputs_and_wakes() {
   NV_CHECK(nv::text_input_windows::control_text(digits) == "1" &&
             app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u);
   ::SetWindowTextW(digits, L"12");
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(nv::text_input_windows::control_text(digits) == "12" && number == "12" &&
             app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE, kNumber) == 2u);
   // An app-side text-input change arrives through a queued wake.
   (void)app.w.set_str(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "from app");
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(nv::text_input_windows::control_text(edit) == "from app");
   // Removing the node destroys its control (its EN_KILLFOCUS is not user input).
   ::SetFocus(edit);
@@ -115,12 +107,12 @@ void test_window_inputs_and_wakes() {
   app.w.set_children(1u, rest);
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
   (void)window.host().pump();
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(nv::text_input_windows::text_input_count(window.host().visual_tree()) == 1u && !::IsWindow(edit) &&
             app.count(NV_INTERACTION_EVENT_BLUR, kInput) == blurs);
 #endif
   window.close();
-  pump_messages();
+  pump_win_messages();
 }
 
 void test_window_manager_windows() {
@@ -135,7 +127,7 @@ void test_window_manager_windows() {
   NV_CHECK(::GetClientRect(a->hwnd(), &client));
   NV_CHECK(std::abs(static_cast<float>(client.right) / a->dpi_scale() - 300.0f) <= 1.0f);
   ::SendMessageW(b->hwnd(), WM_CLOSE, 0, 0);  // user close: the window manager drops it from WM_DESTROY
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(mgr.window_count() == 1u && mgr.window_for_surface(2u) == nullptr);
   NV_CHECK(mgr.request_close(1u) && mgr.window_count() == 0u && mgr.quit_posted());
   MSG quit{};
@@ -214,12 +206,12 @@ void test_destroy_window_during_en_change_dispatch() {
     }
   });
   NV_CHECK(window->host().attach_interface(&CloseOnEditApp::get_interface));
-  pump_messages();
+  pump_win_messages();
   HWND edit = nv::text_input_windows::control_for_node(window->host().visual_tree(), CloseOnEditApp::kInput);
   NV_CHECK(edit != nullptr && ::IsWindow(edit));
   // Raises EN_CHANGE synchronously -> event sink destroys `window` mid-dispatch.
   ::SetWindowTextW(edit, L"close");
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(destroyed_in_callback && window == nullptr && !::IsWindow(edit));
 #endif
 }
@@ -249,7 +241,7 @@ void test_window_uia_and_ime_messages() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
+  pump_win_messages();
 
   // `WM_GETOBJECT` with UiaRootObjectId (-25) activates the UIA provider; OBJID_SYSMENU (-1) falls through.
   const LRESULT uia_res = ::SendMessageW(window.hwnd(), WM_GETOBJECT, 0, static_cast<LPARAM>(-25));
@@ -263,13 +255,13 @@ void test_window_uia_and_ime_messages() {
   NV_CHECK(edit != nullptr);
   ::SendMessageW(edit, WM_IME_STARTCOMPOSITION, 0, 0);
   ::SendMessageW(edit, WM_IME_ENDCOMPOSITION, 0, 0);
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_COMPOSITION_START, kInput) == 1u);
   NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_COMPOSITION_END, kInput) == 1u);
 #endif
 
   window.close();
-  pump_messages();
+  pump_win_messages();
 }
 
 WNDPROC g_dpi_orig_proc = nullptr;
@@ -306,7 +298,7 @@ void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
+  pump_win_messages();
   const float s0 = window.host().config().scale_factor;
   const float w0 = window.host().config().width;
 #if NV_MOD_TEXT_INPUT
@@ -344,7 +336,7 @@ void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   MSG queued{};
   NV_CHECK(!::PeekMessageW(&queued, window.hwnd(), WM_APP_SYNC_NATIVE_VIEWS, WM_APP_SYNC_NATIVE_VIEWS, PM_NOREMOVE));
   window.close();
-  pump_messages();
+  pump_win_messages();
 }
 
 /// Exercises `attach_win_desktop_menu` (pre-create + re-attach + WM_COMMAND + teardown) and
@@ -382,7 +374,7 @@ void test_desktop_menu_hooks_and_translator() {
   });
   ::SendMessageW(msg.hwnd, WM_COMMAND, MAKEWPARAM(1234, 0), 0);
   NV_CHECK(destroyed && window == nullptr);
-  pump_messages();
+  pump_win_messages();
   menu_a.shutdown();
   menu_b.shutdown();
 }
@@ -464,7 +456,7 @@ void test_native_component_hwnd_lifecycle() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   nv::host_modules::register_component_plugins(window.host());
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
+  pump_win_messages();
 
   NV_CHECK(factory->created != nullptr && ::IsWindow(factory->created));
   NV_CHECK(::GetParent(factory->created) == window.hwnd());
@@ -495,7 +487,7 @@ void test_native_component_hwnd_lifecycle() {
   app.w.define_resource(kProps2, nv::native_component::kPropsKind, make_props("updated"));
   app.w.set(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, kProps2);
   flush(window.host());
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(factory->updates >= 1 && factory->last_title == "updated");
 
   const uint8_t payload[] = {1u, 2u, 3u};
@@ -509,12 +501,12 @@ void test_native_component_hwnd_lifecycle() {
   app.w.remove(kKnown);
   app.w.remove(kUnknown);
   flush(window.host());
-  pump_messages();
+  pump_win_messages();
   NV_CHECK(factory->releases == 1);
   NV_CHECK(!::IsWindow(known_hwnd) && !::IsWindow(placeholder));
 
   window.close();
-  pump_messages();
+  pump_win_messages();
 }
 #endif
 
@@ -551,7 +543,7 @@ void test_live_window_scrollbar_drag_track_outside_release_and_capture_loss() {
   NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   ::ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
-  pump_messages();
+  pump_win_messages();
 
   const float scale = window.host().config().scale_factor;
   const auto lparam_dip = [scale](float x, float y) -> LPARAM {
@@ -650,7 +642,7 @@ void test_live_window_scrollbar_drag_track_outside_release_and_capture_loss() {
 
   other.close();
   window.close();
-  pump_messages();
+  pump_win_messages();
 }
 
 }  // namespace
