@@ -2,21 +2,21 @@ use std::path::Path;
 
 use nativeview_module_build::{
     AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
-    compile_linux_pkg_core, compile_win_core, native_feature_enabled, rerun_if_changed,
+    compile_linux_pkg_core, compile_win_core, native_feature_enabled, require_headers, MissingHeader,
 };
 
-fn main() {
+fn main() -> Result<(), MissingHeader> {
     if !native_feature_enabled() {
-        return;
+        return Ok(());
     }
-    rerun_if_changed(&[
+    require_headers([
         "cxx/include/nv/desktop_menu/nv_desktop_menu_core_abi.generated.h",
         "cxx/include/nv/desktop_menu/helpers_c.h",
         "cxx/include/nv/desktop_menu/accel_c.h",
         "apple/Sources/NativeViewDesktopMenuAppleCore/internal.h",
         "windows/internal.h",
         "linux/sni_internal.h",
-    ]);
+    ])?;
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
         header: "apple/Sources/NativeViewDesktopMenuAppleCore/include/nv/desktop_menu/apple/core.h",
@@ -77,4 +77,5 @@ fn main() {
         ],
         lib_name: "nv_desktop_menu_linux_sni_core",
     });
+    Ok(())
 }

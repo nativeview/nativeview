@@ -79,6 +79,8 @@
 //! - **Core C runtime headers**: [`core_include_dir`] holds the portable C11 headers module cores
 //!   share (`<nv/host/api.h>`, `<nv/host/xxh64.h>`, the generated `nv_abi` and `nv_wire_c11`
 //!   headers); every compile helper adds it to the include path after the module's own directories.
+//! - **Generated headers**: [`require_headers`] watches the headers a core needs and fails with
+//!   the `cargo xtask codegen abi` hint ([`MissingHeader`]) when a gitignored one is not generated yet.
 //! - **Apple Objective-C cores**: [`AppleCoreConfig`], [`compile_apple_core`],
 //!   [`apple_clang_rt_flavor`], and [`link_apple_clang_rt`] compile ARC Objective-C with strict
 //!   warnings and link Apple `clang_rt` for `@available(...)`.
@@ -100,7 +102,7 @@ use std::process::Command;
 mod headers;
 
 use headers::core_build;
-pub use headers::core_include_dir;
+pub use headers::{core_include_dir, require_headers, MissingHeader};
 
 /// Configuration for compiling an Apple Objective-C core (`.m`) on `macos` / `ios`.
 ///

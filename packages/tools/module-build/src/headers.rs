@@ -23,6 +23,57 @@ pub fn core_include_dir() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/include"))
 }
 
+/// A required header that does not exist yet. Generated headers (`*.generated.h`) are gitignored,
+/// so a fresh checkout has none until `cargo xtask codegen abi` writes them. `Debug` prints the
+/// same message as `Display`, so `fn main() -> Result<(), _>` in a `build.rs` shows the hint.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MissingHeader(pub PathBuf);
+
+impl std::fmt::Debug for MissingHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::fmt::Display for MissingHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "missing C header `{}`; run `cargo xtask codegen abi` in the repository first",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for MissingHeader {}
+
+/// Watches every header in `headers` (`cargo:rerun-if-changed`) and returns the first one that
+/// is missing, so a `build.rs` fails with the codegen hint instead of a compiler
+/// `file not found` from deep inside an include chain.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_module_build::{core_include_dir, require_headers};
+///
+/// let err = require_headers(["__no_such_dir__/nv.generated.h"]).unwrap_err();
+/// assert!(err.to_string().contains("cargo xtask codegen abi"));
+/// let _ = require_headers([core_include_dir().join("nv/host/xxh64.h")]);
+/// ```
+pub fn require_headers<P: AsRef<Path>>(
+    headers: impl IntoIterator<Item = P>,
+) -> Result<(), MissingHeader> {
+    let mut missing = None;
+    for header in headers {
+        let header = header.as_ref();
+        println!("cargo:rerun-if-changed={}", header.display());
+        if missing.is_none() && !header.is_file() {
+            missing = Some(MissingHeader(header.to_path_buf()));
+        }
+    }
+    missing.map_or(Ok(()), Err)
+}
+
 /// `dir` and every directory and file below it, depth first in name order (empty when `dir` is
 /// missing): watching directories too catches headers `nv codegen abi` adds or removes.
 pub(crate) fn watch_paths(dir: &Path) -> Vec<PathBuf> {

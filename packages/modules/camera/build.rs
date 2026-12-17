@@ -1,6 +1,6 @@
 use std::env;
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let host_cxx_inc = PathBuf::from("../../core/host-cxx/include");
@@ -13,16 +13,7 @@ fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
         camera_cxx_inc.join("nv/camera/CameraHybridWire.generated.h"),
         camera_cxx_inc.join("nv/camera/nv_camera_policy.generated.h"),
     ];
-    for hdr in &required {
-        println!("cargo:rerun-if-changed={}", hdr.display());
-        if !Path::new(hdr).is_file() {
-            return Err(format!(
-                "missing generated C11 header `{}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first",
-                hdr.display()
-            )
-            .into());
-        }
-    }
+    nativeview_module_build::require_headers(&required)?;
     Ok((host_cxx_inc, camera_cxx_inc))
 }
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use nativeview_module_build::{
     AppleCoreConfig, LinuxCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
     compile_linux_core, compile_linux_pkg_core, compile_win_core, core_include_dir,
-    native_feature_enabled, rerun_if_changed,
+    native_feature_enabled, require_headers, rerun_if_changed,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -23,24 +23,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         "cxx/include/nv/notifications/validation.h",
         "apple/Sources/NativeViewNotificationsAppleCore/shared.h",
     ];
-    rerun_if_changed(&required);
     let core = [
         "nv/generated/nv_abi.generated.h",
         "nv/generated/nv_wire_c11.generated.h",
         "nv/host/xxh64.h",
     ]
     .map(|h| core_include_dir().join(h));
-    let mut headers = required
-        .iter()
-        .map(Path::new)
-        .chain(core.iter().map(PathBuf::as_path));
-    if let Some(missing) = headers.find(|h| !h.is_file()) {
-        return Err(format!(
-            "missing generated C header `{}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first",
-            missing.display()
-        )
-        .into());
-    }
+    require_headers(required.iter().map(Path::new).chain(core.iter().map(PathBuf::as_path)))?;
     let extra_inc = [Path::new("cxx/include")];
 
     compile_apple_core(&AppleCoreConfig {

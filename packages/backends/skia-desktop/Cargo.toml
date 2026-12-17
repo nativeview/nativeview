@@ -81,6 +81,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 
 [build-dependencies]
 cc = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-reactive = { workspace = true }
