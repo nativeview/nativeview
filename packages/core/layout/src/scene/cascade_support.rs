@@ -296,6 +296,13 @@ impl InteractionEpochs {
             fx.box_kind |= r.box_kind;
             if !overflowed {
                 if self.pending_dirty.len() < INTERACTION_DIRTY_CAP {
+                    // The queue is bounded (overflow falls back to `bump_all`), so it takes its
+                    // whole capacity once: amortized growth would otherwise keep allocating on
+                    // steady-state hover/focus until a scene without a publish consumer (which
+                    // clears it every frame) first reaches the cap.
+                    if self.pending_dirty.capacity() == 0 {
+                        self.pending_dirty.reserve_exact(INTERACTION_DIRTY_CAP);
+                    }
                     self.pending_dirty.push(id);
                 } else {
                     overflowed = true;
