@@ -108,7 +108,8 @@ impl Popover {
     /// toggle) and, while open, `panel()` hoisted in `nv.overlay` (`OverlayLayer::Popover`).
     ///
     /// When the policy resolves to `NativePopup` / `Native` on a host that declares native overlays
-    /// (`use_overlay_presentation`: AppKit `NSPopover`, UIKit `UIPopoverPresentationController`),
+    /// (`use_overlay_presentation`: `NSPopover` on AppKit and SwiftUI macOS,
+    /// `UIPopoverPresentationController` on UIKit and SwiftUI iOS),
     /// the overlay requests `OverlayPresentation::Native` and omits its own card chrome so the OS
     /// vibrancy and arrow aren't double-framed; every other host gets the opaque card.
     pub fn build<V: View + 'static>(self, trigger: Node, panel: impl Fn() -> V + 'static) -> Node {

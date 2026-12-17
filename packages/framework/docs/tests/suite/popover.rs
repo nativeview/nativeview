@@ -47,7 +47,8 @@ const DRAWN: Panel = Panel { presentation: OverlayPresentation::Inline, backgrou
 
 #[test]
 fn native_toolkits_without_a_popover_presenter_keep_the_drawn_card() {
-    // SwiftUI, Compose, GTK, Qt, Win32 and Flutter declare their leaf tables but no presenter.
+    // Toolkits that declare their leaf tables but no presenter: SwiftUI on tvOS / watchOS, Compose,
+    // GTK, Qt, Win32 and Flutter.
     for toolkit in [
         HostToolkit::SwiftUi,
         HostToolkit::AndroidCompose,
@@ -63,7 +64,7 @@ fn native_toolkits_without_a_popover_presenter_keep_the_drawn_card() {
 
 #[test]
 fn a_host_that_declares_native_overlays_presents_the_panel_natively() {
-    for toolkit in [HostToolkit::AppKit, HostToolkit::UiKit] {
+    for toolkit in [HostToolkit::AppKit, HostToolkit::UiKit, HostToolkit::SwiftUi] {
         let panel = open_panel(toolkit, Some(vec![NV_HOST_CAP_NATIVE_OVERLAY.0]));
         assert_eq!(
             panel,

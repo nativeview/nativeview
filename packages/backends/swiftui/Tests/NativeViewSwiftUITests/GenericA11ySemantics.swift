@@ -107,16 +107,16 @@ final class NvGenericA11ySemanticsTests: XCTestCase {
         XCTAssertEqual(byId[liveNode]?.label, "Form error")
 
         XCTAssertEqual(byId[disclosure]?.expanded, .false_)
-        XCTAssertEqual(NvSceneCanvasView.accessibilityValueText(for: try XCTUnwrap(byId[disclosure])), "collapsed")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: try XCTUnwrap(byId[disclosure])), "collapsed")
 
         XCTAssertEqual(byId[checkbox]?.checked, .mixed)
         XCTAssertEqual(byId[checkbox]?.isRequired, true)
-        XCTAssertEqual(NvSceneCanvasView.accessibilityValueText(for: try XCTUnwrap(byId[checkbox])), "mixed, required")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: try XCTUnwrap(byId[checkbox])), "mixed, required")
 
         XCTAssertEqual(byId[meter]?.valueMin, 0)
         XCTAssertEqual(byId[meter]?.valueMax, 100)
         XCTAssertEqual(byId[meter]?.valueNow, 42)
-        XCTAssertEqual(NvSceneCanvasView.accessibilityValueText(for: try XCTUnwrap(byId[meter])), "42")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: try XCTUnwrap(byId[meter])), "42")
 
         XCTAssertNil(byId[hiddenGroup], "aria-hidden ancestor must not be exposed")
         XCTAssertNil(byId[hiddenChild], "descendant of aria-hidden ancestor must not be exposed")

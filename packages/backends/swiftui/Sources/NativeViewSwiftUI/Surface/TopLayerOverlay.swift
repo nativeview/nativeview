@@ -31,11 +31,27 @@ public struct NvLayeredSceneOverlays: Equatable, Sendable {
     /// and the accessibility elements those native views already expose.
     public let backgroundSkip: Skip
     public let topLayerSkip: Skip
+    /// Open native popovers (`isNativePopover`, presented in OS popovers when
+    /// `NvNativePopoverSupport.isAvailable`): the top-layer canvas skips them.
+    public let nativePopovers: [NvNativePopoverItem]
+    public let nativePopoverIds: Set<NodeId>
 
     public struct Skip: Equatable, Sendable {
         public let overlays: Set<NodeId>
         public let texts: Set<NodeId>
         public let accessibility: Set<NodeId>
+
+        public static let empty = Skip([], [])
+
+        public func union(_ other: Skip) -> Skip {
+            Skip(overlays: overlays.union(other.overlays), texts: texts.union(other.texts))
+        }
+
+        private init(overlays: Set<NodeId>, texts: Set<NodeId>) {
+            self.overlays = overlays
+            self.texts = texts
+            accessibility = overlays.union(texts)
+        }
 
         init(_ overlays: [NvAnyOverlayDescriptor], _ texts: [NvSelectableTextDescriptor]) {
             self.overlays = Set(overlays.map(\.id))
@@ -45,13 +61,13 @@ public struct NvLayeredSceneOverlays: Equatable, Sendable {
     }
 
     public static let empty = NvLayeredSceneOverlays(
-        background: ([], [], []), topLayer: ([], [], []), overlayCount: 0, hasModalOverlay: false,
+        background: ([], [], []), topLayer: ([], [], []), nativePopovers: [], overlayCount: 0, hasModalOverlay: false,
         capturesHits: false, hasTimeVaryingComponents: false)
 
     init(
         background: ([NvAnyOverlayDescriptor], [NvSelectableTextDescriptor], [NvSceneAccessibilityElement]),
         topLayer: ([NvAnyOverlayDescriptor], [NvSelectableTextDescriptor], [NvSceneAccessibilityElement]),
-        overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool, hasTimeVaryingComponents: Bool = false
+        nativePopovers: [NvNativePopoverItem] = [], overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool, hasTimeVaryingComponents: Bool = false
     ) {
         let bgSkip = Skip(background.0, background.1), topSkip = Skip(topLayer.0, topLayer.1)
         (backgroundOverlays, backgroundSelectableTexts, backgroundAccessibility) = background
@@ -59,6 +75,8 @@ public struct NvLayeredSceneOverlays: Equatable, Sendable {
         backgroundAccessibilityLayer = background.2.filter { !bgSkip.accessibility.contains($0.id) }
         topLayerAccessibilityLayer = topLayer.2.filter { !topSkip.accessibility.contains($0.id) }
         (backgroundSkip, topLayerSkip) = (bgSkip, topSkip)
+        self.nativePopovers = nativePopovers
+        nativePopoverIds = Set(nativePopovers.map(\.id))
         (self.overlayCount, self.hasModalOverlay, self.capturesHits, self.hasTimeVaryingComponents) =
             (overlayCount, hasModalOverlay, capturesHits, hasTimeVaryingComponents)
     }
@@ -116,14 +134,28 @@ public extension NvSceneStore {
                 overlays: &background.0, selectable: &background.1, accessibility: &background.2)
         }
         var top: ([NvAnyOverlayDescriptor], [NvSelectableTextDescriptor], [NvSceneAccessibilityElement]) = ([], [], [])
+        var popovers: [NvNativePopoverItem] = []
         var capturesHits = false
-        // Overlays below the topmost modal are inert like the background content.
-        for i in policy.overlays.indices where !policy.isInert(i) {
+        for i in policy.overlays.indices {
             let ov = policy.overlays[i]
-            capturesHits = capturesHits || ov.blocksInput || ov.lightDismiss
+            // An OS popover is its own window: never inert, never part of the top-layer canvas.
+            let native = NvNativePopoverSupport.isAvailable && ov.isNativePopover
+            // Overlays below the topmost modal are inert like the background content.
+            guard native || !policy.isInert(i) else { continue }
+            if !native { capturesHits = capturesHits || ov.blocksInput || ov.lightDismiss }
             guard let idx = tables.scene.index(of: ov.nodeId) else { continue }
             let base = tables.rect(idx)
             let shift = CGPoint(x: CGFloat(ov.x) - base.minX, y: CGFloat(ov.y) - base.minY)
+            if native {
+                var content: ([NvAnyOverlayDescriptor], [NvSelectableTextDescriptor], [NvSceneAccessibilityElement]) = ([], [], [])
+                collectSubtreeOverlays(
+                    tables, root: idx, translate: shift,
+                    includeOverlays: includeOverlays, includeSelectableText: includeSelectableText,
+                    overlays: &content.0, selectable: &content.1, accessibility: &content.2)
+                popovers.append(NvNativePopoverItem(
+                    overlay: ov, anchorRect: anchorRect(tables, anchor: ov.anchor_node_id), content: content))
+                continue
+            }
             collectSubtreeOverlays(
                 tables, root: idx, translate: shift,
                 includeOverlays: includeOverlays, includeSelectableText: includeSelectableText,
@@ -131,8 +163,30 @@ public extension NvSceneStore {
         }
         let hasTimeVarying = tables.boundComponents?.hasTimeVaryingNodes(in: tables) ?? false
         return NvLayeredSceneOverlays(
-            background: background, topLayer: top, overlayCount: policy.overlays.count,
+            background: background, topLayer: top, nativePopovers: popovers, overlayCount: policy.overlays.count,
             hasModalOverlay: hasModal, capturesHits: capturesHits, hasTimeVaryingComponents: hasTimeVarying)
+    }
+
+    /// Visual box of `anchor` in surface coordinates: its layout box moved by the scroll offsets of
+    /// its scroll ancestors, or by the shift of the hoisted overlay it sits in (`nil`: unanchored).
+    private func anchorRect(_ t: NvRuntimeTables, anchor raw: UInt32) -> CGRect? {
+        guard raw != 0, var idx = t.scene.index(of: NodeId(raw: raw)) else { return nil }
+        var rect = t.rect(idx)
+        let policy = t.scene.topLayer
+        for _ in 0...t.scene.nodeCapacity {
+            if let id = t.scene.nodeId(at: idx), let ov = policy.find(id) {
+                let base = t.rect(idx)
+                return rect.offsetBy(dx: CGFloat(ov.x) - base.minX, dy: CGFloat(ov.y) - base.minY)
+            }
+            guard let row = t.scene.row(idx), let parent = t.scene.index(of: NodeId(raw: row.parent)), parent != idx
+            else { break }
+            if t.isScroll(parent), let pid = t.scene.nodeId(at: parent) {
+                let o = scrollOffset(for: pid)
+                rect = rect.offsetBy(dx: -o.x, dy: -o.y)
+            }
+            idx = parent
+        }
+        return rect
     }
 
     /// Resolves scroll targeting within active top-layer overlays (or blocks background scroll

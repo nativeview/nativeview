@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - SwiftUI `NvSceneCanvasView`
 
-private struct NvOverlayComponentLayer: View {
+struct NvOverlayComponentLayer: View {
     let controller: NvSurfaceController
     let descriptors: [NvAnyOverlayDescriptor]
     let components: NvSwiftUIComponentRegistry
@@ -47,15 +47,16 @@ public struct NvSceneCanvasView: View {
         ZStack(alignment: .topLeading) {
             interactiveCanvas(skipOverlayIds: layered.backgroundSkip.overlays, skipTextIds: layered.backgroundSkip.texts, hasTimeVarying: layered.hasTimeVaryingComponents)
             if !layered.hasModalOverlay {
-                accessibilityLayer(layered.backgroundAccessibilityLayer)
+                NvSceneAccessibilityLayer(controller: controller, elements: layered.backgroundAccessibilityLayer)
                 if !layered.backgroundSelectableTexts.isEmpty { NvSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts) }
                 if !layered.backgroundOverlays.isEmpty { NvOverlayComponentLayer(controller: controller, descriptors: layered.backgroundOverlays, components: store.components) }
             }
             if layered.overlayCount > 0 {
-                topLayerCanvas(skipOverlayIds: layered.topLayerSkip.overlays, skipTextIds: layered.topLayerSkip.texts, capturesHits: layered.capturesHits, hasTimeVarying: layered.hasTimeVaryingComponents)
-                accessibilityLayer(layered.topLayerAccessibilityLayer)
+                topLayerCanvas(skipOverlayIds: layered.topLayerSkip.overlays, skipTextIds: layered.topLayerSkip.texts, skipPopoverIds: layered.nativePopoverIds, capturesHits: layered.capturesHits, hasTimeVarying: layered.hasTimeVaryingComponents)
+                NvSceneAccessibilityLayer(controller: controller, elements: layered.topLayerAccessibilityLayer)
                 if !layered.topLayerSelectableTexts.isEmpty { NvSelectableTextOverlayLayer(items: layered.topLayerSelectableTexts) }
                 if !layered.topLayerOverlays.isEmpty { NvOverlayComponentLayer(controller: controller, descriptors: layered.topLayerOverlays, components: store.components) }
+                if !layered.nativePopovers.isEmpty { NvNativePopoverLayer(controller: controller, items: layered.nativePopovers) }
             }
         }
         .background(NvWindowInsetsBridge(controller: controller))
@@ -79,25 +80,6 @@ public struct NvSceneCanvasView: View {
     }
 
     @ViewBuilder
-    private func accessibilityLayer(_ elements: [NvSceneAccessibilityElement]) -> some View {
-        ForEach(elements) { elem in
-            Color.clear
-                .frame(width: elem.frame.width, height: elem.frame.height)
-                .position(x: elem.frame.midX, y: elem.frame.midY)
-                .allowsHitTesting(false)
-                .nvSpatialHoverEffect()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(elem.label))
-                .accessibilityValue(Text(Self.accessibilityValueText(for: elem)))
-                .accessibilityHint(Text(elem.hint ?? ""))
-                .accessibilityAddTraits(traits(for: elem))
-                .accessibilityAction {
-                    if elem.isInteractive { press(elem.id, at: CGPoint(x: elem.frame.midX, y: elem.frame.midY)) }
-                }
-        }
-    }
-
-    @ViewBuilder
     private func optionallyTicked<Content: View>(
         _ enabled: Bool, @ViewBuilder content: @escaping (Date?) -> Content
     ) -> some View {
@@ -106,7 +88,8 @@ public struct NvSceneCanvasView: View {
 
     @ViewBuilder
     private func topLayerCanvas(
-        skipOverlayIds: Set<NodeId>, skipTextIds: Set<NodeId>, capturesHits: Bool, hasTimeVarying: Bool
+        skipOverlayIds: Set<NodeId>, skipTextIds: Set<NodeId>, skipPopoverIds: Set<NodeId>, capturesHits: Bool,
+        hasTimeVarying: Bool
     ) -> some View {
         let rev = (store.componentRevision, store.paintRevision), scale = displayScale
         optionallyTicked(hasTimeVarying) { tick in
@@ -114,7 +97,7 @@ public struct NvSceneCanvasView: View {
                 _ = (rev, tick)
                 NvSceneRenderer.drawTopLayers(
                     store: store, into: &context, viewportSize: size,
-                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds, skipPopoverIds: skipPopoverIds,
                     displayScale: scale, asyncAllowed: true
                 )
             }.accessibilityHidden(true)
@@ -154,6 +137,31 @@ public struct NvSceneCanvasView: View {
     private func scroll(_ node: NodeId, by delta: CGVector) {
         controller.dispatchUserScroll(node, by: delta)
     }
+}
+
+/// VoiceOver elements of a canvas layer: clear frames carrying the scene's semantics, activating
+/// a press on the node (shared by the surface canvas and native popover content).
+struct NvSceneAccessibilityLayer: View {
+    let controller: NvSurfaceController
+    let elements: [NvSceneAccessibilityElement]
+
+    var body: some View {
+        ForEach(elements) { elem in
+            Color.clear
+                .frame(width: elem.frame.width, height: elem.frame.height)
+                .position(x: elem.frame.midX, y: elem.frame.midY)
+                .allowsHitTesting(false)
+                .nvSpatialHoverEffect()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(elem.label))
+                .accessibilityValue(Text(Self.accessibilityValueText(for: elem)))
+                .accessibilityHint(Text(elem.hint ?? ""))
+                .accessibilityAddTraits(Self.traits(for: elem))
+                .accessibilityAction {
+                    if elem.isInteractive { press(elem.id, at: CGPoint(x: elem.frame.midX, y: elem.frame.midY)) }
+                }
+        }
+    }
 
     /// VoiceOver activation (not a pointer: no slop, no arena).
     private func press(_ node: NodeId, at location: CGPoint) {
@@ -178,7 +186,7 @@ public struct NvSceneCanvasView: View {
         return parts.joined(separator: ", ")
     }
 
-    private func traits(for element: NvSceneAccessibilityElement) -> AccessibilityTraits {
+    static func traits(for element: NvSceneAccessibilityElement) -> AccessibilityTraits {
         var result: AccessibilityTraits = []
         if element.isHeading { _ = result.insert(.isHeader) }
         if element.isImage { _ = result.insert(.isImage) }

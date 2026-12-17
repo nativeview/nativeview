@@ -423,6 +423,10 @@ fn overlay_states(env: Option<(u32, Vec<u64>)>) -> (OverlayPresentation, bool) {
         app.dispatch_host_events(&host_environment_batch(toolkit, &keys));
     }
     app.commit_to(FrameId(1), &mut HeadlessBackend::new()).unwrap();
+    read_overlay_states(&app)
+}
+
+fn read_overlay_states(app: &ReactiveRuntimeApp) -> (OverlayPresentation, bool) {
     let store = app.surface().store();
     let content = store.find_by_test_id("pop-content").expect("open popover content");
     let presentation = store.try_row::<Overlay>(content).expect("overlay row").presentation();
@@ -434,14 +438,17 @@ fn overlay_states(env: Option<(u32, Vec<u64>)>) -> (OverlayPresentation, bool) {
 fn overlays_present_natively_only_through_a_declared_host_presenter() {
     let menu_key = ContextMenuTable::DESC.key.0;
     let apple = vec![NV_HOST_CAP_NATIVE_OVERLAY.0, menu_key];
-    assert_eq!(
-        overlay_states(Some((NV_HOST_TOOLKIT_APPKIT, apple))),
-        (OverlayPresentation::Native, true),
-        "AppKit declares its popover and menu presenters"
-    );
+    // AppKit and SwiftUI (macOS / iOS) declare their popover and menu presenters.
+    for toolkit in [NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SWIFTUI] {
+        assert_eq!(
+            overlay_states(Some((toolkit, apple.clone()))),
+            (OverlayPresentation::Native, true),
+            "toolkit {toolkit}"
+        );
+    }
 
-    // A native toolkit that realizes leaf tables but presents neither (SwiftUI, GTK, Qt, Win32,
-    // Compose, Flutter before they declare one): both draw themselves.
+    // A native toolkit that realizes leaf tables but presents neither (SwiftUI on tvOS / watchOS,
+    // GTK, Qt, Win32, Compose, Flutter before they declare one): both draw themselves.
     for toolkit in [
         NV_HOST_TOOLKIT_SWIFTUI,
         NV_HOST_TOOLKIT_GTK,
@@ -467,6 +474,25 @@ fn overlays_present_natively_only_through_a_declared_host_presenter() {
     let skia = vec![NV_HOST_CAP_NATIVE_OVERLAY.0, menu_key];
     assert_eq!(overlay_states(Some((NV_HOST_TOOLKIT_SKIA, skia))), (OverlayPresentation::Inline, false));
     assert_eq!(overlay_states(None), (OverlayPresentation::Inline, false));
+}
+
+/// The docs settings panel case: a popover open (or opened) before the host reports moves to the
+/// OS presenter once the report arrives, and back to its drawn card when a later report drops it.
+#[test]
+fn an_open_popover_follows_a_presenter_reported_after_the_first_frame() {
+    let menu_key = ContextMenuTable::DESC.key.0;
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, overlays_view);
+    let mut headless = HeadlessBackend::new();
+    app.commit_to(FrameId(1), &mut headless).unwrap();
+    assert_eq!(read_overlay_states(&app), (OverlayPresentation::Inline, false), "no report yet");
+
+    deliver_host_environment(&mut app, NV_HOST_TOOLKIT_SWIFTUI, &[NV_HOST_CAP_NATIVE_OVERLAY.0, menu_key]);
+    app.commit_to(FrameId(2), &mut headless).unwrap();
+    assert_eq!(read_overlay_states(&app), (OverlayPresentation::Native, true));
+
+    deliver_host_environment(&mut app, NV_HOST_TOOLKIT_SWIFTUI, &[]);
+    app.commit_to(FrameId(3), &mut headless).unwrap();
+    assert_eq!(read_overlay_states(&app), (OverlayPresentation::Inline, false), "fails closed again");
 }
 
 mod switching;

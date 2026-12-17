@@ -175,10 +175,10 @@ public final class NvSurfaceController: ObservableObject {
         pushHostEnvironment()
     }
 
-    /// Reports the SwiftUI toolkit and the tables `store.components` realizes
-    /// (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`); the runtime replays it to every app it attaches.
+    /// Reports toolkit, realized tables and OS popover presenter (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`).
     public func pushHostEnvironment() {
-        let payload = NvHostEnvironment.encode(toolkit: nvHostToolkitSwiftui, tableKeys: store.components.realizedTableKeys)
+        let presenter = NvNativePopoverSupport.isAvailable ? [Key64(nvHostCapNativeOverlay)] : []
+        let payload = NvHostEnvironment.encode(toolkit: nvHostToolkitSwiftui, tableKeys: store.components.realizedTableKeys + presenter)
         pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowHostEnvironment, payload: Data(payload))
     }
 

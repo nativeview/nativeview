@@ -136,6 +136,112 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(store.layeredCache?.key.includeOverlays, false)
     }
 
+    /// A light-dismiss native popover anchored to a node in a scroll container (offset `(0, 16)`),
+    /// holding one mounted control.
+    private func makeNativePopoverScene() throws -> (controller: NvSurfaceController, panel: NodeId, control: NodeId) {
+        let flags = UInt16(NV_OVERLAY_FLAG_NATIVE | NV_OVERLAY_FLAG_LIGHT_DISMISS)
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let scroll = b.node(parent: root, rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+        b.sparse(NvTables.Scroll.key, words: NvTables.Scroll.words, defaults: NvTables.Scroll.defaults, scroll)
+        let anchor = b.node(parent: scroll, rect: CGRect(x: 300, y: 40, width: 60, height: 24))
+        let panel = b.node(parent: scroll, rect: CGRect(x: 0, y: 0, width: 200, height: 120))
+        b.sparse(NvTables.Overlay.key, words: NvTables.Overlay.words, defaults: NvTables.Overlay.defaults, panel) {
+            SceneBuilder.put(&$0, NvTables.Overlay.options, NvOverlayFlags.open)
+        }
+        let control = b.node(parent: panel, rect: CGRect(x: 10, y: 10, width: 120, height: 30))
+        let label = b.str("segmented")
+        b.sparse(mockControlKey, words: 2, defaults: [0, 0], control, primary: true) {
+            SceneBuilder.put(&$0, try! FieldSpec(word: 0, kind: .str), label)
+        }
+        b.setChildren(root, [scroll])
+        b.setChildren(scroll, [anchor, panel])
+        b.setChildren(panel, [control])
+        b.addOverlay(panel, rect: CGRect(x: 160, y: 72, width: 200, height: 120), flags: flags,
+                     layer: UInt8(nvOverlayLayerPopover), anchor: anchor)
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.scroll[scroll.raw] = (0, 16)
+        let controller = try NvSurfaceController(
+            getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil,
+            components: NvSwiftUIComponentRegistry(overlays: [MockOverlayControlComponent()]))
+        controller.store.sync()
+        return (controller, panel, control)
+    }
+
+    func testNativePopoverLeavesTheTopLayerCanvasForAnOsPopoverHostingItsSubtree() throws {
+        let (controller, panel, control) = try makeNativePopoverScene()
+        let layered = controller.store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: true)
+
+        guard NvNativePopoverSupport.isAvailable else {
+            XCTAssertTrue(layered.nativePopovers.isEmpty, "no OS presenter: the top-layer canvas paints it")
+            return
+        }
+        // The OS popover owns it: not in the top-layer canvas, its hit capture or its sets.
+        XCTAssertEqual(layered.nativePopoverIds, [panel])
+        XCTAssertFalse(layered.capturesHits, "light dismiss of an OS popover is the OS's")
+        XCTAssertTrue(layered.topLayerOverlays.isEmpty)
+        XCTAssertTrue(layered.topLayerAccessibility.isEmpty)
+        let item = try XCTUnwrap(layered.nativePopovers.first)
+        XCTAssertEqual(item.frame, CGRect(x: 160, y: 72, width: 200, height: 120))
+        XCTAssertEqual(item.lightDismiss, true)
+        // The anchor's visual box: layout box moved by its scroll ancestor.
+        XCTAssertEqual(item.anchorRect, CGRect(x: 300, y: 24, width: 60, height: 24))
+        XCTAssertEqual(item.sourceRect, item.anchorRect)
+        // Its subtree's native control, in surface coordinates (shifted like the hoisted overlay).
+        XCTAssertEqual(item.overlays.map(\.id), [control])
+        XCTAssertEqual(item.overlays.first?.frame, CGRect(x: 170, y: 82, width: 120, height: 30))
+        XCTAssertEqual(item.skip.overlays, [control])
+
+        // An OS dismiss closes it through the same non-bubbling `close` as a light dismiss.
+        MockRuntime.shared.dispatched.removeAll()
+        XCTAssertTrue(controller.dispatchClose([panel]))
+        let sent = MockRuntime.shared.dispatched.flatMap { $0 }
+        XCTAssertEqual(sent.map(\.kind), [.custom])
+        XCTAssertEqual(sent.first?.nodeId, panel.raw)
+        XCTAssertEqual(sent.first?.name, "close")
+    }
+
+    #if os(macOS)
+    @MainActor
+    func testOsPopoverPresentsOnceItsAnchorJoinsAVisibleWindowAndReportsAnOsDismissOnce() throws {
+        let (controller, panel, _) = try makeNativePopoverScene()
+        let item = try XCTUnwrap(controller.store.layeredSceneOverlays().nativePopovers.first)
+        let portal = NvNativePopoverPortal(controller: controller, id: panel)
+        portal.update(item)
+        XCTAssertFalse(portal.isPresented, "no window yet")
+        XCTAssertTrue(portal.isPending)
+
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.orderFront(nil)
+        portal.anchor.frame = item.sourceRect
+        window.contentView?.addSubview(portal.anchor)  // no further update: the window attach presents it
+        func spin(until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        spin { portal.isPresented }
+        XCTAssertTrue(portal.isPresented)
+        XCTAssertEqual(portal.popover.contentSize, item.frame.size)
+        XCTAssertEqual(portal.popover.behavior, .transient)
+
+        MockRuntime.shared.dispatched.removeAll()
+        portal.popover.close()  // what light dismiss / Escape end in
+        spin { !MockRuntime.shared.dispatched.isEmpty }
+        let sent = MockRuntime.shared.dispatched.flatMap { $0 }
+        XCTAssertEqual(sent.map(\.name), ["close"])
+        XCTAssertFalse(portal.isPending, "an OS-dismissed popover waits for Rust, never re-presents")
+        portal.update(item)
+        XCTAssertFalse(portal.isPresented)
+
+        portal.closeFromRust()
+        XCTAssertEqual(MockRuntime.shared.dispatched.flatMap { $0 }.count, 1, "a Rust close reports nothing")
+        window.orderOut(nil)
+    }
+    #endif
+
     func testCloseKeysAreForwardedAsDownAndUpToTheFocusedNodeAndNeverCloseInTheHost() {
         let esc = CloseRequestKey.escape
         var mark = 0

@@ -87,8 +87,8 @@ public enum NvSceneRenderer {
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         let layered = store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: NvSelectableTextSupport.usesNativeOverlays)
-        let skipOverlays = layered.backgroundSkip.overlays.union(layered.topLayerSkip.overlays)
-        let skipTexts = layered.backgroundSkip.texts.union(layered.topLayerSkip.texts)
+        let skip = layered.nativePopovers.reduce(layered.backgroundSkip.union(layered.topLayerSkip)) { $0.union($1.skip) }
+        let (skipOverlays, skipTexts) = (skip.overlays, skip.texts)
         _ = store.withTables { t in
             guard let i = t.scene.index(of: nodeId), !t.isDisplayNone(i), t.opacity(i) > 0 else { return }
             let rect = t.rect(i), hasArea = rect.width > 0 && rect.height > 0

@@ -78,6 +78,14 @@ public extension OverlayItemABI {
     var isModal: Bool { UInt32(flags) & nvOverlayFlagModal != 0 }
     var hasBackdropScrim: Bool { UInt32(flags) & nvOverlayFlagBackdropScrim != 0 }
     var lightDismiss: Bool { UInt32(flags) & nvOverlayFlagLightDismiss != 0 }
+    /// The overlay requests platform-native presentation (`NATIVE`: set only on hosts declaring
+    /// `nvHostCapNativeOverlay`).
+    var isNative: Bool { UInt32(flags) & nvOverlayFlagNative != 0 }
+    /// A `Popover`-layer overlay the host presents in an OS popover (`NSPopover` /
+    /// `UIPopoverPresentationController`) instead of its own top layer.
+    var isNativePopover: Bool { isNative && UInt32(layer) == nvOverlayLayerPopover }
+    /// `placement` (`0...nvOverlayPlacementMax`), `nil` when out of range.
+    var overlayPlacement: NvOverlayPlacement? { NvOverlayPlacement(rawValue: UInt32(placement)) }
     /// Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24`.
     var backdropColor: UInt32 { backdrop_color }
 }
