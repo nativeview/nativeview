@@ -413,9 +413,6 @@ pub(crate) enum Commands {
         /// Build with the release profile (`--release`, `profile.release.panic="abort"`).
         #[arg(long, default_value_t = false)]
         release: bool,
-        /// Rustup toolchain for Tier-3 `-Z build-std=std,panic_abort` builds.
-        #[arg(long, default_value = "nightly")]
-        toolchain: String,
         /// Bundle built `.a` slices + `nv_abi.generated.h` into an `.xcframework` (optional path; defaults to `target/xcframework/<lib>.xcframework`).
         #[arg(long, num_args = 0..=1, default_missing_value = "auto")]
         xcframework: Option<PathBuf>,
@@ -625,9 +622,9 @@ fn main() {
             dry_run, shell_args, profile_args, signing,
         }),
         Commands::Xcframework {
-            targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,
+            targets, package, lib_name, release, xcframework, headers, target_dir, dry_run,
         } => build::cmd_xcframework(XcframeworkOptions {
-            targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,
+            targets, package, lib_name, release, xcframework, headers, target_dir, dry_run,
         }),
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),

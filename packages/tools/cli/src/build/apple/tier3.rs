@@ -230,7 +230,6 @@ pub struct Tier3BuildRequest {
     pub package: String,
     pub lib_name: String,
     pub release: bool,
-    pub toolchain: String,
     pub target_dir: PathBuf,
     pub headers_dir: PathBuf,
     pub xcframework_out: Option<PathBuf>,
@@ -266,7 +265,6 @@ pub struct AppleTier3BuildPlan {
     pub package: String,
     pub lib_name: String,
     pub release: bool,
-    pub toolchain: String,
     pub cargo_steps: Vec<CargoInvocation>,
     pub xcframework: Option<XcframeworkInvocation>,
 }
@@ -346,10 +344,7 @@ pub fn plan_tier3_build(
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("<SDKROOT:{}>", spec.sdk_name));
 
-        let mut args = Vec::new();
-        if !req.toolchain.trim().is_empty() {
-            args.push(format!("+{}", req.toolchain.trim()));
-        }
+        let mut args: Vec<String> = Vec::new();
         args.extend([
             "rustc".into(), "-Z".into(), "build-std=std,panic_abort".into(),
             "--target".into(), spec.rust_triple.into(),
@@ -390,7 +385,6 @@ pub fn plan_tier3_build(
         package: req.package.clone(),
         lib_name: req.lib_name.clone(),
         release: req.release,
-        toolchain: req.toolchain.clone(),
         cargo_steps,
         xcframework,
     })

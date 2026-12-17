@@ -165,9 +165,9 @@ pub(crate) fn build_ios_device_app(
         );
         let main_static_lib = build_static_app_lib(&leaf_spec)?;
         let clip_static_lib = if let Some(clip) = manifest.apple.app_clip.as_ref()
+            && let Some((clip_ndf, clip_feats)) = clip_merged_features.as_ref()
             && clip_distinct_fw
         {
-            let (clip_ndf, clip_feats) = clip_merged_features.as_ref().unwrap();
             let clip_leaf = app_clip_static_leaf_spec(
                 app,
                 clip_crate,
@@ -468,33 +468,36 @@ pub(crate) fn build_ios_device_app(
         None
     };
 
-    let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| {
+    let missing = |what: &str| format!("[app_clip] is configured but its {what} could not be resolved");
+    let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| -> Result<_, String> {
         let (clip_host_lib_name, clip_fws, clip_flags) = match clip_link_manifest.as_ref() {
             Some(cm) => ("libnv_ios_clip_host.a", cm.frameworks.as_slice(), cm.link_flags.as_slice()),
             None => ("libnv_ios_host.a", link_manifest.frameworks.as_slice(), link_manifest.link_flags.as_slice()),
         };
-        let (clip_ndf, clip_feats) = clip_merged_features.as_ref().unwrap();
-        IosAppClipXcodeSpec {
-            executable: clip_exe.as_deref().unwrap(),
-            display_name: clip_disp.as_deref().unwrap(),
-            bundle_id: clip_bid.as_deref().unwrap(),
-            info_plist_xml: clip_plist.as_deref().unwrap(),
-            entitlements_xml: clip_ent.as_deref().unwrap(),
+        let (clip_ndf, clip_feats) =
+            clip_merged_features.as_ref().ok_or_else(|| missing("feature set"))?;
+        Ok(IosAppClipXcodeSpec {
+            executable: clip_exe.as_deref().ok_or_else(|| missing("executable"))?,
+            display_name: clip_disp.as_deref().ok_or_else(|| missing("display name"))?,
+            bundle_id: clip_bid.as_deref().ok_or_else(|| missing("bundle id"))?,
+            info_plist_xml: clip_plist.as_deref().ok_or_else(|| missing("Info.plist"))?,
+            entitlements_xml: clip_ent.as_deref().ok_or_else(|| missing("entitlements"))?,
             invocation_url: opts.clip_url.as_deref().or(clip.invocation_url.as_deref()),
             app_manifest_path: clip_manifest_path,
-            app_package_name: clip_pkg.as_deref().unwrap(),
-            app_lib_name: clip_lib.as_deref().unwrap(),
+            app_package_name: clip_pkg.as_deref().ok_or_else(|| missing("package"))?,
+            app_lib_name: clip_lib.as_deref().ok_or_else(|| missing("library name"))?,
             no_default_features: *clip_ndf,
             features: clip_feats,
             profile: clip.profile.as_deref(),
             distinct_framework: clip_distinct_fw,
-            framework_bundle_id: clip_fw_bid.as_deref().unwrap(),
+            framework_bundle_id: clip_fw_bid.as_deref().ok_or_else(|| missing("framework bundle id"))?,
             host_lib_name: clip_host_lib_name,
             frameworks: clip_fws,
             link_flags: clip_flags,
             assets_stage_rel_dir: clip_assets_stage_rel,
-        }
-    });
+        })
+    })
+    .transpose()?;
 
     println!("==> Generating {executable}.xcodeproj...");
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {

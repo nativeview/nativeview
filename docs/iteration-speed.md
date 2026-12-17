@@ -87,7 +87,7 @@ kache facts (2.5.0, measured from `~/Library/Caches/kache/events.jsonl`, 3.2k ev
 
 ## Remote Build Cache (Public GHCR OCI Default + Optional Self-Hosted S3/R2)
 
-Shared prebuilt Rust `.rlib`/`.rmeta` artifacts are distributed via [`kunobi-ninja/kache`](https://github.com/kunobi-ninja/kache) (`2.5.0`), pinned to `rust-toolchain.toml` (`1.100.1`) and portable `.cargo/config.toml` `rustflags` so cache keys match across CI runners, local checkouts, and external downstream apps.
+Shared prebuilt Rust `.rlib`/`.rmeta` artifacts are distributed via [`kunobi-ninja/kache`](https://github.com/kunobi-ninja/kache) (`2.5.0`), pinned to `rust-toolchain.toml` (`nightly-2026-12-17`) and portable `.cargo/config.toml` `rustflags` so cache keys match across CI runners, local checkouts, and external downstream apps.
 
 ### Default Backend: Free Public GHCR OCI (`ghcr.io/nativeview/kache-cache`)
 

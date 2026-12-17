@@ -17,27 +17,28 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("js/snapshot_boot.js", "snapshot_boot.min.js"),
 ];
 
-fn main() {
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    let out_dir = env::var("OUT_DIR").expect("OUT_DIR");
+fn main() -> Result<(), String> {
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").map_err(|e| format!("CARGO_MANIFEST_DIR: {e}"))?;
+    let out_dir = env::var("OUT_DIR").map_err(|e| format!("OUT_DIR: {e}"))?;
 
     for &(src_rel, out_name) in SCRIPTS {
         println!("cargo:rerun-if-changed={src_rel}");
         let src_path = Path::new(&manifest_dir).join(src_rel);
         let source = fs::read_to_string(&src_path)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", src_path.display()));
-        let minified = minify_script(&src_path, &source);
+            .map_err(|e| format!("failed to read {}: {e}", src_path.display()))?;
+        let minified = minify_script(&src_path, &source)?;
         assert!(
             !minified.to_ascii_lowercase().contains("</script"),
             "{src_rel} minified output contains raw `</script` breakout sequence"
         );
         let out_path = Path::new(&out_dir).join(out_name);
         fs::write(&out_path, minified)
-            .unwrap_or_else(|e| panic!("failed to write {}: {e}", out_path.display()));
+            .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
     }
+    Ok(())
 }
 
-fn minify_script(path: &Path, source: &str) -> String {
+fn minify_script(path: &Path, source: &str) -> Result<String, String> {
     let allocator = Allocator::default();
     let source_type = SourceType::mjs();
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -66,9 +67,11 @@ fn minify_script(path: &Path, source: &str) -> String {
     let trimmed = code.trim();
     let body = trimmed
         .strip_prefix("export default")
-        .unwrap_or_else(|| panic!("expected `export default` in {}: {trimmed}", path.display()))
+        .ok_or_else(|| format!("expected `export default` in {}: {trimmed}", path.display()))?
         .trim()
         .trim_end_matches(';');
-    assert!(!body.is_empty(), "empty minified output for {}", path.display());
-    body.to_owned()
+    if body.is_empty() {
+        return Err(format!("empty minified output for {}", path.display()));
+    }
+    Ok(body.to_owned())
 }

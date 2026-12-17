@@ -62,7 +62,7 @@ jobs:
           ref: ${{ inputs.commit }}
 
       - name: Setup Rust toolchain (macOS arm64 + x64)
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: ./.github/actions/setup-rust
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 

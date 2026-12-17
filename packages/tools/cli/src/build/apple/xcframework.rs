@@ -19,7 +19,6 @@ pub(crate) struct XcframeworkOptions {
     pub package: String,
     pub lib_name: Option<String>,
     pub release: bool,
-    pub toolchain: String,
     pub xcframework: Option<PathBuf>,
     pub headers: Option<PathBuf>,
     pub target_dir: Option<PathBuf>,
@@ -40,8 +39,8 @@ pub(crate) fn format_xcframework_plan(
     let mut out = String::new();
     let profile = if plan.release { "release" } else { "debug" };
     out.push_str(&format!(
-        "Native View Engine — Apple Tier-3 Build Plan ({}, profile={profile}, toolchain={})\n",
-        plan.package, plan.toolchain
+        "Native View Engine — Apple Tier-3 Build Plan ({}, profile={profile})\n",
+        plan.package
     ));
     out.push_str(
         "Linkage: staticlib (zero dlopen) -> register nv_get_interface via NvStaticInterfaceTable (InterfaceResolver.swift)\n\n",
@@ -135,7 +134,6 @@ pub(crate) fn build_request_from_options_with_roots(
         package: opts.package.clone(),
         lib_name,
         release: opts.release,
-        toolchain: opts.toolchain.clone(),
         target_dir,
         headers_dir,
         xcframework_out,
@@ -180,7 +178,6 @@ pub(crate) fn run_xcframework_with_roots(
     .map_err(|e| e.to_string())?;
     let issues = check_prerequisites(
         &req.targets,
-        &req.toolchain,
         req.xcframework_out.is_some(),
         &req.headers_dir,
         probe,

@@ -2,8 +2,8 @@
 # Rust `.rlib` cache keys depend on the exact rustc commit, so pinning here guarantees cache hits
 # across Linux, macOS, Windows, worktrees, and downstream templates.
 [toolchain]
-channel = "1.100.1"
-components = ["clippy", "rustfmt"]
+channel = "nightly-2026-12-17"
+components = ["clippy", "rustfmt", "rust-src", "rustc-dev", "llvm-tools"]
 targets = [
     "wasm32-unknown-unknown",
     "wasm32-wasip2",

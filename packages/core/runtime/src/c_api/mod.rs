@@ -604,6 +604,8 @@ pub unsafe extern "C" fn nv_runtime_set_compositor_anim_caps(
     handle: NvRuntimeHandle,
     caps: u32,
 ) -> i32 {
+    // SAFETY: forwards this export's own contract unchanged: `handle` is a live `rt_create`
+    // handle or null, which `with_runtime` rejects.
     unsafe { tick_hook::rt_set_compositor_anim_caps(handle, caps) }
 }
 

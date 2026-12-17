@@ -386,7 +386,6 @@ impl TypedStyle {
             return;
         }
         let self_ext = &mut self.extension;
-        let other_ext = Some(&other.extension);
         if other_empty {
             if channels == 0 {
                 return;
@@ -406,7 +405,7 @@ impl TypedStyle {
             }
             return;
         }
-        let other_ext = other_ext.unwrap();
+        let other_ext = &other.extension;
         // Single-slot same-type fast path: zero Vec allocation.
         if let (StyleExtensions::One(dst), StyleExtensions::One(src)) = (&mut *self_ext, other_ext)
             && dst.ext_type_id() == src.ext_type_id()

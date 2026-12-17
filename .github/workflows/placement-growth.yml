@@ -60,7 +60,7 @@ jobs:
 
       - name: Setup Rust toolchain
         if: steps.range.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache Rust build artifacts
         if: steps.range.outputs.run == 'true'

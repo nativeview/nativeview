@@ -62,7 +62,7 @@ pub(crate) fn cmd_doctor() {
         );
     }
 
-    print!("{}", format_tier3_doctor_section("nightly", &SystemProbe));
+    print!("{}", format_tier3_doctor_section(&SystemProbe));
 
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let env_lookup = |k: &str| env::var(k).ok();

@@ -14,11 +14,10 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 
 ## Prerequisites
 
-- Rust target: `rustup target add wasm32-unknown-unknown` (`--dev` builds on stable)
+- The toolchain `rust-toolchain.toml` pins (a nightly with `rust-src`, installed by rustup on first use)
 - `wasm-bindgen` CLI matching the workspace `wasm-bindgen` crate version (`cargo install wasm-bindgen-cli --version <ver>`)
 - Node.js (used by `build.sh` to query `apps.json` and by `e2e/run.mjs`)
-- Release builds additionally need: the pinned nightly with `rust-src` (auto-installed; override with
-  `NV_WASM_TOOLCHAIN`), binaryen `wasm-opt`, and `wasm-tools`. JS snippet flattening/minification
+- Release builds additionally need binaryen `wasm-opt` and `wasm-tools`. JS snippet flattening/minification
   (`oxc`), per-file `xxh64` content hashing, and `.br`/`.gz` precompression are handled in pure Rust
   by `nativeview-web-pack` (no `npx`/terser or CLI `brotli` required). The release pipeline and its
   measured savings are documented in `docs/research/wasm-size/toolchain.md`; `pkg/<bundle>/dist/`

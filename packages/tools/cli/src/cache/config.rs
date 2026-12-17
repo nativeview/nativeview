@@ -35,7 +35,7 @@ pub(crate) fn render_rust_toolchain_toml(channel: &str) -> String {
         "# Pinned Rust toolchain matching Native View Engine's remote kache build cache key.\n\
 [toolchain]\n\
 channel = {quoted}\n\
-components = [\"clippy\", \"rustfmt\"]\n\
+components = [\"clippy\", \"rustfmt\", \"rust-src\"]\n\
 targets = [\"wasm32-unknown-unknown\"]\n",
         quoted = toml_string_literal(channel)
     )

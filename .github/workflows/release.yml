@@ -95,7 +95,7 @@ jobs:
           echo "Resolved release tag=$TAG version=$VERSION prerelease=$PRERELEASE dry_run=$DRY_RUN"
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -257,7 +257,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain (Apple targets)
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios, aarch64-apple-darwin, x86_64-apple-darwin
 
@@ -432,13 +432,13 @@ jobs:
 
       - name: Setup Rust toolchain (desktop)
         if: matrix.kind != 'android'
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.target }}
 
       - name: Setup Rust toolchain (Android 4-ABI)
         if: matrix.kind == 'android'
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           targets: aarch64-linux-android, x86_64-linux-android, armv7-linux-androideabi, i686-linux-android
 
@@ -929,7 +929,7 @@ jobs:
         uses: ./.github/actions/repo-tools
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -1498,7 +1498,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4

@@ -1,0 +1,26 @@
+name: Setup Rust
+description: >-
+  Installs the toolchain `rust-toolchain.toml` pins (the single source of truth for the Rust
+  version), plus any extra targets or components a job needs on top of the ones it lists.
+
+inputs:
+  targets:
+    description: Comma-separated extra Rust targets (e.g. `aarch64-apple-ios, x86_64-apple-darwin`).
+    required: false
+    default: ""
+  components:
+    description: Comma-separated extra rustup components.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: echo "channel=$(sed -nE 's/^channel = "(.*)"$/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.pin.outputs.channel }}
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}

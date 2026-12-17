@@ -10,7 +10,7 @@ This guide gets you from a fresh clone of `native-view-engine` to running the **
 
 ## Prerequisites
 
-- **Rust toolchain** (Edition 2024; workspace tested on Rust 1.85+ / Cargo 1.100)
+- **Rust toolchain**: the nightly pinned in `rust-toolchain.toml`; rustup installs it on the first `cargo` command
 - **Web target** (optional, for `hosts/web-shell`): `rustup target add wasm32-unknown-unknown` and `wasm-bindgen-cli` matching `Cargo.lock` (`0.2.130`)
 - **C++20 hosts** (optional, for macOS/iOS/Windows/GTK4/Qt6/Android): CMake 3.24+, Ninja, and platform SDK (Xcode CLT on macOS, MSVC 19+ / VS Build Tools on Windows, `libgtk-4-dev` or `Qt6` on Linux)
 

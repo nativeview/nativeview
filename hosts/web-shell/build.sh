@@ -231,23 +231,17 @@ fi
 require "${WASM_OPT_BIN}" "Install binaryen (brew install binaryen)."
 require wasm-tools "Install with: cargo install wasm-tools"
 
-WASM_TOOLCHAIN="${NV_WASM_TOOLCHAIN:-nightly-2026-10-20}"
-if ! rustup run "${WASM_TOOLCHAIN}" rustc --version >/dev/null 2>&1; then
-  rustup toolchain install "${WASM_TOOLCHAIN}" --profile minimal --component rust-src
-fi
-rustup component list --toolchain "${WASM_TOOLCHAIN}" --installed | grep -q '^rust-src' \
-  || rustup component add rust-src --toolchain "${WASM_TOOLCHAIN}"
 
 build_release_bundle() {
   local bundle="$1" out_dir="${PKG_ROOT}/$1"
   local WASM_INPUT BUDGET stage_dir tok
   local -a FEATURES=()
   while IFS= read -r tok; do [[ -n "${tok}" ]] && FEATURES+=("${tok}"); done < <(bundle_features "${bundle}")
-  echo "==> Building nativeview-web-shell [${bundle}] (wasm-release, ${WASM_TOOLCHAIN}, -Zbuild-std, ${TARGET})"
+  echo "==> Building nativeview-web-shell [${bundle}] (wasm-release, -Zbuild-std, ${TARGET})"
   (
     cd "${REPO_ROOT}"
     CARGO_TARGET_DIR="${TARGET_DIR}" \
-    cargo "+${WASM_TOOLCHAIN}" rustc --locked \
+    cargo rustc --locked \
       -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}" \
       --profile wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size \
       -- -C link-arg=--emit-relocs

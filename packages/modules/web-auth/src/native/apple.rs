@@ -155,6 +155,8 @@ impl OsHost {
         };
         if rc != 0 {
             // Core rejected start synchronously without invoking `on_auth_done`.
+            // SAFETY: `boxed` came from `Box::into_raw` above and, with a non-zero `rc`, core never
+            // took ownership of it, so this is its only owner.
             let state: Box<AuthRequestState> = unsafe { Box::from_raw(boxed) };
             {
                 let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());

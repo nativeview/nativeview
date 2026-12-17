@@ -38,7 +38,7 @@ pub(crate) const DEFAULT_PUBLIC_OCI_REPOSITORY: &str =
     crate::cargo_env::DEFAULT_PUBLIC_OCI_REPOSITORY;
 
 /// Single-source pinned Rust toolchain channel matching root `rust-toolchain.toml`.
-pub(crate) const PINNED_RUST_CHANNEL: &str = "1.100.1";
+pub(crate) const PINNED_RUST_CHANNEL: &str = "nightly-2026-12-17";
 pub(crate) const DEFAULT_CACHE_REGION: &str = "auto";
 
 pub(crate) const ENV_PINNED_RUST_CHANNEL: &str = "NV_PINNED_RUST_CHANNEL";

@@ -96,6 +96,7 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
         let root = if root_ptr.is_null() || root_len == 0 {
             None
         } else {
+            // SAFETY: the export's contract: a non-null `(root_ptr, root_len)` is readable UTF-8.
             let Some(s) = (unsafe { slice_str(root_ptr, root_len) }) else {
                 return std::ptr::null_mut();
             };
@@ -104,6 +105,7 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
         let cache_dir = if cache_dir_ptr.is_null() || cache_dir_len == 0 {
             None
         } else {
+            // SAFETY: as for `root_ptr`: a non-null `(cache_dir_ptr, cache_dir_len)` is readable.
             let Some(s) = (unsafe { slice_str(cache_dir_ptr, cache_dir_len) }) else {
                 return std::ptr::null_mut();
             };
@@ -153,6 +155,7 @@ pub unsafe extern "C" fn nv_assets_hybrid_load(
         if handle.is_null() || uri_ptr.is_null() {
             return 2;
         }
+        // SAFETY: `uri_ptr` is non-null (checked above) and the caller guarantees `uri_len` bytes.
         let Some(uri) = (unsafe { slice_str(uri_ptr, uri_len) }) else {
             return 3; // NV_ASSET_INVALID_ENCODING
         };

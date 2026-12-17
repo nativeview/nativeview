@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -126,7 +126,7 @@ jobs:
 
       - name: Setup Rust toolchain (wasm32-unknown-unknown)
         if: steps.check_recorded.outputs.skip != 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           targets: wasm32-unknown-unknown
 

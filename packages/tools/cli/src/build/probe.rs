@@ -1,4 +1,4 @@
-//! Host environment probes (`xcrun`, `rustup`, `xcodebuild`, ABI headers),
+//! Host environment probes (`xcrun`, `xcodebuild`, ABI headers),
 //! prerequisite checks, and `nv doctor` reporting for Apple Tier-3 SDKs.
 
 use std::path::{Path, PathBuf};
@@ -8,8 +8,6 @@ use super::apple::tier3::{AppleTier3Target, NV_ABI_HEADER_FILE, NV_MODULE_MAP_FI
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissingPrerequisite {
-    Toolchain,
-    RustSrc,
     Sdk(AppleTier3Target),
     Xcodebuild,
     AbiHeader,
@@ -29,16 +27,14 @@ pub struct SdkProbeStatus {
     pub sdk_path: Option<PathBuf>,
 }
 
-/// Environment probe abstraction for `xcrun`, `rustup`, `xcodebuild`, and header checks.
+/// Environment probe abstraction for `xcrun`, `xcodebuild`, and header checks.
 pub trait EnvironmentProbe {
     fn sdk_path(&self, sdk_name: &str) -> Option<PathBuf>;
-    fn has_toolchain(&self, toolchain: &str) -> bool;
-    fn has_rust_src(&self, toolchain: &str) -> bool;
     fn has_xcodebuild(&self) -> bool;
     fn file_exists(&self, path: &Path) -> bool;
 }
 
-/// Live host probe backed by `xcrun`, `rustup`, `xcodebuild`, and `std::path::Path`.
+/// Live host probe backed by `xcrun`, `xcodebuild`, and `std::path::Path`.
 pub struct SystemProbe;
 
 impl EnvironmentProbe for SystemProbe {
@@ -54,34 +50,7 @@ impl EnvironmentProbe for SystemProbe {
         (!path.is_empty()).then(|| PathBuf::from(path))
     }
 
-    fn has_toolchain(&self, toolchain: &str) -> bool {
-        let Ok(out) = Command::new("rustup").args(["toolchain", "list"]).output() else {
-            return false;
-        };
-        if !out.status.success() {
-            return false;
-        }
-        let needle = toolchain.trim();
-        String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-            let entry = line.split_whitespace().next().unwrap_or("");
-            entry == needle || entry.starts_with(&format!("{needle}-"))
-        })
-    }
 
-    fn has_rust_src(&self, toolchain: &str) -> bool {
-        let Ok(out) = Command::new("rustup")
-            .args(["component", "list", "--toolchain", toolchain, "--installed"])
-            .output()
-        else {
-            return false;
-        };
-        if !out.status.success() {
-            return false;
-        }
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|l| l.trim() == "rust-src")
-    }
 
     fn has_xcodebuild(&self) -> bool {
         Command::new("xcodebuild")
@@ -99,25 +68,11 @@ impl EnvironmentProbe for SystemProbe {
 /// Validates all host prerequisites required to execute a Tier-3 build plan.
 pub fn check_prerequisites(
     targets: &[AppleTier3Target],
-    toolchain: &str,
     needs_xcframework: bool,
     headers_dir: &Path,
     probe: &dyn EnvironmentProbe,
 ) -> Vec<PrerequisiteIssue> {
     let mut issues = Vec::new();
-    if !probe.has_toolchain(toolchain) {
-        issues.push(PrerequisiteIssue {
-            kind: MissingPrerequisite::Toolchain,
-            summary: format!("Rust toolchain '{toolchain}' is not installed (required for Tier-3 -Z build-std=std,panic_abort)"),
-            remediation: format!("rustup toolchain install {toolchain}"),
-        });
-    } else if !probe.has_rust_src(toolchain) {
-        issues.push(PrerequisiteIssue {
-            kind: MissingPrerequisite::RustSrc,
-            summary: format!("rustup component 'rust-src' is missing on toolchain '{toolchain}' (required for -Z build-std=std,panic_abort)"),
-            remediation: format!("rustup component add rust-src --toolchain {toolchain}"),
-        });
-    }
     for &target in targets {
         let spec = target.spec();
         if probe.sdk_path(spec.sdk_name).is_none() {
@@ -177,8 +132,8 @@ pub fn probe_all_tier3_sdks(probe: &dyn EnvironmentProbe) -> Vec<SdkProbeStatus>
         .collect()
 }
 
-/// Formats the Apple Tier-3 SDK & nightly `rust-src` readiness section for `nv doctor`.
-pub fn format_tier3_doctor_section(toolchain: &str, probe: &dyn EnvironmentProbe) -> String {
+/// Formats the Apple Tier-3 SDK readiness section for `nv doctor`.
+pub fn format_tier3_doctor_section(probe: &dyn EnvironmentProbe) -> String {
     let mut out = String::from("\n  Apple Tier-3 SDKs (tvOS / visionOS / watchOS):\n");
     for status in probe_all_tier3_sdks(probe) {
         let spec = status.target.spec();
@@ -195,21 +150,6 @@ pub fn format_tier3_doctor_section(toolchain: &str, probe: &dyn EnvironmentProbe
                 spec.cli_name, spec.sdk_name, spec.min_os_version, spec.sdk_name
             )),
         }
-    }
-    let has_tc = probe.has_toolchain(toolchain);
-    let has_src = has_tc && probe.has_rust_src(toolchain);
-    if has_src {
-        out.push_str(&format!(
-            "  [OK]   tier3-std      {toolchain} + rust-src (-Z build-std=std,panic_abort ready)\n"
-        ));
-    } else if has_tc {
-        out.push_str(&format!(
-            "  [MISS] tier3-std      rust-src missing (fix: rustup component add rust-src --toolchain {toolchain})\n"
-        ));
-    } else {
-        out.push_str(&format!(
-            "  [MISS] tier3-std      {toolchain} toolchain missing (fix: rustup toolchain install {toolchain})\n"
-        ));
     }
     out
 }

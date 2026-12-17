@@ -44,8 +44,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain (1.100.1)
-        uses: dtolnay/rust-toolchain@1.100.1
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.targets }}
           components: clippy

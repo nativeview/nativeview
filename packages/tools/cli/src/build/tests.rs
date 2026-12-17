@@ -23,8 +23,6 @@ use crate::{Cli, Commands};
 #[derive(Default)]
 struct FakeProbe {
     sdks: HashMap<String, PathBuf>,
-    toolchains: HashSet<String>,
-    rust_src_toolchains: HashSet<String>,
     xcodebuild: bool,
     files: HashSet<PathBuf>,
 }
@@ -39,8 +37,6 @@ impl FakeProbe {
                 PathBuf::from(format!("/Applications/Xcode.app/SDKs/{sdk}.sdk")),
             );
         }
-        p.toolchains.insert("nightly".into());
-        p.rust_src_toolchains.insert("nightly".into());
         p.xcodebuild = true;
         p.files.insert(headers_dir.join(NV_ABI_HEADER_FILE));
         p.files.insert(headers_dir.join(NV_TABLES_HEADER_FILE));
@@ -52,14 +48,6 @@ impl FakeProbe {
 impl EnvironmentProbe for FakeProbe {
     fn sdk_path(&self, sdk_name: &str) -> Option<PathBuf> {
         self.sdks.get(sdk_name).cloned()
-    }
-
-    fn has_toolchain(&self, toolchain: &str) -> bool {
-        self.toolchains.contains(toolchain)
-    }
-
-    fn has_rust_src(&self, toolchain: &str) -> bool {
-        self.rust_src_toolchains.contains(toolchain)
     }
 
     fn has_xcodebuild(&self) -> bool {
@@ -150,7 +138,6 @@ fn all_six_tier3_targets_match_swiftui_kit_specs_and_cargo_invocations() {
             package: "nativeview-studio-workspace".into(),
             lib_name: "nativeview_studio_workspace".into(),
             release: true,
-            toolchain: "nightly".into(),
             target_dir: target_dir.clone(),
             headers_dir: headers.clone(),
             xcframework_out: None,
@@ -208,14 +195,13 @@ fn debug_profile_uses_dev_panic_abort_and_omits_release_flag() {
         package: "nativeview-example-kitchen-sink".into(),
         lib_name: "nativeview_example_kitchen_sink".into(),
         release: false,
-        toolchain: "nightly-2026-10-20".into(),
         target_dir: PathBuf::from("/repo/target"),
         headers_dir: headers,
         xcframework_out: None,
     };
     let plan = plan_tier3_build(&req, &probe).unwrap();
     let step = &plan.cargo_steps[0];
-    assert!(step.args.contains(&"+nightly-2026-10-20".to_owned()));
+    assert!(!step.args.iter().any(|a| a.starts_with('+')), "tier-3 builds use the pinned toolchain");
     assert!(step.args.contains(&"profile.dev.panic=\"abort\"".to_owned()));
     assert!(!step.args.contains(&"--release".to_owned()));
     assert_eq!(
@@ -243,7 +229,6 @@ fn xcframework_pairs_device_and_simulator_slices_with_generated_headers() {
             package: "nativeview-studio-workspace".into(),
             lib_name: "nativeview_studio_workspace".into(),
             release: true,
-            toolchain: "nightly".into(),
             target_dir: PathBuf::from("/repo/target"),
             headers_dir: headers.clone(),
             xcframework_out: Some(PathBuf::from("/repo/dist/NvStudio.xcframework")),
@@ -337,22 +322,17 @@ fn rejects_empty_invalid_duplicate_targets_and_bad_xcframework_extension() {
 }
 
 #[test]
-fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers() {
+fn reports_actionable_diagnostics_for_missing_sdks_and_headers() {
     let headers = PathBuf::from("/repo/packages/core/host-cxx/include");
 
-    // 1. Missing nightly toolchain + missing SDKs + missing xcodebuild + missing header.
+    // 1. Missing SDKs + missing xcodebuild + missing header.
     let empty_probe = FakeProbe::default();
     let issues = check_prerequisites(
         &[AppleTier3Target::Tvos, AppleTier3Target::VisionOsSim],
-        "nightly",
         true,
         &headers,
         &empty_probe,
     );
-    assert!(issues.iter().any(|i| {
-        i.kind == MissingPrerequisite::Toolchain
-            && i.remediation.contains("rustup toolchain install nightly")
-    }));
     assert!(issues.iter().any(|i| {
         i.kind == MissingPrerequisite::Sdk(AppleTier3Target::Tvos)
             && i.summary.contains("appletvos")
@@ -378,28 +358,16 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
         i.kind == MissingPrerequisite::ModuleMap && i.summary.contains(NV_MODULE_MAP_FILE)
     }));
 
-    // 2. Nightly installed, but rust-src missing and watchos SDK missing.
-    let mut partial = FakeProbe::default();
-    partial.toolchains.insert("nightly".into());
+    // 2. Only the watchOS SDK is missing.
     let issues2 = check_prerequisites(
         &[AppleTier3Target::WatchOs],
-        "nightly",
         false,
         &headers,
-        &partial,
+        &FakeProbe::default(),
     );
-    assert_eq!(issues2.len(), 2);
-    assert_eq!(issues2[0].kind, MissingPrerequisite::RustSrc);
-    assert!(issues2[0]
-        .remediation
-        .contains("rustup component add rust-src --toolchain nightly"));
-    assert_eq!(
-        issues2[1].kind,
-        MissingPrerequisite::Sdk(AppleTier3Target::WatchOs)
-    );
-    assert!(issues2[1]
-        .remediation
-        .contains("xcodebuild -downloadPlatform watchOS"));
+    assert_eq!(issues2.len(), 1);
+    assert_eq!(issues2[0].kind, MissingPrerequisite::Sdk(AppleTier3Target::WatchOs));
+    assert!(issues2[0].remediation.contains("xcodebuild -downloadPlatform watchOS"));
 
     // 3. Dry-run succeeds with warning summary even when prerequisites are missing,
     // while non-dry-run fails with the actionable error text.
@@ -409,7 +377,6 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
             package: "nativeview-studio-workspace".into(),
             lib_name: None,
             release: true,
-            toolchain: "nightly".into(),
             xcframework: Some(PathBuf::from("")),
             headers: Some(headers.clone()),
             target_dir: Some(PathBuf::from("/repo/target")),
@@ -431,7 +398,6 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
             package: "nativeview-studio-workspace".into(),
             lib_name: None,
             release: false,
-            toolchain: "nightly".into(),
             xcframework: None,
             headers: Some(headers),
             target_dir: Some(PathBuf::from("/repo/target")),
@@ -441,16 +407,15 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
         &empty_probe,
     )
     .expect_err("non-dry-run must fail when prerequisites are missing");
-    assert!(real_err.contains("rustup toolchain install nightly"));
     assert!(real_err.contains("xcodebuild -downloadPlatform tvOS"));
 }
 
 #[test]
-fn doctor_tier3_report_lists_all_six_sdks_and_std_readiness() {
+fn doctor_tier3_report_lists_all_six_sdks() {
     let headers = PathBuf::from("/repo/packages/core/host-cxx/include");
     let full = FakeProbe::all_ready(&headers);
     assert_eq!(probe_all_tier3_sdks(&full).len(), 6);
-    let ok_text = format_tier3_doctor_section("nightly", &full);
+    let ok_text = format_tier3_doctor_section(&full);
     for sdk in [
         "appletvos",
         "appletvsimulator",
@@ -461,14 +426,12 @@ fn doctor_tier3_report_lists_all_six_sdks_and_std_readiness() {
     ] {
         assert!(ok_text.contains(sdk), "missing {sdk} in doctor report");
     }
-    assert!(ok_text.contains("[OK]   tier3-std"));
 
     let empty = FakeProbe::default();
-    let miss_text = format_tier3_doctor_section("nightly", &empty);
+    let miss_text = format_tier3_doctor_section(&empty);
     assert!(miss_text.contains("[MISS] tvos"));
     assert!(miss_text.contains("[MISS] visionos"));
     assert!(miss_text.contains("[MISS] watchos"));
-    assert!(miss_text.contains("rustup toolchain install nightly"));
 }
 
 #[test]
@@ -493,7 +456,6 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
             package,
             lib_name,
             release,
-            toolchain,
             xcframework,
             headers,
             target_dir,
@@ -503,7 +465,6 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
             assert_eq!(package, "nativeview-example-kitchen-sink");
             assert!(lib_name.is_none());
             assert!(release);
-            assert_eq!(toolchain, "nightly");
             assert_eq!(
                 xcframework,
                 Some(PathBuf::from("dist/KitchenSink.xcframework"))
@@ -534,7 +495,6 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
             package,
             lib_name,
             release,
-            toolchain,
             xcframework,
             headers,
             target_dir,
@@ -545,7 +505,6 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
                 package,
                 lib_name,
                 release,
-                toolchain,
                 xcframework,
                 headers,
                 target_dir,
@@ -612,7 +571,6 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
             package: "nativeview-studio-workspace".into(),
             lib_name: None,
             release: false,
-            toolchain: "nightly".into(),
             xcframework: Some(PathBuf::from("auto")),
             headers: Some(PathBuf::from("/repo/packages/core/host-cxx/include")),
             target_dir: Some(PathBuf::from("/repo/target")),
