@@ -13,7 +13,24 @@ path = "src/bin/nativeview_docs_site/main.rs"
 required-features = ["web"]
 
 [features]
-default = ["web", "island-frame0"]
+default = ["web", "island-frame0", "devtools", "highlight-full"]
+# Opt-in DevTools instrumentation and embedded `"devtools-sandbox"` playground.
+# Disabled (`default-features = false`) for slim Companion WASM guest builds so
+# `DEVTOOLS_ENABLED = false` dead-strips trace instrumentation and component names.
+devtools = [
+    "dep:nativeview-devtools",
+    "nativeview-engine/devtools",
+    "nativeview-layout/devtools",
+    "nativeview-store/devtools",
+    "nativeview-view/devtools",
+    "nativeview-router/devtools",
+]
+# Full `limn-hl` language pack (85+ grammars). Disabled in slim WASM guest builds,
+# which keep `highlight-core` (13 common languages).
+highlight-full = [
+    "nativeview-docs/highlight-full",
+    "nativeview-mdx/highlight-full",
+]
 # Browser DOM hydration (`src/wasm/`) and static SSR/SSG web backend plugins (`src/ssr.rs`,
 # `register_web_systems`). Disabled (`default-features = false`) for native cdylib and Companion
 # WASM guest builds so zero `wasm-bindgen`, `web-sys`, `js-sys`, or `*-web` crates are linked.
@@ -65,7 +82,7 @@ nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-app = { workspace = true }
-nativeview-devtools = { version = "=0.1.0", path = "../../packages/tools/devtools" }
+nativeview-devtools = { version = "=0.1.0", path = "../../packages/tools/devtools", optional = true }
 nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
@@ -76,8 +93,8 @@ nativeview-hash = { workspace = true }
 nativeview-i18n = { version = "=0.1.0", path = "../../packages/framework/i18n", default-features = false, features = ["builtin-fallback"] }
 nativeview-tables = { workspace = true }
 nativeview-docs = { version = "=0.1.0", path = "../../packages/framework/docs", default-features = false }
-nativeview-engine = { version = "=0.1.0", path = "../../packages/core/engine", default-features = false, features = ["devtools"] }
-nativeview-layout = { version = "=0.1.0", path = "../../packages/core/layout", features = ["devtools"] }
+nativeview-engine = { version = "=0.1.0", path = "../../packages/core/engine", default-features = false }
+nativeview-layout = { version = "=0.1.0", path = "../../packages/core/layout" }
 nativeview-camera = { workspace = true }
 nativeview-camera-web = { workspace = true, optional = true }
 nativeview-inspector = { workspace = true }
@@ -104,19 +121,19 @@ nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
-nativeview-store = { version = "=0.1.0", path = "../../packages/core/store", features = ["devtools"] }
+nativeview-store = { version = "=0.1.0", path = "../../packages/core/store" }
 nativeview-reactive = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
-nativeview-view = { version = "=0.1.0", path = "../../packages/core/view", features = ["macros", "devtools"] }
+nativeview-view = { version = "=0.1.0", path = "../../packages/core/view", features = ["macros"] }
 nativeview-web-html = { version = "=0.1.0", path = "../../packages/modules/web-html", features = ["view"] }
 nativeview-web-html-web = { workspace = true, optional = true }
 nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true, optional = true }
 nativeview-crdt = { workspace = true }
 nativeview-interop = { version = "=0.1.0", path = "../../packages/core/interop", default-features = false, features = ["channel", "reactive"] }
-nativeview-mdx = { workspace = true, features = ["highlight-full"] }
-nativeview-router = { version = "=0.1.0", path = "../../packages/framework/router", default-features = false, features = ["devtools"] }
+nativeview-mdx = { workspace = true }
+nativeview-router = { version = "=0.1.0", path = "../../packages/framework/router", default-features = false }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-system-env = { workspace = true }

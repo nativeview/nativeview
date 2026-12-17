@@ -5,6 +5,7 @@ pub mod camera_stage;
 pub mod canvas_draw1;
 pub mod context_menu;
 pub mod crdt_simulator;
+#[cfg(feature = "devtools")]
 pub mod devtools_sandbox;
 pub mod headless_forms;
 pub mod modules;
@@ -22,6 +23,7 @@ use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use box_shapes::{BOX_SHAPES_SOURCE, BoxShapesDemo};
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
+#[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
@@ -121,6 +123,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         BoxShapesDemo::new,
     );
 
+    #[cfg(feature = "devtools")]
     reg.register(
         PlaygroundMeta::new(
             "devtools-sandbox",
