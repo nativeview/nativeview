@@ -275,9 +275,23 @@ impl TypedStyle {
     pub fn box_shadows(mut self, shadows: impl IntoIterator<Item = BoxShadow>) -> Self {
         let mut iter = shadows.into_iter();
         let Some(first) = iter.next() else {
+            // Clearing shadows is part of every full-surface style (`SurfaceStyleExt::surface`),
+            // so it must stay allocation-free: a style without other cold properties shares one
+            // process-wide extra holding only the cleared list (copy-on-write via `extra_mut`).
             static EMPTY: std::sync::LazyLock<Arc<[BoxShadow]>> =
                 std::sync::LazyLock::new(|| Arc::from([]));
-            self.extra_mut().box_shadows = Some(Arc::clone(&EMPTY));
+            static CLEARED: std::sync::LazyLock<Arc<crate::TypedStyleExtra>> =
+                std::sync::LazyLock::new(|| {
+                    Arc::new(crate::TypedStyleExtra {
+                        box_shadows: Some(Arc::clone(&EMPTY)),
+                        ..crate::TypedStyleExtra::default()
+                    })
+                });
+            match self.extra.as_deref() {
+                None => self.extra = Some(Arc::clone(&CLEARED)),
+                Some(e) if e.box_shadows.as_deref().is_some_and(<[BoxShadow]>::is_empty) => {}
+                Some(_) => self.extra_mut().box_shadows = Some(Arc::clone(&EMPTY)),
+            }
             return self;
         };
         self.extra_mut().box_shadows =
