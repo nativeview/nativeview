@@ -184,3 +184,28 @@ fn ingest_batch_latches_window_state_pushes_and_ignores_everything_else() {
     assert_eq!(latch.drain_into(&mut out), 1);
     assert_eq!(records(&out), vec![(NV_EVENT_WINDOW_HOST_ENVIRONMENT, skia)]);
 }
+
+#[test]
+fn reduced_motion_is_latched_normalized_and_replayed_on_attach() {
+    let latch = WindowStateLatch::new();
+    let push = |v: u32| latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &v.to_le_bytes());
+    assert_eq!(push(1), LatchIntercept::Updated);
+    assert_eq!(push(7), LatchIntercept::Unchanged, "any non-zero value means reduce");
+    assert_eq!(
+        latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &[1]),
+        LatchIntercept::IgnoredInvalid
+    );
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_REDUCED_MOTION, 1u32.to_le_bytes().to_vec())]);
+    b.clear();
+    assert_eq!(latch.drain_into(&mut b), 0);
+    assert!(latch.rearm());
+    assert_eq!(latch.drain_into(&mut b), 1, "an attaching app learns the preference");
+    b.clear();
+    assert_eq!(push(0), LatchIntercept::Updated);
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_REDUCED_MOTION, 0u32.to_le_bytes().to_vec())]);
+    latch.clear();
+    assert!(!latch.rearm());
+}

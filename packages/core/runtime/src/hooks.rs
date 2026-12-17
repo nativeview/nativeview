@@ -376,6 +376,16 @@ impl SurfaceRuntime {
         Ok(())
     }
 
+    /// Hands the OS reduced-motion preference to the app as a latched `SERVICE_WINDOW` record
+    /// (the `ReducedMotion` trait); the latch drops unchanged values and replays it on attach.
+    pub(crate) fn push_reduced_motion(&self, reduced: bool) {
+        self.core.host_router.push_event(
+            HostServiceId(nativeview_abi::NV_SERVICE_WINDOW),
+            nativeview_abi::NV_EVENT_WINDOW_REDUCED_MOTION,
+            &u32::from(reduced).to_le_bytes(),
+        );
+    }
+
     /// Enqueues an inbound host channel message from ANY thread and triggers `WakeBridge`.
     pub fn publish_host_channel(
         &self,

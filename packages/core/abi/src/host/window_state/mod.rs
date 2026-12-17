@@ -1,6 +1,6 @@
 //! Zero-allocation coalescing latch for canonical `SERVICE_WINDOW` state push events
 //! (`NV_EVENT_WINDOW_KEYBOARD_INSETS`, `NV_EVENT_WINDOW_SAFE_AREA_INSETS`,
-//! `NV_EVENT_WINDOW_HOST_ENVIRONMENT`).
+//! `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, `NV_EVENT_WINDOW_REDUCED_MOTION`).
 //!
 //! The window state a host reports is a latest-wins value, not a stream: the latch keeps the
 //! last valid record of each kind (bit-identical dedup, latest-wins coalescing under 120 Hz
@@ -16,13 +16,15 @@ use std::sync::Mutex;
 use super::batch::{NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind};
 use super::{
     HostEnvironmentRef, NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_HOST_ENVIRONMENT_HEADER_BYTES,
-    NV_HOST_ENVIRONMENT_MAX_TABLES, NV_KEYBOARD_INSET_FLAG_VISIBLE,
-    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
+    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
 const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
+const REDUCED_MOTION_LEN: usize = NV_WINDOW_REDUCED_MOTION_BYTES as usize;
 const HOST_ENV_MAX_LEN: usize =
     NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + NV_HOST_ENVIRONMENT_MAX_TABLES as usize * 8;
 
@@ -73,6 +75,8 @@ struct LatchState {
     safe_area_dirty: bool,
     host_env: Option<Box<HostEnvPayload>>,
     host_env_dirty: bool,
+    reduced_motion: Option<[u8; REDUCED_MOTION_LEN]>,
+    reduced_motion_dirty: bool,
 }
 
 /// Latest-wins latch of the `SERVICE_WINDOW` state a host reported (see the module docs).
@@ -98,6 +102,8 @@ impl WindowStateLatch {
             safe_area_dirty: false,
             host_env: None,
             host_env_dirty: false,
+            reduced_motion: None,
+            reduced_motion_dirty: false,
         });
         // Prime OS mutex storage eagerly so 120 Hz hot-path pushes never lazily allocate.
         drop(state.lock());
@@ -108,7 +114,7 @@ impl WindowStateLatch {
     }
 
     /// Latches one `SERVICE_WINDOW` state record (`KEYBOARD_INSETS`, `SAFE_AREA_INSETS`,
-    /// `HOST_ENVIRONMENT`) with 0 allocs after the first host environment;
+    /// `HOST_ENVIRONMENT`, `REDUCED_MOTION`) with 0 allocs after the first host environment;
     /// [`LatchIntercept::PassThrough`] for every other record.
     pub fn try_intercept(
         &self,
@@ -169,6 +175,20 @@ impl WindowStateLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
+            NV_EVENT_WINDOW_REDUCED_MOTION => {
+                let Ok(bytes) = <[u8; REDUCED_MOTION_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let bytes = u32::from(u32::from_le_bytes(bytes) != 0).to_le_bytes();
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.reduced_motion == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.reduced_motion = Some(bytes);
+                g.reduced_motion_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
             _ => LatchIntercept::PassThrough,
         }
     }
@@ -210,6 +230,10 @@ impl WindowStateLatch {
             g.host_env_dirty = true;
             any = true;
         }
+        if g.reduced_motion.is_some() {
+            g.reduced_motion_dirty = true;
+            any = true;
+        }
         if any {
             self.has_dirty.store(true, Ordering::Release);
         }
@@ -223,7 +247,7 @@ impl WindowStateLatch {
             return 0;
         }
         let mut written = 0usize;
-        let (kb, sa) = {
+        let (kb, sa, rm) = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             // The environment goes first: controls mounted by the same batch's re-render must
             // already see the host's toolkit and tables.
@@ -249,9 +273,22 @@ impl WindowStateLatch {
             } else {
                 None
             };
+            let rm = if g.reduced_motion_dirty {
+                g.reduced_motion_dirty = false;
+                g.reduced_motion
+            } else {
+                None
+            };
             self.has_dirty.store(false, Ordering::Release);
-            (kb, sa)
+            (kb, sa, rm)
         };
+        if let Some(bytes) = rm
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
         if let Some(bytes) = sa
             && builder
                 .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes)
@@ -282,6 +319,9 @@ impl WindowStateLatch {
         if let Some(bytes) = g.keyboard {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &bytes);
         }
+        if let Some(bytes) = g.reduced_motion {
+            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &bytes);
+        }
     }
 
     /// Forgets all latched state (runtime shutdown).
@@ -293,6 +333,8 @@ impl WindowStateLatch {
         g.safe_area_dirty = false;
         g.host_env = None;
         g.host_env_dirty = false;
+        g.reduced_motion = None;
+        g.reduced_motion_dirty = false;
         self.has_dirty.store(false, Ordering::Release);
     }
 }

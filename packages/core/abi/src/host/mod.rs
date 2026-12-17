@@ -109,6 +109,13 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_HOST_ENVIRONMENT_HEADER_BYTES: u32 = 8;
     /// Most table keys one `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload may carry.
     pub const NV_HOST_ENVIRONMENT_MAX_TABLES: u32 = 128;
+    /// `NV_SERVICE_WINDOW` push event carrying the OS reduced-motion preference: a 4-byte
+    /// little-endian `u32` (`1` = reduce motion, `0` = full motion). The runtime pushes it from
+    /// `set_reduced_motion`, latches the latest value and replays it to every app that attaches,
+    /// which exposes it as the `ReducedMotion` trait.
+    pub const NV_EVENT_WINDOW_REDUCED_MOTION: u32 = 4;
+    /// Exact byte length of an `NV_EVENT_WINDOW_REDUCED_MOTION` payload (`u32`).
+    pub const NV_WINDOW_REDUCED_MOTION_BYTES: u32 = 4;
     /// Key a host lists in `NV_EVENT_WINDOW_HOST_ENVIRONMENT` when it presents overlays flagged
     /// `NvOverlayFlags::NATIVE` (`OverlayPresentation::Native`) in an OS popover window (`NSPopover`,
     /// `UIPopoverPresentationController`) that draws the popover's background and border. Popovers

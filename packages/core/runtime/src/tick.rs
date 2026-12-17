@@ -261,6 +261,7 @@ impl SurfaceRuntime {
         &self,
         env: nativeview_tables::media::MediaEnv,
     ) -> Result<bool, RuntimeError> {
+        self.push_reduced_motion(env.reduced_motion);
         let (changed, should_wake) = self.with_write(|inner| {
             let reduced_changed = inner.state.reduced_motion != env.reduced_motion;
             inner.state.reduced_motion = env.reduced_motion;
@@ -307,6 +308,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn set_reduced_motion_shared(&self, reduced: bool) -> Result<(), RuntimeError> {
+        self.push_reduced_motion(reduced);
         let should_wake = self.with_write(|inner| {
             inner.state.reduced_motion = reduced;
             let now_ms = inner.state.host_now_ms();

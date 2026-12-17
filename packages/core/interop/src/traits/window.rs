@@ -1,12 +1,13 @@
 //! Decoding and dispatch of canonical `SERVICE_WINDOW` push events: insets (`KeyboardInsets`,
-//! `SafeAreaInsets`, zero allocations) and the host environment (`HostToolkit`,
-//! `RealizedTables`).
+//! `SafeAreaInsets`, zero allocations), the host environment (`HostToolkit`,
+//! `RealizedTables`) and the OS reduced-motion preference (`ReducedMotion`).
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
 use nativeview_abi::{
     finite_non_neg_f32, HostEnvironmentRef, NvHostEventBatchRef, NvHostEventKind,
     NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
     NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
@@ -51,6 +52,14 @@ pub fn decode_host_environment_payload(payload: &[u8]) -> Option<(HostToolkit, R
     Some((toolkit, RealizedTables::from_keys(env.table_keys())))
 }
 
+/// Decodes a 4-byte little-endian `NV_EVENT_WINDOW_REDUCED_MOTION` payload (`None` when
+/// `payload.len() != 4`).
+#[inline]
+pub fn decode_reduced_motion_payload(payload: &[u8]) -> Option<bool> {
+    let bytes = <[u8; NV_WINDOW_REDUCED_MOTION_BYTES as usize]>::try_from(payload).ok()?;
+    Some(u32::from_le_bytes(bytes) != 0)
+}
+
 /// Summary of scanning one canonical `NvHostEventBatch` for window trait records.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowTraitDispatch {
@@ -68,6 +77,8 @@ pub trait WindowEventSink {
     fn set_safe_area_insets(&self, insets: SafeAreaInsets) -> bool;
     /// Applies the host's toolkit and realized tables together, returning `true` if either changed.
     fn set_host_environment(&self, toolkit: HostToolkit, tables: RealizedTables) -> bool;
+    /// Applies the OS reduced-motion preference, returning `true` if the stored value changed.
+    fn set_reduced_motion(&self, reduced: bool) -> bool;
 }
 
 /// Scans `batch`, forwarding canonical `SERVICE_WINDOW` push records into `sink` (zero heap
@@ -96,6 +107,12 @@ pub fn dispatch_window_records(
                 NV_EVENT_WINDOW_HOST_ENVIRONMENT => {
                     if let Some((toolkit, tables)) = decode_host_environment_payload(rec.payload) {
                         out.any_trait_changed |= sink.set_host_environment(toolkit, tables);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_REDUCED_MOTION => {
+                    if let Some(reduced) = decode_reduced_motion_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_reduced_motion(reduced);
                     }
                     continue;
                 }

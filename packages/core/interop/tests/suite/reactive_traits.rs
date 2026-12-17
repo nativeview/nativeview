@@ -5,13 +5,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_REDUCED_MOTION,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
 use nativeview_interop::traits::{
     dispatch_window_events, provide_root_trait_store, use_environment, use_trait,
     use_trait_store, use_trait_with_source, ColorScheme, ContainerSize, KeyboardInsets,
-    ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
+    ReactiveTraitStore, ReducedMotion, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
     ViewportOrientation,
     TraitStore,
 };
@@ -230,4 +231,38 @@ fn update_viewport_and_apply_overrides_batch_multi_trait_effects_in_auto_mode() 
         assert_eq!(set_runs.get(), 3);
         assert_eq!(viewport_runs.get(), 3);
     });
+}
+
+/// The OS reduced-motion preference reaches `use_trait::<ReducedMotion>()` through its
+/// `SERVICE_WINDOW` record; an unchanged value is not a change.
+#[test]
+fn dispatch_window_events_updates_reduced_motion() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let (store, seen) = rt.run(|| {
+        let store = ReactiveTraitStore::new_root(TraitStore::default());
+        provide_root_trait_store(store.clone());
+        let seen = Rc::new(Cell::new(false));
+        let s = Rc::clone(&seen);
+        create_effect(move || s.set(use_trait::<ReducedMotion>()));
+        flush();
+        (store, seen)
+    });
+    let batch = |v: u32| {
+        let mut b = NvHostEventBatchBuilder::with_capacity(64);
+        b.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &v.to_le_bytes()).expect("push");
+        b.into_bytes()
+    };
+    let on = batch(1);
+    rt.run(|| {
+        let d = dispatch_window_events(&on, &store).expect("valid batch");
+        assert!(d.any_trait_changed && !d.has_other_records);
+        flush();
+        assert!(!dispatch_window_events(&on, &store).expect("valid batch").any_trait_changed);
+    });
+    assert!(seen.get());
+    rt.run(|| {
+        assert!(dispatch_window_events(&batch(0), &store).expect("valid batch").any_trait_changed);
+        flush();
+    });
+    assert!(!seen.get());
 }

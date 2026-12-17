@@ -114,9 +114,11 @@ pub fn KitchenSinkApp() -> impl View {
     let theme_fn = move || state.with(KitchenSinkState::build_theme);
     let trait_overrides_fn = move || {
         state.with(|st| {
-            let mut ov = TraitOverrides::new()
-                .with::<Locale>(Locale::new(st.locale.tag()))
-                .with::<ReducedMotion>(st.reduced_motion);
+            let mut ov = TraitOverrides::new().with::<Locale>(Locale::new(st.locale.tag()));
+            // The workbench switch forces reduced motion on; off, the OS preference applies.
+            if st.reduced_motion {
+                ov.set::<ReducedMotion>(true);
+            }
             if let Some(p) = st.text_scale_override {
                 ov.set::<TextScale>(p.scale());
             }
