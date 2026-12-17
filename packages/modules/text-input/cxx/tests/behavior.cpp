@@ -514,11 +514,9 @@ void test_text_input_state_decoder_and_subtags() {
   TextInputSnapshot absent;
   assert(!read_text_input_snapshot(*reader, *tbl, 4u, absent));
 
-  // `text_input_subtag`: bit 0 = effective_multiline, bit 1 = effective_secure (when `include_secure=true`).
-  assert(text_input_subtag(*reader, 1u, false) == 0u && text_input_subtag(*reader, 1u, true) == 0u);
-  assert(text_input_subtag(*reader, 2u, false) == 1u && text_input_subtag(*reader, 2u, true) == 1u);
-  assert(text_input_subtag(*reader, 3u, false) == 0u && text_input_subtag(*reader, 3u, true) == 2u);
-  assert(text_input_subtag(*reader, 4u, true) == 0u);
+  // `text_input_subtag`: bit 0 = effective multiline (a secure field is never multiline).
+  assert(text_input_subtag(*reader, 1u) == 0u && text_input_subtag(*reader, 2u) == 1u);
+  assert(text_input_subtag(*reader, 3u) == 0u && text_input_subtag(*reader, 4u) == 0u);
 }
 
 void test_spans_wire_decoder() {

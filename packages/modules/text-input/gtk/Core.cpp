@@ -68,7 +68,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                 uint32_t index) const noexcept override {
-    const uint16_t base = nv::text_input::text_input_subtag(scene, index, false);
+    const uint16_t base = nv::text_input::text_input_subtag(scene, index);
     bool is_search = false;
     if (const auto tbl = scene.find_table(host::Key64{NV_TABLE_TEXT_INPUT_KEY})) {
       if (const auto row = tbl->row_of_node(index)) {

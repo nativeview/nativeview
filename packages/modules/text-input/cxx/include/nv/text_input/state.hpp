@@ -252,10 +252,7 @@ class TextInputSpansCache {
 
 /// Computes `NativeViewComponent::subtag` for a node carrying `nv.text_input`:
 /// bit 0 = effective multiline (single-line <-> multiline forces native control recreation).
-/// When `include_secure` is `true`, bit 1 = effective secure (used by Win32 `ES_PASSWORD`).
-[[nodiscard]] inline uint16_t text_input_subtag(const host::SceneReader& scene,
-                                                uint32_t node_index,
-                                                bool include_secure = false) noexcept {
+[[nodiscard]] inline uint16_t text_input_subtag(const host::SceneReader& scene, uint32_t node_index) noexcept {
   const std::optional<host::TableReader> tbl = scene.find_table(host::Key64{NV_TABLE_TEXT_INPUT_KEY});
   if (!tbl) return 0u;
   const std::optional<uint32_t> row_idx = tbl->row_of_node(node_index);
@@ -263,10 +260,7 @@ class TextInputSpansCache {
   const host::RowRef r(&*tbl, *row_idx, &NV_TABLE_TEXT_INPUT_DESC);
   const bool secure = is_secure_input(r.boolean(NV_TABLE_TEXT_INPUT_SECURE),
                                       static_cast<uint8_t>(r.bits(NV_TABLE_TEXT_INPUT_INPUT_KIND)));
-  const bool multiline = r.boolean(NV_TABLE_TEXT_INPUT_MULTILINE) && !secure;
-  uint16_t tag = multiline ? 1u : 0u;
-  if (include_secure && secure) tag |= 2u;
-  return tag;
+  return (r.boolean(NV_TABLE_TEXT_INPUT_MULTILINE) && !secure) ? 1u : 0u;
 }
 
 /// Finds a `std::unique_ptr`-valued entry by key and returns its raw pointer, or `nullptr`.

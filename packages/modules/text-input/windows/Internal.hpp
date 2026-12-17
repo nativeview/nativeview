@@ -66,8 +66,9 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_TEXT_INPUT_KEY; }
 
-  [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
-                                uint32_t index) const noexcept override;
+  // No `subtag`: multiline / secure / rich toggles recreate the control in place in
+  // `sync_native_children`, which carries the user's selection and focus. A subtag would make the
+  // host remount the node first and drop both.
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,

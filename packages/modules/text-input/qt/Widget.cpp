@@ -159,7 +159,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override {
-    return nv::text_input::text_input_subtag(scene, index, false);
+    return nv::text_input::text_input_subtag(scene, index);
   }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,

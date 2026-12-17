@@ -31,11 +31,6 @@ WinTextInputComponent::~WinTextInputComponent() {
   clear();
 }
 
-uint16_t WinTextInputComponent::subtag(const host::SceneReader& scene, const host::SceneTables&,
-                                       uint32_t index) const noexcept {
-  return nv::text_input::text_input_subtag(scene, index, true);
-}
-
 void WinTextInputComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables&,
                                           const host::TableReader& table, std::span<const uint32_t> dirty_owners,
                                           std::span<const uint32_t> detached_owners,
