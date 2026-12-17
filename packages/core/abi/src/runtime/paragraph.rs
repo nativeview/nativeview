@@ -200,19 +200,25 @@ pub struct NvTextRun {
     pub font_var_len: u16,
 }
 
-/// Compact published descriptor for one compiled paragraph root (32 bytes, `align = 4`, zero
+/// Compact published descriptor for one compiled paragraph root (40 bytes, `align = 4`, zero
 /// pointers, zero padding).
+///
+/// `text_{off,len}` and `run_{off,len}` describe what the paragraph paints; while a
+/// `text-overflow` cut is applied that is the truncated text with its mark. `full_text_{off,len}`
+/// always address the paragraph's logical text (what assistive technology reads and what layout
+/// measures), in the same slab as `text_off`. Both ranges are equal when nothing is cut.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
-#[nativeview_abi(size = 32)]
+#[nativeview_abi(size = 40)]
 pub struct NvParagraphSpan {
     /// Paragraph root `NodeId` (enables O(1) swap-remove).
     #[nativeview_abi(offset = 0, c_type = "NvNodeId")]
     pub owner_node_id: NodeId,
-    /// Byte offset in `paragraph_text` (or `text_slab` when `NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB`).
+    /// Byte offset of the painted text in `paragraph_text` (or `text_slab` when
+    /// `NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB`).
     #[nativeview_abi(offset = 4, c_type = "NvArenaOffset")]
     pub text_off: ArenaOffset,
-    /// Total concatenated UTF-8 byte length.
+    /// Painted concatenated UTF-8 byte length.
     #[nativeview_abi(offset = 8, c_type = "NvByteLen")]
     pub text_len: ByteLen,
     /// Element offset in `paragraph_runs`.
@@ -245,6 +251,29 @@ pub struct NvParagraphSpan {
     /// Must be `0`.
     #[nativeview_abi(offset = 30)]
     pub _reserved: u16,
+    /// Byte offset of the logical (never truncated) text, in the same slab as `text_off`.
+    #[nativeview_abi(offset = 32, c_type = "NvArenaOffset")]
+    pub full_text_off: ArenaOffset,
+    /// Logical (never truncated) UTF-8 byte length.
+    #[nativeview_abi(offset = 36, c_type = "NvByteLen")]
+    pub full_text_len: ByteLen,
+}
+
+impl NvParagraphSpan {
+    /// Sets the painted text range and the logical text range to `off..off + len` (no cut).
+    #[inline]
+    pub fn set_text(&mut self, off: ArenaOffset, len: ByteLen) {
+        self.text_off = off;
+        self.text_len = len;
+        self.full_text_off = off;
+        self.full_text_len = len;
+    }
+
+    /// `true` while the painted text differs from the logical text (a `text-overflow` cut).
+    #[inline]
+    pub const fn is_truncated(&self) -> bool {
+        self.text_off.raw() != self.full_text_off.raw() || self.text_len.raw() != self.full_text_len.raw()
+    }
 }
 
 /// Borrowed paragraph view handed to `NvRuntimeMeasureParagraphFn` /

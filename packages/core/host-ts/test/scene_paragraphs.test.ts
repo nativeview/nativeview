@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  isTruncated,
   Key64,
   sceneFactEntries,
   NV_PARAGRAPH_NONE,
@@ -35,6 +36,8 @@ test('multi-run paragraphs and ingress rejections', () => {
   sp.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.runOff, 0, true);
   sp.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.runLen, 2, true);
   sp.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.maxLines, 4, true);
+  sp.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.fullTextOff, 0, true);
+  sp.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.fullTextLen, paraText.length, true);
 
   const runsBuf = new ArrayBuffer(2 * NV_TEXT_RUN_LAYOUT.size);
   const rd = new DataView(runsBuf);
@@ -86,6 +89,23 @@ test('multi-run paragraphs and ingress rejections', () => {
   assert.equal(s.runText(0, runs[1]!), ' bold');
   assert.equal(runs[1]!.fontWeight, 700);
   assert.equal(runs[1]!.fontSize, 20);
+  assert.equal(s.paragraphFullText(0), 'hé bold');
+  assert.equal(isTruncated(s.paragraphSpan(0)), false);
+
+  // A `text-overflow` cut paints "hé" (run 0); the logical text stays "hé bold" in the same slab.
+  const cutSpan = new DataView(spanBuf.slice(0));
+  cutSpan.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.textLen, 3, true);
+  cutSpan.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.runLen, 1, true);
+  const cut = new SceneReader(mkSlabs({ paragraphs: cutSpan }));
+  assert.equal(cut.paragraphText(0), 'hé');
+  assert.equal(cut.paragraphFullText(0), 'hé bold');
+  assert.equal(isTruncated(cut.paragraphSpan(0)), true);
+  for (const [off, len] of [[0, 99], [0, 2], [2, 6]] as const) {
+    const bad = new DataView(cutSpan.buffer.slice(0));
+    bad.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.fullTextOff, off, true);
+    bad.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.fullTextLen, len, true);
+    expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphs: bad })), `full text [${off}, +${len})`);
+  }
 
   // Wrong owner_node_id returns -1 from paragraphSlot.
   const wrongOwner = new DataView(spanBuf.slice(0));

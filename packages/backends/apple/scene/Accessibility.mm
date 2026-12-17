@@ -200,6 +200,9 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     view.accessibilityValue = @(*sem.checked == NV_ARIA_TRI_STATE_TRUE ? 1 : *sem.checked == NV_ARIA_TRI_STATE_MIXED ? 2 : 0);
   } else if (combinedVal != nil) {
     view.accessibilityValue = combinedVal;
+  } else if (kind == NodeKind::Text) {
+    // Static text reports its value: the logical text, not the painted `text-overflow` cut.
+    view.accessibilityValue = nsstring_or_nil_from_utf8(sem.text);
   } else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
   const bool hasLeafSemantics = sem.has_explicit_label || !sem.hint.empty() || sem.focusable || isSelected || sem.expanded.has_value() || hasLive;

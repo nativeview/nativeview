@@ -427,6 +427,8 @@ mod variation_shaping_tests {
                 owner_node_id: NodeId::ROOT,
                 text_off: ArenaOffset::ZERO,
                 text_len: ByteLen(text.len() as u32),
+                full_text_off: ArenaOffset::ZERO,
+                full_text_len: ByteLen(text.len() as u32),
                 run_off: ParagraphRunIndex::ZERO,
                 run_len: ParagraphRunCount(1),
                 max_lines: 0,

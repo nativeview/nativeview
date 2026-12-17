@@ -220,7 +220,10 @@ struct NodeData : NodeGeometry {
   uint32_t layout_events = 0u;         // `NV_LAYOUT_EVENT_SET_*` bits
   VisualStyle visual;
   TextStyle text_style;
+  /// Painted text: a paragraph's `text-overflow` truncated text while a cut is applied.
   std::string_view text;
+  /// Logical (never truncated) text, which accessibility reads; equals `text` without a cut.
+  std::string_view full_text;
   std::optional<NvTextParagraphView> paragraph;
   ScrollData scroll;
   InteractionData interaction;
@@ -292,7 +295,7 @@ struct NodeData : NodeGeometry {
 /// Raw accessible name of `node` (even if hidden — used for `aria-labelledby`/`aria-describedby` targets).
 [[nodiscard]] inline std::string_view raw_accessible_label(const NodeData& node) noexcept {
   if (!node.a11y.label.empty()) return node.a11y.label;
-  return (node.kind == NodeKind::Text || node.paragraph.has_value()) ? node.text : std::string_view{};
+  return (node.kind == NodeKind::Text || node.paragraph.has_value()) ? node.full_text : std::string_view{};
 }
 
 /// Accessible name of `node`: skips hidden (`display: none`, `aria-hidden`, `visibility: hidden`) and
@@ -587,6 +590,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   const RowRef tr = t.text.at(index, *row);
   n.has_text = tr.present();
   n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NV_TABLE_TEXT_TEXT, scene);
+  const NvParagraphSpan* span = n.paragraph ? scene.paragraph_of(index) : nullptr;
+  n.full_text = span != nullptr ? scene.paragraph_full_text_of(*span) : n.text;
   n.text_style = text_style;
 
   if (const RowRef r = t.scroll.at(index, *row); r.present()) {

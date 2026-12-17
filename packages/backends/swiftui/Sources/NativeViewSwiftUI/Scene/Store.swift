@@ -317,7 +317,7 @@ public final class NvSceneStore: ObservableObject {
                         }
                         outSelectable.append(NvSelectableTextDescriptor(
                             id: id, frame: rect, visibleClip: clip, text: paraText, style: resolved,
-                            opacity: opacity, accessibilityLabel: a11yLabel ?? paraText, baseDirection: span.base_direction, runs: mappedRuns))
+                            opacity: opacity, accessibilityLabel: a11yLabel ?? t.text(i) ?? paraText, baseDirection: span.base_direction, runs: mappedRuns))
                     } else if let text = t.text(i), !text.isEmpty {
                         let transformed = style.applyTextTransform(text)
                         outSelectable.append(NvSelectableTextDescriptor(

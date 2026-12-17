@@ -303,6 +303,7 @@ object NvSceneCapture {
         val kind = if (compSlot >= 0) NvNodeKind.CONTAINER else SceneSemantics.kindOf(s, t, i)
         val g = parentRelative(s, i)
         var text = ""
+        var accessibilityText: String? = null
         var textStyle = NvTextStyle()
         var runs: List<NvTextRun> = emptyList()
         var component: NvComponentSnapshot? = null
@@ -333,6 +334,7 @@ object NvSceneCapture {
                 if (pSlot >= 0) {
                     val ps = s.paragraphs()
                     text = ps.text(pSlot)
+                    if (ps.isTruncated(pSlot)) accessibilityText = ps.fullText(pSlot)
                     val rOff = ps.runOffset(pSlot)
                     val rLen = ps.runCount(pSlot)
                     val firstFamily = if (rLen > 0) ps.runFontFamily(rOff) else ""
@@ -401,7 +403,7 @@ object NvSceneCapture {
             pressable = SceneSemantics.pressable(s, t, i), ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
             children = children(s, t, i),
-            text = text, textStyle = textStyle, runs = runs,
+            text = text, accessibilityText = accessibilityText, textStyle = textStyle, runs = runs,
             componentSlot = compSlot, component = component, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,

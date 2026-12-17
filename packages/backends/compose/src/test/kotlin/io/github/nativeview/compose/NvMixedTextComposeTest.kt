@@ -78,6 +78,58 @@ class NvMixedTextComposeTest {
     }
 
     @Test
+    fun truncatedParagraphPaintsTheCutAndExposesTheFullTextToScreenReaders() {
+        val run = { text: String, node: Int ->
+            io.github.nativeview.host.PackedSceneBuilder.RunSpec.simple(text, node, 0xFF000000.toInt(), 16f, 400)
+        }
+        val f1 = TestScene(frameId = 1L, epoch = 1)
+            .node(2, 1, 0f, 0f, 120f, 24f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
+            .paragraph(2, run("Read ", 3), run("the\u2026", 4))
+            .truncatedFrom("Read the full article")
+            // A selectable truncated paragraph puts its text in a nested node.
+            .node(5, 1, 0f, 40f, 120f, 24f)
+            .node(6, 5, 0f, 0f, 0f, 0f).inline(6)
+            .paragraph(5, run("Select\u2026", 6))
+            .truncatedFrom("Selectable long text")
+        val typo = f1.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+        f1.set(typo, 5, NvTables.Typography.USER_SELECT, NvTables.Values.UserSelect.TEXT)
+        val captured = capture(f1, NvResourceLookup { null })
+        assertEquals("Read the\u2026", captured.at(f1.id(2)).text)
+        assertEquals("Read the full article", captured.at(f1.id(2)).accessibilityText)
+
+        val host = FakeHost(f1)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_truncation_unit.so"))
+        compose.setContent { NvSurface(controller, Modifier.size(300.dp, 120.dp)) }
+        compose.waitForIdle()
+
+        val spoken = compose.onAllNodesWithText("Read the full article").fetchSemanticsNodes()
+        assertEquals("one node exposes the logical text", 1, spoken.size)
+        val texts = spoken[0].config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+        assertEquals("the painted cut is not read", listOf("Read the full article"), texts.map { it.text })
+        assertEquals(0, compose.onAllNodesWithText("Read the\u2026").fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodesWithText("Selectable long text").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Select\u2026").fetchSemanticsNodes().size)
+
+        // The text fits again: the painted text is the spoken text.
+        val f2 = TestScene(frameId = 2L, epoch = 1)
+            .node(2, 1, 0f, 0f, 300f, 24f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
+            .paragraph(2, run("Read ", 3), run("the full article", 4))
+        f2.dirty = intArrayOf(2)
+        host.scene = f2
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+        val again = compose.onAllNodesWithText("Read the full article").fetchSemanticsNodes()
+        assertEquals(1, again.size)
+        assertEquals(listOf("Read the full article"),
+            again[0].config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { it.text })
+    }
+
+    @Test
     fun rendersOwnTextInContainerAndScrollSuppressesDuplicateA11yLabelAndMapsRtlAndLetterSpacing() {
         val f1 = TestScene(frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 300f, 80f)

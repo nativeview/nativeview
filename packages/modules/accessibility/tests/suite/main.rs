@@ -5,3 +5,4 @@
 mod inline_a11y;
 mod overlay_a11y;
 mod top_layer_consumers;
+mod truncation_a11y;

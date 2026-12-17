@@ -10,7 +10,7 @@ library;
 
 import 'dart:typed_data';
 
-import '../generated/nv_abi_const.generated.dart' show nvTopLayerStateHoisted;
+import '../generated/nv_abi_const.generated.dart' show nvParagraphSpanSize, nvTopLayerStateHoisted;
 import '../generated/scene_facts.generated.dart';
 import '../codec/key64.dart';
 import 'overlay_slab.dart';
@@ -56,8 +56,8 @@ const int layoutRectFloats = 4;
 /// `u32` words per `NvScrollOffset` (`node_id`, `x` bits, `y` bits; 12 bytes).
 const int scrollOffsetWords = 3;
 
-/// `u32` words per `NvParagraphSpan` (32 bytes).
-const int paragraphSpanWords = 8;
+/// `u32` words per `NvParagraphSpan`.
+const int paragraphSpanWords = nvParagraphSpanSize ~/ 4;
 
 /// `u32` words per `NvTextRun` (56 bytes).
 const int textRunWords = 14;
@@ -367,21 +367,41 @@ final class SceneReader {
       overflowWrap: (w6 >>> 24) & 0xFF,
       baseDirection: w7 & 0xFF,
       flags: (w7 >>> 8) & 0xFF,
+      fullTextOff: _paragraphs[b + 8],
+      fullTextLen: _paragraphs[b + 9],
     );
   }
 
-  /// Contiguous UTF-8 text of compiled paragraph [slot].
+  /// Painted UTF-8 text of compiled paragraph [slot]: the `text-overflow` truncated text with its
+  /// mark while a cut is applied.
   String paragraphText(int slot) {
+    final b = _spanBase(slot);
+    return _paragraphSlice(b, _paragraphs[b + 1], _paragraphs[b + 2]);
+  }
+
+  /// Logical (never truncated) text of compiled paragraph [slot]: what screen readers read.
+  String paragraphFullText(int slot) {
+    final b = _spanBase(slot);
+    return _paragraphSlice(b, _paragraphs[b + 8], _paragraphs[b + 9]);
+  }
+
+  /// `true` while paragraph [slot] paints a `text-overflow` cut of its logical text.
+  bool paragraphTruncated(int slot) {
+    final b = _spanBase(slot);
+    return _paragraphs[b + 1] != _paragraphs[b + 8] || _paragraphs[b + 2] != _paragraphs[b + 9];
+  }
+
+  int _spanBase(int slot) {
     if (slot < 0 || slot >= paragraphCount) {
       throw RangeError('paragraph $slot outside $paragraphCount');
     }
-    final base = slot * paragraphSpanWords;
-    final off = _paragraphs[base + 1];
-    final len = _paragraphs[base + 2];
-    final flags = (_paragraphs[base + 7] >>> 8) & 0xFF;
-    if ((flags & paragraphFlagStoreTextSlab) != 0) {
-      return text(off, len);
-    }
+    return slot * paragraphSpanWords;
+  }
+
+  /// `[off, off + len)` of the slab paragraph span word [b] addresses (`text` or `paragraphText`).
+  String _paragraphSlice(int b, int off, int len) {
+    final flags = (_paragraphs[b + 7] >>> 8) & 0xFF;
+    if ((flags & paragraphFlagStoreTextSlab) != 0) return text(off, len);
     if (off < 0 || len < 0 || off > _paragraphText.length || len > _paragraphText.length - off) {
       throw RangeError('paragraphText [$off, +$len) outside ${_paragraphText.length}');
     }
@@ -415,13 +435,8 @@ final class SceneReader {
 
   /// UTF-8 text of [run] within paragraph [slot].
   String runText(int slot, TextRun run) {
-    if (slot < 0 || slot >= paragraphCount) throw RangeError('paragraph $slot outside $paragraphCount');
-    final pb = slot * paragraphSpanWords;
-    final off = _paragraphs[pb + 1] + run.textOff;
-    final len = run.textLen;
-    final flags = (_paragraphs[pb + 7] >>> 8) & 0xFF;
-    if ((flags & paragraphFlagStoreTextSlab) != 0) return text(off, len);
-    return len == 0 ? '' : decodeUtf8PreserveBom(Uint8List.sublistView(_paragraphText, off, off + len));
+    final pb = _spanBase(slot);
+    return _paragraphSlice(pb, _paragraphs[pb + 1] + run.textOff, run.textLen);
   }
 
   /// Font-family list of [run] from `textSlab` (empty for default UI font).

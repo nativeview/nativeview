@@ -127,7 +127,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 20;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 21;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -136,8 +136,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_FONT_VARIATION_AXIS_SIZE: usize = 8;
     /// Exact byte size of one `NvTextRun` record (56 bytes).
     pub const NV_TEXT_RUN_SIZE: usize = 56;
-    /// Exact byte size of one `NvParagraphSpan` record (32 bytes).
-    pub const NV_PARAGRAPH_SPAN_SIZE: usize = 32;
+    /// Exact byte size of one `NvParagraphSpan` record (40 bytes).
+    pub const NV_PARAGRAPH_SPAN_SIZE: usize = 40;
     /// Exact byte size of one `NvOverlayItem` record (32 bytes).
     pub const NV_OVERLAY_ITEM_SIZE: usize = 32;
     /// `NvOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and

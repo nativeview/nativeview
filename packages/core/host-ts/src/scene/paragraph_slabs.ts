@@ -23,6 +23,15 @@ export interface ParagraphSpan {
   readonly overflowWrap: number;
   readonly baseDirection: number;
   readonly flags: number;
+  /** Byte offset of the logical (never truncated) text, in the same slab as `textOff`. */
+  readonly fullTextOff: number;
+  /** Byte length of the logical text (`textLen` is the painted, possibly cut, text). */
+  readonly fullTextLen: number;
+}
+
+/** `true` while `span` paints a `text-overflow` cut of its logical text. */
+export function isTruncated(span: ParagraphSpan): boolean {
+  return span.textOff !== span.fullTextOff || span.textLen !== span.fullTextLen;
 }
 
 export interface TextRun {
@@ -60,6 +69,8 @@ export function decodeParagraphSpan(paras: DataView, slot: number): ParagraphSpa
     overflowWrap: paras.getUint8(at + SPAN.overflowWrap),
     baseDirection: paras.getUint8(at + SPAN.baseDirection),
     flags: paras.getUint8(at + SPAN.flags),
+    fullTextOff: paras.getUint32(at + SPAN.fullTextOff, true),
+    fullTextLen: paras.getUint32(at + SPAN.fullTextLen, true),
   };
 }
 

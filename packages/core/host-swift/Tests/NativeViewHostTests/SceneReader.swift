@@ -302,6 +302,7 @@ final class SceneReaderTests: XCTestCase {
         let runs = [r0, r1]
         var span = NvTestParagraphSpan()
         span.owner_node_id = ownerId; span.text_off = 0; span.text_len = UInt32(paraBytes.count)
+        span.full_text_off = 0; span.full_text_len = UInt32(paraBytes.count)
         span.run_off = 0; span.run_len = 2
 
         try paraBytes.withUnsafeBufferPointer { pt in
@@ -319,6 +320,8 @@ final class SceneReaderTests: XCTestCase {
                             let s = try SceneReader.open(v, expectedSchema: schema)
                             let got = try XCTUnwrap(s.paragraphSpan(forNode: 2))
                             XCTAssertEqual(s.paragraphTextString(for: got), "hé world")
+                            XCTAssertEqual(s.paragraphFullTextString(for: got), "hé world")
+                            XCTAssertFalse(got.isTruncated)
                             let gotRuns = try XCTUnwrap(s.paragraphRuns(for: got))
                             XCTAssertEqual(gotRuns.count, 2)
                             XCTAssertEqual(s.runTextString(for: gotRuns[0], in: got), "hé")
@@ -362,6 +365,27 @@ final class SceneReaderTests: XCTestCase {
                             badFf.withUnsafeBufferPointer { bfp in
                                 var bv = v; bv.paragraph_runs = bfp.baseAddress
                                 assertRejects(bv, .invalidParagraph)
+                            }
+                            // A `text-overflow` cut paints "hé" (run 0) while its logical text
+                            // stays "hé world" in the same slab.
+                            var cutSpan = span
+                            cutSpan.text_len = 3; cutSpan.run_len = 1
+                            try withUnsafePointer(to: cutSpan) { csp in
+                                var cv = v; cv.paragraphs = csp
+                                let cs = try SceneReader.open(cv, expectedSchema: schema)
+                                let cut = try XCTUnwrap(cs.paragraphSpan(forNode: 2))
+                                XCTAssertTrue(cut.isTruncated)
+                                XCTAssertEqual(cs.paragraphTextString(for: cut), "hé")
+                                XCTAssertEqual(cs.paragraphFullTextString(for: cut), "hé world")
+                            }
+                            // The logical range is validated like the painted one.
+                            for (off, len) in [(UInt32(0), UInt32(99)), (0, 2), (2, 7)] {
+                                var badFull = cutSpan
+                                badFull.full_text_off = off; badFull.full_text_len = len
+                                withUnsafePointer(to: badFull) { bsp in
+                                    var bv = v; bv.paragraphs = bsp
+                                    assertRejects(bv, .invalidParagraph)
+                                }
                             }
                             // Empty text with non-empty runs rejected at open.
                             var emptySpan = span

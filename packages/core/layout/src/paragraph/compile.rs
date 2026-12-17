@@ -326,6 +326,8 @@ impl ParagraphStore {
             owner_node_id: pid,
             text_off: ArenaOffset(span_text_off),
             text_len: ByteLen(span_text_len),
+            full_text_off: ArenaOffset(span_text_off),
+            full_text_len: ByteLen(span_text_len),
             run_off: ParagraphRunIndex::ZERO,
             run_len: ParagraphRunCount(self.scratch_runs.len() as u32),
             max_lines: root_style.max_lines,
@@ -370,8 +372,7 @@ impl ParagraphStore {
                     && (self.spans[su].text_off != new_span.text_off
                         || self.spans[su].text_len != new_span.text_len)
                 {
-                    self.spans[su].text_off = new_span.text_off;
-                    self.spans[su].text_len = new_span.text_len;
+                    self.spans[su].set_text(new_span.text_off, new_span.text_len);
                     mutated = true;
                 }
                 let existing_runs = self.runs.get(old_meta.run_span);
@@ -402,8 +403,7 @@ impl ParagraphStore {
                 // Paint-only fast path: patch run paint fields and span flags in place without
                 // touching `self.text`, `self.variations`, or `layout_hash` (0 allocs).
                 if use_store_slab {
-                    self.spans[su].text_off = new_span.text_off;
-                    self.spans[su].text_len = new_span.text_len;
+                    self.spans[su].set_text(new_span.text_off, new_span.text_len);
                 }
                 self.spans[su].text_align = new_span.text_align;
                 self.spans[su].flags = new_span.flags;
@@ -431,8 +431,7 @@ impl ParagraphStore {
                 .variations
                 .replace(old_meta.var_span, &self.scratch_variations);
             if !use_store_slab {
-                new_span.text_off = ArenaOffset(new_text_span.off());
-                new_span.text_len = ByteLen(new_text_span.len());
+                new_span.set_text(ArenaOffset(new_text_span.off()), ByteLen(new_text_span.len()));
             }
             new_span.run_off = ParagraphRunIndex(new_run_span.off());
             new_span.run_len = ParagraphRunCount(new_run_span.len());
@@ -462,8 +461,7 @@ impl ParagraphStore {
                 .variations
                 .replace(Span::EMPTY, &self.scratch_variations);
             if !use_store_slab {
-                new_span.text_off = ArenaOffset(new_text_span.off());
-                new_span.text_len = ByteLen(new_text_span.len());
+                new_span.set_text(ArenaOffset(new_text_span.off()), ByteLen(new_text_span.len()));
             }
             new_span.run_off = ParagraphRunIndex(new_run_span.off());
             new_span.run_len = ParagraphRunCount(new_run_span.len());

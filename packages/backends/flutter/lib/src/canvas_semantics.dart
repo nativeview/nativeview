@@ -118,7 +118,8 @@ final class _Collector {
     if (label.isEmpty && !isTextField) {
       final pSlot = s.paragraphSlot(index);
       if (pSlot >= 0) {
-        label = s.paragraphText(pSlot);
+        // The logical text, never the painted `text-overflow` cut.
+        label = s.paragraphFullText(pSlot);
       } else if (tr >= 0) {
         label = s.str(text!, tr, TextTable.text);
       }

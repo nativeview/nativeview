@@ -91,7 +91,9 @@
 
 @end
 
-@implementation NvLabelTextField
+@implementation NvLabelTextField {
+  id _accessibilityValueOverride;
+}
 
 + (Class)cellClass {
   return [NvLabelCell class];
@@ -135,7 +137,16 @@
   }
 }
 
+- (id)accessibilityValue {
+  return _accessibilityValueOverride ?: [super accessibilityValue];
+}
+
+- (void)setAccessibilityValue:(id)accessibilityValue {
+  _accessibilityValueOverride = accessibilityValue;
+}
+
 - (void)nvResetForRecycle {
+  _accessibilityValueOverride = nil;
   if (self.window != nil) {
     [self.window endEditingFor:self];
   }

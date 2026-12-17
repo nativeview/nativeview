@@ -118,6 +118,8 @@ public final class PackedSceneBuilder {
         final int overflowWrap;
         final int baseDirection;
         final int flags;
+        int fullTextOff;
+        int fullTextLen;
 
         ParagraphSpec(int ownerIndex, int textOff, int textLen, int runOff, int runLen, int maxLines, int textAlign,
                 int whiteSpace, int wordBreak, int overflowWrap, int baseDirection, int flags) {
@@ -133,6 +135,8 @@ public final class PackedSceneBuilder {
             this.overflowWrap = overflowWrap;
             this.baseDirection = baseDirection;
             this.flags = flags;
+            this.fullTextOff = textOff;
+            this.fullTextLen = textLen;
         }
     }
 
@@ -348,6 +352,21 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /**
+     * Marks the last added paragraph as a {@code text-overflow} cut of {@code fullText}: its runs
+     * are what it paints, {@code fullText} (stored in the same slab) is its logical text.
+     */
+    public PackedSceneBuilder truncatedFrom(String fullText) {
+        final ParagraphSpec sp = paragraphs.get(paragraphs.size() - 1);
+        final ByteArrayOutputStream target =
+                (sp.flags & NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0 ? text : paragraphText;
+        final byte[] bytes = fullText.getBytes(StandardCharsets.UTF_8);
+        sp.fullTextOff = target.size();
+        sp.fullTextLen = bytes.length;
+        target.write(bytes, 0, bytes.length);
+        return this;
+    }
+
     /** The table with {@code key} in {@code slot} ({@code words} per row), created on first use. */
     public PackedTable table(Key64 key, int slot, int words, boolean dense) {
         for (PackedTable t : tables) {
@@ -552,6 +571,8 @@ public final class PackedSceneBuilder {
             paraBuf.put(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_OVERFLOW_WRAP, (byte) sp.overflowWrap);
             paraBuf.put(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_BASE_DIRECTION, (byte) sp.baseDirection);
             paraBuf.put(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FLAGS, (byte) sp.flags);
+            paraBuf.putInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_OFF, sp.fullTextOff);
+            paraBuf.putInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_LEN, sp.fullTextLen);
         }
         final ByteBuffer runsBuf = buf(paragraphRuns.size() * NvRuntimeAbi.SIZEOF_TEXT_RUN);
         for (int k = 0; k < paragraphRuns.size(); k++) {

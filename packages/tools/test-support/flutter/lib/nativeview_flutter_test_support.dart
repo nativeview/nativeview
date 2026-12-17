@@ -234,16 +234,25 @@ final class SceneBuilder {
     return index;
   }
 
-  /// Attaches a compiled multi-run paragraph to [ownerIndex].
+  /// Attaches a compiled multi-run paragraph to [ownerIndex] painting [text]; [fullText] makes it a
+  /// `text-overflow` cut of that logical text.
   void paragraph(
     int ownerIndex,
     String text,
     List<({int textOff, int textLen, int nodeId, int color, int background, double fontSize, int fontWeight, int runFlags})> runs, {
     List<int>? runFontVariations,
+    String? fullText,
   }) {
     final textOff = _paragraphText.length;
     final bytes = utf8.encode(text);
     _paragraphText.add(bytes);
+    var fullOff = textOff, fullLen = bytes.length;
+    if (fullText != null) {
+      final full = utf8.encode(fullText);
+      fullOff = _paragraphText.length;
+      fullLen = full.length;
+      _paragraphText.add(full);
+    }
     final runOff = _paragraphRuns.length ~/ textRunWords;
     final tmp = Uint32List(textRunWords);
     final tmpF = Float32List.sublistView(tmp);
@@ -265,7 +274,8 @@ final class SceneBuilder {
     }
     final slot = _paragraphs.length ~/ paragraphSpanWords;
     _nodeToPara[ownerIndex] = slot;
-    _paragraphs.addAll(<int>[ownerIndex, textOff, bytes.length, runOff, runs.length, 0, 0, 0]);
+    _paragraphs.addAll(<int>[ownerIndex, textOff, bytes.length, runOff, runs.length, 0, 0, 0, fullOff, fullLen]);
+    assert(_paragraphs.length % paragraphSpanWords == 0);
   }
 
   /// Reserves an explicit table [slot] (`0..127`) for [shape] before attaching rows.

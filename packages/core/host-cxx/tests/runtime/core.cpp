@@ -630,8 +630,77 @@ void test_aria_role_precedence_all_combinations() {
   CHECK(aria_role(read_node(scene, t, 35u, TextStyle{})) == static_cast<uint8_t>(NV_ARIA_ROLE_CHECKBOX));
 }
 
+/// A `text-overflow` cut changes what a paragraph paints, never what assistive technology reads:
+/// `text` is the cut text with its mark while `full_text` and `accessible_label` stay the logical
+/// text, for 1-run (store text slab) and multi-run paragraphs, and both agree again once it fits.
+void test_truncated_text_labels_the_full_text() {
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  Nv02Writer& w = h.w;
+  for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
+  const auto clamp = [&](uint32_t id) {
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(60.0f));
+    w.set_f32(id, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 10.0f);
+    w.set(id, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_MAX_LINES, 1u);
+    w.set(id, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_WHITE_SPACE, NV_WHITE_SPACE_NO_WRAP);
+    w.set(id, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_OVERFLOW, NV_TEXT_OVERFLOW_ELLIPSIS);
+  };
+  clamp(2u);
+  clamp(3u);
+  const std::string_view single = "Hello wonderful world, read me in full";
+  CHECK(w.set_str(2u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, single));
+  CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Read "));
+  CHECK(w.set_str(4u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "the full article"));
+  CHECK(w.set_str(5u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, " today"));
+  w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  w.set_children(3u, std::vector<uint32_t>{4u, 5u});
+  CHECK(h.submit());
+  const auto check_node = [&](uint32_t id, std::string_view full, bool cut) {
+    auto guard = h.host->runtime().acquire_scene();
+    CHECK(guard.has_value());
+    if (!guard) return;
+    SceneTables t;
+    t.bind(guard->reader());
+    const NodeData n = read_node(guard->reader(), t, id, TextStyle{});
+    CHECK(n.paragraph.has_value());
+    CHECK(n.full_text == full && accessible_label(n) == full && raw_accessible_label(n) == full);
+    const NvParagraphSpan* span = guard->reader().paragraph_of(id);
+    CHECK(span != nullptr && guard->reader().paragraph_full_text_of(*span) == full);
+    if (cut) {
+      CHECK(n.text != full && n.text.ends_with("\u2026") && n.text.size() < full.size());
+      const std::string_view kept = n.text.substr(0u, n.text.size() - std::string_view("\u2026").size());
+      CHECK(full.starts_with(kept));
+      CHECK(str_view(n.paragraph->text) == n.text);  // hosts paint the cut text
+    } else {
+      CHECK(n.text == full);
+    }
+  };
+  check_node(2u, single, true);
+  check_node(3u, "Read the full article today", true);
+  // Widened so the text fits: painted and logical text agree again.
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(2000.0f));
+  CHECK(h.submit());
+  check_node(2u, single, false);
+  // An explicit label still wins over the text.
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(60.0f));
+  CHECK(w.set_str(2u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Custom"));
+  CHECK(h.submit());
+  {
+    auto guard = h.host->runtime().acquire_scene();
+    CHECK(guard.has_value());
+    if (guard) {
+      SceneTables t;
+      t.bind(guard->reader());
+      const NodeData n = read_node(guard->reader(), t, 2u, TextStyle{});
+      CHECK(accessible_label(n) == "Custom" && n.full_text == single && n.text != single);
+    }
+  }
+}
+
 int main() {
   test_event_bits();
+  test_truncated_text_labels_the_full_text();
   test_display_none_and_closed_overlay_are_hidden();
   test_scroll_priority_zero_modifier();
   test_aria_role_precedence_all_combinations();

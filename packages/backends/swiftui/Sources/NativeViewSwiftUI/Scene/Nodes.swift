@@ -305,9 +305,11 @@ public struct NvRuntimeTables {
 
     // MARK: Content
 
+    /// Logical text of node `i`: what assistive technology reads. A paragraph paints from its
+    /// span instead, which holds the `text-overflow` truncated text while a cut is applied.
     public func text(_ i: Int) -> String? {
         if let span = scene.paragraphSpan(forNode: i) {
-            return scene.paragraphTextString(for: span)
+            return scene.paragraphFullTextString(for: span)
         }
         return string(text, i, NvTables.Text.text)
     }

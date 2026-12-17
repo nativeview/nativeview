@@ -88,18 +88,25 @@ struct SceneBuilder {
         runs: [NvTextRun],
         align: UInt8 = UInt8(NV_TEXT_ALIGN_START),
         baseDirection: UInt8 = UInt8(NV_BASE_DIR_AUTO),
-        maxLines: UInt32 = 0
+        maxLines: UInt32 = 0,
+        fullText: String? = nil
     ) {
         let pIdx = UInt32(paragraphs.count)
         let textOff = UInt32(paragraphText.count)
         let utf8 = Array(str.utf8)
         paragraphText.append(contentsOf: utf8)
+        // `fullText` makes the paragraph a `text-overflow` cut of that logical text.
+        let full = fullText.map { Array($0.utf8) } ?? utf8
+        let fullOff = fullText == nil ? textOff : UInt32(paragraphText.count)
+        if fullText != nil { paragraphText.append(contentsOf: full) }
         let runOff = UInt32(paragraphRuns.count)
         paragraphRuns.append(contentsOf: runs)
         var span = NvParagraphSpan()
         span.owner_node_id = id.raw
         span.text_off = textOff
         span.text_len = UInt32(utf8.count)
+        span.full_text_off = fullOff
+        span.full_text_len = UInt32(full.count)
         span.run_off = runOff
         span.run_len = UInt32(runs.count)
         span.text_align = align

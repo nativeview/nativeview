@@ -1,3 +1,4 @@
+import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
@@ -15,6 +16,39 @@ final class NvGenericA11ySemanticsTests: XCTestCase {
 
     private func makeSession() throws -> NvRuntimeSession {
         try NvRuntimeSession(api: MockRuntime.api, surfaceId: 77)
+    }
+
+    func testTruncatedParagraphPaintsItsCutAndLabelsItsFullText() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let cut = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 60, height: 20))
+        let fits = s.node(parent: root, rect: CGRect(x: 0, y: 30, width: 300, height: 20))
+        let button = s.node(parent: root, rect: CGRect(x: 0, y: 60, width: 60, height: 20))
+        s.setChildren(root, [cut, fits, button])
+        s.setParagraph(cut, text: "Read the\u{2026}", runs: [NvTextRun.sized(textLen: 11, size: 14)], maxLines: 1,
+                       fullText: "Read the full article")
+        s.setParagraph(fits, text: "Short", runs: [NvTextRun.sized(textLen: 5, size: 14)])
+        // A pressable paragraph is labelled by its own (logical) text.
+        s.setParagraph(button, text: "Pay\u{2026}", runs: [NvTextRun.sized(textLen: 6, size: 14)], maxLines: 1,
+                       fullText: "Pay the invoice")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, button) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.button.rawValue)
+        }
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let painted = store.withTables { t -> (Bool, String?)? in
+            t.scene.paragraphSpan(forNode: Int(cut.index)).map { ($0.isTruncated, t.scene.paragraphTextString(for: $0)) }
+        }
+        XCTAssertEqual(painted??.0, true)
+        XCTAssertEqual(painted??.1, "Read the\u{2026}", "paints the cut")
+        let byId = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertEqual(byId[cut]?.label, "Read the full article")
+        XCTAssertEqual(byId[fits]?.label, "Short")
+        XCTAssertEqual(byId[button]?.label, "Pay the invoice")
+        XCTAssertFalse(byId.values.contains { $0.label.contains("\u{2026}") }, "the painted mark is never read")
     }
 
     func testGenericLiveExpandedCheckedRangeRequiredAndHiddenAncestorSemantics() throws {

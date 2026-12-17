@@ -153,6 +153,37 @@ void main() {
       expect(sem.map((n) => n.label), contains('MMNN'));
     });
 
+    test('a truncated paragraph paints its cut and labels its full text', () {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final cut = b.node(const Rect.fromLTWH(0, 0, 60, 20), parent: root);
+      final fits = b.node(const Rect.fromLTWH(0, 30, 100, 20), parent: root);
+      final labelled = b.node(const Rect.fromLTWH(0, 60, 60, 20), parent: root);
+      const style = (background: 0, fontSize: 10.0, fontWeight: 400, runFlags: 0);
+      b.paragraph(cut, 'Read the\u2026', [
+        (textOff: 0, textLen: 11, nodeId: cut, color: 0, background: style.background, fontSize: style.fontSize,
+            fontWeight: style.fontWeight, runFlags: style.runFlags),
+      ], fullText: 'Read the full article');
+      b.paragraph(fits, 'Short', [
+        (textOff: 0, textLen: 5, nodeId: fits, color: 0, background: 0, fontSize: 10.0, fontWeight: 400, runFlags: 0),
+      ]);
+      b.paragraph(labelled, 'Pay\u2026', [
+        (textOff: 0, textLen: 6, nodeId: labelled, color: 0, background: 0, fontSize: 10.0, fontWeight: 400, runFlags: 0),
+      ], fullText: 'Pay the invoice');
+      b.str(a11yShape, labelled, AccessibilityTable.label, 'Invoice');
+      final tree = b.tree();
+      final s = tree.s;
+      expect(s.paragraphText(s.paragraphSlot(cut)), 'Read the\u2026', reason: 'paints the cut');
+      expect(s.paragraphTruncated(s.paragraphSlot(cut)), isTrue);
+      expect(s.paragraphTruncated(s.paragraphSlot(fits)), isFalse);
+      final labels = NvCanvasSemanticsAssembler()
+          .build(tree, const Rect.fromLTWH(0, 0, 100, 100), (_, __) {})
+          .map((n) => n.label)
+          .toList();
+      expect(labels, containsAll(['Read the full article', 'Short', 'Invoice']));
+      expect(labels.where((l) => l.contains('\u2026')), isEmpty, reason: 'the painted mark is never read');
+    });
+
     test('128-slot table painter dispatch handles plain nodes, primary_slot fast path, all 4 mask words, multi-plugin order, and epoch rebinding', () async {
       final log = <String>[];
       final slotSpecs = <(int, _RecordingPainter)>[

@@ -192,6 +192,30 @@ final class RuntimeSceneTest {
                 "gapped run") == SceneException.Kind.INVALID_PARAGRAPH, "gapped run");
         c.that(reject(c, b, (h, sl) -> sl[S_PARAGRAPH_TEXT].put(0, (byte) 0xFF), "invalid utf8 paraText")
                 == SceneException.Kind.INVALID_UTF8, "invalid utf8 paragraphText");
+        c.that(!p.isTruncated(slot) && "h\u00e9 bold".equals(p.fullText(slot)), "uncut: full text = painted text");
+
+        // A `text-overflow` cut: runs paint the cut, `fullText` is the logical text in the same slab.
+        for (final boolean store : new boolean[] {false, true}) {
+            final PackedSceneBuilder t = new PackedSceneBuilder(4, 1L, 1)
+                    .node(2, 1, 0, 0, 60, 20)
+                    .paragraph(2, store, 1, 0, 0, 0, 0, 0,
+                            PackedSceneBuilder.RunSpec.simple("h\u00e9llo\u2026", 2, 0xFF000000, 14f, 400))
+                    .truncatedFrom("h\u00e9llo w\u00f6rld \ud83d\udc4b");
+            final SceneReader ts = t.attach(new SceneReader());
+            final int tSlot = ts.paragraphSlot(2);
+            final ParagraphSlabs tp = ts.paragraphs();
+            c.that(tp.isTruncated(tSlot), "cut paragraph is truncated (store=" + store + ")");
+            c.that("h\u00e9llo\u2026".equals(tp.text(tSlot)), "painted cut text (store=" + store + ")");
+            c.that("h\u00e9llo w\u00f6rld \ud83d\udc4b".equals(tp.fullText(tSlot)), "logical text (store=" + store + ")");
+            c.that("h\u00e9llo\u2026".equals(tp.runText(tSlot, tp.runOffset(tSlot))), "runs slice the painted text");
+            // The logical range is validated like the painted one.
+            final int base = io.github.nativeview.host.generated.NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_LEN;
+            final int fullLen = tp.fullTextLen(tSlot);
+            c.that(reject(c, t, (h, sl) -> sl[S_PARAGRAPHS].putInt(base, 1 << 20), "oob full text")
+                    == SceneException.Kind.INVALID_PARAGRAPH, "oob full text (store=" + store + ")");
+            c.that(reject(c, t, (h, sl) -> sl[S_PARAGRAPHS].putInt(base, fullLen - 1), "mid-utf8 full text")
+                    == SceneException.Kind.INVALID_PARAGRAPH, "mid-utf8 full text end (store=" + store + ")");
+        }
     }
 
     static void semantics(Check c) {

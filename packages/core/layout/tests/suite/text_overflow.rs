@@ -7,7 +7,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nativeview_abi::{NvTextParagraphView, TextRunFlags};
+use nativeview_abi::{NvTextParagraphView, TextRunFlags, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB};
 use nativeview_engine::Viewport;
 use nativeview_engine::editing::is_grapheme_boundary;
 use nativeview_layout::{
@@ -73,9 +73,15 @@ impl Fixture {
         self.scene.commit_frame(&self.store, &changes);
     }
 
+    /// The painted text; also checks that the published span still addresses the logical text.
     fn painted(&self) -> String {
         let view = self.scene.paragraphs().unwrap().paragraph_view(&self.store, self.text).unwrap();
-        paragraph_text_str(&view).to_owned()
+        let painted = paragraph_text_str(&view).to_owned();
+        let spoken = spoken(&self.scene, &self.store, self.text);
+        assert_eq!(spoken, self.measured(), "the published logical text is the full text");
+        let span = *self.scene.paragraphs().unwrap().paragraph_of(self.text).unwrap();
+        assert_eq!(span.is_truncated(), painted != spoken, "truncation state of {painted:?}");
+        painted
     }
 
     fn measured(&self) -> String {
@@ -86,6 +92,18 @@ impl Fixture {
     fn measures(&self) -> usize {
         self.measurer.0.load(Ordering::Relaxed)
     }
+}
+
+/// The logical text of paragraph `id` resolved from its published span's `full_text_{off,len}`
+/// the way hosts read it (the span's slab), cross-checked with `paragraph_text_str`.
+fn spoken(scene: &LaidOutScene<TaffyStoreLayout>, store: &NodeStore, id: NodeId) -> String {
+    let paras = scene.paragraphs().unwrap();
+    let span = paras.paragraph_of(id).unwrap();
+    let slab = if span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB != 0 { store.text_slab() } else { paras.text_slab() };
+    let range = span.full_text_off.as_usize()..span.full_text_off.as_usize() + span.full_text_len.as_usize();
+    let spoken = core::str::from_utf8(&slab[range]).unwrap().to_owned();
+    assert_eq!(paras.paragraph_text_str(store, id), Some(spoken.as_str()));
+    spoken
 }
 
 fn clamp(lines: u16, overflow: TextOverflow, token: &str) -> impl FnOnce(&mut Transaction<'_>, NodeId) {
@@ -188,6 +206,10 @@ fn multi_run_cuts_keep_run_styles_and_style_the_token_like_the_last_kept_run() {
     assert_eq!(runs[2].node_id, store_child);
     assert_eq!((runs[2].text_off.raw(), runs[2].text_len.raw(), runs[2].font_weight), (8, 3, 700));
     assert!(!runs[2].run_flags.contains(TextRunFlags::HIDDEN));
+    // The multi-run logical text stays in the paragraph text slab, uncopied.
+    assert_eq!(spoken(&f.scene, &f.store, f.text), "Read the full article");
+    let span = f.scene.paragraphs().unwrap().paragraph_of(f.text).unwrap();
+    assert!(span.is_truncated() && span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB == 0);
 }
 
 #[test]
@@ -231,7 +253,9 @@ fn inherited_token_and_responses_to_edits() {
     let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
     scene.set_viewport(Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
     scene.commit_frame(&store, &changes);
-    assert_eq!(scene.paragraphs().unwrap().paragraph_text_str(&store, text), Some("Hello won…"));
+    let view = scene.paragraphs().unwrap().paragraph_view(&store, text).unwrap();
+    assert_eq!(paragraph_text_str(&view), "Hello won…");
+    assert_eq!(spoken(&scene, &store, text), "Hello wonderful world");
 }
 
 #[test]

@@ -898,6 +898,50 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   CHECK([view.nvHost preallocPoolCount] == 0u);
 }
 
+/// A `text-overflow` cut is painted by both AppKit text views (static and selectable) while
+/// VoiceOver reads the logical text: label and value are the full text, the drawn string is the
+/// cut with its mark, and both agree again once the text fits.
+void check_truncated_text_reads_the_full_text() {
+  using nv::host::length_points;
+  RCTNvMacComponentView *rv = macos_test::make_view();
+  [rv.nvHost updateSurfaceWidth:400.0f height:300.0f scaleFactor:1.0f];
+  nv::host::Nv02Writer w;
+  constexpr uint32_t kStatic = 2u, kSelectable = 3u;
+  const std::string_view full = "Hello wonderful world, read me in full";
+  for (uint32_t node : {1u, kStatic, kSelectable}) w.create(node);
+  w.set_children(1u, std::array{kStatic, kSelectable});
+  for (uint32_t node : {kStatic, kSelectable}) {
+    CHECK(w.set_str(node, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, full));
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(80)));
+    CHECK(w.set(node, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_MAX_LINES, 1u));
+    CHECK(w.set(node, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_WHITE_SPACE, NV_WHITE_SPACE_NO_WRAP));
+    CHECK(w.set(node, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_OVERFLOW, NV_TEXT_OVERFLOW_ELLIPSIS));
+  }
+  CHECK(w.set(kSelectable, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_USER_SELECT, NV_USER_SELECT_TEXT));
+  auto submit = [&](uint64_t revision) {
+    const auto frame = w.finish(revision);
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+  };
+  submit(1u);
+  NSString *fullStr = [[NSString alloc] initWithBytes:full.data() length:full.size() encoding:NSUTF8StringEncoding];
+  for (uint32_t node : {kStatic, kSelectable}) {
+    NSView *view = [rv nativeViewForNodeId:node];
+    CHECK([view isKindOfClass:node == kStatic ? [NvAppleStaticTextView class] : [NvLabelTextField class]]);
+    NSString *painted = [(id)view stringValue];
+    CHECK([painted hasSuffix:@"\u2026"] && painted.length < fullStr.length);
+    CHECK([fullStr hasPrefix:[painted substringToIndex:painted.length - 1]]);
+    CHECK([view.accessibilityLabel isEqualToString:fullStr]);
+    CHECK([view.accessibilityValue isEqual:fullStr]);
+  }
+  // Widened so it fits: the painted text is the spoken text again.
+  CHECK(w.set(kStatic, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(390)));
+  submit(2u);
+  NSView *wide = [rv nativeViewForNodeId:kStatic];
+  CHECK([[(id)wide stringValue] isEqualToString:fullStr]);
+  CHECK([wide.accessibilityValue isEqual:fullStr]);
+  [rv.nvHost teardownSession];
+}
+
 }  // namespace
 
 int main() {
@@ -1009,7 +1053,8 @@ int main() {
     check_sensitive_input_cache_isolation();
     check_memory_pressure_and_dynamic_type_invalidation();
     check_coretext_prewarm_and_idle_view_prealloc();
-    cases += 4;
+    check_truncated_text_reads_the_full_text();
+    cases += 5;
 
     std::printf("macos_text_fit_test: %s (%d case(s), %d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", cases,
                 g_failures);

@@ -308,6 +308,8 @@ const _: () = {
     assert!(offset_of!(NvParagraphSpan, base_direction) == 28);
     assert!(offset_of!(NvParagraphSpan, flags) == 29);
     assert!(offset_of!(NvParagraphSpan, _reserved) == 30);
+    assert!(offset_of!(NvParagraphSpan, full_text_off) == 32);
+    assert!(offset_of!(NvParagraphSpan, full_text_len) == 36);
 
     assert!(offset_of!(NvTextParagraphView, max_lines) == 0);
     assert!(offset_of!(NvTextParagraphView, run_count) == 4);

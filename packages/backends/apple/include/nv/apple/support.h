@@ -81,6 +81,8 @@ struct NodeSemantics {
   bool explicit_role{false};
   std::string label;
   bool has_explicit_label{false};
+  /// Logical text of a text node (never its painted `text-overflow` cut): a text view's value.
+  std::string text;
   std::string hint;
   std::string value;
   bool has_explicit_value{false};

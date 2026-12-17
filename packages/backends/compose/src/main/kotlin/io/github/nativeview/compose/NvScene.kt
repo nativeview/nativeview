@@ -139,6 +139,8 @@ data class NvNode(
     val pointerEventsNone: Boolean = false,
     val children: List<Int>,
     val text: String = "",
+    /** Logical text screen readers get while [text] is a `text-overflow` cut of it (`null` otherwise). */
+    val accessibilityText: String? = null,
     val textStyle: NvTextStyle = NvTextStyle(),
     val runs: List<NvTextRun> = emptyList(),
     /** Published table slot of a pluggable Compose component (`-1` for core nodes). */

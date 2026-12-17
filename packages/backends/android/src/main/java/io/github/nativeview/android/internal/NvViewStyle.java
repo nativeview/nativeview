@@ -451,6 +451,7 @@ public final class NvViewStyle {
         final NvTextView nvTv = tv instanceof NvTextView ? (NvTextView) tv : null;
         if (pSlot >= 0) {
             final ParagraphSlabs ps = s.paragraphs();
+            if (nvTv != null) nvTv.setAccessibilityText(ps.isTruncated(pSlot) ? ps.fullText(pSlot) : null);
             applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
             final int rOff = ps.runOffset(pSlot), rLen = ps.runCount(pSlot);
             if (rLen > 0) {
@@ -469,6 +470,7 @@ public final class NvViewStyle {
             }
         } else {
             if (nvTv != null) {
+                nvTv.setAccessibilityText(null);
                 nvTv.setPlainTextMode(true);
                 nvTv.clearRunFontVarRes();
             }

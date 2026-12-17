@@ -288,22 +288,20 @@ impl ParagraphStore {
         self.runs.get(self.meta[slot as usize].display_runs())
     }
 
-    /// Resolves the contiguous UTF-8 text of paragraph root `id` (zero-copy from either
-    /// `store.text_slab()` for 1-run paragraphs or `self.text` for multi-run paragraphs).
+    /// Resolves the logical UTF-8 text of paragraph root `id` (never the `text-overflow` truncated
+    /// text it paints), zero-copy from `store.text_slab()` for 1-run paragraphs or `self.text`.
     #[inline]
     pub fn paragraph_text_str<'a>(&'a self, store: &'a NodeStore, id: NodeId) -> Option<&'a str> {
         let span = self.paragraph_of(id)?;
-        let bytes = self.span_text_bytes(store, span);
+        let bytes = self.slab_bytes(store, span, span.full_text_off.as_usize(), span.full_text_len.as_usize());
         core::str::from_utf8(bytes).ok()
     }
 
     #[inline]
-    fn span_text_bytes<'a>(&'a self, store: &'a NodeStore, span: &NvParagraphSpan) -> &'a [u8] {
-        let len = span.text_len.as_usize();
+    fn slab_bytes<'a>(&'a self, store: &'a NodeStore, span: &NvParagraphSpan, off: usize, len: usize) -> &'a [u8] {
         if len == 0 {
             return &[];
         }
-        let off = span.text_off.as_usize();
         let Some(end) = off.checked_add(len) else {
             return &[];
         };
@@ -362,7 +360,7 @@ impl ParagraphStore {
         runs: Span<NvTextRun>,
         vars: Span<NvFontVariationAxis>,
     ) -> NvTextParagraphView {
-        let text_bytes = self.span_text_bytes(store, span);
+        let text_bytes = self.slab_bytes(store, span, span.text_off.as_usize(), span.text_len.as_usize());
         let families = store.text_slab();
         let runs = self.runs.get(runs);
         let vars = self.variations.get(vars);

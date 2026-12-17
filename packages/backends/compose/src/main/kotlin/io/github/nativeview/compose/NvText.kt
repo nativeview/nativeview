@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -178,26 +180,30 @@ private fun isTextSelectable(userSelect: Int): Boolean =
 @Composable
 internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density: Density, fontScale: Float = 1f) {
     val style = node.textStyle.toCompose(density, fontScale)
+    // A `text-overflow` cut is painted; screen readers get the logical text. Applied outside the
+    // text's own semantics, it replaces the painted string in the node's `text` property.
+    val full = node.accessibilityText
+    val spoken = if (full != null) Modifier.semantics { text = AnnotatedString(full) } else Modifier
     if (visible && isTextSelectable(node.textStyle.userSelect)) {
         SelectionContainer(modifier = base) {
             if (node.runs.isNotEmpty()) {
                 BasicText(
                     node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontFamily, node.textStyle.fontVariations),
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().then(spoken),
                     style = style,
                 )
             } else {
-                BasicText(node.text, Modifier.fillMaxSize(), style = style)
+                BasicText(node.text, Modifier.fillMaxSize().then(spoken), style = style)
             }
         }
     } else if (node.runs.isNotEmpty()) {
         BasicText(
             node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontFamily, node.textStyle.fontVariations),
-            base,
+            base.then(spoken),
             style = style,
         )
     } else {
-        BasicText(node.text, base, style = style)
+        BasicText(node.text, base.then(spoken), style = style)
     }
 }
 

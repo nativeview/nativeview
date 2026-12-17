@@ -18,6 +18,7 @@ import android.text.style.StrikethroughSpan;
 import android.text.style.UnderlineSpan;
 import android.util.TypedValue;
 import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
 import io.github.nativeview.host.FontVariations;
@@ -40,6 +41,7 @@ import java.util.Objects;
  * unchanged truncated or selectable text avoids redundant relayouts on attach/update.
  */
 public final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget {
+    private CharSequence accessibilityText;
     private final java.util.function.Consumer<Canvas> superDraw = super::draw;
     private final NvBoxViews.ClipShapeHelper clipHelper = new NvBoxViews.ClipShapeHelper();
     private boolean pointerEventsNone;
@@ -258,6 +260,24 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
 
     public boolean hasHandedOffLayout() {
         return handedOffLayout != null;
+    }
+
+    /**
+     * Sets the logical text accessibility services read while the painted text is a
+     * {@code text-overflow} cut of it ({@code null} = the painted text is the full text).
+     */
+    public void setAccessibilityText(CharSequence text) {
+        accessibilityText = text;
+    }
+
+    public CharSequence accessibilityText() {
+        return accessibilityText;
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        if (accessibilityText != null) info.setText(accessibilityText);
     }
 
     @Override

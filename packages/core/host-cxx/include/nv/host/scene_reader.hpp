@@ -165,13 +165,16 @@ class SceneReader {
     return &span;
   }
 
-  /// Contiguous UTF-8 text of `span` (borrowed from `text_slab` for 1-run fast path or
-  /// `paragraph_text` for multi-run paragraphs).
+  /// Painted UTF-8 text of `span` (borrowed from `text_slab` for 1-run fast path or
+  /// `paragraph_text` for multi-run paragraphs): the `text-overflow` truncated text while a cut
+  /// is applied.
   [[nodiscard]] std::string_view paragraph_text_of(const NvParagraphSpan& span) const noexcept {
-    const std::string_view slab =
-        (span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0u ? text_ : paragraph_text_;
-    if (span.text_off > slab.size() || span.text_len > slab.size() - span.text_off) return {};
-    return slab.substr(span.text_off, span.text_len);
+    return paragraph_slice(span, span.text_off, span.text_len);
+  }
+
+  /// Logical (never truncated) UTF-8 text of `span`: what assistive technology reads.
+  [[nodiscard]] std::string_view paragraph_full_text_of(const NvParagraphSpan& span) const noexcept {
+    return paragraph_slice(span, span.full_text_off, span.full_text_len);
   }
 
   /// Styled runs slice of `span`.
@@ -294,6 +297,13 @@ class SceneReader {
   }
 
  private:
+  [[nodiscard]] std::string_view paragraph_slice(const NvParagraphSpan& span, uint32_t off, uint32_t len) const noexcept {
+    const std::string_view slab =
+        (span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0u ? text_ : paragraph_text_;
+    if (off > slab.size() || len > slab.size() - off) return {};
+    return slab.substr(off, len);
+  }
+
   SceneReader(const NvSceneView& v, const SceneFacts& facts) noexcept
       : frame_id_(v.frame_id),
         scene_epoch_(v.scene_epoch),
@@ -426,6 +436,11 @@ class SceneReader {
         if (span.text_off > slab_len || span.text_len > slab_len - span.text_off) return SceneError::InvalidParagraph;
         const size_t span_end = static_cast<size_t>(span.text_off) + span.text_len;
         if (!is_utf8_boundary(slab, slab_len, span.text_off) || !is_utf8_boundary(slab, slab_len, span_end)) {
+          return SceneError::InvalidParagraph;
+        }
+        if (span.full_text_off > slab_len || span.full_text_len > slab_len - span.full_text_off ||
+            !is_utf8_boundary(slab, slab_len, span.full_text_off) ||
+            !is_utf8_boundary(slab, slab_len, static_cast<size_t>(span.full_text_off) + span.full_text_len)) {
           return SceneError::InvalidParagraph;
         }
         if (span.run_off > v->paragraph_run_count || span.run_len > v->paragraph_run_count - span.run_off) {

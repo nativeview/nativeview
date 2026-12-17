@@ -119,7 +119,9 @@ NodeView node_view(const NodeData &n) {
         }
         v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
       }
-      a.label = v.text;
+      // Screen readers get the logical text, never the painted `text-overflow` cut.
+      a.text = n.full_text;
+      a.label = a.text;
       break;
     case nv::host::NodeKind::View:
       break;

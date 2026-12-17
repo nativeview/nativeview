@@ -4,6 +4,8 @@
 //! the host's own [`TextMeasurer`], and the paragraph publishes that prefix plus the token as
 //! its painted text. Hosts render it as ordinary text; layout keeps measuring the full text
 //! ([`ParagraphStore::layout_paragraph_view`]), so a cut never changes a box's size.
+//! The published span keeps addressing the logical text (`full_text_{off,len}`), which
+//! assistive technology reads on every host.
 //! [`TextOverflow::Ellipsis`] is the token `…` (hosts' own ellipsis never triggers on text that
 //! fits, and hosts without one, such as Skia, get it too); [`TextOverflow::Clip`] the empty token.
 
@@ -28,7 +30,9 @@ const WIDTH_EPS: f32 = 0.01;
 /// Height tolerance (points) between a candidate's unclamped and `max_lines`-clamped height.
 const HEIGHT_EPS: f32 = 0.5;
 
-/// The full-text span a display overlay replaced, plus the overlay's own pool spans.
+/// The full-text span a display overlay replaced, plus the overlay's own pool spans (`text` holds
+/// the display bytes, followed by a copy of the logical text when the source lives in the store's
+/// text slab).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Display {
     pub(crate) source: NvParagraphSpan,
@@ -224,6 +228,13 @@ impl ParagraphStore {
         let full = self.build_view(store, &source, meta.run_span, meta.var_span);
         let text = super::measure::paragraph_text_str(&full);
         let _ = self.candidate(&full, text, cut.min(text.len()), token);
+        let display_len = self.scratch_text.len() as u32;
+        // The display text lives in `paragraph_text`; the logical text must share its slab, so a
+        // source in the store's text slab is copied right after the display bytes.
+        let in_store = (source.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0;
+        if in_store {
+            self.scratch_text.extend_from_slice(text.as_bytes());
+        }
         let (old_text, old_runs) = meta.display.map_or((Span::EMPTY, Span::EMPTY), |d| (d.text, d.runs));
         let text = self.text.replace(old_text, &self.scratch_text);
         let runs = self.runs.replace(old_runs, &self.scratch_runs);
@@ -231,9 +242,12 @@ impl ParagraphStore {
         if runs.len() > 1 {
             flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
         }
+        let full_text_off = if in_store { ArenaOffset(text.off() + display_len) } else { source.text_off };
         self.spans[slot] = NvParagraphSpan {
             text_off: ArenaOffset(text.off()),
-            text_len: ByteLen(text.len()),
+            text_len: ByteLen(display_len),
+            full_text_off,
+            full_text_len: source.text_len,
             run_off: ParagraphRunIndex(runs.off()),
             run_len: ParagraphRunCount(runs.len()),
             flags,

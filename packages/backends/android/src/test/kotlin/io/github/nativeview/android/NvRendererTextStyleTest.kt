@@ -303,6 +303,38 @@ class NvRendererTextStyleTest : RendererTestBase() {
     }
 
     @Test
+    fun truncatedParagraphPaintsTheCutButTalkBackReadsTheFullText() {
+        val run = { text: String, node: Int ->
+            io.github.nativeview.host.PackedSceneBuilder.RunSpec.simple(text, node, 0xFF000000.toInt(), 16f, 400)
+        }
+        val cut = TestScene(frameId = 1, epoch = 11)
+            .node(2, 1, 0f, 0f, 120f, 20f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
+            .paragraph(2, run("Read ", 3), run("the\u2026", 4))
+            .truncatedFrom("Read the full article")
+        apply(cut)
+        val tv = view(cut, 2) as NvTextView
+        assertEquals("the view paints the cut", "Read the\u2026", tv.text.toString())
+        val info = tv.createAccessibilityNodeInfo()
+        assertEquals("TalkBack reads the logical text", "Read the full article", info.text.toString())
+        assertNull(info.contentDescription)
+
+        // The text fits again: the painted text is what TalkBack reads, no stale override.
+        val fits = TestScene(frameId = 2, epoch = 11)
+            .node(2, 1, 0f, 0f, 400f, 20f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
+            .paragraph(2, run("Read ", 3), run("the full article", 4))
+        apply(fits)
+        val tv2 = view(fits, 2) as NvTextView
+        assertTrue("same view, updated in place", tv2 === tv)
+        assertEquals("Read the full article", tv2.text.toString())
+        assertNull(tv2.accessibilityText())
+        assertEquals("Read the full article", tv2.createAccessibilityNodeInfo().text.toString())
+    }
+
+    @Test
     fun multiRunParagraphAppliesPerRunFontVariationsAndResets() {
         val fvA = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(300f))
         val fvB = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ), floatArrayOf(850f, 24f))

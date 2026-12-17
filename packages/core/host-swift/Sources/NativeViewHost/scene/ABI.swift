@@ -88,7 +88,7 @@ public enum TopLayerState: UInt8, Sendable {
     case hidden = 2
 }
 
-/// Shape of the generated C `NvParagraphSpan` (32 bytes): compact descriptor for one paragraph root.
+/// Shape of the generated C `NvParagraphSpan` (40 bytes): compact descriptor for one paragraph root.
 public protocol ParagraphSpanABI {
     var owner_node_id: UInt32 { get }
     var text_off: UInt32 { get }
@@ -102,6 +102,13 @@ public protocol ParagraphSpanABI {
     var overflow_wrap: UInt8 { get }
     var base_direction: UInt8 { get }
     var flags: UInt8 { get }
+    var full_text_off: UInt32 { get }
+    var full_text_len: UInt32 { get }
+}
+
+extension ParagraphSpanABI {
+    /// `true` while the painted text is a `text-overflow` cut of the logical text.
+    public var isTruncated: Bool { text_off != full_text_off || text_len != full_text_len }
 }
 
 /// Shape of the generated C `NvSceneView` (pointers implicitly unwrapped, as Swift imports C).

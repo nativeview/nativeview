@@ -234,6 +234,15 @@ bool validateParagraphsWithCache({
         !_isUtf8Boundary(slab, tOff + tLen)) {
       throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p text [$tOff, +$tLen) outside ${slab.length}');
     }
+    final fOff = paragraphs[pb + 8];
+    final fLen = paragraphs[pb + 9];
+    if (fOff > slab.length ||
+        fLen > slab.length - fOff ||
+        !_isUtf8Boundary(slab, fOff) ||
+        !_isUtf8Boundary(slab, fOff + fLen)) {
+      throw SceneException(
+          SceneErrorKind.invalidParagraph, 'paragraph $p full text [$fOff, +$fLen) outside ${slab.length}');
+    }
     if (rOff > rCount || rLen > rCount - rOff || (tLen == 0 && rLen > 0)) {
       throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs [$rOff, +$rLen) outside $rCount');
     }

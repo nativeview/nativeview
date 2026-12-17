@@ -107,6 +107,8 @@ typedef struct NvTestParagraphSpan {
   uint8_t base_direction;
   uint8_t flags;
   uint16_t _reserved;
+  uint32_t full_text_off;
+  uint32_t full_text_len;
 } NvTestParagraphSpan;
 
 typedef struct NvTestSceneView {
@@ -152,7 +154,7 @@ _Static_assert(offsetof(NvTestNodeRow, parent) == 16, "NvNodeRow.parent @16");
 _Static_assert(offsetof(NvTestNodeRow, flags) == 31, "NvNodeRow.flags @31");
 _Static_assert(sizeof(NvTestLayoutRect) == 16, "NvLayoutRect is 16 bytes");
 _Static_assert(sizeof(NvTestTextRun) == 56, "NvTextRun is 56 bytes");
-_Static_assert(sizeof(NvTestParagraphSpan) == 32, "NvParagraphSpan is 32 bytes");
+_Static_assert(sizeof(NvTestParagraphSpan) == 40, "NvParagraphSpan is 40 bytes");
 _Static_assert(sizeof(NvTestOverlayItem) == 32, "NvOverlayItem is 32 bytes");
 _Static_assert(offsetof(NvTestOverlayItem, backdrop_color) == 24, "NvOverlayItem.backdrop_color @24");
 _Static_assert(offsetof(NvTestOverlayItem, anchor_node_id) == 28, "NvOverlayItem.anchor_node_id @28");

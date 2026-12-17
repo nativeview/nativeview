@@ -43,6 +43,12 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    /** Marks the last paragraph as a `text-overflow` cut of [fullText] (its logical text). */
+    fun truncatedFrom(fullText: String): TestScene {
+        builder.truncatedFrom(fullText)
+        return this
+    }
+
     /** Sets `NvNodeRow.primary_slot` for node [index] (matching Rust `NodeStore` realization priority). */
     fun primary(index: Int, slot: Int): TestScene {
         builder.primary(index, slot)

@@ -276,6 +276,8 @@ public struct SceneReader<View: SceneViewABI> {
                 let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? text : paragraphText
                 guard let (tStart, tEnd) = Self.range(span.text_off, span.text_len, within: slab.count),
                       Self.isBoundary(tStart, in: slab), Self.isBoundary(tEnd, in: slab),
+                      let (fStart, fEnd) = Self.range(span.full_text_off, span.full_text_len, within: slab.count),
+                      Self.isBoundary(fStart, in: slab), Self.isBoundary(fEnd, in: slab),
                       let (rStart, rEnd) = Self.range(span.run_off, span.run_len, within: paragraphRuns.count)
                 else { throw .invalidParagraph }
                 if span.text_len == 0 && span.run_len > 0 { throw .invalidParagraph }
@@ -395,14 +397,25 @@ public struct SceneReader<View: SceneViewABI> {
         return span
     }
 
+    /// Painted UTF-8 text of `span`: the `text-overflow` truncated text with its mark while a cut
+    /// is applied.
     public func paragraphTextBytes(for span: View.ParagraphSpan) -> UnsafeBufferPointer<UInt8>? {
-        let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? textSlab : paragraphText
-        guard let (start, end) = Self.range(span.text_off, span.text_len, within: slab.count) else { return nil }
-        return UnsafeBufferPointer(rebasing: slab[start..<end])
+        paragraphSlice(span, span.text_off, span.text_len)
     }
 
     public func paragraphTextString(for span: View.ParagraphSpan) -> String? {
         paragraphTextBytes(for: span).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Logical (never truncated) text of `span`: what assistive technology reads.
+    public func paragraphFullTextString(for span: View.ParagraphSpan) -> String? {
+        paragraphSlice(span, span.full_text_off, span.full_text_len).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private func paragraphSlice(_ span: View.ParagraphSpan, _ off: UInt32, _ len: UInt32) -> UnsafeBufferPointer<UInt8>? {
+        let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? textSlab : paragraphText
+        guard let (start, end) = Self.range(off, len, within: slab.count) else { return nil }
+        return UnsafeBufferPointer(rebasing: slab[start..<end])
     }
 
     public func paragraphRuns(for span: View.ParagraphSpan) -> UnsafeBufferPointer<View.TextRun>? {

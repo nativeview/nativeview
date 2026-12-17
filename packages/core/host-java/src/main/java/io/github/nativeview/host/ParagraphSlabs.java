@@ -88,6 +88,14 @@ public final class ParagraphSlabs {
                     throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
                             "paragraph " + p + " text [" + tOff + ", +" + tLen + ") of " + slabLen);
                 }
+                final int fOff = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_OFF);
+                final int fLen = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_LEN);
+                if (fOff < 0 || fLen < 0 || fOff > slabLen || fLen > slabLen - fOff
+                        || !isBoundary(slab, slabBase, slabLen, fOff)
+                        || !isBoundary(slab, slabBase, slabLen, fOff + fLen)) {
+                    throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                            "paragraph " + p + " full text [" + fOff + ", +" + fLen + ") of " + slabLen);
+                }
                 if (rOff < 0 || rLen < 0 || rOff > runN || rLen > runN - rOff || (tLen == 0 && rLen > 0)) {
                     throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
                             "paragraph " + p + " runs [" + rOff + ", +" + rLen + ") of " + runN);
@@ -215,10 +223,33 @@ public final class ParagraphSlabs {
         return spans.get(spanAt(slot, NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FLAGS)) & 0xFF;
     }
 
-    /** Contiguous UTF-8 text of paragraph {@code slot}. */
+    public int fullTextOffset(int slot) {
+        return spans.getInt(spanAt(slot, NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_OFF));
+    }
+
+    public int fullTextLen(int slot) {
+        return spans.getInt(spanAt(slot, NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FULL_TEXT_LEN));
+    }
+
+    /**
+     * Painted UTF-8 text of paragraph {@code slot}: the {@code text-overflow} truncated text with
+     * its mark while a cut is applied.
+     */
     public String text(int slot) {
-        final int off = textOffset(slot);
-        final int len = textLen(slot);
+        return slice(slot, textOffset(slot), textLen(slot));
+    }
+
+    /** Logical (never truncated) text of paragraph {@code slot}: what accessibility services read. */
+    public String fullText(int slot) {
+        return slice(slot, fullTextOffset(slot), fullTextLen(slot));
+    }
+
+    /** {@code true} while paragraph {@code slot} paints a {@code text-overflow} cut of its text. */
+    public boolean isTruncated(int slot) {
+        return textOffset(slot) != fullTextOffset(slot) || textLen(slot) != fullTextLen(slot);
+    }
+
+    private String slice(int slot, int off, int len) {
         return (flags(slot) & NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0
                 ? decodeSlice(textSlab, textSlabBase, textSlabLen, off, len, true)
                 : decodeSlice(paraText, paraTextBase, paraTextLen, off, len, false);
@@ -241,11 +272,7 @@ public final class ParagraphSlabs {
         if (runIndex < rOff || runIndex >= rOff + rLen) {
             throw new IndexOutOfBoundsException("run " + runIndex + " not in paragraph " + slot + " [" + rOff + ", +" + rLen + ")");
         }
-        final int off = textOffset(slot) + runTextOffset(runIndex);
-        final int len = runTextLen(runIndex);
-        return (flags(slot) & NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0
-                ? decodeSlice(textSlab, textSlabBase, textSlabLen, off, len, true)
-                : decodeSlice(paraText, paraTextBase, paraTextLen, off, len, false);
+        return slice(slot, textOffset(slot) + runTextOffset(runIndex), runTextLen(runIndex));
     }
 
     public int runNodeId(int runIndex) {

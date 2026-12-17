@@ -56,7 +56,7 @@ final class _Frame {
         key: TextTable.key,
         slot: _textSlot,
         words: TextTable.words,
-        rows: ByteData.sublistView(Uint32List.fromList([0, 6])),
+        rows: ByteData.sublistView(Uint32List(TextTable.words)..[1] = 6),
         owners: [2 | (5 << 24)],
       );
 
@@ -185,7 +185,9 @@ void _runParagraphs(Check c, _Frame f) {
     ..[2] = paraText.length
     ..[3] = 0
     ..[4] = 2
-    ..[5] = 3;
+    ..[5] = 3
+    ..[8] = 0
+    ..[9] = paraText.length;
   final runs = Uint32List(2 * textRunWords);
   final runsF = Float32List.sublistView(runs);
   // run 0: "hé" (0..3), fontFamily "Inter" (0..5), 16pt, weight 400
@@ -208,6 +210,31 @@ void _runParagraphs(Check c, _Frame f) {
   c.eq(s.runFontFamily(rs[0]), 'Inter', 'run 0 fontFamily');
   c.eq(s.runText(0, rs[1]), ' bold', 'run 1 text');
   c.that(rs[1].fontSize == 20.0 && rs[1].fontWeight == 700 && rs[1].fontStyle == 1 && rs[1].textDecoration == 1, 'run 1 style');
+  c.that(!sp.truncated && !s.paragraphTruncated(0) && s.paragraphFullText(0) == 'hé bold', 'uncut: full = painted');
+
+  // A `text-overflow` cut: "hé…" painted (6 B), logical "hé bold" right after it in the same slab.
+  final cutText = Uint8List.fromList([0x68, 0xC3, 0xA9, 0xE2, 0x80, 0xA6, ...paraText]);
+  final cutSpans = Uint32List.fromList(spans)..[2] = 6..[4] = 1..[8] = 6..[9] = paraText.length;
+  final cutRuns = Uint32List.fromList(runs.sublist(0, textRunWords))..[1] = 6;
+  final cut = f.open(text: fontText, nodeToParagraph: n2p, paragraphs: cutSpans, paragraphRuns: cutRuns, paragraphText: cutText);
+  c.eq(cut.paragraphText(0), 'hé\u2026', 'painted cut text');
+  c.eq(cut.paragraphFullText(0), 'hé bold', 'logical text');
+  c.that(cut.paragraphTruncated(0) && cut.paragraphSpan(0).truncated, 'cut is truncated');
+  c.eq(cut.runText(0, cut.paragraphRuns(0).single), 'hé\u2026', 'runs slice the painted text');
+  // A single-run paragraph in the store text slab: its logical text shares that slab.
+  final storeSpans = Uint32List.fromList(spans)
+    ..[1] = 6..[2] = 3..[4] = 1..[7] = paragraphFlagStoreTextSlab << 8..[8] = 0..[9] = 9;
+  final storeRuns = Uint32List.fromList(runs.sublist(0, textRunWords))..[1] = 3;
+  final store = f.open(text: fontText, nodeToParagraph: n2p, paragraphs: storeSpans, paragraphRuns: storeRuns, paragraphText: paraText);
+  c.eq(store.paragraphText(0), 'hé', 'store-slab painted text');
+  c.eq(store.paragraphFullText(0), 'Inter,hé', 'store-slab logical text');
+  // The logical range is validated like the painted one.
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: Uint32List.fromList(cutSpans)..[9] = 99,
+          paragraphRuns: cutRuns, paragraphText: cutText), 'oob full text');
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: Uint32List.fromList(cutSpans)..[9] = 2,
+          paragraphRuns: cutRuns, paragraphText: cutText), 'mid-utf8 full text end');
 
   // Owner mismatch yields -1.
   final wrongOwner = Uint32List.fromList(spans)..[0] = 2 | (6 << 24);

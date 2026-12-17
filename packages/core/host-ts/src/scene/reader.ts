@@ -48,6 +48,7 @@ import { SceneValidationCache } from './validation_cache.ts';
 import { UTF8_DECODER, isValidUtf8 } from '../codec/utf8.ts';
 
 export type { ParagraphSpan, TextRun };
+export { isTruncated } from './paragraph_slabs.ts';
 export { SceneValidationCache };
 
 const ZERO_EPOCH = new Key64(0, 0);
@@ -185,6 +186,11 @@ export class SceneReader {
           if (tOff > slab.length || tLen > slab.length - tOff || !isBoundaryIn(slab, tOff) || !isBoundaryIn(slab, tOff + tLen)) {
             throw new SceneError('invalidParagraph', `paragraph ${p} text [${tOff}, +${tLen}) outside ${slab.length}`);
           }
+          const fOff = this.paras.getUint32(at + SPAN.fullTextOff, true);
+          const fLen = this.paras.getUint32(at + SPAN.fullTextLen, true);
+          if (fOff > slab.length || fLen > slab.length - fOff || !isBoundaryIn(slab, fOff) || !isBoundaryIn(slab, fOff + fLen)) {
+            throw new SceneError('invalidParagraph', `paragraph ${p} full text [${fOff}, +${fLen}) outside ${slab.length}`);
+          }
           if (rOff > this.paragraphRunCount || rLen > this.paragraphRunCount - rOff || (tLen === 0 && rLen > 0)) {
             throw new SceneError('invalidParagraph', `paragraph ${p} runs [${rOff}, +${rLen}) outside ${this.paragraphRunCount}`);
           }
@@ -303,14 +309,20 @@ export class SceneReader {
     return decodeParagraphSpan(this.paras, slot);
   }
 
-  /** Contiguous UTF-8 text of compiled paragraph `slot`. */
+  /** Painted UTF-8 text of compiled paragraph `slot` (the `text-overflow` cut while one applies). */
   paragraphText(slot: number): string {
-    if (!isIntIn(slot, 0, this.paragraphCount - 1)) throw new RangeError(`paragraph ${slot} outside ${this.paragraphCount}`);
-    const at = slot * SPAN.size;
-    const off = this.paras.getUint32(at + SPAN.textOff, true);
-    const len = this.paras.getUint32(at + SPAN.textLen, true);
-    const flags = this.paras.getUint8(at + SPAN.flags);
-    if ((flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, len);
+    const sp = this.paragraphSpan(slot);
+    return this.paragraphSlice(sp, sp.textOff, sp.textLen);
+  }
+
+  /** Logical (never truncated) text of compiled paragraph `slot`: what screen readers read. */
+  paragraphFullText(slot: number): string {
+    const sp = this.paragraphSpan(slot);
+    return this.paragraphSlice(sp, sp.fullTextOff, sp.fullTextLen);
+  }
+
+  private paragraphSlice(sp: ParagraphSpan, off: number, len: number): string {
+    if ((sp.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, len);
     const size = this.paragraphTextSlab.length;
     if (!(isIntIn(off, 0, size) && isIntIn(len, 0, size - off))) {
       throw new RangeError(`paragraphText [${off}, +${len}) outside (${size})`);
@@ -327,9 +339,7 @@ export class SceneReader {
   /** UTF-8 slice of `run` inside compiled paragraph `slot`. */
   runText(slot: number, run: TextRun): string {
     const sp = this.paragraphSpan(slot);
-    const off = sp.textOff + run.textOff;
-    if ((sp.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, run.textLen);
-    return UTF8_DECODER.decode(this.paragraphTextSlab.subarray(off, off + run.textLen));
+    return this.paragraphSlice(sp, sp.textOff + run.textOff, run.textLen);
   }
 
   /** Font-family list of `run` from `textSlab` (empty for default UI font). */

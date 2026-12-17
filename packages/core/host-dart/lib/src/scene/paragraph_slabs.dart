@@ -45,6 +45,8 @@ final class ParagraphSpan {
     required this.overflowWrap,
     required this.baseDirection,
     required this.flags,
+    required this.fullTextOff,
+    required this.fullTextLen,
   });
 
   final int ownerNodeId;
@@ -59,6 +61,15 @@ final class ParagraphSpan {
   final int overflowWrap;
   final int baseDirection;
   final int flags;
+
+  /// Byte offset of the logical (never truncated) text, in the same slab as [textOff].
+  final int fullTextOff;
+
+  /// Byte length of the logical text ([textLen] is the painted, possibly cut, text).
+  final int fullTextLen;
+
+  /// `true` while the painted text is a `text-overflow` cut of the logical text.
+  bool get truncated => textOff != fullTextOff || textLen != fullTextLen;
 }
 
 /// Decoded `NvTextRun` descriptor.

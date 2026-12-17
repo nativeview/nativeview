@@ -30,7 +30,9 @@ final class ValidationCacheTests: XCTestCase {
             overflow_wrap: 0,
             base_direction: 0,
             flags: 0,
-            _reserved: 0
+            _reserved: 0,
+            full_text_off: 0,
+            full_text_len: UInt32(paraText.count)
         )
         let run = NvTestTextRun(
             text_off: 0,
