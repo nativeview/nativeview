@@ -127,6 +127,7 @@ void test_font_variations() {
   TextStyle style{};
   NvTextRun plain{};
   plain.font_size = style.font_size;
+  plain.color = style.color;
   NvTextParagraphView single{};
   single.runs = &plain;
   single.run_count = 1u;
@@ -139,6 +140,10 @@ void test_font_variations() {
   style.font_features = 7u;
   CHECK(!paragraph_needs_runs(single, style));
   plain.font_size = 9.6f;
+  CHECK(paragraph_needs_runs(single, style));
+  plain.font_size = style.font_size;
+  // A list marker: one run in the `::marker` color, the node in the inherited text color.
+  plain.color = 0xFFE0A30Du;
   CHECK(paragraph_needs_runs(single, style));
 
   // Cap at 32 unique axes.
