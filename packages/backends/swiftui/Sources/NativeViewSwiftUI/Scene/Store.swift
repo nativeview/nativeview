@@ -270,6 +270,17 @@ public final class NvSceneStore: ObservableObject {
         let opacity = inheritedOpacity * t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
         let visible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
+        // `nv.transform` moves the node and its subtree (the Canvas paints it about the layout box).
+        // A translation moves the overlays with it; under a scale or rotation a native text view
+        // cannot follow, so the Canvas paints that subtree's text instead.
+        let transform = t.transform2D(i)
+        var translate = translate
+        var includeSelectable = includeSelectable
+        if transform != .identity {
+            translate.x += CGFloat(transform.translateX)
+            translate.y += CGFloat(transform.translateY)
+            if transform.scaleX != 1 || transform.scaleY != 1 || transform.rotateDeg != 0 { includeSelectable = false }
+        }
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let clipped = clip.map { rect.intersection($0) } ?? rect
         if visible && !clipped.isNull && clipped.width > 0 && clipped.height > 0 {

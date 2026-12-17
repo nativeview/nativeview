@@ -516,3 +516,19 @@ fn exiting_with_none_leaves_the_node_and_unmounts_at_once() {
     h.reconcile();
     assert!(h.items().is_empty());
 }
+
+#[test]
+fn exit_settled_by_the_hook_asks_the_surface_for_work() {
+    let (mut h, on) = show_harness(PresenceMode::Sync, Some(FadeOut::new().duration_ms(100)), MotionPreference::Full);
+    let card = h.items()[0];
+    h.set(on, false);
+    let waker = std::task::Waker::noop();
+    // A host reconciles only when the surface reports work (`poll_work`), as `libnv_runtime` does.
+    for _ in 0..30 {
+        h.tick(1.0 / 60.0);
+        if h.surface.poll_work(waker) {
+            h.reconcile();
+        }
+    }
+    assert!(!h.store().is_live(card), "the settled exit's unmount reached the surface");
+}
