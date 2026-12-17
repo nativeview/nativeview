@@ -52,7 +52,7 @@ impl KeyboardTier {
 pub struct ViewportSample {
     /// `window.innerWidth`.
     pub layout_width: f32,
-    /// `window.innerHeight`.
+    /// Layout viewport height surfaces are sized by (`100dvh`; `innerHeight` when unavailable).
     pub layout_height: f32,
     /// `visualViewport.height`.
     pub visual_height: f32,

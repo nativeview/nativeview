@@ -18,8 +18,10 @@ use super::{
 use crate::session::WebAppSession;
 use crate::wasm_wake::AsyncWakeHandle;
 
-/// Hidden fixed element whose padding resolves `env(safe-area-inset-*)`.
-const SAFE_AREA_PROBE_STYLE: &str = "position:fixed;inset:0;width:0;height:0;visibility:hidden;pointer-events:none;\
+/// Hidden fixed element whose padding resolves `env(safe-area-inset-*)` and whose height resolves
+/// `100dvh`, the layout height surfaces are sized by. `innerHeight` is not: iOS Safari 27 shrinks
+/// it when the keyboard opens while `100dvh` content keeps its height and the visual viewport pans.
+const PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:100dvh;visibility:hidden;pointer-events:none;\
      padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);\
      padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);";
 
@@ -58,7 +60,14 @@ impl EnvState {
     fn viewport_sample(&self) -> ViewportSample {
         let px = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let layout_width = px(self.window.inner_width());
-        let layout_height = px(self.window.inner_height());
+        let layout_height = self
+            .probe
+            .as_ref()
+            .and_then(|p| self.window.get_computed_style(p).ok().flatten())
+            .and_then(|style| style.get_property_value("height").ok())
+            .map(|h| parse_css_px(&h))
+            .filter(|h| *h > 0.0)
+            .unwrap_or_else(|| px(self.window.inner_height()));
         let (visual_height, visual_offset_top, visual_scale) = self
             .visual_viewport
             .as_ref()
@@ -279,7 +288,7 @@ fn install_safe_area_probe(window: &web_sys::Window) -> Option<web_sys::Element>
     let probe = doc.create_element("div").ok()?;
     let _ = probe.set_attribute("aria-hidden", "true");
     let _ = probe.set_attribute("data-nv-safe-area-probe", "1");
-    let _ = probe.set_attribute("style", SAFE_AREA_PROBE_STYLE);
+    let _ = probe.set_attribute("style", PROBE_STYLE);
     let host: web_sys::Node = doc
         .body()
         .map(JsCast::unchecked_into)

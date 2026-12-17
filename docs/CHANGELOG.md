@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web window environment and browser capabilities
+
+- The soft keyboard now reaches web apps: `use_keyboard_insets()`, `KeyboardAvoidingView`, `KeyboardStickyView` and `LengthExpr::KeyboardBottom` follow the browser keyboard like on native hosts. Overlaying keyboards report the part of the page they cover from `window.visualViewport`; browsers that resize the page above the keyboard report it with `os_adjusts_resize()` so sticky bottom UI does not pad twice. iOS Safari 27.0 pans the page instead of resizing it and still reports no keyboard; the tiered keyboard work in the backlog covers it.
+- Safe-area insets, keyboard insets and the preferred color scheme come from one browser source that sends the same window events as native hosts, seeded before the first frame.
+- Every NV web page declares `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">` and `<meta name="color-scheme" content="light dark">`. `viewport-fit=cover` makes `env(safe-area-inset-*)` report real insets on iPhones; declaring the color scheme keeps Safari from recoloring NV pages. SSR, static generation, streaming shells and `nv new` emit the tags from `nativeview_tables::document_head`.
+- The web shell and base stylesheet size the page with `100dvh`, so the surface follows the visible viewport when the keyboard opens. The web shell sets the document's `color-scheme` to the app's pinned theme.
+- `nativeview_backend_web::web_caps()` detects browser features once per document (CSS anchors, `corner-shape`, `border-shape`, `clip-path: shape()`, popovers, `closedby`, `CloseWatcher`, VirtualKeyboard, `moveBefore`, scroll events, and more) and lists them on `document.__nvHost.caps` for devtools.
+
 ## Experimental Apple `.chrono-timeline` widget compiler
 
 - Added an opt-in experimental compiler (`packages/modules/widgets/chrono-archive`, strictly isolated from App Store widget targets) that compiles laid-out `NvSceneView` trees directly into Apple `.chrono-timeline` `DisplayList` Protobuf archives, including `nv.motion` continuous `@keyframes` animations, `nv.chrono.effect` 3D perspective / live backdrop refraction / variable blur / metaballs, vector controls, and `ArchivableButtonAppIntentModifier` / `ArchivableLinkModifier` hotspots.
