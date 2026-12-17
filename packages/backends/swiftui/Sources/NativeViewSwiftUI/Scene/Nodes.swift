@@ -169,22 +169,22 @@ public struct NvRuntimeTables {
         return (entry.component, table, row)
     }
 
-    /// Single bitmask check whether node `index` is realized by a registered `OverlayComponent`.
+    /// Bitmask check whether node `index` is realized by a registered `OverlayComponent` (its
+    /// primary table, else an attached modifier table).
     @inline(__always)
     public func hasRegisteredOverlayComponent(_ index: Int) -> Bool {
         guard let boundComponents, let row = scene.row(index) else { return false }
-        return boundComponents.hasOverlaySlot(row.primary_slot)
+        return boundComponents.overlaySlot(primarySlot: row.primary_slot, tableSet: row.table_set) != nil
     }
 
-    /// O(1) `primary_slot` lookup returning the registered `OverlayComponent`, its `TableReader`,
-    /// and its row index for node `index`.
+    /// O(1) slot lookup returning the registered `OverlayComponent`, its `TableReader`, and its row
+    /// index for node `index` (`BoundComponentSlots.overlaySlot`).
     @inline(__always)
     public func registeredOverlayComponent(
         at index: Int
     ) -> (component: any NvSwiftUIOverlayComponent, table: TableReader, row: Int)? {
-        guard let boundComponents, let nodeRow = scene.row(index) else { return nil }
-        let slot = nodeRow.primary_slot
-        guard boundComponents.hasOverlaySlot(slot),
+        guard let boundComponents, let nodeRow = scene.row(index),
+              let slot = boundComponents.overlaySlot(primarySlot: nodeRow.primary_slot, tableSet: nodeRow.table_set),
               let entry = boundComponents.overlayEntry(forSlot: slot),
               let table = scene.table(entry.tableIndex),
               let row = scene.tableRow(table, forNode: index)

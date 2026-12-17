@@ -226,6 +226,17 @@ public struct BoundComponentSlots: @unchecked Sendable {
         primarySlot < 64 ? (overlayMaskLo & (UInt64(1) &<< primarySlot)) != 0
                          : primarySlot < 128 && (overlayMaskHi & (UInt64(1) &<< (primarySlot - 64))) != 0
     }
+    /// The overlay component realizing a node with `primarySlot` and table bitset `tableSet`: its
+    /// primary table's, else the lowest-slot registered table attached to it (a modifier table
+    /// such as `nv.context_menu`, which never becomes primary), like the Apple host's view-bitset match.
+    @inline(__always)
+    public func overlaySlot(primarySlot: UInt8, tableSet: (UInt32, UInt32, UInt32, UInt32)) -> UInt8? {
+        if hasOverlaySlot(primarySlot) { return primarySlot }
+        let lo = (UInt64(tableSet.0) | UInt64(tableSet.1) << 32) & overlayMaskLo
+        if lo != 0 { return UInt8(lo.trailingZeroBitCount) }
+        let hi = (UInt64(tableSet.2) | UInt64(tableSet.3) << 32) & overlayMaskHi
+        return hi != 0 ? UInt8(64 + hi.trailingZeroBitCount) : nil
+    }
     @inline(__always)
     public func overlayEntry(forSlot primarySlot: UInt8) -> (component: any NvSwiftUIOverlayComponent, tableIndex: Int)? {
         let i = Int(primarySlot); return i < overlaySlots.count ? overlaySlots[i] : nil

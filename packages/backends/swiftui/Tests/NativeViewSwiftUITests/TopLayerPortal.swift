@@ -242,6 +242,40 @@ final class NvTopLayerPortalTests: XCTestCase {
     }
     #endif
 
+    /// A modifier table (attached, never primary: `nv.context_menu`) is realized by its overlay
+    /// component like a primary one, and a node's primary table wins over an attached one.
+    func testOverlayComponentsRealizeAttachedModifierTables() throws {
+        let attachedKey = Key64.of("nv.test.attached_modifier")
+        final class Attached: NvSwiftUIOverlayComponent, @unchecked Sendable {
+            let key: Key64
+            init(_ key: Key64) { self.key = key }
+            var tableKey: Key64 { key }
+            func makeDescriptor(
+                tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
+                nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
+            ) -> NvAnyOverlayDescriptor? {
+                NvAnyOverlayDescriptor(id: nodeId, tableKey: key, frame: borderBox, visibleClip: visibleClip, opacity: opacity, payload: "attached")
+            }
+            @MainActor func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView { AnyView(EmptyView()) }
+        }
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 300, height: 200))
+        let card = b.node(parent: root, rect: CGRect(x: 10, y: 10, width: 200, height: 80))
+        b.sparse(attachedKey, words: 1, defaults: [0], card)  // attached only: primary stays none
+        let both = b.node(parent: root, rect: CGRect(x: 10, y: 100, width: 100, height: 30))
+        b.sparse(attachedKey, words: 1, defaults: [0], both)
+        b.sparse(mockControlKey, words: 2, defaults: [0, 0], both, primary: true)
+        b.setChildren(root, [card, both])
+        MockRuntime.shared.scene = b
+        let controller = try NvSurfaceController(
+            getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil,
+            components: NvSwiftUIComponentRegistry(overlays: [Attached(attachedKey), MockOverlayControlComponent()]))
+        controller.store.sync()
+        let byId = Dictionary(uniqueKeysWithValues: controller.store.layeredSceneOverlays().backgroundOverlays.map { ($0.id, $0.tableKey) })
+        XCTAssertEqual(byId[card], attachedKey, "the attached modifier table mounts its overlay")
+        XCTAssertEqual(byId[both], mockControlKey, "the primary table wins")
+    }
+
     func testCloseKeysAreForwardedAsDownAndUpToTheFocusedNodeAndNeverCloseInTheHost() {
         let esc = CloseRequestKey.escape
         var mark = 0
