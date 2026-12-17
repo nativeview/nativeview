@@ -58,8 +58,9 @@
 //!
 //! See the [Motion guides](https://nativeview.org/docs/modules/motion) (`docs/` in this crate)
 //! for feature flags (`style`, `view`, `gestures`), keyframes, scroll-driven animations,
-//! `Presence`, FLIP layout & shared-element transitions, `MotionValue` / `DragConfig` /
-//! `Timeline`, reduced-motion policies, and headless testing.
+//! `Presence`, FLIP layout & shared-element transitions, content transitions (rolling digits with
+//! `content::TransitionText`), `MotionValue` / `DragConfig` / `Timeline`, reduced-motion
+//! policies, and headless testing.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -73,6 +74,7 @@ mod clock;
 pub(crate) mod devtools;
 #[cfg(feature = "compositor")]
 pub mod compositor;
+pub mod content;
 mod declarative;
 pub mod drag;
 pub mod engine;
@@ -139,7 +141,7 @@ pub use presence::{
     ZoomOut,
 };
 #[cfg(feature = "view")]
-pub use presence::{entering_modifier, exiting_modifier, Presence, PresenceMode};
+pub use presence::{entering_modifier, exiting_modifier, exiting_with_modifier, Presence, PresenceMode};
 pub use projection::{
     write_layout_projection, LayoutAnimMode, LayoutProjection, ProjectionEngine,
     ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedLayer, SharedTransitionMode,
@@ -170,6 +172,9 @@ mod mdx_doctests {
 
     #[doc = include_str!("../docs/layout-and-presence.mdx")]
     pub struct LayoutAndPresenceMdx;
+
+    #[doc = include_str!("../docs/content-transitions.mdx")]
+    pub struct ContentTransitionsMdx;
 
     #[doc = include_str!("../docs/testing-and-platforms.mdx")]
     pub struct TestingAndPlatformsMdx;

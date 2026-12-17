@@ -467,6 +467,8 @@ pub fn Balance() -> impl View {
 }
 ```
 
+To animate the amount when it changes (changed digits roll up or down, the others stay), build it with `TransitionText` from `nativeview-motion` instead; it takes the same styles, with the cents as a second segment. See [Content Transitions](/modules/motion/content-transitions).
+
 On the web the features become `font-feature-settings`, and superscripts become `vertical-align` with the same size and offset. A superscript keeps the height of its line on Skia, Flutter and Windows; the native text engines of iOS, macOS, Android, GTK and Qt may make a line taller when a superscript or subscript reaches beyond it.
 
 ## Filters & Backdrop Filters

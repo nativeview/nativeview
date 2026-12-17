@@ -1,0 +1,91 @@
+---
+title: "Content Transitions"
+description: "Animate text when its content changes: rolling digits for counters and balances, in-place character fades, and whole-text cross-fades."
+order: 3
+---
+
+# Content Transitions
+
+`TransitionText` (`feature = "view"`) is a text that animates when its content changes, like SwiftUI's `.contentTransition(.numericText())` or NumberFlow on the web. Characters that stay the same do not move; characters that change animate one after the other.
+
+```rust
+# #[cfg(feature = "view")]
+# fn main() {
+use nativeview_motion::content::{ContentTransition, TransitionText};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::ReactiveSurface;
+
+let _store = ReactiveSurface::render_to_store(|| {
+    let pence = LocalSignal::new(3250u32);
+    TransitionText::new(move || format!("£{}", pence.get() / 100), ContentTransition::numeric())
+        .segment(move || format!(".{:02}", pence.get() % 100), TypedStyle::new().superscript())
+        .value(move || f64::from(pence.get()))
+        .style(TypedStyle::new().font_size(44.0).font_weight(700).tabular_nums())
+        .test_id("balance")
+});
+# }
+# #[cfg(not(feature = "view"))]
+# fn main() {}
+```
+
+When `pence` goes from `3250` to `4725`, the text changes from `£32.50` to `£47.25`: the `3`, `2`, `5` and `0` roll up and are replaced by `4`, `7`, `2` and `5`, starting with the cents; `£` and `.` stay where they are.
+
+## Transition kinds
+
+| Constructor | What a change does |
+| :--- | :--- |
+| `ContentTransition::numeric()` | Each changed digit rolls by one line: the old digit leaves upwards while the new one comes from below when the number grows, and the other way round when it shrinks. Characters that appear or disappear fade. |
+| `ContentTransition::interpolate()` | Each changed character fades from the old glyph to the new one in place. |
+| `ContentTransition::opacity()` | The old text fades out while the new text fades in, as a whole. |
+| `ContentTransition::identity()` | No animation. |
+
+`.direction(NumericDirection::Up)` or `NumericDirection::Down` fixes the roll direction (a countdown, for example). With the default `NumericDirection::Auto`, the direction comes from `.value(...)` when you pass the number the text shows; without it, the digits of the old and new text are compared, with a leading `-` or `−` making a number negative. Comparing digits only works when the number of fraction digits stays the same, as in currency amounts, so pass `.value(...)` for numbers such as `9.99` → `10.5`.
+
+## Segments
+
+A `TransitionText` is a row of segments. `TransitionText::new(text, transition)` creates the first segment; `.segment(text, style)` adds one drawn with an extra style, for example superscript cents. Each segment is compared with its own previous content, so the cents never trade places with the whole amount. `.style(...)` styles the whole text: font, size, weight, color, and the flex alignment of the row.
+
+## How characters are matched
+
+The text is split into grapheme clusters (an emoji with skin tone or a flag is one character). For `numeric()`, the part from the first to the last digit is matched by place value, from the right: units with units, tens with tens. So `999` → `1,000` rolls the three nines into zeros and fades in `1` and `,`, and the currency sign before the number and any unit after it are matched as ordinary text. `interpolate()` matches the characters that stay the same and replaces the others in place.
+
+Some texts are animated as a whole, as with `opacity()`: text containing right-to-left letters or bidirectional control characters (their characters are reordered on screen, so they cannot be laid out one by one), and text longer than `MAX_ALIGNED_GRAPHEMES` (96) characters.
+
+`GlyphDiff` does the matching and can be used on its own:
+
+```rust
+use nativeview_motion::content::{GlyphDiff, SlotAlignment, SlotChange};
+
+let mut diff = GlyphDiff::new(SlotAlignment::Numeric);
+diff.update("£9.99");
+diff.update("£10.00");
+let changes: Vec<(&str, SlotChange)> = diff.slots().iter().map(|s| (diff.glyph(s), s.change)).collect();
+assert_eq!(
+    changes,
+    [
+        ("£", SlotChange::Kept),
+        ("1", SlotChange::Inserted),
+        ("0", SlotChange::Replaced),
+        (".", SlotChange::Kept),
+        ("0", SlotChange::Replaced),
+        ("0", SlotChange::Replaced),
+    ]
+);
+```
+
+## Timing
+
+Transitions use `SpringSpec::snappy()` by default. `.spring(spec)` picks another spring; `.duration_ms(ms)` with `.easing(curve)` uses a timed curve instead. Changed characters start `.stagger_ms(ms)` apart (35 ms by default) from the right, so the smallest digits move first; `.stagger(StaggerSpec)` changes the order or adds a leading delay. A new change that arrives while characters are still moving takes over from where they are: a digit that is leaving and comes back returns from its current position.
+
+## Width changes
+
+Each character is laid out on its own. When a change makes the text wider or narrower (a new digit, or a `1` replacing an `8` with proportional figures), the characters that stay glide to their new positions. Use `.tabular_nums()` when the width should not change at all. Because characters are laid out separately, kerning and ligatures between neighbouring characters do not apply.
+
+## Accessibility and reduced motion
+
+Assistive technology reads the whole current text as the label of the row, once per change; the characters in flight are hidden from it. When the user asks for reduced motion, nothing moves: changed characters cross-fade in place.
+
+## Platforms
+
+`TransitionText` is built from `Presence`, enter/exit poses and FLIP layout, so it runs wherever those run: the native hosts with `install_tick_hooks`, Skia and the terminal with `MotionDriver`, and the web with `MotionWebSystem` (see [Reduced Motion, Platforms & Headless Testing](/modules/motion/testing-and-platforms)).

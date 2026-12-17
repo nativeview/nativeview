@@ -5,4 +5,4 @@ mod c_abi;
 #[cfg(feature = "view")]
 mod settle;
 #[cfg(feature = "view")]
-mod view;
+pub(crate) mod view;

@@ -6943,6 +6943,7 @@ dependencies = [
  "nativeview-compositor",
  "nativeview-engine",
  "nativeview-gestures",
+ "nativeview-interop",
  "nativeview-layout",
  "nativeview-motion",
  "nativeview-physics",
@@ -6954,6 +6955,8 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-workspace-hack",
+ "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]

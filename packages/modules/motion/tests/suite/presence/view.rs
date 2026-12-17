@@ -479,3 +479,40 @@ fn pop_layout_pins_a_root_mounted_after_the_child_once_it_is_laid_out() {
     h.set(on, true);
     assert_eq!(position(&h), Position::Static, "flow restored");
 }
+
+#[test]
+fn exiting_with_builds_the_exit_when_it_begins() {
+    let (cap, out) = slot();
+    let distance = Rc::new(Cell::new(10.0f32));
+    let d = Rc::clone(&distance);
+    let mut h = Harness::new(MotionPreference::Full, move || {
+        let on = Signal::new(true);
+        cap.set(Some(on));
+        container(Presence::show(PresenceMode::Sync, on, move || {
+            let d = Rc::clone(&d);
+            Node::new().exiting_with(move || Some(SlideOutLeft::by(d.get()).duration_ms(100).into()))
+        }))
+    });
+    let on = out.get().expect("signal");
+    let card = h.items()[0];
+    distance.set(42.0);
+    h.set(on, false);
+    let (pose, _) = read_presence_motion(h.store(), card).and_then(|p| p.exit).expect("exit pose written at exit");
+    assert_eq!(pose.transform.map(|t| t.translate_x), Some(-42.0), "built with the state at exit time");
+    h.frames(12);
+    assert!(h.items().is_empty());
+}
+
+#[test]
+fn exiting_with_none_leaves_the_node_and_unmounts_at_once() {
+    let (cap, out) = slot();
+    let mut h = Harness::new(MotionPreference::Full, move || {
+        let on = Signal::new(true);
+        cap.set(Some(on));
+        container(Presence::show(PresenceMode::Sync, on, || Node::new().exiting_with(|| None)))
+    });
+    let on = out.get().expect("signal");
+    h.set(on, false);
+    h.reconcile();
+    assert!(h.items().is_empty());
+}

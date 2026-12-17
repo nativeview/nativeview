@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Content transitions: rolling digits (`TransitionText`)
+
+- `nativeview_motion::content`: `ContentTransition` (`numeric()` rolls changed digits up or down, `interpolate()` fades changed characters in place, `opacity()` cross-fades the whole text, `identity()`), with spring or curve timing, a stagger from the right (35 ms) and `NumericDirection::{Auto, Up, Down}`; `Auto` compares the values passed with `.value(..)`, else the digits (`counts_up`).
+- `GlyphDiff` aligns successive texts into stable grapheme slots (kept / replaced / inserted / removed): the digits of a number by place value from the right (`999` → `1,000` rolls three digits and inserts `1,`), the text around it by edit distance; right-to-left text and texts over 96 graphemes are one slot.
+- `TransitionText` (feature `view`) composes the animation from existing primitives instead of new host code: one `Presence` per character slot, each glyph a one-cell grid item with a roll pose (skipped under reduced motion) and a fade pose (kept, so reduced motion cross-fades), `.layout_position()` FLIP for characters that move when the width changes, and a vertical `overflow: clip` per slot (odometer). Each glyph is its own paragraph with a zero-width strut, so segments (superscript cents) share one baseline. Assistive technology reads the container's label (the final text) once per change; characters are hidden.
+- `Presence`: `.exiting_with(|| Option<EnterExitPreset>)` builds an exit when it begins (the roll direction is only known then); `None` leaves the node as it is.
+- Kitchen sink: the OpenType typography balance rolls (`+1p`, `+£2.50`, `−£2.50`, `Next amount`, tabular and proportional figures, superscript cents); Motion showcase: a content card with a Skia pixel test; web probe `hosts/web-shell/e2e/kitchen_sink/content_transition_probe.mjs`.
+- Docs: Motion guide "Content Transitions", styling guide pointer.
+
 ## Windows live verification fixes (Direct2D, 2026-12-17)
 
 Running the kitchen sink on Windows 11 (scale 2) in the Direct2D shell, side by side with the Skia shell and Edge, found and fixed:

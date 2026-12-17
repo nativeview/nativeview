@@ -25,7 +25,7 @@ use nativeview_view::{table_cleanup, table_effect, IntoProp, LeafNode, Modifier,
 use nativeview_abi::ColorRgba;
 
 use crate::value::{MotionChannel, MotionValue, MotionValueType};
-use crate::presence::{entering_modifier, exiting_modifier};
+use crate::presence::{entering_modifier, exiting_modifier, exiting_with_modifier};
 use crate::projection::{layout_id_modifier, layout_modifier, layout_spring_modifier};
 #[cfg(feature = "gestures")]
 use crate::{
@@ -277,6 +277,11 @@ pub trait NodeMotionExt: Sized {
     /// node's `animations` field.
     fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self;
 
+    /// Like [`Self::exiting`], with the preset built by `build` when the exit begins (so it can
+    /// depend on state that changed after the node mounted, e.g. which way a counter moved);
+    /// `None` leaves the node as it is while the rest of the child exits.
+    fn exiting_with(self, build: impl Fn() -> Option<EnterExitPreset> + 'static) -> Self;
+
     /// Animates the node's position and size whenever its laid-out box changes
     /// ([`LayoutAnimMode::Bounds`]).
     #[inline]
@@ -388,6 +393,11 @@ macro_rules! impl_node_motion_ext {
             #[inline]
             fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self {
                 self.with(exiting_modifier(preset))
+            }
+
+            #[inline]
+            fn exiting_with(self, build: impl Fn() -> Option<EnterExitPreset> + 'static) -> Self {
+                self.with(exiting_with_modifier(build))
             }
 
             #[inline]

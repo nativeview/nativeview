@@ -9,6 +9,8 @@ mod app_hooks;
 mod c_abi_declarative_runtime;
 mod choreography;
 mod compositor_offload;
+#[cfg(feature = "view")]
+mod content;
 mod resource_channels;
 mod declarative_edge_cases;
 mod declarative_runtime;

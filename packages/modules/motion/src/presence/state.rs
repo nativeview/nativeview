@@ -12,10 +12,14 @@ use nativeview_reactive::SharedSignal;
 use nativeview_store::{Length, NodeId, Transaction};
 use nativeview_tables::tables::{Accessibility, Interaction, Layout, PointerEvents, Position, Visual};
 
+use super::presets::EnterExitPreset;
 use super::resource::{update_presence_motion, ExitToken};
 use super::settle::{forget_exit, on_exit_settled};
 use crate::keyframes::AnimationSpec;
 use crate::table::write_animations;
+
+/// Builds a node's exit preset when its exit begins (`.exiting_with`; `None`: no exit).
+pub(super) type ExitPresetFn = Rc<dyn Fn() -> Option<EnterExitPreset>>;
 
 /// One `.entering` / `.exiting` node of a presence child.
 struct PresenceNode {
@@ -23,6 +27,7 @@ struct PresenceNode {
     has_exit: bool,
     enter_keyframes: Option<AnimationSpec>,
     exit_keyframes: Option<AnimationSpec>,
+    exit_preset: Option<ExitPresetFn>,
     pending: Option<(ExitToken, Arc<AtomicBool>)>,
 }
 
@@ -56,6 +61,7 @@ impl EntryShared {
                 has_exit: false,
                 enter_keyframes: None,
                 exit_keyframes: None,
+                exit_preset: None,
                 pending: None,
             });
             nodes.len() - 1
@@ -68,6 +74,16 @@ impl EntryShared {
         self.with_node(node, |n| {
             n.has_exit = true;
             n.exit_keyframes = keyframes;
+            n.exit_preset = None;
+        });
+    }
+
+    /// Registers `node`'s exit, built by `preset` each time the exit begins.
+    pub(super) fn register_exit_with(&self, node: NodeId, preset: ExitPresetFn) {
+        self.with_node(node, |n| {
+            n.has_exit = true;
+            n.exit_keyframes = None;
+            n.exit_preset = Some(preset);
         });
     }
 
@@ -100,6 +116,15 @@ impl EntryShared {
         for n in self.nodes.borrow_mut().iter_mut() {
             if !n.has_exit || !tx.store().is_live(n.node) {
                 continue;
+            }
+            if let Some(build) = &n.exit_preset {
+                let preset = build();
+                n.exit_keyframes = preset.as_ref().and_then(EnterExitPreset::animation);
+                let exit = preset.as_ref().and_then(|p| p.as_pose().map(|pose| (pose, p.spec)));
+                update_presence_motion(tx, n.node, |p| p.exit = exit);
+                if preset.is_none() {
+                    continue;
+                }
             }
             let token = ExitToken::next();
             let done = Arc::new(AtomicBool::new(false));

@@ -19,7 +19,7 @@ use nativeview_view::{
 
 use super::presets::{EnterExitPreset, PresetMotion};
 use super::resource::update_presence_motion;
-use super::state::{EntryCx, EntryShared, RootSnapshot};
+use super::state::{EntryCx, EntryShared, ExitPresetFn, RootSnapshot};
 use crate::table::{write_animations, write_starting_pose};
 
 /// How [`Presence`] sequences exiting and entering children.
@@ -399,50 +399,65 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
     }
 }
 
-/// `.entering(...)` / `.exiting(...)` modifier.
-pub struct PresenceModifier {
-    preset: EnterExitPreset,
-    exit: bool,
+/// `.entering(...)` / `.exiting(...)` / `.exiting_with(...)` modifier.
+pub struct PresenceModifier(PresenceMotionKind);
+
+enum PresenceMotionKind {
+    Enter(EnterExitPreset),
+    Exit(EnterExitPreset),
+    ExitWith(ExitPresetFn),
 }
 
 /// `.entering(preset)` modifier (usable in a `ModifierList`).
 #[inline]
 pub fn entering_modifier(preset: impl Into<EnterExitPreset>) -> PresenceModifier {
-    PresenceModifier { preset: preset.into(), exit: false }
+    PresenceModifier(PresenceMotionKind::Enter(preset.into()))
 }
 
 /// `.exiting(preset)` modifier (usable in a `ModifierList`).
 #[inline]
 pub fn exiting_modifier(preset: impl Into<EnterExitPreset>) -> PresenceModifier {
-    PresenceModifier { preset: preset.into(), exit: true }
+    PresenceModifier(PresenceMotionKind::Exit(preset.into()))
+}
+
+/// `.exiting_with(build)` modifier (usable in a `ModifierList`): `build` runs each time the exit
+/// begins, so the exit can depend on what changed since the node mounted (e.g. which way a
+/// counter moved); `None` leaves the node as it is.
+#[inline]
+pub fn exiting_with_modifier(build: impl Fn() -> Option<EnterExitPreset> + 'static) -> PresenceModifier {
+    PresenceModifier(PresenceMotionKind::ExitWith(Rc::new(build)))
 }
 
 impl Modifier for PresenceModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let spec = self.preset.spec;
         // The presence child entry this node reports to (exits and keyframe entries only).
-        let entry = match (&self.preset.motion, self.exit) {
-            (PresetMotion::Pose(pose), false) => {
-                write_starting_pose(&mut cx.tx, node, Some(*pose));
-                update_presence_motion(&mut cx.tx, node, |p| p.enter = Some(spec));
-                None
-            }
-            (PresetMotion::Keyframes(_), false) => self.preset.animation().and_then(|anim| {
-                write_animations(&mut cx.tx, node, core::slice::from_ref(&anim));
-                let EntryCx(e) = try_use_context::<EntryCx>()?;
-                e.register_enter_keyframes(node, anim);
-                Some(e)
-            }),
-            (motion, true) => {
-                if let PresetMotion::Pose(pose) = motion {
-                    let pose = *pose;
-                    update_presence_motion(&mut cx.tx, node, |p| p.exit = Some((pose, spec)));
+        let entry = match self.0 {
+            PresenceMotionKind::Enter(preset) => match &preset.motion {
+                PresetMotion::Pose(pose) => {
+                    write_starting_pose(&mut cx.tx, node, Some(*pose));
+                    update_presence_motion(&mut cx.tx, node, |p| p.enter = Some(preset.spec));
+                    None
+                }
+                PresetMotion::Keyframes(_) => preset.animation().and_then(|anim| {
+                    write_animations(&mut cx.tx, node, core::slice::from_ref(&anim));
+                    let EntryCx(e) = try_use_context::<EntryCx>()?;
+                    e.register_enter_keyframes(node, anim);
+                    Some(e)
+                }),
+            },
+            PresenceMotionKind::Exit(preset) => {
+                if let Some(pose) = preset.as_pose() {
+                    update_presence_motion(&mut cx.tx, node, |p| p.exit = Some((pose, preset.spec)));
                 }
                 try_use_context::<EntryCx>().map(|EntryCx(e)| {
-                    e.register_exit(node, self.preset.animation());
+                    e.register_exit(node, preset.animation());
                     e
                 })
             }
+            PresenceMotionKind::ExitWith(build) => try_use_context::<EntryCx>().map(|EntryCx(e)| {
+                e.register_exit_with(node, build);
+                e
+            }),
         };
         if let Some(e) = entry {
             on_cleanup(move || e.unregister(node));

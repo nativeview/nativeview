@@ -330,3 +330,51 @@ fn drag_rubber_bands_and_snaps_to_detents() {
     fx.settle();
     assert!((knob_x(&mut fx) - DETENTS[0]).abs() < 1.5, "momentum projects onto the first detent");
 }
+
+/// Rows of `crop` with any pixel brighter than the card background (glyph ink).
+fn ink_rows(crop: &StageFrame) -> Vec<u32> {
+    (0..crop.height)
+        .filter(|&y| {
+            (0..crop.width).any(|x| {
+                let i = ((y * crop.width + x) * 4) as usize;
+                crop.rgba[i..i + 3].iter().any(|&c| c > 140)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn rolling_balance_moves_changed_digits_and_settles_on_the_new_amount() {
+    let mut fx = Fx::new();
+    let rest = fx.crop("content-balance");
+    assert!(!ink_rows(&rest).is_empty(), "the balance is drawn");
+    fx.png("content-0-rest");
+
+    // £32.50 → £35.00: three digits roll up, staggered from the right.
+    fx.press("content-add");
+    fx.frames(4);
+    let early = fx.crop("content-balance");
+    fx.png("content-1-early");
+    fx.frames(4);
+    let mid = fx.crop("content-balance");
+    fx.png("content-2-mid");
+    assert_ne!(early.rgba, rest.rgba, "digits move on the first frames");
+    assert_ne!(mid.rgba, early.rgba, "and keep moving");
+    fx.settle();
+    let done = fx.crop("content-balance");
+    fx.png("content-3-done");
+    assert_ne!(done.rgba, rest.rgba, "a new amount");
+    assert_eq!(ink_rows(&done), ink_rows(&rest), "settled digits sit on the same lines as before");
+
+    // £999.99 → £1,000.00: a digit and the grouping separator appear, the others roll.
+    fx.press("content-almost");
+    fx.settle();
+    let before = fx.rect("content-balance");
+    fx.press("content-add-penny");
+    fx.frames(6);
+    fx.png("content-4-grouping-mid");
+    fx.settle();
+    fx.png("content-5-grouping-done");
+    let after = fx.rect("content-balance");
+    assert!(after.width > before.width, "two more characters: {before:?} → {after:?}");
+}

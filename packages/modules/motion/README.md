@@ -74,8 +74,9 @@ fn main() {
 
 See the [Motion guides](https://nativeview.org/docs/modules/motion) (`docs/` in this crate)
 for feature flags (`style`, `view`, `gestures`), keyframes, scroll-driven animations,
-`Presence`, FLIP layout & shared-element transitions, `MotionValue` / `DragConfig` /
-`Timeline`, reduced-motion policies, and headless testing.
+`Presence`, FLIP layout & shared-element transitions, content transitions (rolling digits with
+`content::TransitionText`), `MotionValue` / `DragConfig` / `Timeline`, reduced-motion
+policies, and headless testing.
 
 ## License
 

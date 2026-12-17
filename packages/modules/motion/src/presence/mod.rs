@@ -33,4 +33,4 @@ pub use resource::{
 };
 pub use settle::{forget_exit, is_exit_pending, on_exit_settled, settle_exit};
 #[cfg(feature = "view")]
-pub use view::{entering_modifier, exiting_modifier, Presence, PresenceMode};
+pub use view::{entering_modifier, exiting_modifier, exiting_with_modifier, Presence, PresenceMode};

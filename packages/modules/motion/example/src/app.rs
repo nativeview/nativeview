@@ -11,6 +11,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, table_effect, view, AnyView, AriaProps, ScrollProps, View};
 
+use crate::content_card::ContentCard;
 use crate::drag_timeline_card::DragTimelineCard;
 use crate::keyframes_card::KeyframesCard;
 use crate::presence_card::PresenceCard;
@@ -227,6 +228,8 @@ pub fn MotionShowcaseApp() -> impl View {
                 SharedElementsCard()
 
                 DragTimelineCard()
+
+                ContentCard()
 
                 Node(
                     style: TypedStyle::row()

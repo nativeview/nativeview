@@ -1,4 +1,5 @@
 index = "Overview"
 getting-started = "Springs, Transitions & Keyframes"
 layout-and-presence = "Presence, Layout & Shared Elements"
+content-transitions = "Content Transitions"
 testing-and-platforms = "Reduced Motion, Platforms & Headless Testing"
