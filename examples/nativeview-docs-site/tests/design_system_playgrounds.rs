@@ -21,21 +21,21 @@ fn playgrounds_theme_studio_context_menu_and_headless_forms_are_interactive() {
     // 2. ContextMenu playground on /docs/modules/context-menu
     let mut cm = InteractiveHarness::mount("/docs/modules/context-menu");
     assert!(cm.maybe_find("pg-cm-root").is_some());
-    assert!(cm.text_of("pg-cm-pin-badge").contains("Pinned: On"));
+    assert_eq!(cm.text_of("pg-cm-pinned"), "On");
     cm.press("pg-cm-open-btn");
     assert!(cm.maybe_find("pg-cm-content").is_some());
     cm.press("pg-cm-item-pin");
-    assert!(cm.text_of("pg-cm-pin-badge").contains("Pinned: Off"));
+    assert_eq!(cm.text_of("pg-cm-pinned"), "Off");
     assert!(
         cm.maybe_find("pg-cm-content").is_some(),
         "KEEPS_MENU_PRESENTED keeps menu open"
     );
     cm.press("pg-cm-item-delete");
-    assert!(cm.text_of("pg-cm-action-badge").contains("Delete"));
+    assert_eq!(cm.text_of("pg-cm-last-action"), "Delete");
     assert!(cm.maybe_find("pg-cm-content").is_none());
-    cm.press("pg-cm-policy-native");
-    assert!(cm.text_of("pg-cm-policy-badge").contains("Native"));
-    assert!(cm.text_of("pg-cm-mode-badge").contains("Native (nv.context_menu)"));
+    assert_eq!(cm.text_of("pg-cm-mode"), "Custom overlay");
+    cm.press("pg-cm-policy-option-native");
+    assert_eq!(cm.text_of("pg-cm-mode"), "Native menu", "the readout shows what the policy resolved to");
 
     // 3. Headless Forms playground on /docs/guides/primitives
     let mut hf = InteractiveHarness::mount("/docs/guides/primitives");

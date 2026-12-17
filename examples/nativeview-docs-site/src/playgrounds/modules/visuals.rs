@@ -6,15 +6,12 @@ use nativeview_reactive::LocalSignal;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture};
-use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ChartView, use_theme,
-};
+use nativeview_docs::{DemoPanel, DemoStat, demo_choice, demo_toggle};
+use nativeview_ui::{ChartView, use_theme};
 use nativeview_view::modifier::table_effect;
-use nativeview_view::{AnyView, Node, View, component, view};
+use nativeview_view::{Node, View, component};
 
 use crate::playgrounds::canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
-
-use super::{card_style, demo_root, header_row_style, row_wrap_style};
 
 // ---------------------------------------------------------------------------
 // 14. module-charts
@@ -89,57 +86,30 @@ pub fn ModuleChartsDemo() -> impl View {
     let mode = LocalSignal::new(ChartMode::Bar);
     let show_grid = LocalSignal::new(true);
 
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Badge(
-                test_id: "pg-mod-charts-mode",
-                label: move || format!("Kind: {}", mode.get().label()),
-                variant: BadgeVariant::Accent,
-            )
-            Node(style: TypedStyle::row().gap(6.0)) {
-                Button(
-                    test_id: "pg-mod-charts-bar",
-                    variant: move || if mode.get() == ChartMode::Bar { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| mode.set(ChartMode::Bar),
-                ) { Text("Bar") }
-                Button(
-                    test_id: "pg-mod-charts-line",
-                    variant: move || if mode.get() == ChartMode::Line { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| mode.set(ChartMode::Line),
-                ) { Text("Line") }
-                Button(
-                    test_id: "pg-mod-charts-area",
-                    variant: move || if mode.get() == ChartMode::Area { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| mode.set(ChartMode::Area),
-                ) { Text("Area") }
-                Button(
-                    test_id: "pg-mod-charts-stacked",
-                    variant: move || if mode.get() == ChartMode::StackedBar { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| mode.set(ChartMode::StackedBar),
-                ) { Text("Stacked") }
-                Button(
-                    test_id: "pg-mod-charts-grid",
-                    variant: move || if show_grid.get() { ButtonVariant::Outline } else { ButtonVariant::Ghost },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| show_grid.set(!show_grid.peek()),
-                ) { Text(move || if show_grid.get() { "Grid: On" } else { "Grid: Off" }) }
-            }
-        }
-    });
+    let chart = ChartView::new(move || build_module_chart_spec(mode.get(), show_grid.get()))
+        .test_id("pg-mod-charts-view")
+        .title("Quarterly Throughput")
+        .aria_label("Interactive chart kind switcher")
+        .nv_style(TypedStyle::new().width_pct(100.0).height_px(210.0));
 
-    let chart = AnyView::new(
-        ChartView::new(move || build_module_chart_spec(mode.get(), show_grid.get()))
-            .test_id("pg-mod-charts-view")
-            .title("Quarterly Throughput")
-            .aria_label("Interactive chart kind switcher")
-            .nv_style(TypedStyle::new().width_pct(100.0).height_px(210.0)),
-    );
-
-    demo_root("pg-mod-charts-root", vec![header, chart])
+    DemoPanel::new("pg-mod-charts-root")
+        .control(demo_choice(
+            "pg-mod-charts-kind",
+            "Chart kind",
+            &[
+                (ChartMode::Bar, "bar", "Bar"),
+                (ChartMode::Line, "line", "Line"),
+                (ChartMode::Area, "area", "Area"),
+                (ChartMode::StackedBar, "stacked", "Stacked"),
+            ],
+            move || mode.get(),
+            move |m| mode.set(m),
+        ))
+        .control(demo_toggle("pg-mod-charts-grid", "Grid", show_grid))
+        .demo(chart)
+        .fill()
+        .stat(DemoStat::new("pg-mod-charts-mode", "Kind", move || mode.get().label().to_owned()))
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -233,37 +203,7 @@ impl SvgTint {
 pub fn ModuleSvgDemo() -> impl View {
     let icon = LocalSignal::new(SvgIconChoice::Layers);
     let tint = LocalSignal::new(SvgTint::Blue);
-    let size_px = LocalSignal::new(48.0_f32);
-
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Badge(
-                test_id: "pg-mod-svg-readout",
-                label: move || format!("{} · {} · {:.0}px", icon.get().label(), tint.get().hex(), size_px.get()),
-                variant: BadgeVariant::Accent,
-            )
-            Node(style: TypedStyle::row().gap(6.0)) {
-                Button(
-                    test_id: "pg-mod-svg-size-24",
-                    variant: move || if (size_px.get() - 24.0).abs() < 0.1 { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| size_px.set(24.0),
-                ) { Text("24px") }
-                Button(
-                    test_id: "pg-mod-svg-size-48",
-                    variant: move || if (size_px.get() - 48.0).abs() < 0.1 { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| size_px.set(48.0),
-                ) { Text("48px") }
-                Button(
-                    test_id: "pg-mod-svg-size-72",
-                    variant: move || if (size_px.get() - 72.0).abs() < 0.1 { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| size_px.set(72.0),
-                ) { Text("72px") }
-            }
-        }
-    });
+    let size_px = LocalSignal::new(48_u16);
 
     let svg_node = Node::new()
         .test_id("pg-mod-svg-node")
@@ -277,17 +217,16 @@ pub fn ModuleSvgDemo() -> impl View {
             },
         ))
         .style(move || {
-            let sz = size_px.get();
+            let sz = f32::from(size_px.get());
             TypedStyle::new().width_px(sz).height_px(sz).flex_shrink(0.0)
         });
-
     let preview_box = Node::new()
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
-                .width_px(96.0)
-                .height_px(96.0)
-                .radius(10.0)
+                .width_px(112.0)
+                .height_px(112.0)
+                .radius(12.0)
                 .bg(theme.surface.sunken)
                 .border(1.0, theme.border.default)
                 .flex_row()
@@ -296,58 +235,37 @@ pub fn ModuleSvgDemo() -> impl View {
         })
         .child(svg_node);
 
-    let controls = view! {
-        Node(style: TypedStyle::col().gap(8.0)) {
-            Node(style: row_wrap_style()) {
-                Button(
-                    test_id: "pg-mod-svg-icon-layers",
-                    variant: move || if icon.get() == SvgIconChoice::Layers { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| icon.set(SvgIconChoice::Layers),
-                ) { Text("Layers") }
-                Button(
-                    test_id: "pg-mod-svg-icon-spark",
-                    variant: move || if icon.get() == SvgIconChoice::Spark { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| icon.set(SvgIconChoice::Spark),
-                ) { Text("Bolt") }
-                Button(
-                    test_id: "pg-mod-svg-icon-check",
-                    variant: move || if icon.get() == SvgIconChoice::Check { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| icon.set(SvgIconChoice::Check),
-                ) { Text("Check") }
-            }
-            Node(style: row_wrap_style()) {
-                Button(
-                    test_id: "pg-mod-svg-tint-blue",
-                    variant: move || if tint.get() == SvgTint::Blue { ButtonVariant::Primary } else { ButtonVariant::Outline },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| tint.set(SvgTint::Blue),
-                ) { Text("Blue") }
-                Button(
-                    test_id: "pg-mod-svg-tint-emerald",
-                    variant: move || if tint.get() == SvgTint::Emerald { ButtonVariant::Primary } else { ButtonVariant::Outline },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| tint.set(SvgTint::Emerald),
-                ) { Text("Emerald") }
-                Button(
-                    test_id: "pg-mod-svg-tint-amber",
-                    variant: move || if tint.get() == SvgTint::Amber { ButtonVariant::Primary } else { ButtonVariant::Outline },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| tint.set(SvgTint::Amber),
-                ) { Text("Amber") }
-            }
-        }
-    };
-
-    let body = AnyView::new(
-        Node::new()
-            .style(card_style)
-            .child(Node::new().style(row_wrap_style()).child(preview_box).child(controls)),
-    );
-
-    demo_root("pg-mod-svg-root", vec![header, body])
+    DemoPanel::new("pg-mod-svg-root")
+        .control(demo_choice(
+            "pg-mod-svg-icon",
+            "Icon",
+            &[
+                (SvgIconChoice::Layers, "layers", "Layers"),
+                (SvgIconChoice::Spark, "spark", "Bolt"),
+                (SvgIconChoice::Check, "check", "Check"),
+            ],
+            move || icon.get(),
+            move |v| icon.set(v),
+        ))
+        .control(demo_choice(
+            "pg-mod-svg-tint",
+            "Tint",
+            &[(SvgTint::Blue, "blue", "Blue"), (SvgTint::Emerald, "emerald", "Emerald"), (SvgTint::Amber, "amber", "Amber")],
+            move || tint.get(),
+            move |v| tint.set(v),
+        ))
+        .control(demo_choice(
+            "pg-mod-svg-size",
+            "Size",
+            &[(24, "24", "24"), (48, "48", "48"), (72, "72", "72")],
+            move || size_px.get(),
+            move |v| size_px.set(v),
+        ))
+        .demo(preview_box)
+        .stat(DemoStat::new("pg-mod-svg-readout", "Rendered", move || {
+            format!("{} · {} · {}px", icon.get().label(), tint.get().hex(), size_px.get())
+        }))
+        .build()
 }
 
 // ---------------------------------------------------------------------------

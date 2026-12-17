@@ -13,7 +13,6 @@ use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::use_theme;
-use nativeview_view::{AnyView, Node};
 
 use ai::{MODULE_AI_SOURCE, ModuleAiDemo};
 use controls_basic::{
@@ -68,7 +67,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
 
     reg.register(
-        PlaygroundMeta::new("module-button", "NativeButton Variants & States", MODULE_BUTTON_SOURCE)
+        PlaygroundMeta::new("module-button", "Button", MODULE_BUTTON_SOURCE)
             .with_description(
                 "Press Primary, Secondary, Outline, Ghost, and Destructive buttons, and toggle disabled or loading states.",
             )
@@ -79,7 +78,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-checkbox",
-            "Tri-State NativeCheckbox & Select-All",
+            "Checkbox",
             MODULE_CHECKBOX_SOURCE,
         )
         .with_description(
@@ -90,7 +89,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-toggle", "NativeSwitch Toggles", MODULE_TOGGLE_SOURCE)
+        PlaygroundMeta::new("module-toggle", "Toggle", MODULE_TOGGLE_SOURCE)
             .with_description(
                 "Flip binary OS switches with live status readouts and a disabled-state toggle.",
             )
@@ -99,7 +98,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-slider", "NativeSlider Range & Step", MODULE_SLIDER_SOURCE)
+        PlaygroundMeta::new("module-slider", "Slider", MODULE_SLIDER_SOURCE)
             .with_description(
                 "Scrub a native range slider, switch step increments, and inspect live change and commit counts.",
             )
@@ -110,7 +109,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-stepper",
-            "NativeStepper Bounds & Wrapping",
+            "Stepper",
             MODULE_STEPPER_SOURCE,
         )
         .with_description(
@@ -121,7 +120,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-select", "NativeSelect Dropdown", MODULE_SELECT_SOURCE)
+        PlaygroundMeta::new("module-select", "Select", MODULE_SELECT_SOURCE)
             .with_description(
                 "Choose from a native option list with disabled items and a live selected-value readout.",
             )
@@ -132,7 +131,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-context-menu",
-            "ContextMenu (nv.context_menu + PresentationPolicy)",
+            "Context menu",
             MODULE_CONTEXT_MENU_SOURCE,
         )
         .with_description(
@@ -145,7 +144,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-segmented-control",
-            "NativeSegmentedControl View Switcher",
+            "Segmented control",
             MODULE_SEGMENTED_CONTROL_SOURCE,
         )
         .with_description(
@@ -158,7 +157,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-text-input",
-            "Text Input with Live Character Count",
+            "Text input",
             MODULE_TEXT_INPUT_SOURCE,
         )
         .with_description(
@@ -171,7 +170,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-color-picker",
-            "NativeColorPicker & Hex Swatch",
+            "Color picker",
             MODULE_COLOR_PICKER_SOURCE,
         )
         .with_description(
@@ -184,7 +183,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-date-picker",
-            "NativeDatePicker & ISO-8601 Readout",
+            "Date picker",
             MODULE_DATE_PICKER_SOURCE,
         )
         .with_description(
@@ -197,7 +196,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-time-picker",
-            "NativeTimePicker & 12h/24h Toggle",
+            "Time picker",
             MODULE_TIME_PICKER_SOURCE,
         )
         .with_description(
@@ -210,7 +209,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-progress",
-            "NativeProgress Determinate & Indeterminate",
+            "Progress",
             MODULE_PROGRESS_SOURCE,
         )
         .with_description(
@@ -223,7 +222,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-gauge",
-            "Gauge Circular & Linear Styles",
+            "Gauge",
             MODULE_GAUGE_SOURCE,
         )
         .with_description(
@@ -234,7 +233,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-charts", "ChartView Kind Switcher", MODULE_CHARTS_SOURCE)
+        PlaygroundMeta::new("module-charts", "Charts", MODULE_CHARTS_SOURCE)
             .with_description(
                 "Switch one dataset between Bar, Line, Area, and Stacked Bar specs rendered by nativeview-charts.",
             )
@@ -243,7 +242,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-svg", "SvgPicture Tint & Size Preview", MODULE_SVG_SOURCE)
+        PlaygroundMeta::new("module-svg", "SVG", MODULE_SVG_SOURCE)
             .with_description(
                 "Switch vector icons, currentColor tints, and render sizes on the nv.svg table.",
             )
@@ -252,7 +251,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-canvas", "2D DrawList Vector Canvas", MODULE_CANVAS_SOURCE)
+        PlaygroundMeta::new("module-canvas", "Canvas", MODULE_CANVAS_SOURCE)
             .with_description(
                 "Switch procedural vector scenes, palettes, and stroke widths rendered through CanvasPainter and DrawList.",
             )
@@ -263,7 +262,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-motion",
-            "Spring Physics & FLIP",
+            "Spring motion",
             MODULE_MOTION_SOURCE,
         )
         .with_default_height(400)
@@ -272,7 +271,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 
     reg.register(
-        PlaygroundMeta::new("module-ai", "Offline Smart Replies", MODULE_AI_SOURCE)
+        PlaygroundMeta::new("module-ai", "Smart replies", MODULE_AI_SOURCE)
             .with_description(
                 "Pick or type an incoming message and tap one of the LocalOnly smart replies computed by HeuristicSmartReplyProvider.",
             )
@@ -283,53 +282,25 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
 
 pub(crate) fn row_wrap_style() -> TypedStyle {
     TypedStyle::new()
-        .width_pct(100.0)
         .min_width_px(0.0)
         .flex_row()
         .flex_wrap(FlexWrap::Wrap)
         .align_items(FlexAlign::Center)
+        .justify_content(FlexJustify::Center)
         .gap(8.0)
 }
 
-pub(crate) fn header_row_style() -> TypedStyle {
-    TypedStyle::new()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .flex_row()
-        .flex_wrap(FlexWrap::Wrap)
-        .align_items(FlexAlign::Center)
-        .justify_content(FlexJustify::SpaceBetween)
-        .gap(8.0)
-}
-
-pub(crate) fn card_style() -> TypedStyle {
-    let theme = use_theme();
-    TypedStyle::new()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .flex_col()
-        .gap(10.0)
-        .padding(12.0)
-        .radius(8.0)
-        .bg(theme.surface.base)
-        .border(1.0, theme.border.default)
+/// A native leaf beside its visible label.
+pub(crate) fn control_row_style() -> TypedStyle {
+    TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0)
 }
 
 pub(crate) fn label_text_style() -> TypedStyle {
     let theme = use_theme();
-    TypedStyle::new().font_size(13.0).color(theme.text.primary)
+    TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.primary)
 }
 
 pub(crate) fn muted_text_style() -> TypedStyle {
     let theme = use_theme();
-    TypedStyle::new()
-        .font_size(12.0)
-        .color(theme.text.secondary)
-}
-
-pub(crate) fn demo_root(test_id: &'static str, children: Vec<AnyView>) -> Node {
-    Node::new()
-        .test_id(test_id)
-        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(12.0))
-        .children(children)
+    TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary)
 }

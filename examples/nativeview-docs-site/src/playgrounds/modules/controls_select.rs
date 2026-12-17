@@ -1,14 +1,11 @@
 //! Interactive playgrounds for `select`, `segmented-control`, and `text-input`.
 
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Input, ListOption,
-    NativeSegmentedControl, NativeSelect,
-};
-use nativeview_view::{AnyView, View, component, view};
+use nativeview_docs::{DemoPanel, DemoStat, demo_action};
+use nativeview_ui::{Input, ListOption, NativeSegmentedControl, NativeSelect};
+use nativeview_view::{View, component, view};
 
-use super::{card_style, demo_root, header_row_style, muted_text_style};
+use super::muted_text_style;
 
 // ---------------------------------------------------------------------------
 // 6. module-select
@@ -50,38 +47,24 @@ pub fn ModuleSelectDemo() -> impl View {
         ListOption::new("legacy", "Legacy X11 (disabled)").disabled(true),
     ];
 
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Badge(
-                test_id: "pg-mod-select-readout",
-                label: move || format!("Selected: {}", selected.get().unwrap_or_else(|| "none".to_owned())),
-                variant: BadgeVariant::Accent,
-            )
-            Button(
-                test_id: "pg-mod-select-clear",
-                variant: ButtonVariant::Outline,
-                size: ButtonSize::Sm,
-                on_press: move |()| selected.set(None),
-            ) { Text("Clear") }
-        }
-    });
+    let select = view! {
+        NativeSelect(
+            test_id: "pg-mod-select-input",
+            options: options,
+            value: move || selected.get(),
+            placeholder: "Choose target platform",
+            accessibility_label: "Target platform",
+            on_change: move |v: String| selected.set(Some(v)),
+        )
+    };
 
-    let body = AnyView::new(view! {
-        Node(style: card_style) {
-            NativeSelect(
-                test_id: "pg-mod-select-input",
-                options: options,
-                value: move || selected.get(),
-                placeholder: "Choose target platform",
-                accessibility_label: "Target platform",
-                on_change: move |v: String| selected.set(Some(v)),
-                nv_style: TypedStyle::new().width_pct(100.0),
-            )
-            Text("Disabled options remain visible in the native menu and cannot be selected.", style: muted_text_style)
-        }
-    });
-
-    demo_root("pg-mod-select-root", vec![header, body])
+    DemoPanel::new("pg-mod-select-root")
+        .control(demo_action("pg-mod-select-clear", "Clear", move || selected.set(None)))
+        .demo(select)
+        .stat(DemoStat::new("pg-mod-select-readout", "Value", move || {
+            selected.get().unwrap_or_else(|| "none".to_owned())
+        }))
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -117,42 +100,35 @@ pub fn ModuleSegmentedControlDemo() -> impl View {
         ListOption::new("day", "Day"),
         ListOption::new("week", "Week"),
         ListOption::new("month", "Month"),
-        ListOption::new("year", "Year (disabled)").disabled(true),
+        ListOption::new("year", "Year").disabled(true),
     ];
 
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Badge(
-                test_id: "pg-mod-segmented-readout",
-                label: move || format!("Active segment: {}", range.get()),
-                variant: BadgeVariant::Accent,
-            )
-        }
-    });
+    let control = view! {
+        NativeSegmentedControl(
+            test_id: "pg-mod-segmented-input",
+            options: options,
+            value: move || Some(range.get()),
+            accessibility_label: "Reporting window",
+            on_change: move |v: String| range.set(v),
+        )
+    };
+    let summary = view! {
+        Text(
+            move || match range.get().as_str() {
+                "day" => "24 hourly buckets",
+                "month" => "30 daily buckets",
+                _ => "7 daily buckets",
+            },
+            test_id: "pg-mod-segmented-summary",
+            style: muted_text_style,
+        )
+    };
 
-    let body = AnyView::new(view! {
-        Node(style: card_style) {
-            NativeSegmentedControl(
-                test_id: "pg-mod-segmented-input",
-                options: options,
-                value: move || Some(range.get()),
-                accessibility_label: "Reporting window",
-                on_change: move |v: String| range.set(v),
-                nv_style: TypedStyle::new().width_pct(100.0),
-            )
-            Text(
-                move || match range.get().as_str() {
-                    "day" => "Showing 24 hourly buckets (p95 frame time: 4.2 ms).",
-                    "month" => "Showing 30 daily buckets (p95 frame time: 4.8 ms).",
-                    _ => "Showing 7 daily buckets (p95 frame time: 4.5 ms).",
-                },
-                test_id: "pg-mod-segmented-summary",
-                style: muted_text_style,
-            )
-        }
-    });
-
-    demo_root("pg-mod-segmented-root", vec![header, body])
+    DemoPanel::new("pg-mod-segmented-root")
+        .demo(control)
+        .demo(summary)
+        .stat(DemoStat::new("pg-mod-segmented-readout", "Value", move || range.get()))
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -181,41 +157,21 @@ pub fn TextInputDemo() -> impl View {
 pub fn ModuleTextInputDemo() -> impl View {
     let text = LocalSignal::new("Native View Engine".to_owned());
 
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Node(style: TypedStyle::row().gap(6.0)) {
-                Badge(
-                    test_id: "pg-mod-text-input-chars",
-                    label: move || format!("{} chars", text.get().chars().count()),
-                    variant: BadgeVariant::Accent,
-                )
-                Badge(
-                    test_id: "pg-mod-text-input-words",
-                    label: move || format!("{} words", text.get().split_whitespace().count()),
-                    variant: BadgeVariant::Neutral,
-                )
-            }
-            Button(
-                test_id: "pg-mod-text-input-clear",
-                variant: ButtonVariant::Outline,
-                size: ButtonSize::Sm,
-                on_press: move |()| text.set(String::new()),
-            ) { Text("Clear") }
-        }
-    });
+    let field = view! {
+        Input(
+            test_id: "pg-mod-text-input-field",
+            label: "Surface label",
+            placeholder: "Type a label...",
+            value: move || text.get(),
+            on_change: move |v: String| text.set(v),
+        )
+    };
 
-    let body = AnyView::new(view! {
-        Node(style: card_style) {
-            Input(
-                test_id: "pg-mod-text-input-field",
-                label: "Surface label",
-                placeholder: "Type a label...",
-                helper_text: "Controlled single-line text input backed by nv.text_input.",
-                value: move || text.get(),
-                on_change: move |v: String| text.set(v),
-            )
-        }
-    });
-
-    demo_root("pg-mod-text-input-root", vec![header, body])
+    DemoPanel::new("pg-mod-text-input-root")
+        .control(demo_action("pg-mod-text-input-clear", "Clear", move || text.set(String::new())))
+        .demo(field)
+        .fill()
+        .stat(DemoStat::new("pg-mod-text-input-chars", "Characters", move || text.get().chars().count().to_string()))
+        .stat(DemoStat::new("pg-mod-text-input-words", "Words", move || text.get().split_whitespace().count().to_string()))
+        .build()
 }

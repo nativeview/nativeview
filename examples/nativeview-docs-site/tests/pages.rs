@@ -876,43 +876,43 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
 
     // Spot-check live state transitions on representative module playgrounds
     let mut btn = InteractiveHarness::mount("/docs/modules/button");
-    assert!(btn.text_of("pg-mod-button-count").contains("Presses: 0"));
+    assert_eq!(btn.text_of("pg-mod-button-count"), "0");
     btn.press("pg-mod-button-primary");
-    assert!(btn.text_of("pg-mod-button-count").contains("Presses: 1"));
-    assert!(btn.text_of("pg-mod-button-last").contains("Primary"));
+    assert_eq!(btn.text_of("pg-mod-button-count"), "1");
+    assert_eq!(btn.text_of("pg-mod-button-last"), "Primary");
 
     let mut cb = InteractiveHarness::mount("/docs/modules/checkbox");
-    assert!(cb.text_of("pg-mod-checkbox-state").contains("Indeterminate"));
+    assert_eq!(cb.text_of("pg-mod-checkbox-state"), "Indeterminate");
     cb.press("pg-mod-checkbox-all");
-    assert!(cb.text_of("pg-mod-checkbox-state").contains("Checked"));
-    assert!(cb.text_of("pg-mod-checkbox-count").contains("3 / 3"));
+    assert_eq!(cb.text_of("pg-mod-checkbox-state"), "Checked");
+    assert_eq!(cb.text_of("pg-mod-checkbox-count"), "3 / 3");
 
     let mut txt = InteractiveHarness::mount("/docs/modules/text-input");
-    assert!(txt.text_of("pg-mod-text-input-words").contains("3 words"));
+    assert_eq!(txt.text_of("pg-mod-text-input-words"), "3");
     txt.press("pg-mod-text-input-clear");
-    assert!(txt.text_of("pg-mod-text-input-chars").contains("0 chars"));
+    assert_eq!(txt.text_of("pg-mod-text-input-chars"), "0");
 
     let mut ai = InteractiveHarness::mount("/docs/modules/ai");
-    assert!(ai.text_of("pg-mod-ai-count").contains("3 suggestions"));
+    assert_eq!(ai.text_of("pg-mod-ai-count"), "3");
     assert_eq!(ai.text_of("pg-mod-ai-reply-0"), "Coffee");
     assert_eq!(ai.text_of("pg-mod-ai-reply-2"), "Either works for me!");
     ai.press("pg-mod-ai-reply-1");
     assert!(ai.text_of("pg-mod-ai-sent").contains("You replied: Tea"));
     ai.press("pg-mod-ai-preset-2");
-    assert!(ai.text_of("pg-mod-ai-count").contains("3 suggestions"));
+    assert_eq!(ai.text_of("pg-mod-ai-count"), "3");
     assert_eq!(ai.text_of("pg-mod-ai-reply-0"), "You're welcome!");
     assert!(ai.text_of("pg-mod-ai-sent").contains("Tap a suggestion"));
     ai.type_text("pg-mod-ai-message", "");
-    assert!(ai.text_of("pg-mod-ai-count").contains("0 suggestions"));
+    assert_eq!(ai.text_of("pg-mod-ai-count"), "0");
     assert!(ai.maybe_find("pg-mod-ai-reply-0").is_none());
     assert!(ai.text_of("pg-mod-ai-sent").contains("No suggestion"));
     ai.type_text("pg-mod-ai-message", "Sorry about that");
     assert_eq!(ai.text_of("pg-mod-ai-reply-0"), "No worries!");
 
     let mut charts = InteractiveHarness::mount("/docs/modules/charts");
-    assert!(charts.text_of("pg-mod-charts-mode").contains("Bar"));
-    charts.press("pg-mod-charts-line");
-    assert!(charts.text_of("pg-mod-charts-mode").contains("Line"));
+    assert_eq!(charts.text_of("pg-mod-charts-mode"), "Bar");
+    charts.press("pg-mod-charts-kind-option-line");
+    assert_eq!(charts.text_of("pg-mod-charts-mode"), "Line");
 
     // The playground is the page's stage: live without opening anything.
     let mut motion = InteractiveHarness::mount("/docs/modules/motion");

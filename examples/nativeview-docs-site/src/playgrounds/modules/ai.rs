@@ -2,12 +2,12 @@
 
 use nativeview_ai::{AiLocality, HeuristicSmartReplyProvider, SmartReplyEntry, SmartReplyRequest};
 use nativeview_reactive::{LocalSignal, untrack};
-use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Input};
-use nativeview_view::{AnyView, For, View, component, view};
+use nativeview_docs::{DemoPanel, DemoStat, demo_action};
+use nativeview_style::TypedStyle;
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Input};
+use nativeview_view::{For, View, component, view};
 
-use super::{
-    card_style, demo_root, header_row_style, label_text_style, muted_text_style, row_wrap_style,
-};
+use super::{muted_text_style, row_wrap_style};
 
 pub const MODULE_AI_SOURCE: &str = r#"use nativeview_ai::{
     AiLocality, HeuristicSmartReplyProvider, SmartReplyEntry, SmartReplyRequest,
@@ -69,47 +69,8 @@ pub fn ModuleAiDemo() -> impl View {
     let sent = LocalSignal::new(None::<String>);
     let replies = move || suggest(&message.get());
 
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Badge(
-                test_id: "pg-mod-ai-locality",
-                label: "LocalOnly · HeuristicSmartReplyProvider",
-                variant: BadgeVariant::Accent,
-            )
-            Badge(
-                test_id: "pg-mod-ai-count",
-                label: move || format!("{} suggestions", replies().len()),
-                variant: BadgeVariant::Neutral,
-            )
-        }
-    });
-
-    let presets: Vec<AnyView> = PRESETS
-        .iter()
-        .enumerate()
-        .map(|(i, preset)| {
-            let preset = *preset;
-            AnyView::new(view! {
-                Button(
-                    test_id: format!("pg-mod-ai-preset-{i}"),
-                    variant: move || if message.get() == preset { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| {
-                        message.set(preset.to_owned());
-                        sent.set(None);
-                    },
-                ) {
-                    Text(preset)
-                }
-            })
-        })
-        .collect();
-
-    let body = AnyView::new(view! {
-        Node(style: card_style) {
-            Node(style: row_wrap_style()) {
-                {presets}
-            }
+    let body = view! {
+        Node(style: TypedStyle::col().width_pct(100.0).gap(12.0)) {
             Input(
                 test_id: "pg-mod-ai-message",
                 label: "Incoming message from Alex",
@@ -120,7 +81,6 @@ pub fn ModuleAiDemo() -> impl View {
                     sent.set(None);
                 },
             )
-            Text("Suggested replies", style: muted_text_style)
             Node(test_id: "pg-mod-ai-replies", style: row_wrap_style()) {
                 {For::new(
                     move || replies().into_iter().enumerate().collect::<Vec<_>>(),
@@ -149,10 +109,22 @@ pub fn ModuleAiDemo() -> impl View {
                     None => "Tap a suggestion to reply.".to_owned(),
                 },
                 test_id: "pg-mod-ai-sent",
-                style: label_text_style,
+                style: muted_text_style,
             )
         }
-    });
+    };
 
-    demo_root("pg-mod-ai-root", vec![header, body])
+    let mut panel = DemoPanel::new("pg-mod-ai-root");
+    for (i, preset) in PRESETS.iter().copied().enumerate() {
+        panel = panel.control(demo_action(format!("pg-mod-ai-preset-{i}"), preset, move || {
+            message.set(preset.to_owned());
+            sent.set(None);
+        }));
+    }
+    panel
+        .demo(body)
+        .fill()
+        .stat(DemoStat::new("pg-mod-ai-count", "Suggestions", move || replies().len().to_string()))
+        .stat(DemoStat::new("pg-mod-ai-locality", "Runs", || "On device".to_owned()))
+        .build()
 }
