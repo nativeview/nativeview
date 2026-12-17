@@ -6,6 +6,8 @@
 use nativeview_tables::TestIdExt;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_web::WebBackend;
+use nativeview_interop::traits::reactive::provide_root_host_traits;
+use nativeview_interop::traits::PlatformOs;
 use nativeview_charts::{AxisScale, TreemapWeighting};
 use nativeview_accessibility::TableSortDirection;
 use nativeview_tables::tables::{Accessibility, AriaTriState};
@@ -141,7 +143,13 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
             let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
             register_web_systems(hydrated.table_registry_mut());
 
+            // Like the browser client (`wasm::mount_app`), report the backend's host
+            // environment before the first frame: SSR rendered for the same environment.
             let mut surface = create_nv_docs_surface(route, "", client_vp);
+            {
+                let _enter = surface.runtime().enter();
+                provide_root_host_traits(PlatformOs::Web, &hydrated.host_environment_batch());
+            }
             surface
                 .commit_to(FrameId(1), &mut hydrated)
                 .expect("hydrate commit_to");

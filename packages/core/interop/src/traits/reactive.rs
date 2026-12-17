@@ -19,7 +19,8 @@ pub use super::window::{
 };
 use super::window::{dispatch_window_records, WindowEventSink};
 use super::{
-    BuiltinTraitSlot, HostToolkit, KeyboardInsets, RealizedTables, ReducedMotion, SafeAreaInsets,
+    BuiltinTraitSlot, BuiltinTraits, HostToolkit, KeyboardInsets, PlatformOs, RealizedTables,
+    ReducedMotion, SafeAreaInsets,
     TraitEnvironment, TraitKey, TraitOverrides,
     TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
 };
@@ -321,6 +322,20 @@ impl TraitScopeContext {
 pub fn provide_root_trait_store(store: ReactiveTraitStore) {
     provide_context(TraitScopeContext::with_root(store.clone()));
     provide_context(store);
+}
+
+/// Roots the traits of an app rendered ahead of the host it will run on (a server rendering
+/// HTML for a browser) in that host: `platform`, plus the host-environment `batch` the host
+/// reports before its first frame (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`: toolkit and realized
+/// tables). Controls then choose the same native leaf or own drawing as the hydrating client.
+/// Call inside the surface's runtime before its first commit.
+pub fn provide_root_host_traits(platform: PlatformOs, batch: &[u8]) {
+    let traits = ReactiveTraitStore::new_root(TraitStore::from_builtins(BuiltinTraits::for_platform(
+        platform,
+        HostToolkit::Headless,
+    )));
+    let _ = dispatch_window_events(batch, &traits);
+    provide_root_trait_store_in_scope(ScopeId::ROOT, traits);
 }
 
 /// Provides `store` directly into an explicit `scope`.

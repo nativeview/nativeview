@@ -22,6 +22,8 @@ use nativeview_docs::{DemoManifest, DocsViewport, docs_theme_config};
 use nativeview_mdx::{ApiIndex, CompiledSite};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{Appearance, ColorHex, ThemeMode};
+use nativeview_interop::traits::reactive::provide_root_host_traits;
+use nativeview_interop::traits::PlatformOs;
 use nativeview_view::ReactiveSurface;
 
 use crate::host::DocsHost;
@@ -71,7 +73,11 @@ pub fn new_docs_web_backend(island_frame0: Option<nativeview_island_web::IslandF
     backend
 }
 
+/// Mounts and reconciles `route` for the browser that hydrates it: the app sees the toolkit and
+/// realized tables `backend` reports to the hydrating client, so controls pick the same native
+/// leaf or own drawing on the server as in the browser.
 fn render_store(
+    backend: &WebBackend,
     host: &DocsHost,
     site: &Arc<CompiledSite>,
     route: &str,
@@ -79,6 +85,10 @@ fn render_store(
     viewport: DocsViewport,
 ) -> ReactiveSurface {
     let mut surface = host.mount(SurfaceId::ROOT, Arc::clone(site), route, base_path, viewport);
+    {
+        let _enter = surface.runtime().enter();
+        provide_root_host_traits(PlatformOs::Web, &backend.host_environment_batch());
+    }
     let _ = surface.reconcile_frame(FrameId(1));
     surface
 }
@@ -151,6 +161,7 @@ fn render_docs_surface_and_head(
     viewport: DocsViewport,
 ) -> Result<(ReactiveSurface, String), String> {
     let surface = render_store(
+        backend,
         &os_host(BASE, api_index, demo_manifest),
         site,
         route,
@@ -167,6 +178,7 @@ fn render_docs_surface_and_head(
     write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
         let variant = render_store(
+            backend,
             &os_host(appearance, api_index, demo_manifest),
             site,
             route,
@@ -209,7 +221,7 @@ pub fn render_docs_ssr_with_api(
 /// Renders the base appearance of an embedded route (tests and tooling).
 pub fn render_nv_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport) -> Result<SsrOutput, String> {
     let backend = new_docs_web_backend(None);
-    let surface = render_store(&os_host(BASE, None, None), &embedded_compiled_site(), route, base_path, viewport);
+    let surface = render_store(&backend, &os_host(BASE, None, None), &embedded_compiled_site(), route, base_path, viewport);
     Ok(backend.render_ssr(surface.store()))
 }
 
@@ -281,8 +293,8 @@ pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<S
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
     let backend = new_docs_web_backend(None);
-    let base = render_store(&os_host(BASE, None, None), &site, route, "", viewport);
-    let variant = render_store(&os_host(appearance, None, None), &site, route, "", viewport);
+    let base = render_store(&backend, &os_host(BASE, None, None), &site, route, "", viewport);
+    let variant = render_store(&backend, &os_host(appearance, None, None), &site, route, "", viewport);
     ssr_style_overrides_with_naming(
         base.store(),
         variant.store(),
