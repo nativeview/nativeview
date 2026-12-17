@@ -601,25 +601,21 @@ bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::No
   if (!node.text.empty()) {
     QString text;
     QList<QTextLayout::FormatRange> formats;
-    const bool rich_para =
-        node.paragraph.has_value() && node.paragraph->runs != nullptr &&
-        (node.paragraph->run_count > 1u ||
-         (node.paragraph->run_count == 1u &&
-          ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
-           (node.paragraph->runs[0].background >> 24u) != 0u ||
-           node.paragraph->runs[0].font_variations != node.text_style.font_variations)));
-    std::vector<host::FontVariationAxis> variations;
-    if (const uint32_t fv_id = node.text_style.font_variations; fv_id != 0u) {
-      if (auto dec = host::decode_font_variations(scene_resource(fv_id, host::kFontVariationsKind))) variations = std::move(*dec);
-    }
-    if (rich_para) {
-      const auto resolved_para = host::resolve_paragraph_variations(
-          *node.paragraph, [&](uint32_t id) { return scene_resource(id, host::kFontVariationsKind); });
+    const auto settings = [&](uint32_t id, host::Key64 kind, bool features) {
+      return host::decode_font_settings(scene_resource(id, kind), features).value_or(std::vector<host::FontSetting>{});
+    };
+    const std::vector<host::FontSetting> variations =
+        settings(node.text_style.font_variations, host::kFontVariationsKind, false);
+    const std::vector<host::FontSetting> features =
+        settings(node.text_style.font_features, host::kFontFeaturesKind, true);
+    if (node.paragraph.has_value() && host::paragraph_needs_runs(*node.paragraph, node.text_style)) {
+      const auto resolved_para = host::resolve_paragraph_font_settings(
+          *node.paragraph, [&](uint32_t id, host::Key64 kind) { return scene_resource(id, kind); });
       build_paragraph_formats(resolved_para.view, true, text, formats);
     } else {
       text = display_text(node.text);
     }
-    QtTextStyle style = text_style(node.text_style, variations);
+    QtTextStyle style = text_style(node.text_style, variations, features);
     if (paint.content == NodeContent::Text && text == paint.text && style == paint.style &&
         formats_equal(formats, paint.text_formats)) return component_changed;
     become(NodeContent::Text);

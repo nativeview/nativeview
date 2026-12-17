@@ -81,9 +81,9 @@ extension RuntimeSessionParagraphMeasurer on RuntimeSession {
           : v.fontFamiliesSlab.ptr.asTypedList(v.fontFamiliesSlab.len),
       runs: List<TextRun>.generate(runCount, (i) => TextRun.decode(runWords, runFloats, i * textRunWords),
           growable: false),
-      variations: v.variations == ffi.nullptr || v.variationCount == 0
+      fontSettings: v.fontSettings == ffi.nullptr || v.fontSettingCount == 0
           ? _emptyWords
-          : v.variations.cast<ffi.Uint32>().asTypedList(v.variationCount * 2),
+          : v.fontSettings.cast<ffi.Uint32>().asTypedList(v.fontSettingCount * 2),
       maxLines: v.maxLines,
       textAlign: v.textAlign,
       whiteSpace: v.whiteSpace,

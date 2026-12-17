@@ -140,7 +140,8 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_USER_SELECT.explicit_bit) |
-      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS.explicit_bit);
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_FEATURES.explicit_bit);
   uint32_t resolved = 0u;
   for (uint32_t cur = idx, depth = 0u; depth < scene.node_capacity() && scene.is_live(cur) && resolved != kAllFields;
        ++depth) {
@@ -150,6 +151,18 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
     cur = node_index(row->parent);
   }
   return s;
+}
+
+/// `true` when a text node must paint its compiled runs rather than its plain node text style:
+/// several runs, or one run core resolved differently from the node's own inherited style
+/// (hidden, highlighted, font settings, or a superscript / subscript size and baseline shift).
+[[nodiscard]] inline bool paragraph_needs_runs(const NvTextParagraphView& para, const TextStyle& style) noexcept {
+  if (para.runs == nullptr || para.run_count == 0u) return false;
+  if (para.run_count > 1u) return true;
+  const NvTextRun& r = para.runs[0];
+  return (r.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u || (r.background >> 24u) != 0u ||
+         r.font_variations != style.font_variations || r.font_features != style.font_features ||
+         r.baseline_shift != 0.0f || r.font_size != style.font_size;
 }
 
 /// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.

@@ -16,7 +16,7 @@ const String _mono = '"JetBrains Mono", "Geist Mono", ui-monospace, "SF Mono", M
 TextRun _run(int off, int len, int node, {double size = 16, int weight = 400, int flags = 0}) => TextRun(
       textOff: off, textLen: len, nodeId: node, color: 0xFF000000, background: 0, fontSize: size,
       letterSpacing: 0, lineHeight: 0, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: weight,
-      lineHeightUnit: lineHeightAuto, fontStyle: 0, textDecoration: 0, verticalAlign: 0, runFlags: flags);
+      lineHeightUnit: lineHeightAuto, fontStyle: 0, textDecoration: 0, runFlags: flags);
 
 NvMeasuredParagraph _paragraph(String text, List<TextRun> runs,
         {int maxLines = 0, int textAlign = NvTextAlign.start, int whiteSpace = NvWhiteSpace.normal}) =>
@@ -24,7 +24,7 @@ NvMeasuredParagraph _paragraph(String text, List<TextRun> runs,
         text: Uint8List.fromList(utf8.encode(text)),
         fontFamilies: Uint8List(0),
         runs: runs,
-        variations: Uint32List(0),
+        fontSettings: Uint32List(0),
         maxLines: maxLines,
         textAlign: textAlign,
         whiteSpace: whiteSpace);

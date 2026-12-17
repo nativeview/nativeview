@@ -98,7 +98,7 @@ class NvViewPreallocTest : RendererTestBase() {
 
         // First-frame scene with epoch = 1 triggers clear() before applyAll(); pristine pool MUST survive!
         // Scene: 3 containers (2, 4, 8) + 1 scroll content box + 3 texts (3, 5, 7) + 1 vertical scroll (6),
-        // plus ownText on parent container 2 via nv.text to exercise NvViewStyle.syncOwnText pooling.
+        // plus ownText on parent container 2 via nv.text to exercise NvViewText.syncOwnText pooling.
         pool.resetStats()
         val s = scene(frameId = 1L, epoch = 1)
         val textTable = s.table(NvTables.Text.KEY, NvTables.Text.WORDS)

@@ -177,7 +177,7 @@ public final class NvViewPreallocPool {
         final View hit = pool.acquire(Kind.TEXT);
         if (hit instanceof TextView) { poolHits++; return (TextView) hit; }
         poolMisses++;
-        return NvViewStyle.createTextView(context != null ? context : fallback);
+        return NvViewText.createTextView(context != null ? context : fallback);
     }
 
     public ScrollView acquireScroll(Context fallback) {
@@ -243,7 +243,7 @@ public final class NvViewPreallocPool {
         if (context == null) return null;
         switch (kind) {
             case CONTAINER: return NvBoxViews.newBoxView(context);
-            case TEXT: return NvViewStyle.createTextView(context);
+            case TEXT: return NvViewText.createTextView(context);
             case SCROLL: return NvBoxViews.newScrollView(context);
             default: return null;
         }

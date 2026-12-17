@@ -89,18 +89,22 @@ final class TextRun {
     required this.lineHeightUnit,
     required this.fontStyle,
     required this.textDecoration,
-    required this.verticalAlign,
     required this.runFlags,
     this.fontVariations = 0,
     this.fontVarOff = 0,
     this.fontVarLen = 0,
+    this.fontFeatures = 0,
+    this.fontFeatOff = 0,
+    this.fontFeatLen = 0,
+    this.baselineShift = 0,
   });
 
-  /// Decodes the 14-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
+  /// Decodes the 17-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
   factory TextRun.decode(Uint32List w, Float32List f, int b) {
     final w10 = w[b + 10];
     final w11 = w[b + 11];
     final w13 = w[b + 13];
+    final w15 = w[b + 15];
     return TextRun(
       textOff: w[b],
       textLen: w[b + 1],
@@ -116,11 +120,14 @@ final class TextRun {
       lineHeightUnit: (w10 >>> 16) & 0xFF,
       fontStyle: (w10 >>> 24) & 0xFF,
       textDecoration: w11 & 0xFF,
-      verticalAlign: (w11 >>> 8) & 0xFF,
-      runFlags: (w11 >>> 16) & 0xFF,
+      runFlags: (w11 >>> 8) & 0xFF,
       fontVariations: w[b + 12],
       fontVarOff: w13 & 0xFFFF,
       fontVarLen: w13 >>> 16,
+      fontFeatures: w[b + 14],
+      fontFeatOff: w15 & 0xFFFF,
+      fontFeatLen: w15 >>> 16,
+      baselineShift: f[b + 16],
     );
   }
 
@@ -138,13 +145,24 @@ final class TextRun {
   final int lineHeightUnit;
   final int fontStyle;
   final int textDecoration;
-  final int verticalAlign;
   final int runFlags;
   final int fontVariations;
 
-  /// Start index of this run's axes in a measured paragraph's `variations` (`NvTextParagraphView`).
+  /// Start index of this run's axes in a measured paragraph's `fontSettings`.
   final int fontVarOff;
 
-  /// Number of this run's `NvFontVariationAxis` entries.
+  /// Number of this run's axes.
   final int fontVarLen;
+
+  /// `nv.res.font_features` resource id (`0` = normal).
+  final int fontFeatures;
+
+  /// Start index of this run's OpenType features in a measured paragraph's `fontSettings`.
+  final int fontFeatOff;
+
+  /// Number of this run's features.
+  final int fontFeatLen;
+
+  /// Core-resolved superscript / subscript baseline shift in logical points (positive raises).
+  final double baselineShift;
 }

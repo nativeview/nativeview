@@ -30,11 +30,8 @@ uint32_t NvGtkHost::hit_test_trampoline(void* ctx, const NvTextParagraphView* pa
 }
 
 PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextParagraphView& para,
-                                                 bool for_paint,
-                                                 std::span<const host::FontVariationAxis> variations) const {
+                                                 bool for_paint) const {
   const PangoFontDescription* base = ctx != nullptr ? pango_context_get_font_description(ctx) : nullptr;
-  const std::string fallback_pango_vars =
-      para.variations == nullptr ? host::format_font_variations_pango(variations) : std::string{};
   const auto make_desc = [&](const NvTextRun& run) {
     PangoFontDescription* d =
         base != nullptr ? pango_font_description_copy(base) : pango_font_description_from_string("Sans");
@@ -48,10 +45,8 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
     if (const std::string family = gtk_internal::font_family_list(fam_sv); !family.empty()) {
       pango_font_description_set_family(d, family.c_str());
     }
-    const std::string pango_vars = para.variations != nullptr
-                                       ? host::format_font_variations_pango(host::run_variations(para, run))
-                                       : fallback_pango_vars;
-    if (!pango_vars.empty()) {
+    if (const std::string pango_vars = host::format_font_variations_pango(host::run_variations(para, run));
+        !pango_vars.empty()) {
       pango_font_description_set_variations(d, pango_vars.c_str());
     }
     return d;
@@ -80,6 +75,21 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
       lh_attr->start_index = start;
       lh_attr->end_index = end;
       pango_attr_list_insert(attrs, lh_attr);
+    }
+    // OpenType features (`pango_attr_font_features_new` takes CSS `font-feature-settings` syntax)
+    // and core's superscript / subscript baseline shift shape measurement and paint alike.
+    if (const auto features = host::run_features(para, run); !features.empty()) {
+      PangoAttribute* ff_attr = pango_attr_font_features_new(host::format_font_settings_css(features).c_str());
+      ff_attr->start_index = start;
+      ff_attr->end_index = end;
+      pango_attr_list_insert(attrs, ff_attr);
+    }
+    if (run.baseline_shift != 0.0f && std::isfinite(run.baseline_shift)) {
+      PangoAttribute* rise_attr = pango_attr_rise_new(
+          static_cast<int>(std::clamp(static_cast<double>(run.baseline_shift) * PANGO_SCALE, -1e6, 1e6)));
+      rise_attr->start_index = start;
+      rise_attr->end_index = end;
+      pango_attr_list_insert(attrs, rise_attr);
     }
     if (run.letter_spacing != 0.0f && std::isfinite(run.letter_spacing)) {
       PangoAttribute* ls_attr = pango_attr_letter_spacing_new(static_cast<int>(

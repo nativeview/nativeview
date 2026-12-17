@@ -1,8 +1,8 @@
 import Foundation
 
-/// Single validated OpenType variable-font axis coordinate (`tagBeU32`, `value`), matching
-/// `nativeview_tables::font_variation::FontVariationAxis`.
-public struct NvFontVariationAxis: Equatable, Hashable, Sendable {
+/// Single validated OpenType setting (`tagBeU32`, `value`): a variable-font axis coordinate or a
+/// feature value, matching `nativeview_tables::font_settings::FontSetting`.
+public struct NvOpenTypeSetting: Equatable, Hashable, Sendable {
     public let tagBeU32: UInt32
     public let value: Float
 
@@ -39,7 +39,7 @@ public struct NvFontVariationAxis: Equatable, Hashable, Sendable {
         return word
     }
 
-    /// Four-character printable ASCII OpenType axis tag (e.g. `"wght"`).
+    /// Four-character printable ASCII OpenType tag (e.g. `"wght"`, `"tnum"`).
     public var tagString: String {
         let bytes: [UInt8] = [
             UInt8((tagBeU32 >> 24) & 0xFF),
@@ -51,10 +51,13 @@ public struct NvFontVariationAxis: Equatable, Hashable, Sendable {
     }
 }
 
-/// Zero-copy validated view over an `nv.res.font_variations` payload (`[count, (tag_be_u32, value_bits)*]`),
-/// bit-identical to `nativeview_tables::font_variation::FontVariations`.
-public struct NvFontVariationsView: Equatable, Sendable {
-    public static let resourceKind: Key64 = NvTables.Typography.fontVariationsResourceKind
+/// Zero-copy validated view over an `nv.res.font_variations` or `nv.res.font_features` payload
+/// (`[count, (tag_be_u32, value_bits)*]`, one wire format), bit-identical to
+/// `nativeview_tables::font_settings::{FontVariations, FontFeatures}`.
+public struct NvFontSettingsView: Equatable, Sendable {
+    public static let variationsKind: Key64 = NvTables.Typography.fontVariationsResourceKind
+    public static let featuresKind: Key64 = NvTables.Typography.fontFeaturesResourceKind
+    public static let maxFeatureValue: Float = 65535
     public static let maxAxes: Int = 32
     private static let negZeroBits: UInt32 = 0x8000_0000
 
@@ -76,8 +79,9 @@ public struct NvFontVariationsView: Equatable, Sendable {
     }
 
     /// Validates and wraps `bytes`, returning `nil` on malformed length, non-ASCII/unsorted/duplicate
-    /// tags, `-0.0` bits, non-finite values, or `count > 32`.
-    public static func decode(_ bytes: [UInt8]) -> NvFontVariationsView? {
+    /// tags, `-0.0` bits, non-finite values, or `count > 32`; `features` payloads must also hold
+    /// integers in `0...65535`.
+    public static func decode(_ bytes: [UInt8], features: Bool = false) -> NvFontSettingsView? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
         let countU32 = loadU32(bytes, at: 0)
         guard countU32 <= UInt32(maxAxes) else { return nil }
@@ -87,12 +91,14 @@ public struct NvFontVariationsView: Equatable, Sendable {
         for i in 0..<count {
             let off = (1 + i * 2) * 4
             let tag = loadU32(bytes, at: off)
-            guard NvFontVariationAxis.isValidTag(tag), (i == 0 || tag > prevTag) else { return nil }
+            guard NvOpenTypeSetting.isValidTag(tag), (i == 0 || tag > prevTag) else { return nil }
             prevTag = tag
             let bits = loadU32(bytes, at: off + 4)
-            guard bits != negZeroBits, Float(bitPattern: bits).isFinite else { return nil }
+            let v = Float(bitPattern: bits)
+            guard bits != negZeroBits, v.isFinite else { return nil }
+            if features, v < 0 || v > maxFeatureValue || v.rounded(.towardZero) != v { return nil }
         }
-        return NvFontVariationsView(bytes: bytes, count: count)
+        return NvFontSettingsView(bytes: bytes, count: count)
     }
 
     public func tagWord(at index: Int) -> UInt32 {
@@ -105,15 +111,16 @@ public struct NvFontVariationsView: Equatable, Sendable {
         return Float(bitPattern: Self.loadU32(bytes, at: (1 + index * 2) * 4 + 4))
     }
 
-    public func axis(at index: Int) -> NvFontVariationAxis {
-        NvFontVariationAxis(tagBeU32: tagWord(at: index), value: value(at: index))!
+    public func setting(at index: Int) -> NvOpenTypeSetting {
+        NvOpenTypeSetting(tagBeU32: tagWord(at: index), value: value(at: index))!
     }
 
-    public var axes: [NvFontVariationAxis] {
-        (0..<count).map { axis(at: $0) }
+    public var settings: [NvOpenTypeSetting] {
+        (0..<count).map { setting(at: $0) }
     }
 
-    /// Formats this view as CSS `font-variation-settings` (`"normal"` when empty), escaping `\` and `"`.
+    /// Formats this view as CSS `font-variation-settings` / `font-feature-settings` (`"normal"`
+    /// when empty), escaping `\` and `"`.
     public func toCssString() -> String {
         guard count > 0 else { return "normal" }
         var out = ""
@@ -141,18 +148,18 @@ public struct NvFontVariationsView: Equatable, Sendable {
         return out
     }
 
-    /// Encodes `axes` into a canonical `nv.res.font_variations` flat slab (deduplicated keeping last,
+    /// Encodes `axes` into a canonical font settings flat slab (deduplicated keeping last,
     /// `-0.0` canonicalized to `+0.0`, capped at 32, sorted strictly ascending by `tagBeU32`).
-    public static func encode(_ axes: [NvFontVariationAxis]) -> [UInt8] {
-        var list: [NvFontVariationAxis] = []
+    public static func encode(_ axes: [NvOpenTypeSetting]) -> [UInt8] {
+        var list: [NvOpenTypeSetting] = []
         list.reserveCapacity(min(axes.count, maxAxes))
         for raw in axes {
-            guard NvFontVariationAxis.isValidTag(raw.tagBeU32), raw.value.isFinite else { continue }
+            guard NvOpenTypeSetting.isValidTag(raw.tagBeU32), raw.value.isFinite else { continue }
             let val: Float = raw.value == 0 ? 0 : raw.value
             if let idx = list.firstIndex(where: { $0.tagBeU32 == raw.tagBeU32 }) {
-                list[idx] = NvFontVariationAxis(tagBeU32: raw.tagBeU32, value: val)!
+                list[idx] = NvOpenTypeSetting(tagBeU32: raw.tagBeU32, value: val)!
             } else if list.count < maxAxes {
-                list.append(NvFontVariationAxis(tagBeU32: raw.tagBeU32, value: val)!)
+                list.append(NvOpenTypeSetting(tagBeU32: raw.tagBeU32, value: val)!)
             }
         }
         list.sort { $0.tagBeU32 < $1.tagBeU32 }

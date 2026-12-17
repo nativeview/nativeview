@@ -376,7 +376,8 @@ const char* cursor_name(uint8_t cursor) noexcept {
 std::string build_css_rule(const std::string& selector, const host::NodeData& node, WidgetKind kind,
                            std::span<const host::BoxShadow> shadows,
                            const std::optional<host::BackgroundFill>& bg_fill,
-                           std::span<const host::FontVariationAxis> font_variations, bool has_border_shape) {
+                           std::span<const host::FontSetting> font_variations,
+                           std::span<const host::FontSetting> font_features, bool has_border_shape) {
   const host::VisualStyle& v = node.visual;
   std::string d;
   d.reserve(256u);
@@ -430,11 +431,8 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
     if (const std::string family = font_family_css(t.font_family); !family.empty()) {
       d += "  font-family: " + family + ";\n";
     }
-    if (!font_variations.empty()) {
-      d += "  font-variation-settings: " + host::format_font_variations_css(font_variations) + ";\n";
-    } else {
-      d += "  font-variation-settings: normal;\n";
-    }
+    d += "  font-variation-settings: " + host::format_font_settings_css(font_variations) + ";\n";
+    d += "  font-feature-settings: " + host::format_font_settings_css(font_features) + ";\n";
     if (t.letter_spacing != 0.0f && std::isfinite(t.letter_spacing)) {
       d += "  letter-spacing: " + css_float(t.letter_spacing) + "px;\n";
     }
@@ -600,13 +598,12 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   if (node.visual.background_fill != 0u) {
     bg_fill = host::decode_background_fill(scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
   }
-  std::vector<host::FontVariationAxis> variations;
-  if (node.text_style.font_variations != 0u) {
-    if (auto decoded = host::decode_font_variations(
-            scene_resource(node.text_style.font_variations, host::kFontVariationsKind))) {
-      variations = std::move(*decoded);
-    }
-  }
+  const auto settings = [&](uint32_t id, host::Key64 kind, bool features) {
+    return host::decode_font_settings(scene_resource(id, kind), features).value_or(std::vector<host::FontSetting>{});
+  };
+  const std::vector<host::FontSetting> variations =
+      settings(node.text_style.font_variations, host::kFontVariationsKind, false);
+  const std::vector<host::FontSetting> features = settings(node.text_style.font_features, host::kFontFeaturesKind, true);
   // CSS `box-shadow` follows the rect: shaped boxes paint their shadows along the shape instead
   // (`snapshot_masked_child`).
   const bool shaped = host::box_shape_active(view.border_shape_bytes);
@@ -620,7 +617,7 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   }
   set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind,
                                                      shaped ? std::span<const host::BoxShadow>{} : shadows, bg_fill,
-                                                     variations, shaped));
+                                                     variations, features, shaped));
 }
 
 std::string NvGtkHost::scoped_class(uint32_t node_id) const {

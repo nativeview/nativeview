@@ -378,8 +378,7 @@ class NvGtkHost {
   /// Builds a `PangoAttrList` for `para` (`for_paint`: includes colors, backgrounds, decorations,
   /// and `HIDDEN` transparency). Caller owns the returned list via `pango_attr_list_unref`.
   [[nodiscard]] PangoAttrList* build_paragraph_attrs(
-      PangoContext* ctx, const NvTextParagraphView& para, bool for_paint,
-      std::span<const host::FontVariationAxis> variations = {}) const;
+      PangoContext* ctx, const NvTextParagraphView& para, bool for_paint) const;
   /// Payload of published resource `id` of `kind` (empty when absent); valid only while
   /// `sync_views` holds the scene.
   [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;

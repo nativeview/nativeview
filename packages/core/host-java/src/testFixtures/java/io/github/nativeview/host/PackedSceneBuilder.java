@@ -39,9 +39,10 @@ public final class PackedSceneBuilder {
         public final int lineHeightUnit;
         public final int fontStyle;
         public final int textDecoration;
-        public final int verticalAlign;
         public final int runFlags;
         public final int fontVariations;
+        public final int fontFeatures;
+        public final float baselineShift;
 
         public RunSpec(
                 String text,
@@ -56,28 +57,15 @@ public final class PackedSceneBuilder {
                 int lineHeightUnit,
                 int fontStyle,
                 int textDecoration,
-                int verticalAlign,
                 int runFlags) {
             this(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily, fontWeight,
-                    lineHeightUnit, fontStyle, textDecoration, verticalAlign, runFlags, 0);
+                    lineHeightUnit, fontStyle, textDecoration, runFlags, 0, 0, 0f);
         }
 
-        public RunSpec(
-                String text,
-                int nodeIndex,
-                int color,
-                int background,
-                float fontSize,
-                float letterSpacing,
-                float lineHeight,
-                String fontFamily,
-                int fontWeight,
-                int lineHeightUnit,
-                int fontStyle,
-                int textDecoration,
-                int verticalAlign,
-                int runFlags,
-                int fontVariations) {
+        private RunSpec(
+                String text, int nodeIndex, int color, int background, float fontSize, float letterSpacing,
+                float lineHeight, String fontFamily, int fontWeight, int lineHeightUnit, int fontStyle,
+                int textDecoration, int runFlags, int fontVariations, int fontFeatures, float baselineShift) {
             this.text = text;
             this.nodeIndex = nodeIndex;
             this.color = color;
@@ -90,18 +78,29 @@ public final class PackedSceneBuilder {
             this.lineHeightUnit = lineHeightUnit;
             this.fontStyle = fontStyle;
             this.textDecoration = textDecoration;
-            this.verticalAlign = verticalAlign;
             this.runFlags = runFlags;
             this.fontVariations = fontVariations;
+            this.fontFeatures = fontFeatures;
+            this.baselineShift = baselineShift;
         }
 
         public RunSpec withFontVariations(int resId) {
             return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
-                    fontWeight, lineHeightUnit, fontStyle, textDecoration, verticalAlign, runFlags, resId);
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, resId, fontFeatures, baselineShift);
+        }
+
+        public RunSpec withFontFeatures(int resId) {
+            return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontVariations, resId, baselineShift);
+        }
+
+        public RunSpec withBaselineShift(float shift) {
+            return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontVariations, fontFeatures, shift);
         }
 
         public static RunSpec simple(String text, int nodeIndex, int color, float fontSize, int fontWeight) {
-            return new RunSpec(text, nodeIndex, color, 0, fontSize, 0f, 0f, "", fontWeight, 0, 0, 0, 0, 0);
+            return new RunSpec(text, nodeIndex, color, 0, fontSize, 0f, 0f, "", fontWeight, 0, 0, 0, 0);
         }
     }
 
@@ -140,45 +139,20 @@ public final class PackedSceneBuilder {
         }
     }
 
+    /** A {@link RunSpec} placed in the paragraph text and family slab. */
     private static final class BuiltRun {
+        final RunSpec spec;
         final int textOff;
         final int textLen;
-        final int nodeIndex;
-        final int color;
-        final int background;
-        final float fontSize;
-        final float letterSpacing;
-        final float lineHeight;
         final int ffOff;
         final int ffLen;
-        final int fontWeight;
-        final int lineHeightUnit;
-        final int fontStyle;
-        final int textDecoration;
-        final int verticalAlign;
-        final int runFlags;
-        final int fontVariations;
 
-        BuiltRun(int textOff, int textLen, int nodeIndex, int color, int background, float fontSize,
-                float letterSpacing, float lineHeight, int ffOff, int ffLen, int fontWeight, int lineHeightUnit,
-                int fontStyle, int textDecoration, int verticalAlign, int runFlags, int fontVariations) {
+        BuiltRun(RunSpec spec, int textOff, int textLen, int ffOff, int ffLen) {
+            this.spec = spec;
             this.textOff = textOff;
             this.textLen = textLen;
-            this.nodeIndex = nodeIndex;
-            this.color = color;
-            this.background = background;
-            this.fontSize = fontSize;
-            this.letterSpacing = letterSpacing;
-            this.lineHeight = lineHeight;
             this.ffOff = ffOff;
             this.ffLen = ffLen;
-            this.fontWeight = fontWeight;
-            this.lineHeightUnit = lineHeightUnit;
-            this.fontStyle = fontStyle;
-            this.textDecoration = textDecoration;
-            this.verticalAlign = verticalAlign;
-            this.runFlags = runFlags;
-            this.fontVariations = fontVariations;
         }
     }
 
@@ -340,9 +314,7 @@ public final class PackedSceneBuilder {
                 ffLen = ffBytes.length;
                 text.write(ffBytes, 0, ffBytes.length);
             }
-            paragraphRuns.add(new BuiltRun(cursor, bytes.length, r.nodeIndex, r.color, r.background, r.fontSize,
-                    r.letterSpacing, r.lineHeight, ffOff, ffLen, r.fontWeight, r.lineHeightUnit, r.fontStyle,
-                    r.textDecoration, r.verticalAlign, r.runFlags, r.fontVariations));
+            paragraphRuns.add(new BuiltRun(r, cursor, bytes.length, ffOff, ffLen));
             cursor += bytes.length;
         }
         final int flags = storeTextSlab ? NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB : 0;
@@ -578,23 +550,25 @@ public final class PackedSceneBuilder {
         for (int k = 0; k < paragraphRuns.size(); k++) {
             final BuiltRun r = paragraphRuns.get(k);
             final int at = k * NvRuntimeAbi.SIZEOF_TEXT_RUN;
+            final RunSpec spec = r.spec;
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, r.textOff);
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, r.textLen);
-            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, r.nodeIndex > 0 ? nodeId(r.nodeIndex) : 0);
-            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_COLOR, r.color);
-            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_BACKGROUND, r.background);
-            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, r.fontSize);
-            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LETTER_SPACING, r.letterSpacing);
-            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT, r.lineHeight);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, spec.nodeIndex > 0 ? nodeId(spec.nodeIndex) : 0);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_COLOR, spec.color);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_BACKGROUND, spec.background);
+            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, spec.fontSize);
+            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LETTER_SPACING, spec.letterSpacing);
+            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT, spec.lineHeight);
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF, r.ffOff);
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN, r.ffLen);
-            runsBuf.putShort(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, (short) r.fontWeight);
-            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT_UNIT, (byte) r.lineHeightUnit);
-            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_STYLE, (byte) r.fontStyle);
-            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION, (byte) r.textDecoration);
-            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_VERTICAL_ALIGN, (byte) r.verticalAlign);
-            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS, (byte) r.runFlags);
-            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VARIATIONS, r.fontVariations);
+            runsBuf.putShort(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, (short) spec.fontWeight);
+            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT_UNIT, (byte) spec.lineHeightUnit);
+            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_STYLE, (byte) spec.fontStyle);
+            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION, (byte) spec.textDecoration);
+            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS, (byte) spec.runFlags);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VARIATIONS, spec.fontVariations);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEATURES, spec.fontFeatures);
+            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT, spec.baselineShift);
         }
         final byte[] pTextBytes = paragraphText.toByteArray();
         final ByteBuffer pTextBuf = buf(pTextBytes.length);

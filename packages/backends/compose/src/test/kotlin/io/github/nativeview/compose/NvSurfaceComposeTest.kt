@@ -126,43 +126,32 @@ class NvSurfaceComposeTest {
         // Multi-run paragraph measurement and hit-testing: per-run sizing, HIDDEN skip, trailing whitespace miss.
         val multiOut = FloatArray(2)
         val multiText = "Hello hidden World"
-        val rStarts = intArrayOf(0, 6, 13)
-        val rEnds = intArrayOf(6, 13, 18)
-        val rNodes = intArrayOf(10, 11, 12)
-        val rFlags = intArrayOf(0, io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN, 0)
-        val rSizes = floatArrayOf(16f, 16f, 24f)
-        val rWeights = intArrayOf(400, 400, 700)
-        val rStyles = intArrayOf(0, 0, 0)
-        val rFamilies = arrayOf("", "monospace", "serif")
-        val rVariations = arrayOf("", "", "")
-        val rLs = floatArrayOf(0f, 0f, 0f)
-        val rLh = floatArrayOf(0f, 0f, 0f)
-        val rLhU = intArrayOf(0, 0, 0)
-        measurer.measureParagraph(
-            multiText, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
-            NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut,
-        )
+        val hidden = io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN
+        val multi = io.github.nativeview.host.ParagraphRunsBuilder(multiText)
+            .run(0, 6, 16f).node(10)
+            .run(6, 13, 16f).node(11).flags(hidden).family("monospace")
+            .run(13, 18, 24f).node(12).weight(700).family("serif")
+            .baseDirection(NvRuntimeAbi.BASE_DIR_LTR).build()
+        measurer.measureParagraph(multi, 400f, multiOut)
         assertTrue("multi-run measured ${multiOut.toList()}", multiOut[0] > 0f && multiOut[1] > 0f)
         val midY = multiOut[1] * 0.5f
-        assertEquals(10, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
-        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] * 0.45f, midY))
-        assertEquals(12, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] - 4f, midY))
-        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] + 40f, midY))
+        assertEquals(10, measurer.hitTestParagraph(multi, 400f, 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multi, 400f, multiOut[0] * 0.45f, midY))
+        assertEquals(12, measurer.hitTestParagraph(multi, 400f, multiOut[0] - 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multi, 400f, multiOut[0] + 40f, midY))
         // Right-aligned single run inside 400dp box: left edge misses, right edge hits!
-        val rightStarts = intArrayOf(0)
-        val rightEnds = intArrayOf(5)
-        val rightNodes = intArrayOf(42)
-        val rightFlags = intArrayOf(0)
-        val rightSizes = floatArrayOf(16f)
-        val rightWeights = intArrayOf(400)
-        val rightStyles = intArrayOf(0)
-        val rightFamilies = arrayOf("monospace")
-        val rightVariations = arrayOf("")
-        val rightLs = floatArrayOf(0f)
-        val rightLh = floatArrayOf(0f)
-        val rightLhU = intArrayOf(0)
-        assertEquals(0, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightVariations, rightLs, rightLh, rightLhU, NvTables.Values.TextAlign.RIGHT, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
-        assertEquals(42, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightVariations, rightLs, rightLh, rightLhU, NvTables.Values.TextAlign.RIGHT, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 396f, midY))
+        val right = io.github.nativeview.host.ParagraphRunsBuilder("Hello").run(0, 5, 16f).node(42).family("monospace")
+            .align(NvTables.Values.TextAlign.RIGHT).baseDirection(NvRuntimeAbi.BASE_DIR_LTR).build()
+        assertEquals(0, measurer.hitTestParagraph(right, 400f, 4f, midY))
+        assertEquals(42, measurer.hitTestParagraph(right, 400f, 396f, midY))
+        // Tabular figures give every digit one advance in measurement.
+        fun digits(text: String, features: String?) = FloatArray(2).also {
+            measurer.measureParagraph(
+                io.github.nativeview.host.ParagraphRunsBuilder(text).run(0, text.length, 40f).features(features).build(),
+                Float.POSITIVE_INFINITY, it,
+            )
+        }[0]
+        assertEquals(digits("1111111111", "\"tnum\" 1"), digits("0000000000", "\"tnum\" 1"), 0.01f)
 
         // Capture skips inline descendants and populates multi-run paragraph runs (incl. fontFamily) on the paragraph root.
         val ps = TestScene()
@@ -171,8 +160,8 @@ class NvSurfaceComposeTest {
             .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
             .paragraph(
                 2,
-                io.github.nativeview.host.PackedSceneBuilder.RunSpec("Hi ", 3, 0xFF000000.toInt(), 0, 16f, 0f, 0f, "", 400, 0, 0, 0, 0, 0),
-                io.github.nativeview.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "monospace", 700, 0, 0, 0, 0, 0),
+                io.github.nativeview.host.PackedSceneBuilder.RunSpec("Hi ", 3, 0xFF000000.toInt(), 0, 16f, 0f, 0f, "", 400, 0, 0, 0, 0),
+                io.github.nativeview.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "monospace", 700, 0, 0, 0, 0),
             )
         val captured = capture(ps, NvResourceLookup { null })
         val pNode = captured.at(ps.id(2))
@@ -193,7 +182,7 @@ class NvSurfaceComposeTest {
                 2,
                 io.github.nativeview.host.PackedSceneBuilder.RunSpec(
                     "HoveredLink", 3, 0xFF0000FF.toInt(), 0, 18f, 2f, 0f, "", 700, 0,
-                    0, NvTables.Values.TextDecoration.UNDERLINE, 0, 0,
+                    0, NvTables.Values.TextDecoration.UNDERLINE, 0,
                 ),
             )
         val oneCaptured = capture(oneRunScene, NvResourceLookup { null })

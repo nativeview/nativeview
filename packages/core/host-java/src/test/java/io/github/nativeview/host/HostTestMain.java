@@ -21,7 +21,7 @@ public final class HostTestMain {
         FrameSchedulerTest.run(c);
         MemoryPressureTest.run(c);
         ClipGeometryTest.run(c);
-        FontVariationsAndFillTest.run(c);
+        FontSettingsAndFillTest.run(c);
         BoxShapeAndEffectsTest.run(c);
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);

@@ -6,7 +6,7 @@ import android.graphics.ColorSpace as AndroidColorSpace
 import android.view.View
 import android.widget.TextView
 import io.github.nativeview.host.BackgroundFill
-import io.github.nativeview.host.FontVariations
+import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +28,7 @@ class NvRendererTextStyleTest : RendererTestBase() {
                 2,
                 io.github.nativeview.host.PackedSceneBuilder.RunSpec(
                     "Link", 3, 0xFF0000FF.toInt(), 0, 18f, 3f, 0f, "", 700, 0,
-                    0, NvTables.Values.TextDecoration.UNDERLINE, 0, 0,
+                    0, NvTables.Values.TextDecoration.UNDERLINE, 0,
                 ),
             )
         apply(s)
@@ -44,11 +44,11 @@ class NvRendererTextStyleTest : RendererTestBase() {
 
         // P2-B: RTL START/END alignment sets Gravity fallback (for apps without supportsRtl) AND
         // TEXT_DIRECTION_RTL + TEXT_ALIGNMENT_TEXT_START / TEXT_ALIGNMENT_TEXT_END (when supportsRtl=true).
-        NvViewStyle.applyParagraphLayout(
+        NvViewText.applyParagraphLayout(
             tv, NvTables.Values.TextAlign.START, io.github.nativeview.host.generated.NvRuntimeAbi.BASE_DIR_RTL,
         )
         assertEquals(android.view.Gravity.TOP or android.view.Gravity.RIGHT, tv.gravity)
-        NvViewStyle.applyParagraphLayout(
+        NvViewText.applyParagraphLayout(
             tv, NvTables.Values.TextAlign.END, io.github.nativeview.host.generated.NvRuntimeAbi.BASE_DIR_RTL,
         )
         assertEquals(android.view.Gravity.TOP or android.view.Gravity.LEFT, tv.gravity)
@@ -57,13 +57,13 @@ class NvRendererTextStyleTest : RendererTestBase() {
         appInfo.flags = prevFlags or android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL
         try {
             val rtlTv = TextView(tv.context)
-            NvViewStyle.applyParagraphLayout(
+            NvViewText.applyParagraphLayout(
                 rtlTv, NvTables.Values.TextAlign.START, io.github.nativeview.host.generated.NvRuntimeAbi.BASE_DIR_RTL,
             )
             layout(rtlTv, 240, 36)
             assertEquals(View.TEXT_DIRECTION_RTL, rtlTv.textDirection)
             assertEquals(View.TEXT_ALIGNMENT_TEXT_START, rtlTv.textAlignment)
-            NvViewStyle.applyParagraphLayout(
+            NvViewText.applyParagraphLayout(
                 rtlTv, NvTables.Values.TextAlign.END, io.github.nativeview.host.generated.NvRuntimeAbi.BASE_DIR_RTL,
             )
             layout(rtlTv, 240, 36)
@@ -129,12 +129,12 @@ class NvRendererTextStyleTest : RendererTestBase() {
 
     @Test
     fun fontVariationsApplyInheritResetAndUpdateOnDirtyResource() {
-        val fv1 = FontVariations.of(
-            intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ),
+        val fv1 = FontSettings.of(
+            intArrayOf(FontSettings.TAG_WGHT, FontSettings.TAG_OPSZ),
             floatArrayOf(650f, 24f),
         )
         host.resources[10] = ByteBuffer.wrap(fv1.encode())
-        host.resourceKinds[10] = FontVariations.KIND
+        host.resourceKinds[10] = FontSettings.VARIATIONS_KIND
 
         val s1 = scene(1).also {
             val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
@@ -149,7 +149,7 @@ class NvRendererTextStyleTest : RendererTestBase() {
         assertNull("explicit 0 resets inherited font variations", label.fontVariationSettings)
 
         // Rewrite resource 10 in place via dirty_resources without dirtying node 3.
-        val fv2 = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(800f))
+        val fv2 = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT), floatArrayOf(800f))
         host.resources[10] = ByteBuffer.wrap(fv2.encode())
         val s2 = scene(2).also {
             val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
@@ -274,9 +274,9 @@ class NvRendererTextStyleTest : RendererTestBase() {
 
     @Test
     fun typefaceUpdatePreservesFontVariationSettingsAndResetClearsCache() {
-        val fv = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(650f))
+        val fv = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT), floatArrayOf(650f))
         host.resources[30] = ByteBuffer.wrap(fv.encode())
-        host.resourceKinds[30] = FontVariations.KIND
+        host.resourceKinds[30] = FontSettings.VARIATIONS_KIND
 
         val s1 = scene(1).also {
             val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
@@ -336,12 +336,12 @@ class NvRendererTextStyleTest : RendererTestBase() {
 
     @Test
     fun multiRunParagraphAppliesPerRunFontVariationsAndResets() {
-        val fvA = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(300f))
-        val fvB = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ), floatArrayOf(850f, 24f))
+        val fvA = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT), floatArrayOf(300f))
+        val fvB = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT, FontSettings.TAG_OPSZ), floatArrayOf(850f, 24f))
         host.resources[40] = ByteBuffer.wrap(fvA.encode())
-        host.resourceKinds[40] = FontVariations.KIND
+        host.resourceKinds[40] = FontSettings.VARIATIONS_KIND
         host.resources[41] = ByteBuffer.wrap(fvB.encode())
-        host.resourceKinds[41] = FontVariations.KIND
+        host.resourceKinds[41] = FontSettings.VARIATIONS_KIND
 
         val s = TestScene(frameId = 1, epoch = 9)
             .node(2, 1, 0f, 0f, 240f, 36f)

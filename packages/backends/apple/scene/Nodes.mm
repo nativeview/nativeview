@@ -94,6 +94,7 @@ NodeView node_view(const NodeData &n) {
   s.overflow_wrap = n.text_style.overflow_wrap;
   s.user_select = n.text_style.user_select;
   s.font_variations_res = n.text_style.font_variations;
+  s.font_features_res = n.text_style.font_features;
 
   NodeSemantics &a = v.semantics;
   switch (n.kind) {
@@ -284,24 +285,21 @@ void resolve_node_style_resources(NodeView &v,
       }
     }
   }
-  if (v.style.font_variations_res != 0u) {
-    NSData *data = resources(v.style.font_variations_res, nv::host::kFontVariationsKind.value);
-    if (data != nil && data.length > 0u) {
-      if (auto decoded = nv::host::decode_font_variations(
-              std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
-        v.style.font_variations = std::move(*decoded);
-      }
-    }
+  const auto bytes_of = [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
+    NSData *data = res_id != 0u ? resources(res_id, kind) : nil;
+    if (data == nil || data.length == 0u) return {};
+    return std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
+  };
+  if (auto decoded = nv::host::decode_font_settings(bytes_of(v.style.font_variations_res, nv::host::kFontVariationsKind.value))) {
+    v.style.font_variations = std::move(*decoded);
+  }
+  if (auto decoded = nv::host::decode_font_settings(bytes_of(v.style.font_features_res, nv::host::kFontFeaturesKind.value), true)) {
+    v.style.font_features = std::move(*decoded);
   }
   if (para != nullptr && para->runs != nullptr && para->run_count > 0u) {
-    const auto resolved = nv::host::resolve_paragraph_variations(*para, [&](uint32_t res_id) -> std::span<const uint8_t> {
-      NSData *data = resources(res_id, nv::host::kFontVariationsKind.value);
-      if (data == nil || data.length == 0u) return {};
-      return std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
-    });
-    if (resolved.any_variations) {
-      v.attributed_text = attributed_string_for_paragraph(resolved.view, {});
-    }
+    const auto resolved = nv::host::resolve_paragraph_font_settings(
+        *para, [&](uint32_t res_id, nv::host::Key64 kind) { return bytes_of(res_id, kind.value); });
+    if (!resolved.settings.empty()) v.attributed_text = attributed_string_for_paragraph(resolved.view);
   }
 }
 

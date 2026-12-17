@@ -229,18 +229,37 @@ CGColorRef nv_apple_cgcolor_from_wide(uint8_t space, float r, float g, float b, 
   return CGColorCreate(nv_wide_color_space(space), comps);
 }
 
-static CTFontRef _Nullable nv_apply_variations(CTFontRef _Nullable f, CGFloat size,
-                                               const NvFontVariationAxis *axes, size_t axisCount) {
-  if (!f || !axes || axisCount == 0u) return f;
-  NSMutableDictionary<NSNumber *, NSNumber *> *dict = [NSMutableDictionary dictionaryWithCapacity:axisCount];
-  for (size_t i = 0u; i < axisCount; ++i) {
-    if (isfinite(axes[i].value)) dict[@(axes[i].tag)] = @(axes[i].value);
+static NSString *nv_tag_string(uint32_t tag) {
+  const char chars[4] = {(char)(tag >> 24u), (char)(tag >> 16u), (char)(tag >> 8u), (char)tag};
+  return [[NSString alloc] initWithBytes:chars length:4u encoding:NSASCIIStringEncoding] ?: @"";
+}
+
+static CTFontRef _Nullable nv_apply_font_settings(CTFontRef _Nullable f, CGFloat size, NvAppleFontSettings fs) {
+  if (!f || (fs.axis_count == 0u && fs.feature_count == 0u)) return f;
+  NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithCapacity:2u];
+  if (fs.axes && fs.axis_count > 0u) {
+    NSMutableDictionary<NSNumber *, NSNumber *> *axes = [NSMutableDictionary dictionaryWithCapacity:fs.axis_count];
+    for (size_t i = 0u; i < fs.axis_count; ++i) {
+      if (isfinite(fs.axes[i].value)) axes[@(fs.axes[i].tag)] = @(fs.axes[i].value);
+    }
+    if (axes.count > 0u) attrs[(__bridge NSString *)kCTFontVariationAttribute] = axes;
   }
-  if (dict.count == 0u) return f;
+  if (fs.features && fs.feature_count > 0u) {
+    NSMutableArray *features = [NSMutableArray arrayWithCapacity:fs.feature_count];
+    for (size_t i = 0u; i < fs.feature_count; ++i) {
+      const float v = fs.features[i].value;
+      if (!isfinite(v) || v < 0.0f) continue;
+      [features addObject:@{
+        (__bridge NSString *)kCTFontOpenTypeFeatureTag : nv_tag_string(fs.features[i].tag),
+        (__bridge NSString *)kCTFontOpenTypeFeatureValue : @((int)v),
+      }];
+    }
+    if (features.count > 0u) attrs[(__bridge NSString *)kCTFontFeatureSettingsAttribute] = features;
+  }
+  if (attrs.count == 0u) return f;
   CTFontDescriptorRef bd = CTFontCopyFontDescriptor(f);
   if (!bd) return f;
-  CTFontDescriptorRef vd = CTFontDescriptorCreateCopyWithAttributes(
-      bd, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCTFontVariationAttribute : dict});
+  CTFontDescriptorRef vd = CTFontDescriptorCreateCopyWithAttributes(bd, (__bridge CFDictionaryRef)attrs);
   CFRelease(bd);
   if (!vd) return f;
   CTFontRef varied = CTFontCreateCopyWithAttributes(f, size, NULL, vd);
@@ -249,15 +268,37 @@ static CTFontRef _Nullable nv_apply_variations(CTFontRef _Nullable f, CGFloat si
   return f;
 }
 
-CTFontRef nv_apple_text_copy_font_with_variations(
-    CGFloat size, uint16_t weight, bool italic, const char *fam, size_t flen,
-    const NvFontVariationAxis *axes, size_t axisCount) {
+static void nv_append_settings_key(NSMutableString *key, char kind, const NvFontSetting *s, size_t n) {
+  for (size_t i = 0u; s && i < n; ++i) {
+    uint32_t vbits = 0u;
+    const float v = s[i].value == 0.0f ? 0.0f : s[i].value;
+    memcpy(&vbits, &v, sizeof(vbits));
+    [key appendFormat:@"|%c%x:%x", kind, s[i].tag, vbits];
+  }
+}
+
+NvAppleFontSettings nv_apple_text_run_font_settings(const NvTextParagraphView *p, const NvTextRun *r) {
+  NvAppleFontSettings out = {NULL, 0u, NULL, 0u};
+  if (!p->font_settings || p->font_setting_count == 0u) return out;
+  if (r->font_var_len > 0u && (size_t)r->font_var_off + r->font_var_len <= p->font_setting_count) {
+    out.axes = p->font_settings + r->font_var_off;
+    out.axis_count = r->font_var_len;
+  }
+  if (r->font_feat_len > 0u && (size_t)r->font_feat_off + r->font_feat_len <= p->font_setting_count) {
+    out.features = p->font_settings + r->font_feat_off;
+    out.feature_count = r->font_feat_len;
+  }
+  return out;
+}
+
+CTFontRef nv_apple_text_copy_font_with_settings(
+    CGFloat size, uint16_t weight, bool italic, const char *fam, size_t flen, NvAppleFontSettings settings) {
   if (!isfinite(size) || size <= 0.0) return NULL;
   @autoreleasepool {
     nv_ensure_font_cache();
     const float fs = (float)size; uint32_t bits = 0u; memcpy(&bits, &fs, sizeof(bits));
     NSString *key = nil;
-    if (!axes || axisCount == 0u) {
+    if (settings.axis_count == 0u && settings.feature_count == 0u) {
       char stackBuf[256];
       const int prefixLen = snprintf(stackBuf, sizeof(stackBuf), "%u|%u|%d|", bits, (unsigned)weight, italic ? 1 : 0);
       if (prefixLen > 0 && (!fam || flen == 0u)) {
@@ -273,12 +314,8 @@ CTFontRef nv_apple_text_copy_font_with_variations(
     } else {
       NSString *fstr = (fam && flen > 0u) ? [[NSString alloc] initWithBytes:fam length:flen encoding:NSUTF8StringEncoding] : @"";
       NSMutableString *mkey = [NSMutableString stringWithFormat:@"%u|%u|%d|%@", bits, (unsigned)weight, italic ? 1 : 0, fstr ?: @""];
-      for (size_t i = 0u; i < axisCount; ++i) {
-        uint32_t vbits = 0u;
-        const float v = axes[i].value == 0.0f ? 0.0f : axes[i].value;
-        memcpy(&vbits, &v, sizeof(vbits));
-        [mkey appendFormat:@"|%x:%x", axes[i].tag, vbits];
-      }
+      nv_append_settings_key(mkey, 'a', settings.axes, settings.axis_count);
+      nv_append_settings_key(mkey, 'f', settings.features, settings.feature_count);
       key = [mkey copy];
     }
     [nv_font_cache_lock lock];
@@ -288,7 +325,7 @@ CTFontRef nv_apple_text_copy_font_with_variations(
     const CGFloat w = nv_apple_text_weight_trait(weight);
     NvFontCtx c = {size, w, weight, italic, NULL};
     if (fam && flen > 0u) nv_apple_text_for_each_font_family(fam, flen, &nv_visit_fam, &c);
-    CTFontRef res = nv_apply_variations(c.res ?: nv_sys_font(size, weight, w, italic), size, axes, axisCount);
+    CTFontRef res = nv_apply_font_settings(c.res ?: nv_sys_font(size, weight, w, italic), size, settings);
     if (res) {
       [nv_font_cache_lock lock];
       if (!nv_font_cache[key]) {
@@ -309,7 +346,7 @@ CTFontRef nv_apple_text_copy_font_with_variations(
 }
 
 CTFontRef nv_apple_text_copy_font(CGFloat size, uint16_t weight, bool italic, const char *fam, size_t flen) {
-  return nv_apple_text_copy_font_with_variations(size, weight, italic, fam, flen, NULL, 0u);
+  return nv_apple_text_copy_font_with_settings(size, weight, italic, fam, flen, (NvAppleFontSettings){NULL, 0u, NULL, 0u});
 }
 
 static CTLineBreakMode nv_ct_lb(uint8_t ws, uint8_t wb, uint8_t ow, bool forMin) {
@@ -347,9 +384,8 @@ CFAttributedStringRef nv_apple_text_create_attributed_string(
   if (outFont) *outFont = NULL;
   if (!text) return NULL;
   @autoreleasepool {
-    CTFontRef font = nv_apple_text_copy_font_with_variations(
-        s->font_size, s->font_weight, s->italic, s->font_family, s->font_family_len,
-        s->font_variations, s->font_variation_count);
+    CTFontRef font = nv_apple_text_copy_font_with_settings(
+        s->font_size, s->font_weight, s->italic, s->font_family, s->font_family_len, s->font_settings);
     if (!font) return NULL;
     CTParagraphStyleRef ps = nv_apple_text_create_paragraph_style(s, forMin);
     NSMutableDictionary *a = [NSMutableDictionary dictionaryWithCapacity:5u];
@@ -359,6 +395,7 @@ CFAttributedStringRef nv_apple_text_create_attributed_string(
     if (isfinite(s->letter_spacing) && s->letter_spacing != 0.0) a[(__bridge NSString *)kCTKernAttributeName] = @(s->letter_spacing);
     if (color) a[(__bridge NSString *)kCTForegroundColorAttributeName] = (__bridge id)color;
     if (s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[(__bridge NSString *)kCTUnderlineStyleAttributeName] = @(kCTUnderlineStyleSingle);
+    if (isfinite(s->baseline_shift) && s->baseline_shift != 0.0) a[(__bridge NSString *)kCTBaselineOffsetAttributeName] = @(s->baseline_shift);
     NSString *ns = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] ?: @"";
     CFAttributedStringRef res = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)ns, (__bridge CFDictionaryRef)a);
     if (outFont) *outFont = font; else CFRelease(font);
@@ -395,9 +432,8 @@ static NSMutableParagraphStyle *nv_ns_pstyle(uint32_t align, uint8_t dir, uint8_
 
 NSDictionary<NSAttributedStringKey, id> *nv_apple_text_ns_attributes(const NvAppleTextSpec *s, uint32_t rgba, bool includeColor, bool forMin) {
   const CGFloat fs = (isfinite(s->font_size) && s->font_size > 0.0) ? s->font_size : 16.0;
-  CTFontRef f = nv_apple_text_copy_font_with_variations(
-      fs, s->font_weight, s->italic, s->font_family, s->font_family_len,
-      s->font_variations, s->font_variation_count);
+  CTFontRef f = nv_apple_text_copy_font_with_settings(
+      fs, s->font_weight, s->italic, s->font_family, s->font_family_len, s->font_settings);
   const CGFloat lh = nv_apple_text_line_height_points(s->line_height_unit, s->line_height, fs);
   NSMutableDictionary<NSAttributedStringKey, id> *a = [NSMutableDictionary dictionaryWithCapacity:6u];
   if (f) { a[NSFontAttributeName] = (__bridge_transfer id)f; }
@@ -405,37 +441,13 @@ NSDictionary<NSAttributedStringKey, id> *nv_apple_text_ns_attributes(const NvApp
   if (isfinite(s->letter_spacing) && s->letter_spacing != 0.0) a[NSKernAttributeName] = @(s->letter_spacing);
   if (s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
   if (s->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+  if (isfinite(s->baseline_shift) && s->baseline_shift != 0.0) a[NSBaselineOffsetAttributeName] = @(s->baseline_shift);
   if (includeColor) a[NSForegroundColorAttributeName] = nv_ui_color(rgba);
   return a;
 }
 
 NSMutableAttributedString *nv_apple_text_ns_paragraph(
     const NvTextParagraphView *p, bool forMin, bool paint, NvAppleRunUtf16Range *outRanges, size_t *ioCount) {
-  return nv_apple_text_ns_paragraph_with_variations(p, forMin, paint, NULL, 0u, outRanges, ioCount);
-}
-
-static void nv_run_variations(
-    const NvTextParagraphView *p, const NvTextRun *r,
-    const NvFontVariationAxis *fallbackAxes, size_t fallbackCount,
-    const NvFontVariationAxis **outAxes, size_t *outCount) {
-  if (p->variations != NULL && p->variation_count > 0u) {
-    if (r->font_var_len > 0u && (size_t)r->font_var_off + r->font_var_len <= p->variation_count) {
-      *outAxes = p->variations + r->font_var_off;
-      *outCount = r->font_var_len;
-    } else {
-      *outAxes = NULL;
-      *outCount = 0u;
-    }
-    return;
-  }
-  *outAxes = fallbackAxes;
-  *outCount = fallbackCount;
-}
-
-NSMutableAttributedString *nv_apple_text_ns_paragraph_with_variations(
-    const NvTextParagraphView *p, bool forMin, bool paint,
-    const NvFontVariationAxis *axes, size_t axisCount,
-    NvAppleRunUtf16Range *outRanges, size_t *ioCount) {
   const size_t cap = (outRanges && ioCount) ? *ioCount : 0u;
   size_t written = 0u;
   NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
@@ -453,15 +465,14 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph_with_variations(
       const CGFloat lh = nv_apple_text_line_height_points(r->line_height_unit, r->line_height, fs);
       NSMutableParagraphStyle *ps = basePs;
       if (lh > 0.0) { ps = [basePs mutableCopy]; ps.minimumLineHeight = lh; ps.maximumLineHeight = lh; }
-      const NvFontVariationAxis *runAxes = NULL;
-      size_t runAxisCount = 0u;
-      nv_run_variations(p, r, axes, axisCount, &runAxes, &runAxisCount);
-      CTFontRef f = nv_apple_text_copy_font_with_variations(
-          fs, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL, fam, fam ? r->font_family_len : 0u, runAxes, runAxisCount);
+      CTFontRef f = nv_apple_text_copy_font_with_settings(
+          fs, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL, fam, fam ? r->font_family_len : 0u,
+          nv_apple_text_run_font_settings(p, r));
       NSMutableDictionary<NSAttributedStringKey, id> *a = [NSMutableDictionary dictionaryWithCapacity:7u];
       if (f) a[NSFontAttributeName] = (__bridge_transfer id)f;
       a[NSParagraphStyleAttributeName] = ps;
       if (r->letter_spacing != 0.0f && isfinite(r->letter_spacing)) a[NSKernAttributeName] = @(r->letter_spacing);
+      if (r->baseline_shift != 0.0f && isfinite(r->baseline_shift)) a[NSBaselineOffsetAttributeName] = @(r->baseline_shift);
       const bool hidden = (r->run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
       if (paint) {
         a[NSForegroundColorAttributeName] = nv_ui_color(hidden ? 0u : r->color);
@@ -476,7 +487,7 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph_with_variations(
   } else {
     NSString *str = [[NSString alloc] initWithBytes:p->text.ptr length:p->text.len encoding:NSUTF8StringEncoding];
     if (str) {
-      CTFontRef f = nv_apple_text_copy_font_with_variations(16.0, 400u, false, NULL, 0u, axes, axisCount);
+      CTFontRef f = nv_apple_text_copy_font(16.0, 400u, false, NULL, 0u);
       NSMutableDictionary<NSAttributedStringKey, id> *a = [NSMutableDictionary dictionaryWithObject:basePs forKey:NSParagraphStyleAttributeName];
       if (f) a[NSFontAttributeName] = (__bridge_transfer id)f;
       [out appendAttributedString:[[NSAttributedString alloc] initWithString:str attributes:a]];
@@ -586,21 +597,16 @@ void nv_apple_text_ct_measure_paragraph(const NvTextParagraphView *p, float maxW
         if (r->text_len == 0u || (size_t)r->text_off + r->text_len > p->text.len) continue;
         const char *fam = (p->font_families_slab.ptr && r->font_family_len > 0u && (size_t)r->font_family_off + r->font_family_len <= p->font_families_slab.len)
                               ? (const char *)(p->font_families_slab.ptr + r->font_family_off) : NULL;
-        const NvFontVariationAxis *runAxes = NULL;
-        size_t runAxisCount = 0u;
-        if (p->variations != NULL && r->font_var_len > 0u && (size_t)r->font_var_off + r->font_var_len <= p->variation_count) {
-          runAxes = p->variations + r->font_var_off;
-          runAxisCount = r->font_var_len;
-        }
         NvAppleTextSpec s = {fam, fam ? r->font_family_len : 0u, (r->font_size > 0.0f && isfinite(r->font_size)) ? (CGFloat)r->font_size : 16.0,
                               isfinite(r->letter_spacing) ? (CGFloat)r->letter_spacing : 0.0, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL,
                               r->line_height_unit, p->base_direction, p->white_space, p->word_break, p->overflow_wrap,
-                              isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u, runAxes, runAxisCount};
+                              isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u,
+                              nv_apple_text_run_font_settings(p, r), isfinite(r->baseline_shift) ? r->baseline_shift : 0.0};
         CFAttributedStringRef piece = nv_apple_text_create_attributed_string((const char *)(p->text.ptr + r->text_off), r->text_len, &s, NULL, isMin, NULL);
         if (piece) { [attr appendAttributedString:(__bridge NSAttributedString *)piece]; CFRelease(piece); }
       }
     } else {
-      NvAppleTextSpec s = {NULL, 0u, 16.0, 0.0, 400u, false, NV_LINE_HEIGHT_AUTO, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, 0.0f, p->max_lines, p->text_align, 0u, NULL, 0u};
+      NvAppleTextSpec s = {NULL, 0u, 16.0, 0.0, 400u, false, NV_LINE_HEIGHT_AUTO, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, 0.0f, p->max_lines, p->text_align, 0u, {NULL, 0u, NULL, 0u}, 0.0};
       CFAttributedStringRef single = nv_apple_text_create_attributed_string((const char *)p->text.ptr, p->text.len, &s, NULL, isMin, NULL);
       if (single) { [attr appendAttributedString:(__bridge NSAttributedString *)single]; CFRelease(single); }
     }

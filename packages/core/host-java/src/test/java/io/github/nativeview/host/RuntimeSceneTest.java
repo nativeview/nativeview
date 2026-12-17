@@ -154,8 +154,8 @@ final class RuntimeSceneTest {
                 .node(2, 1, 0, 0, 200, 40)
                 .node(3, 2, 0, 0, 0, 0).inline(3)
                 .paragraph(2,
-                        new PackedSceneBuilder.RunSpec("h\u00e9", 2, 0xFF112233, 0, 16f, 0.5f, 22f, "Inter", 400, 1, 0, 0, 0, 0),
-                        new PackedSceneBuilder.RunSpec(" bold", 3, 0xFF0000FF, 0xFFEEEEEE, 20f, 0f, 0f, "", 700, 0, 1, 1, 0, 1));
+                        new PackedSceneBuilder.RunSpec("h\u00e9", 2, 0xFF112233, 0, 16f, 0.5f, 22f, "Inter", 400, 1, 0, 0, 0),
+                        new PackedSceneBuilder.RunSpec(" bold", 3, 0xFF0000FF, 0xFFEEEEEE, 20f, 0f, 0f, "", 700, 0, 1, 1, 1));
         final SceneReader s = b.attach(new SceneReader());
         c.that(!s.isInline(2) && s.isInline(3), "inline flag");
         final int slot = s.paragraphSlot(2);

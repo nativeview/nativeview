@@ -148,7 +148,9 @@ struct NodeStyle {
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
   uint8_t user_select{NV_USER_SELECT_AUTO};
   uint32_t font_variations_res{0u};
-  std::vector<nv::host::FontVariationAxis> font_variations;
+  uint32_t font_features_res{0u};
+  std::vector<nv::host::FontSetting> font_variations;
+  std::vector<nv::host::FontSetting> font_features;
 };
 
 /// Unified typography specification shared by `native_text_measure` and AppKit/UIKit label painting.
@@ -167,7 +169,8 @@ struct TextSpec {
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
   uint32_t text_rgba{0xFF000000u};
-  std::span<const nv::host::FontVariationAxis> font_variations;
+  std::span<const nv::host::FontSetting> font_variations;
+  std::span<const nv::host::FontSetting> font_features;
 };
 
 /// One fully resolved runtime node, as handed to the platform view factory / updater.
@@ -225,9 +228,7 @@ NSAttributedString *_Nonnull attributed_text(std::string_view text, const TextSp
 
 /// Builds a painted `NSAttributedString` for `para` with per-run font/family, color, background,
 /// decoration, kerning, line height, and alignment (`HIDDEN` runs render transparent).
-NSAttributedString * _Nullable attributed_string_for_paragraph(
-    const NvTextParagraphView &para,
-    std::span<const nv::host::FontVariationAxis> variations = {});
+NSAttributedString * _Nullable attributed_string_for_paragraph(const NvTextParagraphView &para);
 
 /// Zero-inset TextKit size of `text` laid out within `limit` points per line (`max_lines > 0` caps
 /// the lines); unrounded. The used size of the `NvAppleTextLayout` labels draw and hit-test with,

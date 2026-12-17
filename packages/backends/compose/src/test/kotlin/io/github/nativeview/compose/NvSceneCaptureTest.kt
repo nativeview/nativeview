@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.Density
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.FieldKind
 import io.github.nativeview.host.FieldSpec
-import io.github.nativeview.host.FontVariations
+import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OptEncoding
 import io.github.nativeview.host.SceneReader
@@ -446,14 +446,14 @@ class NvSceneCaptureTest {
 
     @Test
     fun capturesFontVariationsAndWideSolidAndRebuildsCleanUsersOnDirtyResources() {
-        var fv = FontVariations.of(
-            intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ),
+        var fv = FontSettings.of(
+            intArrayOf(FontSettings.TAG_WGHT, FontSettings.TAG_OPSZ),
             floatArrayOf(650f, 24f),
         )
         var bg = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 1f)
         val lookup = NvResourceLookup { id ->
             when (id) {
-                31 -> NvResource(FontVariations.KIND, ByteBuffer.wrap(fv.encode()))
+                31 -> NvResource(FontSettings.VARIATIONS_KIND, ByteBuffer.wrap(fv.encode()))
                 32 -> NvResource(BackgroundFill.KIND, ByteBuffer.wrap(bg.encode()))
                 else -> null
             }
@@ -503,7 +503,7 @@ class NvSceneCaptureTest {
         assertEquals("wght", varSettings.settings[1].axisName)
 
         // In-place dirty resource 31 rebuilds clean node 3 via state.users reverse index!
-        fv = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(825f))
+        fv = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT), floatArrayOf(825f))
         capture(frame(2, dirtyRes = 31), lookup, state)
         assertEquals(fv, state.at(0x1000003).textStyle.fontVariations)
         assertNull(state.at(0x1000004).textStyle.fontVariations)

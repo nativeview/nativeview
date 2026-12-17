@@ -75,7 +75,8 @@ Qt::Alignment alignment(uint8_t text_align) noexcept {
 }  // namespace
 
 QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_view family, float letter_spacing,
-                uint8_t decoration, std::span<const host::FontVariationAxis> variations) {
+                uint8_t decoration, std::span<const host::FontSetting> variations,
+                std::span<const host::FontSetting> features) {
   QFont font = QGuiApplication::instance() != nullptr ? QGuiApplication::font() : QFont();
   font.setPixelSize(std::max(1, static_cast<int>(std::lround(std::min(font_px(size), 1.0e6f)))));
   font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(weight, 1, 1000)));
@@ -99,20 +100,42 @@ QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_vie
   font.setStrikeOut((decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
   font.clearVariableAxes();
-  for (const host::FontVariationAxis& axis : variations) {
+  for (const host::FontSetting& axis : variations) {
     if (const auto tag = QFont::Tag::fromValue(axis.tag_be_u32)) font.setVariableAxis(*tag, axis.value);
+  }
+  font.clearFeatures();
+  for (const host::FontSetting& feature : features) {
+    if (const auto tag = QFont::Tag::fromValue(feature.tag_be_u32)) {
+      font.setFeature(*tag, static_cast<quint32>(std::max(0.0f, feature.value)));
+    }
   }
 #else
   (void)variations;
+  (void)features;
 #endif
   return font;
 }
 
-QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontVariationAxis> variations) {
+/// The character format of one compiled run: its font (family, size, weight, style, spacing,
+/// decoration, axes, features) and core's superscript / subscript baseline shift.
+static QTextCharFormat run_char_format(const NvTextParagraphView& para, const NvTextRun& run) {
+  QTextCharFormat f;
+  f.setFont(make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
+                      run.letter_spacing, run.text_decoration, host::run_variations(para, run),
+                      host::run_features(para, run)));
+  if (run.baseline_shift != 0.0f && std::isfinite(run.baseline_shift) && run.font_size > 0.0f) {
+    // Percent of the run's font size, positive up (`QTextCharFormat::setBaselineOffset`).
+    f.setBaselineOffset(static_cast<qreal>(run.baseline_shift) / static_cast<qreal>(run.font_size) * 100.0);
+  }
+  return f;
+}
+
+QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontSetting> variations,
+                       std::span<const host::FontSetting> features) {
   QtTextStyle out = paragraph(s.font_size, s.wrap(), s.max_lines, static_cast<uint32_t>(s.line_height.unit),
                               s.line_height.value);
   out.font = make_font(s.font_size, s.font_weight, s.font_style, s.font_family, s.letter_spacing, s.text_decoration,
-                       variations);
+                       variations, features);
   out.color = qcolor(s.color);
   out.align = alignment(s.text_align);
   out.justify = s.text_align == NV_TEXT_ALIGN_JUSTIFY;
@@ -122,9 +145,7 @@ QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontVaria
 QtTextStyle text_style(const NvTextParagraphView& para, const NvTextRun& run) {
   QtTextStyle out = paragraph(run.font_size, host::text_wrap(para.white_space, para.word_break, para.overflow_wrap),
                               para.max_lines, run.line_height_unit, run.line_height);
-  const auto run_vars = host::run_variations(para, run);
-  out.font = make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
-                       run.letter_spacing, run.text_decoration, run_vars);
+  out.font = run_char_format(para, run).font();
   out.align = alignment(para.text_align);
   out.justify = para.text_align == NV_TEXT_ALIGN_JUSTIFY;
   return out;
@@ -253,8 +274,7 @@ bool formats_equal(const QList<QTextLayout::FormatRange>& a, const QList<QTextLa
 }
 
 void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QString& out_text,
-                             QList<QTextLayout::FormatRange>& out_formats,
-                             std::span<const host::FontVariationAxis> variations) {
+                             QList<QTextLayout::FormatRange>& out_formats) {
   out_text.clear();
   out_formats.clear();
   if (para.runs == nullptr || para.run_count == 0u) {
@@ -269,12 +289,7 @@ void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QS
     QTextLayout::FormatRange fr;
     fr.start = static_cast<int>(out_text.size());
     fr.length = static_cast<int>(piece.size());
-    const auto run_vars = host::run_variations(para, run);
-    const std::span<const host::FontVariationAxis> eff_vars =
-        para.variations != nullptr ? std::span<const host::FontVariationAxis>(run_vars) : variations;
-    fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
-                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration,
-                                eff_vars));
+    fr.format = run_char_format(para, run);
     if (for_paint) {
       const bool hidden = (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
       fr.format.setForeground(QBrush(hidden ? QColor(Qt::transparent) : qcolor(run.color)));
@@ -355,10 +370,7 @@ uint32_t hit_test_paragraph(const NvTextParagraphView& para, float box_width, fl
     QTextLayout::FormatRange fr;
     fr.start = start;
     fr.length = len;
-    const auto run_vars = host::run_variations(para, run);
-    fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
-                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration,
-                                run_vars));
+    fr.format = run_char_format(para, run);
     formats.push_back(std::move(fr));
     ranges.push_back(RunRange{start, start + len, run.node_id, (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u});
     full.append(piece);

@@ -925,26 +925,20 @@ class NvSceneRendererTest : RendererTestBase() {
             measurer.takePlainHandoff("مرحبا بالعالم", 16f, 400, false, "", 0f, NvTables.Values.TextAlign.START, 0, 120),
         )
 
-        // 5. Paragraph measure + hit-test shares cached StaticLayout cleanly and distinguishes fontVariations.
+        // 5. Paragraph measure + hit-test shares cached StaticLayout cleanly and distinguishes font settings.
         val paraOut = FloatArray(2)
-        measurer.measureParagraph(
-            "Hello world", intArrayOf(0), intArrayOf(11), floatArrayOf(16f), intArrayOf(400),
-            intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), arrayOf("\"wght\" 700"), floatArrayOf(0f),
-            floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START, 0, 0, 0, 0, 0, 120f, paraOut,
-        )
+        fun para(variations: String, features: String? = null, shift: Float = 0f) =
+            io.github.nativeview.host.ParagraphRunsBuilder("Hello world").run(0, 11, 16f).node(42)
+                .variations(variations).features(features).baselineShift(shift).build()
+        measurer.measureParagraph(para("\"wght\" 700"), 120f, paraOut)
         assertEquals(1, measurer.paragraphCacheMisses.get())
-        measurer.hitTestParagraph(
-            "Hello world", intArrayOf(0), intArrayOf(11), intArrayOf(42), intArrayOf(0),
-            floatArrayOf(16f), intArrayOf(400), intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""),
-            arrayOf("\"wght\" 700"), floatArrayOf(0f), floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START,
-            0, 0, 0, 0, 0, 120f, 4f, 4f,
-        )
+        measurer.hitTestParagraph(para("\"wght\" 700"), 120f, 4f, 4f)
         assertEquals("hitTestParagraph reuses measured paragraph StaticLayout", 1, measurer.paragraphCacheHits.get())
-        measurer.measureParagraph(
-            "Hello world", intArrayOf(0), intArrayOf(11), floatArrayOf(16f), intArrayOf(400),
-            intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), arrayOf("\"wght\" 300"), floatArrayOf(0f),
-            floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START, 0, 0, 0, 0, 0, 120f, paraOut,
-        )
+        measurer.measureParagraph(para("\"wght\" 300"), 120f, paraOut)
         assertEquals("distinct fontVariations misses paragraph cache", 2, measurer.paragraphCacheMisses.get())
+        measurer.measureParagraph(para("\"wght\" 300", "\"tnum\" 1"), 120f, paraOut)
+        assertEquals("distinct fontFeatures misses paragraph cache", 3, measurer.paragraphCacheMisses.get())
+        measurer.measureParagraph(para("\"wght\" 300", "\"tnum\" 1", 4f), 120f, paraOut)
+        assertEquals("distinct baseline shifts miss paragraph cache", 4, measurer.paragraphCacheMisses.get())
     }
 }

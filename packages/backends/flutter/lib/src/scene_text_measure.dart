@@ -64,24 +64,24 @@ final class NvFlutterParagraphMeasurer {
 
   _Shaped? _shape(NvMeasuredParagraph paragraph) {
     final keys = <NvRunKey>[];
-    final variations = <List<FontVariation>?>[];
     final nodeIds = <int>[];
     final hidden = <bool>[];
     for (final run in paragraph.runs) {
       final text = paragraph.runText(run);
       if (text.isEmpty) continue;
-      final axes = paragraph.runVariations(run);
       keys.add(nvRunKey(text, run, paragraph.runFontFamily(run),
-          fallbackSize: 0, fallbackFamily: defaultFontFamily, fvVersion: Object.hashAll(axes)));
-      variations.add(axes.isEmpty ? null : [for (final (tag, value) in axes) FontVariation(_tag(tag), value)]);
+          fallbackSize: 0,
+          fallbackFamily: defaultFontFamily,
+          variations: paragraph.runVariations(run),
+          features: paragraph.runFeatures(run)));
       nodeIds.add(run.nodeId);
       hidden.add((run.runFlags & textRunFlagHidden) != 0);
     }
-    if (keys.isEmpty || keys.any((k) => !(k.$4 > 0))) return null;
+    if (keys.isEmpty || keys.any((k) => !(k.size > 0))) return null;
     final align = nvTextAlign(paragraph.textAlign);
     final dir = paragraph.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
     final maxLines = paragraph.maxLines == 0 ? null : paragraph.maxLines;
-    final key = NvParagraphKey(keys, align, dir, maxLines, 0, 0, 0);
+    final key = NvParagraphKey(keys, align, dir, maxLines, 0);
     final hit = _cache.remove(key);
     if (hit != null) return _cache[key] = hit;
     if (_cache.length >= _maxCached) {
@@ -92,11 +92,11 @@ final class NvFlutterParagraphMeasurer {
     var at = 0;
     for (final k in keys) {
       starts.add(at);
-      at += k.$1.length;
+      at += k.text.length;
       ends.add(at);
     }
     return _cache[key] = _Shaped(
-      nvParagraphPainter(keys, variations,
+      nvParagraphPainter(keys,
           align: align, textDirection: dir, maxLines: maxLines, widthBasis: TextWidthBasis.longestLine),
       nodeIds,
       hidden,
@@ -104,9 +104,6 @@ final class NvFlutterParagraphMeasurer {
       ends,
     );
   }
-
-  static String _tag(int w) =>
-      String.fromCharCodes(<int>[(w >>> 24) & 0xFF, (w >>> 16) & 0xFF, (w >>> 8) & 0xFF, w & 0xFF]);
 }
 
 /// A cached painter with each visible run's owning node and UTF-16 range.

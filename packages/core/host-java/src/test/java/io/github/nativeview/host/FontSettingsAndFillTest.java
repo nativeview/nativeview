@@ -5,58 +5,88 @@ import io.github.nativeview.host.generated.NvTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** Unit tests for {@link FontVariations}, {@link BackgroundFill}, and inherited {@code fontVariations}. */
-final class FontVariationsAndFillTest {
-    private FontVariationsAndFillTest() {}
+/** Unit tests for {@link FontSettings}, {@link BackgroundFill}, and inherited {@code fontVariations}. */
+final class FontSettingsAndFillTest {
+    private FontSettingsAndFillTest() {}
 
     static void run(Check c) {
         testFontVariations(c);
+        testFontFeaturesAndParagraphRuns(c);
         testBackgroundFill(c);
         testInheritedFontVariations(c);
     }
 
+    private static void testFontFeaturesAndParagraphRuns(Check c) {
+        final int tnum = FontSettings.tag("tnum");
+        final int ss01 = FontSettings.tag("ss01");
+        final FontSettings f = FontSettings.of(new int[] {tnum, ss01, tnum}, new float[] {0f, 1f, 1f});
+        c.eq(f.size(), 2, "features dedupe last-wins");
+        c.that("'ss01' 1, 'tnum' 1".equals(f.toAndroidSettings()), "android feature settings: " + f.toAndroidSettings());
+        final java.nio.ByteBuffer bytes = java.nio.ByteBuffer.wrap(f.encode());
+        c.that(f.equals(FontSettings.decode(bytes, true)), "features round-trip");
+        c.that(f.equals(FontSettings.decode(bytes, false)), "one wire format for axes and features");
+        for (float bad : new float[] {1.5f, -1f, 65536f}) {
+            final java.nio.ByteBuffer raw = java.nio.ByteBuffer.wrap(FontSettings.of(new int[] {tnum}, new float[] {bad}).encode());
+            c.that(FontSettings.decode(raw, true) == null, "feature value " + bad + " rejected");
+            c.that(FontSettings.decode(raw, false) != null, "axis value " + bad + " accepted");
+        }
+        c.that(!FontSettings.FEATURES_KIND.equals(FontSettings.VARIATIONS_KIND), "distinct kinds");
+
+        final ParagraphRuns a = new ParagraphRunsBuilder("£32.50").run(0, 3, 40f).features("'tnum' 1")
+                .run(3, 6, 24f).features("'tnum' 1").baselineShift(12f).build();
+        final ParagraphRuns same = new ParagraphRunsBuilder("£32.50").run(0, 3, 40f).features("'tnum' 1")
+                .run(3, 6, 24f).features("'tnum' 1").baselineShift(12f).node(9).build();
+        final ParagraphRuns shifted = new ParagraphRunsBuilder("£32.50").run(0, 3, 40f).features("'tnum' 1")
+                .run(3, 6, 24f).features("'tnum' 1").baselineShift(10f).build();
+        c.that(a.equals(same) && a.hashCode() == same.hashCode(), "node ids do not key the layout");
+        c.that(!a.equals(shifted), "baseline shifts key the layout");
+        c.that(a.features(1).equals("'tnum' 1") && a.variations(1) == null, "per-run settings accessors");
+        c.that(a.baselineShift(1) == 12f && a.baselineShift(0) == 0f, "per-run baseline shift");
+        c.that(ParagraphRuns.single("x", 16f, 400).size() == 1, "single-run paragraph");
+    }
+
     private static void testFontVariations(Check c) {
-        c.that(FontVariations.parseTag("wght") == FontVariations.TAG_WGHT, "parse wght");
-        c.that(FontVariations.parseTag("wgt") == 0, "short tag rejected");
-        c.that(FontVariations.parseTag("w\u001fht") == 0, "control char tag rejected");
-        c.that(FontVariations.parseTag("w\u007fht") == 0, "DEL tag rejected");
-        c.that(FontVariations.isValidTag(FontVariations.TAG_OPSZ), "opsz valid");
+        c.that(FontSettings.parseTag("wght") == FontSettings.TAG_WGHT, "parse wght");
+        c.that(FontSettings.parseTag("wgt") == 0, "short tag rejected");
+        c.that(FontSettings.parseTag("w\u001fht") == 0, "control char tag rejected");
+        c.that(FontSettings.parseTag("w\u007fht") == 0, "DEL tag rejected");
+        c.that(FontSettings.isValidTag(FontSettings.TAG_OPSZ), "opsz valid");
 
         // Canonical sorting + last-wins deduplication + -0.0 canonicalization.
-        final FontVariations fv = FontVariations.of(
-                new int[] {FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ, FontVariations.TAG_WGHT, FontVariations.TAG_SLNT},
+        final FontSettings fv = FontSettings.of(
+                new int[] {FontSettings.TAG_WGHT, FontSettings.TAG_OPSZ, FontSettings.TAG_WGHT, FontSettings.TAG_SLNT},
                 new float[] {400f, 24f, 650f, -0.0f});
         c.eq(fv.size(), 3, "deduped axis count");
-        c.eq(fv.tagAt(0), FontVariations.TAG_OPSZ, "sorted tag[0] = opsz");
-        c.eq(fv.tagAt(1), FontVariations.TAG_SLNT, "sorted tag[1] = slnt");
-        c.eq(fv.tagAt(2), FontVariations.TAG_WGHT, "sorted tag[2] = wght");
+        c.eq(fv.tagAt(0), FontSettings.TAG_OPSZ, "sorted tag[0] = opsz");
+        c.eq(fv.tagAt(1), FontSettings.TAG_SLNT, "sorted tag[1] = slnt");
+        c.eq(fv.tagAt(2), FontSettings.TAG_WGHT, "sorted tag[2] = wght");
         c.that(fv.valueAt(2) == 650f, "last-wins dedup value");
         c.that(Float.floatToRawIntBits(fv.valueAt(1)) == 0, "-0.0 canonicalized to +0.0");
-        c.that(fv.valueOf(FontVariations.TAG_WGHT, -1f) == 650f, "binary search hit");
-        c.that(fv.valueOf(FontVariations.TAG_GRAD, -1f) == -1f, "binary search miss");
+        c.that(fv.valueOf(FontSettings.TAG_WGHT, -1f) == 650f, "binary search hit");
+        c.that(fv.valueOf(FontSettings.TAG_GRAD, -1f) == -1f, "binary search miss");
         c.eq(fv.toCssString(), "\"opsz\" 24, \"slnt\" 0, \"wght\" 650", "CSS format");
         c.eq(fv.toAndroidSettings(), "'opsz' 24, 'slnt' 0, 'wght' 650", "Android format");
-        c.eq(FontVariations.EMPTY.toCssString(), "normal", "empty CSS normal");
-        c.that(FontVariations.EMPTY.toAndroidSettings() == null, "empty Android null");
+        c.eq(FontSettings.EMPTY.toCssString(), "normal", "empty CSS normal");
+        c.that(FontSettings.EMPTY.toAndroidSettings() == null, "empty Android null");
 
         // Round-trip wire encode/decode.
         final byte[] wire = fv.encode();
-        final FontVariations decoded = FontVariations.decode(ByteBuffer.wrap(wire));
-        c.that(fv.equals(decoded), "FontVariations wire round-trip");
-        c.that(FontVariations.EMPTY.equals(FontVariations.decode(ByteBuffer.wrap(FontVariations.EMPTY.encode()))),
-                "empty FontVariations wire round-trip");
+        final FontSettings decoded = FontSettings.decode(ByteBuffer.wrap(wire));
+        c.that(fv.equals(decoded), "FontSettings wire round-trip");
+        c.that(FontSettings.EMPTY.equals(FontSettings.decode(ByteBuffer.wrap(FontSettings.EMPTY.encode()))),
+                "empty FontSettings wire round-trip");
 
         // Escaping for quotes and backslashes.
-        final int trickyCss = FontVariations.tag("a\"\\z");
-        final FontVariations cssEsc = FontVariations.of(new int[] {trickyCss}, new float[] {1.5f});
+        final int trickyCss = FontSettings.tag("a\"\\z");
+        final FontSettings cssEsc = FontSettings.of(new int[] {trickyCss}, new float[] {1.5f});
         c.eq(cssEsc.toCssString(), "\"a\\\"\\\\z\" 1.5", "CSS escaping");
-        final int trickyAndroid = FontVariations.tag("a'\\z");
-        final FontVariations andEsc = FontVariations.of(new int[] {trickyAndroid}, new float[] {2f});
+        final int trickyAndroid = FontSettings.tag("a'\\z");
+        final FontSettings andEsc = FontSettings.of(new int[] {trickyAndroid}, new float[] {2f});
         c.eq(andEsc.toAndroidSettings(), "'a\\'\\\\z' 2", "Android escaping");
-        c.that(fv.equals(FontVariations.parseSettings(fv.toCssString())), "parseSettings round-trips CSS");
-        c.that(fv.equals(FontVariations.parseSettings(fv.toAndroidSettings())), "parseSettings round-trips Android");
-        c.that(FontVariations.EMPTY.equals(FontVariations.parseSettings("")), "parseSettings empty -> EMPTY");
-        c.that(FontVariations.EMPTY.equals(FontVariations.parseSettings("normal")), "parseSettings normal -> EMPTY");
+        c.that(fv.equals(FontSettings.parseSettings(fv.toCssString())), "parseSettings round-trips CSS");
+        c.that(fv.equals(FontSettings.parseSettings(fv.toAndroidSettings())), "parseSettings round-trips Android");
+        c.that(FontSettings.EMPTY.equals(FontSettings.parseSettings("")), "parseSettings empty -> EMPTY");
+        c.that(FontSettings.EMPTY.equals(FontSettings.parseSettings("normal")), "parseSettings normal -> EMPTY");
 
         // Cap at MAX_AXES = 32.
         final int[] manyTags = new int[35];
@@ -65,28 +95,28 @@ final class FontVariationsAndFillTest {
             manyTags[i] = ((int) 'a' << 24) | ((int) 'a' << 16) | (('a' + (i / 26)) << 8) | ('a' + (i % 26));
             manyVals[i] = i;
         }
-        c.eq(FontVariations.of(manyTags, manyVals).size(), FontVariations.MAX_AXES, "capped at 32 axes");
+        c.eq(FontSettings.of(manyTags, manyVals).size(), FontSettings.MAX_SETTINGS, "capped at 32 axes");
 
         // Malformed wire rejection: unaligned, truncated, count > 32, -0.0, NaN, Inf, unsorted, dup, non-ASCII.
-        c.that(FontVariations.decode(null) == null, "null rejected");
-        c.that(FontVariations.decode(ByteBuffer.wrap(new byte[] {1, 2, 3})) == null, "unaligned rejected");
-        c.that(FontVariations.decode(words(2, FontVariations.TAG_WGHT, Float.floatToRawIntBits(400f))) == null,
+        c.that(FontSettings.decode(null) == null, "null rejected");
+        c.that(FontSettings.decode(ByteBuffer.wrap(new byte[] {1, 2, 3})) == null, "unaligned rejected");
+        c.that(FontSettings.decode(words(2, FontSettings.TAG_WGHT, Float.floatToRawIntBits(400f))) == null,
                 "truncated rejected");
-        c.that(FontVariations.decode(words(33)) == null, "count > 32 rejected");
-        c.that(FontVariations.decode(words(1, FontVariations.TAG_SLNT, 0x80000000)) == null, "-0.0 rejected");
-        c.that(FontVariations.decode(words(1, FontVariations.TAG_WGHT, Float.floatToRawIntBits(Float.NaN))) == null,
+        c.that(FontSettings.decode(words(33)) == null, "count > 32 rejected");
+        c.that(FontSettings.decode(words(1, FontSettings.TAG_SLNT, 0x80000000)) == null, "-0.0 rejected");
+        c.that(FontSettings.decode(words(1, FontSettings.TAG_WGHT, Float.floatToRawIntBits(Float.NaN))) == null,
                 "NaN rejected");
-        c.that(FontVariations.decode(words(1, FontVariations.TAG_WGHT, Float.floatToRawIntBits(Float.POSITIVE_INFINITY))) == null,
+        c.that(FontSettings.decode(words(1, FontSettings.TAG_WGHT, Float.floatToRawIntBits(Float.POSITIVE_INFINITY))) == null,
                 "Inf rejected");
-        c.that(FontVariations.decode(words(2,
-                FontVariations.TAG_WGHT, Float.floatToRawIntBits(400f),
-                FontVariations.TAG_OPSZ, Float.floatToRawIntBits(16f))) == null,
+        c.that(FontSettings.decode(words(2,
+                FontSettings.TAG_WGHT, Float.floatToRawIntBits(400f),
+                FontSettings.TAG_OPSZ, Float.floatToRawIntBits(16f))) == null,
                 "unsorted rejected");
-        c.that(FontVariations.decode(words(2,
-                FontVariations.TAG_WGHT, Float.floatToRawIntBits(400f),
-                FontVariations.TAG_WGHT, Float.floatToRawIntBits(700f))) == null,
+        c.that(FontSettings.decode(words(2,
+                FontSettings.TAG_WGHT, Float.floatToRawIntBits(400f),
+                FontSettings.TAG_WGHT, Float.floatToRawIntBits(700f))) == null,
                 "duplicate rejected");
-        c.that(FontVariations.decode(words(1, 0x00616263, Float.floatToRawIntBits(1f))) == null,
+        c.that(FontSettings.decode(words(1, 0x00616263, Float.floatToRawIntBits(1f))) == null,
                 "non-ASCII tag rejected");
     }
 

@@ -95,7 +95,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Applies resolved inherited {@code nv.typography} to any Android {@link TextView} (shared with module leaves). */
     public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style) {
-        if (view != null && style != null) NvViewStyle.applyText(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR, 1f);
+        if (view != null && style != null) NvViewText.applyText(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR, 1f);
     }
 
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
@@ -132,13 +132,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     void setTextMeasurer(NvTextMeasurer measurer) { this.textMeasurer = measurer; }
-    void bindTextHandoff(NvViewNode n, int widthPx) { NvViewStyle.bindTextHandoff(n, textMeasurer, widthPx); }
-    void invalidateTextLayouts() { for (NvViewNode n : nodes.values()) NvViewStyle.resetTextNode(n, false); }
+    void bindTextHandoff(NvViewNode n, int widthPx) { NvViewText.bindTextHandoff(n, textMeasurer, widthPx); }
+    void invalidateTextLayouts() { for (NvViewNode n : nodes.values()) NvViewText.resetTextNode(n, false); }
     void setFontScale(float nextFontScale) {
         if (!Float.isFinite(nextFontScale) || nextFontScale <= 0f || Math.abs(nextFontScale - fontScale) <= 1e-4f) return;
         fontScale = nextFontScale;
         textScaleDirty = true;
-        for (NvViewNode n : nodes.values()) NvViewStyle.resetTextNode(n, true);
+        for (NvViewNode n : nodes.values()) NvViewText.resetTextNode(n, true);
     }
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
@@ -369,17 +369,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
-            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i), fontScale, s, surface);
-            NvViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
+            NvViewText.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i), fontScale, s, surface);
+            NvViewText.applyTextSelectable(tv, n.style, textStyle.userSelect);
         } else if (kind == Kind.SCROLL) {
             NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes, density);
         }
         bindPress(n, pressable && !SceneSemantics.disabled(s, tables, i), surface);
         bindFocus(n, focusable, SceneSemantics.keepFocusOnPress(s, tables, i), surface);
         if (kind == Kind.TEXT) {
-            NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale, surface);
+            NvViewText.syncLeafText((TextView) n.view, s, tables, i, density, fontScale, surface);
         } else {
-            NvViewStyle.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, fontScale, surface);
+            NvViewText.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, fontScale, surface);
         }
         return created;
     }
@@ -524,7 +524,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         final int wPx = NvViewStyle.px(w, density);
         final int hPx = NvViewStyle.px(h, density);
-        NvViewStyle.bindTextHandoff(n, textMeasurer, wPx);
+        NvViewText.bindTextHandoff(n, textMeasurer, wPx);
         NvViewTransform.apply(n.view, n.transform.read(s, tables.transform, i), wPx, hPx, density);
         if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) {
             if (nested && n.view.isLayoutRequested()) markEnclosingScrollLayoutDirty(s, parentIndex);

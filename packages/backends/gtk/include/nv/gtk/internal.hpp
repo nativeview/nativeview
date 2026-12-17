@@ -133,7 +133,8 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
                                          WidgetKind kind, std::span<const host::BoxShadow> shadows,
                                          const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
-                                         std::span<const host::FontVariationAxis> font_variations = {},
+                                         std::span<const host::FontSetting> font_variations = {},
+                                         std::span<const host::FontSetting> font_features = {},
                                          bool has_border_shape = false);
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
 [[nodiscard]] std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba);

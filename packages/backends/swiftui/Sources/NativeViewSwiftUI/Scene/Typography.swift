@@ -62,7 +62,10 @@ public struct NvTypographySpec: Equatable, Sendable {
     public var whiteSpace: NvWhiteSpace
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
-    public var fontVariations: [NativeViewHost.NvFontVariationAxis]
+    public var fontVariations: [NvOpenTypeSetting]
+    public var fontFeatures: [NvOpenTypeSetting]
+    /// Core-resolved superscript / subscript baseline shift in points (positive raises).
+    public var baselineShift: CGFloat
 
     public init(
         fontFamily: String = "",
@@ -79,7 +82,9 @@ public struct NvTypographySpec: Equatable, Sendable {
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
-        fontVariations: [NativeViewHost.NvFontVariationAxis] = []
+        fontVariations: [NvOpenTypeSetting] = [],
+        fontFeatures: [NvOpenTypeSetting] = [],
+        baselineShift: CGFloat = 0
     ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
@@ -96,6 +101,8 @@ public struct NvTypographySpec: Equatable, Sendable {
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
         self.fontVariations = fontVariations
+        self.fontFeatures = fontFeatures
+        self.baselineShift = baselineShift
     }
 
     public init(paragraph p: NvTextParagraphView, run: NvTextRun) {
@@ -106,17 +113,10 @@ public struct NvTypographySpec: Equatable, Sendable {
                 family = String(decoding: UnsafeBufferPointer(start: fptr.advanced(by: off), count: len), as: UTF8.self)
             }
         }
-        var runVariations: [NativeViewHost.NvFontVariationAxis] = []
-        if let vptr = p.variations, run.font_var_len > 0 {
-            let off = Int(run.font_var_off), len = Int(run.font_var_len)
-            if off + len <= Int(p.variation_count) {
-                runVariations.reserveCapacity(len)
-                for idx in off..<(off + len) {
-                    let a = vptr[idx]
-                    if let axis = NativeViewHost.NvFontVariationAxis(tagBeU32: a.tag, value: a.value == 0 ? 0 : a.value) {
-                        runVariations.append(axis)
-                    }
-                }
+        func settings(_ off: UInt16, _ len: UInt16) -> [NvOpenTypeSetting] {
+            guard let ptr = p.font_settings, len > 0, Int(off) + Int(len) <= Int(p.font_setting_count) else { return [] }
+            return (Int(off)..<(Int(off) + Int(len))).compactMap {
+                NvOpenTypeSetting(tagBeU32: ptr[$0].tag, value: ptr[$0].value == 0 ? 0 : ptr[$0].value)
             }
         }
         let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
@@ -139,17 +139,19 @@ public struct NvTypographySpec: Equatable, Sendable {
             whiteSpace: NvWhiteSpace(rawValue: UInt32(p.white_space)) ?? .normal,
             wordBreak: NvWordBreak(rawValue: UInt32(p.word_break)) ?? .normal,
             overflowWrap: NvOverflowWrap(rawValue: UInt32(p.overflow_wrap)) ?? .normal,
-            fontVariations: runVariations
+            fontVariations: settings(run.font_var_off, run.font_var_len),
+            fontFeatures: settings(run.font_feat_off, run.font_feat_len),
+            baselineShift: run.baseline_shift.isFinite ? CGFloat(run.baseline_shift) : 0
         )
     }
 
-    public init(textStyle s: NvTextStyle, fontVariations: [NativeViewHost.NvFontVariationAxis] = []) {
+    public init(textStyle s: NvTextStyle, fontVariations: [NvOpenTypeSetting] = [], fontFeatures: [NvOpenTypeSetting] = []) {
         self.init(
             fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, italic: s.italic,
             letterSpacing: s.letterSpacing, lineHeightUnit: s.lineHeight.unit, lineHeight: s.lineHeight.value,
             maxLines: s.maxLines, align: s.align, decoration: s.decoration,
             whiteSpace: s.whiteSpace, wordBreak: s.wordBreak, overflowWrap: s.overflowWrap,
-            fontVariations: fontVariations
+            fontVariations: fontVariations, fontFeatures: fontFeatures
         )
     }
 
@@ -170,9 +172,8 @@ public struct NvTypographySpec: Equatable, Sendable {
     }
 
     internal func withCoreSpec<R>(_ body: (UnsafePointer<NvAppleTextSpec>) -> R) -> R {
-        let cAxes = fontVariations.map { CNvAbi.NvFontVariationAxis(tag: $0.tagBeU32, value: $0.value) }
         return fontFamily.utf8CString.withUnsafeBufferPointer { buf in
-            cAxes.withUnsafeBufferPointer { abuf in
+            NvTypographyEngine.withFontSettings(fontVariations, fontFeatures) { settings in
                 var s = NvAppleTextSpec(
                     font_family: buf.baseAddress,
                     font_family_len: max(0, buf.count - 1),
@@ -189,8 +190,8 @@ public struct NvTypographySpec: Equatable, Sendable {
                     max_lines: UInt32(clamping: max(0, maxLines)),
                     text_align: align.rawValue,
                     text_decoration: decoration,
-                    font_variations: abuf.baseAddress,
-                    font_variation_count: abuf.count
+                    font_settings: settings,
+                    baseline_shift: baselineShift
                 )
                 return withUnsafePointer(to: &s, body)
             }
@@ -228,20 +229,26 @@ public final class NvTypographyEngine: @unchecked Sendable {
         nv_apple_text_weight_trait(weight)
     }
 
-    public func font(
-        size: CGFloat, weight: UInt16, italic: Bool, family: String = "", variations: [NativeViewHost.NvFontVariationAxis] = []
-    ) -> CTFont? {
-        if variations.isEmpty {
-            return family.utf8CString.withUnsafeBufferPointer { buf in
-                nv_apple_text_copy_font(size, weight, italic, buf.baseAddress, max(0, buf.count - 1))
+    /// Runs `body` with `variations` / `features` as a C `NvAppleFontSettings` borrowing both lists.
+    internal static func withFontSettings<R>(
+        _ variations: [NvOpenTypeSetting], _ features: [NvOpenTypeSetting], _ body: (NvAppleFontSettings) -> R
+    ) -> R {
+        let axes = variations.map { CNvAbi.NvFontSetting(tag: $0.tagBeU32, value: $0.value) }
+        let feats = features.map { CNvAbi.NvFontSetting(tag: $0.tagBeU32, value: $0.value) }
+        return axes.withUnsafeBufferPointer { a in
+            feats.withUnsafeBufferPointer { f in
+                body(NvAppleFontSettings(axes: a.baseAddress, axis_count: a.count, features: f.baseAddress, feature_count: f.count))
             }
         }
-        let cAxes = variations.map { CNvAbi.NvFontVariationAxis(tag: $0.tagBeU32, value: $0.value) }
-        return family.utf8CString.withUnsafeBufferPointer { buf in
-            cAxes.withUnsafeBufferPointer { abuf in
-                nv_apple_text_copy_font_with_variations(
-                    size, weight, italic, buf.baseAddress, max(0, buf.count - 1), abuf.baseAddress, abuf.count
-                )
+    }
+
+    public func font(
+        size: CGFloat, weight: UInt16, italic: Bool, family: String = "",
+        variations: [NvOpenTypeSetting] = [], features: [NvOpenTypeSetting] = []
+    ) -> CTFont? {
+        family.utf8CString.withUnsafeBufferPointer { buf in
+            Self.withFontSettings(variations, features) { settings in
+                nv_apple_text_copy_font_with_settings(size, weight, italic, buf.baseAddress, max(0, buf.count - 1), settings)
             }
         }
     }

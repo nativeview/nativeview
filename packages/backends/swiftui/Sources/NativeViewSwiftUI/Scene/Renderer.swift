@@ -42,16 +42,25 @@ public enum NvSceneRenderer {
         return color(t.background(i))
     }
 
-    private static func resolveFontVariations(resourceId: UInt32, scene: NvScene, store: NvSceneStore) -> [NativeViewHost.NvFontVariationAxis] {
+    /// Decodes the `nv.res.font_variations` (`features == false`) or `nv.res.font_features`
+    /// resource `resourceId` (`[]` when none or malformed).
+    private static func resolveFontSettings(
+        _ resourceId: UInt32, features: Bool, scene: NvScene, store: NvSceneStore
+    ) -> [NvOpenTypeSetting] {
+        let kind = features ? NvFontSettingsView.featuresKind : NvFontSettingsView.variationsKind
         guard resourceId != 0,
-              let bytes = store.flatResource(resourceId, kind: NvFontVariationsView.resourceKind, in: scene),
-              let decoded = NvFontVariationsView.decode(bytes)
+              let bytes = store.flatResource(resourceId, kind: kind, in: scene),
+              let decoded = NvFontSettingsView.decode(bytes, features: features)
         else { return [] }
-        return decoded.axes
+        return decoded.settings
     }
 
-    private static func resolveFontVariations(_ style: NvTextStyle, scene: NvScene, store: NvSceneStore) -> [NativeViewHost.NvFontVariationAxis] {
-        resolveFontVariations(resourceId: style.fontVariations, scene: scene, store: store)
+    /// `style`'s decoded `(variations, features)`.
+    private static func resolveFontSettings(
+        _ style: NvTextStyle, scene: NvScene, store: NvSceneStore
+    ) -> (variations: [NvOpenTypeSetting], features: [NvOpenTypeSetting]) {
+        (resolveFontSettings(style.fontVariations, features: false, scene: scene, store: store),
+         resolveFontSettings(style.fontFeatures, features: true, scene: scene, store: store))
     }
 
     /// Paints the published scene of `store` (backgrounds, borders, radii, opacity, visibility,
@@ -215,14 +224,14 @@ public enum NvSceneRenderer {
                     if let span = t.scene.paragraphSpan(forNode: i) {
                         if !skipTextIds.contains(id) {
                             let style = t.textStyle(i)
-                            let variations = resolveFontVariations(style, scene: t.scene, store: store)
-                            drawParagraph(t.scene, span: span, style: style, variations: variations, store: store, in: rect, into: &ctx)
+                            let settings = resolveFontSettings(style, scene: t.scene, store: store)
+                            drawParagraph(t.scene, span: span, style: style, settings: settings, store: store, in: rect, into: &ctx)
                         }
                     } else if let text = t.text(i), !text.isEmpty {
                         if !skipTextIds.contains(id) {
                             let style = t.textStyle(i)
-                            let variations = resolveFontVariations(style, scene: t.scene, store: store)
-                            drawText(style.applyTextTransform(text), style: style, variations: variations, in: rect, into: &ctx)
+                            let settings = resolveFontSettings(style, scene: t.scene, store: store)
+                            drawText(style.applyTextTransform(text), style: style, settings: settings, in: rect, into: &ctx)
                         }
                     }
                 }
@@ -322,13 +331,14 @@ public enum NvSceneRenderer {
     }
 
     private static func drawParagraph(
-        _ scene: NvScene, span: NvParagraphSpan, style: NvTextStyle, variations: [NativeViewHost.NvFontVariationAxis],
+        _ scene: NvScene, span: NvParagraphSpan, style: NvTextStyle,
+        settings: (variations: [NvOpenTypeSetting], features: [NvOpenTypeSetting]),
         store: NvSceneStore, in rect: CGRect, into ctx: inout GraphicsContext
     ) {
         guard rect.width > 0, rect.height > 0, span.text_len > 0 else { return }
         guard let runs = scene.paragraphRuns(for: span), !runs.isEmpty else {
             if let text = scene.paragraphTextString(for: span), !text.isEmpty {
-                drawText(text, style: style, variations: variations, in: rect, into: &ctx)
+                drawText(text, style: style, settings: settings, in: rect, into: &ctx)
             }
             return
         }
@@ -342,7 +352,8 @@ public enum NvSceneRenderer {
             let run = runs[0]
             guard let nvColor = NvColor(Rgba(packed: run.color)) else { return }
             let runFamily = scene.runFontFamily(for: run) ?? ""
-            let runVariations = resolveFontVariations(resourceId: run.font_variations, scene: scene, store: store)
+            let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
+            let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
             let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
             case NV_LINE_HEIGHT_POINTS: .points
             case NV_LINE_HEIGHT_PERCENT: .percent
@@ -363,7 +374,9 @@ public enum NvSceneRenderer {
                 whiteSpace: NvWhiteSpace(rawValue: UInt32(span.white_space)) ?? style.whiteSpace,
                 wordBreak: NvWordBreak(rawValue: UInt32(span.word_break)) ?? style.wordBreak,
                 overflowWrap: NvOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap,
-                fontVariations: runVariations
+                fontVariations: runVariations,
+                fontFeatures: runFeatures,
+                baselineShift: run.baseline_shift.isFinite ? CGFloat(run.baseline_shift) : 0
             )
             ctx.withCGContext { cg in
                 NvTypographyEngine.shared.draw(text: piece, spec: runSpec, color: nvColor, in: rect, into: cg)
@@ -378,10 +391,12 @@ public enum NvSceneRenderer {
             let italic = UInt32(run.font_style) != NV_FONT_STYLE_NORMAL
             let runFamily = scene.runFontFamily(for: run) ?? ""
             let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
-            let runVariations = resolveFontVariations(resourceId: run.font_variations, scene: scene, store: store)
-            if (!effectiveFamily.isEmpty || !runVariations.isEmpty),
+            let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
+            let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
+            if (!effectiveFamily.isEmpty || !runVariations.isEmpty || !runFeatures.isEmpty),
                let ct = NvTypographyEngine.shared.font(
-                   size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily, variations: runVariations
+                   size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily,
+                   variations: runVariations, features: runFeatures
                )
             {
                 seg.font = Font(ct)
@@ -398,6 +413,7 @@ public enum NvSceneRenderer {
             if UInt32(run.text_decoration) & NvTextDecoration.underline != 0 { seg.underlineStyle = .single }
             if UInt32(run.text_decoration) & NvTextDecoration.lineThrough != 0 { seg.strikethroughStyle = .single }
             if run.letter_spacing != 0 && run.letter_spacing.isFinite { seg.kern = CGFloat(run.letter_spacing) }
+            if run.baseline_shift != 0 && run.baseline_shift.isFinite { seg.baselineOffset = CGFloat(run.baseline_shift) }
             attributed.append(seg)
         }
         guard !attributed.characters.isEmpty else { return }
@@ -422,10 +438,11 @@ public enum NvSceneRenderer {
     /// `NvCoreTextMeasurer` (honoring `fontFamily`, `letterSpacing`, `lineHeight`, `maxLines`,
     /// `textDecoration`, and CSS wrapping modes identically).
     private static func drawText(
-        _ text: String, style: NvTextStyle, variations: [NativeViewHost.NvFontVariationAxis], in rect: CGRect, into ctx: inout GraphicsContext
+        _ text: String, style: NvTextStyle, settings: (variations: [NvOpenTypeSetting], features: [NvOpenTypeSetting]),
+        in rect: CGRect, into ctx: inout GraphicsContext
     ) {
         guard let textColor = style.color, rect.width > 0, rect.height > 0 else { return }
-        let spec = NvTypographySpec(textStyle: style, fontVariations: variations)
+        let spec = NvTypographySpec(textStyle: style, fontVariations: settings.variations, fontFeatures: settings.features)
         ctx.withCGContext { cg in
             NvTypographyEngine.shared.draw(text: text, spec: spec, color: textColor, in: rect, into: cg)
         }

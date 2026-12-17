@@ -1,73 +1,91 @@
 import XCTest
 @testable import NativeViewHost
 
-final class FontVariationsWideColorTests: XCTestCase {
+final class FontSettingsWideColorTests: XCTestCase {
     private static func putU32(_ v: UInt32, into out: inout [UInt8]) {
         out.append(UInt8(v & 0xFF)); out.append(UInt8((v >> 8) & 0xFF))
         out.append(UInt8((v >> 16) & 0xFF)); out.append(UInt8((v >> 24) & 0xFF))
     }
 
     func testFontVariationsRoundTripCanonicalizationAndRejection() {
-        let wght = NvFontVariationAxis(tag: "wght", value: 650)!
-        let opsz = NvFontVariationAxis(tag: "opsz", value: 24)!
-        let slnt = NvFontVariationAxis(tag: "slnt", value: -0.0)!
+        let wght = NvOpenTypeSetting(tag: "wght", value: 650)!
+        let opsz = NvOpenTypeSetting(tag: "opsz", value: 24)!
+        let slnt = NvOpenTypeSetting(tag: "slnt", value: -0.0)!
         XCTAssertEqual(wght.tagBeU32, 0x7767_6874)
         XCTAssertEqual(wght.tagString, "wght")
         XCTAssertEqual(slnt.value.bitPattern, 0)
-        XCTAssertNil(NvFontVariationAxis(tag: "wgt", value: 400))
-        XCTAssertNil(NvFontVariationAxis(tagBeU32: 0x1F61_6263, value: 1))
+        XCTAssertNil(NvOpenTypeSetting(tag: "wgt", value: 400))
+        XCTAssertNil(NvOpenTypeSetting(tagBeU32: 0x1F61_6263, value: 1))
 
-        let encoded = NvFontVariationsView.encode([
-            NvFontVariationAxis(tag: "wght", value: 400)!,
+        let encoded = NvFontSettingsView.encode([
+            NvOpenTypeSetting(tag: "wght", value: 400)!,
             opsz,
             wght,
             slnt,
         ])
-        guard let decoded = NvFontVariationsView.decode(encoded) else {
+        guard let decoded = NvFontSettingsView.decode(encoded) else {
             return XCTFail("expected valid font_variations decode")
         }
         XCTAssertEqual(decoded.count, 3)
-        XCTAssertEqual(decoded.axes, [opsz, slnt, wght])
+        XCTAssertEqual(decoded.settings, [opsz, slnt, wght])
         XCTAssertEqual(decoded.toCssString(), "\"opsz\" 24, \"slnt\" 0, \"wght\" 650")
 
         // Empty list -> "normal".
-        let emptyEnc = NvFontVariationsView.encode([])
+        let emptyEnc = NvFontSettingsView.encode([])
         XCTAssertEqual(emptyEnc.count, 4)
-        let emptyDec = NvFontVariationsView.decode(emptyEnc)
+        let emptyDec = NvFontSettingsView.decode(emptyEnc)
         XCTAssertEqual(emptyDec?.isEmpty, true)
         XCTAssertEqual(emptyDec?.toCssString(), "normal")
 
         // CSS escaping for `"` and `\`.
-        let tricky = NvFontVariationAxis(tag: "a\"\\z", value: 1)!
-        let trickyView = NvFontVariationsView.decode(NvFontVariationsView.encode([tricky]))
+        let tricky = NvOpenTypeSetting(tag: "a\"\\z", value: 1)!
+        let trickyView = NvFontSettingsView.decode(NvFontSettingsView.encode([tricky]))
         XCTAssertEqual(trickyView?.toCssString(), "\"a\\\"\\\\z\" 1")
 
         // Reject malformed wire payloads.
-        XCTAssertNil(NvFontVariationsView.decode([]))
-        XCTAssertNil(NvFontVariationsView.decode([1, 0, 0]))
+        XCTAssertNil(NvFontSettingsView.decode([]))
+        XCTAssertNil(NvFontSettingsView.decode([1, 0, 0]))
         var negZero: [UInt8] = []
         Self.putU32(1, into: &negZero); Self.putU32(slnt.tagBeU32, into: &negZero); Self.putU32(0x8000_0000, into: &negZero)
-        XCTAssertNil(NvFontVariationsView.decode(negZero))
+        XCTAssertNil(NvFontSettingsView.decode(negZero))
 
         var dup: [UInt8] = []
         Self.putU32(2, into: &dup)
         Self.putU32(wght.tagBeU32, into: &dup); Self.putU32(Float(400).bitPattern, into: &dup)
         Self.putU32(wght.tagBeU32, into: &dup); Self.putU32(Float(700).bitPattern, into: &dup)
-        XCTAssertNil(NvFontVariationsView.decode(dup))
+        XCTAssertNil(NvFontSettingsView.decode(dup))
 
         var unsorted: [UInt8] = []
         Self.putU32(2, into: &unsorted)
         Self.putU32(wght.tagBeU32, into: &unsorted); Self.putU32(Float(400).bitPattern, into: &unsorted)
         Self.putU32(opsz.tagBeU32, into: &unsorted); Self.putU32(Float(24).bitPattern, into: &unsorted)
-        XCTAssertNil(NvFontVariationsView.decode(unsorted))
+        XCTAssertNil(NvFontSettingsView.decode(unsorted))
 
         var nonAscii: [UInt8] = []
         Self.putU32(1, into: &nonAscii); Self.putU32(0x0061_6263, into: &nonAscii); Self.putU32(Float(1).bitPattern, into: &nonAscii)
-        XCTAssertNil(NvFontVariationsView.decode(nonAscii))
+        XCTAssertNil(NvFontSettingsView.decode(nonAscii))
 
         var nanVal: [UInt8] = []
         Self.putU32(1, into: &nanVal); Self.putU32(wght.tagBeU32, into: &nanVal); Self.putU32(Float.nan.bitPattern, into: &nanVal)
-        XCTAssertNil(NvFontVariationsView.decode(nanVal))
+        XCTAssertNil(NvFontSettingsView.decode(nanVal))
+    }
+
+    func testFontFeaturesShareTheWireFormatAndRequireIntegralValues() {
+        let tnum = NvOpenTypeSetting(tag: "tnum", value: 1)!
+        let ss01 = NvOpenTypeSetting(tag: "ss01", value: 1)!
+        let cv02 = NvOpenTypeSetting(tag: "cv02", value: 3)!
+        let encoded = NvFontSettingsView.encode([tnum, ss01, cv02])
+        guard let view = NvFontSettingsView.decode(encoded, features: true) else {
+            return XCTFail("expected valid font_features decode")
+        }
+        XCTAssertEqual(view.settings, [cv02, ss01, tnum])
+        XCTAssertEqual(view.toCssString(), "\"cv02\" 3, \"ss01\" 1, \"tnum\" 1")
+        XCTAssertNotEqual(NvFontSettingsView.featuresKind, NvFontSettingsView.variationsKind)
+        for bad: Float in [1.5, -1, 65536] {
+            let payload = NvFontSettingsView.encode([NvOpenTypeSetting(tag: "tnum", value: bad)!])
+            XCTAssertNotNil(NvFontSettingsView.decode(payload), "axis payloads accept \(bad)")
+            XCTAssertNil(NvFontSettingsView.decode(payload, features: true), "feature payloads reject \(bad)")
+        }
     }
 
     func testBackgroundFillWideSolidRoundTripAndRejection() {

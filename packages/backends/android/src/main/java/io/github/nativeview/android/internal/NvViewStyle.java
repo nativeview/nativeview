@@ -21,9 +21,7 @@ import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.BoxShadows;
 import io.github.nativeview.host.BoxShapeNative;
-import io.github.nativeview.host.FontVariations;
 import io.github.nativeview.host.FrameHost;
-import io.github.nativeview.host.ParagraphSlabs;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -335,22 +333,7 @@ public final class NvViewStyle {
                         && ((NvAndroidNativeViewComponent) n.component).ownsVisualStyle(n.componentSubtag);
                 applyBox(n.view, n.style, t, s, idx, density, isNative, skipBgAlpha, surface);
             }
-            if (n.view instanceof NvTextView) {
-                final NvTextView tv = (NvTextView) n.view;
-                final int fvRes = tv.lastFontVarRes();
-                if (fvRes != 0 && s.isResourceDirty(fvRes)) {
-                    applyText(tv, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
-                }
-                if (tv.hasDirtyRunFontVar(s)) {
-                    syncLeafText(tv, s, t, idx, density, fontScale, surface);
-                }
-            }
-            if (n.ownText instanceof NvTextView) {
-                final int fvRes = ((NvTextView) n.ownText).lastFontVarRes();
-                if (fvRes != 0 && s.isResourceDirty(fvRes)) {
-                    applyText(n.ownText, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
-                }
-            }
+            NvViewText.syncDirtyText(n, s, t, st, idx, density, fontScale, surface);
         }
     }
 
@@ -400,9 +383,6 @@ public final class NvViewStyle {
                 radiusDp * density, continuous, borderShapeBytes, density);
     }
 
-    public static TextView createTextView(Context context) {
-        return new NvTextView(context);
-    }
 
     public static boolean scrollPositionDiffers(NvViewNode n, float x, float y, float density) {
         final int tx = px(x, density), ty = px(y, density);
@@ -444,148 +424,6 @@ public final class NvViewStyle {
             inner.setHorizontalFadingEdgeEnabled(fadePx > 0);
             inner.setFadingEdgeLength(fadePx);
         }
-    }
-
-    public static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density, float fontScale, FrameHost surface) {
-        final int pSlot = s.paragraphSlot(i);
-        final NvTextView nvTv = tv instanceof NvTextView ? (NvTextView) tv : null;
-        if (pSlot >= 0) {
-            final ParagraphSlabs ps = s.paragraphs();
-            if (nvTv != null) nvTv.setAccessibilityText(ps.isTruncated(pSlot) ? ps.fullText(pSlot) : null);
-            applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
-            final int rOff = ps.runOffset(pSlot), rLen = ps.runCount(pSlot);
-            if (rLen > 0) {
-                if (nvTv != null) {
-                    nvTv.setPlainTextMode(false);
-                    nvTv.recordRunFontVarRes(ps, rOff, rLen);
-                }
-                tv.setText(NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density, fontScale, surface));
-            } else {
-                if (nvTv != null) {
-                    nvTv.setPlainTextMode(true);
-                    nvTv.clearRunFontVarRes();
-                }
-                final String text = ps.text(pSlot);
-                if (!text.contentEquals(tv.getText())) tv.setText(text);
-            }
-        } else {
-            if (nvTv != null) {
-                nvTv.setAccessibilityText(null);
-                nvTv.setPlainTextMode(true);
-                nvTv.clearRunFontVarRes();
-            }
-            final String raw = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
-            final String text = SceneSemantics.applyInheritedTextTransform(s, tables, i, raw);
-            if (!text.contentEquals(tv.getText())) tv.setText(text);
-        }
-    }
-
-    /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
-    public static void syncOwnText(
-            Context context, NvViewPreallocPool prealloc, NvViewNode n, SceneReader s, Tables t,
-            int index, TextStyle st, boolean pressable, float fontScale, FrameHost surface) {
-        final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
-        if (text.isEmpty()) {
-            if (n.ownText != null) { detach(n.ownText); n.ownText = null; }
-            return;
-        }
-        if (n.ownText == null) {
-            n.ownText = prealloc != null ? prealloc.acquireText(context) : createTextView(context);
-            n.ownText.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
-        }
-        applyText(n.ownText, st.resolve(s, t, index), s.facts().layoutDirectionAt(index), fontScale, s, surface);
-        n.ownText.setEnabled(!SceneSemantics.disabled(s, t, index));
-        n.ownText.setImportantForAccessibility(
-                n.style.hasA11yLabel ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        final boolean sel = !pressable
-                && (st.userSelect == NvTables.Values.UserSelect.TEXT || st.userSelect == NvTables.Values.UserSelect.ALL);
-        if (n.ownText.isTextSelectable() != sel) {
-            n.ownText.setTextIsSelectable(sel);
-            if (!sel) {
-                n.ownText.setClickable(false);
-                n.ownText.setFocusable(false);
-                n.ownText.setFocusableInTouchMode(false);
-            }
-        }
-        if (!text.contentEquals(n.ownText.getText())) n.ownText.setText(text);
-    }
-
-    public static void applyText(TextView tv, TextStyle st, int layoutDir, float fontScale) {
-        applyText(tv, st, layoutDir, fontScale, null, null);
-    }
-
-    public static void applyText(
-            TextView tv, TextStyle st, int layoutDir, float fontScale, SceneReader s, FrameHost surface) {
-        if (tv instanceof NvTextView) {
-            ((NvTextView) tv).applyTextStyleIfChanged(st, layoutDir, fontScale, s, surface);
-            return;
-        }
-        final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
-        tv.setTextColor(Rgba.toArgb(st.color));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize * effScale);  // sanitized by SceneSemantics
-        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, ""));
-        tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (st.fontVariations == 0) {
-                tv.setFontVariationSettings(null);
-            } else if (surface != null) {
-                final ByteBuffer raw = surface.resource(st.fontVariations);
-                final FontVariations fv = raw != null && FontVariations.KIND.equals(surface.resourceKind())
-                        ? FontVariations.decode(raw) : null;
-                tv.setFontVariationSettings(fv != null ? fv.toAndroidSettings() : null);
-            }
-        }
-        applyParagraphLayoutRaw(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
-                ? NvRuntimeAbi.BASE_DIR_RTL : NvRuntimeAbi.BASE_DIR_LTR);
-    }
-
-    public static void applyParagraphLayout(TextView tv, int align, int baseDirection) {
-        if (tv instanceof NvTextView) ((NvTextView) tv).applyParagraphLayoutIfChanged(align, baseDirection);
-        else applyParagraphLayoutRaw(tv, align, baseDirection);
-    }
-
-    static void applyParagraphLayoutRaw(TextView tv, int align, int baseDirection) {
-        tv.setTextDirection(baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? View.TEXT_DIRECTION_RTL
-                : baseDirection == NvRuntimeAbi.BASE_DIR_LTR ? View.TEXT_DIRECTION_LTR : View.TEXT_DIRECTION_FIRST_STRONG);
-        final int h, ta;
-        switch (align) {
-            case NvTables.Values.TextAlign.CENTER: h = Gravity.CENTER_HORIZONTAL; ta = View.TEXT_ALIGNMENT_CENTER; break;
-            case NvTables.Values.TextAlign.LEFT: h = Gravity.LEFT; ta = View.TEXT_ALIGNMENT_GRAVITY; break;
-            case NvTables.Values.TextAlign.RIGHT: h = Gravity.RIGHT; ta = View.TEXT_ALIGNMENT_GRAVITY; break;
-            case NvTables.Values.TextAlign.END:
-                h = baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? Gravity.LEFT : Gravity.RIGHT;
-                ta = View.TEXT_ALIGNMENT_TEXT_END; break;
-            default:
-                h = baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? Gravity.RIGHT : Gravity.LEFT;
-                ta = View.TEXT_ALIGNMENT_TEXT_START; break;
-        }
-        tv.setGravity(Gravity.TOP | h);
-        tv.setTextAlignment(ta);
-    }
-
-    /** Resets cached style/handoff state on any {@link NvTextView} owned by {@code n}. */
-    public static void resetTextNode(NvViewNode n, boolean resetStyles) {
-        if (n.view instanceof NvTextView) {
-            if (resetStyles) ((NvTextView) n.view).resetStyleCache();
-            else ((NvTextView) n.view).clearHandedOffLayout();
-        }
-        if (n.ownText instanceof NvTextView) {
-            if (resetStyles) ((NvTextView) n.ownText).resetStyleCache();
-            else ((NvTextView) n.ownText).clearHandedOffLayout();
-        }
-    }
-
-    /** Binds handed-off {@link android.text.StaticLayout}s to {@code n.view} and {@code n.ownText}. */
-    public static void bindTextHandoff(NvViewNode n, NvTextMeasurer measurer, int widthPx) {
-        if (measurer == null) return;
-        if (n.view instanceof NvTextView) ((NvTextView) n.view).bindHandoffFrom(measurer, widthPx);
-        if (n.ownText instanceof NvTextView) ((NvTextView) n.ownText).bindHandoffFrom(measurer, widthPx);
-    }
-
-    public static void applyTextSelectable(TextView tv, ViewState st, int userSelect) {
-        final boolean selectable = userSelect == NvTables.Values.UserSelect.TEXT || userSelect == NvTables.Values.UserSelect.ALL;
-        if (st.textSelectable != selectable) { tv.setTextIsSelectable(selectable); st.textSelectable = selectable; }
     }
 
     /**

@@ -59,21 +59,20 @@ namespace nv::apple {
 
 namespace {
 
-size_t pack_variation_axes(std::span<const nv::host::FontVariationAxis> src,
-                           std::array<NvFontVariationAxis, nv::host::kMaxFontVariationAxes> &dst) noexcept {
+using SettingsBuf = std::array<NvFontSetting, nv::host::kMaxFontSettings>;
+
+size_t pack_settings(std::span<const nv::host::FontSetting> src, SettingsBuf &dst) noexcept {
   const size_t n = std::min(src.size(), dst.size());
-  for (size_t i = 0u; i < n; ++i) {
-    dst[i] = NvFontVariationAxis{src[i].tag_be_u32, src[i].value};
-  }
+  for (size_t i = 0u; i < n; ++i) dst[i] = NvFontSetting{src[i].tag_be_u32, src[i].value};
   return n;
 }
 
-NvAppleTextSpec to_core_spec(const TextSpec &s, const NvFontVariationAxis *axes, size_t axis_count) noexcept {
+NvAppleTextSpec to_core_spec(const TextSpec &s, NvAppleFontSettings settings) noexcept {
   return NvAppleTextSpec{
       s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
       s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space,
       s.word_break, s.overflow_wrap, s.line_height, s.max_lines, s.text_align, s.text_decoration,
-      axis_count > 0u ? axes : nullptr, axis_count,
+      settings, 0.0,
   };
 }
 
@@ -108,7 +107,7 @@ NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::str
 TextSpec text_spec_from_style(const NodeStyle &s) noexcept {
   return TextSpec{s.font_family, s.font_size, s.font_weight, s.italic, s.letter_spacing, s.line_height_unit,
                   s.line_height, s.max_lines, s.text_align, s.text_decoration, s.white_space, s.word_break,
-                  s.overflow_wrap, s.text_rgba, s.font_variations};
+                  s.overflow_wrap, s.text_rgba, s.font_variations, s.font_features};
 }
 
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) noexcept {
@@ -116,9 +115,10 @@ NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) 
 }
 
 NSDictionary<NSAttributedStringKey, id> *text_attributes(const TextSpec &spec, bool include_color, bool for_min_content) {
-  std::array<NvFontVariationAxis, nv::host::kMaxFontVariationAxes> axes{};
-  const size_t axis_count = pack_variation_axes(spec.font_variations, axes);
-  const NvAppleTextSpec core = to_core_spec(spec, axes.data(), axis_count);
+  SettingsBuf axes{}, features{};
+  const size_t axis_count = pack_settings(spec.font_variations, axes);
+  const size_t feature_count = pack_settings(spec.font_features, features);
+  const NvAppleTextSpec core = to_core_spec(spec, NvAppleFontSettings{axes.data(), axis_count, features.data(), feature_count});
   return nv_apple_text_ns_attributes(&core, spec.text_rgba, include_color, for_min_content);
 }
 
@@ -126,13 +126,9 @@ NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec)
   return [[NSAttributedString alloc] initWithString:nsstring_from_utf8_or_empty(text) attributes:text_attributes(spec, true, false)];
 }
 
-NSAttributedString *attributed_string_for_paragraph(
-    const NvTextParagraphView &para, std::span<const nv::host::FontVariationAxis> variations) {
+NSAttributedString *attributed_string_for_paragraph(const NvTextParagraphView &para) {
   if (para.text.ptr == nullptr || para.text.len == 0u) return nil;
-  std::array<NvFontVariationAxis, nv::host::kMaxFontVariationAxes> axes{};
-  const size_t axis_count = pack_variation_axes(variations, axes);
-  NSMutableAttributedString *out = nv_apple_text_ns_paragraph_with_variations(
-      &para, false, true, axis_count > 0u ? axes.data() : nullptr, axis_count, nullptr, nullptr);
+  NSMutableAttributedString *out = nv_apple_text_ns_paragraph(&para, false, true, nullptr, nullptr);
   return out.length > 0u ? out : nil;
 }
 

@@ -11,7 +11,7 @@ import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
-import io.github.nativeview.host.FontVariations
+import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
@@ -67,8 +67,10 @@ data class NvTextStyle(
     val fontFamily: String = "",
     val userSelect: Int = NvTables.Values.UserSelect.AUTO,
     val letterSpacing: Float = 0f,
-    val fontVariations: FontVariations? = null,
+    val fontVariations: FontSettings? = null,
     val fontVariationsResId: Int = 0,
+    val fontFeatures: FontSettings? = null,
+    val fontFeaturesResId: Int = 0,
 )
 
 /** One styled run of a compiled multi-run paragraph. */
@@ -83,8 +85,12 @@ data class NvTextRun(
     val decoration: Int,
     val hidden: Boolean,
     val fontFamily: String = "",
-    val fontVariations: FontVariations? = null,
+    val fontVariations: FontSettings? = null,
     val fontVariationsResId: Int = 0,
+    val fontFeatures: FontSettings? = null,
+    val fontFeaturesResId: Int = 0,
+    /** Core-resolved superscript / subscript baseline shift in dp (positive raises). */
+    val baselineShift: Float = 0f,
 )
 
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
@@ -337,7 +343,11 @@ class NvSceneState {
         if (n.box.borderShapeResId != 0) set.add(n.box.borderShapeResId)
         if (n.box.boxShadowsResId != 0) set.add(n.box.boxShadowsResId)
         if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
-        for (r in n.runs) if (r.fontVariationsResId != 0) set.add(r.fontVariationsResId)
+        if (n.textStyle.fontFeaturesResId != 0) set.add(n.textStyle.fontFeaturesResId)
+        for (r in n.runs) {
+            if (r.fontVariationsResId != 0) set.add(r.fontVariationsResId)
+            if (r.fontFeaturesResId != 0) set.add(r.fontFeaturesResId)
+        }
         return set
     }
 

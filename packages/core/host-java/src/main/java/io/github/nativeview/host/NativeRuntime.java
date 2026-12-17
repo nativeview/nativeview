@@ -49,65 +49,25 @@ public final class NativeRuntime {
         void measure(String text, float fontSize, int fontWeight, float maxWidth, float[] out);
 
         /**
-         * Measures an attributed multi-run paragraph into {@code out[0..2)}.
-         * Per-run arrays use UTF-16 char indices {@code [runStarts[i], runEnds[i])} into {@code text}.
+         * Measures attributed paragraph {@code p} into {@code out[0..2)} (unconstrained when
+         * {@code maxWidth} is {@code +Infinity}, min-content when it is not a positive number).
+         * The default measures the text at its largest run size.
          */
-        default void measureParagraph(
-                String text,
-                int[] runStarts,
-                int[] runEnds,
-                float[] fontSizes,
-                int[] fontWeights,
-                int[] fontStyles,
-                String[] fontFamilies,
-                String[] fontVariations,
-                float[] letterSpacings,
-                float[] lineHeights,
-                int[] lineHeightUnits,
-                int textAlign,
-                int baseDirection,
-                int maxLines,
-                int whiteSpace,
-                int wordBreak,
-                int overflowWrap,
-                float maxWidth,
-                float[] out) {
-            float maxSize = fontSizes.length > 0 ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
-            final int weight = fontWeights.length > 0 ? fontWeights[0] : SceneSemantics.DEFAULT_FONT_WEIGHT;
-            for (int i = 1; i < fontSizes.length; i++) {
-                if (fontSizes[i] > maxSize) maxSize = fontSizes[i];
+        default void measureParagraph(ParagraphRuns p, float maxWidth, float[] out) {
+            float maxSize = p.size() > 0 ? p.fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+            final int weight = p.size() > 0 ? p.fontWeights[0] : SceneSemantics.DEFAULT_FONT_WEIGHT;
+            for (int i = 1; i < p.size(); i++) {
+                if (p.fontSizes[i] > maxSize) maxSize = p.fontSizes[i];
             }
-            measure(text, maxSize, weight, maxWidth, out);
+            measure(p.text, maxSize, weight, maxWidth, out);
         }
 
         /**
-         * Hit-tests an attributed paragraph at paragraph-local {@code (x, y)} inside {@code boxWidth}.
-         * Returns the owning run's {@code runNodeIds[i]}, or {@code 0} on miss / trailing whitespace /
-         * {@code HIDDEN} run.
+         * Hit-tests paragraph {@code p} at paragraph-local {@code (x, y)} inside {@code boxWidth}.
+         * Returns the owning run's {@code p.nodeIds[i]}, or {@code 0} on miss / trailing
+         * whitespace / {@code HIDDEN} run.
          */
-        default int hitTestParagraph(
-                String text,
-                int[] runStarts,
-                int[] runEnds,
-                int[] runNodeIds,
-                int[] runFlags,
-                float[] fontSizes,
-                int[] fontWeights,
-                int[] fontStyles,
-                String[] fontFamilies,
-                String[] fontVariations,
-                float[] letterSpacings,
-                float[] lineHeights,
-                int[] lineHeightUnits,
-                int textAlign,
-                int baseDirection,
-                int maxLines,
-                int whiteSpace,
-                int wordBreak,
-                int overflowWrap,
-                float boxWidth,
-                float x,
-                float y) {
+        default int hitTestParagraph(ParagraphRuns p, float boxWidth, float x, float y) {
             return 0;
         }
     }

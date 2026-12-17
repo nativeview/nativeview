@@ -329,16 +329,22 @@ public final class ParagraphSlabs {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION)) & 0xFF;
     }
 
-    public int runVerticalAlign(int runIndex) {
-        return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_VERTICAL_ALIGN)) & 0xFF;
-    }
-
     public int runFlags(int runIndex) {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS)) & 0xFF;
     }
 
     public int runFontVariations(int runIndex) {
         return runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VARIATIONS));
+    }
+
+    /** {@code nv.res.font_features} resource id of the run ({@code 0} = normal). */
+    public int runFontFeatures(int runIndex) {
+        return runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEATURES));
+    }
+
+    /** Core-resolved superscript / subscript baseline shift in logical points (positive raises). */
+    public float runBaselineShift(int runIndex) {
+        return runs.getFloat(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT));
     }
 
     private int spanAt(int slot, int offset) {

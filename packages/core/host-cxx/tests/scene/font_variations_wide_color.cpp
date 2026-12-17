@@ -1,6 +1,6 @@
 #include <nv/host/detail/background_fill.hpp>
 #include <nv/host/core_resources.hpp>
-#include <nv/host/font_variations.hpp>
+#include <nv/host/font_settings.hpp>
 #include <nv/host/text_style.hpp>
 
 #include <bit>
@@ -21,110 +21,149 @@ void put_u32(std::vector<uint8_t>& out, uint32_t w) {
 }
 
 void test_font_variations() {
-  const auto wght = FontVariationAxis::pack_tag("wght");
-  const auto opsz = FontVariationAxis::pack_tag("opsz");
-  const auto slnt = FontVariationAxis::pack_tag("slnt");
+  const auto wght = FontSetting::pack_tag("wght");
+  const auto opsz = FontSetting::pack_tag("opsz");
+  const auto slnt = FontSetting::pack_tag("slnt");
   CHECK(wght.has_value() && *wght == 0x77676874u);
   CHECK(opsz.has_value() && *opsz == 0x6F70737Au);
   CHECK(slnt.has_value() && *slnt == 0x736C6E74u);
-  CHECK(!FontVariationAxis::pack_tag("wgt").has_value());
-  CHECK(!FontVariationAxis::pack_tag("wght!").has_value());
-  CHECK(!FontVariationAxis::is_valid_tag(0x1F616263u));
-  CHECK(!FontVariationAxis::is_valid_tag(0x7F616263u));
+  CHECK(!FontSetting::pack_tag("wgt").has_value());
+  CHECK(!FontSetting::pack_tag("wght!").has_value());
+  CHECK(!FontSetting::is_valid_tag(0x1F616263u));
+  CHECK(!FontSetting::is_valid_tag(0x7F616263u));
 
   // DirectWrite little-endian FourCC order: 'wght' -> b0='w' in low byte.
-  const FontVariationAxis wght_axis{*wght, 650.0f};
+  const FontSetting wght_axis{*wght, 650.0f};
   CHECK(wght_axis.tag_le_u32() == 0x74686777u);
 
   // Canonicalization: unsorted input, duplicate tag keeps last value, -0.0 -> +0.0, NaN skipped.
-  const FontVariationAxis input[] = {
+  const FontSetting input[] = {
       {*wght, 400.0f},
       {*opsz, 24.0f},
       {*wght, 650.0f},
       {*slnt, -0.0f},
       {0x77647468u /* wdth */, std::numeric_limits<float>::quiet_NaN()},
   };
-  const std::vector<uint8_t> enc = encode_font_variations(input);
-  const auto dec = decode_font_variations(enc);
+  const std::vector<uint8_t> enc = encode_font_settings(input);
+  const auto dec = decode_font_settings(enc);
   CHECK(dec.has_value() && dec->size() == 3u);
   if (dec && dec->size() == 3u) {
     CHECK((*dec)[0].tag_be_u32 == *opsz && (*dec)[0].value == 24.0f);
     CHECK((*dec)[1].tag_be_u32 == *slnt && std::bit_cast<uint32_t>((*dec)[1].value) == 0u);
     CHECK((*dec)[2].tag_be_u32 == *wght && (*dec)[2].value == 650.0f);
-    CHECK(format_font_variations_css(*dec) == "\"opsz\" 24, \"slnt\" 0, \"wght\" 650");
+    CHECK(format_font_settings_css(*dec) == "\"opsz\" 24, \"slnt\" 0, \"wght\" 650");
     CHECK(format_font_variations_pango(*dec) == "opsz=24,slnt=0,wght=650");
   }
 
   // Empty list -> valid 4-byte payload, CSS "normal", Pango "".
-  const std::vector<uint8_t> empty_enc = encode_font_variations({});
+  const std::vector<uint8_t> empty_enc = encode_font_settings({});
   CHECK(empty_enc.size() == 4u);
-  const auto empty_dec = decode_font_variations(empty_enc);
+  const auto empty_dec = decode_font_settings(empty_enc);
   CHECK(empty_dec.has_value() && empty_dec->empty());
-  CHECK(format_font_variations_css({}) == "normal");
+  CHECK(format_font_settings_css({}) == "normal");
   CHECK(format_font_variations_pango({}).empty());
 
   // CSS Syntax Level 3 escaping for `"` and `\`.
-  const auto tricky = FontVariationAxis::pack_tag("a\"\\z");
+  const auto tricky = FontSetting::pack_tag("a\"\\z");
   CHECK(tricky.has_value());
-  const FontVariationAxis tricky_axis{*tricky, 1.0f};
-  CHECK(format_font_variations_css(std::span<const FontVariationAxis>(&tricky_axis, 1u)) == "\"a\\\"\\\\z\" 1");
+  const FontSetting tricky_axis{*tricky, 1.0f};
+  CHECK(format_font_settings_css(std::span<const FontSetting>(&tricky_axis, 1u)) == "\"a\\\"\\\\z\" 1");
 
   // Pango formatter skips tags containing `,` or BOTH `'` and `"` instead of corrupting them (#15).
-  const auto both_q = FontVariationAxis::pack_tag("a'\"b");
-  const auto single_q = FontVariationAxis::pack_tag("a'bc");
-  const auto double_q = FontVariationAxis::pack_tag("a\"bc");
-  const auto comma_t = FontVariationAxis::pack_tag("a,bc");
+  const auto both_q = FontSetting::pack_tag("a'\"b");
+  const auto single_q = FontSetting::pack_tag("a'bc");
+  const auto double_q = FontSetting::pack_tag("a\"bc");
+  const auto comma_t = FontSetting::pack_tag("a,bc");
   CHECK(both_q && single_q && double_q && comma_t);
-  const FontVariationAxis pango_axes[] = {
+  const FontSetting pango_axes[] = {
       {*both_q, 1.0f}, {*comma_t, 2.0f}, {*single_q, 3.0f}, {*double_q, 4.0f}};
   CHECK(format_font_variations_pango(pango_axes) == "\"a'bc\"=3,'a\"bc'=4");
 
-  // Per-run paragraph variation resolution + run_variations slicing.
-  const std::vector<uint8_t> fv_a = encode_font_variations(std::array{FontVariationAxis{*wght, 300.0f}});
-  const std::vector<uint8_t> fv_b = encode_font_variations(std::array{FontVariationAxis{*wght, 800.0f}, FontVariationAxis{*opsz, 24.0f}});
+  // Per-run paragraph settings resolution: axes and features share one pool.
+  const auto tnum = FontSetting::pack_tag("tnum");
+  const auto ss01 = FontSetting::pack_tag("ss01");
+  CHECK(tnum && ss01);
+  const std::vector<uint8_t> fv_a = encode_font_settings(std::array{FontSetting{*wght, 300.0f}});
+  const std::vector<uint8_t> fv_b = encode_font_settings(std::array{FontSetting{*wght, 800.0f}, FontSetting{*opsz, 24.0f}});
+  const std::vector<uint8_t> ff_a = encode_font_settings(std::array{FontSetting{*tnum, 1.0f}, FontSetting{*ss01, 1.0f}});
   NvTextRun runs[3]{};
   runs[0].font_variations = 10u;
+  runs[0].font_features = 30u;
   runs[1].font_variations = 20u;
   runs[2].font_variations = 0u;  // explicit reset
+  runs[2].font_features = 30u;
   NvTextParagraphView para{};
   para.runs = runs;
   para.run_count = 3u;
-  const auto resolved = resolve_paragraph_variations(para, [&](uint32_t id) -> std::span<const uint8_t> {
-    if (id == 10u) return fv_a;
-    if (id == 20u) return fv_b;
+  const auto resolved = resolve_paragraph_font_settings(para, [&](uint32_t id, Key64 kind) -> std::span<const uint8_t> {
+    if (id == 10u && kind == kFontVariationsKind) return fv_a;
+    if (id == 20u && kind == kFontVariationsKind) return fv_b;
+    if (id == 30u && kind == kFontFeaturesKind) return ff_a;
     return {};
   });
-  CHECK(resolved.any_variations);
+  CHECK(resolved.settings.size() == 7u);
   const auto r0 = run_variations(resolved.view, resolved.view.runs[0]);
   const auto r1 = run_variations(resolved.view, resolved.view.runs[1]);
   const auto r2 = run_variations(resolved.view, resolved.view.runs[2]);
   CHECK(r0.size() == 1u && r0[0].tag_be_u32 == *wght && r0[0].value == 300.0f);
   CHECK(r1.size() == 2u && r1[0].tag_be_u32 == *opsz && r1[1].tag_be_u32 == *wght && r1[1].value == 800.0f);
   CHECK(r2.empty());
+  const auto f0 = run_features(resolved.view, resolved.view.runs[0]);
+  CHECK(f0.size() == 2u && f0[0].tag_be_u32 == *ss01 && f0[1].tag_be_u32 == *tnum);
+  CHECK(run_features(resolved.view, resolved.view.runs[1]).empty());
+  CHECK(run_features(resolved.view, resolved.view.runs[2]).size() == 2u);
+  CHECK(format_font_settings_css(f0) == "\"ss01\" 1, \"tnum\" 1");
+
+  // Feature payloads must be integral and in 0..=65535; axis payloads need not be.
+  const std::vector<uint8_t> frac = encode_font_settings(std::array{FontSetting{*tnum, 1.5f}});
+  CHECK(decode_font_settings(frac).has_value());
+  CHECK(!decode_font_settings(frac, true).has_value());
+  CHECK(!decode_font_settings(encode_font_settings(std::array{FontSetting{*tnum, -1.0f}}), true).has_value());
+  CHECK(!decode_font_settings(encode_font_settings(std::array{FontSetting{*tnum, 65536.0f}}), true).has_value());
+  CHECK(decode_font_settings(encode_font_settings(std::array{FontSetting{*tnum, 65535.0f}}), true).has_value());
+
+  // A single run differing from the node style only by core-resolved script metrics or
+  // features must paint its run.
+  TextStyle style{};
+  NvTextRun plain{};
+  plain.font_size = style.font_size;
+  NvTextParagraphView single{};
+  single.runs = &plain;
+  single.run_count = 1u;
+  CHECK(!paragraph_needs_runs(single, style));
+  plain.baseline_shift = 4.8f;
+  CHECK(paragraph_needs_runs(single, style));
+  plain.baseline_shift = 0.0f;
+  plain.font_features = 7u;
+  CHECK(paragraph_needs_runs(single, style));
+  style.font_features = 7u;
+  CHECK(!paragraph_needs_runs(single, style));
+  plain.font_size = 9.6f;
+  CHECK(paragraph_needs_runs(single, style));
 
   // Cap at 32 unique axes.
-  std::vector<FontVariationAxis> many;
+  std::vector<FontSetting> many;
   for (uint32_t i = 0u; i < 35u; ++i) {
     const uint32_t tag = (uint32_t{'a'} << 24u) | (uint32_t{'a'} << 16u) |
                          ((uint32_t{'a'} + (i / 26u)) << 8u) | (uint32_t{'a'} + (i % 26u));
-    many.push_back(FontVariationAxis{tag, static_cast<float>(i)});
+    many.push_back(FontSetting{tag, static_cast<float>(i)});
   }
-  const auto many_dec = decode_font_variations(encode_font_variations(many));
-  CHECK(many_dec.has_value() && many_dec->size() == kMaxFontVariationAxes);
+  const auto many_dec = decode_font_settings(encode_font_settings(many));
+  CHECK(many_dec.has_value() && many_dec->size() == kMaxFontSettings);
 
   // Reject malformed payloads: empty, unaligned, truncated, count > 32, -0.0, NaN, Inf, dup, unsorted, non-ASCII.
-  CHECK(!decode_font_variations({}).has_value());
+  CHECK(!decode_font_settings({}).has_value());
   const uint8_t unaligned[] = {0u, 0u, 0u};
-  CHECK(!decode_font_variations(unaligned).has_value());
+  CHECK(!decode_font_settings(unaligned).has_value());
   for (size_t cut = 0u; cut < enc.size(); ++cut) {
     if (cut == 4u) continue;  // 4-byte payload would have count=3 != 0
-    CHECK(!decode_font_variations(std::span<const uint8_t>(enc.data(), cut)).has_value());
+    CHECK(!decode_font_settings(std::span<const uint8_t>(enc.data(), cut)).has_value());
   }
   std::vector<uint8_t> neg_zero;
   put_u32(neg_zero, 1u);
   put_u32(neg_zero, *slnt);
   put_u32(neg_zero, 0x80000000u);
-  CHECK(!decode_font_variations(neg_zero).has_value());
+  CHECK(!decode_font_settings(neg_zero).has_value());
 
   std::vector<uint8_t> dup;
   put_u32(dup, 2u);
@@ -132,7 +171,7 @@ void test_font_variations() {
   put_u32(dup, std::bit_cast<uint32_t>(400.0f));
   put_u32(dup, *wght);
   put_u32(dup, std::bit_cast<uint32_t>(700.0f));
-  CHECK(!decode_font_variations(dup).has_value());
+  CHECK(!decode_font_settings(dup).has_value());
 
   std::vector<uint8_t> unsorted;
   put_u32(unsorted, 2u);
@@ -140,19 +179,19 @@ void test_font_variations() {
   put_u32(unsorted, std::bit_cast<uint32_t>(400.0f));
   put_u32(unsorted, *opsz);
   put_u32(unsorted, std::bit_cast<uint32_t>(16.0f));
-  CHECK(!decode_font_variations(unsorted).has_value());
+  CHECK(!decode_font_settings(unsorted).has_value());
 
   std::vector<uint8_t> non_ascii;
   put_u32(non_ascii, 1u);
   put_u32(non_ascii, 0x00616263u);
   put_u32(non_ascii, std::bit_cast<uint32_t>(1.0f));
-  CHECK(!decode_font_variations(non_ascii).has_value());
+  CHECK(!decode_font_settings(non_ascii).has_value());
 
   std::vector<uint8_t> nan_val;
   put_u32(nan_val, 1u);
   put_u32(nan_val, *wght);
   put_u32(nan_val, std::bit_cast<uint32_t>(std::numeric_limits<float>::quiet_NaN()));
-  CHECK(!decode_font_variations(nan_val).has_value());
+  CHECK(!decode_font_settings(nan_val).has_value());
 
   std::vector<uint8_t> over_max;
   put_u32(over_max, 33u);
@@ -160,7 +199,7 @@ void test_font_variations() {
     put_u32(over_max, 0x61616161u + i);
     put_u32(over_max, 0u);
   }
-  CHECK(!decode_font_variations(over_max).has_value());
+  CHECK(!decode_font_settings(over_max).has_value());
 }
 
 void test_wide_solid_background_fill() {

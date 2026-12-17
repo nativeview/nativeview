@@ -8,7 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.BackgroundFill
-import io.github.nativeview.host.FontVariations
+import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -31,8 +31,8 @@ class NvFontVariationsAndWideColorComposeTest {
 
     @Test
     fun rendersVariableFontTextAndWideSolidBackgroundInNvSurface() {
-        val fv = FontVariations.of(
-            intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ),
+        val fv = FontSettings.of(
+            intArrayOf(FontSettings.TAG_WGHT, FontSettings.TAG_OPSZ),
             floatArrayOf(700f, 24f),
         )
         val p3 = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 0.95f, 0.1f, 0.2f, 1f)
@@ -49,7 +49,7 @@ class NvFontVariationsAndWideColorComposeTest {
 
         val host = FakeRuntimeHost(s)
         host.resources[101] = NvResource(BackgroundFill.KIND, ByteBuffer.wrap(p3.encode()))
-        host.resources[102] = NvResource(FontVariations.KIND, ByteBuffer.wrap(fv.encode()))
+        host.resources[102] = NvResource(FontSettings.VARIATIONS_KIND, ByteBuffer.wrap(fv.encode()))
 
         val controller = NvSurfaceController(host)
         controller.start(NvSource.App("/libnv_app.so"))
@@ -66,8 +66,8 @@ class NvFontVariationsAndWideColorComposeTest {
 
     @Test
     fun cachesVariableFontFamilyAndPreservesPerRunBoldItalicAndVariationResets() {
-        val fvA = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(350f))
-        val fvB = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ), floatArrayOf(800f, 20f))
+        val fvA = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT), floatArrayOf(350f))
+        val fvB = FontSettings.of(intArrayOf(FontSettings.TAG_WGHT, FontSettings.TAG_OPSZ), floatArrayOf(800f, 20f))
         val settingsA = composeFontVariationSettings(fvA)
         val f1 = composeFontFamily("sans-serif", androidx.compose.ui.text.font.FontWeight.Normal, androidx.compose.ui.text.font.FontStyle.Normal, settingsA)
         val f2 = composeFontFamily("sans-serif", androidx.compose.ui.text.font.FontWeight.Normal, androidx.compose.ui.text.font.FontStyle.Normal, settingsA)

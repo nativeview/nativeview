@@ -49,9 +49,12 @@ export interface TextRun {
   readonly lineHeightUnit: number;
   readonly fontStyle: number;
   readonly textDecoration: number;
-  readonly verticalAlign: number;
   readonly runFlags: number;
   readonly fontVariations: number;
+  /** `nv.res.font_features` resource id (`0` = normal). */
+  readonly fontFeatures: number;
+  /** Core-resolved superscript / subscript baseline shift in logical points (positive raises). */
+  readonly baselineShift: number;
 }
 
 export function decodeParagraphSpan(paras: DataView, slot: number): ParagraphSpan {
@@ -93,9 +96,10 @@ export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: 
       lineHeightUnit: paraRuns.getUint8(at + RUN.lineHeightUnit),
       fontStyle: paraRuns.getUint8(at + RUN.fontStyle),
       textDecoration: paraRuns.getUint8(at + RUN.textDecoration),
-      verticalAlign: paraRuns.getUint8(at + RUN.verticalAlign),
       runFlags: paraRuns.getUint8(at + RUN.runFlags),
       fontVariations: paraRuns.getUint32(at + RUN.fontVariations, true),
+      fontFeatures: paraRuns.getUint32(at + RUN.fontFeatures, true),
+      baselineShift: paraRuns.getFloat32(at + RUN.baselineShift, true),
     });
   }
   return out;

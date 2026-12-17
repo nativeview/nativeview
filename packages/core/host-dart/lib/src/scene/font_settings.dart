@@ -1,11 +1,15 @@
-/// Zero-copy decoder and canonical encoder for `nv.res.font_variations` (`[count, (tag_be_u32, value_bits)*]`),
-/// bit-identical to `nativeview_tables::FontVariations`.
+/// Zero-copy decoder and canonical encoder for the OpenType settings resources `nv.res.font_variations`
+/// (axes) and `nv.res.font_features` (features), one wire format `[count, (tag_be_u32, value_bits)*]`
+/// bit-identical to `nativeview_tables::font_settings::{FontVariations, FontFeatures}`.
 library;
 
 import 'dart:typed_data';
 
-/// Maximum number of OpenType variation axes in one `nv.res.font_variations` payload.
-const int nvMaxFontVariationAxes = 32;
+/// Maximum number of settings in one font settings payload.
+const int nvMaxFontSettings = 32;
+
+/// Largest OpenType feature value (alternate indices are 16-bit).
+const double nvMaxFontFeatureValue = 65535;
 
 const int _negZeroBits = 0x80000000;
 
@@ -33,20 +37,21 @@ int _packTag(String tag) {
 }
 
 /// Zero-copy view over a validated `nv.res.font_variations` payload.
-final class NvFontVariationsView {
-  const NvFontVariationsView._(this._data, this.length);
+final class NvFontSettingsView {
+  const NvFontSettingsView._(this._data, this.length);
 
   final ByteData _data;
   final int length;
   bool get isEmpty => length == 0;
 
   /// Validates and wraps [bytes], returning `null` on malformed length, non-ASCII/unsorted/duplicate
-  /// tags, `-0.0` bits, non-finite values, or `count > nvMaxFontVariationAxes`.
-  static NvFontVariationsView? tryDecode(Uint8List bytes) {
+  /// tags, `-0.0` bits, non-finite values, or `count > nvMaxFontSettings`; [features] payloads must
+  /// also hold integers in `0..=65535`.
+  static NvFontSettingsView? tryDecode(Uint8List bytes, {bool features = false}) {
     if ((bytes.length & 3) != 0 || bytes.length < 4) return null;
     final data = ByteData.sublistView(bytes);
     final count = data.getUint32(0, Endian.little);
-    if (count > nvMaxFontVariationAxes || bytes.length != (1 + count * 2) * 4) return null;
+    if (count > nvMaxFontSettings || bytes.length != (1 + count * 2) * 4) return null;
     var prevTag = -1;
     for (var i = 0; i < count; i++) {
       final off = (1 + i * 2) * 4;
@@ -54,9 +59,11 @@ final class NvFontVariationsView {
       if (!_isPrintableAsciiTag(tagWord) || tagWord <= prevTag) return null;
       prevTag = tagWord;
       final valBits = data.getUint32(off + 4, Endian.little);
-      if (valBits == _negZeroBits || !data.getFloat32(off + 4, Endian.little).isFinite) return null;
+      final v = data.getFloat32(off + 4, Endian.little);
+      if (valBits == _negZeroBits || !v.isFinite) return null;
+      if (features && (v < 0 || v > nvMaxFontFeatureValue || v != v.truncateToDouble())) return null;
     }
-    return NvFontVariationsView._(data, count);
+    return NvFontSettingsView._(data, count);
   }
 
   /// Big-endian packed 4-byte OpenType FourCC for axis [i].
@@ -105,8 +112,8 @@ final class NvFontVariationsView {
 
 /// Encodes [axes] into a canonical `nv.res.font_variations` flat slab: skips non-finite values,
 /// canonicalizes `-0.0` to `0.0`, keeps the last value for duplicate tags, caps at
-/// [nvMaxFontVariationAxes], and sorts strictly ascending by FourCC tag.
-Uint8List encodeFontVariations(List<(String, double)> axes) {
+/// [nvMaxFontSettings], and sorts strictly ascending by FourCC tag.
+Uint8List encodeFontSettings(List<(String, double)> axes) {
   final list = <(int, double)>[];
   for (final (tag, rawValue) in axes) {
     final tagWord = _packTag(tag);
@@ -115,7 +122,7 @@ Uint8List encodeFontVariations(List<(String, double)> axes) {
     final existing = list.indexWhere((e) => e.$1 == tagWord);
     if (existing >= 0) {
       list[existing] = (tagWord, val);
-    } else if (list.length < nvMaxFontVariationAxes) {
+    } else if (list.length < nvMaxFontSettings) {
       list.add((tagWord, val));
     }
   }

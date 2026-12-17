@@ -265,11 +265,11 @@ class DirectWriteTextMeasurer {
  private:
   /// OpenType features of `range` (`IDWriteTypography`; an empty list resets the range to the
   /// font's defaults). Tags are `DWRITE_MAKE_OPENTYPE_TAG` (first character in the low byte).
-  void apply_features(IDWriteTextLayout* layout, std::span<const host::FontVariationAxis> features,
+  void apply_features(IDWriteTextLayout* layout, std::span<const host::FontSetting> features,
                       DWRITE_TEXT_RANGE range) const {
     IDWriteTypography* typography = nullptr;
     if (factory_ == nullptr || FAILED(factory_->CreateTypography(&typography)) || typography == nullptr) return;
-    for (const host::FontVariationAxis& f : features) {
+    for (const host::FontSetting& f : features) {
       (void)typography->AddFontFeature(DWRITE_FONT_FEATURE{static_cast<DWRITE_FONT_FEATURE_TAG>(f.tag_le_u32()),
                                                            static_cast<UINT32>(f.value)});
     }
@@ -277,7 +277,7 @@ class DirectWriteTextMeasurer {
     typography->Release();
   }
 
-  static void apply_run_variations(IDWriteTextLayout4* l4, std::span<const host::FontVariationAxis> axes,
+  static void apply_run_variations(IDWriteTextLayout4* l4, std::span<const host::FontSetting> axes,
                                    DWRITE_TEXT_RANGE range) {
     if (axes.empty()) {
       (void)l4->SetFontAxisValues(nullptr, 0u, range);
@@ -285,7 +285,7 @@ class DirectWriteTextMeasurer {
     }
     std::vector<DWRITE_FONT_AXIS_VALUE> dw_axes;
     dw_axes.reserve(axes.size());
-    for (const host::FontVariationAxis& a : axes) {
+    for (const host::FontSetting& a : axes) {
       const auto ch = a.tag_chars();
       dw_axes.push_back(DWRITE_FONT_AXIS_VALUE{DWRITE_MAKE_FONT_AXIS_TAG(ch[0], ch[1], ch[2], ch[3]), a.value});
     }
@@ -361,7 +361,7 @@ class DirectWriteTextMeasurer {
     std::wstring key = host::utf8_to_wstring_lossy(s.font_family);  // the authored list: resolved once per format
     key += L'|' + std::to_wstring(std::lround(size * 100.0f)) + L'|' + std::to_wstring(s.font_weight) + L'|' +
            std::to_wstring(s.font_style);
-    for (const host::FontVariationAxis& a : s.font_variations) {
+    for (const host::FontSetting& a : s.font_variations) {
       key += L'|' + std::to_wstring(a.tag_be_u32) + L':' + std::to_wstring(std::bit_cast<uint32_t>(a.value));
     }
     if (const auto it = formats_.find(key); it != formats_.end()) {
@@ -384,7 +384,7 @@ class DirectWriteTextMeasurer {
           fmt3 != nullptr) {
         std::vector<DWRITE_FONT_AXIS_VALUE> axes;
         axes.reserve(s.font_variations.size());
-        for (const host::FontVariationAxis& a : s.font_variations) {
+        for (const host::FontSetting& a : s.font_variations) {
           const auto ch = a.tag_chars();
           axes.push_back(DWRITE_FONT_AXIS_VALUE{DWRITE_MAKE_FONT_AXIS_TAG(ch[0], ch[1], ch[2], ch[3]), a.value});
         }

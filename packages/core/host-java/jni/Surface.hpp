@@ -42,6 +42,10 @@ struct JavaMeasurer {
   jobject target = nullptr;
   jmethodID measure_paragraph_method = nullptr;
   jmethodID hit_test_paragraph_method = nullptr;
+  /// `io.github.nativeview.host.ParagraphRuns` (a `GlobalRef`: measure callbacks may run on a
+  /// native thread whose `FindClass` cannot see app classes) and its constructor.
+  jclass runs_class = nullptr;
+  jmethodID runs_ctor = nullptr;
   void release(JNIEnv* env) noexcept;
 };
 

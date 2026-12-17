@@ -229,11 +229,12 @@ class TableSlotIds {
   bool dirty_ = false, finalized_ = false;
 };
 
-/// Binds the core extra resources (`font_variations`, `border_shape`) sharing `kCoreSlot`; both the
-/// per-node and batch paths go through here so neither clobbers the other's id.
-inline void bind_core_extras(ResourceUsers& users, uint32_t index, uint32_t font_variations, uint32_t border_shape) {
-  const uint32_t extras[2] = {font_variations, border_shape};
-  if (extras[0] != 0u || extras[1] != 0u) users.set_extra(index, extras, ResourceUsers::kCoreSlot);
+/// Binds the core extra resources (`font_variations`, `font_features`, `border_shape`) sharing
+/// `kCoreSlot`; both the per-node and batch paths go through here so neither clobbers the other's id.
+inline void bind_core_extras(ResourceUsers& users, uint32_t index, uint32_t font_variations, uint32_t font_features,
+                             uint32_t border_shape) {
+  const uint32_t extras[3] = {font_variations, font_features, border_shape};
+  if (extras[0] != 0u || extras[1] != 0u || extras[2] != 0u) users.set_extra(index, extras, ResourceUsers::kCoreSlot);
   else users.clear_slot(index, ResourceUsers::kCoreSlot);
 }
 
@@ -243,7 +244,8 @@ inline void bind_chrome_resources(const SceneTables& tables, uint32_t index, con
   const RowRef a = tables.accessibility.at(index, row);
   users.set(index, ResourceUsers::Ids{v.bits(NV_TABLE_VISUAL_BOX_SHADOWS), v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
                                       a.bits(NV_TABLE_ACCESSIBILITY_RELATIONS), v.bits(NV_TABLE_VISUAL_CLIP_PATH)});
-  bind_core_extras(users, index, tables.typography.at(index, row).bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS),
+  const RowRef t = tables.typography.at(index, row);
+  bind_core_extras(users, index, t.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS), t.bits(NV_TABLE_TYPOGRAPHY_FONT_FEATURES),
                    v.bits(NV_TABLE_VISUAL_BORDER_SHAPE));
 }
 

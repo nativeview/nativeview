@@ -19,8 +19,9 @@ private struct ColorTestTextRun: TextRunABI {
     var color: UInt32 = 0; var background: UInt32 = 0; var font_size: Float = 0
     var letter_spacing: Float = 0; var line_height: Float = 0; var font_family_off: UInt32 = 0
     var font_family_len: UInt32 = 0; var font_weight: UInt16 = 400; var line_height_unit: UInt8 = 0
-    var font_style: UInt8 = 0; var text_decoration: UInt8 = 0; var vertical_align: UInt8 = 0; var run_flags: UInt8 = 0
+    var font_style: UInt8 = 0; var text_decoration: UInt8 = 0; var run_flags: UInt8 = 0
     var font_variations: UInt32 = 0; var font_var_off: UInt16 = 0; var font_var_len: UInt16 = 0
+    var font_features: UInt32 = 0; var font_feat_off: UInt16 = 0; var font_feat_len: UInt16 = 0; var baseline_shift: Float = 0
 }
 private struct ColorTestParagraphSpan: ParagraphSpanABI {
     var owner_node_id: UInt32 = 0; var text_off: UInt32 = 0; var text_len: UInt32 = 0

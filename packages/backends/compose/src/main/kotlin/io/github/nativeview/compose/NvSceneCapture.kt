@@ -5,7 +5,7 @@ import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.BoxShapeNative
-import io.github.nativeview.host.FontVariations
+import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvAbi
@@ -348,7 +348,7 @@ object NvSceneCapture {
                             val idx = rOff + k
                             val fs = ps.runFontSize(idx)
                             val runFvResId = ps.runFontVariations(idx)
-                            val runFv = decodeFontVariations(runFvResId, resources)
+                            val runFfResId = ps.runFontFeatures(idx)
                             NvTextRun(
                                 text = ps.runText(pSlot, idx),
                                 color = ps.runColor(idx),
@@ -360,8 +360,11 @@ object NvSceneCapture {
                                 decoration = ps.runTextDecoration(idx),
                                 hidden = (ps.runFlags(idx) and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
                                 fontFamily = ps.runFontFamily(idx),
-                                fontVariations = runFv,
+                                fontVariations = decodeFontSettings(runFvResId, false, resources),
                                 fontVariationsResId = runFvResId,
+                                fontFeatures = decodeFontSettings(runFfResId, true, resources),
+                                fontFeaturesResId = runFfResId,
+                                baselineShift = SceneSemantics.finite(ps.runBaselineShift(idx), 0f),
                             )
                         }
                     }
@@ -508,26 +511,29 @@ object NvSceneCapture {
         } else {
             NvRuntimeAbi.BASE_DIR_LTR
         }
-        val fvResId = st.fontVariations
-        val fv = when {
-            fvResId == 0 -> null
-            prev != null && prev.fontVariationsResId == fvResId && reusable(fvResId) -> prev.fontVariations
-            else -> decodeFontVariations(fvResId, resources)
+        fun settings(resId: Int, features: Boolean, prevId: Int?, prevValue: FontSettings?): FontSettings? = when {
+            resId == 0 -> null
+            prevId == resId && reusable(resId) -> prevValue
+            else -> decodeFontSettings(resId, features, resources)
         }
         return NvTextStyle(
             color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
             align = st.align, baseDirection = baseDir, userSelect = st.userSelect, letterSpacing = st.letterSpacing,
-            fontVariations = fv, fontVariationsResId = fvResId,
+            fontVariations = settings(st.fontVariations, false, prev?.fontVariationsResId, prev?.fontVariations),
+            fontVariationsResId = st.fontVariations,
+            fontFeatures = settings(st.fontFeatures, true, prev?.fontFeaturesResId, prev?.fontFeatures),
+            fontFeaturesResId = st.fontFeatures,
         )
     }
 
-    private fun decodeFontVariations(resId: Int, resources: NvResourceLookup): FontVariations? =
+    /** Resource [resId] of `nv.res.font_variations` / (`features`) `nv.res.font_features`, `null` when none. */
+    private fun decodeFontSettings(resId: Int, features: Boolean, resources: NvResourceLookup): FontSettings? =
         if (resId == 0) {
             null
         } else {
             resources.resource(resId)
-                ?.takeIf { it.kind == FontVariations.KIND }
-                ?.let { FontVariations.decode(it.bytes) }
+                ?.takeIf { it.kind == (if (features) FontSettings.FEATURES_KIND else FontSettings.VARIATIONS_KIND) }
+                ?.let { FontSettings.decode(it.bytes, features) }
                 ?.takeIf { !it.isEmpty() }
         }
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
@@ -28,7 +29,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import io.github.nativeview.host.FontVariations
+import io.github.nativeview.host.FontSettings
+import io.github.nativeview.host.ParagraphRuns
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvRuntimeAbi
@@ -50,11 +52,18 @@ internal fun composeTextDirection(baseDirection: Int): TextDirection = when (bas
     else -> TextDirection.Content
 }
 
-internal fun composeFontVariationSettings(fv: FontVariations?): FontVariation.Settings? {
+internal fun composeFontVariationSettings(fv: FontSettings?): FontVariation.Settings? {
     if (fv == null || fv.isEmpty) return null
     val settings = Array(fv.size()) { k -> FontVariation.Setting(fv.tagStringAt(k), fv.valueAt(k)) }
     return FontVariation.Settings(*settings)
 }
+
+/**
+ * Core's baseline shift (points, positive raises) as a Compose [BaselineShift], a multiple of the
+ * run's font size (`null` when unshifted).
+ */
+internal fun baselineShiftOf(shift: Float, fontSize: Float): BaselineShift? =
+    if (shift.isFinite() && shift != 0f && fontSize.isFinite() && fontSize > 0f) BaselineShift(shift / fontSize) else null
 
 private data class VarFontKey(
     val deviceName: String,
@@ -167,6 +176,7 @@ fun NvTextStyle.toCompose(density: Density, fontScale: Float = 1f): TextStyle = 
         fontWeight = weight,
         fontStyle = style,
         fontFamily = composeFontFamily(fontFamily, weight, style, varSettings),
+        fontFeatureSettings = fontFeatures?.toAndroidSettings(),
         textAlign = composeTextAlign(align),
         textDirection = composeTextDirection(baseDirection),
         letterSpacing = if (letterSpacing != 0f) (letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
@@ -225,7 +235,7 @@ internal fun List<NvTextRun>.toAnnotatedString(
     density: Density,
     fontScale: Float = 1f,
     rootFontFamily: String = "",
-    rootFontVariations: FontVariations? = null,
+    rootFontVariations: FontSettings? = null,
 ): AnnotatedString = with(density) {
     val scale = sanitizeFontScale(fontScale)
     val rootHasVars = rootFontVariations != null && !rootFontVariations.isEmpty()
@@ -257,6 +267,8 @@ internal fun List<NvTextRun>.toAnnotatedString(
                     fontStyle = style,
                     fontFamily = fam,
                     letterSpacing = if (run.letterSpacing != 0f) (run.letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
+                    fontFeatureSettings = run.fontFeatures?.toAndroidSettings(),
+                    baselineShift = baselineShiftOf(run.baselineShift, run.fontSize),
                     textDecoration = if (decos.isEmpty()) TextDecoration.None else TextDecoration.combine(decos),
                 ),
                 start,
@@ -300,35 +312,14 @@ class NvComposeTextMeasurer(
         out[1] = ceil(result.size.height / density.density)
     }
 
-    override fun measureParagraph(
-        text: String,
-        runStarts: IntArray,
-        runEnds: IntArray,
-        fontSizes: FloatArray,
-        fontWeights: IntArray,
-        fontStyles: IntArray,
-        fontFamilies: Array<String>,
-        fontVariations: Array<String>,
-        letterSpacings: FloatArray,
-        lineHeights: FloatArray,
-        lineHeightUnits: IntArray,
-        textAlign: Int,
-        baseDirection: Int,
-        maxLines: Int,
-        whiteSpace: Int,
-        wordBreak: Int,
-        overflowWrap: Int,
-        maxWidth: Float,
-        out: FloatArray,
-    ) {
-        if (runStarts.isEmpty()) {
-            measure(text, SceneSemantics.DEFAULT_FONT_SIZE, SceneSemantics.DEFAULT_FONT_WEIGHT, maxWidth, out)
+    override fun measureParagraph(p: ParagraphRuns, maxWidth: Float, out: FloatArray) {
+        if (p.size() == 0) {
+            measure(p.text, SceneSemantics.DEFAULT_FONT_SIZE, SceneSemantics.DEFAULT_FONT_WEIGHT, maxWidth, out)
             return
         }
-        val (annotated, baseStyle) = buildParagraphAnnotated(
-            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations,
-            letterSpacings, lineHeights, lineHeightUnits, textAlign, baseDirection,
-        )
+        val (annotated, baseStyle) = buildParagraphAnnotated(p)
+        val whiteSpace = p.whiteSpace
+        val maxLines = p.maxLines
         val noWrap = whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NvTables.Values.WhiteSpace.PRE
         val maxPx = when {
             noWrap || maxWidth.isNaN() || maxWidth * density.density >= MAX_CONSTRAINT_PX -> Constraints.Infinity
@@ -347,35 +338,11 @@ class NvComposeTextMeasurer(
         out[1] = ceil(result.size.height / density.density)
     }
 
-    override fun hitTestParagraph(
-        text: String,
-        runStarts: IntArray,
-        runEnds: IntArray,
-        runNodeIds: IntArray,
-        runFlags: IntArray,
-        fontSizes: FloatArray,
-        fontWeights: IntArray,
-        fontStyles: IntArray,
-        fontFamilies: Array<String>,
-        fontVariations: Array<String>,
-        letterSpacings: FloatArray,
-        lineHeights: FloatArray,
-        lineHeightUnits: IntArray,
-        textAlign: Int,
-        baseDirection: Int,
-        maxLines: Int,
-        whiteSpace: Int,
-        wordBreak: Int,
-        overflowWrap: Int,
-        boxWidth: Float,
-        x: Float,
-        y: Float,
-    ): Int {
-        if (text.isEmpty() || runStarts.isEmpty() || !x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return 0
-        val (annotated, baseStyle) = buildParagraphAnnotated(
-            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations,
-            letterSpacings, lineHeights, lineHeightUnits, textAlign, baseDirection,
-        )
+    override fun hitTestParagraph(p: ParagraphRuns, boxWidth: Float, x: Float, y: Float): Int {
+        if (p.text.isEmpty() || p.size() == 0 || !x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return 0
+        val (annotated, baseStyle) = buildParagraphAnnotated(p)
+        val whiteSpace = p.whiteSpace
+        val maxLines = p.maxLines
         val noWrap = whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NvTables.Values.WhiteSpace.PRE
         val maxPx = when {
             noWrap || !boxWidth.isFinite() || boxWidth <= 0f || boxWidth * density.density >= MAX_CONSTRAINT_PX ->
@@ -401,70 +368,57 @@ class NvComposeTextMeasurer(
         val lineEnd = result.getLineEnd(line, visibleEnd = true)
         if (offset >= lineEnd && offset > result.getLineStart(line)) offset -= 1
         if (offset < result.getLineStart(line) || offset >= lineEnd) return 0
-        for (k in runStarts.indices) {
-            if (offset >= runStarts[k] && offset < runEnds[k]) {
-                return if ((runFlags[k] and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0) 0 else runNodeIds[k]
+        for (k in 0 until p.size()) {
+            if (offset >= p.starts[k] && offset < p.ends[k]) {
+                return if ((p.flags[k] and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0) 0 else p.nodeIds[k]
             }
         }
         return 0
     }
 
-    private fun buildParagraphAnnotated(
-        text: String,
-        runStarts: IntArray,
-        runEnds: IntArray,
-        fontSizes: FloatArray,
-        fontWeights: IntArray,
-        fontStyles: IntArray,
-        fontFamilies: Array<String>,
-        fontVariations: Array<String>,
-        letterSpacings: FloatArray,
-        lineHeights: FloatArray,
-        lineHeightUnits: IntArray,
-        textAlign: Int,
-        baseDirection: Int,
-    ): Pair<AnnotatedString, TextStyle> = with(density) {
+    private fun buildParagraphAnnotated(p: ParagraphRuns): Pair<AnnotatedString, TextStyle> = with(density) {
         val scale = fontScale
-        val baseSize = (if (fontSizes[0].isFinite() && fontSizes[0] > 0f) fontSizes[0] else SceneSemantics.DEFAULT_FONT_SIZE) * scale
-        val baseLh = resolvedLineHeight(baseSize, lineHeights[0], lineHeightUnits[0], scale)
-        val baseWeight = FontWeight(fontWeights[0].coerceIn(1, 1000))
-        val baseFontStyle = if (fontStyles[0] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal
-        val baseFv = if (fontVariations.isNotEmpty()) composeFontVariationSettings(FontVariations.parseSettings(fontVariations[0])) else null
-        val baseFamily = composeFontFamily(if (fontFamilies.isNotEmpty()) fontFamilies[0] else null, baseWeight, baseFontStyle, baseFv)
+        fun size(k: Int) = (if (p.fontSizes[k].isFinite() && p.fontSizes[k] > 0f) p.fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE)
+        fun weight(k: Int) = FontWeight(p.fontWeights[k].coerceIn(1, 1000))
+        fun style(k: Int) = if (p.fontStyles[k] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal
+        fun variations(k: Int) = composeFontVariationSettings(FontSettings.parseSettings(p.variations(k)))
+        val baseSize = size(0) * scale
+        val baseLh = resolvedLineHeight(baseSize, p.lineHeights[0], p.lineHeightUnits[0], scale)
+        val baseFv = variations(0)
         val baseStyle = TextStyle(
             fontSize = baseSize.dp.toSp(),
-            fontWeight = baseWeight,
-            fontStyle = baseFontStyle,
-            fontFamily = baseFamily,
-            textAlign = composeTextAlign(textAlign),
-            textDirection = composeTextDirection(baseDirection),
+            fontWeight = weight(0),
+            fontStyle = style(0),
+            fontFamily = composeFontFamily(p.family(0).ifEmpty { null }, weight(0), style(0), baseFv),
+            fontFeatureSettings = p.features(0),
+            textAlign = composeTextAlign(p.textAlign),
+            textDirection = composeTextDirection(p.baseDirection),
             lineHeight = if (baseLh > 0f) baseLh.dp.toSp() else TextUnit.Unspecified,
         )
         val annotated = buildAnnotatedString {
-            append(text)
-            for (k in runStarts.indices) {
-                val start = runStarts[k].coerceIn(0, text.length)
-                val end = runEnds[k].coerceIn(start, text.length)
+            append(p.text)
+            for (k in 0 until p.size()) {
+                val start = p.starts[k].coerceIn(0, p.text.length)
+                val end = p.ends[k].coerceIn(start, p.text.length)
                 if (end <= start) continue
-                val fs = (if (fontSizes[k].isFinite() && fontSizes[k] > 0f) fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE) * scale
-                val w = FontWeight(fontWeights[k].coerceIn(1, 1000))
-                val st = if (fontStyles[k] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal
-                val runFv = if (k < fontVariations.size) composeFontVariationSettings(FontVariations.parseSettings(fontVariations[k])) else null
-                val rawFam = if (k < fontFamilies.size) fontFamilies[k] else ""
+                val runFv = variations(k)
+                val rawFam = p.family(k)
                 val fam = when {
-                    runFv != null -> composeFontFamily(rawFam, w, st, runFv)
-                    baseFv != null -> composeFontFamily(rawFam, w, st, null) ?: FontFamily.Default
-                    rawFam.isNotEmpty() -> composeFontFamily(rawFam, w, st, null)
+                    runFv != null -> composeFontFamily(rawFam, weight(k), style(k), runFv)
+                    baseFv != null -> composeFontFamily(rawFam, weight(k), style(k), null) ?: FontFamily.Default
+                    rawFam.isNotEmpty() -> composeFontFamily(rawFam, weight(k), style(k), null)
                     else -> null
                 }
-                val ls = if (letterSpacings[k].isFinite() && letterSpacings[k] != 0f) (letterSpacings[k] * scale).dp.toSp() else TextUnit.Unspecified
+                val ls = p.letterSpacings[k]
                 addStyle(
                     SpanStyle(
-                        fontSize = fs.dp.toSp(),
-                        fontWeight = w,
-                        fontStyle = st,
+                        fontSize = (size(k) * scale).dp.toSp(),
+                        fontWeight = weight(k),
+                        fontStyle = style(k),
                         fontFamily = fam,
-                        letterSpacing = ls,
+                        letterSpacing = if (ls.isFinite() && ls != 0f) (ls * scale).dp.toSp() else TextUnit.Unspecified,
+                        fontFeatureSettings = p.features(k),
+                        baselineShift = baselineShiftOf(p.baselineShift(k), size(k)),
                     ),
                     start,
                     end,

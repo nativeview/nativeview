@@ -8,7 +8,7 @@ import 'dart:typed_data';
 import '../codec/key64.dart';
 import 'reader.dart' show SceneReader;
 
-export 'font_variations.dart';
+export 'font_settings.dart';
 export 'scroll_geometry.dart';
 
 const int _maxItems = 4096;

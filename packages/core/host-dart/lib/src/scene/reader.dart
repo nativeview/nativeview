@@ -10,7 +10,7 @@ library;
 
 import 'dart:typed_data';
 
-import '../generated/nv_abi_const.generated.dart' show nvParagraphSpanSize, nvTopLayerStateHoisted;
+import '../generated/nv_abi_const.generated.dart' show nvParagraphSpanSize, nvTextRunSize, nvTopLayerStateHoisted;
 import '../generated/scene_facts.generated.dart';
 import '../codec/key64.dart';
 import 'overlay_slab.dart';
@@ -59,8 +59,8 @@ const int scrollOffsetWords = 3;
 /// `u32` words per `NvParagraphSpan`.
 const int paragraphSpanWords = nvParagraphSpanSize ~/ 4;
 
-/// `u32` words per `NvTextRun` (56 bytes).
-const int textRunWords = 14;
+/// `u32` words per `NvTextRun`.
+const int textRunWords = nvTextRunSize ~/ 4;
 
 /// Sentinel in `node_to_paragraph` meaning the node is not a paragraph root.
 const int paragraphNone = 0xFFFFFFFF;

@@ -65,12 +65,15 @@ typedef struct NvTestTextRun {
   uint8_t line_height_unit;
   uint8_t font_style;
   uint8_t text_decoration;
-  uint8_t vertical_align;
   uint8_t run_flags;
-  uint8_t _reserved;
+  uint16_t _reserved;
   uint32_t font_variations;
   uint16_t font_var_off;
   uint16_t font_var_len;
+  uint32_t font_features;
+  uint16_t font_feat_off;
+  uint16_t font_feat_len;
+  float baseline_shift;
 } NvTestTextRun;
 
 typedef struct NvTestOverlayItem {
@@ -153,7 +156,8 @@ _Static_assert(sizeof(NvTestNodeRow) == 32, "NvNodeRow is 32 bytes");
 _Static_assert(offsetof(NvTestNodeRow, parent) == 16, "NvNodeRow.parent @16");
 _Static_assert(offsetof(NvTestNodeRow, flags) == 31, "NvNodeRow.flags @31");
 _Static_assert(sizeof(NvTestLayoutRect) == 16, "NvLayoutRect is 16 bytes");
-_Static_assert(sizeof(NvTestTextRun) == 56, "NvTextRun is 56 bytes");
+_Static_assert(sizeof(NvTestTextRun) == 68, "NvTextRun is 68 bytes");
+_Static_assert(offsetof(NvTestTextRun, baseline_shift) == 64, "NvTextRun.baseline_shift @64");
 _Static_assert(sizeof(NvTestParagraphSpan) == 40, "NvParagraphSpan is 40 bytes");
 _Static_assert(sizeof(NvTestOverlayItem) == 32, "NvOverlayItem is 32 bytes");
 _Static_assert(offsetof(NvTestOverlayItem, backdrop_color) == 24, "NvOverlayItem.backdrop_color @24");

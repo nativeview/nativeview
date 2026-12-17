@@ -36,13 +36,16 @@ void runText(Check c) {
   vf[3] = 87.5;
   variations[4] = 0x736C6E74; // slnt (unreferenced)
   vf[5] = -10;
-  TextRun run(int off, int len, {int famOff = 0, int famLen = 0, int varOff = 0, int varLen = 0}) => TextRun(
-        textOff: off, textLen: len, nodeId: 7, color: 0, background: 0, fontSize: 14, letterSpacing: 0,
-        lineHeight: 0, fontFamilyOff: famOff, fontFamilyLen: famLen, fontWeight: 400, lineHeightUnit: 2,
-        fontStyle: 0, textDecoration: 0, verticalAlign: 0, runFlags: 0, fontVarOff: varOff, fontVarLen: varLen);
+  TextRun run(int off, int len,
+          {int famOff = 0, int famLen = 0, int varOff = 0, int varLen = 0, int featOff = 0, int featLen = 0}) =>
+      TextRun(
+          textOff: off, textLen: len, nodeId: 7, color: 0, background: 0, fontSize: 14, letterSpacing: 0,
+          lineHeight: 0, fontFamilyOff: famOff, fontFamilyLen: famLen, fontWeight: 400, lineHeightUnit: 2,
+          fontStyle: 0, textDecoration: 0, runFlags: 0, fontVarOff: varOff, fontVarLen: varLen,
+          fontFeatOff: featOff, fontFeatLen: featLen);
   final a = run(0, 6, famOff: 0, famLen: 5);
-  final b = run(6, 6, varOff: 0, varLen: 2);
-  final p = NvMeasuredParagraph(text: text, fontFamilies: families, runs: [a, b], variations: variations);
+  final b = run(6, 6, varOff: 0, varLen: 2, featOff: 2, featLen: 1);
+  final p = NvMeasuredParagraph(text: text, fontFamilies: families, runs: [a, b], fontSettings: variations);
   c.eq(p.runText(a), 'héllo', 'run text decodes UTF-8 offsets');
   c.eq(p.runText(b), ' world', 'second run text');
   c.eq(p.runFontFamily(a), 'Inter', 'run font family from the family slab');
@@ -50,24 +53,32 @@ void runText(Check c) {
   final axes = p.runVariations(b);
   c.that(axes.length == 2 && axes[0] == (0x77676874, 700.0) && axes[1] == (0x77647468, 87.5), 'run variation axes');
   c.that(p.runVariations(a).isEmpty, 'no axes');
+  c.that(p.runFeatures(b).length == 1 && p.runFeatures(b)[0] == (0x736C6E74, -10.0), 'run features share the slab');
+  c.that(p.runFeatures(a).isEmpty, 'no features');
   c.eq(p.runText(run(6, 99)), '', 'out-of-range run text is empty, never a throw');
   c.that(p.runVariations(run(0, 1, varOff: 2, varLen: 2)).isEmpty, 'out-of-range axes are empty');
 
-  // `TextRun.decode` reads the 14-word ABI layout, including `font_var_{off,len}` in word 13.
-  final words = Uint32List(14);
+  // `TextRun.decode` reads the 17-word ABI layout: `font_var_{off,len}` in word 13,
+  // `font_feat_{off,len}` in word 15, the baseline shift in word 16.
+  final words = Uint32List(17);
   final f = Float32List.sublistView(words);
   words
     ..[0] = 3
     ..[1] = 4
     ..[2] = 9
     ..[10] = 600 | (1 << 16) | (1 << 24)
-    ..[11] = 1 | (2 << 8) | (8 << 16)
+    ..[11] = 1 | (8 << 8)
     ..[12] = 42
-    ..[13] = 5 | (3 << 16);
+    ..[13] = 5 | (3 << 16)
+    ..[14] = 77
+    ..[15] = 8 | (2 << 16);
   f[5] = 13.5;
+  f[16] = 4.5;
   final d = TextRun.decode(words, f, 0);
   c.that(d.textOff == 3 && d.textLen == 4 && d.nodeId == 9 && d.fontSize == 13.5, 'decode offsets / size');
   c.that(d.fontWeight == 600 && d.lineHeightUnit == 1 && d.fontStyle == 1, 'decode packed word 10');
-  c.that(d.textDecoration == 1 && d.verticalAlign == 2 && d.runFlags == 8, 'decode packed word 11');
+  c.that(d.textDecoration == 1 && d.runFlags == 8, 'decode packed word 11');
   c.that(d.fontVariations == 42 && d.fontVarOff == 5 && d.fontVarLen == 3, 'decode font variation words');
+  c.that(d.fontFeatures == 77 && d.fontFeatOff == 8 && d.fontFeatLen == 2, 'decode font feature words');
+  c.that(d.baselineShift == 4.5, 'decode baseline shift');
 }

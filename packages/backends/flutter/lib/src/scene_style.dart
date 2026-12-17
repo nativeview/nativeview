@@ -11,16 +11,18 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'scene_tree.dart' show NvSceneResources;
 
 /// Cache version of [resourceId] in [resources], or `0` when unset/unavailable.
-int nvFontVariationsVersion(int resourceId, NvSceneResources? resources) =>
+int nvResourceVersion(int resourceId, NvSceneResources? resources) =>
     resourceId != 0 && resources != null ? resources.versions.versionOf(resourceId) : 0;
 
-/// Decodes `nv.res.font_variations` [resourceId] into Flutter [FontVariation] axes, or `null`.
-List<FontVariation>? nvDecodeFontVariations(int resourceId, NvSceneResources? resources) {
-  if (resourceId == 0 || resources == null) return null;
-  final bytes = resources.payload(resourceId, expectedKind: TypographyTable.fontVariationsResourceKind);
-  final view = bytes == null ? null : NvFontVariationsView.tryDecode(bytes);
-  if (view == null || view.isEmpty) return null;
-  return List<FontVariation>.generate(view.length, (i) => FontVariation(view.tag(i), view.value(i)), growable: false);
+/// `(tag, value)` settings of the `nv.res.font_variations` (or, with [features],
+/// `nv.res.font_features`) resource [resourceId]; empty when unset, unavailable or malformed.
+List<(int, double)> nvDecodeFontSettings(int resourceId, NvSceneResources? resources, {bool features = false}) {
+  if (resourceId == 0 || resources == null) return const [];
+  final kind = features ? TypographyTable.fontFeaturesResourceKind : TypographyTable.fontVariationsResourceKind;
+  final bytes = resources.payload(resourceId, expectedKind: kind);
+  final view = bytes == null ? null : NvFontSettingsView.tryDecode(bytes, features: features);
+  if (view == null || view.isEmpty) return const [];
+  return List<(int, double)>.generate(view.length, (i) => (view.tagWord(i), view.value(i)), growable: false);
 }
 
 /// Resolved families per `(target platform, css)`: generic keywords map per platform, so switching
@@ -94,6 +96,7 @@ final class NvTextStyle {
     this.decoration = 0,
     this.textTransform = NvTextTransform.none,
     this.fontVariations = 0,
+    this.fontFeatures = 0,
     this.userSelect = NvUserSelect.auto,
   });
 
@@ -120,6 +123,9 @@ final class NvTextStyle {
 
   /// `nv.res.font_variations` resource ID (`0` = normal / none).
   final int fontVariations;
+
+  /// `nv.res.font_features` resource ID (`0` = normal / none).
+  final int fontFeatures;
 
   /// `NvUserSelect` word value (`auto`, `none`, `text`, `all`).
   final int userSelect;
@@ -162,6 +168,7 @@ final class NvTextStyle {
       decoration: has(TypographyTable.textDecoration) ? t.u32(row, TypographyTable.textDecoration) : decoration,
       textTransform: has(TypographyTable.textTransform) ? t.enumValue(row, TypographyTable.textTransform) : textTransform,
       fontVariations: has(TypographyTable.fontVariations) ? t.resource(row, TypographyTable.fontVariations) : fontVariations,
+      fontFeatures: has(TypographyTable.fontFeatures) ? t.resource(row, TypographyTable.fontFeatures) : fontFeatures,
       userSelect: has(TypographyTable.userSelect) ? t.enumValue(row, TypographyTable.userSelect) : userSelect,
     );
   }
@@ -210,7 +217,11 @@ final class NvTextStyle {
                 : null,
       };
 
-  /// Flutter text style (optionally with [colorOverride] and [resources] for variable-font axes).
+  /// Cache version of this style's font settings resources in [resources].
+  int fontSettingsVersion(NvSceneResources? resources) =>
+      Object.hash(nvResourceVersion(fontVariations, resources), nvResourceVersion(fontFeatures, resources));
+
+  /// Flutter text style (optionally with [colorOverride] and [resources] for OpenType settings).
   TextStyle toTextStyle({int? colorOverride, NvSceneResources? resources}) {
     final (family, fallback) = nvFlutterFontFamilies(fontFamily);
     return TextStyle(
@@ -220,7 +231,14 @@ final class NvTextStyle {
       fontStyle: italic ? FontStyle.italic : FontStyle.normal,
       fontFamily: family,
       fontFamilyFallback: fallback,
-      fontVariations: nvDecodeFontVariations(fontVariations, resources),
+      fontVariations: switch (nvDecodeFontSettings(fontVariations, resources)) {
+        final axes when axes.isNotEmpty => [for (final (t, v) in axes) FontVariation(_tag(t), v)],
+        _ => null,
+      },
+      fontFeatures: switch (nvDecodeFontSettings(fontFeatures, resources, features: true)) {
+        final feats when feats.isNotEmpty => [for (final (t, v) in feats) FontFeature(_tag(t), v.toInt())],
+        _ => null,
+      },
       letterSpacing: letterSpacing,
       height: lineHeight != null && fontSize > 0 ? lineHeight! / fontSize : null,
       decoration: TextDecoration.combine([
@@ -244,11 +262,15 @@ final class NvTextStyle {
       other.lineHeight == lineHeight &&
       other.maxLines == maxLines &&
       other.decoration == decoration &&
-      other.fontVariations == fontVariations;
+      other.fontVariations == fontVariations &&
+      other.fontFeatures == fontFeatures;
 
   @override
   int get hashCode => Object.hash(color, fontSize, fontWeight, italic, textAlign, fontFamily, letterSpacing,
-      lineHeight, maxLines, decoration, fontVariations);
+      lineHeight, maxLines, decoration, fontVariations, fontFeatures);
+
+  static String _tag(int w) =>
+      String.fromCharCodes(<int>[(w >>> 24) & 0xFF, (w >>> 16) & 0xFF, (w >>> 8) & 0xFF, w & 0xFF]);
 
   TextAlign get flutterAlign => nvTextAlign(textAlign);
 }

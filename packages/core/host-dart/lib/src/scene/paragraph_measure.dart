@@ -18,7 +18,7 @@ final class NvMeasuredParagraph {
     required this.text,
     required this.fontFamilies,
     required this.runs,
-    required this.variations,
+    required this.fontSettings,
     this.maxLines = 0,
     this.textAlign = 0,
     this.whiteSpace = 0,
@@ -37,9 +37,10 @@ final class NvMeasuredParagraph {
   /// Styled runs in paragraph order.
   final List<TextRun> runs;
 
-  /// Flat `NvFontVariationAxis` words (`tag`, `value` as `f32` bits) referenced by
-  /// [TextRun.fontVarOff] / [TextRun.fontVarLen].
-  final Uint32List variations;
+  /// Flat `NvFontSetting` words (`tag`, `value` as `f32` bits) referenced by
+  /// [TextRun.fontVarOff] / [TextRun.fontVarLen] (axes) and [TextRun.fontFeatOff] /
+  /// [TextRun.fontFeatLen] (features).
+  final Uint32List fontSettings;
 
   /// Maximum painted lines (`0` = unlimited).
   final int maxLines;
@@ -77,11 +78,16 @@ final class NvMeasuredParagraph {
   }
 
   /// `(tag, value)` OpenType variation axes of [run] (empty when it has none).
-  List<(int, double)> runVariations(TextRun run) {
-    final end = run.fontVarOff + run.fontVarLen;
-    if (run.fontVarLen == 0 || end * 2 > variations.length) return const [];
-    final values = Float32List.sublistView(variations);
-    return [for (var i = run.fontVarOff; i < end; i++) (variations[i * 2], values[i * 2 + 1])];
+  List<(int, double)> runVariations(TextRun run) => _settings(run.fontVarOff, run.fontVarLen);
+
+  /// `(tag, value)` OpenType features of [run] (empty when it has none).
+  List<(int, double)> runFeatures(TextRun run) => _settings(run.fontFeatOff, run.fontFeatLen);
+
+  List<(int, double)> _settings(int off, int len) {
+    final end = off + len;
+    if (len == 0 || end * 2 > fontSettings.length) return const [];
+    final values = Float32List.sublistView(fontSettings);
+    return [for (var i = off; i < end; i++) (fontSettings[i * 2], values[i * 2 + 1])];
   }
 }
 

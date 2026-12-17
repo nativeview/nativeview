@@ -46,6 +46,14 @@ typedef enum NvAppleTextWrap {
   NV_APPLE_TEXT_WRAP_BREAK_ALL = 4,
 } NvAppleTextWrap;
 
+/// OpenType axis coordinates and feature values of one font (both may be empty).
+typedef struct NvAppleFontSettings {
+  const NvFontSetting * _Nullable axes;
+  size_t axis_count;
+  const NvFontSetting * _Nullable features;
+  size_t feature_count;
+} NvAppleFontSettings;
+
 typedef struct NvAppleTextSpec {
   const char * _Nullable font_family;
   size_t font_family_len;
@@ -55,8 +63,9 @@ typedef struct NvAppleTextSpec {
   uint8_t line_height_unit, base_direction, white_space, word_break, overflow_wrap;
   float line_height;
   uint32_t max_lines, text_align, text_decoration;
-  const NvFontVariationAxis * _Nullable font_variations;
-  size_t font_variation_count;
+  NvAppleFontSettings font_settings;
+  /// Core-resolved superscript / subscript baseline shift in points (positive raises).
+  CGFloat baseline_shift;
 } NvAppleTextSpec;
 
 typedef struct NvAppleRunUtf16Range {
@@ -75,9 +84,14 @@ CGFloat nv_apple_text_line_height_points(uint8_t unit, float value, CGFloat font
 CGFloat nv_apple_text_align_fraction(uint32_t align, uint8_t base_direction);
 
 CTFontRef _Nullable nv_apple_text_copy_font(CGFloat size, uint16_t weight, bool italic, const char * _Nullable family, size_t family_len) CF_RETURNS_RETAINED;
-CTFontRef _Nullable nv_apple_text_copy_font_with_variations(
+/// The font for `family` at `size` / `weight` with `settings` applied (axes through
+/// `kCTFontVariationAttribute`, features through `kCTFontFeatureSettingsAttribute` with
+/// OpenType tags), cached by every input.
+CTFontRef _Nullable nv_apple_text_copy_font_with_settings(
     CGFloat size, uint16_t weight, bool italic, const char * _Nullable family, size_t family_len,
-    const NvFontVariationAxis * _Nullable axes, size_t axis_count) CF_RETURNS_RETAINED;
+    NvAppleFontSettings settings) CF_RETURNS_RETAINED;
+/// `run`'s axes and features in `para.font_settings` (empty when out of bounds).
+NvAppleFontSettings nv_apple_text_run_font_settings(const NvTextParagraphView * _Nonnull para, const NvTextRun * _Nonnull run);
 CGColorRef _Nullable nv_apple_cgcolor_from_wide(uint8_t space, float r, float g, float b, float a) CF_RETURNS_RETAINED;
 void nv_apple_text_clear_font_cache(void);
 CTParagraphStyleRef _Nonnull nv_apple_text_create_paragraph_style(const NvAppleTextSpec * _Nonnull spec, bool for_min_content) CF_RETURNS_RETAINED;
@@ -100,10 +114,6 @@ NSDictionary<NSAttributedStringKey, id> * _Nonnull nv_apple_text_ns_attributes(
     const NvAppleTextSpec * _Nonnull spec, uint32_t text_rgba, bool include_color, bool for_min_content);
 NSMutableAttributedString * _Nonnull nv_apple_text_ns_paragraph(
     const NvTextParagraphView * _Nonnull para, bool for_min_content, bool include_paint_attrs,
-    NvAppleRunUtf16Range * _Nullable out_ranges, size_t * _Nullable io_range_count);
-NSMutableAttributedString * _Nonnull nv_apple_text_ns_paragraph_with_variations(
-    const NvTextParagraphView * _Nonnull para, bool for_min_content, bool include_paint_attrs,
-    const NvFontVariationAxis * _Nullable axes, size_t axis_count,
     NvAppleRunUtf16Range * _Nullable out_ranges, size_t * _Nullable io_range_count);
 #endif
 #endif

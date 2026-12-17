@@ -523,15 +523,11 @@ public final class SceneJniTest {
             }
 
             @Override
-            public void measureParagraph(
-                    String text, int[] runStarts, int[] runEnds, float[] fontSizes, int[] fontWeights,
-                    int[] fontStyles, String[] fontFamilies, String[] fontVariations, float[] letterSpacings,
-                    float[] lineHeights, int[] lineHeightUnits, int textAlign, int baseDirection, int maxLines,
-                    int whiteSpace, int wordBreak, int overflowWrap, float maxWidth, float[] out) {
-                if ("Hello NV".equals(text)) {
-                    seenAlign[0] = textAlign;
-                    seenDir[0] = baseDirection;
-                    seenFamiliesLen[0] = fontFamilies != null ? fontFamilies.length : -1;
+            public void measureParagraph(io.github.nativeview.host.ParagraphRuns p, float maxWidth, float[] out) {
+                if ("Hello NV".equals(p.text)) {
+                    seenAlign[0] = p.textAlign;
+                    seenDir[0] = p.baseDirection;
+                    seenFamiliesLen[0] = p.fontFamilies.length;
                 }
                 out[0] = 80f;
                 out[1] = 20f;

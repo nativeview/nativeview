@@ -11,16 +11,35 @@ final class NvAppleCoreSmokeTests: XCTestCase {
         XCTAssertNotNil(font)
     }
 
+    /// `tnum` through `kCTFontFeatureSettingsAttribute` gives every digit of the system font the
+    /// same advance (its default digits are proportional), and features key the font cache.
+    func testTabularFiguresEqualizeDigitAdvances() {
+        nv_apple_text_clear_font_cache()
+        var tnum = NvFontSetting(tag: 0x746E_756D, value: 1.0) // 'tnum'
+        func width(_ text: String, tabular: Bool) -> CGFloat {
+            let font = withUnsafePointer(to: &tnum) { p -> CTFont? in
+                let settings = NvAppleFontSettings(axes: nil, axis_count: 0, features: tabular ? p : nil, feature_count: tabular ? 1 : 0)
+                return nv_apple_text_copy_font_with_settings(40.0, 400, false, nil, 0, settings)
+            }
+            guard let font else { return -1 }
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        }
+        XCTAssertGreaterThan(abs(width("1111111111", tabular: false) - width("0000000000", tabular: false)), 4.0)
+        XCTAssertEqual(width("1111111111", tabular: true), width("0000000000", tabular: true), accuracy: 0.01)
+        XCTAssertEqual(width("8181818181", tabular: true), width("0000000000", tabular: true), accuracy: 0.01)
+    }
+
     func testFontVariationsAndWideCGColor() {
         nv_apple_text_clear_font_cache()
         let wghtTag: UInt32 = 0x7767_6874 // 'wght'
-        var lightAxis = NvFontVariationAxis(tag: wghtTag, value: 250.0)
-        var heavyAxis = NvFontVariationAxis(tag: wghtTag, value: 850.0)
+        var lightAxis = NvFontSetting(tag: wghtTag, value: 250.0)
+        var heavyAxis = NvFontSetting(tag: wghtTag, value: 850.0)
         let fLight = withUnsafePointer(to: &lightAxis) {
-            nv_apple_text_copy_font_with_variations(18.0, 400, false, nil, 0, $0, 1)
+            nv_apple_text_copy_font_with_settings(18.0, 400, false, nil, 0, NvAppleFontSettings(axes: $0, axis_count: 1, features: nil, feature_count: 0))
         }
         let fHeavy = withUnsafePointer(to: &heavyAxis) {
-            nv_apple_text_copy_font_with_variations(18.0, 400, false, nil, 0, $0, 1)
+            nv_apple_text_copy_font_with_settings(18.0, 400, false, nil, 0, NvAppleFontSettings(axes: $0, axis_count: 1, features: nil, feature_count: 0))
         }
         XCTAssertNotNil(fLight)
         XCTAssertNotNil(fHeavy)
@@ -51,22 +70,27 @@ final class NvAppleCoreSmokeTests: XCTestCase {
         let bytes = Array(text.utf8)
         let wghtTag: UInt32 = 0x7767_6874 // 'wght'
         let axes = [
-            NvFontVariationAxis(tag: wghtTag, value: 200.0),
-            NvFontVariationAxis(tag: wghtTag, value: 850.0),
+            NvFontSetting(tag: wghtTag, value: 200.0),
+            NvFontSetting(tag: wghtTag, value: 850.0),
         ]
+        func run(_ off: UInt32, node: UInt32, fv: UInt32, varOff: UInt16, varLen: UInt16, shift: Float = 0) -> NvTextRun {
+            var r = NvTextRun()
+            r.text_off = off
+            r.text_len = 5
+            r.node_id = node
+            r.color = 0xFF00_0000
+            r.font_size = 18
+            r.font_weight = 400
+            r.font_variations = fv
+            r.font_var_off = varOff
+            r.font_var_len = varLen
+            r.baseline_shift = shift
+            return r
+        }
         var runs = [
-            NvTextRun(text_off: 0, text_len: 5, node_id: 1, color: 0xFF00_0000, background: 0,
-                      font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
-                      font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
-                      run_flags: 0, _reserved: 0, font_variations: 1, font_var_off: 0, font_var_len: 1),
-            NvTextRun(text_off: 5, text_len: 5, node_id: 2, color: 0xFF00_0000, background: 0,
-                      font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
-                      font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
-                      run_flags: 0, _reserved: 0, font_variations: 2, font_var_off: 1, font_var_len: 1),
-            NvTextRun(text_off: 10, text_len: 5, node_id: 3, color: 0xFF00_0000, background: 0,
-                      font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
-                      font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
-                      run_flags: 0, _reserved: 0, font_variations: 0, font_var_off: 0, font_var_len: 0),
+            run(0, node: 1, fv: 1, varOff: 0, varLen: 1),
+            run(5, node: 2, fv: 2, varOff: 1, varLen: 1),
+            run(10, node: 3, fv: 0, varOff: 0, varLen: 0, shift: 5.4),
         ]
         bytes.withUnsafeBufferPointer { tbuf in
             axes.withUnsafeBufferPointer { abuf in
@@ -77,9 +101,9 @@ final class NvAppleCoreSmokeTests: XCTestCase {
                         text: NvStrSlice(ptr: tbuf.baseAddress, len: tbuf.count),
                         font_families_slab: NvStrSlice(ptr: nil, len: 0),
                         runs: rbuf.baseAddress,
-                        variations: abuf.baseAddress,
-                        variation_count: UInt32(abuf.count),
-                        _var_pad: 0
+                        font_settings: abuf.baseAddress,
+                        font_setting_count: UInt32(abuf.count),
+                        _pad: 0
                     )
                     let attr = nv_apple_text_ns_paragraph(&para, false, true, nil, nil)
                     XCTAssertEqual(attr.length, 15)
@@ -89,6 +113,9 @@ final class NvAppleCoreSmokeTests: XCTestCase {
                     XCTAssertNotNil(f0)
                     XCTAssertNotNil(f1)
                     XCTAssertNotNil(f2)
+                    // Core's baseline shift becomes the run's baseline offset; unshifted runs carry none.
+                    XCTAssertEqual(attr.attribute(.baselineOffset, at: 10, effectiveRange: nil) as? Double ?? 0, 5.4, accuracy: 1e-4)
+                    XCTAssertNil(attr.attribute(.baselineOffset, at: 0, effectiveRange: nil))
                     XCTAssertFalse(f0 === f1, "run 0 and run 1 must resolve distinct varied fonts")
                     XCTAssertFalse(f1 === f2, "run 2 reset must not inherit run 1 variation")
                     var w: Float = 0, h: Float = 0

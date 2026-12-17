@@ -455,14 +455,14 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach) + v.filter_outset;
   v.visual = node.visual;
   if (v.background_solid_override.has_value()) v.visual.background = *v.background_solid_override;
-  std::vector<host::FontVariationAxis> prev_fv = std::move(v.text_style.font_variations);
-  std::vector<host::FontVariationAxis> prev_ff = std::move(v.text_style.font_features);
+  std::vector<host::FontSetting> prev_fv = std::move(v.text_style.font_variations);
+  std::vector<host::FontSetting> prev_ff = std::move(v.text_style.font_features);
   v.text_style = TextPaint::from(node.text_style);
   // `nv.res.font_variations` and `nv.res.font_features` share one wire format (features: integers).
   const auto settings = [&](uint32_t res, bool features) {
     const auto bytes = tree->resource(res, features ? host::kFontFeaturesKind : host::kFontVariationsKind);
-    auto dec = res == 0u ? std::nullopt : features ? host::decode_font_features(bytes) : host::decode_font_variations(bytes);
-    return dec ? std::move(*dec) : std::vector<host::FontVariationAxis>{};
+    auto dec = res == 0u ? std::nullopt : host::decode_font_settings(bytes, features);
+    return dec ? std::move(*dec) : std::vector<host::FontSetting>{};
   };
   const bool fv_changed = tree->reread(v, v.font_variations_res, node.text_style.font_variations);
   const bool ff_changed = tree->reread(v, v.font_features_res, node.text_style.font_features);
@@ -472,13 +472,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   v.text_style.font_features = ff_changed ? settings(node.text_style.font_features, true) : std::move(prev_ff);
   v.text.assign(node.text);
   v.text_runs.clear();
-  const NvTextRun* first = node.paragraph.has_value() ? node.paragraph->runs : nullptr;
-  if (first != nullptr &&
-      (node.paragraph->run_count > 1u ||
-       (node.paragraph->run_count == 1u &&
-        ((first->run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u || (first->background >> 24u) != 0u ||
-         first->baseline_shift != 0.0f || first->font_variations != node.text_style.font_variations ||
-         first->font_features != node.text_style.font_features)))) {
+  if (node.paragraph.has_value() && host::paragraph_needs_runs(*node.paragraph, node.text_style)) {
     const NvTextParagraphView& pv = *node.paragraph;
     v.text_runs.reserve(pv.run_count);
     for (uint32_t i = 0u; i < pv.run_count; ++i) {

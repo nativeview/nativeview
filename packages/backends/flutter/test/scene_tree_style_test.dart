@@ -283,7 +283,7 @@ void main() {
       final s = b.build();
       final typo = s.findTable(TypographyTable.key);
       final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
-        41: (TypographyTable.fontVariationsResourceKind, encodeFontVariations(const [('wght', 650.0), ('opsz', 24.0)])),
+        41: (TypographyTable.fontVariationsResourceKind, encodeFontSettings(const [('wght', 650.0), ('opsz', 24.0)])),
         42: (TypographyTable.fontVariationsResourceKind, Uint8List.fromList(const [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
       });
 

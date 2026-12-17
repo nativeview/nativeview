@@ -23,7 +23,7 @@
 
 #include "api.h"
 #include "detail/background_fill.hpp"
-#include "font_variations.hpp"
+#include "font_settings.hpp"
 #include "utf8.h"
 #include "xxh64.hpp"
 

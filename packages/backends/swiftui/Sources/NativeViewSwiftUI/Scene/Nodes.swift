@@ -42,6 +42,7 @@ public struct NvTextStyle: Equatable, Sendable {
     public var textTransform: NvTextTransform
     public var userSelect: NvUserSelect
     public var fontVariations: UInt32
+    public var fontFeatures: UInt32
 
     public init(
         color: NvColor?,
@@ -59,7 +60,8 @@ public struct NvTextStyle: Equatable, Sendable {
         overflowWrap: NvOverflowWrap = .normal,
         textTransform: NvTextTransform = .none_,
         userSelect: NvUserSelect = .auto,
-        fontVariations: UInt32 = 0
+        fontVariations: UInt32 = 0,
+        fontFeatures: UInt32 = 0
     ) {
         self.color = color
         self.fontSize = fontSize
@@ -77,6 +79,7 @@ public struct NvTextStyle: Equatable, Sendable {
         self.textTransform = textTransform
         self.userSelect = userSelect
         self.fontVariations = fontVariations
+        self.fontFeatures = fontFeatures
     }
 
     /// Applies `textTransform` to fallback text rendered outside compiled `ParagraphSlabs`.
@@ -504,6 +507,10 @@ public struct NvRuntimeTables {
                     }
                     take(NvTables.Typography.fontVariations) {
                         style.fontVariations = typography.u32(r, NvTables.Typography.fontVariations) ?? 0
+                        return true
+                    }
+                    take(NvTables.Typography.fontFeatures) {
+                        style.fontFeatures = typography.u32(r, NvTables.Typography.fontFeatures) ?? 0
                         return true
                     }
                 }

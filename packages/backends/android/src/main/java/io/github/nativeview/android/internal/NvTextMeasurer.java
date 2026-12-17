@@ -10,11 +10,11 @@ import android.text.TextPaint;
 import android.util.LruCache;
 
 import io.github.nativeview.host.NativeRuntime;
+import io.github.nativeview.host.ParagraphRuns;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
-import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -94,51 +94,17 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
         }
     }
 
+    /** A paragraph laid out at one wrap width, density and font scale. */
     private static final class ParagraphKey {
-        final String text;
-        final int[] runStarts, runEnds, fontWeights, fontStyles;
-        final int[] fontSizeBits, letterSpacingBits;
-        final String[] fontFamilies;
-        final String[] fontVariations;
-        final int textAlign, baseDirection, maxLines, wrapPx, densityBits, fontScaleBits, hash;
+        final ParagraphRuns runs;
+        final int wrapPx, densityBits, fontScaleBits, hash;
 
-        ParagraphKey(
-                String text, int[] runStarts, int[] runEnds, float[] fontSizes, int[] fontWeights,
-                int[] fontStyles, String[] fontFamilies, String[] fontVariations, float[] letterSpacings,
-                int textAlign, int baseDirection, int maxLines, int wrapPx, int densityBits, int fontScaleBits) {
-            this.text = text;
-            this.runStarts = runStarts.clone();
-            this.runEnds = runEnds.clone();
-            this.fontWeights = fontWeights.clone();
-            this.fontStyles = fontStyles.clone();
-            this.fontFamilies = fontFamilies != null ? fontFamilies.clone() : new String[0];
-            this.fontVariations = fontVariations != null ? fontVariations.clone() : new String[0];
-            this.fontSizeBits = new int[fontSizes.length];
-            for (int i = 0; i < fontSizes.length; i++) this.fontSizeBits[i] = canonicalFloatBits(fontSizes[i]);
-            this.letterSpacingBits = new int[letterSpacings.length];
-            for (int i = 0; i < letterSpacings.length; i++) this.letterSpacingBits[i] = canonicalFloatBits(letterSpacings[i]);
-            this.textAlign = textAlign;
-            this.baseDirection = baseDirection;
-            this.maxLines = maxLines;
+        ParagraphKey(ParagraphRuns runs, int wrapPx, int densityBits, int fontScaleBits) {
+            this.runs = runs;
             this.wrapPx = wrapPx;
             this.densityBits = densityBits;
             this.fontScaleBits = fontScaleBits;
-            int h = text.hashCode();
-            h = 31 * h + Arrays.hashCode(this.runStarts);
-            h = 31 * h + Arrays.hashCode(this.runEnds);
-            h = 31 * h + Arrays.hashCode(this.fontSizeBits);
-            h = 31 * h + Arrays.hashCode(this.fontWeights);
-            h = 31 * h + Arrays.hashCode(this.fontStyles);
-            h = 31 * h + Arrays.hashCode(this.fontFamilies);
-            h = 31 * h + Arrays.hashCode(this.fontVariations);
-            h = 31 * h + Arrays.hashCode(this.letterSpacingBits);
-            h = 31 * h + textAlign;
-            h = 31 * h + baseDirection;
-            h = 31 * h + maxLines;
-            h = 31 * h + wrapPx;
-            h = 31 * h + densityBits;
-            h = 31 * h + fontScaleBits;
-            this.hash = h;
+            this.hash = ((runs.hashCode() * 31 + wrapPx) * 31 + densityBits) * 31 + fontScaleBits;
         }
 
         @Override public int hashCode() { return hash; }
@@ -148,15 +114,8 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
             if (this == o) return true;
             if (!(o instanceof ParagraphKey)) return false;
             final ParagraphKey k = (ParagraphKey) o;
-            return hash == k.hash && textAlign == k.textAlign && baseDirection == k.baseDirection
-                    && maxLines == k.maxLines && wrapPx == k.wrapPx
-                    && densityBits == k.densityBits && fontScaleBits == k.fontScaleBits
-                    && text.equals(k.text)
-                    && Arrays.equals(runStarts, k.runStarts) && Arrays.equals(runEnds, k.runEnds)
-                    && Arrays.equals(fontSizeBits, k.fontSizeBits) && Arrays.equals(fontWeights, k.fontWeights)
-                    && Arrays.equals(fontStyles, k.fontStyles) && Arrays.equals(fontFamilies, k.fontFamilies)
-                    && Arrays.equals(fontVariations, k.fontVariations)
-                    && Arrays.equals(letterSpacingBits, k.letterSpacingBits);
+            return hash == k.hash && wrapPx == k.wrapPx && densityBits == k.densityBits
+                    && fontScaleBits == k.fontScaleBits && runs.equals(k.runs);
         }
     }
 
@@ -340,65 +299,57 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
         return entry != null && entry.handoffLayout != null ? entry.handoffLayout.getAndSet(null) : null;
     }
 
+    /** The base paint of paragraph {@code p}: its first run's size, typeface and font settings. */
+    private TextPaint basePaint(ParagraphRuns p, float d, float fs) {
+        final float baseSize = Float.isFinite(p.fontSizes[0]) && p.fontSizes[0] > 0f ? p.fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+        final TextPaint paint = THREAD_PAINT.get();
+        paint.setTextSize(baseSize * d * fs);
+        paint.setTypeface(typeface(p.fontWeights[0], p.fontStyles[0] != NvTables.Values.FontStyle.NORMAL, p.family(0)));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) paint.setFontVariationSettings(p.variations(0));
+        paint.setFontFeatureSettings(p.features(0));
+        return paint;
+    }
+
+    /** A {@link StaticLayout} of {@code sb} with {@code p}'s paragraph style wrapped at {@code wrapPx}. */
+    private static StaticLayout paragraphLayout(ParagraphRuns p, SpannableStringBuilder sb, TextPaint paint, int wrapPx) {
+        final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrapPx)
+                .setAlignment(NvTextView.layoutAlignment(p.textAlign, p.baseDirection))
+                .setTextDirection(NvTextView.textDirection(p.baseDirection))
+                .setIncludePad(false);
+        if (p.maxLines > 0) b.setMaxLines(p.maxLines);
+        return b.build();
+    }
+
     @Override
-    public void measureParagraph(
-            String text,
-            int[] runStarts,
-            int[] runEnds,
-            float[] fontSizes,
-            int[] fontWeights,
-            int[] fontStyles,
-            String[] fontFamilies,
-            String[] fontVariations,
-            float[] letterSpacings,
-            float[] lineHeights,
-            int[] lineHeightUnits,
-            int textAlign,
-            int baseDirection,
-            int maxLines,
-            int whiteSpace,
-            int wordBreak,
-            int overflowWrap,
-            float maxWidth,
-            float[] out) {
-        if (runStarts.length == 0) {
-            measure(text, SceneSemantics.DEFAULT_FONT_SIZE, SceneSemantics.DEFAULT_FONT_WEIGHT, maxWidth, out);
+    public void measureParagraph(ParagraphRuns p, float maxWidth, float[] out) {
+        if (p.size() == 0) {
+            measure(p.text, SceneSemantics.DEFAULT_FONT_SIZE, SceneSemantics.DEFAULT_FONT_WEIGHT, maxWidth, out);
             return;
         }
         final int epochBefore = cacheEpoch.get();
         final float d = density;
         final float fs = fontScale;
-        final float baseSize = Float.isFinite(fontSizes[0]) && fontSizes[0] > 0f ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
-        final String baseFamily = fontFamilies != null && fontFamilies.length > 0 ? fontFamilies[0] : "";
-        final String baseFv = fontVariations != null && fontVariations.length > 0 && fontVariations[0] != null
-                && !fontVariations[0].isEmpty() ? fontVariations[0] : null;
-        final TextPaint paint = THREAD_PAINT.get();
-        paint.setTextSize(baseSize * d * fs);
-        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NvTables.Values.FontStyle.NORMAL, baseFamily));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) paint.setFontVariationSettings(baseFv);
-        if (text.isEmpty()) {
+        final TextPaint paint = basePaint(p, d, fs);
+        if (p.text.isEmpty()) {
             out[0] = 0f;
             out[1] = (float) Math.ceil(paint.getFontMetrics(null) / d);
             return;
         }
-        final boolean noWrap = whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP
-                || whiteSpace == NvTables.Values.WhiteSpace.PRE;
+        final boolean noWrap = p.whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP
+                || p.whiteSpace == NvTables.Values.WhiteSpace.PRE;
         final boolean isMin = !noWrap && !Float.isNaN(maxWidth) && !(maxWidth > 0f);
         final int wrapPx;
         SpannableStringBuilder sb = null;
         if (noWrap || Float.isNaN(maxWidth) || maxWidth >= MAX_WRAP) {
             wrapPx = (int) MAX_WRAP;
         } else if (isMin) {
-            sb = NvTextView.buildMeasureSpannable(
-                    text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations, letterSpacings, d, fs);
+            sb = NvTextView.buildMeasureSpannable(p, d, fs);
             wrapPx = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(NvTextView.longestWordSpanned(paint, sb, (int) MAX_WRAP))));
         } else {
             wrapPx = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(maxWidth * d)));
         }
-        final ParagraphKey pKey = !isMin && text.length() <= 1024
-                ? new ParagraphKey(text, runStarts, runEnds, fontSizes, fontWeights, fontStyles,
-                        fontFamilies, fontVariations, letterSpacings, textAlign, baseDirection, maxLines, wrapPx,
-                        canonicalFloatBits(d), canonicalFloatBits(fs))
+        final ParagraphKey pKey = !isMin && p.text.length() <= 1024
+                ? new ParagraphKey(p, wrapPx, canonicalFloatBits(d), canonicalFloatBits(fs))
                 : null;
         if (pKey != null) {
             final MeasureEntry hit = paragraphCache.get(pKey);
@@ -410,19 +361,10 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
             }
             paragraphCacheMisses.incrementAndGet();
         }
-        if (sb == null) {
-            sb = NvTextView.buildMeasureSpannable(
-                    text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations, letterSpacings, d, fs);
-        }
-        final TextPaint layoutPaint = pKey != null ? new TextPaint(paint) : paint;
-        final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), layoutPaint, wrapPx)
-                .setAlignment(NvTextView.layoutAlignment(textAlign, baseDirection))
-                .setTextDirection(NvTextView.textDirection(baseDirection))
-                .setIncludePad(false);
-        if (maxLines > 0) b.setMaxLines(maxLines);
-        final StaticLayout layout = b.build();
-        out[0] = ceilWidthDp(widestClampedPx(layout, maxLines), d);
-        out[1] = (float) Math.ceil(clampedHeightPx(layout, maxLines) / d);
+        if (sb == null) sb = NvTextView.buildMeasureSpannable(p, d, fs);
+        final StaticLayout layout = paragraphLayout(p, sb, pKey != null ? new TextPaint(paint) : paint, wrapPx);
+        out[0] = ceilWidthDp(widestClampedPx(layout, p.maxLines), d);
+        out[1] = (float) Math.ceil(clampedHeightPx(layout, p.maxLines) / d);
         if (pKey != null) {
             final MeasureEntry entry = new MeasureEntry(out[0], out[1], null, layout);
             synchronized (cacheLock) {
@@ -450,45 +392,21 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
     }
 
     @Override
-    public int hitTestParagraph(
-            String text,
-            int[] runStarts,
-            int[] runEnds,
-            int[] runNodeIds,
-            int[] runFlags,
-            float[] fontSizes,
-            int[] fontWeights,
-            int[] fontStyles,
-            String[] fontFamilies,
-            String[] fontVariations,
-            float[] letterSpacings,
-            float[] lineHeights,
-            int[] lineHeightUnits,
-            int textAlign,
-            int baseDirection,
-            int maxLines,
-            int whiteSpace,
-            int wordBreak,
-            int overflowWrap,
-            float boxWidth,
-            float x,
-            float y) {
-        if (text.isEmpty() || runStarts.length == 0 || !Float.isFinite(x) || !Float.isFinite(y) || x < 0f || y < 0f) {
+    public int hitTestParagraph(ParagraphRuns p, float boxWidth, float x, float y) {
+        if (p.text.isEmpty() || p.size() == 0 || !Float.isFinite(x) || !Float.isFinite(y) || x < 0f || y < 0f) {
             return 0;
         }
         final int epochBefore = cacheEpoch.get();
         final float d = density;
         final float fs = fontScale;
-        final boolean noWrap = whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP
-                || whiteSpace == NvTables.Values.WhiteSpace.PRE;
+        final boolean noWrap = p.whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP
+                || p.whiteSpace == NvTables.Values.WhiteSpace.PRE;
         final float wrapAtPx = (noWrap || !Float.isFinite(boxWidth) || boxWidth <= 0f || boxWidth >= MAX_WRAP)
                 ? MAX_WRAP : boxWidth * d;
         final int wrapPx = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(wrapAtPx)));
         StaticLayout layout = null;
-        final ParagraphKey pKey = text.length() <= 1024
-                ? new ParagraphKey(text, runStarts, runEnds, fontSizes, fontWeights, fontStyles,
-                        fontFamilies, fontVariations, letterSpacings, textAlign, baseDirection, maxLines, wrapPx,
-                        canonicalFloatBits(d), canonicalFloatBits(fs))
+        final ParagraphKey pKey = p.text.length() <= 1024
+                ? new ParagraphKey(p, wrapPx, canonicalFloatBits(d), canonicalFloatBits(fs))
                 : null;
         if (pKey != null) {
             final MeasureEntry hit = paragraphCache.get(pKey);
@@ -498,28 +416,14 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
             }
         }
         if (layout == null) {
-            final float baseSize = Float.isFinite(fontSizes[0]) && fontSizes[0] > 0f ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
-            final String baseFamily = fontFamilies != null && fontFamilies.length > 0 ? fontFamilies[0] : "";
-            final String baseFv = fontVariations != null && fontVariations.length > 0 && fontVariations[0] != null
-                    && !fontVariations[0].isEmpty() ? fontVariations[0] : null;
-            final TextPaint paint = THREAD_PAINT.get();
-            paint.setTextSize(baseSize * d * fs);
-            paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NvTables.Values.FontStyle.NORMAL, baseFamily));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) paint.setFontVariationSettings(baseFv);
-            final SpannableStringBuilder sb = NvTextView.buildMeasureSpannable(
-                    text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations, letterSpacings, d, fs);
-            final TextPaint layoutPaint = pKey != null ? new TextPaint(paint) : paint;
-            final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), layoutPaint, wrapPx)
-                    .setAlignment(NvTextView.layoutAlignment(textAlign, baseDirection))
-                    .setTextDirection(NvTextView.textDirection(baseDirection))
-                    .setIncludePad(false);
-            if (maxLines > 0) b.setMaxLines(maxLines);
-            layout = b.build();
+            final TextPaint paint = basePaint(p, d, fs);
+            layout = paragraphLayout(p, NvTextView.buildMeasureSpannable(p, d, fs),
+                    pKey != null ? new TextPaint(paint) : paint, wrapPx);
             if (pKey != null) {
                 paragraphCacheMisses.incrementAndGet();
                 final MeasureEntry entry = new MeasureEntry(
-                        ceilWidthDp(widestClampedPx(layout, maxLines), d),
-                        (float) Math.ceil(clampedHeightPx(layout, maxLines) / d), null, layout);
+                        ceilWidthDp(widestClampedPx(layout, p.maxLines), d),
+                        (float) Math.ceil(clampedHeightPx(layout, p.maxLines) / d), null, layout);
                 synchronized (cacheLock) {
                     if (cacheEpoch.get() == epochBefore) {
                         paragraphCache.put(pKey, entry);
@@ -539,9 +443,9 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
         final int lineEnd = layout.getLineVisibleEnd(line);
         if (offset >= lineEnd && offset > lineStart) offset--;
         if (offset < lineStart || offset >= lineEnd) return 0;
-        for (int k = 0; k < runStarts.length; k++) {
-            if (offset >= runStarts[k] && offset < runEnds[k]) {
-                return (runFlags[k] & NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0 ? 0 : runNodeIds[k];
+        for (int k = 0; k < p.size(); k++) {
+            if (offset >= p.starts[k] && offset < p.ends[k]) {
+                return (p.flags[k] & NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0 ? 0 : p.nodeIds[k];
             }
         }
         return 0;

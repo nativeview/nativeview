@@ -26,6 +26,7 @@ import io.github.nativeview.host.EventRingWriter
 import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.PackedSceneBuilder
+import io.github.nativeview.host.ParagraphRunsBuilder
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
@@ -211,32 +212,15 @@ class NvSurfaceInstrumentedTest {
 
         val paraOut = FloatArray(2)
         val textRuns = "Hello Compose"
-        val rStarts = intArrayOf(0, 6)
-        val rEnds = intArrayOf(6, 13)
-        val rNodes = intArrayOf(101, 102)
-        val rFlags = intArrayOf(0, 0)
-        val rSizes = floatArrayOf(16f, 20f)
-        val rWeights = intArrayOf(400, 700)
-        val rStyles = intArrayOf(0, 0)
-        val rFamilies = arrayOf("", "sans-serif")
-        val rVariations = arrayOf("", "")
-        val rLs = floatArrayOf(0f, 0f)
-        val rLh = floatArrayOf(0f, 0f)
-        val rLhU = intArrayOf(0, 0)
-        measurer.measureParagraph(
-            textRuns, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
-            NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 320f, paraOut,
-        )
+        val runs = ParagraphRunsBuilder(textRuns)
+            .run(0, 6, 16f).node(101)
+            .run(6, 13, 20f).node(102).weight(700).family("sans-serif")
+            .baseDirection(NvRuntimeAbi.BASE_DIR_LTR).build()
+        measurer.measureParagraph(runs, 320f, paraOut)
         assertTrue("paragraph metrics ${paraOut.toList()}", paraOut[0] > 40f && paraOut[1] > 14f)
-        val hitFirst = measurer.hitTestParagraph(
-            textRuns, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
-            NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 320f, 4f, paraOut[1] * 0.5f,
-        )
+        val hitFirst = measurer.hitTestParagraph(runs, 320f, 4f, paraOut[1] * 0.5f)
         assertEquals(101, hitFirst)
-        val hitSecond = measurer.hitTestParagraph(
-            textRuns, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
-            NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 320f, paraOut[0] - 4f, paraOut[1] * 0.5f,
-        )
+        val hitSecond = measurer.hitTestParagraph(runs, 320f, paraOut[0] - 4f, paraOut[1] * 0.5f)
         assertEquals(102, hitSecond)
     }
 

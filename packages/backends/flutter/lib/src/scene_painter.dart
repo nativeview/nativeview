@@ -594,29 +594,31 @@ final class NvScenePainter {
       }
       runKeys.add(nvRunKey(runText, r, s.runFontFamily(r),
           fallbackSize: style.fontSize, fallbackFamily: style.fontFamily,
-          fvVersion: nvFontVariationsVersion(r.fontVariations, _resources)));
+          variations: nvDecodeFontSettings(r.fontVariations, _resources),
+          features: nvDecodeFontSettings(r.fontFeatures, _resources, features: true)));
     }
     if (runKeys.isEmpty) {
       return;
     }
     final dir = span.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fvVer = nvFontVariationsVersion(style.fontVariations, _resources);
-    final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width, style.fontVariations, fvVer,
-        whiteSpace: span.whiteSpace);
-    _usedParagraphs.add(key);
-    final painter = _paragraphs[key] ??= nvParagraphPainter(
-      runKeys,
-      [for (final rk in runKeys) nvDecodeFontVariations(rk.$13, _resources)],
-      align: align,
-      textDirection: dir,
-      maxLines: maxLines,
-    );
-    nvLayoutInBox(painter, rect.width, _ctx.devicePixelRatio, whiteSpace: span.whiteSpace).paint(_canvas, rect.topLeft);
+    // Superscript / subscript runs keep their place in the line and paint moved by their baseline
+    // shift: the unshifted runs paint first, then each shifted run alone at its offset.
+    for (var layer = -1; layer < runKeys.length; layer++) {
+      if (layer >= 0 && runKeys[layer].baselineShift == 0) continue;
+      final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width,
+          whiteSpace: span.whiteSpace, layer: layer < 0 ? null : layer);
+      _usedParagraphs.add(key);
+      final painter = _paragraphs[key] ??= nvParagraphPainter(runKeys,
+          align: align, textDirection: dir, maxLines: maxLines, layer: key.layer);
+      final dy = layer < 0 ? 0.0 : -runKeys[layer].baselineShift;
+      nvLayoutInBox(painter, rect.width, _ctx.devicePixelRatio, whiteSpace: span.whiteSpace)
+          .paint(_canvas, rect.topLeft.translate(0, dy));
+    }
   }
 
   TextPainter _layout(String text, NvTextStyle style, double width, int? maxLines,
       {int whiteSpace = NvWhiteSpace.normal}) {
-    final key = (text, style, width, maxLines, whiteSpace, nvFontVariationsVersion(style.fontVariations, _resources));
+    final key = (text, style, width, maxLines, whiteSpace, style.fontSettingsVersion(_resources));
     _usedText.add(key);
     final painter = _text[key] ??= TextPainter(
       text: TextSpan(text: text, style: style.toTextStyle(resources: _resources)),

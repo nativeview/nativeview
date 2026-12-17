@@ -76,8 +76,8 @@ struct TextPaint {
   uint8_t overflow_wrap = NV_OVERFLOW_WRAP_NORMAL;
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
-  std::vector<host::FontVariationAxis> font_variations;
-  std::vector<host::FontVariationAxis> font_features;  // OpenType features (`value` = feature value)
+  std::vector<host::FontSetting> font_variations;
+  std::vector<host::FontSetting> font_features;  // OpenType features (`value` = feature value)
 
   [[nodiscard]] static TextPaint from(const host::TextStyle& s);
   /// Resolved typography from a paragraph view + primary run (no colour / alignment / decoration).
@@ -99,8 +99,8 @@ struct WinTextRun {
   uint8_t text_decoration = 0u;
   uint8_t flags = 0u;
   std::string font_family;
-  std::vector<host::FontVariationAxis> font_variations;
-  std::vector<host::FontVariationAxis> font_features;
+  std::vector<host::FontSetting> font_variations;
+  std::vector<host::FontSetting> font_features;
   float baseline_shift = 0.0f;  // DIPs, positive raises (paint only: layout ignores it)
 
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;

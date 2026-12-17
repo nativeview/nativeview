@@ -7,17 +7,21 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
- * Shared pure-JVM OpenType variable-font axis settings ({@code nv.res.font_variations}),
- * bit-identical to {@code nativeview_tables::FontVariations}.
+ * Shared pure-JVM OpenType settings: variable-font axes ({@code nv.res.font_variations}) and
+ * features ({@code nv.res.font_features}), bit-identical to
+ * {@code nativeview_tables::font_settings::{FontSettings, FontFeatures}}.
  *
- * <p>Wire layout (little-endian {@code u32} words): {@code [count, (tag_be_u32, value_bits)*]}.
+ * <p>Wire layout of both (little-endian {@code u32} words): {@code [count, (tag_be_u32, value_bits)*]}.
  * Canonical tags are 4 printable ASCII bytes ({@code 0x20..=0x7E}) in strictly ascending unsigned
- * order, with at most {@link #MAX_AXES} axes and finite non-negative-zero {@code float} values.
+ * order, with at most {@link #MAX_SETTINGS} settings and finite non-negative-zero {@code float}
+ * values; feature values are integers in {@code 0..=65535}.
  */
-public final class FontVariations {
-    public static final Key64 KIND = NvTables.Typography.FONT_VARIATIONS_RESOURCE_KIND;
-    public static final int MAX_AXES = 32;
-    public static final FontVariations EMPTY = new FontVariations(new int[0], new float[0]);
+public final class FontSettings {
+    public static final Key64 VARIATIONS_KIND = NvTables.Typography.FONT_VARIATIONS_RESOURCE_KIND;
+    public static final Key64 FEATURES_KIND = NvTables.Typography.FONT_FEATURES_RESOURCE_KIND;
+    public static final int MAX_SETTINGS = 32;
+    public static final float MAX_FEATURE_VALUE = 65535f;
+    public static final FontSettings EMPTY = new FontSettings(new int[0], new float[0]);
 
     public static final int TAG_WGHT = tag("wght");
     public static final int TAG_WDTH = tag("wdth");
@@ -31,7 +35,7 @@ public final class FontVariations {
     private final int[] tags;
     private final float[] values;
 
-    private FontVariations(int[] tags, float[] values) {
+    private FontSettings(int[] tags, float[] values) {
         this.tags = tags;
         this.values = values;
     }
@@ -80,17 +84,17 @@ public final class FontVariations {
     }
 
     /**
-     * Constructs canonical {@link FontVariations} matching {@code FontVariations::from_axes}:
+     * Constructs canonical {@link FontSettings} matching {@code FontSettings::from_axes}:
      * skips invalid tags and non-finite values, canonicalizes {@code -0.0} to {@code +0.0},
-     * deduplicates with last-wins semantics, caps at {@link #MAX_AXES}, and sorts strictly
+     * deduplicates with last-wins semantics, caps at {@link #MAX_SETTINGS}, and sorts strictly
      * ascending by unsigned big-endian tag.
      */
-    public static FontVariations of(int[] rawTags, float[] rawValues) {
+    public static FontSettings of(int[] rawTags, float[] rawValues) {
         if (rawTags == null || rawValues == null || rawTags.length != rawValues.length) {
             throw new IllegalArgumentException("tags and values must be non-null with equal length");
         }
         if (rawTags.length == 0) return EMPTY;
-        final int[] bufTags = new int[Math.min(rawTags.length, MAX_AXES)];
+        final int[] bufTags = new int[Math.min(rawTags.length, MAX_SETTINGS)];
         final float[] bufVals = new float[bufTags.length];
         int len = 0;
         for (int i = 0; i < rawTags.length; i++) {
@@ -104,7 +108,7 @@ public final class FontVariations {
             }
             if (found >= 0) {
                 bufVals[found] = v;
-            } else if (len < MAX_AXES) {
+            } else if (len < MAX_SETTINGS) {
                 bufTags[len] = t;
                 bufVals[len] = v;
                 len++;
@@ -124,20 +128,20 @@ public final class FontVariations {
             bufTags[j + 1] = kt;
             bufVals[j + 1] = kv;
         }
-        return new FontVariations(
+        return new FontSettings(
                 len == bufTags.length ? bufTags : Arrays.copyOf(bufTags, len),
                 len == bufVals.length ? bufVals : Arrays.copyOf(bufVals, len));
     }
 
-    /** Parses a CSS/Android {@code font-variation-settings} string (e.g. {@code "wght" 700, 'opsz' 24}) into canonical {@link FontVariations}. */
-    public static FontVariations parseSettings(String settings) {
+    /** Parses a CSS/Android {@code font-variation-settings} string (e.g. {@code "wght" 700, 'opsz' 24}) into canonical {@link FontSettings}. */
+    public static FontSettings parseSettings(String settings) {
         if (settings == null || settings.isEmpty() || "normal".equalsIgnoreCase(settings.trim())) return EMPTY;
-        final int[] rawTags = new int[MAX_AXES];
-        final float[] rawVals = new float[MAX_AXES];
+        final int[] rawTags = new int[MAX_SETTINGS];
+        final float[] rawVals = new float[MAX_SETTINGS];
         int count = 0;
         final int len = settings.length();
         int i = 0;
-        while (i < len && count < MAX_AXES) {
+        while (i < len && count < MAX_SETTINGS) {
             while (i < len && (settings.charAt(i) == ' ' || settings.charAt(i) == '\t' || settings.charAt(i) == ',')) i++;
             if (i >= len) break;
             final char q = settings.charAt(i);
@@ -170,13 +174,21 @@ public final class FontVariations {
     }
 
     /** Strictly decodes canonical {@code nv.res.font_variations} bytes, or {@code null} if malformed. */
-    public static FontVariations decode(ByteBuffer raw) {
+    public static FontSettings decode(ByteBuffer raw) {
+        return decode(raw, false);
+    }
+
+    /**
+     * Strictly decodes canonical font settings bytes ({@code features}: {@code nv.res.font_features},
+     * whose values must also be integers in {@code 0..=65535}), or {@code null} if malformed.
+     */
+    public static FontSettings decode(ByteBuffer raw, boolean features) {
         if (raw == null) return null;
         final ByteBuffer b = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         final int rem = b.remaining();
         if ((rem & 3) != 0 || rem < 4) return null;
         final int count = b.getInt();
-        if (count < 0 || count > MAX_AXES || b.remaining() != count * 8) return null;
+        if (count < 0 || count > MAX_SETTINGS || b.remaining() != count * 8) return null;
         if (count == 0) return EMPTY;
         final int[] outTags = new int[count];
         final float[] outVals = new float[count];
@@ -190,10 +202,11 @@ public final class FontVariations {
             if (bits == NEG_ZERO_BITS) return null;
             final float v = Float.intBitsToFloat(bits);
             if (!Float.isFinite(v)) return null;
+            if (features && (v < 0f || v > MAX_FEATURE_VALUE || v != (float) Math.floor(v))) return null;
             outTags[i] = t;
             outVals[i] = v;
         }
-        return new FontVariations(outTags, outVals);
+        return new FontSettings(outTags, outVals);
     }
 
     /** Encodes canonical {@code nv.res.font_variations} little-endian words. */
@@ -234,8 +247,9 @@ public final class FontVariations {
     }
 
     /**
-     * Formats for Android {@code TextView.setFontVariationSettings} ({@code 'wght' 650, 'opsz' 24}),
-     * escaping {@code \} and {@code '}; returns {@code null} when empty so Android resets to normal.
+     * Formats for Android {@code setFontVariationSettings} / {@code setFontFeatureSettings}
+     * ({@code 'wght' 650, 'opsz' 24} / {@code 'tnum' 1}), escaping {@code \} and {@code '};
+     * returns {@code null} when empty so Android resets to normal.
      */
     public String toAndroidSettings() {
         if (tags.length == 0) return null;
@@ -269,8 +283,8 @@ public final class FontVariations {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof FontVariations)) return false;
-        final FontVariations other = (FontVariations) o;
+        if (!(o instanceof FontSettings)) return false;
+        final FontSettings other = (FontSettings) o;
         if (tags.length != other.tags.length) return false;
         for (int i = 0; i < tags.length; i++) {
             if (tags[i] != other.tags[i]
