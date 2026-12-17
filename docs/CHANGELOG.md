@@ -4,6 +4,29 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web platform adoption (steps 1–7)
+
+Seven steps moved NV's web output onto current browser features, each with a fallback for browsers without them, and brought the same capabilities to the native hosts where they were missing:
+
+1. One capability probe (`WebCaps`) and one window-environment source (safe area, keyboard, color scheme), with canonical viewport / color-scheme meta tags.
+2. The soft keyboard reported per browser (VirtualKeyboard API, `interactive-widget` resize, Safari pan).
+3. `CloseWatcher` for every overlay that closes on `Escape` or Android back; `popover="hint"` tooltips.
+4. `corner-shape` with a `clip-path: shape()` fallback, and animated corner shapes on every host.
+5. Image `object-view-box` / `object-position` framing on every image host.
+6. List semantics (`ul` / `ol` / `li`) with engine-numbered markers.
+7. `text-overflow` with custom strings: native CSS strings on the web, a core-computed cut on every native host (below).
+
+Where a platform cannot do a feature natively, the engine computes it once in core (list marker text, text-overflow cuts, corner-shape curves) and hosts render the result, so the platforms agree without per-host reimplementations.
+
+## Text overflow: ellipsis, clip and custom strings
+
+- `Typography::text_overflow` (`Ellipsis` default, `Clip`, `Token`) and `text_overflow_token`, inherited. `TypedStyle::max_lines(n)`, `::text_overflow(mode)`, `::text_overflow_token("… more")`; `tw!` `line-clamp-<n>` / `line-clamp-[<n>]` / `line-clamp-none`, `text-ellipsis`, `text-clip`, `text-overflow-[…_more]`. `truncate` now also clamps to one line with an ellipsis (it only set `nowrap` + `overflow: hidden` before, so hosts that ellipsize only under a clamp showed no mark).
+- Core computes the cut for every mode with the host's own text measurer (`Ellipsis` is the string `…`, `Clip` the empty string): the longest grapheme prefix that fits the clamp with the string appended (no split emoji sequences, flags or combining marks; whitespace before the string dropped; the string styled like the text it follows; a string wider than the box shown alone). The paragraph publishes the cut text, so Apple, Android, Compose, Flutter, Qt, GTK, Windows, Skia and TUI render it with no host code. Layout still measures the full text. Screen readers get the full text on the web and AccessKit hosts; hosts with native text views announce the painted text (backlog). Cuts are memoized per paragraph and content width: clean frames measure nothing and re-cutting on resize allocates nothing once warm. Skia desktop clamped text used to end clipped mid-glyph without any mark; it now shows the ellipsis like every other host.
+- Web: one `nowrap` line uses `text-overflow`, with `text-overflow: "<string>"` after an `ellipsis` fallback: measured, Chrome 159, Firefox 159 and Playwright WebKit (Safari 27.2) draw the string; a browser that cannot parse it keeps the ellipsis. Multi-line clamps use `-webkit-line-clamp`, which only draws an ellipsis; `text-clip` caps the height at `N lh`.
+- Kitchen sink: a "Text truncation" card (Overview) with single-line and multi-line samples and a width toggle.
+- Android Views: the paragraph measurer ignored `max_lines` (`StaticLayout.setMaxLines` without ellipsize still lays out every line), so clamped text was never clamped there; it now measures only the clamped lines.
+- Verified live with the kitchen-sink card (narrow and widened): Chrome 159, Firefox 159 and WebKit (Safari 27.2) draw string tokens; the Android 15 emulator's stock Chrome 124 shows the ellipsis fallback; Skia desktop, the macOS AppKit shell, the iOS 27 Simulator and the Android 15 emulator (Views shell) paint the core cut and re-cut when the box widens.
+
 ## Lists and list markers
 
 - List semantics as primitives: `UnorderedList()`, `OrderedList()`, `ListItem()` and `ListMarker()` (`nativeview-view`), with `AriaProps::{ordered, reversed, list_start}`. On the web they are `<ul>` / `<ol start reversed>` / `<li>`; AccessKit hosts announce each item's position ("2 of 5", derived like browsers do for `<li>` unless `SetSemantics` is set).
