@@ -401,6 +401,36 @@ pub fn Steps() -> impl View {
 
 On the web, list items are flex boxes like every NV node, so the marker is the same generated element as on native hosts, numbered by a CSS counter. A list item is the containing block of its outside marker (`position: relative` on the web).
 
+## Truncation & Text Overflow
+
+`max_lines` clamps text to a number of lines; `text_overflow` chooses what marks the cut. Both are inherited, so they can be set on a container of several texts.
+
+| Utility / builder | Effect |
+| :--- | :--- |
+| `line-clamp-3` `line-clamp-[12]` `line-clamp-none` / `.max_lines(3)` | Show at most that many lines (`0` / `none` = unlimited) |
+| `text-ellipsis` / `.text_overflow(TextOverflow::Ellipsis)` | An ellipsis, `…` (default) |
+| `text-clip` / `.text_overflow(TextOverflow::Clip)` | No mark: the text ends at the last whole character that fits |
+| `text-overflow-[…_more]` / `.text_overflow_token("… more")` | Any string as the mark (`_` is a space in the class, `\_` an underscore; quotes are optional) |
+| `truncate` | `line-clamp-1 whitespace-nowrap overflow-hidden text-ellipsis` |
+
+```rust title="A two-line excerpt ending in “… Read more”"
+use nativeview::prelude::*;
+
+#[component]
+pub fn Excerpt(body: String) -> impl View {
+    Text(body).class(tw!("line-clamp-2 text-overflow-[…_Read_more]"))
+}
+```
+
+The engine finds the cut itself, with the same text measurement the platform uses to lay the text out, so every native platform cuts the same way: it keeps the longest prefix that fits the clamp with the mark appended, never splits a grapheme cluster (emoji sequences, flags, combining marks), drops whitespace before the mark, and keeps the logical start of right-to-left text. The mark takes the style of the text it follows. If the mark alone is wider than the box, only the mark is shown. The cut only changes what is painted: the box keeps the size of the clamped full text, and accessibility reads the full text.
+
+The mark string is not part of state or responsive patches (`hover:` / `md:`); the clamp and the `text-ellipsis` / `text-clip` mode are.
+
+On the web the browser lays out text, so the mark is CSS `text-overflow`:
+
+- One `nowrap` line (`truncate`): ellipsis, clip, and custom strings through `text-overflow: "<string>"` (drawn by Chrome 159, Firefox 159 and Safari 27.2). Browsers without string support show the ellipsis instead.
+- Several lines: `-webkit-line-clamp`, which always ends in an ellipsis, so a custom string shows as an ellipsis there. `text-clip` caps the height at the clamp's line height instead.
+
 ## Custom Shapes
 
 `rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).

@@ -18,6 +18,7 @@ use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
 use crate::sections::lists_card::ListsCard;
 use crate::sections::styling_card::StylingShowcaseCard;
 use crate::sections::theme_studio_card::ThemeStudioCard;
+use crate::sections::truncation_card::TruncationCard;
 use crate::sections::{
     responsive_two_col, responsive_two_col_cell, tv_focus_group, DemoStage, SectionHeader,
 };
@@ -158,6 +159,9 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 
             // Engine-numbered lists: nested, start, reversed, templates, marker colors
             ListsCard(pseudo: pseudo)
+
+            // Line clamps and their text-overflow mark: ellipsis, clip, custom tokens
+            TruncationCard(pseudo: pseudo)
 
             // Button Variants, Sizes, States & IconButton Matrix
             DemoStage(
