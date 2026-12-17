@@ -13,7 +13,7 @@ use shape::ShapeEdit;
 use nativeview_store::RowPatch;
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::filter::FilterListRes;
-use nativeview_tables::font_variation::{FontAxisTag, FontVariations};
+use nativeview_tables::font_settings::{FontFeatures, FontTag, FontVariations};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
@@ -47,6 +47,8 @@ pub struct PendingStylePatch {
     shape_edits: Vec<ShapeEdit>,
     /// Optional uninterned OpenType variable-font axis settings interned on apply.
     pub font_variations: Option<FontVariations>,
+    /// Optional uninterned OpenType feature settings interned on apply.
+    pub font_features: Option<FontFeatures>,
     /// Optional uninterned CSS Grid column tracks interned on apply.
     pub grid_template_columns: Option<Arc<[GridTrack]>>,
     /// Optional uninterned CSS Grid row tracks interned on apply.
@@ -70,6 +72,7 @@ impl PendingStylePatch {
             border_shape: None,
             shape_edits: Vec::new(),
             font_variations: None,
+            font_features: None,
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
@@ -86,6 +89,7 @@ impl PendingStylePatch {
             || self.border_shape.is_some()
             || !self.shape_edits.is_empty()
             || self.font_variations.is_some()
+            || self.font_features.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
             || self.box_shadows.is_some()
@@ -236,9 +240,13 @@ impl PendingStylePatch {
 
     /// Stages or updates one OpenType variable-font axis on this patch.
     #[inline]
-    pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
+    pub fn font_variation(mut self, tag: FontTag, value: f32) -> Self {
         crate::paint::upsert_font_variation(&mut self.font_variations, tag, value);
         self
+    }
+
+    pub(crate) fn font_features_mut(&mut self) -> &mut Option<FontFeatures> {
+        &mut self.font_features
     }
 
     /// Stages CSS Grid column track definitions.
@@ -312,6 +320,10 @@ impl PendingStylePatch {
             };
             patch.set_res_id(Typography::FONT_VARIATIONS, id);
         }
+        if let Some(ref feats) = self.font_features {
+            let id = if feats.is_empty() { nativeview_store::ResourceId::NONE } else { scope.intern(feats) };
+            patch.set_res_id(Typography::FONT_FEATURES, id);
+        }
         if let Some(ref cols) = self.grid_template_columns {
             patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks(Arc::clone(cols))));
         }
@@ -354,6 +366,7 @@ impl From<RowPatch> for PendingStylePatch {
             border_shape: None,
             shape_edits: Vec::new(),
             font_variations: None,
+            font_features: None,
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,

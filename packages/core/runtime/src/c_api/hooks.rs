@@ -4,13 +4,12 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    finite_non_neg_f32, ArenaOffset, ByteLen, Key64, NodeId, NvBufferSlice, NvEventBatch,
+    finite_non_neg_f32, ByteLen, Key64, NodeId, NvBufferSlice, NvEventBatch,
     NvLeafMeasureInput, NvMapEntry, NvPropsRef, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn, NvStrSlice, NvTextParagraphView,
-    NvTextRun, TextRunFlags, NV_AVAIL_SPACE_DEFINITE, NV_AVAIL_SPACE_MAX_CONTENT,
+    NV_AVAIL_SPACE_DEFINITE, NV_AVAIL_SPACE_MAX_CONTENT,
     NV_AVAIL_SPACE_MIN_CONTENT, NV_BASE_DIR_AUTO, NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT,
     NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT, NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN,
-    NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
 use nativeview_engine::HotPatchMsg;
@@ -18,6 +17,7 @@ use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, ParagraphMeasureCache, Size, TextMeasurer,
     TextStyle, heuristic_hit_test_paragraph,
 };
+use nativeview_layout::{RunFontSettings, style_text_run};
 use nativeview_store::{Length, ResourceId, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual, WhiteSpace, has_visual_children};
 
@@ -81,42 +81,8 @@ impl TextMeasurer for HostParagraphMeasurer {
         if text.is_empty() || !style.font_size.is_finite() || style.font_size <= 0.0 {
             return (0.0, 0.0);
         }
-        let lh = style.line_height;
-        let (line_height, line_height_unit) = match lh.value() {
-            v if lh.is_auto() || !v.is_finite() || v <= 0.0 => (0.0, NV_LINE_HEIGHT_AUTO),
-            v if lh.is_percent() => (v, NV_LINE_HEIGHT_PERCENT),
-            v => (v, NV_LINE_HEIGHT_POINTS),
-        };
-        let run = NvTextRun {
-            text_off: ArenaOffset::ZERO,
-            text_len: ByteLen(text.len() as u32),
-            node_id: NodeId::NULL,
-            color: style.color.0,
-            background: 0,
-            font_size: style.font_size,
-            letter_spacing: if style.letter_spacing.is_finite() {
-                style.letter_spacing
-            } else {
-                0.0
-            },
-            line_height,
-            font_family_off: ArenaOffset::ZERO,
-            font_family_len: ByteLen(style.font_family.len() as u32),
-            font_weight: style.font_weight.clamp(100, 900),
-            line_height_unit,
-            font_style: style.font_style as u8,
-            text_decoration: style.text_decoration.bits(),
-            vertical_align: style.vertical_align as u8,
-            run_flags: if style.wraps() {
-                TextRunFlags::EMPTY
-            } else {
-                TextRunFlags::NOWRAP
-            },
-            _reserved: 0,
-            font_variations: style.font_variations.raw(),
-            font_var_off: 0,
-            font_var_len: 0,
-        };
+        let mut run = style_text_run(style, 0, style.font_family.len() as u32, RunFontSettings::default());
+        run.text_len = ByteLen(text.len() as u32);
         let view = NvTextParagraphView {
             max_lines: style.max_lines,
             run_count: 1,
@@ -130,9 +96,9 @@ impl TextMeasurer for HostParagraphMeasurer {
             text: NvStrSlice::from_str(text),
             font_families_slab: NvStrSlice::from_str(style.font_family),
             runs: &raw const run,
-            variations: core::ptr::null(),
-            variation_count: 0,
-            _var_pad: 0,
+            font_settings: core::ptr::null(),
+            font_setting_count: 0,
+            _pad: 0,
         };
         self.measure_paragraph(&view, max_width)
     }
@@ -480,6 +446,8 @@ pub(super) unsafe extern "C" fn rt_resource_payload(
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use nativeview_abi::{NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS};
 
     use super::*;
 

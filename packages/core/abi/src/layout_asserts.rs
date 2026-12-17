@@ -23,8 +23,8 @@ use crate::host::{
 use crate::runtime::{
     NvLayoutRect, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeConfig,
     NvRuntimeMetrics, NvRuntimeStatus, NvSceneFact, NvSceneView, NvScrollOffset,
-    NvFontVariationAxis, NvSurfaceMeasure, NvTextParagraphView, NvTextRun,
-    NV_FONT_VARIATION_AXIS_SIZE, NV_LAYOUT_RECT_SIZE, NV_NODE_ROW_SIZE,
+    NvFontSetting, NvSurfaceMeasure, NvTextParagraphView, NvTextRun,
+    NV_FONT_SETTING_SIZE, NV_LAYOUT_RECT_SIZE, NV_NODE_ROW_SIZE,
     NV_OVERLAY_ITEM_SIZE, NV_PARAGRAPH_SPAN_SIZE, NV_TEXT_RUN_SIZE,
 };
 use crate::sink::SurfaceToken;
@@ -265,10 +265,10 @@ const _: () = {
     assert!(offset_of!(NvSceneView, table_count) == 36);
     assert!(offset_of!(NvSceneView, scroll_count) == 40);
     assert!(offset_of!(NvSceneView, scene_epoch) == 44);
-    assert!(size_of::<NvFontVariationAxis>() == NV_FONT_VARIATION_AXIS_SIZE);
-    assert!(align_of::<NvFontVariationAxis>() == 4);
-    assert!(offset_of!(NvFontVariationAxis, tag) == 0);
-    assert!(offset_of!(NvFontVariationAxis, value) == 4);
+    assert!(size_of::<NvFontSetting>() == NV_FONT_SETTING_SIZE);
+    assert!(align_of::<NvFontSetting>() == 4);
+    assert!(offset_of!(NvFontSetting, tag) == 0);
+    assert!(offset_of!(NvFontSetting, value) == 4);
 
     assert!(size_of::<NvTextRun>() == NV_TEXT_RUN_SIZE);
     assert!(align_of::<NvTextRun>() == 4);
@@ -286,12 +286,15 @@ const _: () = {
     assert!(offset_of!(NvTextRun, line_height_unit) == 42);
     assert!(offset_of!(NvTextRun, font_style) == 43);
     assert!(offset_of!(NvTextRun, text_decoration) == 44);
-    assert!(offset_of!(NvTextRun, vertical_align) == 45);
-    assert!(offset_of!(NvTextRun, run_flags) == 46);
-    assert!(offset_of!(NvTextRun, _reserved) == 47);
+    assert!(offset_of!(NvTextRun, run_flags) == 45);
+    assert!(offset_of!(NvTextRun, _reserved) == 46);
     assert!(offset_of!(NvTextRun, font_variations) == 48);
     assert!(offset_of!(NvTextRun, font_var_off) == 52);
     assert!(offset_of!(NvTextRun, font_var_len) == 54);
+    assert!(offset_of!(NvTextRun, font_features) == 56);
+    assert!(offset_of!(NvTextRun, font_feat_off) == 60);
+    assert!(offset_of!(NvTextRun, font_feat_len) == 62);
+    assert!(offset_of!(NvTextRun, baseline_shift) == 64);
 
     assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
     assert!(align_of::<NvParagraphSpan>() == 4);
@@ -323,9 +326,9 @@ const _: () = {
     assert!(offset_of!(NvTextParagraphView, text) == 16);
     assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + 2 * PTR_SIZE);
     assert!(offset_of!(NvTextParagraphView, runs) == 16 + 4 * PTR_SIZE);
-    assert!(offset_of!(NvTextParagraphView, variations) == 16 + 5 * PTR_SIZE);
-    assert!(offset_of!(NvTextParagraphView, variation_count) == 16 + 6 * PTR_SIZE);
-    assert!(offset_of!(NvTextParagraphView, _var_pad) == 20 + 6 * PTR_SIZE);
+    assert!(offset_of!(NvTextParagraphView, font_settings) == 16 + 5 * PTR_SIZE);
+    assert!(offset_of!(NvTextParagraphView, font_setting_count) == 16 + 6 * PTR_SIZE);
+    assert!(offset_of!(NvTextParagraphView, _pad) == 20 + 6 * PTR_SIZE);
     assert!(size_of::<NvTextParagraphView>() == 24 + 6 * PTR_SIZE);
 
     assert!(offset_of!(NvSceneView, dirty_resource_count) == 48);

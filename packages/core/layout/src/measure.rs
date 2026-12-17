@@ -7,7 +7,7 @@ use std::sync::Arc;
 use nativeview_abi::{NvTextParagraphView, xxh64};
 use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba, StrSpan};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextOverflow, TextTransform, VerticalAlign,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextOverflow, TextTransform,
     WhiteSpace, WordBreak,
 };
 
@@ -52,12 +52,14 @@ pub struct TextStyle<F> {
     pub text_decoration: TextDecoration,
     /// Text case transformation (`None`, `Uppercase`, `Lowercase`, `Capitalize`).
     pub text_transform: TextTransform,
-    /// Inline vertical alignment relative to the line box.
-    pub vertical_align: VerticalAlign,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
     pub max_lines: u32,
     /// Inherited OpenType variable-font axis resource id (`nv.res.font_variations`, `NONE` = normal).
     pub font_variations: ResourceId,
+    /// Inherited OpenType feature resource id (`nv.res.font_features`, `NONE` = normal).
+    pub font_features: ResourceId,
+    /// Accumulated `vertical-align: super | sub` baseline shift in points (positive raises).
+    pub baseline_shift: f32,
     /// Inherited list marker style (only list marker nodes read it).
     pub list: ResolvedListStyle,
     /// Inherited mark at the `max_lines` cut (only paragraph roots read it).
@@ -120,9 +122,10 @@ impl<F: Default> Default for TextStyle<F> {
             text_align: TextAlign::Start,
             text_decoration: TextDecoration::EMPTY,
             text_transform: TextTransform::None,
-            vertical_align: VerticalAlign::Baseline,
             max_lines: 0,
             font_variations: ResourceId::NONE,
+            font_features: ResourceId::NONE,
+            baseline_shift: 0.0,
             list: ResolvedListStyle::default(),
             text_overflow: ResolvedTextOverflow::default(),
         }
@@ -147,9 +150,10 @@ impl<F> TextStyle<F> {
             text_align: self.text_align,
             text_decoration: self.text_decoration,
             text_transform: self.text_transform,
-            vertical_align: self.vertical_align,
             max_lines: self.max_lines,
             font_variations: self.font_variations,
+            font_features: self.font_features,
+            baseline_shift: self.baseline_shift,
             list: self.list,
             text_overflow: self.text_overflow,
         }
@@ -188,9 +192,9 @@ impl<F: PartialEq> TextStyle<F> {
             && self.word_break == other.word_break
             && self.overflow_wrap == other.overflow_wrap
             && self.text_transform == other.text_transform
-            && self.vertical_align == other.vertical_align
             && self.max_lines == other.max_lines
             && self.font_variations == other.font_variations
+            && self.font_features == other.font_features
             && self.list.measure_eq(&other.list)
     }
 
@@ -202,6 +206,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.color == other.color
             && self.text_align == other.text_align
             && self.text_decoration == other.text_decoration
+            && self.baseline_shift.to_bits() == other.baseline_shift.to_bits()
             && self.list.color == other.list.color
             && self.text_overflow == other.text_overflow
     }

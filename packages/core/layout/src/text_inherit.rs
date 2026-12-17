@@ -1,10 +1,143 @@
 //! Typography inheritance: one node's [`ResolvedTextStyle`] from its parent's and its own
 //! explicit `Typography` fields, shared by every layout engine.
+//!
+//! A node's own row and a `@media` / `@container` patch over it are two [`TypographyFields`]
+//! sources folded by the same [`fold_typography`], so validation and derived values (the
+//! superscript / subscript size and baseline shift) can never diverge between them.
 
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::Typography;
+use nativeview_store::{
+    FlatResource, NodeId, NodeStore, NvTable, Prop, ResProp, ResourceId, Rgba, RowPatchView, ScalarField,
+    Word,
+};
+use nativeview_tables::tables::{Typography, VerticalAlign};
 
 use crate::measure::{ResolvedStr, ResolvedTextStyle};
+
+/// The explicit `Typography` fields of one cascade step.
+pub(crate) trait TypographyFields {
+    /// The explicit value of scalar `prop`.
+    fn prop<V: ScalarField>(&self, prop: Prop<Typography, V>) -> Option<V>;
+    /// The explicit resource id of `prop`.
+    fn res<R: FlatResource>(&self, prop: ResProp<Typography, R>) -> Option<ResourceId>;
+    /// The explicit text color.
+    fn color(&self) -> Option<Rgba> {
+        self.prop(Typography::COLOR)
+    }
+}
+
+/// A node's own `Typography` row.
+struct RowFields<'a> {
+    store: &'a NodeStore,
+    id: NodeId,
+    words: &'a [Word],
+}
+
+impl RowFields<'_> {
+    #[inline]
+    fn explicit(&self, mask: u32) -> bool {
+        self.words.first().is_some_and(|w| w & mask != 0)
+    }
+}
+
+impl TypographyFields for RowFields<'_> {
+    #[inline]
+    fn prop<V: ScalarField>(&self, prop: Prop<Typography, V>) -> Option<V> {
+        self.explicit(prop.explicit_mask()).then(|| prop.get(self.words))
+    }
+
+    #[inline]
+    fn res<R: FlatResource>(&self, prop: ResProp<Typography, R>) -> Option<ResourceId> {
+        self.explicit(prop.explicit_mask()).then(|| prop.get(self.words))
+    }
+
+    #[inline]
+    fn color(&self) -> Option<Rgba> {
+        let own = self.prop(Typography::COLOR)?;
+        Some(
+            self.store
+                .semantic_color_bindings(self.id)
+                .and_then(|b| self.store.resolve_semantic_color(self.id, b.text_color))
+                .map(Rgba::from)
+                .unwrap_or(own),
+        )
+    }
+}
+
+impl TypographyFields for RowPatchView<'_> {
+    #[inline]
+    fn prop<V: ScalarField>(&self, prop: Prop<Typography, V>) -> Option<V> {
+        self.get_prop(prop)
+    }
+
+    #[inline]
+    fn res<R: FlatResource>(&self, prop: ResProp<Typography, R>) -> Option<ResourceId> {
+        self.get_res_id(prop)
+    }
+}
+
+/// Folds every scalar and resource field `src` sets onto `style` (strings and list markers are
+/// source specific). Invalid (`< 0` or non-finite) sizes and spacings keep the inherited value.
+/// `vertical-align: super | sub` adds its baseline shift over the parent's size and, unless `src`
+/// also sets a font size, scales the inherited size by [`VerticalAlign::SCRIPT_FONT_SCALE`].
+#[inline]
+pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl TypographyFields) {
+    let parent_font_size = style.font_size;
+    if let Some(c) = src.color() {
+        style.color = c;
+    }
+    let font_size = src.prop(Typography::FONT_SIZE).filter(|fs| fs.is_finite() && *fs >= 0.0);
+    if let Some(fs) = font_size {
+        style.font_size = fs;
+    }
+    if let Some(fw) = src.prop(Typography::FONT_WEIGHT) {
+        style.font_weight = fw;
+    }
+    if let Some(lh) = src
+        .prop(Typography::LINE_HEIGHT)
+        .filter(|lh| lh.is_auto() || (lh.value().is_finite() && lh.value() >= 0.0))
+    {
+        style.line_height = lh;
+    }
+    if let Some(ls) = src.prop(Typography::LETTER_SPACING).filter(|ls| ls.is_finite()) {
+        style.letter_spacing = ls;
+    }
+    if let Some(ml) = src.prop(Typography::MAX_LINES) {
+        style.max_lines = ml.map_or(0, |n| u32::from(n.get()));
+    }
+    macro_rules! copy {
+        ($($field:ident = $prop:ident),* $(,)?) => {$(
+            if let Some(v) = src.prop(Typography::$prop) {
+                style.$field = v;
+            }
+        )*};
+    }
+    copy!(
+        font_style = FONT_STYLE,
+        white_space = WHITE_SPACE,
+        word_break = WORD_BREAK,
+        overflow_wrap = OVERFLOW_WRAP,
+        text_align = TEXT_ALIGN,
+        text_decoration = TEXT_DECORATION,
+        text_transform = TEXT_TRANSFORM,
+    );
+    if let Some(mode) = src.prop(Typography::TEXT_OVERFLOW) {
+        style.text_overflow.mode = mode;
+    }
+    if let Some(va) = src.prop(Typography::VERTICAL_ALIGN) {
+        if va.is_script() {
+            style.baseline_shift += va.baseline_shift(parent_font_size);
+            if font_size.is_none() {
+                style.font_size = parent_font_size * VerticalAlign::SCRIPT_FONT_SCALE;
+            }
+        }
+    }
+    if let Some(fv) = src.res(Typography::FONT_VARIATIONS) {
+        style.font_variations = fv;
+    }
+    if let Some(ff) = src.res(Typography::FONT_FEATURES) {
+        style.font_features = ff;
+    }
+}
 
 /// Resolves one node's inherited [`ResolvedTextStyle`] from its parent's resolved typography and
 /// any explicit fields on `id`'s [`Typography`] row. Shared by every layout engine so invalid
@@ -15,67 +148,15 @@ pub fn resolve_inherited_text(
     id: NodeId,
     mut parent: ResolvedTextStyle,
 ) -> ResolvedTextStyle {
+    let Some(words) = store.words(id, Typography::slot()) else {
+        return parent;
+    };
+    fold_typography(&mut parent, &RowFields { store, id, words });
     let Some(t) = store.try_row::<Typography>(id) else {
         return parent;
     };
-    if t.is_color_explicit() {
-        parent.color = store
-            .semantic_color_bindings(id)
-            .and_then(|b| store.resolve_semantic_color(id, b.text_color))
-            .map(nativeview_store::Rgba::from)
-            .unwrap_or_else(|| t.color());
-    }
-    let fs = t.font_size();
-    if t.is_font_size_explicit() && fs.is_finite() && fs >= 0.0 {
-        parent.font_size = fs;
-    }
-    if t.is_font_weight_explicit() {
-        parent.font_weight = t.font_weight();
-    }
-    let lh = t.line_height();
-    // `NaN` / `inf` / negative heights are invalid CSS: keep the inherited value.
-    if t.is_line_height_explicit() && (lh.is_auto() || (lh.value().is_finite() && lh.value() >= 0.0)) {
-        parent.line_height = lh;
-    }
-    let ls = t.letter_spacing();
-    if t.is_letter_spacing_explicit() && ls.is_finite() {
-        parent.letter_spacing = ls;
-    }
     if t.is_font_family_explicit() {
         parent.font_family = ResolvedStr::new(store, t.font_family_span());
-    }
-    if t.is_max_lines_explicit() {
-        parent.max_lines = t.max_lines().map_or(0, |n| u32::from(n.get()));
-    }
-    if t.is_font_style_explicit() {
-        parent.font_style = t.font_style();
-    }
-    if t.is_white_space_explicit() {
-        parent.white_space = t.white_space();
-    }
-    if t.is_word_break_explicit() {
-        parent.word_break = t.word_break();
-    }
-    if t.is_overflow_wrap_explicit() {
-        parent.overflow_wrap = t.overflow_wrap();
-    }
-    if t.is_text_align_explicit() {
-        parent.text_align = t.text_align();
-    }
-    if t.is_text_decoration_explicit() {
-        parent.text_decoration = t.text_decoration();
-    }
-    if t.is_text_transform_explicit() {
-        parent.text_transform = t.text_transform();
-    }
-    if t.is_vertical_align_explicit() {
-        parent.vertical_align = t.vertical_align();
-    }
-    if t.is_font_variations_explicit() {
-        parent.font_variations = t.font_variations();
-    }
-    if t.is_text_overflow_explicit() {
-        parent.text_overflow.mode = t.text_overflow();
     }
     if t.is_text_overflow_token_explicit() {
         parent.text_overflow.token = ResolvedStr::new(store, t.text_overflow_token_span());

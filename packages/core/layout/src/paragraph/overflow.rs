@@ -159,8 +159,8 @@ impl ParagraphStore {
         previous: Option<u32>,
     ) -> Option<u32> {
         let run_span = self.meta[slot].run_span;
-        let var_span = self.meta[slot].var_span;
-        let full = self.build_view(store, &source, run_span, var_span);
+        let settings_span = self.meta[slot].settings_span;
+        let full = self.build_view(store, &source, run_span, settings_span);
         let wraps = paragraph_wraps(source.white_space);
         let Probe { fits, unclamped, clamped } = probe(measurer, &full, width, wraps);
         if fits {
@@ -225,7 +225,7 @@ impl ParagraphStore {
         token: &str,
     ) {
         let meta = self.meta[slot];
-        let full = self.build_view(store, &source, meta.run_span, meta.var_span);
+        let full = self.build_view(store, &source, meta.run_span, meta.settings_span);
         let text = super::measure::paragraph_text_str(&full);
         let _ = self.candidate(&full, text, cut.min(text.len()), token);
         let display_len = self.scratch_text.len() as u32;

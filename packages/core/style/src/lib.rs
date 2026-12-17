@@ -94,6 +94,7 @@ mod pending_patch;
 mod spec;
 mod state_builders;
 mod text_ext;
+mod font_features;
 mod transform;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
@@ -579,6 +580,7 @@ pub mod __macro_support {
     };
     pub use nativeview_store::{GridLine, Length, Rgba};
     pub use nativeview_tables::filter::FilterList;
+    pub use nativeview_tables::font_settings::{FontNumeric, FontTag};
     pub use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
     pub use nativeview_tables::interaction::{CursorKind, InteractionState};
     pub use nativeview_tables::layout_ext::{
@@ -593,7 +595,7 @@ pub mod __macro_support {
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
         ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Side, TextAlign, TextDecoration,
-        TextOverflow, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
+        TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::transform::Transform2D;
     pub use nativeview_tables::StylePatchExt;

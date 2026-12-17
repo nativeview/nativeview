@@ -15,7 +15,7 @@ use nativeview_layout::{
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, VerticalAlign, WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, WhiteSpace, WordBreak,
 };
 
 use crate::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
@@ -131,7 +131,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         && run.background == 0
         && FontStyle::from_word(u32::from(run.font_style)) == FontStyle::Normal
         && run.text_decoration == 0
-        && VerticalAlign::from_word(u32::from(run.vertical_align)) == VerticalAlign::Baseline
+        && run.baseline_shift == 0.0
         && run.letter_spacing == 0.0
         && run.font_family_len.raw() == 0
         && run.line_height_unit == NV_LINE_HEIGHT_AUTO
@@ -140,6 +140,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         && run.font_size.to_bits() == resolved_text.font_size.to_bits()
         && run.font_weight == resolved_text.font_weight
         && run.font_variations == 0
+        && run.font_features == 0
         && resolved_text.font_variations.is_none()
         && normalize_text_align(TextAlign::from_word(u32::from(view.text_align)))
             == resolved_text.text_align

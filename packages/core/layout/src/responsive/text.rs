@@ -150,7 +150,7 @@ pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeI
     false
 }
 
-/// Applies every `Typography` property present in `pv` onto `style` (same validation as
+/// Applies every `Typography` property present in `pv` onto `style` (the same fold as
 /// [`resolve_inherited_text`]).
 #[inline]
 pub(crate) fn apply_patch_to_resolved_text_style(
@@ -161,61 +161,7 @@ pub(crate) fn apply_patch_to_resolved_text_style(
         return;
     }
     style.list.apply_patch(pv);
-    if let Some(c) = pv.get_prop(Typography::COLOR) {
-        style.color = c;
-    }
-    if let Some(fs) = pv.get_prop(Typography::FONT_SIZE)
-        && fs.is_finite()
-        && fs >= 0.0
-    {
-        style.font_size = fs;
-    }
-    if let Some(lh) = pv.get_prop(Typography::LINE_HEIGHT)
-        && (lh.is_auto() || (lh.value().is_finite() && lh.value() >= 0.0))
-    {
-        style.line_height = lh;
-    }
-    if let Some(ls) = pv.get_prop(Typography::LETTER_SPACING)
-        && ls.is_finite()
-    {
-        style.letter_spacing = ls;
-    }
-    if let Some(ml) = pv.get_prop(Typography::MAX_LINES) {
-        style.max_lines = ml.map_or(0, |nz| u32::from(nz.get()));
-    }
-    if let Some(fw) = pv.get_prop(Typography::FONT_WEIGHT) {
-        style.font_weight = fw;
-    }
-    if let Some(st) = pv.get_prop(Typography::FONT_STYLE) {
-        style.font_style = st;
-    }
-    if let Some(ws) = pv.get_prop(Typography::WHITE_SPACE) {
-        style.white_space = ws;
-    }
-    if let Some(wb) = pv.get_prop(Typography::WORD_BREAK) {
-        style.word_break = wb;
-    }
-    if let Some(ow) = pv.get_prop(Typography::OVERFLOW_WRAP) {
-        style.overflow_wrap = ow;
-    }
-    if let Some(ta) = pv.get_prop(Typography::TEXT_ALIGN) {
-        style.text_align = ta;
-    }
-    if let Some(td) = pv.get_prop(Typography::TEXT_DECORATION) {
-        style.text_decoration = td;
-    }
-    if let Some(tt) = pv.get_prop(Typography::TEXT_TRANSFORM) {
-        style.text_transform = tt;
-    }
-    if let Some(va) = pv.get_prop(Typography::VERTICAL_ALIGN) {
-        style.vertical_align = va;
-    }
-    if let Some(to) = pv.get_prop(Typography::TEXT_OVERFLOW) {
-        style.text_overflow.mode = to;
-    }
-    if let Some(fv) = pv.get_res_id(Typography::FONT_VARIATIONS) {
-        style.font_variations = fv;
-    }
+    crate::text_inherit::fold_typography(style, &pv);
 }
 
 /// Effective text style of `id` under `env`: `base -> @media -> @container` resolved on every
@@ -334,7 +280,7 @@ mod tests {
     use super::*;
     use nativeview_store::{ChangeSet, ResourceId, RowPatch};
     use nativeview_tables::StylePatchExt;
-    use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+    use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
     use nativeview_tables::media::{MediaQuery, ResponsiveRule};
     use nativeview_tables::tables::TextContent;
 
@@ -346,9 +292,9 @@ mod tests {
             let n = tx.create();
             tx.edit::<TextContent>(n).text("Variable");
             let vars_id = tx.with_temp_resources(|r| {
-                let id = r.intern(&FontVariations::from_axes([
-                    FontVariationAxis::new(FontAxisTag::WGHT, 750.0).unwrap(),
-                    FontVariationAxis::new(FontAxisTag::OPSZ, 28.0).unwrap(),
+                let id = r.intern(&FontVariations::new([
+                    FontVariationAxis::new(FontTag::WGHT, 750.0).unwrap(),
+                    FontVariationAxis::new(FontTag::OPSZ, 28.0).unwrap(),
                 ]));
                 r.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
                     query: MediaQuery::min_width(600),
@@ -408,8 +354,8 @@ mod tests {
     fn inline_responsive_typo_skips_out_of_flow_overlays() {
         use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
         let rule = |r: &mut nativeview_store::TempResources<'_>, n: NodeId| {
-            let id = r.intern(&FontVariations::from_axes([
-                FontVariationAxis::new(FontAxisTag::WGHT, 750.0).unwrap(),
+            let id = r.intern(&FontVariations::new([
+                FontVariationAxis::new(FontTag::WGHT, 750.0).unwrap(),
             ]));
             r.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
                 query: MediaQuery::min_width(600),

@@ -452,3 +452,38 @@ fn filter_utilities_parse_and_reject_out_of_range_values() {
     assert!(!matches!(parse_class_token("backdrop-drop-shadow-md", 0).map(|t| t.utility), Ok(UtilityDecl::Filter { .. })));
     assert!(matches!(parse_class_token("opacity-50", 0).unwrap().utility, UtilityDecl::Opacity(_)));
 }
+
+#[test]
+fn font_features_numeric_and_vertical_align_parse_and_reject_malformed_tags() {
+    use nativeview_tables::font_settings::{FontFeature, FontNumeric, FontTag};
+    use nativeview_tables::tables::VerticalAlign;
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    assert_eq!(parse("tabular-nums"), UtilityDecl::FontNumeric(FontNumeric::Tabular));
+    assert_eq!(parse("normal-nums"), UtilityDecl::FontNumeric(FontNumeric::Normal));
+    assert_eq!(parse("stacked-fractions"), UtilityDecl::FontNumeric(FontNumeric::StackedFractions));
+    assert_eq!(parse("ordinal"), UtilityDecl::FontNumeric(FontNumeric::Ordinal));
+    assert_eq!(parse("align-super"), UtilityDecl::VerticalAlign(VerticalAlign::Super));
+    assert_eq!(parse("align-sub"), UtilityDecl::VerticalAlign(VerticalAlign::Sub));
+    assert_eq!(parse("align-text-bottom"), UtilityDecl::VerticalAlign(VerticalAlign::TextBottom));
+    let ss01 = FontTag::stylistic_set(1).unwrap();
+    let cv02 = FontTag::character_variant(2).unwrap();
+    assert_eq!(
+        parse("font-features-['ss01','cv02'_3,\"liga\"_off,'smcp'_on]"),
+        UtilityDecl::FontFeatures(vec![
+            FontFeature::on(ss01),
+            FontFeature::new(cv02, 3).unwrap(),
+            FontFeature::off(FontTag::LIGA),
+            FontFeature::on(FontTag::SMCP),
+        ])
+    );
+    for bad in [
+        "font-features-[ss01]",
+        "font-features-['ss1']",
+        "font-features-['ss01'_x]",
+        "font-features-['ss01'_70000]",
+        "font-features-[]",
+        "font-features-['ss01',]",
+    ] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
+    }
+}

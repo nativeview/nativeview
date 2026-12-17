@@ -88,6 +88,7 @@ struct PatchedTables<'a> {
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
+    font_features_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
     rows_id: Option<ResourceId>,
 }
@@ -278,8 +279,8 @@ fn emit_row_patch_decls(
     );
     super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
 
-    if t.has_t || t.font_variations_id.is_some() {
-        super::paint::write_patch_typography_css(t.tw, t.tm, t.font_variations_id, store, out);
+    if t.has_t || t.font_variations_id.is_some() || t.font_features_id.is_some() {
+        super::paint::write_patch_typography_css(t.tw, t.tm, t.font_variations_id, t.font_features_id, store, out);
     }
 
     if let (Some(store), Some(cid)) = (store, t.cols_id)
@@ -370,10 +371,12 @@ fn emit_row_patch_decls(
     }
 }
 
+const TYPO_WORDS: usize = nativeview_tables::snapshots::TYPOGRAPHY_WORDS_MAX;
+
 const _: () = {
     assert!(Layout::DESC.words() <= 32);
     assert!(Visual::DESC.words() <= nativeview_tables::snapshots::VISUAL_WORDS_MAX);
-    assert!(Typography::DESC.words() <= 16);
+    assert!(Typography::DESC.words() <= nativeview_tables::snapshots::TYPOGRAPHY_WORDS_MAX);
     assert!(Transform::DESC.words() <= 8);
     assert!(GridItem::DESC.words() <= 8);
     assert!(Interaction::DESC.words() <= 8);
@@ -424,7 +427,7 @@ pub(crate) fn write_patch_decls_opts(
     vw[..vn].copy_from_slice(Visual::DESC.defaults);
     let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
 
-    let (mut tw, mut tm) = ([0u32; 16], [0u32; 16]);
+    let (mut tw, mut tm) = ([0u32; TYPO_WORDS], [0u32; TYPO_WORDS]);
     tw[..tn].copy_from_slice(Typography::DESC.defaults);
     let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
 
@@ -473,6 +476,7 @@ pub(crate) fn write_patch_decls_opts(
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
+            font_features_id: patch.get_res_id(Typography::FONT_FEATURES),
             cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
             rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
         },

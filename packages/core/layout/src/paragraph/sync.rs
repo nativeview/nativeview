@@ -54,7 +54,7 @@ impl ParagraphStore {
 
         self.runs.free(old_run_span);
         self.text.free(old_text_span);
-        self.variations.free(old_meta.var_span);
+        self.font_settings.free(old_meta.settings_span);
 
         let last = self.spans.len() - 1;
         if slot_usize != last {

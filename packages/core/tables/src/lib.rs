@@ -84,7 +84,7 @@ pub mod client_hints;
 pub mod document_head;
 pub mod filter;
 pub mod container;
-pub mod font_variation;
+pub mod font_settings;
 pub mod interaction;
 pub mod keyboard;
 pub mod layout_ext;
@@ -123,9 +123,10 @@ pub use container::{
     CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery, ContainerRule, ContainerRules,
     ContainerRulesIter, ContainerRulesView,
 };
-pub use font_variation::{
-    format_axes_css, FontAxisTag, FontVariationAxis, FontVariations, FontVariationsView,
-    MAX_FONT_VARIATION_AXES,
+pub use font_settings::{
+    write_settings_css, Axes, Features, FontFeature, FontFeatures, FontFeaturesView, FontNumeric,
+    FontSetting, FontSettingKind, FontSettings, FontSettingsView, FontTag, FontVariationAxis,
+    FontVariations, FontVariationsView, MAX_FONT_FEATURE_VALUE, MAX_FONT_SETTINGS,
 };
 pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{

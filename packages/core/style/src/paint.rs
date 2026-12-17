@@ -3,7 +3,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
-use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::shape::{
     BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
@@ -47,8 +47,8 @@ impl TypedStyle {
         self
     }
 
-    /// Sets or updates a single OpenType variable-font axis (e.g. `FontAxisTag::WGHT`, `650.0`).
-    pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
+    /// Sets or updates a single OpenType variable-font axis (e.g. `FontTag::WGHT`, `650.0`).
+    pub fn font_variation(mut self, tag: FontTag, value: f32) -> Self {
         upsert_font_variation(&mut self.extra_mut().font_variations, tag, value);
         self
     }
@@ -427,13 +427,13 @@ pub(crate) fn set_shape_corner_kind(
 #[inline]
 pub(crate) fn upsert_font_variation(
     slot: &mut Option<FontVariations>,
-    tag: FontAxisTag,
+    tag: FontTag,
     value: f32,
 ) {
     if let Some(axis) = FontVariationAxis::new(tag, value) {
         let next = match slot {
-            Some(prev) => prev.with_axis(axis),
-            None => FontVariations::from_axes([axis]),
+            Some(prev) => prev.with(axis),
+            None => FontVariations::new([axis]),
         };
         *slot = Some(next);
     }

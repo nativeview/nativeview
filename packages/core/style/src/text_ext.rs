@@ -1,14 +1,18 @@
 //! The less common inherited typography on [`TypedStyle`], kept out of line: list markers
 //! (`list-style-type`, `list-style-position`, `::marker { content }`, `::marker { color }`), the
-//! line clamp (`line-clamp`) and the mark at its cut (`text-overflow`). All are inherited
-//! `Typography` fields, so setting them on a container styles every text inside it.
+//! line clamp (`line-clamp`) and the mark at its cut (`text-overflow`), superscript / subscript
+//! (`vertical-align`) and OpenType features (`font-feature-settings`, `font-variant-numeric`). All
+//! are inherited `Typography` fields, so setting them on a container styles every text inside it.
 
 use std::borrow::Cow;
 use std::num::NonZeroU16;
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, Rgba, RowPatch, Transaction};
-use nativeview_tables::tables::{ListStylePosition, ListStyleType, TextOverflow, Typography};
+use nativeview_tables::font_settings::FontFeatures;
+use nativeview_tables::tables::{
+    ListStylePosition, ListStyleType, TextOverflow, Typography, VerticalAlign,
+};
 
 use crate::TypedStyle;
 
@@ -29,6 +33,10 @@ pub struct TextExt {
     pub text_overflow: Option<TextOverflow>,
     /// String drawn at the cut by [`TextOverflow::Token`] (`text-overflow: "<string>"`).
     pub text_overflow_token: Option<Cow<'static, str>>,
+    /// Inline alignment; `Super` / `Sub` raise or lower the text and shrink an inherited size.
+    pub vertical_align: Option<VerticalAlign>,
+    /// OpenType feature list (`font-feature-settings`; an empty list resets to `normal`).
+    pub font_features: Option<FontFeatures>,
 }
 
 /// Every patchable `TextExt` field as `(field, setter, clearer, Typography prop, conversion)`: one
@@ -40,6 +48,14 @@ macro_rules! text_ext_fields {
         $m!(marker_color, marker_color, clear_marker_color, MARKER_COLOR, |v| Some(Rgba::from(v)));
         $m!(max_lines, max_lines, clear_max_lines, MAX_LINES, |v| v);
         $m!(text_overflow, text_overflow, clear_text_overflow, TEXT_OVERFLOW, |v| v);
+        $m!(vertical_align, vertical_align, clear_vertical_align, VERTICAL_ALIGN, |v| v);
+    };
+}
+
+/// The resource fields, interned on apply (they never travel in packed row patches).
+macro_rules! text_ext_resources {
+    ($m:ident) => {
+        $m!(font_features, font_features, clear_font_features);
     };
 }
 
@@ -60,6 +76,7 @@ impl TextExt {
         }
         text_ext_fields!(merge);
         text_ext_strings!(merge);
+        text_ext_resources!(merge);
     }
 }
 
@@ -118,6 +135,29 @@ impl TypedStyle {
         self
     }
 
+    /// Sets the inline alignment (`vertical-align`). [`VerticalAlign::Super`] and
+    /// [`VerticalAlign::Sub`] raise or lower text by a fixed fraction of the parent font size and
+    /// scale an inherited font size by [`VerticalAlign::SCRIPT_FONT_SCALE`] (an explicit
+    /// `font_size` on the same node wins).
+    pub fn vertical_align(mut self, align: VerticalAlign) -> Self {
+        self.text_ext_mut().vertical_align = Some(align);
+        self
+    }
+
+    /// Superscript text (`vertical-align: super`), e.g. the cents in `£32⁵⁰`.
+    pub fn superscript(self) -> Self {
+        self.vertical_align(VerticalAlign::Super)
+    }
+
+    /// Subscript text (`vertical-align: sub`), e.g. the `2` in `H₂O`.
+    pub fn subscript(self) -> Self {
+        self.vertical_align(VerticalAlign::Sub)
+    }
+
+    pub(crate) fn font_features_mut(&mut self) -> &mut Option<FontFeatures> {
+        &mut self.text_ext_mut().font_features
+    }
+
     pub(crate) fn merge_text_ext(&mut self, other: &TypedStyle) {
         if let Some(o) = other.text_ext_value() {
             self.text_ext_mut().merge_from(o);
@@ -142,6 +182,14 @@ impl TypedStyle {
         }
         text_ext_fields!(apply);
         text_ext_strings!(apply);
+        macro_rules! apply_res {
+            ($f:ident, $set:ident, $clear:ident) => {
+                if let Some(v) = e.$f.as_ref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
+                    let _ = tx.edit::<Typography>(node).$set((!v.is_empty()).then_some(v));
+                }
+            };
+        }
+        text_ext_resources!(apply_res);
     }
 
     /// Clears the fields `self` set that `next` no longer sets.
@@ -160,10 +208,11 @@ impl TypedStyle {
         }
         text_ext_fields!(clear);
         text_ext_strings!(clear);
+        text_ext_resources!(clear);
     }
 
-    /// Adds the patchable fields to a state / responsive `patch`; returns `false` when a string
-    /// field is set (strings do not travel in row patches).
+    /// Adds the patchable fields to a state / responsive `patch`; returns `false` when a string or
+    /// resource field is set (neither travels in packed row patches).
     pub(crate) fn pack_text_ext(&self, patch: &mut RowPatch) -> bool {
         let Some(e) = self.text_ext_value() else { return true };
         macro_rules! pack {
@@ -172,6 +221,6 @@ impl TypedStyle {
             };
         }
         text_ext_fields!(pack);
-        e.marker.is_none() && e.text_overflow_token.is_none()
+        e.marker.is_none() && e.text_overflow_token.is_none() && e.font_features.is_none()
     }
 }

@@ -1,14 +1,15 @@
 //! Self-contained [`SceneParagraph`] snapshot and deterministic paint-hash computation.
 
 use nativeview_abi::{
-    ArenaOffset, ByteLen, ColorRgba, NodeId, NvParagraphSpan, NvStrSlice, NvTextParagraphView,
-    NvTextRun, Xxh64Hasher,
+    ArenaOffset, ByteLen, ColorRgba, NodeId, NvFontSetting, NvParagraphSpan, NvStrSlice,
+    NvTextParagraphView, NvTextRun, Xxh64Hasher,
 };
 use nativeview_layout::{
-    paragraph_run_variations, paragraph_runs, paragraph_text_str, run_font_family,
+    paragraph_run_features, paragraph_run_variations, paragraph_runs, paragraph_text_str,
+    run_font_family,
 };
 use nativeview_store::{NodeStore, ResourceId};
-use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
 
 use super::compute_focused_runs;
 
@@ -30,11 +31,9 @@ pub struct SceneParagraph {
     /// Sorted run indices `>= 128` belonging to the currently focused inline node (stays empty /
     /// zero-capacity for normal `< 128`-run paragraphs).
     pub focused_run_extra: Vec<u32>,
-    /// Flat OpenType variable-font axis payload referenced by `run_variations` (stays empty /
-    /// zero-capacity when no run sets `Typography::font_variations`).
-    pub variations: Vec<FontVariationAxis>,
-    /// Per-run `(start, len)` slices into `variations` (empty when no run has variations).
-    pub run_variations: Vec<(u32, u16)>,
+    /// Flat OpenType axis + feature slab referenced by each run's `font_{var,feat}_{off,len}`
+    /// (stays empty / zero-capacity when no run sets font settings).
+    pub font_settings: Vec<NvFontSetting>,
     /// Content + styling + focus hash used as a fast Skia `TextBlob` / software-paint cache key.
     pub paint_hash: u64,
 }
@@ -59,8 +58,7 @@ impl SceneParagraph {
         let runs = paragraph_runs(view);
         self.runs.clear();
         self.families.clear();
-        self.variations.clear();
-        self.run_variations.clear();
+        self.font_settings.clear();
         for &src_run in runs {
             let mut run = src_run;
             if let Some((root_id, color)) = root_color_override
@@ -83,39 +81,18 @@ impl SceneParagraph {
                 run.font_family_off = ArenaOffset::ZERO;
                 run.font_family_len = ByteLen::ZERO;
             }
-            let view_axes = paragraph_run_variations(view, &src_run);
-            if !view_axes.is_empty() {
-                if self.run_variations.is_empty() {
-                    self.run_variations.resize(self.runs.len(), (0, 0));
-                }
-                let start = u32::try_from(self.variations.len()).unwrap_or(u32::MAX);
-                let mut len = 0u16;
-                for ax in view_axes.iter().take(usize::from(u16::MAX)) {
-                    if let Some(tag) = FontAxisTag::from_be_u32(ax.tag)
-                        && let Some(axis) = FontVariationAxis::new(tag, ax.value)
-                    {
-                        self.variations.push(axis);
-                        len = len.saturating_add(1);
-                    }
-                }
-                self.run_variations.push((start, len));
-            } else {
-                let fv_id = ResourceId(run.font_variations);
-                if !fv_id.is_none()
-                    && let Some(fv) = store.resource::<FontVariations>(fv_id)
-                    && !fv.is_empty()
-                {
-                    if self.run_variations.is_empty() {
-                        self.run_variations.resize(self.runs.len(), (0, 0));
-                    }
-                    let start = u32::try_from(self.variations.len()).unwrap_or(u32::MAX);
-                    let len = fv.len().min(usize::from(u16::MAX)) as u16;
-                    self.variations.extend(fv.iter().take(usize::from(len)));
-                    self.run_variations.push((start, len));
-                } else if !self.run_variations.is_empty() {
-                    self.run_variations.push((0, 0));
-                }
-            }
+            (run.font_var_off, run.font_var_len) = copy_settings::<Axes>(
+                store,
+                paragraph_run_variations(view, &src_run),
+                run.font_variations,
+                &mut self.font_settings,
+            );
+            (run.font_feat_off, run.font_feat_len) = copy_settings::<Features>(
+                store,
+                paragraph_run_features(view, &src_run),
+                run.font_features,
+                &mut self.font_settings,
+            );
             self.runs.push(run);
         }
         self.span = span;
@@ -128,8 +105,7 @@ impl SceneParagraph {
             &self.span,
             self.focused_run_bits,
             &self.focused_run_extra,
-            &self.variations,
-            &self.run_variations,
+            &self.font_settings,
         );
     }
 
@@ -155,21 +131,28 @@ impl SceneParagraph {
                 len: self.families.len(),
             },
             runs: nativeview_abi::slab_ptr(&self.runs),
-            variations: core::ptr::null(),
-            variation_count: 0,
-            _var_pad: 0,
+            font_settings: nativeview_abi::slab_ptr(&self.font_settings),
+            font_setting_count: self.font_settings.len() as u32,
+            _pad: 0,
         }
     }
 
-    /// Returns the resolved OpenType variation axes for `run_idx` (empty slice when none).
+    /// The OpenType variation axes of run `run_idx` (empty slice when none).
     #[inline]
-    pub fn run_variations(&self, run_idx: usize) -> &[FontVariationAxis] {
-        let Some(&(start, len)) = self.run_variations.get(run_idx) else {
-            return &[];
-        };
-        let s = start as usize;
-        let e = s.saturating_add(len as usize);
-        self.variations.get(s..e).unwrap_or(&[])
+    pub fn run_variations(&self, run_idx: usize) -> &[NvFontSetting] {
+        self.runs.get(run_idx).map_or(&[], |r| self.settings(r.font_var_off, r.font_var_len))
+    }
+
+    /// The OpenType features of run `run_idx` (empty slice when none).
+    #[inline]
+    pub fn run_features(&self, run_idx: usize) -> &[NvFontSetting] {
+        self.runs.get(run_idx).map_or(&[], |r| self.settings(r.font_feat_off, r.font_feat_len))
+    }
+
+    #[inline]
+    fn settings(&self, off: u16, len: u16) -> &[NvFontSetting] {
+        let start = usize::from(off);
+        self.font_settings.get(start..start + usize::from(len)).unwrap_or(&[])
     }
 
     /// Returns `true` if the inline text run at `run_idx` currently has keyboard focus.
@@ -191,8 +174,7 @@ pub(crate) fn compute_scene_paragraph_hash(
     span: &NvParagraphSpan,
     focused_run_bits: u128,
     focused_run_extra: &[u32],
-    variations: &[FontVariationAxis],
-    run_variations: &[(u32, u16)],
+    font_settings: &[NvFontSetting],
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0x5041_5241);
     h.update(text.as_bytes());
@@ -228,20 +210,44 @@ pub(crate) fn compute_scene_paragraph_hash(
             r.line_height_unit,
             r.font_style,
             r.text_decoration,
-            r.vertical_align,
             r.run_flags.raw(),
         ]);
+        h.update_u32(r.baseline_shift.to_bits());
+        h.update(&r.font_var_off.to_le_bytes());
+        h.update(&r.font_var_len.to_le_bytes());
+        h.update(&r.font_feat_off.to_le_bytes());
+        h.update(&r.font_feat_len.to_le_bytes());
     }
-    if !variations.is_empty() {
-        h.update_u32(run_variations.len() as u32);
-        for &(s, l) in run_variations {
-            h.update_u32(s);
-            h.update(&l.to_le_bytes());
-        }
-        for ax in variations {
-            h.update_u32(ax.tag.to_be_u32());
-            h.update_u32(ax.value.to_bits());
-        }
+    for st in font_settings {
+        h.update_u32(st.tag);
+        h.update_u32(st.value.to_bits());
     }
     h.digest()
+}
+
+/// Appends `run`'s settings to `slab`: the paragraph view's slice when it has one, else the
+/// resource `id` from `store` (views built without a settings slab). Returns `(off, len)`.
+fn copy_settings<K: FontSettingKind>(
+    store: &NodeStore,
+    from_view: &[NvFontSetting],
+    id: u32,
+    slab: &mut Vec<NvFontSetting>,
+) -> (u16, u16) {
+    let start = slab.len();
+    if !from_view.is_empty() {
+        slab.extend_from_slice(from_view);
+    } else if let Some(view) = store.resource::<FontSettings<K>>(ResourceId(id)).filter(|_| id != 0) {
+        slab.extend(view.iter().map(|s| NvFontSetting {
+            tag: s.tag.to_be_u32(),
+            value: f32::from_bits(K::to_word(s.value)),
+        }));
+    }
+    let len = slab.len() - start;
+    match (u16::try_from(start), u16::try_from(len)) {
+        (Ok(off), Ok(len)) if len > 0 => (off, len),
+        _ => {
+            slab.truncate(start);
+            (0, 0)
+        }
+    }
 }

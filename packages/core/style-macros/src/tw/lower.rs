@@ -408,6 +408,23 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextOverflow(TextOverflowValue::Token(token)) => {
             quote! { #target.text_overflow_token(#token) }
         }
+        UtilityDecl::FontNumeric(kw) => {
+            let ident = syn::Ident::new(&format!("{kw:?}"), span);
+            quote! { #target.numeric(::nativeview_style::__macro_support::FontNumeric::#ident) }
+        }
+        UtilityDecl::FontFeatures(features) => {
+            let fs = quote! { ::nativeview_style::__macro_support };
+            let items = features.iter().map(|f| {
+                let [a, b, c, d] = f.tag.bytes();
+                let value = f.value;
+                quote! { .font_feature(#fs::FontTag::new([#a, #b, #c, #d]).unwrap(), #value) }
+            });
+            quote! { #target #(#items)* }
+        }
+        UtilityDecl::VerticalAlign(va) => {
+            let ident = syn::Ident::new(&format!("{va:?}"), span);
+            quote! { #target.vertical_align(::nativeview_style::__macro_support::VerticalAlign::#ident) }
+        }
         UtilityDecl::UserSelect(us) => {
             let u = user_select_tokens(*us);
             quote! { #target.user_select(#u) }

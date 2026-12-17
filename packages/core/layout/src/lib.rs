@@ -122,10 +122,12 @@ pub use text_metrics::{
     fallback_line_metrics, paragraph_start_byte,
 };
 pub use paragraph::{InheritedText, ParagraphStore};
+pub use paragraph::run::{RunFontSettings, style_text_run};
 pub use paragraph::measure_cache::{ParagraphMeasureCache, paragraph_view_layout_hash};
 pub use paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
-    heuristic_paragraph_run_bounds, paragraph_run_variations, paragraph_runs, paragraph_text_str,
+    heuristic_paragraph_run_bounds, paragraph_run_features, paragraph_run_variations, paragraph_runs,
+    paragraph_text_str,
     paragraph_wraps, run_font_family, run_line_height_points, run_text_slice,
     sanitize_run_font_size, single_run_text_style,
 };

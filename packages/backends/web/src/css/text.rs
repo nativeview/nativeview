@@ -1,11 +1,14 @@
 //! Text declaration writers shared by the stylesheet, patch and inline paths: `font-style`,
 //! `text-transform`, `text-decoration-line`, `user-select`, the line clamp with its
-//! `text-overflow`, CSS strings, and the `font-family` guard.
+//! `text-overflow`, OpenType settings (`font-variation-settings` / `font-feature-settings`),
+//! superscript / subscript (`vertical-align`), CSS strings, and the `font-family` guard.
 
 use core::num::NonZeroU16;
 
 use nativeview_abi::num::write_u64;
-use nativeview_tables::tables::{FontStyle, TextDecoration, TextOverflow, UserSelect};
+use nativeview_store::{NodeStore, ResourceId};
+use nativeview_tables::font_settings::{FontSettingKind, FontSettings};
+use nativeview_tables::tables::{FontStyle, TextDecoration, TextOverflow, UserSelect, VerticalAlign};
 
 use super::Keyword;
 
@@ -180,4 +183,62 @@ pub(crate) fn is_safe_font_family(raw: &str) -> bool {
         }
     }
     true
+}
+
+/// Emits `prop:<settings>;` for the OpenType settings resource `id` (`normal` when `id` is none or
+/// unknown): `font-variation-settings` for axes, `font-feature-settings` for features.
+pub(crate) fn write_font_settings_css<K: FontSettingKind>(
+    prop: &str,
+    id: ResourceId,
+    store: Option<&NodeStore>,
+    out: &mut String,
+) {
+    out.push_str(prop);
+    out.push(':');
+    match store.filter(|_| !id.is_none()).and_then(|s| s.resource::<FontSettings<K>>(id)) {
+        Some(view) => {
+            let _ = view.write_css(out);
+        }
+        None => out.push_str("normal"),
+    }
+    out.push(';');
+}
+
+/// Emits the `vertical-align` of a node. `super` / `sub` mirror core's resolution exactly: an
+/// inherited size shrinks to `SCRIPT_FONT_SCALE em`, and the baseline moves by a fraction of the
+/// parent size, written in the node's own `em` when its size is the scaled one, else in `px` from
+/// `parent_font_size`.
+pub(crate) fn write_vertical_align_css(
+    align: VerticalAlign,
+    font_size_explicit: bool,
+    parent_font_size: Option<f32>,
+    out: &mut String,
+) {
+    out.push_str("vertical-align:");
+    if !align.is_script() {
+        out.push_str(match align {
+            VerticalAlign::Top => "top",
+            VerticalAlign::Middle => "middle",
+            VerticalAlign::Bottom => "bottom",
+            VerticalAlign::TextTop => "text-top",
+            VerticalAlign::TextBottom => "text-bottom",
+            _ => "baseline",
+        });
+        out.push(';');
+        return;
+    }
+    let unit_shift = align.baseline_shift(1.0);
+    match (font_size_explicit, parent_font_size) {
+        (true, Some(parent)) => crate::css::write_px(unit_shift * parent, out),
+        _ => {
+            super::write_compact_num(unit_shift / VerticalAlign::SCRIPT_FONT_SCALE, out);
+            out.push_str("em");
+        }
+    }
+    out.push(';');
+    if !font_size_explicit {
+        out.push_str("font-size:");
+        super::write_compact_num(VerticalAlign::SCRIPT_FONT_SCALE, out);
+        out.push_str("em;");
+    }
 }

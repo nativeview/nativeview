@@ -1,0 +1,75 @@
+//! One [`NvTextRun`] from a resolved [`TextStyle`]: the single mapping every run producer (the
+//! paragraph compiler, the host measurement bridge) shares.
+
+use nativeview_abi::{
+    ArenaOffset, ByteLen, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT,
+    NV_LINE_HEIGHT_POINTS,
+};
+use nativeview_tables::tables::WhiteSpace;
+
+use crate::measure::TextStyle;
+
+/// Where a run's axes and features sit in `NvTextParagraphView::font_settings`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunFontSettings {
+    /// First axis index.
+    pub var_off: u16,
+    /// Axis count.
+    pub var_len: u16,
+    /// First feature index.
+    pub feat_off: u16,
+    /// Feature count.
+    pub feat_len: u16,
+}
+
+#[inline]
+fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+/// The run `style` paints, its family at `family_off..family_off + family_len` of the paragraph's
+/// family slab and its settings at `fonts`. Text range, node, background and the
+/// interactive / hidden flags stay at their defaults for the caller to set.
+#[inline]
+pub fn style_text_run<F>(
+    style: &TextStyle<F>,
+    family_off: u32,
+    family_len: u32,
+    fonts: RunFontSettings,
+) -> NvTextRun {
+    let font_size = if style.font_size.is_finite() && style.font_size >= 0.0 { style.font_size } else { 16.0 };
+    let lh = style.line_height;
+    let (line_height, line_height_unit) = if lh.is_auto() {
+        (0.0, NV_LINE_HEIGHT_AUTO)
+    } else if lh.is_percent() {
+        (finite_or(lh.value(), 0.0), NV_LINE_HEIGHT_PERCENT)
+    } else {
+        (finite_or(lh.value(), 0.0), NV_LINE_HEIGHT_POINTS)
+    };
+    let run_flags = if matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
+        TextRunFlags::NOWRAP
+    } else {
+        TextRunFlags::EMPTY
+    };
+    NvTextRun {
+        color: style.color.0,
+        font_size,
+        letter_spacing: finite_or(style.letter_spacing, 0.0),
+        line_height,
+        font_family_off: ArenaOffset(family_off),
+        font_family_len: ByteLen(family_len),
+        font_weight: style.font_weight.clamp(100, 900),
+        line_height_unit,
+        font_style: style.font_style as u8,
+        text_decoration: style.text_decoration.bits(),
+        run_flags,
+        font_variations: style.font_variations.raw(),
+        font_var_off: fonts.var_off,
+        font_var_len: fonts.var_len,
+        font_features: style.font_features.raw(),
+        font_feat_off: fonts.feat_off,
+        font_feat_len: fonts.feat_len,
+        baseline_shift: finite_or(style.baseline_shift, 0.0),
+        ..NvTextRun::default()
+    }
+}

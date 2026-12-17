@@ -550,6 +550,19 @@ impl<T: NvTable, R: FlatResource> ResProp<T, R> {
         self.word
     }
 
+    /// Bitmask in word `0` (`__explicit`) for an `#[nv_table(inherited)]` field, or `0` on
+    /// non-inherited tables.
+    #[inline(always)]
+    pub const fn explicit_mask(self) -> u32 {
+        if self.explicit_bit < 32 { 1u32 << self.explicit_bit } else { 0 }
+    }
+
+    /// Reads this field's [`crate::ResourceId`] from raw table row words `row`.
+    #[inline(always)]
+    pub fn get(self, row: &[Word]) -> crate::ResourceId {
+        crate::ResourceId(row.get(self.word as usize).copied().unwrap_or(0))
+    }
+
     /// Returns the 32-bit word bitmask covering the word storing this resource id (plus word `0`
     /// `__explicit` on `#[nv_table(inherited)]` tables).
     #[inline(always)]

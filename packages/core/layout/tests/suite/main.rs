@@ -18,6 +18,7 @@ mod cascade_consumers;
 mod changed_rects_parity;
 mod container;
 mod flex1d_zero_alloc;
+mod font_features_scripts;
 mod focus_traversal;
 mod gesture;
 mod inline_overlay_mount;

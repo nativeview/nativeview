@@ -7,7 +7,7 @@ mod hooks;
 
 use nativeview_store::{Length, NodeId, Rgba, Transaction};
 use nativeview_tables::dim_to_length;
-use nativeview_tables::font_variation::FontVariations;
+use nativeview_tables::font_settings::FontVariations;
 use nativeview_tables::tables::{Layout, Typography, Visual};
 
 use crate::mask::{

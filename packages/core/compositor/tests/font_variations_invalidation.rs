@@ -10,7 +10,7 @@ use nativeview_compositor::{
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeStore, RowPatch};
-use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
 use nativeview_tables::interaction::{InteractionState, StateStyleRule};
 use nativeview_tables::media::{MediaQuery, ResponsiveRule};
 use nativeview_tables::tables::{
@@ -20,7 +20,7 @@ use nativeview_tables::tables::{
 use nativeview_tables::StylePatchExt;
 
 fn make_fv(wght: f32) -> FontVariations {
-    FontVariations::from_axes([FontVariationAxis::new(FontAxisTag::WGHT, wght).expect("finite wght")])
+    FontVariations::new([FontVariationAxis::new(FontTag::WGHT, wght).expect("finite wght")])
 }
 
 fn all_paragraph_axes(scene: &CompositorScene) -> Vec<Vec<(u32, f32)>> {
@@ -30,10 +30,8 @@ fn all_paragraph_axes(scene: &CompositorScene) -> Vec<Vec<(u32, f32)>> {
         .iter()
         .filter_map(|op| match op {
             PaintOp::DrawParagraph { paragraph, .. } => Some(
-                paragraph
-                    .variations
-                    .iter()
-                    .map(|a| (a.tag.to_be_u32(), a.value))
+                (0..paragraph.runs.len())
+                    .flat_map(|i| paragraph.run_variations(i).iter().map(|a| (a.tag, a.value)))
                     .collect(),
             ),
             _ => None,
@@ -131,7 +129,7 @@ fn hover_and_media_font_variations_update_single_run_and_multi_run_paragraphs() 
     assert!(
         all_paragraph_axes(&comp)
             .iter()
-            .any(|v| v.contains(&(FontAxisTag::WGHT.to_be_u32(), 750.0))),
+            .any(|v| v.contains(&(FontTag::WGHT.to_be_u32(), 750.0))),
         "single-run StateRules font_variations must emit DrawParagraph with wght=750"
     );
 
@@ -148,7 +146,7 @@ fn hover_and_media_font_variations_update_single_run_and_multi_run_paragraphs() 
     let has_media_fv = dl2.ops.iter().any(|op| {
         matches!(op, PaintOp::DrawParagraph { paragraph, .. }
             if paragraph.runs.iter().any(|r| r.node_id == span_id)
-                && paragraph.variations.iter().any(|a| a.tag == FontAxisTag::WGHT && a.value == 850.0))
+                && paragraph.font_settings.iter().any(|a| a.tag == FontTag::WGHT.to_be_u32() && a.value == 850.0))
     });
     assert!(has_media_fv, "multi-run @media font_variations on inline span must emit wght=850");
 }
@@ -180,7 +178,7 @@ fn typography_resource_mutation_and_ancestor_inheritance_invalidate_compositor_p
     sync_step(&store, &changes, &mut layout, &mut comp, vp, true);
     assert_eq!(
         all_paragraph_axes(&comp),
-        vec![vec![(FontAxisTag::WGHT.to_be_u32(), 520.0)]]
+        vec![vec![(FontTag::WGHT.to_be_u32(), 520.0)]]
     );
 
     // 1. Mutate `container`'s ephemeral `FontVariations` resource in place (same ResourceId, new
@@ -195,7 +193,7 @@ fn typography_resource_mutation_and_ancestor_inheritance_invalidate_compositor_p
     sync_step(&store, &changes, &mut layout, &mut comp, vp, false);
     assert_eq!(
         all_paragraph_axes(&comp),
-        vec![vec![(FontAxisTag::WGHT.to_be_u32(), 640.0)]],
+        vec![vec![(FontTag::WGHT.to_be_u32(), 640.0)]],
         "in-place FontVariations resource update must invalidate inherited paragraph"
     );
 
@@ -208,7 +206,7 @@ fn typography_resource_mutation_and_ancestor_inheritance_invalidate_compositor_p
     sync_step(&store, &changes, &mut layout, &mut comp, vp, false);
     assert_eq!(
         all_paragraph_axes(&comp),
-        vec![vec![(FontAxisTag::WGHT.to_be_u32(), 820.0)]],
+        vec![vec![(FontTag::WGHT.to_be_u32(), 820.0)]],
         "ancestor-only font_variations switch must propagate to child paragraph"
     );
 

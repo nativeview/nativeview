@@ -424,6 +424,9 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::LineClamp(_)
         | UtilityDecl::TextOverflow(_)
         | UtilityDecl::UserSelect(_)
+        | UtilityDecl::FontNumeric(_)
+        | UtilityDecl::FontFeatures(_)
+        | UtilityDecl::VerticalAlign(_)
         | UtilityDecl::Opacity(_)
         | UtilityDecl::Filter { .. }
         | UtilityDecl::Overflow { .. }

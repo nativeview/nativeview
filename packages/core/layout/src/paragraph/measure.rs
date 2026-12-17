@@ -2,12 +2,12 @@
 //! strict visual-bounds per-run hit-testing (never clamping trailing whitespace).
 
 use nativeview_abi::{
-    NodeId, NvFontVariationAxis, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
+    NodeId, NvFontSetting, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
     NV_LINE_HEIGHT_PERCENT,
 };
 use nativeview_store::{Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, VerticalAlign, WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, WhiteSpace, WordBreak,
 };
 
 use crate::measure::{HeuristicTextMeasurer, TextMeasurer, TextStyle};
@@ -35,26 +35,30 @@ pub fn paragraph_runs(view: &NvTextParagraphView) -> &[NvTextRun] {
     unsafe { core::slice::from_raw_parts(view.runs, view.run_count as usize) }
 }
 
-/// Safely extracts `run`'s OpenType variable-font axes from `view.variations` (`&[]` if none or
-/// out of bounds).
+/// The `len` settings at `off` in `view.font_settings` (`&[]` if none or out of bounds).
 #[inline]
-pub fn paragraph_run_variations<'a>(
-    view: &'a NvTextParagraphView,
-    run: &NvTextRun,
-) -> &'a [NvFontVariationAxis] {
-    if view.variations.is_null() || view.variation_count == 0 || run.font_var_len == 0 {
+fn font_settings_slice(view: &NvTextParagraphView, off: u16, len: u16) -> &[NvFontSetting] {
+    if view.font_settings.is_null() || view.font_setting_count == 0 || len == 0 {
         return &[];
     }
-    let start = usize::from(run.font_var_off);
-    let len = usize::from(run.font_var_len);
-    let Some(end) = start.checked_add(len) else {
-        return &[];
-    };
-    if end > view.variation_count as usize {
+    let (start, len) = (usize::from(off), usize::from(len));
+    if start + len > view.font_setting_count as usize {
         return &[];
     }
-    // SAFETY: Bounds `[start..end]` checked against `view.variation_count` above.
-    unsafe { core::slice::from_raw_parts(view.variations.add(start), len) }
+    // SAFETY: Bounds `[start..start + len]` checked against `view.font_setting_count` above.
+    unsafe { core::slice::from_raw_parts(view.font_settings.add(start), len) }
+}
+
+/// `run`'s OpenType variable-font axes in `view.font_settings` (`&[]` if none or out of bounds).
+#[inline]
+pub fn paragraph_run_variations<'a>(view: &'a NvTextParagraphView, run: &NvTextRun) -> &'a [NvFontSetting] {
+    font_settings_slice(view, run.font_var_off, run.font_var_len)
+}
+
+/// `run`'s OpenType features in `view.font_settings` (`&[]` if none or out of bounds).
+#[inline]
+pub fn paragraph_run_features<'a>(view: &'a NvTextParagraphView, run: &NvTextRun) -> &'a [NvFontSetting] {
+    font_settings_slice(view, run.font_feat_off, run.font_feat_len)
 }
 
 /// Safely extracts `run`'s font family string from `view.font_families_slab` (`""` = default).
@@ -149,9 +153,10 @@ pub fn single_run_text_style<'a>(
         text_align: TextAlign::from_word(u32::from(view.text_align)),
         text_decoration: TextDecoration::from_bits_truncate(run.text_decoration),
         text_transform: nativeview_tables::tables::TextTransform::None,
-        vertical_align: VerticalAlign::from_word(u32::from(run.vertical_align)),
         max_lines: view.max_lines,
         font_variations: nativeview_store::ResourceId(run.font_variations),
+        font_features: nativeview_store::ResourceId(run.font_features),
+        baseline_shift: run.baseline_shift,
         list: Default::default(),
         text_overflow: Default::default(),
     }

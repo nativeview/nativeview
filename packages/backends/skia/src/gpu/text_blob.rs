@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use nativeview_abi::Xxh64Hasher;
 use skia_safe::font::Edging;
-use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, MAX_FONT_VARIATION_AXES};
+use nativeview_abi::NvFontSetting;
+use nativeview_tables::font_settings::{FontTag, MAX_FONT_SETTINGS};
 use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
 use skia_safe::{
     Data, Font, FontArguments, FontHinting, FontMgr, FourByteTag, Point, TextBlob,
@@ -130,7 +131,7 @@ pub(crate) struct GlyphRunSpec<'a> {
     pub(crate) font_id: cosmic_text::fontdb::ID,
     pub(crate) font_size: f32,
     pub(crate) weight: u16,
-    pub(crate) axes: &'a [FontVariationAxis],
+    pub(crate) axes: &'a [NvFontSetting],
 }
 
 /// Shared borrowed context for looking up or populating cached `TextBlob` entries.
@@ -180,11 +181,11 @@ fn derive_wght_variant(base_tf: &Typeface, clamped_wght: f32) -> Typeface {
         .unwrap_or_else(|| base_tf.clone())
 }
 
-fn variations_variant_key(weight: u16, axes: &[FontVariationAxis]) -> u64 {
+fn variations_variant_key(weight: u16, axes: &[NvFontSetting]) -> u64 {
     let mut h = Xxh64Hasher::new(0x4656_4152);
     h.update(&weight.to_le_bytes());
     for ax in axes {
-        h.update_u32(ax.tag.to_be_u32());
+        h.update_u32(ax.tag);
         h.update_u32(ax.value.to_bits());
     }
     h.digest() | (1u64 << 63)
@@ -194,17 +195,17 @@ fn derive_variation_variant(
     base_tf: &Typeface,
     weight: u16,
     wght_range: Option<(f32, f32)>,
-    axes: &[FontVariationAxis],
+    axes: &[NvFontSetting],
 ) -> Typeface {
     let params = base_tf.variation_design_parameters();
-    let mut coords = [Coordinate { axis: Coordinate::wght, value: 0.0 }; MAX_FONT_VARIATION_AXES + 1];
+    let mut coords = [Coordinate { axis: Coordinate::wght, value: 0.0 }; MAX_FONT_SETTINGS + 1];
     let mut len = 0usize;
     let mut has_wght = false;
-    for ax in axes.iter().take(MAX_FONT_VARIATION_AXES) {
+    for ax in axes.iter().take(MAX_FONT_SETTINGS) {
         if !ax.value.is_finite() {
             continue;
         }
-        let tag = FourByteTag::from(ax.tag.to_be_u32());
+        let tag = FourByteTag::from(ax.tag);
         let clamped = params
             .as_deref()
             .and_then(|ps| {
@@ -212,7 +213,7 @@ fn derive_variation_variant(
                     .find(|p| p.tag == tag && p.min.is_finite() && p.max.is_finite() && p.min <= p.max)
             })
             .map_or(ax.value, |p| ax.value.clamp(p.min, p.max));
-        if ax.tag == FontAxisTag::WGHT {
+        if ax.tag == FontTag::WGHT.to_be_u32() {
             has_wght = true;
         }
         coords[len] = Coordinate { axis: tag, value: clamped };
@@ -245,7 +246,7 @@ pub(crate) fn compute_varied_advance_deltas(
     face_id: cosmic_text::fontdb::ID,
     font_size: f32,
     base_weight: u16,
-    axes: &[FontVariationAxis],
+    axes: &[NvFontSetting],
     glyph_ids: &[u16],
     deltas_out: &mut Vec<f32>,
 ) -> bool {
@@ -334,7 +335,7 @@ pub(crate) fn resolve_typeface_with_variations(
     ctx: &mut TypefaceResolveCtx<'_>,
     face_id: cosmic_text::fontdb::ID,
     weight: u16,
-    axes: &[FontVariationAxis],
+    axes: &[NvFontSetting],
 ) -> Option<(Typeface, bool)> {
     if let Some(entry) = ctx.base_typefaces.get_mut(&face_id) {
         let Some(base_tf) = entry.typeface.as_ref() else {
@@ -544,12 +545,12 @@ mod variable_font_tests {
             return;
         }
         let narrow = [
-            FontVariationAxis::new(FontAxisTag::WGHT, 1.0).unwrap(),
-            FontVariationAxis::new(FontAxisTag::WDTH, 0.7).unwrap(),
+            NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 1.0 },
+            NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 0.7 },
         ];
         let wide = [
-            FontVariationAxis::new(FontAxisTag::WGHT, 2.5).unwrap(),
-            FontVariationAxis::new(FontAxisTag::WDTH, 1.25).unwrap(),
+            NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 2.5 },
+            NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 1.25 },
         ];
         let tf_narrow = derive_variation_variant(&base, 400, None, &narrow);
         let tf_wide = derive_variation_variant(&base, 400, None, &wide);

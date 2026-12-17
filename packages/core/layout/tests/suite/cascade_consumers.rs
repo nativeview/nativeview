@@ -408,19 +408,19 @@ fn dry_run_measure_never_serves_a_key_from_stale_breakpoints() {
 fn font_variations_inherit_reset_and_propagate_through_media_and_container_queries() {
     use nativeview_layout::{ResolvedTextStyle, resolve_inherited_text};
     use nativeview_store::ResourceId;
-    use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+    use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
     use nativeview_tables::tables::{TextContent, Typography};
 
     let mut store = NodeStore::new();
     store.set_realization_order(core_realization_order());
     let mut changes = ChangeSet::default();
 
-    let fv_bold = FontVariations::from_axes([
-        FontVariationAxis::new(FontAxisTag::WGHT, 650.0).unwrap(),
+    let fv_bold = FontVariations::new([
+        FontVariationAxis::new(FontTag::WGHT, 650.0).unwrap(),
     ]);
-    let fv_wide = FontVariations::from_axes([
-        FontVariationAxis::new(FontAxisTag::WDTH, 125.0).unwrap(),
-        FontVariationAxis::new(FontAxisTag::WGHT, 700.0).unwrap(),
+    let fv_wide = FontVariations::new([
+        FontVariationAxis::new(FontTag::WDTH, 125.0).unwrap(),
+        FontVariationAxis::new(FontTag::WGHT, 700.0).unwrap(),
     ]);
     let (vars_bold, vars_wide, parent, child_inherit, child_reset, media_text, cq_box, cq_text) = {
         let mut tx = store.tx();

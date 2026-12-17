@@ -4,7 +4,7 @@ use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
-use nativeview_tables::font_variation::FontVariations;
+use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes,
     BoxShadows, ColorSchemeHint, CornerCurve,
@@ -24,7 +24,8 @@ use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
 use super::text::{
     is_safe_font_family, write_font_style_css, write_line_clamp_css, write_text_decoration_css,
-    write_text_overflow_css, write_text_transform_css, write_user_select_css,
+    write_font_settings_css, write_text_overflow_css, write_text_transform_css, write_user_select_css,
+    write_vertical_align_css,
 };
 
 pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
@@ -89,6 +90,7 @@ pub(super) fn write_patch_typography_css(
     tw: &[nativeview_store::Word],
     tm: &[u32],
     fv_id: Option<nativeview_store::ResourceId>,
+    ff_id: Option<nativeview_store::ResourceId>,
     store: Option<&NodeStore>,
     out: &mut String,
 ) {
@@ -138,13 +140,14 @@ pub(super) fn write_patch_typography_css(
     }
     crate::css::list::write_patch_list_css(tw, tm, out);
     if let Some(id) = fv_id {
-        out.push_str("font-variation-settings:");
-        if let Some(v) = store.and_then(|s| (!id.is_none()).then(|| s.resource::<FontVariations>(id)).flatten()) {
-            let _ = v.write_css(out);
-        } else {
-            out.push_str("normal");
-        }
-        out.push(';');
+        write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
+    }
+    if let Some(id) = ff_id {
+        write_font_settings_css::<Features>("font-feature-settings", id, store, out);
+    }
+    if nativeview_store::prop_written(tm, Typography::VERTICAL_ALIGN) {
+        let size_explicit = nativeview_store::prop_written(tm, Typography::FONT_SIZE);
+        write_vertical_align_css(Typography::VERTICAL_ALIGN.get(tw), size_explicit, None, out);
     }
 }
 
@@ -478,13 +481,15 @@ pub(super) fn write_visual_and_typography_css(
         }
         crate::css::list::write_list_style_css(store, id, &t, out);
         if t.is_font_variations_explicit() {
-            out.push_str("font-variation-settings:");
-            if let Some(v) = store.resource::<FontVariations>(t.font_variations()) {
-                let _ = v.write_css(out);
-            } else {
-                out.push_str("normal");
-            }
-            out.push(';');
+            write_font_settings_css::<Axes>("font-variation-settings", t.font_variations(), Some(store), out);
+        }
+        if t.is_font_features_explicit() {
+            write_font_settings_css::<Features>("font-feature-settings", t.font_features(), Some(store), out);
+        }
+        if t.is_vertical_align_explicit() {
+            let parent = store.parent(id).filter(|&p| p != id);
+            let parent_size = parent.map(|p| nativeview_tables::tables::resolve_inherited_font(store, p, 16.0, 400).0);
+            write_vertical_align_css(t.vertical_align(), t.is_font_size_explicit(), parent_size, out);
         }
     }
 

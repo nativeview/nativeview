@@ -2,15 +2,15 @@
 //! `StateRules` cascade application and split `layout_hash` / `paint_hash` computation.
 
 use nativeview_abi::{
-    ArenaOffset, ByteLen, NodeId, NvFontVariationAxis, NvParagraphSpan, NvTextRun,
+    ArenaOffset, ByteLen, NodeId, NvFontSetting, NvParagraphSpan, NvTextRun,
     ParagraphRunCount, ParagraphRunIndex, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_AUTO,
-    NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT,
-    NV_LINE_HEIGHT_POINTS, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
+    NV_BASE_DIR_LTR, NV_BASE_DIR_RTL,
+    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, ResourceId, Rgba, Span};
-use nativeview_tables::font_variation::FontVariations;
+use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
 use nativeview_tables::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
@@ -30,6 +30,7 @@ use crate::responsive::text::{
 use crate::MAX_TREE_DEPTH;
 
 use super::hash::compute_paragraph_hashes;
+use super::run::{RunFontSettings, style_text_run};
 use super::{InlineDfsFrame, ParagraphMeta, ParagraphStore};
 
 impl ParagraphStore {
@@ -92,9 +93,8 @@ impl ParagraphStore {
         let children = store.children(pid);
         let single_run_fast =
             !marker && children.is_empty() && root_style.text_transform == TextTransform::None;
-        self.scratch_variations.clear();
+        self.scratch_font_settings.clear();
         let mut var_hasher = Xxh64Hasher::new(0x5041_5241_4656_4152);
-        var_hasher.update(&root_style.font_variations.raw().to_le_bytes());
         if marker {
             // Outside vs inside moves the marker box: relayout even when the text is unchanged.
             var_hasher.update(&[1 + root_style.list.position as u8]);
@@ -107,10 +107,10 @@ impl ParagraphStore {
                 .map_or(nativeview_store::StrSpan::EMPTY, |tc| tc.text_span());
             let mut flags = NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB;
             if !tc_span.is_empty() {
-                let (fv_off, fv_len) = push_run_variations(
+                let fonts = push_run_font_settings(
                     store,
-                    root_style.font_variations,
-                    &mut self.scratch_variations,
+                    &root_style,
+                    &mut self.scratch_font_settings,
                     &mut var_hasher,
                 );
                 let run = build_text_run(
@@ -121,8 +121,7 @@ impl ParagraphStore {
                     Rgba::TRANSPARENT,
                     false,
                     root_hidden_inline,
-                    fv_off,
-                    fv_len,
+                    fonts,
                 );
                 if run.text_decoration != 0 {
                     flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
@@ -148,10 +147,10 @@ impl ParagraphStore {
                     }
                     let len = (self.scratch_text.len() as u32).saturating_sub(off);
                     if len > 0 {
-                        let (fv_off, fv_len) = push_run_variations(
+                        let fonts = push_run_font_settings(
                             store,
-                            root_style.font_variations,
-                            &mut self.scratch_variations,
+                            &root_style,
+                            &mut self.scratch_font_settings,
                             &mut var_hasher,
                         );
                         let run = build_text_run(
@@ -162,8 +161,7 @@ impl ParagraphStore {
                             Rgba::TRANSPARENT,
                             false,
                             root_hidden_inline,
-                            fv_off,
-                            fv_len,
+                            fonts,
                         );
                         self.scratch_runs.push(run);
                     }
@@ -268,10 +266,10 @@ impl ParagraphStore {
                             .text_transform
                             .write_transformed(s, &mut self.scratch_text);
                         let len = (self.scratch_text.len() as u32).saturating_sub(off);
-                        let (fv_off, fv_len) = push_run_variations(
+                        let fonts = push_run_font_settings(
                             store,
-                            frame.style.font_variations,
-                            &mut self.scratch_variations,
+                            &frame.style,
+                            &mut self.scratch_font_settings,
                             &mut var_hasher,
                         );
                         let run = build_text_run(
@@ -282,8 +280,7 @@ impl ParagraphStore {
                             frame.background,
                             frame.is_interactive,
                             frame.hidden,
-                            fv_off,
-                            fv_len,
+                            fonts,
                         );
                         if frame.is_interactive {
                             any_interactive = true;
@@ -401,7 +398,7 @@ impl ParagraphStore {
                 && old_meta.run_span.len() as usize == self.scratch_runs.len()
             {
                 // Paint-only fast path: patch run paint fields and span flags in place without
-                // touching `self.text`, `self.variations`, or `layout_hash` (0 allocs).
+                // touching `self.text`, `self.font_settings`, or `layout_hash` (0 allocs).
                 if use_store_slab {
                     self.spans[su].set_text(new_span.text_off, new_span.text_len);
                 }
@@ -415,6 +412,7 @@ impl ParagraphStore {
                     dst.run_flags = src.run_flags;
                     dst.font_family_off = src.font_family_off;
                     dst.font_family_len = src.font_family_len;
+                    dst.baseline_shift = src.baseline_shift;
                 }
                 self.meta[su].paint_hash = new_paint_hash;
                 self.bump_content_epoch();
@@ -428,8 +426,8 @@ impl ParagraphStore {
                 self.text.replace(old_meta.text_span, &self.scratch_text)
             };
             let new_var_span = self
-                .variations
-                .replace(old_meta.var_span, &self.scratch_variations);
+                .font_settings
+                .replace(old_meta.settings_span, &self.scratch_font_settings);
             if !use_store_slab {
                 new_span.set_text(ArenaOffset(new_text_span.off()), ByteLen(new_text_span.len()));
             }
@@ -439,7 +437,7 @@ impl ParagraphStore {
             self.meta[su] = ParagraphMeta {
                 run_span: new_run_span,
                 text_span: new_text_span,
-                var_span: new_var_span,
+                settings_span: new_var_span,
                 layout_hash: new_layout_hash,
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
@@ -458,8 +456,8 @@ impl ParagraphStore {
                 self.text.replace(Span::EMPTY, &self.scratch_text)
             };
             let new_var_span = self
-                .variations
-                .replace(Span::EMPTY, &self.scratch_variations);
+                .font_settings
+                .replace(Span::EMPTY, &self.scratch_font_settings);
             if !use_store_slab {
                 new_span.set_text(ArenaOffset(new_text_span.off()), ByteLen(new_text_span.len()));
             }
@@ -471,7 +469,7 @@ impl ParagraphStore {
             self.meta.push(ParagraphMeta {
                 run_span: new_run_span,
                 text_span: new_text_span,
-                var_span: new_var_span,
+                settings_span: new_var_span,
                 layout_hash: new_layout_hash,
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
@@ -522,35 +520,45 @@ fn apply_root_interaction_state_rules(
     });
 }
 
+/// Appends the axes and features of `style` to the paragraph's flat settings slab (hashing their
+/// content into `hasher`) and returns where they landed.
 #[inline]
-fn push_run_variations(
+fn push_run_font_settings(
     store: &NodeStore,
-    fv_id: ResourceId,
-    scratch: &mut Vec<NvFontVariationAxis>,
-    var_hasher: &mut Xxh64Hasher,
+    style: &ResolvedTextStyle,
+    scratch: &mut Vec<NvFontSetting>,
+    hasher: &mut Xxh64Hasher,
+) -> RunFontSettings {
+    let (var_off, var_len) = push_settings::<Axes>(store, style.font_variations, scratch, hasher);
+    let (feat_off, feat_len) = push_settings::<Features>(store, style.font_features, scratch, hasher);
+    RunFontSettings { var_off, var_len, feat_off, feat_len }
+}
+
+#[inline]
+fn push_settings<K: FontSettingKind>(
+    store: &NodeStore,
+    id: ResourceId,
+    scratch: &mut Vec<NvFontSetting>,
+    hasher: &mut Xxh64Hasher,
 ) -> (u16, u16) {
-    var_hasher.update(&fv_id.raw().to_le_bytes());
-    if fv_id.is_none() {
-        return (0, 0);
-    }
-    let Some(fv) = store.resource::<FontVariations>(fv_id) else {
+    hasher.update(&id.raw().to_le_bytes());
+    let Some(view) = (!id.is_none()).then(|| store.resource::<FontSettings<K>>(id)).flatten() else {
         return (0, 0);
     };
-    if fv.is_empty() {
-        return (0, 0);
-    }
     let Ok(start) = u16::try_from(scratch.len()) else {
         return (0, 0);
     };
-    let avail = usize::from(u16::MAX).saturating_sub(usize::from(start));
-    let len = fv.len().min(avail) as u16;
-    for ax in fv.iter().take(usize::from(len)) {
-        let tag = ax.tag.to_be_u32();
-        var_hasher.update_u32(tag);
-        var_hasher.update_u32(ax.value.to_bits());
-        scratch.push(NvFontVariationAxis { tag, value: ax.value });
+    let avail = usize::from(u16::MAX - start);
+    let mut len = 0u16;
+    for s in view.iter().take(avail) {
+        let tag = s.tag.to_be_u32();
+        let value = f32::from_bits(K::to_word(s.value));
+        hasher.update_u32(tag);
+        hasher.update_u32(value.to_bits());
+        scratch.push(NvFontSetting { tag, value });
+        len += 1;
     }
-    (start, len)
+    (if len == 0 { 0 } else { start }, len)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -563,58 +571,18 @@ fn build_text_run(
     background: Rgba,
     is_interactive: bool,
     hidden: bool,
-    font_var_off: u16,
-    font_var_len: u16,
+    fonts: RunFontSettings,
 ) -> NvTextRun {
-    let font_size = if style.font_size.is_finite() && style.font_size >= 0.0 {
-        style.font_size
-    } else {
-        16.0
-    };
-    let letter_spacing = if style.letter_spacing.is_finite() {
-        style.letter_spacing
-    } else {
-        0.0
-    };
-    let (line_height, line_height_unit) = if style.line_height.is_auto() {
-        (0.0, NV_LINE_HEIGHT_AUTO)
-    } else if style.line_height.is_percent() {
-        let v = style.line_height.value();
-        (if v.is_finite() { v } else { 0.0 }, NV_LINE_HEIGHT_PERCENT)
-    } else {
-        let v = style.line_height.value();
-        (if v.is_finite() { v } else { 0.0 }, NV_LINE_HEIGHT_POINTS)
-    };
-    let mut run_flags = TextRunFlags::EMPTY;
+    let mut run = style_text_run(style, style.font_family.span.off(), style.font_family.span.len(), fonts);
+    run.text_off = ArenaOffset(text_off);
+    run.text_len = ByteLen(text_len);
+    run.node_id = node_id;
+    run.background = background.0;
     if is_interactive {
-        run_flags |= TextRunFlags::INTERACTIVE;
-    }
-    if matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
-        run_flags |= TextRunFlags::NOWRAP;
+        run.run_flags |= TextRunFlags::INTERACTIVE;
     }
     if hidden {
-        run_flags |= TextRunFlags::HIDDEN;
+        run.run_flags |= TextRunFlags::HIDDEN;
     }
-    NvTextRun {
-        text_off: ArenaOffset(text_off),
-        text_len: ByteLen(text_len),
-        node_id,
-        color: style.color.0,
-        background: background.0,
-        font_size,
-        letter_spacing,
-        line_height,
-        font_family_off: ArenaOffset(style.font_family.span.off()),
-        font_family_len: ByteLen(style.font_family.span.len()),
-        font_weight: style.font_weight.clamp(100, 900),
-        line_height_unit,
-        font_style: style.font_style as u8,
-        text_decoration: style.text_decoration.bits(),
-        vertical_align: style.vertical_align as u8,
-        run_flags,
-        _reserved: 0,
-        font_variations: style.font_variations.raw(),
-        font_var_off,
-        font_var_len,
-    }
+    run
 }

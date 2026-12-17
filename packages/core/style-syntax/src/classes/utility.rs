@@ -193,6 +193,12 @@ pub enum UtilityDecl {
     TextOverflow(TextOverflowValue),
     /// User text selection policy (`select-*`).
     UserSelect(UserSelectKind),
+    /// `font-variant-numeric` keyword (`tabular-nums`, `slashed-zero`, `ordinal`, ...).
+    FontNumeric(nativeview_tables::font_settings::FontNumeric),
+    /// Arbitrary OpenType features (`font-features-['ss01','cv02'_3]`; a bare tag is on).
+    FontFeatures(Vec<nativeview_tables::font_settings::FontFeature>),
+    /// Inline alignment (`align-baseline`, `align-super`, `align-sub`, ...).
+    VerticalAlign(nativeview_tables::tables::VerticalAlign),
     /// Element opacity normalized to `0.0..=1.0` (`opacity-80` -> `0.8`, `opacity-[0.45]` -> `0.45`).
     Opacity(f32),
     /// Box shadow (`shadow`, `shadow-none`, `shadow-xs`..`shadow-2xl`).

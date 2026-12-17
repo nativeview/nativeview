@@ -4,20 +4,23 @@
 
 mod focus;
 mod paint;
+#[cfg(test)]
+mod features_tests;
 
 use cosmic_text::{Align, Attrs, Buffer, Family, Metrics, Shaping, Style, Weight, Wrap};
 use nativeview_abi::{
-    ColorRgba, NodeId, NvFontVariationAxis, NvTextParagraphView, NvTextRun, TextRunFlags,
+    ColorRgba, NodeId, NvTextParagraphView, NvTextRun, TextRunFlags,
     Xxh64Hasher, NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    heuristic_hit_test_paragraph, heuristic_measure_paragraph, paragraph_run_variations,
+    heuristic_hit_test_paragraph, heuristic_measure_paragraph, paragraph_run_features,
+    paragraph_run_variations,
     paragraph_runs, paragraph_text_str, paragraph_wraps, run_font_family, run_line_height_points,
     run_text_slice,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, VerticalAlign, WordBreak};
+use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, WordBreak};
 
 use crate::retained::paragraph_arena::is_same_or_inline_descendant;
 use crate::text::{CosmicTextEngine, FontSystemSlot};
@@ -99,12 +102,12 @@ fn hash_paragraph_hit_layout(view: &NvTextParagraphView, width_bits: u32) -> (u6
         h.update_u32(r.letter_spacing.to_bits());
         h.update_u32(r.line_height.to_bits());
         h.update(&r.font_weight.to_le_bytes());
-        h.update(&[r.line_height_unit, r.font_style, r.vertical_align]);
+        h.update(&[r.line_height_unit, r.font_style]);
         if r.font_family_len.raw() > 0 {
             h.update(run_font_family(view, r).as_bytes());
             h.update(&[0xFE]);
         }
-        for ax in paragraph_run_variations(view, r) {
+        for ax in paragraph_run_variations(view, r).iter().chain(paragraph_run_features(view, r)) {
             h.update_u32(ax.tag);
             h.update_u32(ax.value.to_bits());
         }
@@ -233,21 +236,11 @@ pub(crate) fn effective_paragraph_align(text_align: u8, base_direction: u8) -> T
 }
 
 #[inline]
-pub(super) fn vertical_align_shift(vertical_align: u8, font_size: f32) -> f32 {
-    match VerticalAlign::from_word(u32::from(vertical_align)) {
-        VerticalAlign::Super => -font_size * 0.35,
-        VerticalAlign::Sub => font_size * 0.18,
-        _ => 0.0,
-    }
-}
-
-#[inline]
 fn run_attrs<'a>(
     db: &cosmic_text::fontdb::Database,
     view: &'a NvTextParagraphView,
     run: &NvTextRun,
     run_idx: usize,
-    axes: &[NvFontVariationAxis],
 ) -> Attrs<'a> {
     let fs = sanitize_font_size(run.font_size);
     let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
@@ -260,8 +253,22 @@ fn run_attrs<'a>(
     if run.letter_spacing.is_finite() && run.letter_spacing != 0.0 && fs > 0.0 {
         attrs = attrs.letter_spacing(run.letter_spacing / fs);
     }
+    let axes = paragraph_run_variations(view, run);
     if !axes.is_empty() {
         attrs = paint::apply_variation_attrs(attrs, axes);
+    }
+    let features = paragraph_run_features(view, run);
+    if !features.is_empty() {
+        attrs = attrs.font_features(cosmic_text::FontFeatures {
+            features: features
+                .iter()
+                .filter(|f| f.value.is_finite() && f.value >= 0.0)
+                .map(|f| cosmic_text::Feature {
+                    tag: cosmic_text::FeatureTag::new(&f.tag.to_be_bytes()),
+                    value: f.value as u32,
+                })
+                .collect(),
+        });
     }
     attrs
 }
@@ -270,21 +277,7 @@ pub(super) fn build_paragraph_buffer(
     font_system: &mut FontSystemSlot,
     view: &NvTextParagraphView,
     wrap_width: Option<f32>,
-) -> Option<Buffer> {
-    let runs = paragraph_runs(view);
-    build_paragraph_buffer_with_axes(font_system, view, wrap_width, |idx| {
-        runs.get(idx).map_or(&[], |r| paragraph_run_variations(view, r))
-    })
-}
-
-pub(super) fn build_paragraph_buffer_with_axes<'a, F>(
-    font_system: &mut FontSystemSlot,
-    view: &'a NvTextParagraphView,
-    wrap_width: Option<f32>,
-    run_axes: F,
 ) -> Option<Buffer>
-where
-    F: Fn(usize) -> &'a [NvFontVariationAxis],
 {
     let full_text = paragraph_text_str(view);
     let runs = paragraph_runs(view);
@@ -335,7 +328,7 @@ where
 
     {
         let db = font_system.db();
-        let default_attrs = run_attrs(db, view, &runs[0], 0, run_axes(0));
+        let default_attrs = run_attrs(db, view, &runs[0], 0);
         // `cosmic-text` 0.19 calls `unicode_bidi::BidiInfo::new(line, None)` (first-strong P2/P3
         // auto-detection), so inject a zero-width strong directional mark (`RLM`/`LRM`, tagged with
         // sentinel `metadata = usize::MAX`) at the start of every line whenever `base_direction` is
@@ -352,7 +345,7 @@ where
             spans.push((mark, mark_attrs.clone()));
             for (idx, r) in runs.iter().enumerate() {
                 let slice = run_text_slice(full_text, r);
-                let attrs = run_attrs(db, view, r, idx, run_axes(idx));
+                let attrs = run_attrs(db, view, r, idx);
                 if slice.contains('\n') {
                     let mut rest = slice;
                     while let Some(pos) = rest.find('\n') {
@@ -370,7 +363,7 @@ where
             buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
         } else {
             let spans = runs.iter().enumerate().map(|(idx, r)| {
-                (run_text_slice(full_text, r), run_attrs(db, view, r, idx, run_axes(idx)))
+                (run_text_slice(full_text, r), run_attrs(db, view, r, idx))
             });
             buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
         }
@@ -435,7 +428,7 @@ impl CosmicTextEngine {
         }
 
         let norm_mw = effective_mw.map(canonical_f32);
-        let has_variations = view.variation_count > 0 && !view.variations.is_null();
+        let has_variations = paragraph_runs(view).iter().any(|r| r.font_var_len > 0);
         let buffer = {
             let mut font_system = self.lock_font_system();
             let buf = build_paragraph_buffer(&mut font_system, view, norm_mw);

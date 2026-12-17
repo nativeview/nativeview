@@ -16,7 +16,7 @@ use nativeview_style::{
 };
 use nativeview_tables::{BoxShape, pct};
 use nativeview_tables::container::ContainerQuery;
-use nativeview_tables::font_variation::{FontVariationAxis, FontVariations};
+use nativeview_tables::font_settings::{FontVariationAxis, FontVariations};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
 use nativeview_tables::tables::{
@@ -225,7 +225,7 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
         .bg(ColorRgba::rgb(10, 20, 30))
         .group()
         .font_family("Inter")
-        .font_variations(FontVariations::from_axes([
+        .font_variations(FontVariations::new([
             FontVariationAxis::weight(650.0).unwrap(),
         ]))
         .box_shadows([BoxShadow::new(0.0, 2.0, 6.0, Rgba::BLACK)])

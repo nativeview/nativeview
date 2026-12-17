@@ -7,7 +7,8 @@ use crate::classes::utility::{
     StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue,
     TextOverflowValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
-use nativeview_tables::tables::{ListStylePosition, ListStyleType};
+use nativeview_tables::font_settings::{FontFeature, FontNumeric, FontTag};
+use nativeview_tables::tables::{ListStylePosition, ListStyleType, VerticalAlign};
 
 use crate::css::value::parse_css_length;
 use crate::css::{CssLength, LengthUnit};
@@ -29,6 +30,17 @@ pub(crate) fn try_parse_visual(
             Some(kind) => Ok(Some(UtilityDecl::ListStyleType(kind))),
             None => Err(StyleSyntaxError::new(span, format!("unknown list style `{inner}` in `{raw}` (expected a list-style-type keyword such as `upper-roman`)"))),
         };
+    }
+
+    if let Some(numeric) = FontNumeric::parse(raw) {
+        return Ok(Some(UtilityDecl::FontNumeric(numeric)));
+    }
+
+    // Arbitrary OpenType features (`font-features-['ss01','cv02'_3]`).
+    if let Some(inner) = raw.strip_prefix("font-features-[").and_then(|r| r.strip_suffix(']')) {
+        return parse_font_features(inner)
+            .map(|f| Some(UtilityDecl::FontFeatures(f)))
+            .map_err(|why| StyleSyntaxError::new(span, format!("invalid font features `{inner}` in `{raw}`: {why} (expected quoted 4-letter tags such as `'ss01'` or `'cv02'_3`, comma separated)")));
     }
 
     // Custom overflow token (`text-overflow-[…_more]`).
@@ -206,6 +218,15 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "select-text" => UtilityDecl::UserSelect(UserSelectKind::Text),
         "select-all" => UtilityDecl::UserSelect(UserSelectKind::All),
         "select-auto" => UtilityDecl::UserSelect(UserSelectKind::Auto),
+        // Vertical alignment
+        "align-baseline" => UtilityDecl::VerticalAlign(VerticalAlign::Baseline),
+        "align-top" => UtilityDecl::VerticalAlign(VerticalAlign::Top),
+        "align-middle" => UtilityDecl::VerticalAlign(VerticalAlign::Middle),
+        "align-bottom" => UtilityDecl::VerticalAlign(VerticalAlign::Bottom),
+        "align-text-top" => UtilityDecl::VerticalAlign(VerticalAlign::TextTop),
+        "align-text-bottom" => UtilityDecl::VerticalAlign(VerticalAlign::TextBottom),
+        "align-sub" => UtilityDecl::VerticalAlign(VerticalAlign::Sub),
+        "align-super" => UtilityDecl::VerticalAlign(VerticalAlign::Super),
         _ => return None,
     };
     Some(d)
@@ -541,4 +562,27 @@ fn parse_token(inner: &str) -> String {
         }
     }
     out
+}
+
+/// Parses the inside of `font-features-[…]`: comma separated quoted tags (`'ss01'` / `"ss01"`),
+/// each optionally followed by `_<value>` (`_on`, `_off`, or an integer).
+fn parse_font_features(inner: &str) -> Result<Vec<FontFeature>, String> {
+    let mut out = Vec::new();
+    for item in inner.split(',') {
+        let item = item.trim_matches('_');
+        let (quoted, value) = item.split_once('_').unwrap_or((item, "on"));
+        let tag = quoted
+            .strip_prefix('\'')
+            .and_then(|t| t.strip_suffix('\''))
+            .or_else(|| quoted.strip_prefix('"').and_then(|t| t.strip_suffix('"')))
+            .ok_or_else(|| format!("`{quoted}` is not a quoted tag"))?;
+        let tag = FontTag::from_str_ascii(tag).ok_or_else(|| format!("`{tag}` is not a 4-letter tag"))?;
+        let value = match value {
+            "on" => 1,
+            "off" => 0,
+            n => n.parse::<u32>().map_err(|_| format!("`{n}` is not a feature value"))?,
+        };
+        out.push(FontFeature::new(tag, value).ok_or_else(|| format!("`{value}` is out of range"))?);
+    }
+    Ok(out)
 }

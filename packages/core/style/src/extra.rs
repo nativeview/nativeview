@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use nativeview_tables::filter::FilterList;
-use nativeview_tables::font_variation::FontVariations;
+use nativeview_tables::font_settings::FontVariations;
 use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;

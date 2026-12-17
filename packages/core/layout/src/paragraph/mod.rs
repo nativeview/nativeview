@@ -8,10 +8,11 @@ pub mod marker;
 pub mod measure;
 pub mod measure_cache;
 mod overflow;
+pub mod run;
 mod sync;
 
 use nativeview_abi::{
-    NodeId, NvFontVariationAxis, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
+    NodeId, NvFontSetting, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE,
 };
 use nativeview_store::{NodeStore, Rgba, Span, SpanPool};
@@ -49,7 +50,7 @@ pub(super) struct InlineDfsFrame {
 pub(super) struct ParagraphMeta {
     pub(super) run_span: Span<NvTextRun>,
     pub(super) text_span: Span<u8>,
-    pub(super) var_span: Span<NvFontVariationAxis>,
+    pub(super) settings_span: Span<NvFontSetting>,
     pub(super) layout_hash: u64,
     pub(super) paint_hash: u64,
     pub(super) base_style: ResolvedTextStyle,
@@ -83,8 +84,8 @@ pub struct ParagraphStore {
     pub(super) runs: SpanPool<NvTextRun>,
     /// Pooled flat UTF-8 text slab (`NvSceneView::paragraph_text`).
     pub(super) text: SpanPool<u8>,
-    /// Pooled flat OpenType variation-axis slab for `NvTextParagraphView::variations`.
-    pub(super) variations: SpanPool<NvFontVariationAxis>,
+    /// Pooled flat OpenType axis + feature slab for `NvTextParagraphView::font_settings`.
+    pub(super) font_settings: SpanPool<NvFontSetting>,
     /// Per-sync delta outputs (cleared on next `sync_changes` / `sync_interaction_dirty`).
     pub(super) dirty_layout_paras: Vec<NodeId>,
     pub(super) dirty_paint_paras: Vec<NodeId>,
@@ -102,7 +103,7 @@ pub struct ParagraphStore {
     pub(super) created_epoch: u32,
     pub(super) scratch_text: Vec<u8>,
     pub(super) scratch_runs: Vec<NvTextRun>,
-    pub(super) scratch_variations: Vec<NvFontVariationAxis>,
+    pub(super) scratch_font_settings: Vec<NvFontSetting>,
     /// Grapheme boundaries of the paragraph a `text-overflow` cut is searched in.
     pub(super) scratch_bounds: Vec<usize>,
     pub(super) dfs_stack: Vec<InlineDfsFrame>,
@@ -123,7 +124,7 @@ impl Default for ParagraphStore {
             meta: Vec::new(),
             runs: SpanPool::default(),
             text: SpanPool::default(),
-            variations: SpanPool::default(),
+            font_settings: SpanPool::default(),
             dirty_layout_paras: Vec::new(),
             dirty_paint_paras: Vec::new(),
             box_to_inline: Vec::new(),
@@ -139,7 +140,7 @@ impl Default for ParagraphStore {
             created_epoch: 0,
             scratch_text: Vec::new(),
             scratch_runs: Vec::new(),
-            scratch_variations: Vec::new(),
+            scratch_font_settings: Vec::new(),
             scratch_bounds: Vec::new(),
             dfs_stack: Vec::new(),
             subtree_stack: Vec::new(),
@@ -179,7 +180,7 @@ impl ParagraphStore {
         self.meta.clear();
         self.runs = SpanPool::default();
         self.text = SpanPool::default();
-        self.variations = SpanPool::default();
+        self.font_settings = SpanPool::default();
         self.dirty_layout_paras.clear();
         self.dirty_paint_paras.clear();
         self.box_to_inline.clear();
@@ -195,7 +196,7 @@ impl ParagraphStore {
         self.created_epoch = 0;
         self.scratch_text.clear();
         self.scratch_runs.clear();
-        self.scratch_variations.clear();
+        self.scratch_font_settings.clear();
         self.dfs_stack.clear();
         self.subtree_stack.clear();
         self.bump_content_epoch();
@@ -336,7 +337,7 @@ impl ParagraphStore {
         let slot = self.paragraph_slot(id)? as usize;
         let meta = &self.meta[slot];
         let span = meta.display.as_ref().map_or(&self.spans[slot], |d| &d.source);
-        Some(self.build_view(store, span, meta.run_span, meta.var_span))
+        Some(self.build_view(store, span, meta.run_span, meta.settings_span))
     }
 
     /// Builds a zero-copy painted [`NvTextParagraphView`] (see [`Self::paragraph_view`]) directly
@@ -349,7 +350,7 @@ impl ParagraphStore {
     ) -> Option<NvTextParagraphView> {
         let span = self.spans.get(slot as usize)?;
         let meta = &self.meta[slot as usize];
-        Some(self.build_view(store, span, meta.display_runs(), meta.var_span))
+        Some(self.build_view(store, span, meta.display_runs(), meta.settings_span))
     }
 
     #[inline]
@@ -358,12 +359,12 @@ impl ParagraphStore {
         store: &NodeStore,
         span: &NvParagraphSpan,
         runs: Span<NvTextRun>,
-        vars: Span<NvFontVariationAxis>,
+        vars: Span<NvFontSetting>,
     ) -> NvTextParagraphView {
         let text_bytes = self.slab_bytes(store, span, span.text_off.as_usize(), span.text_len.as_usize());
         let families = store.text_slab();
         let runs = self.runs.get(runs);
-        let vars = self.variations.get(vars);
+        let vars = self.font_settings.get(vars);
         NvTextParagraphView {
             max_lines: span.max_lines,
             run_count: runs.len() as u32,
@@ -383,9 +384,9 @@ impl ParagraphStore {
                 len: families.len(),
             },
             runs: nativeview_abi::slab_ptr(runs),
-            variations: nativeview_abi::slab_ptr(vars),
-            variation_count: vars.len() as u32,
-            _var_pad: 0,
+            font_settings: nativeview_abi::slab_ptr(vars),
+            font_setting_count: vars.len() as u32,
+            _pad: 0,
         }
     }
 
@@ -577,7 +578,7 @@ mod tests {
         let old_layout_hash = paras.layout_hash(root).unwrap();
         let old_paint_hash = paras.paint_hash(root).unwrap();
         let old_text_epoch = paras.text.epoch();
-        let old_var_epoch = paras.variations.epoch();
+        let old_var_epoch = paras.font_settings.epoch();
         let old_run_span = paras.meta[slot].run_span;
         let old_text_span = paras.meta[slot].text_span;
         assert_eq!(paras.paragraph_runs_slice(root).len(), 2);
@@ -608,9 +609,9 @@ mod tests {
             "paint-only edit must not reallocate or rewrite text SpanPool"
         );
         assert_eq!(
-            paras.variations.epoch(),
+            paras.font_settings.epoch(),
             old_var_epoch,
-            "paint-only edit must not reallocate or rewrite variations SpanPool"
+            "paint-only edit must not reallocate or rewrite font settings SpanPool"
         );
         assert_eq!(paras.meta[slot].run_span, old_run_span);
         assert_eq!(paras.meta[slot].text_span, old_text_span);

@@ -7,9 +7,9 @@
 
 use std::sync::Mutex;
 
-use nativeview_abi::{xxh64, NvTextParagraphView, TextRunFlags, Xxh64Hasher};
+use nativeview_abi::{xxh64, NvTextParagraphView, Xxh64Hasher};
 
-use super::measure::{paragraph_run_variations, paragraph_runs, paragraph_text_str, run_font_family};
+use super::measure::{paragraph_run_features, paragraph_run_variations, paragraph_runs, paragraph_text_str, run_font_family};
 
 const CACHE_SETS: usize = 1024;
 const CACHE_SET_MASK: usize = CACHE_SETS - 1;
@@ -155,22 +155,10 @@ pub fn paragraph_view_layout_hash(paragraph: &NvTextParagraphView) -> u64 {
         } else {
             xxh64(fam.as_bytes(), 0)
         };
-        lh.update(&r.text_len.raw().to_le_bytes());
-        lh.update(&r.font_size.to_bits().to_le_bytes());
-        lh.update(&r.letter_spacing.to_bits().to_le_bytes());
-        lh.update(&r.line_height.to_bits().to_le_bytes());
-        lh.update_u64(fam_hash);
-        lh.update(&r.font_weight.to_le_bytes());
-        lh.update(&[
-            r.line_height_unit,
-            r.font_style,
-            r.vertical_align,
-            r.run_flags.raw() & TextRunFlags::NOWRAP.raw(),
-        ]);
-        lh.update(&r.font_variations.to_le_bytes());
-        for ax in paragraph_run_variations(paragraph, r) {
-            lh.update(&ax.tag.to_le_bytes());
-            lh.update(&ax.value.to_bits().to_le_bytes());
+        super::hash::update_run_layout_hash(&mut lh, r, fam_hash);
+        for st in paragraph_run_variations(paragraph, r).iter().chain(paragraph_run_features(paragraph, r)) {
+            lh.update(&st.tag.to_le_bytes());
+            lh.update(&st.value.to_bits().to_le_bytes());
         }
     }
     lh.digest()

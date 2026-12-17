@@ -33,18 +33,7 @@ pub(super) fn compute_paragraph_hashes(
                 .get(start..end)
                 .map_or(0, |b| xxh64(b, 0))
         };
-        lh.update(&r.text_len.raw().to_le_bytes());
-        lh.update(&r.font_size.to_bits().to_le_bytes());
-        lh.update(&r.letter_spacing.to_bits().to_le_bytes());
-        lh.update(&r.line_height.to_bits().to_le_bytes());
-        lh.update_u64(fam_hash);
-        lh.update(&r.font_weight.to_le_bytes());
-        lh.update(&[
-            r.line_height_unit,
-            r.font_style,
-            r.vertical_align,
-            r.run_flags.raw() & TextRunFlags::NOWRAP.raw(),
-        ]);
+        update_run_layout_hash(&mut lh, r, fam_hash);
     }
     let layout_hash = lh.digest();
 
@@ -57,6 +46,21 @@ pub(super) fn compute_paragraph_hashes(
         ph.update(&r.color.to_le_bytes());
         ph.update(&r.background.to_le_bytes());
         ph.update(&[r.text_decoration, r.run_flags.raw()]);
+        ph.update(&r.baseline_shift.to_bits().to_le_bytes());
     }
     (layout_hash, ph.digest())
+}
+
+/// Folds every measurement-relevant scalar of `r` (its family hashed as `fam_hash`) into `lh`;
+/// the font setting payloads are hashed by the caller.
+pub(super) fn update_run_layout_hash(lh: &mut Xxh64Hasher, r: &NvTextRun, fam_hash: u64) {
+    lh.update(&r.text_len.raw().to_le_bytes());
+    lh.update(&r.font_size.to_bits().to_le_bytes());
+    lh.update(&r.letter_spacing.to_bits().to_le_bytes());
+    lh.update(&r.line_height.to_bits().to_le_bytes());
+    lh.update_u64(fam_hash);
+    lh.update(&r.font_weight.to_le_bytes());
+    lh.update(&[r.line_height_unit, r.font_style, r.run_flags.raw() & TextRunFlags::NOWRAP.raw()]);
+    lh.update(&r.font_variations.to_le_bytes());
+    lh.update(&r.font_features.to_le_bytes());
 }

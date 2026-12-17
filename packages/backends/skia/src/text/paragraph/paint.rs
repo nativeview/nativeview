@@ -2,16 +2,13 @@
 //! [`SceneParagraph`]s.
 
 use cosmic_text::{Attrs, Stretch, Style, Weight};
-use nativeview_abi::{ColorRgba, NvFontVariationAxis, NvTextParagraphView, TextRunFlags};
+use nativeview_abi::{ColorRgba, NvFontSetting, NvTextParagraphView, TextRunFlags};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{paragraph_run_variations, paragraph_runs, paragraph_text_str, run_line_height_points};
-use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis};
+use nativeview_tables::font_settings::FontTag;
 use nativeview_tables::tables::TextDecoration;
 
-use super::{
-    build_paragraph_buffer_with_axes, effective_paragraph_align, vertical_align_shift,
-    SkiaParagraphGlyph, SkiaShapedParagraph,
-};
+use super::{build_paragraph_buffer, effective_paragraph_align, SkiaParagraphGlyph, SkiaShapedParagraph};
 use crate::gpu::text_blob::compute_varied_advance_deltas;
 use crate::retained::paragraph_arena::SceneParagraph;
 use crate::text::CosmicTextEngine;
@@ -23,7 +20,7 @@ use crate::text_cache::{
 #[inline]
 pub(super) fn apply_variation_attrs<'a>(
     mut attrs: Attrs<'a>,
-    axes: &[NvFontVariationAxis],
+    axes: &[NvFontSetting],
 ) -> Attrs<'a> {
     const TAG_WGHT: u32 = u32::from_be_bytes(*b"wght");
     const TAG_WDTH: u32 = u32::from_be_bytes(*b"wdth");
@@ -54,9 +51,9 @@ pub(super) fn apply_variation_attrs<'a>(
 }
 
 #[inline]
-fn effective_base_weight(run_weight: u16, axes: &[FontVariationAxis]) -> u16 {
+fn effective_base_weight(run_weight: u16, axes: &[NvFontSetting]) -> u16 {
     for ax in axes {
-        if ax.tag == FontAxisTag::WGHT && ax.value.is_finite() {
+        if ax.tag == FontTag::WGHT.to_be_u32() && ax.value.is_finite() {
             return ax.value.round().clamp(1.0, 1000.0) as u16;
         }
     }
@@ -73,7 +70,7 @@ fn adjust_line_glyphs_for_variations<'a, F>(
     out_xw: &mut Vec<(f32, f32)>,
 ) -> f32
 where
-    F: Fn(usize) -> (u16, &'a [FontVariationAxis]),
+    F: Fn(usize) -> (u16, &'a [NvFontSetting]),
 {
     out_xw.clear();
     out_xw.reserve(glyphs.len());
@@ -157,7 +154,7 @@ fn collect_line_span_rects(
             }
             let fg = ColorRgba::from_u32(run.color);
             let fs = sanitize_font_size(run.font_size);
-            let vshift = vertical_align_shift(run.vertical_align, fs);
+            let vshift = -run.baseline_shift;
             if !hidden && fg.a > 0 {
                 let thickness = (fs * 0.075).max(1.0);
                 let deco = TextDecoration::from_bits_truncate(run.text_decoration);
@@ -187,26 +184,8 @@ impl CosmicTextEngine {
     ) -> (f32, f32) {
         let text = paragraph_text_str(view);
         let runs = paragraph_runs(view);
-        let mut flat_axes: Vec<FontVariationAxis> = Vec::new();
-        let mut run_ranges: Vec<(usize, usize)> = Vec::with_capacity(runs.len());
-        for r in runs {
-            let start = flat_axes.len();
-            for ax in paragraph_run_variations(view, r) {
-                if let Some(tag) = FontAxisTag::from_be_u32(ax.tag)
-                    && let Some(axis) = FontVariationAxis::new(tag, ax.value)
-                {
-                    flat_axes.push(axis);
-                }
-            }
-            run_ranges.push((start, flat_axes.len()));
-        }
-        let lookup = |idx: usize| -> (u16, &[FontVariationAxis]) {
-            let w = runs.get(idx).map_or(400, |r| r.font_weight);
-            let slice = run_ranges
-                .get(idx)
-                .and_then(|&(s, e)| flat_axes.get(s..e))
-                .unwrap_or(&[]);
-            (w, slice)
+        let lookup = |idx: usize| -> (u16, &[NvFontSetting]) {
+            runs.get(idx).map_or((400, &[][..]), |r| (r.font_weight, paragraph_run_variations(view, r)))
         };
         let mut adj_xw = Vec::new();
         let mut max_line_w = 0.0f32;
@@ -273,28 +252,10 @@ impl CosmicTextEngine {
         let view = para.as_view();
         let wrap_w = wrap_width_from_rect(box_width);
         let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
-        let has_variations = !para.variations.is_empty();
-        let abi_axes: Vec<NvFontVariationAxis> = if has_variations {
-            para.variations
-                .iter()
-                .map(|ax| NvFontVariationAxis { tag: ax.tag.to_be_u32(), value: ax.value })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let has_variations = para.runs.iter().any(|r| r.font_var_len > 0);
         let buffer = {
             let mut font_system = self.lock_font_system();
-            build_paragraph_buffer_with_axes(&mut font_system, &view, wrap_w, |idx| {
-                if !has_variations {
-                    return &[];
-                }
-                let Some(&(start, len)) = para.run_variations.get(idx) else {
-                    return &[];
-                };
-                let s = start as usize;
-                let e = s.saturating_add(usize::from(len));
-                abi_axes.get(s..e).unwrap_or(&[])
-            })
+            build_paragraph_buffer(&mut font_system, &view, wrap_w)
         };
         let Some(buffer) = buffer else { return true; };
 
@@ -323,7 +284,7 @@ impl CosmicTextEngine {
                 if run.run_flags.contains(TextRunFlags::HIDDEN) { continue; }
                 let color = ColorRgba::from_u32(run.color);
                 if color.a == 0 { continue; }
-                let vshift = vertical_align_shift(run.vertical_align, sanitize_font_size(run.font_size));
+                let vshift = -run.baseline_shift;
                 let base_x = adj_slice.and_then(|s| s.get(g_idx).map(|&(x, _)| x)).unwrap_or(glyph.x);
                 let gx = align_x + base_x + glyph.font_size * glyph.x_offset;
                 let gy = layout_run.line_y + vshift + glyph.y - glyph.font_size * glyph.y_offset;
@@ -373,25 +334,22 @@ mod variation_shaping_tests {
             font_weight: 400,
             line_height_unit: NV_LINE_HEIGHT_AUTO,
             font_style: 0,
-            text_decoration: 0,
-            vertical_align: 0,
             run_flags: TextRunFlags::EMPTY,
-            _reserved: 0,
             font_variations: fv_id,
-            font_var_off: 0,
             font_var_len: var_len,
+            ..NvTextRun::default()
         };
         let narrow_axes = [
-            NvFontVariationAxis { tag: FontAxisTag::WGHT.to_be_u32(), value: 1.0 },
-            NvFontVariationAxis { tag: FontAxisTag::WDTH.to_be_u32(), value: 0.7 },
+            NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 1.0 },
+            NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 0.7 },
         ];
         let wide_axes = [
-            NvFontVariationAxis { tag: FontAxisTag::WGHT.to_be_u32(), value: 2.5 },
-            NvFontVariationAxis { tag: FontAxisTag::WDTH.to_be_u32(), value: 1.25 },
+            NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 2.5 },
+            NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 1.25 },
         ];
         let run_n = make_run(1, 2);
         let run_w = make_run(2, 2);
-        let view_for = |r: &NvTextRun, axes: &[NvFontVariationAxis]| NvTextParagraphView {
+        let view_for = |r: &NvTextRun, axes: &[NvFontSetting]| NvTextParagraphView {
             max_lines: 0,
             run_count: 1,
             text_align: 0,
@@ -404,9 +362,9 @@ mod variation_shaping_tests {
             text: NvStrSlice::from_str(text),
             font_families_slab: NvStrSlice::from_str(family),
             runs: r,
-            variations: axes.as_ptr(),
-            variation_count: axes.len() as u32,
-            _var_pad: 0,
+            font_settings: axes.as_ptr(),
+            font_setting_count: axes.len() as u32,
+            _pad: 0,
         };
         let v_narrow = view_for(&run_n, &narrow_axes);
         let v_wide = view_for(&run_w, &wide_axes);
@@ -419,7 +377,7 @@ mod variation_shaping_tests {
             "measure_paragraph_view must reflect wdth/wght axes: narrow={w_narrow}, wide={w_wide}"
         );
 
-        let make_para = |r: NvTextRun, axes: &[NvFontVariationAxis]| SceneParagraph {
+        let make_para = |r: NvTextRun, axes: &[NvFontSetting]| SceneParagraph {
             runs: vec![r],
             text: text.to_owned(),
             families: family.to_owned(),
@@ -440,14 +398,7 @@ mod variation_shaping_tests {
                 flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
                 _reserved: 0,
             },
-            variations: axes
-                .iter()
-                .map(|a| {
-                    let tag = FontAxisTag::from_be_u32(a.tag).expect("valid ASCII tag");
-                    FontVariationAxis::new(tag, a.value).expect("finite axis value")
-                })
-                .collect(),
-            run_variations: vec![(0, axes.len() as u16)],
+            font_settings: axes.to_vec(),
             ..SceneParagraph::default()
         };
         let mut shaped_n = SkiaShapedParagraph::default();

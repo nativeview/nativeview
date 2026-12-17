@@ -149,17 +149,17 @@ fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
 fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, NodeId, NodeStore, ResolvedRow, RowPatch};
-    use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+    use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
     use nativeview_tables::interaction::{InteractionState, StateStyleRule};
     use nativeview_tables::tables::{Interaction, StateRules, Typography};
     use nativeview_tables::StylePatchExt;
 
-    let base_vars = FontVariations::from_axes([
-        FontVariationAxis::new(FontAxisTag::OPSZ, 24.0).unwrap(),
-        FontVariationAxis::new(FontAxisTag::WGHT, 650.0).unwrap(),
+    let base_vars = FontVariations::new([
+        FontVariationAxis::new(FontTag::OPSZ, 24.0).unwrap(),
+        FontVariationAxis::new(FontTag::WGHT, 650.0).unwrap(),
     ]);
-    let hover_vars = FontVariations::from_axes([
-        FontVariationAxis::new(FontAxisTag::WGHT, 800.0).unwrap(),
+    let hover_vars = FontVariations::new([
+        FontVariationAxis::new(FontTag::WGHT, 800.0).unwrap(),
     ]);
 
     let mut store = NodeStore::new();
@@ -206,4 +206,54 @@ fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
         "hover CSS missing font-variation-settings: {}",
         ssr.style_css
     );
+}
+
+#[cfg(feature = "ssr")]
+#[test]
+fn ssr_emits_font_feature_settings_and_script_vertical_align_matching_core() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
+    use nativeview_tables::font_settings::{FontFeature, FontFeatures, FontTag};
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{Interaction, StateRules, TextContent, Typography, VerticalAlign};
+    use nativeview_tables::StylePatchExt;
+
+    let tabular = FontFeatures::new([FontFeature::on(FontTag::TNUM), FontFeature::on(FontTag::ZERO)]);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let [amount, cents, sized, sub, reset] = [(); 5].map(|_| tx.create());
+    tx.set_children(NodeId::ROOT, &[amount]);
+    tx.set_children(amount, &[cents, sized, sub, reset]);
+    tx.edit::<TextContent>(amount).text("£32");
+    tx.edit::<Typography>(amount).font_size(40.0).font_features(Some(&tabular));
+    tx.edit::<TextContent>(cents).text(".50");
+    tx.edit::<Typography>(cents).vertical_align(VerticalAlign::Super);
+    tx.edit::<TextContent>(sized).text("x");
+    tx.edit::<Typography>(sized).vertical_align(VerticalAlign::Super).font_size(10.0);
+    tx.edit::<TextContent>(sub).text("2");
+    tx.edit::<Typography>(sub).vertical_align(VerticalAlign::Sub);
+    tx.edit::<TextContent>(reset).text("0");
+    tx.edit::<Typography>(reset).font_features(None);
+    tx.edit::<Interaction>(reset).state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+        InteractionState::HOVER,
+        RowPatch::new().vertical_align(VerticalAlign::Super),
+    )])));
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let css = web.render_ssr(&store).style_css;
+    for expected in [
+        "font-feature-settings:\"tnum\" 1, \"zero\" 1;",
+        // Inherited size: shrink by the core scale, shift in the node's own (scaled) em.
+        "vertical-align:0.5em;font-size:0.6em;",
+        // Explicit size: the shift is a fraction of the parent's 40px.
+        "vertical-align:12px;",
+        "vertical-align:-0.25em;font-size:0.6em;",
+        "font-feature-settings:normal;",
+    ] {
+        assert!(css.contains(expected), "missing `{expected}` in {css}");
+    }
+    assert_eq!(VerticalAlign::SUPER_SHIFT_EM / VerticalAlign::SCRIPT_FONT_SCALE, 0.5);
 }

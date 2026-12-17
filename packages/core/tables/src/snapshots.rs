@@ -355,10 +355,12 @@ fn apply_layout_ext_words(
 
 /// Stack buffer size for one `Visual` row (and its write mask) in patch snapshots.
 pub const VISUAL_WORDS_MAX: usize = 24;
+/// Stack buffer size for one `Typography` row (and its write mask) in patch snapshots.
+pub const TYPOGRAPHY_WORDS_MAX: usize = 17;
 
 const _: () = {
     assert!(Visual::DESC.words() <= VISUAL_WORDS_MAX);
-    assert!(Typography::DESC.words() <= 16);
+    assert!(Typography::DESC.words() <= TYPOGRAPHY_WORDS_MAX);
     assert!(Layout::DESC.words() <= 32);
     assert!(GridItem::DESC.words() <= 8);
     assert!(Transform::DESC.words() <= 8);
@@ -402,8 +404,8 @@ fn apply_to_visual<P: PatchSource>(patch: &P, style: &mut VisualSnapshot) {
     let mut vm = [0u32; VISUAL_WORDS_MAX];
     vw[..vn].copy_from_slice(Visual::DESC.defaults);
     let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
-    let mut tw = [0u32; 16];
-    let mut tm = [0u32; 16];
+    let mut tw = [0u32; TYPOGRAPHY_WORDS_MAX];
+    let mut tm = [0u32; TYPOGRAPHY_WORDS_MAX];
     tw[..tn].copy_from_slice(Typography::DESC.defaults);
     let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
     apply_visual_and_typo_words(&vw[..vn], &vm[..vn], has_v, &tw[..tn], &tm[..tn], has_t, style);

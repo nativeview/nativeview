@@ -5,7 +5,7 @@ use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 
 pub use super::list_marker::{GeneratedText, ListStylePosition, ListStyleType};
 pub use super::text_transform::TextTransform;
-use crate::font_variation::FontVariations;
+use crate::font_settings::{FontFeatures, FontVariations};
 
 
 /// Font slant style (CSS `font-style`).
@@ -108,6 +108,34 @@ pub enum VerticalAlign {
     TextTop = 6,
     /// Align element bottom with parent font bottom.
     TextBottom = 7,
+}
+
+impl VerticalAlign {
+    /// Font-size multiplier a synthesized superscript or subscript applies to the size it
+    /// inherits (an explicit `font_size` on the same node wins).
+    pub const SCRIPT_FONT_SCALE: f32 = 0.6;
+    /// Baseline raise of [`Self::Super`] in em of the parent font size.
+    pub const SUPER_SHIFT_EM: f32 = 0.3;
+    /// Baseline drop of [`Self::Sub`] in em of the parent font size.
+    pub const SUB_SHIFT_EM: f32 = 0.15;
+
+    /// `true` for [`Self::Super`] and [`Self::Sub`], which core resolves into a smaller size and a
+    /// baseline shift for text.
+    #[inline]
+    pub const fn is_script(self) -> bool {
+        matches!(self, Self::Super | Self::Sub)
+    }
+
+    /// Baseline shift (logical points, positive raises) this value adds over a parent whose font
+    /// size is `parent_font_size`.
+    #[inline]
+    pub fn baseline_shift(self, parent_font_size: f32) -> f32 {
+        match self {
+            Self::Super => parent_font_size * Self::SUPER_SHIFT_EM,
+            Self::Sub => -parent_font_size * Self::SUB_SHIFT_EM,
+            _ => 0.0,
+        }
+    }
 }
 
 /// CSS `user-select` behavior for non-editable text nodes (inherited through [`Typography`]).
@@ -230,6 +258,10 @@ pub struct Typography {
     /// `font-variation-settings`).
     #[effect(measure)]
     pub font_variations: Res<FontVariations>,
+    /// Inherited OpenType feature settings (`nv.res.font_features`; CSS `font-feature-settings`).
+    /// A node that sets them replaces the inherited list as a whole.
+    #[effect(measure)]
+    pub font_features: Res<FontFeatures>,
     /// Inherited marker counter style of list items (CSS `list-style-type`).
     #[effect(measure)]
     pub list_style_type: ListStyleType,
@@ -252,7 +284,7 @@ pub struct Typography {
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 16);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 17);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]
@@ -295,26 +327,6 @@ pub fn resolve_inherited_font_explicit(
         cur = store.parent(n).filter(|&p| p != n);
     }
     (font_size, font_weight)
-}
-
-/// Resolves the nearest explicitly set inherited `Typography::font_variations` resource id for
-/// `id` by walking up the ancestor chain (0-alloc; returns `ResourceId::NONE` if unset).
-#[inline]
-pub fn resolve_inherited_font_variations(
-    store: &nativeview_store::NodeStore,
-    id: nativeview_store::NodeId,
-) -> nativeview_store::ResourceId {
-    let mut cur = Some(id);
-    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
-        let Some(n) = cur else { break };
-        if let Some(row) = store.try_row::<Typography>(n)
-            && row.is_font_variations_explicit()
-        {
-            return row.font_variations();
-        }
-        cur = store.parent(n).filter(|&p| p != n);
-    }
-    nativeview_store::ResourceId::NONE
 }
 
 /// Resolves the inherited `(text_overflow, text_overflow_token)` of `id` by walking up the

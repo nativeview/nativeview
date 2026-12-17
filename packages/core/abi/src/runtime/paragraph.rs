@@ -118,25 +118,26 @@ const _: () = {
     );
 };
 
-/// One OpenType variable-font axis coordinate `(tag, value)` (8 bytes, `align = 4`, zero padding),
-/// borrowed in [`NvTextParagraphView::variations`].
+/// One OpenType setting `(tag, value)` (8 bytes, `align = 4`, zero padding) in
+/// [`NvTextParagraphView::font_settings`]: a variable-font axis coordinate or a feature value
+/// (an exact integer: `0` off, `1` on, `n` alternate index).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
 #[nativeview_abi(size = 8)]
-pub struct NvFontVariationAxis {
-    /// Big-endian 4-byte ASCII OpenType axis tag (e.g. `0x7767_6874` for `"wght"`).
+pub struct NvFontSetting {
+    /// Big-endian 4-byte ASCII OpenType tag (e.g. `0x7767_6874` for `"wght"`).
     #[nativeview_abi(offset = 0)]
     pub tag: u32,
-    /// Finite OpenType axis coordinate value.
+    /// Finite axis coordinate or integral feature value.
     #[nativeview_abi(offset = 4)]
     pub value: f32,
 }
 
-/// One styled UTF-8 text run inside a compiled paragraph (56 bytes, `align = 4`, zero pointers,
+/// One styled UTF-8 text run inside a compiled paragraph (68 bytes, `align = 4`, zero pointers,
 /// zero padding).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 56)]
+#[nativeview_abi(size = 68)]
 pub struct NvTextRun {
     /// UTF-8 byte offset within paragraph text.
     #[nativeview_abi(offset = 0, c_type = "NvArenaOffset")]
@@ -180,24 +181,35 @@ pub struct NvTextRun {
     /// `NV_TEXT_DECORATION_*` bitflags.
     #[nativeview_abi(offset = 44)]
     pub text_decoration: u8,
-    /// `NV_VERTICAL_ALIGN_*`.
-    #[nativeview_abi(offset = 45)]
-    pub vertical_align: u8,
     /// `NV_TEXT_RUN_FLAG_*` bitflags.
-    #[nativeview_abi(offset = 46, c_type = "u8")]
+    #[nativeview_abi(offset = 45, c_type = "u8")]
     pub run_flags: TextRunFlags,
     /// Must be `0`.
-    #[nativeview_abi(offset = 47)]
-    pub _reserved: u8,
+    #[nativeview_abi(offset = 46)]
+    pub _reserved: u16,
     /// Resolved inherited `nv.res.font_variations` `ResourceId` (`0` = normal/none).
     #[nativeview_abi(offset = 48)]
     pub font_variations: u32,
-    /// Start element index into [`NvTextParagraphView::variations`] (`0` when `font_var_len == 0`).
+    /// Start index of the run's axes in [`NvTextParagraphView::font_settings`].
     #[nativeview_abi(offset = 52)]
     pub font_var_off: u16,
-    /// Number of [`NvFontVariationAxis`] elements in [`NvTextParagraphView::variations`].
+    /// Number of the run's axes in [`NvTextParagraphView::font_settings`].
     #[nativeview_abi(offset = 54)]
     pub font_var_len: u16,
+    /// Resolved inherited `nv.res.font_features` `ResourceId` (`0` = normal/none).
+    #[nativeview_abi(offset = 56)]
+    pub font_features: u32,
+    /// Start index of the run's features in [`NvTextParagraphView::font_settings`].
+    #[nativeview_abi(offset = 60)]
+    pub font_feat_off: u16,
+    /// Number of the run's features in [`NvTextParagraphView::font_settings`].
+    #[nativeview_abi(offset = 62)]
+    pub font_feat_len: u16,
+    /// Baseline shift in logical points, positive raises (`vertical-align: super | sub`, resolved
+    /// in core so every host paints and measures the same offset). Paint-only: the line box keeps
+    /// its unshifted metrics.
+    #[nativeview_abi(offset = 64)]
+    pub baseline_shift: f32,
 }
 
 /// Compact published descriptor for one compiled paragraph root (40 bytes, `align = 4`, zero
@@ -314,11 +326,11 @@ pub struct NvTextParagraphView {
     pub font_families_slab: NvStrSlice,
     /// Borrowed slice of `run_count` [`NvTextRun`] entries.
     pub runs: *const NvTextRun,
-    /// Borrowed flat slice of `variation_count` [`NvFontVariationAxis`] entries referenced by
-    /// `NvTextRun::font_var_{off,len}` (null when `variation_count == 0`).
-    pub variations: *const NvFontVariationAxis,
-    /// Element count of `variations`.
-    pub variation_count: u32,
+    /// Borrowed flat slice of `font_setting_count` [`NvFontSetting`] entries referenced by
+    /// `NvTextRun::font_{var,feat}_{off,len}` (null when `font_setting_count == 0`).
+    pub font_settings: *const NvFontSetting,
+    /// Element count of `font_settings`.
+    pub font_setting_count: u32,
     /// Must be `0`.
-    pub _var_pad: u32,
+    pub _pad: u32,
 }
