@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web packer refuses glue that cannot load its WASM
+
+- `pack_web_bundle` now fails when the primary entry has a WASM input but no `new URL('<stem>_bg.wasm', import.meta.url)` to rewrite. `wasm_bindgen_cli_support::Bindgen::new()` defaults to `omit_default_module_path(true)` (the `wasm-bindgen` CLI does not). Glue generated that way packed without an error, and a bare `init()` then called `WebAssembly.instantiate(undefined)`, so no page using it started. The error names `Bindgen::omit_default_module_path(false)`.
+- Tests (`nativeview-web-pack` `bindgen_init`): the loader that `wasm-bindgen` 0.2.130 emits for `--target web`, bundled with and without minification and split chunks, makes a bare `init()` fetch the hashed `.wasm` in Node. Packing the same glue without the default URL fails.
+
 ## Native controls switch when the host reports late (reactive presentation)
 
 - `Select`, `SegmentedControl`, `Switch`, `Checkbox`, `Slider`, `Stepper`, `Button`, `DatePicker` and `TimePicker` decided native vs drawn once at mount. A host environment arriving after the first frame (an `nv://pair` session whose host connects later, a host that reports late), a reactive `PresentationPolicyProvider` policy or a reactive `presentation` prop left mounted controls as they were.

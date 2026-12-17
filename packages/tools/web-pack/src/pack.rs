@@ -286,6 +286,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         &opts.out_dir,
         assets_subdir,
         &entry_js_opts,
+        input.wasm.is_some(),
         opts.precompress,
         opts.emit_sri,
         cache.as_ref(),
@@ -305,6 +306,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
             &opts.out_dir,
             assets_subdir,
             &chunk_js_opts,
+            false,
             opts.precompress,
             opts.emit_sri,
             cache.as_ref(),
@@ -434,12 +436,28 @@ fn emit_js_asset(
     out_dir: &Path,
     assets_subdir: &str,
     js_opts: &JsBundleOptions,
+    loads_wasm: bool,
     precompress: bool,
     emit_sri: bool,
     cache: Option<&BuildCache>,
     stats: &mut CacheStats,
 ) -> Result<(AssetRecord, usize), PackError> {
     let bundled = bundle_esm_entry(js_src, js_opts)?;
+    // The hashed `.wasm` is reachable only through the rewritten default URL: an entry without
+    // one (e.g. `wasm_bindgen_cli_support::Bindgen::new()`, whose default omits it) would ship a
+    // bare `init()` that fetches nothing.
+    if loads_wasm
+        && bundled.wasm_urls_rewritten == 0
+        && let Some(rw) = &js_opts.wasm_rewrite
+    {
+        return Err(PackError::Message(format!(
+            "{} never references `new URL('{}', import.meta.url)`, so `init()` cannot find the \
+             packed WASM; generate the glue with wasm-bindgen's default module path \
+             (`Bindgen::omit_default_module_path(false)`)",
+            js_src.display(),
+            rw.from_filename,
+        )));
+    }
     let stem = js_src
         .file_stem()
         .and_then(|s| s.to_str())
