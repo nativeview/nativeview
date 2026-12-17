@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 #[cfg(target_arch = "wasm32")]
 use nativeview_abi::InteractionEvent;
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};
 use nativeview_accessibility::{AriaSortDirection, SetSemantics, TableSemantics};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 #[cfg(target_arch = "wasm32")]
 use nativeview_tables::tables::Interaction;
-use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap};
+use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap, TextAlign};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
@@ -72,6 +72,23 @@ fn wasm_button_keydown(action: impl Fn() + 'static) -> ModifierList {
     })
 }
 
+/// Width of the right-aligned latency column, shared by its header and every row.
+const LATENCY_COLUMN_PX: f32 = 150.0;
+
+/// Layout of table column `col` (0-based), shared by the header row and every data row so the
+/// cells of one column line up: Service and Status split the remaining width, Latency is a fixed
+/// right-aligned column.
+fn column_style(col: usize) -> TypedStyle {
+    if col < 2 {
+        TypedStyle::new().flex_1()
+    } else {
+        TypedStyle::new()
+            .flex_basis_px(LATENCY_COLUMN_PX)
+            .flex_shrink(0.0)
+            .text_align(TextAlign::End)
+    }
+}
+
 fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyView {
     let aria_row = u32::try_from(row_idx + 2).unwrap_or(2);
     let row_test_id = format!("a11y-table-row-{row_idx}");
@@ -116,7 +133,7 @@ fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyVi
                 with: col1_meta,
                 style: move || {
                     let t = use_theme();
-                    TypedStyle::new().font_size(12.0).color(t.text.primary)
+                    column_style(0).font_size(12.0).color(t.text.primary)
                 },
             )
             Text(
@@ -126,7 +143,7 @@ fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyVi
                 with: col2_meta,
                 style: move || {
                     let t = use_theme();
-                    TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                    column_style(1).font_size(12.0).color(t.text.secondary)
                 },
             )
             Text(
@@ -136,7 +153,7 @@ fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyVi
                 with: col3_meta,
                 style: move || {
                     let t = use_theme();
-                    TypedStyle::new().font_size(12.0).color(t.text.primary)
+                    column_style(2).font_size(12.0).color(t.text.primary)
                 },
             )
         }
@@ -210,6 +227,7 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                     let t = use_theme();
                     TypedStyle::col()
                         .width_pct(100.0)
+                        .min_height_pct(100.0)
                         .max_width_px(760.0)
                         .padding(18.0)
                         .gap(14.0)
@@ -428,7 +446,7 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                             with: svc_col_meta,
                             style: move || {
                                 let t = use_theme();
-                                TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                                column_style(0).font_size(12.0).color(t.text.secondary)
                             },
                         )
                         Text(
@@ -440,7 +458,7 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                             with: status_col_meta,
                             style: move || {
                                 let t = use_theme();
-                                TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                                column_style(1).font_size(12.0).color(t.text.secondary)
                             },
                         )
                         Node(
@@ -449,7 +467,10 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                                 .role(AriaRole::ColumnHeader)
                                 .label("Latency (ms)"),
                             with: latency_col_meta,
-                            style: TypedStyle::row().align(FlexAlign::Center),
+                            style: column_style(2)
+                                .flex_direction(FlexDirection::Row)
+                                .align(FlexAlign::Center)
+                                .justify(FlexJustify::FlexEnd),
                         ) {
                             Button(
                                 test_id: "a11y-col-latency-sort",

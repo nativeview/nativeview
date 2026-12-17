@@ -86,7 +86,7 @@ pub const TRIGGER_OPTIONS: [TriggerOption; 4] = [
     },
     TriggerOption {
         test_id: "trigger-snap",
-        label: "Snap (Reserved)",
+        label: "Snap",
         trigger: HapticTrigger::Snap,
     },
 ];

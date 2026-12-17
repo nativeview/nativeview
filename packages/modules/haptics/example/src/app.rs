@@ -167,7 +167,8 @@ pub fn HapticsShowcaseApp() -> impl View {
                     let theme = use_theme();
                     TypedStyle::col()
                         .width_pct(100.0)
-                        .max_width_px(740.0)
+                        .min_height_pct(100.0)
+                        .max_width_px(760.0)
                         .padding(16.0)
                         .gap(12.0)
                         .bg(theme.surface.base)

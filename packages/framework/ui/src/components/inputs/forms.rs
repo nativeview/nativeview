@@ -17,9 +17,11 @@ use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 #[cfg(feature = "toggle")]
 use nativeview_view::table_value;
+#[cfg(feature = "checkbox")]
+use nativeview_view::Text;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
-    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View,
+    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, View,
 };
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
