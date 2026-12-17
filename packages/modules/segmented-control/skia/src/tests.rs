@@ -7,7 +7,7 @@ use nativeview_segmented_control::{
     SegmentOptionItem, SegmentedControlValue, SegmentedOptions, segmented_control_event_index,
 };
 use nativeview_store::{ChangeSet, Length};
-use nativeview_tables::tables::{Display, Layout, TextContent};
+use nativeview_tables::tables::{Direction, Display, Layout, TextContent};
 
 use super::*;
 

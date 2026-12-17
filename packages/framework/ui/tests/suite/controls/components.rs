@@ -787,7 +787,6 @@ struct DynTab {
 
 #[test]
 fn tabs_keyed_reorder_middle_insert_unmount_and_disabled_follow_live_tree() {
-    use nativeview_reactive::{LocalSignal, ReadSignal, Signal};
     use nativeview_view::{For, Prop};
 
     let mut h = UiHarness::new(|| {
