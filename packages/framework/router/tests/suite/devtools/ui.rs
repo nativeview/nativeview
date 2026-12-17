@@ -18,10 +18,11 @@ use nativeview_router::{
 };
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::{Node, ReactiveSurface, Text};
 
-use super::{decode_frame_texts, find_by_test_id, make_inspect_ctx, store_texts, TestRoute};
+use super::{decode_frame_texts, find_by_test_id, make_inspect_ctx, TestRoute};
 
 #[test]
 fn plugin_surface_view_nv02_roundtrip_drives_back_forward_jump_pop_modal_and_clear_log() {
@@ -68,7 +69,7 @@ fn plugin_surface_view_nv02_roundtrip_drives_back_forward_jump_pop_modal_and_cle
     });
     host.reconcile(FrameId(1));
 
-    let texts = store_texts(host.store());
+    let texts = live_texts(host.store());
     assert!(texts.iter().any(|t| t == "/login"), "texts: {texts:?}");
     assert!(texts.iter().any(|t| t == "Depth: 3"), "texts: {texts:?}");
     assert!(texts.iter().any(|t| t == "Modals: 2"), "texts: {texts:?}");
@@ -114,7 +115,7 @@ fn plugin_surface_view_nv02_roundtrip_drives_back_forward_jump_pop_modal_and_cle
     click_and_apply(&mut host, &mut plugin, "nv-router-dt-back");
     assert_eq!(router.borrow().cursor(), 1);
     assert!(router.borrow().can_go_forward());
-    let texts = store_texts(host.store());
+    let texts = live_texts(host.store());
     assert!(
         texts.iter().any(|t| t == "/issues/42?tab=comments"),
         "after Back: {texts:?}"
@@ -134,29 +135,29 @@ fn plugin_surface_view_nv02_roundtrip_drives_back_forward_jump_pop_modal_and_cle
     // 2. Click Forward -> returns to /login!
     click_and_apply(&mut host, &mut plugin, "nv-router-dt-forward");
     assert_eq!(router.borrow().cursor(), 2);
-    assert!(store_texts(host.store()).iter().any(|t| t == "/login"));
+    assert!(live_texts(host.store()).iter().any(|t| t == "/login"));
 
     // 3. Click History Stack entry #0 -> jumps directly to `/` (Home)!
     click_and_apply(&mut host, &mut plugin, "nv-router-dt-history-0");
     assert_eq!(router.borrow().cursor(), 0);
     assert_eq!(router.borrow().current_route(), &TestRoute::Home);
-    assert!(store_texts(host.store()).iter().any(|t| t == "Home"));
+    assert!(live_texts(host.store()).iter().any(|t| t == "Home"));
 
     // 4. Click Pop Modal & inline Dismiss button -> dismisses both modals!
     click_and_apply(&mut host, &mut plugin, "nv-router-dt-pop-modal");
     assert_eq!(router.borrow().modals().len(), 1);
-    assert!(store_texts(host.store()).iter().any(|t| t == "Modals: 1"));
+    assert!(live_texts(host.store()).iter().any(|t| t == "Modals: 1"));
 
     click_and_apply(&mut host, &mut plugin, "nv-router-dt-modal-dismiss");
     assert!(router.borrow().modals().is_empty());
-    assert!(store_texts(host.store())
+    assert!(live_texts(host.store())
         .iter()
         .any(|t| t == "No active modals."));
 
     // 5. Click Clear Log -> clears event ring buffer and renders empty state!
     click_and_apply(&mut host, &mut plugin, "nv-router-dt-clear-log");
     assert!(router.borrow().event_log().is_empty());
-    assert!(store_texts(host.store())
+    assert!(live_texts(host.store())
         .iter()
         .any(|t| t == "No navigation events recorded yet."));
 
@@ -173,7 +174,7 @@ fn plugin_surface_view_nv02_roundtrip_drives_back_forward_jump_pop_modal_and_cle
         frame_slot.get().unwrap().set(Some(polled));
     });
     host.reconcile(FrameId(frame_no));
-    assert!(store_texts(host.store())
+    assert!(live_texts(host.store())
         .iter()
         .any(|t| t == "/docs/polled"));
 }
@@ -334,7 +335,7 @@ fn node_inspector_and_live_router_provider_with_devtools_integrate_with_agent() 
 
     let _ = app_surface.poll_work(Waker::noop());
     app_surface.reconcile(FrameId(2));
-    assert!(store_texts(app_surface.store())
+    assert!(live_texts(app_surface.store())
         .iter()
         .any(|t| t == "Docs: from-devtools"));
 }

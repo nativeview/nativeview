@@ -50,7 +50,7 @@ harness = false
 
 [dev-dependencies]
 nativeview-store = { workspace = true }
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 
 [lints]
 workspace = true

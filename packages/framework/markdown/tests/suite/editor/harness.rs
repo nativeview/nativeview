@@ -11,7 +11,8 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_markdown::{MarkdownInput, TextSelection, markdown_shortcut_modifier};
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{Accessibility, AccessibilityRef, AriaRelations, TextContent};
+use nativeview_tables::tables::{Accessibility, AccessibilityRef, AriaRelations};
+use nativeview_test_support::text::{TextScope, subtree_texts};
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{ReactiveSurface, View};
@@ -204,16 +205,7 @@ impl Harness {
     }
 
     pub(super) fn text_of(&self, test_id: &str) -> String {
-        let mut out = String::new();
-        let mut stack = vec![self.id(test_id)];
-        while let Some(id) = stack.pop() {
-            if let Some(t) = self.store().try_row::<TextContent>(id) {
-                out.push_str(t.text());
-                out.push('|');
-            }
-            stack.extend(self.store().children(id).iter().rev());
-        }
-        out
+        subtree_texts(self.store(), self.id(test_id), TextScope::All).join("|")
     }
 }
 

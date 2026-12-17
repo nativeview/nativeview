@@ -37,7 +37,7 @@ js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 minicbor = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }

@@ -51,7 +51,7 @@ harness = false
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 
 [lints]
 workspace = true

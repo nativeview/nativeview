@@ -18,7 +18,8 @@ use nativeview_rpc::{
     RpcStatus, Tag64, Transport, TransportError,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::has_live_text;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -52,12 +53,6 @@ fn make_ctx(store: &NodeStore) -> PluginInspectContext<'_> {
         selected_node: None,
         dark_mode: true,
     }
-}
-
-fn store_has_text(store: &NodeStore, expected: &str) -> bool {
-    store
-        .live_nodes()
-        .any(|id| store.try_row::<TextContent>(id).is_some_and(|t| t.text() == expected))
 }
 
 fn click_test_id(
@@ -244,17 +239,17 @@ fn query_devtools_plugin_headless_and_ui_roundtrip() {
     });
     host.reconcile(FrameId(1));
 
-    assert!(store_has_text(host.store(), "Total: 3"));
-    assert!(store_has_text(host.store(), "Fresh: 3"));
-    assert!(store_has_text(host.store(), "Stale: 0"));
+    assert!(has_live_text(host.store(), "Total: 3"));
+    assert!(has_live_text(host.store(), "Fresh: 3"));
+    assert!(has_live_text(host.store(), "Stale: 0"));
 
     // 1. Click per-entry 1-click Invalidate button for h1!
     let h1_btn_id = format!("nv-query-invalidate-{}", pack_query_handle_id(h1));
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, &h1_btn_id, 2);
     assert!(client.read::<Users>(h1).is_invalidated);
     assert!(!client.read::<Users>(h2).is_invalidated);
-    assert!(store_has_text(host.store(), "Fresh: 2"));
-    assert!(store_has_text(host.store(), "Stale: 1"));
+    assert!(has_live_text(host.store(), "Fresh: 2"));
+    assert!(has_live_text(host.store(), "Stale: 1"));
 
     // 2. Click Invalidate All button in mirrored UI!
     click_test_id(
@@ -267,8 +262,8 @@ fn query_devtools_plugin_headless_and_ui_roundtrip() {
         3,
     );
     assert!(client.read::<Users>(h2).is_invalidated);
-    assert!(store_has_text(host.store(), "Fresh: 0"));
-    assert!(store_has_text(host.store(), "Stale: 3"));
+    assert!(has_live_text(host.store(), "Fresh: 0"));
+    assert!(has_live_text(host.store(), "Stale: 3"));
 
     // 3. Advance clock past gc_time_ms and click GC Sweep button in mirrored UI!
     clock.advance(2_000);
@@ -282,7 +277,7 @@ fn query_devtools_plugin_headless_and_ui_roundtrip() {
         4,
     );
     assert_eq!(client.live_slot_count(), 2);
-    assert!(store_has_text(host.store(), "Total: 2"));
+    assert!(has_live_text(host.store(), "Total: 2"));
 
     // 4. Re-seed fresh data, then test headless `invalidate_tag` (by static tag name AND hex) and `gc_sweep`.
     client.set_query_data::<Users>(&10, 101).unwrap();

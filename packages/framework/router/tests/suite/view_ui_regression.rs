@@ -16,8 +16,7 @@ use nativeview_reactive::{
     current_scope_id, current_surface_waker, register_drain_hook, SurfaceWaker,
 };
 use nativeview_router::view_ui::prelude::*;
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::{Node, ReactiveSurface, Text};
 
 define_routes! {
@@ -39,22 +38,6 @@ define_routes! {
 enum AppTab {
     Home,
     Docs,
-}
-
-fn collect_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
-        if !row.is_live() {
-            continue;
-        }
-        let id = NodeId::new(idx as u32, row.generation);
-        if let Some(t) = store.try_row::<TextContent>(id)
-            && !t.text().is_empty()
-        {
-            out.push(t.text().to_owned());
-        }
-    }
-    out
 }
 
 fn surface_push(surface: &mut ReactiveSurface, nav: Navigator<ViewRoute>, route: ViewRoute) {
@@ -145,7 +128,7 @@ fn view_router_popstate_drain_hook_wakes_and_handles_outside_runtime() {
     );
     let _ = surface.reconcile(FrameId(3));
     assert!(
-        collect_texts(surface.store())
+        live_texts(surface.store())
             .iter()
             .any(|t| t == "POP:/"),
         "deferred popstate drain hook must transition back to Home"
@@ -167,7 +150,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
     });
     let _ = s_cold.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_cold.store())
+        live_texts(s_cold.store())
             .iter()
             .any(|t| t == "COLD:/login"),
         "cold load must apply guard redirect"
@@ -184,7 +167,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
     });
     let _ = s_url_redir.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_url_redir.store())
+        live_texts(s_url_redir.store())
             .iter()
             .any(|t| t == "URL:/login")
     );
@@ -201,7 +184,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
     });
     let _ = s_url_block.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_url_block.store())
+        live_texts(s_url_block.store())
             .iter()
             .any(|t| t == "BLK:/")
     );
@@ -222,7 +205,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
         .expect("load profile snapshot");
     let _ = s_rehyd_redir.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_rehyd_redir.store())
+        live_texts(s_rehyd_redir.store())
             .iter()
             .any(|t| t == "RH:/login")
     );
@@ -241,7 +224,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
         .expect("load admin snapshot");
     let _ = s_rehyd_block.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_rehyd_block.store())
+        live_texts(s_rehyd_block.store())
             .iter()
             .any(|t| t == "RHB:/")
     );
@@ -264,7 +247,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
     });
     let _ = s_tabs_cold.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_tabs_cold.store())
+        live_texts(s_tabs_cold.store())
             .iter()
             .any(|t| t == "TCOLD:/login")
     );
@@ -305,7 +288,7 @@ fn view_router_and_tabs_enforce_guards_on_initial_load_browser_url_and_rehydrati
         .expect("load tabs admin snapshot");
     let _ = s_tabs_rehyd.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_tabs_rehyd.store())
+        live_texts(s_tabs_rehyd.store())
             .iter()
             .any(|t| t == "TRH:/")
     );
@@ -323,7 +306,7 @@ fn view_router_history_preserves_anchor_on_cold_load_and_honors_home_snapshot() 
     });
     let _ = s_anchor.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_anchor.store())
+        live_texts(s_anchor.store())
             .iter()
             .any(|t| t == "ANC:/docs/guide")
     );
@@ -357,7 +340,7 @@ fn view_router_history_preserves_anchor_on_cold_load_and_honors_home_snapshot() 
         .expect("load Home snapshot");
     let _ = s_restore.reconcile(FrameId(1));
     assert!(
-        collect_texts(s_restore.store())
+        live_texts(s_restore.store())
             .iter()
             .any(|t| t == "REST:/"),
         "snapshot restoring Home must win over stale browser URL /settings/profile"
@@ -431,7 +414,7 @@ fn view_tabs_snapshot_rehydration_preserves_active_tab_and_home_stack() {
     .expect("load tabs snapshot");
     let _ = s2.reconcile(FrameId(1));
 
-    let texts = collect_texts(s2.store());
+    let texts = live_texts(s2.store());
     assert!(texts.iter().any(|t| t == "ATAB:Docs"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "TAB:/docs/advanced"), "{texts:?}");
 
@@ -441,7 +424,7 @@ fn view_tabs_snapshot_rehydration_preserves_active_tab_and_home_stack() {
         tabs2.select_tab(AppTab::Home).expect("switch back to Home");
     });
     let _ = s2.reconcile(FrameId(2));
-    let texts2 = collect_texts(s2.store());
+    let texts2 = live_texts(s2.store());
     assert!(texts2.iter().any(|t| t == "ATAB:Home"), "{texts2:?}");
     assert!(
         texts2.iter().any(|t| t == "TAB:/"),

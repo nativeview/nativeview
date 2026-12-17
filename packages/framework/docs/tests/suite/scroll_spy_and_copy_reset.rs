@@ -16,9 +16,10 @@ use nativeview_docs::{
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_host_services::ServiceSlots;
 use nativeview_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
-use nativeview_tables::tables::{Scroll, TextContent};
+use nativeview_tables::tables::Scroll;
 use nativeview_tables::TestIdExt;
 use nativeview_view::ReactiveSurface;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 fn multi_heading_source() -> SiteSource {
@@ -161,19 +162,7 @@ impl DocsHarness {
     }
 
     fn collect_text(&self, id: NodeId) -> String {
-        let mut out = String::new();
-        self.collect_text_rec(id, &mut out);
-        out
-    }
-
-    fn collect_text_rec(&self, id: NodeId, out: &mut String) {
-        let store = self.surface.store();
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &child in store.children(id) {
-            self.collect_text_rec(child, out);
-        }
+        subtree_text(self.surface.store(), id, TextScope::All)
     }
 
     fn root_attr(&self, key: &str) -> Option<String> {

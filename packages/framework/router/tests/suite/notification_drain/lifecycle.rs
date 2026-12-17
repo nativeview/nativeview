@@ -10,7 +10,7 @@ use nativeview_reactive::Signal;
 use nativeview_view::Show;
 
 use super::*;
-use crate::view_ui::collect_texts;
+use nativeview_test_support::text::live_texts;
 
 #[test]
 fn remount_at_the_same_binding_revision_drains_entries_queued_while_unmounted() {
@@ -90,7 +90,7 @@ fn hooks_see_navigation_contexts_on_service_slots_cold_mount() {
     });
     let _ = surface.reconcile(FrameId(1));
     assert_eq!(*seen.borrow(), [(NotifRoute::Home, 1)]);
-    assert!(collect_texts(surface.store()).contains(&"R:/orders/9".to_owned()));
+    assert!(live_texts(surface.store()).contains(&"R:/orders/9".to_owned()));
 
     // Tabs: both `use_router()` and `use_tab_navigator()` resolve inside the hook.
     show_and_click(&mem, "cold-tab", "myapp://app/chats/10");
@@ -118,7 +118,7 @@ fn hooks_see_navigation_contexts_on_service_slots_cold_mount() {
     });
     let _ = tabs.reconcile(FrameId(1));
     assert_eq!(tabs_seen.get(), Some((true, true)));
-    assert!(collect_texts(tabs.store()).contains(&"T:/chats/10".to_owned()));
+    assert!(live_texts(tabs.store()).contains(&"T:/chats/10".to_owned()));
 }
 
 /// Backend whose `poll_events()` returns `count` records at once (more than any OS queue holds).
@@ -142,6 +142,9 @@ impl NotificationsBackend for FloodBackend {
     }
     fn cancel_all(&self) -> Result<(), NvModStatus> {
         self.inner.cancel_all()
+    }
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        self.inner.cancel_all_package()
     }
     fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
         self.inner.list_pending()

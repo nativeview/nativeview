@@ -17,7 +17,8 @@ use nativeview_rpc::{
     ReplyKind, RpcDevToolsRecorder, RpcError, Tag64, Transport, TransportError, TransportErrorKind,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::has_live_text;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -69,12 +70,6 @@ fn make_ctx(store: &NodeStore) -> PluginInspectContext<'_> {
         selected_node: None,
         dark_mode: true,
     }
-}
-
-fn store_has_text(store: &NodeStore, expected: &str) -> bool {
-    store
-        .live_nodes()
-        .any(|id| store.try_row::<TextContent>(id).is_some_and(|t| t.text() == expected))
 }
 
 fn click_test_id(
@@ -216,21 +211,21 @@ fn rpc_devtools_plugin_headless_and_ui_roundtrip() {
     });
     host.reconcile(FrameId(1));
 
-    assert!(store_has_text(host.store(), "demo.v1.Echo/Mutate"));
-    assert!(store_has_text(host.store(), "INVALIDATE *"));
-    assert!(store_has_text(host.store(), &format!("tag:{tag}")));
+    assert!(has_live_text(host.store(), "demo.v1.Echo/Mutate"));
+    assert!(has_live_text(host.store(), "INVALIDATE *"));
+    assert!(has_live_text(host.store(), &format!("tag:{tag}")));
 
     // Click Offline chip in mirrored UI.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-rpc-offline", 2);
     assert!(rec.is_offline());
-    assert!(store_has_text(host.store(), "OFFLINE"));
+    assert!(has_live_text(host.store(), "OFFLINE"));
 
     // Toggle Offline back off, then click Fail Next chip.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-rpc-offline", 3);
     assert!(!rec.is_offline());
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-rpc-fail-next", 4);
     assert!(rec.is_fail_next());
-    assert!(store_has_text(host.store(), "FAIL NEXT"));
+    assert!(has_live_text(host.store(), "FAIL NEXT"));
 
     // Click Force 500 chip -> sets force_status(Some(500)).
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-rpc-force-500", 5);
@@ -239,7 +234,7 @@ fn rpc_devtools_plugin_headless_and_ui_roundtrip() {
     // Click Clear button -> empties call log.
     click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-rpc-clear", 6);
     assert!(rec.is_empty());
-    assert!(store_has_text(host.store(), "Calls: 0"));
+    assert!(has_live_text(host.store(), "Calls: 0"));
 
     // Headless invoke toggles + invalid arg validation.
     plugin

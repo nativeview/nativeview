@@ -19,7 +19,7 @@ use nativeview_rpc::{
 use std::collections::VecDeque;
 
 use nativeview_reactive::try_use_context;
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::{Node, ReactiveSurface, Text};
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
@@ -220,17 +220,6 @@ fn pump_settled(surface: &mut ReactiveSurface, frame: &mut u64) {
     }
 }
 
-fn all_text(surface: &ReactiveSurface) -> String {
-    let mut out = String::new();
-    for id in surface.store().live_nodes() {
-        if let Some(t) = surface.store().try_row::<TextContent>(id) {
-            out.push_str(t.text());
-            out.push('|');
-        }
-    }
-    out
-}
-
 #[test]
 fn use_action_optimistic_rollback_and_tag_invalidation_refetch() {
     let clock = Shared::new(ManualClock::new(1_000));
@@ -261,9 +250,9 @@ fn use_action_optimistic_rollback_and_tag_invalidation_refetch() {
     let mut frame = 0u64;
     pump_settled(&mut surface, &mut frame);
     assert!(
-        all_text(&surface).contains("Original:idle:ok"),
+        live_texts(surface.store()).join("|").contains("Original:idle:ok"),
         "initial query must render Original:idle:ok, got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
     assert_eq!(transport.get_calls(), 1);
 
@@ -289,17 +278,17 @@ fn use_action_optimistic_rollback_and_tag_invalidation_refetch() {
     });
     pump_settled(&mut surface, &mut frame);
     assert!(
-        all_text(&surface).contains("Optimistic Fail Preview:pending:ok"),
+        live_texts(surface.store()).join("|").contains("Optimistic Fail Preview:pending:ok"),
         "optimistic patch must appear immediately while pending, got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
 
     fail_gate.open();
     pump_settled(&mut surface, &mut frame);
     assert!(
-        all_text(&surface).contains("Original:idle:err"),
+        live_texts(surface.store()).join("|").contains("Original:idle:err"),
         "failed optimistic action must roll back query cache and expose error, got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
 
     // 2. Optimistic success + tag invalidation: immediately shows optimistic title, then settles
@@ -322,17 +311,17 @@ fn use_action_optimistic_rollback_and_tag_invalidation_refetch() {
     });
     pump_settled(&mut surface, &mut frame);
     assert!(
-        all_text(&surface).contains("Optimistic Next:pending:ok"),
+        live_texts(surface.store()).join("|").contains("Optimistic Next:pending:ok"),
         "got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
 
     ok_gate.open();
     pump_settled(&mut surface, &mut frame);
     assert!(
-        all_text(&surface).contains("Committed Title:idle:ok"),
+        live_texts(surface.store()).join("|").contains("Committed Title:idle:ok"),
         "committed action + tag invalidation must update live query, got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
     assert!(
         transport.get_calls() >= 2,
@@ -495,7 +484,7 @@ fn query_bridge_run_optimistic_action_flushes_immediately_and_commits() {
 
     let mut frame = 0u64;
     pump_settled(&mut surface, &mut frame);
-    assert!(all_text(&surface).contains("Before"));
+    assert!(live_texts(surface.store()).join("|").contains("Before"));
 
     let bridge = bridge_slot.borrow().clone().expect("QueryBridge");
     let gate = transport.arm_action_gate();
@@ -520,16 +509,16 @@ fn query_bridge_run_optimistic_action_flushes_immediately_and_commits() {
     frame += 1;
     let _ = surface.reconcile(nativeview_abi::FrameId(frame));
     assert!(
-        all_text(&surface).contains("Optimistic Bridge Preview"),
+        live_texts(surface.store()).join("|").contains("Optimistic Bridge Preview"),
         "run_optimistic_action must flush dirty slots synchronously, got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
 
     gate.open();
     pump_settled(&mut surface, &mut frame);
     assert!(
-        all_text(&surface).contains("Committed Via Bridge"),
+        live_texts(surface.store()).join("|").contains("Committed Via Bridge"),
         "got: {}",
-        all_text(&surface)
+        live_texts(surface.store()).join("|")
     );
 }

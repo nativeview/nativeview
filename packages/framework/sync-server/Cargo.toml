@@ -42,7 +42,7 @@ nativeview-wire-core = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1", "http2"] }

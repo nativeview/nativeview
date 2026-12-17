@@ -302,7 +302,7 @@ fn controlled_value_syncs_both_ways_and_reverts_rejected_edits() {
     let sig = value.borrow().expect("signal");
     assert_eq!(h.row().0, "# Doc");
     assert!(h.text_of("ed-preview").contains("Doc"));
-    assert_eq!(h.text_of("ed-stats"), "2 words|5 characters|");
+    assert_eq!(h.text_of("ed-stats"), "2 words|5 characters");
 
     h.type_text("# Doc and 🚀", caret(14));
     assert_eq!(h.run(|| sig.peek()), "# Doc and 🚀");
@@ -311,7 +311,7 @@ fn controlled_value_syncs_both_ways_and_reverts_rejected_edits() {
         echo_gen, 0,
         "accepted typing is not echoed back to the host"
     );
-    assert_eq!(h.text_of("ed-stats"), "4 words|11 characters|");
+    assert_eq!(h.text_of("ed-stats"), "4 words|11 characters");
 
     // External change: pushed to the host with a new value_gen and a clamped selection.
     h.run(|| sig.set("Reset".to_owned()));

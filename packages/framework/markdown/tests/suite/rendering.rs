@@ -17,23 +17,9 @@ use nativeview_store::NodeStore;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{Direction, Layout, TextContent, Typography};
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
-
-fn collect_all_text(store: &NodeStore) -> String {
-    let mut out = String::new();
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            out.push_str(t.text());
-            out.push('\n');
-        }
-        for &child in store.children(id).iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
-}
 
 fn find_link_node(store: &NodeStore, href: &str) -> NodeId {
     let mut stack = vec![NodeId::ROOT];
@@ -139,7 +125,7 @@ Works outside DocsShell.
 
     assert!(surface.store().get_by_test_id("md-article").is_ok());
     assert!(surface.store().get_by_test_id("custom-chart-block").is_ok());
-    let all_text = collect_all_text(surface.store());
+    let all_text = subtree_texts(surface.store(), NodeId::ROOT, TextScope::All).join("\n");
     assert!(all_text.contains("Standalone Title"));
     assert!(all_text.contains("Done task"));
     assert!(all_text.contains("Skia"));
@@ -155,7 +141,9 @@ Works outside DocsShell.
         .commit_to(FrameId(2), &mut backend)
         .expect("commit after copy");
     assert_eq!(copied_code.borrow().as_slice(), &["fn hello() -> u32 { 42 }"]);
-    assert!(collect_all_text(surface.store()).contains("✓ Copied"));
+    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
+        .join("\n")
+        .contains("✓ Copied"));
 
     let link_node = find_link_node(surface.store(), "https://nativeview.org");
     press_node(&mut surface, link_node);
@@ -196,7 +184,9 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     assert_eq!(d1.committed_range, 0..1);
     assert_eq!(handle.committed_revision(), 1);
     surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
-    assert!(collect_all_text(surface.store()).contains("AI Answer"));
+    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
+        .join("\n")
+        .contains("AI Answer"));
 
     let rev_before = handle.committed_revision();
     let tail_before = handle.tail_revision();
@@ -208,7 +198,7 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     assert_eq!(handle.tail_len(), 1);
 
     surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
-    let mid_text = collect_all_text(surface.store());
+    let mid_text = subtree_texts(surface.store(), NodeId::ROOT, TextScope::All).join("\n");
     assert!(mid_text.contains("Streaming "));
     assert!(mid_text.contains("fast tokens"));
 
@@ -217,7 +207,9 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     assert_eq!(handle.committed_len(), 2);
     assert_eq!(handle.tail_len(), 0);
     surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
-    assert!(collect_all_text(surface.store()).contains("done."));
+    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
+        .join("\n")
+        .contains("done."));
 
     handle.reset();
     assert_eq!(handle.committed_len(), 0);

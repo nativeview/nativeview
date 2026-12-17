@@ -40,7 +40,7 @@ nativeview-tables = { workspace = true }
 nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false }
 
 [dev-dependencies]
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }

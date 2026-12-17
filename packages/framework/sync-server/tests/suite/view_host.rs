@@ -17,7 +17,7 @@ use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreWireReplica;
-use nativeview_store::{NodeStore, RealizationOrder};
+use nativeview_store::RealizationOrder;
 use nativeview_sync::{
     AllowAllPolicy, PeerId, RoomConfig, RoomId, RoomStatus, SyncCounterKey, SyncKey,
 };
@@ -29,7 +29,7 @@ use nativeview_sync_server::{
 use nativeview_sync_view::{
     use_synced_counter, use_synced_state, LiveInputSlot, LiveSlot, RoomHandle, RoomProvider,
 };
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::live_texts;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{table_effect, Node, ReactiveSurface, Text};
 use nativeview_wire::{
@@ -53,17 +53,6 @@ fn new_web_backend() -> WebBackend {
     let mut web = WebBackend::new();
     nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     web
-}
-
-fn collect_store_text(store: &NodeStore) -> String {
-    let mut out = String::new();
-    for id in store.live_nodes() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            out.push_str(t.text());
-            out.push('|');
-        }
-    }
-    out
 }
 
 fn make_view_board_factory() -> UiHostAppFactory {
@@ -275,7 +264,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
                     }
                     _ => {}
                 }
-                if collect_store_text(replica.store()).contains("Title: Initial Board (0)") {
+                if live_texts(replica.store()).join("|").contains("Title: Initial Board (0)") {
                     saw_initial = true;
                 }
             }
@@ -354,7 +343,9 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
                     }
                     _ => {}
                 }
-                if collect_store_text(replica.store()).contains("Title: Synced From View Peer (7)")
+                if live_texts(replica.store())
+                    .join("|")
+                    .contains("Title: Synced From View Peer (7)")
                 {
                     saw_delta = true;
                 }
@@ -368,7 +359,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
     assert!(
         saw_delta,
         "thin ReactiveSurface client must receive live CommandDelta from WireSyncTransport mutation, store had: {}",
-        collect_store_text(replica.store())
+        live_texts(replica.store()).join("|")
     );
 
     // 3. Server-side `mutate_room_doc` propagates back to `WireSyncTransport` peer too!
@@ -432,7 +423,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
                     }
                     _ => {}
                 }
-                if collect_store_text(replica.store()).contains("(8)") {
+                if live_texts(replica.store()).join("|").contains("(8)") {
                     thin_saw_click = true;
                 }
             }

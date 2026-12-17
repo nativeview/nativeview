@@ -208,7 +208,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(got_initial_kf, "Peer B must receive initial SceneKeyframe");
-    let initial_b_text = collect_store_text(replica_b.store());
+    let initial_b_text = live_texts(replica_b.store()).join("|");
     assert!(
         initial_b_text.contains("title=Offline Title")
             && initial_b_text.contains("blocks=Block 1,Block 2,Block 3"),
@@ -248,7 +248,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
                         .submit_nv02_keyframe(&frame.payload)
                         .expect("apply kf");
                 }
-                let txt = collect_store_text(replica_b.store());
+                let txt = live_texts(replica_b.store()).join("|");
                 if txt.contains("clicks=1") && txt.contains("Clicked by Peer B") {
                     peer_b_saw_click = true;
                 }
@@ -429,7 +429,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
                 } else if frame.kind == NvWireKind::SceneKeyframe {
                     let _ = replica_b.submit_nv02_keyframe(&frame.payload);
                 }
-                if collect_store_text(replica_b.store()).contains("title=From ZeroJS H2") {
+                if live_texts(replica_b.store()).join("|").contains("title=From ZeroJS H2") {
                     b_conv = true;
                 }
             }

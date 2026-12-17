@@ -52,6 +52,7 @@ use nativeview_sync_server::{
     UiHostAppFactory, UiHostPool, UiHostPoolConfig, UiProjection, WireSyncTransport,
 };
 use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_test_support::text::live_texts;
 use nativeview_view::{AriaProps, Node, ReactiveSurface, Text};
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 use nativeview_wire::{
@@ -76,17 +77,6 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(1)
-}
-
-fn collect_store_text(store: &NodeStore) -> String {
-    let mut out = String::new();
-    for id in store.live_nodes() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            out.push_str(t.text());
-            out.push('|');
-        }
-    }
-    out
 }
 
 fn find_pressable_node(store: &NodeStore) -> Option<NodeId> {

@@ -10,7 +10,8 @@ use nativeview_abi::{EventBatchBuf, FrameId, NodeId as AbiNodeId, SurfaceId, Tim
 use nativeview_reactive::{on_cleanup, Signal};
 use nativeview_router::view_ui::prelude::*;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaRole};
+use nativeview_test_support::text::live_texts;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{Node, ReactiveSurface, Show, Text};
 
@@ -41,22 +42,6 @@ define_routes! {
 enum AppTab {
     Home,
     Docs,
-}
-
-pub(crate) fn collect_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
-        if !row.is_live() {
-            continue;
-        }
-        let id = NodeId::new(idx as u32, row.generation);
-        if let Some(t) = store.try_row::<TextContent>(id)
-            && !t.text().is_empty()
-        {
-            out.push(t.text().to_owned());
-        }
-    }
-    out
 }
 
 fn find_role(store: &NodeStore, role: AriaRole) -> Option<NodeId> {
@@ -153,7 +138,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
     });
 
     let _ = surface.reconcile(FrameId(1));
-    let texts = collect_texts(surface.store());
+    let texts = live_texts(surface.store());
     assert!(texts.iter().any(|t| t == "PAGE:Home"), "{texts:?}");
     assert!(
         texts
@@ -187,7 +172,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
     assert!(surface.dispatch_events(ev.as_validated()));
     let _ = surface.reconcile(FrameId(2));
 
-    let texts = collect_texts(surface.store());
+    let texts = live_texts(surface.store());
     assert!(
         texts.iter().any(|t| t == "PAGE:Issue:42:comments"),
         "{texts:?}"
@@ -218,7 +203,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
     let _ = surface.reconcile(FrameId(3));
 
     assert!(find_role(surface.store(), AriaRole::Dialog).is_some());
-    let texts = collect_texts(surface.store());
+    let texts = live_texts(surface.store());
     assert!(texts.iter().any(|t| t == "MODAL:delete"), "{texts:?}");
     assert_eq!(
         outlet_mounts.get(),
@@ -240,7 +225,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
         assert_eq!(nav.depth(), 2);
     });
     let _ = surface.reconcile(FrameId(5));
-    assert!(collect_texts(surface.store())
+    assert!(live_texts(surface.store())
         .iter()
         .any(|t| t == "PAGE:Profile"));
 
@@ -249,7 +234,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
         assert_eq!(nav.current_route(), ViewRoute::Home);
     });
     let _ = surface.reconcile(FrameId(6));
-    assert!(collect_texts(surface.store())
+    assert!(live_texts(surface.store())
         .iter()
         .any(|t| t == "PAGE:Home"));
 
@@ -263,7 +248,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
         nav.apply_deep_link(matched.route).expect("apply deep link");
     });
     let _ = surface.reconcile(FrameId(7));
-    assert!(collect_texts(surface.store())
+    assert!(live_texts(surface.store())
         .iter()
         .any(|t| t == "PAGE:Docs:guides/view"));
 }
@@ -307,7 +292,7 @@ fn view_router_guards_block_and_redirect_and_clean_disposal() {
         assert_eq!(redir.redirect_hops, 1);
     });
     let _ = surface.reconcile(FrameId(2));
-    assert!(collect_texts(surface.store())
+    assert!(live_texts(surface.store())
         .iter()
         .any(|t| t == "R:/login"));
     assert!(!disposed.get());
@@ -363,7 +348,7 @@ fn view_tabs_preserves_stacks_and_shared_modal_host() {
         tabs.select_tab(AppTab::Docs).expect("switch to docs tab");
     });
     let _ = surface.reconcile(FrameId(2));
-    let texts = collect_texts(surface.store());
+    let texts = live_texts(surface.store());
     assert!(texts.iter().any(|t| t == "ACTIVE_TAB:Docs"), "{texts:?}");
     assert!(
         texts.iter().any(|t| t == "TAB_ROUTE:/docs/intro"),
@@ -379,7 +364,7 @@ fn view_tabs_preserves_stacks_and_shared_modal_host() {
         tabs.select_tab(AppTab::Home).expect("back to home tab");
     });
     let _ = surface.reconcile(FrameId(3));
-    let texts = collect_texts(surface.store());
+    let texts = live_texts(surface.store());
     assert!(texts.iter().any(|t| t == "ACTIVE_TAB:Home"), "{texts:?}");
     assert!(
         texts.iter().any(|t| t == "TAB_ROUTE:/settings/profile"),
@@ -422,7 +407,7 @@ fn view_router_rehydrates_from_state_slab_snapshot_and_history_backend() {
     })
     .expect("load StateSlab snapshot");
     let _ = s2.reconcile(FrameId(1));
-    let texts = collect_texts(s2.store());
+    let texts = live_texts(s2.store());
     assert!(
         texts.iter().any(|t| t == "VIEW:/issues/99?tab=files"),
         "RouterProvider must rehydrate from StateSlab snapshot via use_local_from: {texts:?}"
@@ -518,11 +503,11 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     });
     let _ = slots_surface.reconcile(FrameId(1));
     assert!(
-        collect_texts(slots_surface.store())
+        live_texts(slots_surface.store())
             .iter()
             .any(|t| t == "DL:/issues/77?tab=diff"),
         "RouterProvider must drain queued ServiceSlots deep links FIFO on mount: {:?}",
-        collect_texts(slots_surface.store())
+        live_texts(slots_surface.store())
     );
     assert_eq!(mem.take_pending_url().unwrap(), None);
 
@@ -587,11 +572,11 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     app.bind_direct_host_sync(Some(host.env()));
     let _ = app.surface_mut().reconcile(FrameId(1));
     assert!(
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
             .iter()
             .any(|t| t == "DIRECT:/docs/getting-started"),
         "RouterProvider must drain launch URL on bind/mount: {:?}",
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
     );
     assert_eq!(host.linking.take_pending_url().unwrap(), None);
 
@@ -605,17 +590,17 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     app.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]);
     let _ = app.surface_mut().reconcile(FrameId(2));
     assert!(
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
             .iter()
             .any(|t| t == "DIRECT:/issues/404"),
         "live EVENT_URL_RECEIVED must drain queued URLs: {:?}",
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
     );
     // Coalesced follow-up wake-up with empty queue is a clean no-op.
     app.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]);
     let _ = app.surface_mut().reconcile(FrameId(3));
     assert!(
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
             .iter()
             .any(|t| t == "DIRECT:/issues/404")
     );
@@ -629,11 +614,11 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     app.bind_direct_host_sync(Some(host.env()));
     let _ = app.surface_mut().reconcile(FrameId(5));
     assert!(
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
             .iter()
             .any(|t| t == "DIRECT:/settings/profile"),
         "rebind must drain URL queued while unbound: {:?}",
-        collect_texts(app.surface().store())
+        live_texts(app.surface().store())
     );
     assert_eq!(host.linking.take_pending_url().unwrap(), None);
 
@@ -660,11 +645,11 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     tabs_app.bind_direct_host_sync(Some(tabs_host.env()));
     let _ = tabs_app.surface_mut().reconcile(FrameId(1));
     assert!(
-        collect_texts(tabs_app.surface().store())
+        live_texts(tabs_app.surface().store())
             .iter()
             .any(|t| t == "TABS:/issues/88"),
         "Tabs must drain launch URL on mount: {:?}",
-        collect_texts(tabs_app.surface().store())
+        live_texts(tabs_app.surface().store())
     );
 
     tabs_host
@@ -674,11 +659,11 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     tabs_app.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]);
     let _ = tabs_app.surface_mut().reconcile(FrameId(2));
     assert!(
-        collect_texts(tabs_app.surface().store())
+        live_texts(tabs_app.surface().store())
             .iter()
             .any(|t| t == "TABS:/docs/mobile-nav"),
         "Tabs must drain live EVENT_URL_RECEIVED: {:?}",
-        collect_texts(tabs_app.surface().store())
+        live_texts(tabs_app.surface().store())
     );
     assert_eq!(tabs_host.linking.take_pending_url().unwrap(), None);
 }

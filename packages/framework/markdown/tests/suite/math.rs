@@ -1,29 +1,15 @@
 use nativeview_abi::{FrameId, NodeId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_markdown::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};
-use nativeview_store::{Length, NodeStore};
+use nativeview_store::Length;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, JustifyContent, Layout, Overflow, TextContent, Visual,
+    Accessibility, AriaRole, Direction, JustifyContent, Layout, Overflow, Visual,
 };
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::ReactiveSurface;
-
-fn collect_all_text(store: &NodeStore) -> String {
-    let mut out = String::new();
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            out.push_str(t.text());
-            out.push('\n');
-        }
-        for &child in store.children(id).iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
-}
 
 #[test]
 fn markdown_view_and_streaming_render_block_and_inline_math() {
@@ -53,7 +39,7 @@ $$
     assert!(store.get_by_test_id("md-math-block-math-1").is_ok());
     assert!(store.get_by_test_id("md-inline-math").is_ok());
 
-    let all_text = collect_all_text(store);
+    let all_text = subtree_texts(store, NodeId::ROOT, TextScope::All).join("\n");
     assert!(all_text.contains("(not $5 or $10)."));
 
     #[cfg(feature = "math")]
@@ -159,7 +145,7 @@ $$
     }
     #[cfg(not(feature = "math"))]
     {
-        let text = collect_all_text(stream_surface.store());
+        let text = subtree_texts(stream_surface.store(), NodeId::ROOT, TextScope::All).join("\n");
         assert!(text.contains("E = mc^2"));
         assert!(text.contains("a^2 + b^2 = c^2"));
     }

@@ -19,7 +19,8 @@ use nativeview_router::{
     TabRouterState, TabSpec, ROUTER_PLUGIN_ID,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -62,13 +63,6 @@ enum DemoTab {
     Settings,
 }
 
-pub(super) fn store_texts(store: &NodeStore) -> Vec<String> {
-    store
-        .live_nodes()
-        .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
-
 pub(super) fn find_by_test_id(store: &NodeStore, tid: &str) -> Option<NodeId> {
     store
         .live_nodes()
@@ -90,7 +84,7 @@ pub(super) fn decode_frame_texts(frame: PluginSurfaceFrame) -> Vec<String> {
         PluginSurfaceView::new("frame-host", sig, |_| {}).inline_section()
     });
     host.reconcile(FrameId(1));
-    store_texts(host.store())
+    live_texts(host.store())
 }
 
 #[test]

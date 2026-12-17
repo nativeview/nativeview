@@ -19,11 +19,12 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::Viewport;
 use nativeview_reactive::Signal;
 use nativeview_router::view_ui::prelude::*;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, TextContent};
+use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
+use nativeview_test_support::text::live_texts;
 use nativeview_view::{table_effect, table_fn, Node, ReactiveSurface, Text};
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 
@@ -53,22 +54,6 @@ fn read_back_handler(rt: &SurfaceRuntime) -> u32 {
     let f = g.facts().expect("facts");
     let bytes = f.bytes(SceneFact::BackHandler);
     u32::from_le_bytes(bytes.try_into().expect("4 bytes"))
-}
-
-fn collect_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
-        if !row.is_live() {
-            continue;
-        }
-        let id = NodeId::new(idx as u32, row.generation);
-        if let Some(t) = store.try_row::<TextContent>(id)
-            && !t.text().is_empty()
-        {
-            out.push(t.text().to_owned());
-        }
-    }
-    out
 }
 
 #[test]
@@ -457,7 +442,7 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
     );
     surface.dispatch_events(push_ev.as_validated());
     let _ = surface.reconcile(FrameId(2));
-    let texts = collect_texts(surface.store());
+    let texts = live_texts(surface.store());
     assert!(
         texts.contains(&"SCREEN:Detail:99".to_owned()) && !texts.contains(&"SCREEN:Home".to_owned()),
         "underlay must not mount while idle, got {texts:?}"
@@ -493,7 +478,7 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
     surface.dispatch_events(down_move.as_validated());
     let _ = surface.reconcile(FrameId(3));
 
-    let dragging_texts = collect_texts(surface.store());
+    let dragging_texts = live_texts(surface.store());
     assert!(
         dragging_texts.contains(&"GESTURE:true|0.425".to_owned()),
         "gesture state should report active=true, progress=0.425, got {dragging_texts:?}"
@@ -510,7 +495,7 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
     surface.dispatch_events(up.as_validated());
     let _ = surface.reconcile(FrameId(4));
 
-    let final_texts = collect_texts(surface.store());
+    let final_texts = live_texts(surface.store());
     assert!(
         final_texts.contains(&"GESTURE:false|0.000".to_owned()),
         "gesture should reset to idle after commit, got {final_texts:?}"

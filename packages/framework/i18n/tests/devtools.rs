@@ -13,7 +13,8 @@ use nativeview_i18n::{
 };
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::has_live_text;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
 
@@ -50,14 +51,6 @@ fn inspect_ctx(store: &NodeStore) -> PluginInspectContext<'_> {
         selected_node: None,
         dark_mode: true,
     }
-}
-
-fn host_has_text(host: &ReactiveSurface, expected: &str) -> bool {
-    host.store().live_nodes().any(|id| {
-        host.store()
-            .try_row::<TextContent>(id)
-            .is_some_and(|t| t.text() == expected)
-    })
 }
 
 fn click_test_id(
@@ -205,26 +198,26 @@ fn i18n_devtools_plugin_interactive_nv02_surface_roundtrip() {
     });
     host.reconcile(FrameId(1));
 
-    assert!(host_has_text(&host, "Locale & Direction"));
-    assert!(host_has_text(&host, "LTR"));
-    assert!(host_has_text(&host, "OFF"));
-    assert!(host_has_text(&host, "1 missing"));
+    assert!(has_live_text(host.store(), "Locale & Direction"));
+    assert!(has_live_text(host.store(), "LTR"));
+    assert!(has_live_text(host.store(), "OFF"));
+    assert!(has_live_text(host.store(), "1 missing"));
 
     // Toggle pseudo-localization via mirrored chip click!
     click_test_id(&mut host, "i18n-pseudo-toggle", &pending_ev, &mut plugin, &pctx, &frame_slot, 2);
     assert!(tr.borrow().is_pseudo_localize());
-    assert!(host_has_text(&host, "QA ON"));
+    assert!(has_live_text(host.store(), "QA ON"));
 
     // Clear missing keys via mirrored button click!
     click_test_id(&mut host, "i18n-clear-missing", &pending_ev, &mut plugin, &pctx, &frame_slot, 3);
     assert!(tr.borrow().missing_diagnostics().is_empty());
-    assert!(host_has_text(&host, "0 missing"));
-    assert!(host_has_text(&host, "No missing translation keys recorded."));
+    assert!(has_live_text(host.store(), "0 missing"));
+    assert!(has_live_text(host.store(), "No missing translation keys recorded."));
 
     // Click de-DE locale chip via mirrored NodeStore and verify active locale switches!
     click_test_id(&mut host, "i18n-locale-de-de", &pending_ev, &mut plugin, &pctx, &frame_slot, 4);
     assert_eq!(tr.borrow().locale().canonical_tag(), "de-DE");
-    assert!(host_has_text(&host, "de-DE"));
+    assert!(has_live_text(host.store(), "de-DE"));
 
     // Switch locale externally via invoke and verify poll_ui updates RTL badge!
     plugin
@@ -233,6 +226,6 @@ fn i18n_devtools_plugin_interactive_nv02_surface_roundtrip() {
     let polled = plugin.poll_ui(&pctx).expect("poll_ui");
     host.run_in_runtime(|| frame_slot.get().expect("slot").set(Some(polled)));
     host.reconcile(FrameId(5));
-    assert!(host_has_text(&host, "RTL"));
-    assert!(host_has_text(&host, "ar-EG"));
+    assert!(has_live_text(host.store(), "RTL"));
+    assert!(has_live_text(host.store(), "ar-EG"));
 }

@@ -16,7 +16,7 @@ use nativeview_docs::{
 };
 use nativeview_mdx::{CompileOptions, SiteSource, compile_site};
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_view::{Node, ReactiveSurface, Text};
 
 use crate::common::find_visible_test_id_where;
@@ -49,20 +49,10 @@ impl StageHarness {
     }
 
     fn text_of(&self, test_id: &str) -> String {
-        fn walk(store: &nativeview_store::NodeStore, id: NodeId, out: &mut String) {
-            if let Some(tc) = store.try_row::<TextContent>(id) {
-                out.push_str(tc.text());
-            }
-            for &child in store.children(id) {
-                walk(store, child, out);
-            }
-        }
-        let mut out = String::new();
         let node = self
             .find(test_id)
             .unwrap_or_else(|| panic!("missing test_id={test_id}"));
-        walk(self.surface.store(), node, &mut out);
-        out
+        subtree_text(self.surface.store(), node, TextScope::All)
     }
 
     fn press(&mut self, test_id: &str) {

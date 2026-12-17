@@ -15,7 +15,8 @@ use nativeview_engine::ext::frame::TickDemand;
 use nativeview_markdown::BlocksView;
 use nativeview_mdx::{CompileOptions, SiteSource, compile_document, compile_site};
 use nativeview_reactive::Signal;
-use nativeview_tables::tables::{Display, Layout, TextContent, register_core_tables};
+use nativeview_tables::tables::{Display, Layout, register_core_tables};
+use nativeview_test_support::text::live_texts;
 use nativeview_ui::ThemeProvider;
 use nativeview_view::{MountBudget, Node, ReactiveSurface};
 
@@ -27,19 +28,6 @@ fn long_markdown_doc(title: &str, section_count: usize) -> String {
         ));
     }
     md
-}
-
-fn collect_texts(surface: &ReactiveSurface) -> Vec<String> {
-    surface
-        .store()
-        .live_nodes()
-        .filter_map(|id| {
-            surface
-                .store()
-                .try_row::<TextContent>(id)
-                .map(|t| t.text().to_owned())
-        })
-        .collect()
 }
 
 #[test]
@@ -63,7 +51,7 @@ fn blocks_view_mounts_progressively_and_honors_anchor_deep_link() {
     surface.reconcile(FrameId(1));
     let frame1_us = t0.elapsed().as_micros();
     assert_eq!(surface.tick_demand(16), TickDemand::NextFrame);
-    let texts_f1 = collect_texts(&surface);
+    let texts_f1 = live_texts(surface.store());
     assert!(texts_f1.iter().any(|t| t.contains("Section 0")));
     assert!(!texts_f1.iter().any(|t| t.contains("Section 19")));
 
@@ -75,7 +63,7 @@ fn blocks_view_mounts_progressively_and_honors_anchor_deep_link() {
         frame += 1;
     }
     assert_eq!(surface.tick_demand(frame * 16), TickDemand::Idle);
-    assert!(collect_texts(&surface)
+    assert!(live_texts(surface.store())
         .iter()
         .any(|t| t.contains("Section 19")));
 
@@ -91,7 +79,7 @@ fn blocks_view_mounts_progressively_and_honors_anchor_deep_link() {
     });
     anchor_surface.reconcile(FrameId(1));
     assert!(
-        collect_texts(&anchor_surface)
+        live_texts(anchor_surface.store())
             .iter()
             .any(|t| t.contains("Section 19")),
         "deep-link anchor must mount synchronously on Frame 1"
@@ -123,7 +111,7 @@ fn blocks_view_reactive_anchor_mounts_through_later_hash_changes() {
         )
     });
     surface.reconcile(FrameId(1));
-    let has = |s: &ReactiveSurface, needle: &str| collect_texts(s).iter().any(|t| t == needle);
+    let has = |s: &ReactiveSurface, needle: &str| live_texts(s.store()).iter().any(|t| t == needle);
     assert!(
         !has(&surface, "Section 40"),
         "no anchor: only the initial budget mounts"
@@ -195,7 +183,7 @@ fn docs_shell_keep_alive_caches_visited_pages_with_display_none_and_fast_revisit
     let revisit_us = t_revisit.elapsed().as_micros();
     eprintln!("DocsShell init: {init_us} us, keep-alive revisit: {revisit_us} us");
     assert!(
-        collect_texts(&surface).iter().any(|t| t.contains("Guide A")),
+        live_texts(surface.store()).iter().any(|t| t.contains("Guide A")),
         "revisited page must be present"
     );
 }

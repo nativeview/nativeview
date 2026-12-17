@@ -13,9 +13,10 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Layout, Responsive,
-    ResponsiveRules, TextContent, Visual,
+    ResponsiveRules, Visual,
 };
 use nativeview_view::{component, AriaProps, Node, ReactiveSurface, Text, View};
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use nativeview_docs::{
     DocsHostServices, DocsNavSection, DocsSiteConfig, DocsViewport, PlaygroundMeta,
@@ -482,19 +483,7 @@ impl DocsHarness {
     }
 
     pub fn collect_text(&self, id: NodeId) -> String {
-        self.collect_text_store(id)
-    }
-
-    fn collect_text_store(&self, id: NodeId) -> String {
-        let store = self.surface.store();
-        let mut out = String::new();
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &cid in store.children(id) {
-            out.push_str(&self.collect_text_store(cid));
-        }
-        out
+        subtree_text(self.surface.store(), id, TextScope::All)
     }
 
     pub fn text_of(&self, tid: &str) -> String {
