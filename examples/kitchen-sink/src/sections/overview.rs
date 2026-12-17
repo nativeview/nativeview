@@ -15,6 +15,7 @@ use nativeview_view::{component, table_fn, view, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
+use crate::sections::lists_card::ListsCard;
 use crate::sections::styling_card::StylingShowcaseCard;
 use crate::sections::theme_studio_card::ThemeStudioCard;
 use crate::sections::{
@@ -154,6 +155,9 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 
             // UiProvider, StylePreset, RecipeTheme & Compile-Time Recipes Showcase
             StylingShowcaseCard(pseudo: pseudo)
+
+            // Engine-numbered lists: nested, start, reversed, templates, marker colors
+            ListsCard(pseudo: pseudo)
 
             // Button Variants, Sizes, States & IconButton Matrix
             DemoStage(

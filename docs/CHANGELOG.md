@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Lists and list markers
+
+- List semantics as primitives: `UnorderedList()`, `OrderedList()`, `ListItem()` and `ListMarker()` (`nativeview-view`), with `AriaProps::{ordered, reversed, list_start}`. On the web they are `<ul>` / `<ol start reversed>` / `<li>`; AccessKit hosts announce each item's position ("2 of 5", derived like browsers do for `<li>` unless `SetSemantics` is set).
+- The marker is a generated text node whose text core computes once (`ParagraphStore`), so every host renders the same numbering with no host code: counter styles `none | disc | circle | square | decimal | decimal-leading-zero | lower/upper-alpha | lower/upper-roman` follow the CSS predefined algorithms and fallbacks; templates such as `"Step {n}: "` (`::marker { content }`); `start` / `reversed`; `display: none` items are skipped; nested lists count on their own; edits renumber (O(n) per list, zero allocations once warm).
+- Marker style is inherited `Typography` (`list_style_type`, `list_style_position`, `list_marker`, `marker_color`) with `tw!` utilities `list-none|disc|decimal|[<style>]`, `list-inside|outside` and the `marker:` variant for colors. Outside markers hang before the item (`inset-inline-end: 100%`, list items are the containing block), inside markers are the item's first box; Taffy and Yoga give the same box.
+- Web: NV items are flex boxes, which get no native `::marker`, so the marker element is rendered with `::before { content: counter(nv-li, <style>) }`, the counter reset / incremented by `ul` / `ol` / `li` and the style inherited through custom properties.
+- Markdown lists use the primitive (no more literal `•` / `N.` text); task items show a real checkbox (read-only without `on_toggle_task`, Space toggles). The kitchen sink has a Lists card (Overview) and nested ordered / unordered lists in the Markdown sample.
+
 ## Image view box and object position
 
 - `nativeview-media-fit` frames content with `Framing` = `ImageFit` + `ObjectPosition` (CSS `object-position`, fractions) + `ViewBox` (CSS `object-view-box`, fractions of the natural size; `from_px`, `inset`, `grid_cell` for sprite sheets). `compute_placement` takes a bare fit or a full framing and returns the visible `src`/`dst` rectangles plus the whole image's rectangle (`image_*`), which replaces `unclipped_image_dest_rect`. A view box past the image stays transparent; an empty one draws nothing. `ViewBox::decode_target` tells decoders the size a zoomed crop is shown at.

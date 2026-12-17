@@ -46,6 +46,12 @@ MarkdownInput::new()
 - [x] Fenced code with a title and syntax highlighting
 - [ ] Task lists continued by `Enter` in the editor
 
+3. Ordered lists keep their `start` number
+4. Nested lists count on their own:
+   - bullets inside a numbered item
+   - and back
+5. Markers are numbered by the engine
+
 > Blockquotes, code blocks, and inline code follow the active `MarkdownRecipeTheme`."#;
 
 const SAMPLE_DRAFT: &str = "### Standup notes\n\nShipped the **table** renderer; @ada reviews the `code` fences.\n\n- [x] Toolbar formatting\n- [ ] Mention completion\n";

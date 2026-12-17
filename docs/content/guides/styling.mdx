@@ -361,6 +361,46 @@ Pure semantic-color utility expressions compile to `StyleSpec::Semantic`. Instea
 
 Styles that depend on layout lengths or custom Rust closures use `StyleSpec::Themed` and share cached `Arc<PackedStyle>` values per theme epoch through `ThemeStyleCache`.
 
+## Lists & Markers
+
+`UnorderedList()`, `OrderedList()` and `ListItem()` (from the prelude) build list semantics: `<ul>` / `<ol>` / `<li>` on the web, `List` / `ListItem` roles with "item 2 of 5" positions on AccessKit hosts. Each `ListItem()` starts with a `ListMarker()`, a text box whose content the engine generates from the item's position, so every host shows the same numbers and they stay correct when items are added, removed, hidden or reordered. Markers are hidden from assistive technology and cannot be selected.
+
+Lists show no marker until a style sets one. The marker style is inherited, so set it on the list:
+
+| Utility / builder | Effect |
+| :--- | :--- |
+| `list-disc` `list-decimal` `list-none` / `.list_style_type(ListStyleType::…)` | Counter style; `list-[circle]`, `list-[square]`, `list-[decimal-leading-zero]`, `list-[lower-alpha]`, `list-[upper-alpha]`, `list-[lower-roman]`, `list-[upper-roman]` |
+| `list-outside` (default) `list-inside` / `.list_style_position(…)` | Outside markers hang before the item's start edge (give the list a left padding); inside markers are the item's first box, so a `flex-row` item puts them on the text's line and a column item on their own line |
+| `marker:text-sky-600` / `.marker_color(color)` | Marker color (`::marker { color }`) |
+| `.list_marker("Step {n}: ")` | Marker template (`::marker { content }`): `{n}` is the item's number in the list style (`decimal` for `none`), the rest is literal |
+| `AriaProps::list_start(Some(4))` / `.reversed(true)` | `<ol start>` / `<ol reversed>`; a reversed list without `start` counts down from its item count |
+
+Numbers follow the CSS counter styles: alphabetic styles fall back to decimal below 1, roman numerals outside 1–3999. Items with `display: none` are not counted. Nested lists number on their own.
+
+```rust title="Ordered list with a nested bullet list"
+use nativeview::prelude::*;
+
+#[component]
+pub fn Steps() -> impl View {
+    OrderedList()
+        .class(tw!("flex-col gap-1 pl-6 list-decimal marker:text-sky-600"))
+        .aria(AriaProps::new().list_start(Some(3)))
+        .child(ListItem().child(Text("Install the toolchain")))
+        .child(
+            ListItem()
+                .child(Text("Pick a host"))
+                .child(
+                    UnorderedList()
+                        .class(tw!("flex-col pl-5 list-[circle]"))
+                        .child(ListItem().child(Text("Web")))
+                        .child(ListItem().child(Text("macOS"))),
+                ),
+        )
+}
+```
+
+On the web, list items are flex boxes like every NV node, so the marker is the same generated element as on native hosts, numbered by a CSS counter. A list item is the containing block of its outside marker (`position: relative` on the web).
+
 ## Custom Shapes
 
 `rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).

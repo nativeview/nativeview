@@ -44,7 +44,8 @@ fn Article() -> impl View {
 - Text, emphasis, strong, strikethrough, inline code, links, autolinks, and hard breaks in a paragraph, heading, list item, blockquote, or table cell render as one native paragraph: links are inline runs that wrap with the surrounding text and receive press and context-menu events. Images, inline MDX components, rendered math (`math` feature), and host inline-code overrides split the paragraph into text segments placed around them.
 - `selectable` (default `true`) on `MarkdownView` and `StreamingMarkdownView` controls whether prose and code can be selected and copied. Code line numbers, the code-block header (language badge, Copy button), list markers, and heading `#` anchors are never selectable.
 - Long code lines do not wrap; the code body scrolls horizontally.
-- `MarkdownCallbacks::with_on_toggle_task(|index, checked| ...)` turns GFM task markers into focusable checkboxes (pointer, `Enter`, and `Space`). `index` counts task items in document order, including nested lists, blockquotes, and directives; `checked` is the new state. The view does not edit the source, so update it from the callback:
+- Lists render as engine lists (`<ul>` / `<ol start>` on the web, list positions for screen readers): ordered lists keep their start number and number their items with engine markers (`list-decimal`, bullets `list-disc`) in the theme's accent color; nested lists count on their own. Task items show a checkbox instead of a marker; without `on_toggle_task` it is read-only (disabled) and still reports its checked state.
+- `MarkdownCallbacks::with_on_toggle_task(|index, checked| ...)` makes task checkboxes interactive (pointer and `Space`, like a native checkbox). `index` counts task items in document order, including nested lists, blockquotes, and directives; `checked` is the new state. The view does not edit the source, so update it from the callback:
 
 ```rust
 use nativeview_markdown::{MarkdownCallbacks, MarkdownView};
