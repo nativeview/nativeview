@@ -9001,6 +9001,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-view",
  "nativeview-view-syntax",
  "nativeview-workspace-hack",

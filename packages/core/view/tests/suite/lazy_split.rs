@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_reactive::Signal;
 use nativeview_store::NodeId;
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_view::prelude::*;
 use nativeview_view::{
     clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
@@ -79,15 +79,6 @@ impl<T> Future for ManualFuture<T> {
     }
 }
 
-fn read_child_texts(surface: &ReactiveSurface, parent: NodeId) -> Vec<String> {
-    surface
-        .store()
-        .children(parent)
-        .iter()
-        .filter_map(|&id| surface.store().try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
-
 #[test]
 fn lazy_view_fallback_to_loaded_transition() {
     let (fut, resolver) = manual_future::<String>();
@@ -109,20 +100,20 @@ fn lazy_view_fallback_to_loaded_transition() {
 
     surface.reconcile(FrameId(1));
     let container = surface.store().children(NodeId::ROOT)[0];
-    assert_eq!(read_child_texts(&surface, container), vec!["loading..."]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["loading..."]);
     assert_eq!(calls.get(), 1);
 
     // Poll while pending: still shows fallback.
     let waker = noop_waker();
     surface.poll_work(&waker);
     surface.reconcile(FrameId(2));
-    assert_eq!(read_child_texts(&surface, container), vec!["loading..."]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["loading..."]);
 
     // Resolve the future: transitions cleanly to loaded view.
     resolver.resolve("loaded-panel".to_string());
     assert!(surface.poll_work(&waker));
     surface.reconcile(FrameId(3));
-    assert_eq!(read_child_texts(&surface, container), vec!["loaded-panel"]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["loaded-panel"]);
     assert_eq!(calls.get(), 1);
 }
 
@@ -158,7 +149,7 @@ fn lazy_view_error_fallback_and_error_boundary_integration() {
     surface.reconcile(FrameId(1));
     let container = surface.store().children(NodeId::ROOT)[0];
     assert_eq!(
-        read_child_texts(&surface, container),
+        subtree_texts(surface.store(), container, TextScope::All),
         vec!["loading-1", "loading-2"]
     );
 
@@ -169,7 +160,7 @@ fn lazy_view_error_fallback_and_error_boundary_integration() {
     surface.reconcile(FrameId(2));
 
     assert_eq!(
-        read_child_texts(&surface, container),
+        subtree_texts(surface.store(), container, TextScope::All),
         vec!["local-err:chunk-404", "boundary-err:chunk-500"]
     );
 }
@@ -188,7 +179,7 @@ fn lazy_view_integrates_with_enclosing_suspense_boundary() {
     surface.reconcile(FrameId(1));
     let container = surface.store().children(NodeId::ROOT)[0];
     assert_eq!(
-        read_child_texts(&surface, container),
+        subtree_texts(surface.store(), container, TextScope::All),
         vec!["suspense-fallback"]
     );
 
@@ -197,7 +188,7 @@ fn lazy_view_integrates_with_enclosing_suspense_boundary() {
     assert!(surface.poll_work(&waker));
     surface.reconcile(FrameId(2));
     assert_eq!(
-        read_child_texts(&surface, container),
+        subtree_texts(surface.store(), container, TextScope::All),
         vec!["suspense-resolved"]
     );
 }
@@ -232,24 +223,24 @@ fn lazy_cache_loads_once_and_renders_synchronously_on_remount() {
 
     surface.reconcile(FrameId(1));
     let container = surface.store().children(NodeId::ROOT)[0];
-    assert_eq!(read_child_texts(&surface, container), vec!["cache-loading"]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["cache-loading"]);
     assert_eq!(loader_calls.get(), 1);
 
     resolver.resolve("cached-ready".to_string());
     let waker = noop_waker();
     assert!(surface.poll_work(&waker));
     surface.reconcile(FrameId(2));
-    assert_eq!(read_child_texts(&surface, container), vec!["cached-ready"]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["cached-ready"]);
     assert_eq!(loader_calls.get(), 1);
 
     // Unmount and remount: must resolve synchronously on the same frame without calling loader again!
     surface.run_in_runtime(|| show_sig_h.borrow().expect("show").set(false));
     surface.reconcile(FrameId(3));
-    assert_eq!(read_child_texts(&surface, container), vec!["hidden"]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["hidden"]);
 
     surface.run_in_runtime(|| show_sig_h.borrow().expect("show").set(true));
     surface.reconcile(FrameId(4));
-    assert_eq!(read_child_texts(&surface, container), vec!["cached-ready"]);
+    assert_eq!(subtree_texts(surface.store(), container, TextScope::All), vec!["cached-ready"]);
     assert_eq!(loader_calls.get(), 1);
 }
 
@@ -286,7 +277,7 @@ fn split_chunk_and_define_split_view_resolve_synchronously_on_native() {
     surface.reconcile(FrameId(1));
     let container = surface.store().children(NodeId::ROOT)[0];
     assert_eq!(
-        read_child_texts(&surface, container),
+        subtree_texts(surface.store(), container, TextScope::All),
         vec!["Settings Ready", "Profile:Ada"]
     );
 }

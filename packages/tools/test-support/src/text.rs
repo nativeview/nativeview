@@ -4,6 +4,7 @@
 
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Accessibility, Display, Layout, TextContent};
+use nativeview_tables::TestIdExt;
 
 /// Which subtrees a text read includes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,17 @@ pub fn subtree_text(store: &NodeStore, id: NodeId, scope: TextScope) -> String {
     out
 }
 
+/// [`subtree_text`] of the first live node whose `test_id` is `test_id`.
+///
+/// # Panics
+/// When no live node carries `test_id`.
+pub fn test_id_text(store: &NodeStore, test_id: &str, scope: TextScope) -> String {
+    let id = store
+        .find_by_test_id(test_id)
+        .unwrap_or_else(|| panic!("no live node with test_id `{test_id}`"));
+    subtree_text(store, id, scope)
+}
+
 /// Each `TextContent` string of `id` and its descendants in tree order, within `scope`, empty
 /// runs included.
 pub fn subtree_texts(store: &NodeStore, id: NodeId, scope: TextScope) -> Vec<String> {
@@ -70,4 +82,11 @@ pub fn live_texts(store: &NodeStore) -> Vec<String> {
         .live_nodes()
         .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
         .collect()
+}
+
+/// Whether some live node's `TextContent` is exactly `expected`.
+pub fn has_live_text(store: &NodeStore, expected: &str) -> bool {
+    store
+        .live_nodes()
+        .any(|id| store.try_row::<TextContent>(id).is_some_and(|t| t.text() == expected))
 }

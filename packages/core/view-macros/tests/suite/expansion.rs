@@ -8,25 +8,11 @@ use std::rc::Rc;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_hot_reload::AnchorKey as HotAnchorKey;
 use nativeview_reactive::{ReactiveRuntime, Signal};
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::NodeId;
 use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_view::prelude::*;
 use nativeview_view_syntax::{scan_file_views, ViewNode};
-
-fn collect_texts(store: &NodeStore, node: NodeId, out: &mut Vec<String>) {
-    if store.has::<TextContent>(node) {
-        out.push(store.row::<TextContent>(node).text().to_owned());
-    }
-    for &child in store.children(node) {
-        collect_texts(store, child, out);
-    }
-}
-
-fn root_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_texts(store, NodeId::ROOT, &mut out);
-    out
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, FlatState)]
 struct TodoItem {
@@ -101,7 +87,7 @@ fn primitives_static_and_interpolated_text_reactive_and_local_no_double_move() {
     });
 
     surface.reconcile(FrameId(1));
-    let texts = root_texts(surface.store());
+    let texts = subtree_texts(surface.store(), NodeId::ROOT, TextScope::All);
     assert_eq!(
         texts,
         vec![
@@ -117,7 +103,7 @@ fn primitives_static_and_interpolated_text_reactive_and_local_no_double_move() {
     // Update signal and confirm all reactive interpolations update while static/local stay intact.
     surface.run_in_runtime(|| count_h.borrow().expect("count").set(5));
     surface.reconcile(FrameId(2));
-    let texts2 = root_texts(surface.store());
+    let texts2 = subtree_texts(surface.store(), NodeId::ROOT, TextScope::All);
     assert_eq!(
         texts2,
         vec![
@@ -168,27 +154,39 @@ fn control_flow_if_else_if_and_if_let_reactive() {
     });
 
     surface.reconcile(FrameId(1));
-    assert_eq!(root_texts(surface.store()), vec!["zero", "empty"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["zero", "empty"]
+    );
 
     surface.run_in_runtime(|| {
         step_h.borrow().expect("step").set(1);
         opt_h.borrow().expect("opt").set(Some(String::from("hello")));
     });
     surface.reconcile(FrameId(2));
-    assert_eq!(root_texts(surface.store()), vec!["one", "hello"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["one", "hello"]
+    );
 
     surface.run_in_runtime(|| {
         step_h.borrow().expect("step").set(9);
         opt_h.borrow().expect("opt").set(Some(String::from("world")));
     });
     surface.reconcile(FrameId(3));
-    assert_eq!(root_texts(surface.store()), vec!["many", "world"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["many", "world"]
+    );
 
     surface.run_in_runtime(|| {
         opt_h.borrow().expect("opt").set(None);
     });
     surface.reconcile(FrameId(4));
-    assert_eq!(root_texts(surface.store()), vec!["many", "empty"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["many", "empty"]
+    );
 }
 
 #[test]
@@ -236,29 +234,38 @@ fn control_flow_match_with_guards_empty_arm_cfg_and_reuse() {
     });
 
     surface.reconcile(FrameId(1));
-    assert!(root_texts(surface.store()).is_empty());
+    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All).is_empty());
     assert_eq!(hidden_mounts.get(), 1);
 
     // State 0 -> 1 stays on the binding-free `Mode::Hidden` arm: must reuse without remount!
     surface.run_in_runtime(|| mode_sig_h.borrow().expect("state").set(1));
     surface.reconcile(FrameId(2));
-    assert!(root_texts(surface.store()).is_empty());
+    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All).is_empty());
     assert_eq!(hidden_mounts.get(), 1);
 
     // State 2 -> Small(3) (guard false).
     surface.run_in_runtime(|| mode_sig_h.borrow().expect("state").set(2));
     surface.reconcile(FrameId(3));
-    assert_eq!(root_texts(surface.store()), vec!["small:3"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["small:3"]
+    );
 
     // State 3 -> Small(50) (guard true).
     surface.run_in_runtime(|| mode_sig_h.borrow().expect("state").set(3));
     surface.reconcile(FrameId(4));
-    assert_eq!(root_texts(surface.store()), vec!["big:50"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["big:50"]
+    );
 
     // State 4 -> Named("done") (owned binding moved directly into Text).
     surface.run_in_runtime(|| mode_sig_h.borrow().expect("state").set(4));
     surface.reconcile(FrameId(5));
-    assert_eq!(root_texts(surface.store()), vec!["done"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["done"]
+    );
 }
 
 #[test]
@@ -293,7 +300,7 @@ fn control_flow_for_keyed_and_unkeyed() {
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["first", "second", "static-0", "static-1"]
     );
 
@@ -311,7 +318,7 @@ fn control_flow_for_keyed_and_unkeyed() {
     });
     surface.reconcile(FrameId(2));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["second-updated", "third", "static-0", "static-1"]
     );
 }
@@ -344,7 +351,7 @@ fn nested_view_multi_param_closures_turbofish_paths_cfg_and_children_fn() {
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "qualified",
             "box:42",
@@ -532,9 +539,15 @@ fn match_bare_unit_arm_and_non_closure_for_key_expression() {
     });
 
     surface.reconcile(FrameId(1));
-    assert_eq!(root_texts(surface.store()), vec!["ten", "twenty"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["ten", "twenty"]
+    );
 
     surface.run_in_runtime(|| flag_h.borrow().expect("flag").set(true));
     surface.reconcile(FrameId(2));
-    assert_eq!(root_texts(surface.store()), vec!["active", "ten", "twenty"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["active", "ten", "twenty"]
+    );
 }

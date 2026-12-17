@@ -8,24 +8,9 @@ use std::rc::Rc;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_reactive::{current_scope_id, on_cleanup, ScopeId, Signal};
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
+use nativeview_store::NodeId;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_view::prelude::*;
-
-fn collect_texts(store: &NodeStore, node: NodeId, out: &mut Vec<String>) {
-    if store.has::<TextContent>(node) {
-        out.push(store.row::<TextContent>(node).text().to_owned());
-    }
-    for &child in store.children(node) {
-        collect_texts(store, child, out);
-    }
-}
-
-fn root_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_texts(store, NodeId::ROOT, &mut out);
-    out
-}
 
 #[component]
 pub fn FullPropsCard(
@@ -153,13 +138,16 @@ fn component_lazy_mount_and_child_scope_disposal() {
         ScopeId::ROOT,
         "component must mount inside its own fresh child ScopeId"
     );
-    assert_eq!(root_texts(surface.store()), vec!["probe-live"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["probe-live"]
+    );
 
     // Hide the `Show` branch: component's child scope and cleanup must run.
     surface.run_in_runtime(|| show_h.borrow().expect("show").set(false));
     surface.reconcile(FrameId(2));
     assert!(disposed.get(), "component child scope cleanup must fire on unmount");
-    assert!(root_texts(surface.store()).is_empty());
+    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All).is_empty());
 }
 
 #[test]
@@ -180,14 +168,14 @@ fn component_positional_new_view_sugar_and_reactive_props() {
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["Orders", "3/10", "NEW", "hi:today", "child-item"]
     );
 
     surface.run_in_runtime(|| count_h.borrow().expect("count").set(7));
     surface.reconcile(FrameId(2));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["Orders", "7/10", "NEW", "hi:today", "child-item"]
     );
 }
@@ -217,7 +205,7 @@ fn component_typestate_builder_build_and_direct_view_impl() {
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "Built",
             "1/5",
@@ -256,14 +244,14 @@ fn component_generics_early_return_and_children_fn() {
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["v=11", "o=22", "early", "normal"]
     );
 
     surface.run_in_runtime(|| open_h.borrow().expect("open").set(true));
     surface.reconcile(FrameId(2));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["v=11", "o=22", "early", "normal", "dialog-body"]
     );
 }
@@ -300,7 +288,7 @@ fn component_raw_identifier_props() {
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec!["m", "gauge", "left", "d", "no-type", "no-move", "s", "t", "no-move"]
     );
 }

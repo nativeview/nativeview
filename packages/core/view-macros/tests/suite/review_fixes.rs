@@ -6,24 +6,10 @@ use std::rc::Rc;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_reactive::{use_shared_atom, use_shared_signal, SharedAtom, SharedSignal, Signal};
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_store::NodeId;
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_view::prelude::*;
-
-fn collect_texts(store: &NodeStore, node: NodeId, out: &mut Vec<String>) {
-    if store.has::<TextContent>(node) {
-        out.push(store.row::<TextContent>(node).text().to_owned());
-    }
-    for &child in store.children(node) {
-        collect_texts(store, child, out);
-    }
-}
-
-fn root_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_texts(store, NodeId::ROOT, &mut out);
-    out
-}
 
 // ===========================================================================
 // Finding #2 & #16: MatchSwitch arm body untrack & uppercase payload binding
@@ -72,19 +58,28 @@ fn finding2_and_16_match_switch_untracks_arm_body_and_updates_uppercase_payload_
     });
 
     surface.reconcile(FrameId(1));
-    assert_eq!(root_texts(surface.store()), vec!["arm0:100", "upper:1"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["arm0:100", "upper:1"]
+    );
     assert_eq!(arm_builds.get(), 1);
 
     // Mutating `unrelated` MUST NOT re-trigger `MatchSwitch` (read inside arm body was untracked!).
     surface.run_in_runtime(|| unrelated_h.borrow().expect("unrelated").set(200));
     surface.reconcile(FrameId(2));
     assert_eq!(arm_builds.get(), 1);
-    assert_eq!(root_texts(surface.store()), vec!["arm0:100", "upper:1"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["arm0:100", "upper:1"]
+    );
 
     // Updating `payload` from `Some(1)` -> `Some(2)` MUST update uppercase payload binding `VAL`!
     surface.run_in_runtime(|| payload_h.borrow().expect("payload").set(Some(2)));
     surface.reconcile(FrameId(3));
-    assert_eq!(root_texts(surface.store()), vec!["arm0:100", "upper:2"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["arm0:100", "upper:2"]
+    );
 }
 
 // ===========================================================================
@@ -137,7 +132,7 @@ fn finding3_and_12_interpolation_debug_hex_bin_exp_shared_ref_precision_and_heur
     TEST_ATOM.set(15);
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "10",
             "a",
@@ -160,7 +155,7 @@ fn finding3_and_12_interpolation_debug_hex_bin_exp_shared_ref_precision_and_heur
     });
     surface.reconcile(FrameId(2));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "255",
             "ff",
@@ -242,7 +237,7 @@ fn finding4_and_19_for_keyed_local_vec_ranges_destructured_updates_and_shared_ha
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "v1", "v2", "r:0", "r:1", "r:2", "ri:1", "ri:2", "p:1:old", "p:2:stay", "a:10",
             "a:20", "s:100", "s:200", "c:7", "c:8",
@@ -260,7 +255,7 @@ fn finding4_and_19_for_keyed_local_vec_ranges_destructured_updates_and_shared_ha
     });
     surface.reconcile(FrameId(2));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "v1", "v2", "r:0", "r:1", "r:2", "ri:1", "ri:2", "p:1:new", "p:2:stay", "a:30",
             "s:300", "c:7", "c:8",
@@ -378,7 +373,7 @@ fn findings_5_7_8_11_14_15_raw_idents_named_required_props_lazy_children_cfg_tex
 
     surface.reconcile(FrameId(1));
     assert_eq!(
-        root_texts(surface.store()),
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
         vec![
             "password",
             "Hi",
@@ -398,7 +393,7 @@ fn findings_5_7_8_11_14_15_raw_idents_named_required_props_lazy_children_cfg_tex
 
     surface.run_in_runtime(|| count_h.borrow().expect("count").set(9));
     surface.reconcile(FrameId(2));
-    let texts = root_texts(surface.store());
+    let texts = subtree_texts(surface.store(), NodeId::ROOT, TextScope::All);
     assert!(texts.contains(&"shared:9".to_owned()));
     assert!(texts.contains(&"cfg-A:9".to_owned()));
 
@@ -446,19 +441,31 @@ fn findings_10_and_17_if_let_chains_and_multi_branch_non_copy_local() {
     });
 
     surface.reconcile(FrameId(1));
-    assert_eq!(root_texts(surface.store()), vec!["chain:off", "no hi"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["chain:off", "no hi"]
+    );
 
     surface.run_in_runtime(|| ready_h.borrow().expect("ready").set(true));
     surface.reconcile(FrameId(2));
-    assert_eq!(root_texts(surface.store()), vec!["chain:10", "hi"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["chain:10", "hi"]
+    );
 
     // Updating `opt` while `ready` stays `true` MUST update the let-chain binding `x`!
     surface.run_in_runtime(|| opt_h.borrow().expect("opt").set(Some(42)));
     surface.reconcile(FrameId(3));
-    assert_eq!(root_texts(surface.store()), vec!["chain:42", "hi"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["chain:42", "hi"]
+    );
 
     // Toggle back to `false` to ensure multi-branch closure stays reusable!
     surface.run_in_runtime(|| ready_h.borrow().expect("ready").set(false));
     surface.reconcile(FrameId(4));
-    assert_eq!(root_texts(surface.store()), vec!["chain:off", "no hi"]);
+    assert_eq!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All),
+        vec!["chain:off", "no hi"]
+    );
 }

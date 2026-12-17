@@ -11,19 +11,13 @@ use nativeview_engine::devtools::{
 use nativeview_engine::Viewport;
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_test_support::text::live_texts;
+use nativeview_tables::tables::DebugId;
 use nativeview_view::devtools::{
     console_devtools_plugin, devtools_console, ConsoleLogLevel, DevToolsConsoleLog,
     PluginSurfaceView,
 };
 use nativeview_view::ReactiveSurface;
-
-fn collect_texts(store: &NodeStore) -> Vec<String> {
-    store
-        .live_nodes()
-        .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
 
 #[test]
 fn console_ring_buffer_bounds_and_counts() {
@@ -175,7 +169,7 @@ fn console_plugin_surface_view_roundtrip_filter_clear_and_theme_poll() {
     });
     host.reconcile(FrameId(1));
 
-    let texts = collect_texts(host.store());
+    let texts = live_texts(host.store());
     assert!(texts.iter().any(|t| t == "mounted /dashboard"));
     assert!(texts.iter().any(|t| t == "500 Internal Error"));
     assert!(texts.iter().any(|t| t == "#7"));
@@ -199,7 +193,7 @@ fn console_plugin_surface_view_roundtrip_filter_clear_and_theme_poll() {
     host.run_in_runtime(|| frame_slot.get().unwrap().set(Some(delta)));
     host.reconcile(FrameId(2));
 
-    let texts_err = collect_texts(host.store());
+    let texts_err = live_texts(host.store());
     assert!(!texts_err.iter().any(|t| t == "mounted /dashboard"));
     assert!(texts_err.iter().any(|t| t == "500 Internal Error"));
 
@@ -212,7 +206,7 @@ fn console_plugin_surface_view_roundtrip_filter_clear_and_theme_poll() {
     let poll_delta = plugin.poll_ui(&light_ctx).expect("poll_ui delta");
     host.run_in_runtime(|| frame_slot.get().unwrap().set(Some(poll_delta)));
     host.reconcile(FrameId(3));
-    let texts_polled = collect_texts(host.store());
+    let texts_polled = live_texts(host.store());
     assert!(texts_polled.iter().any(|t| t == "shader link error"));
 
     // Click "Clear" button via mirrored PluginSurfaceView.
@@ -235,7 +229,7 @@ fn console_plugin_surface_view_roundtrip_filter_clear_and_theme_poll() {
     host.run_in_runtime(|| frame_slot.get().unwrap().set(Some(delta2)));
     host.reconcile(FrameId(4));
 
-    let texts_empty = collect_texts(host.store());
+    let texts_empty = live_texts(host.store());
     assert!(texts_empty.iter().any(|t| t.contains("No console entries")));
 }
 

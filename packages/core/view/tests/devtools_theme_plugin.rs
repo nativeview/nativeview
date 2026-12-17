@@ -15,7 +15,8 @@ use nativeview_interop::traits::{
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
 use nativeview_style::{SemanticColor, ThemeValues};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
+use nativeview_test_support::text::has_live_text;
 use nativeview_view::devtools::{
     theme_env_devtools_plugin, PluginSurfaceView, ThemeEnvDevToolsHandle, INSPECTED_SEMANTIC_COLORS,
 };
@@ -86,14 +87,6 @@ fn click_test_id(
         frame_slot.get().expect("frame signal").set(Some(delta));
     });
     host.reconcile(FrameId(frame_num));
-}
-
-fn host_has_text(host: &ReactiveSurface, expected: &str) -> bool {
-    host.store().live_nodes().any(|id| {
-        host.store()
-            .try_row::<TextContent>(id)
-            .is_some_and(|t| t.text() == expected)
-    })
 }
 
 #[test]
@@ -305,9 +298,9 @@ fn theme_env_plugin_interactive_nv02_surface_roundtrip() {
     });
     host.reconcile(FrameId(1));
 
-    assert!(host_has_text(&host, "Appearance & Accessibility"));
-    assert!(host_has_text(&host, "Design Tokens (@theme)"));
-    assert!(host_has_text(&host, "LTR"));
+    assert!(has_live_text(host.store(), "Appearance & Accessibility"));
+    assert!(has_live_text(host.store(), "Design Tokens (@theme)"));
+    assert!(has_live_text(host.store(), "LTR"));
 
     // Click Dark mode chip.
     click_test_id(&mut host, "theme-scheme-dark", &pending_ev, &mut plugin, &pctx, &frame_slot, 2);
@@ -317,8 +310,8 @@ fn theme_env_plugin_interactive_nv02_surface_roundtrip() {
     // Click ar-EG locale chip and verify live RTL badge update in mirrored NodeStore!
     click_test_id(&mut host, "theme-locale-ar-eg", &pending_ev, &mut plugin, &pctx, &frame_slot, 3);
     assert_eq!(traits.peek::<Locale>().as_str(), "ar-EG");
-    assert!(host_has_text(&host, "RTL"));
-    assert!(host_has_text(&host, "ar-EG (RTL)"));
+    assert!(has_live_text(host.store(), "RTL"));
+    assert!(has_live_text(host.store(), "ar-EG (RTL)"));
 
     // Click Dynamic Island safe-area chip and verify inset readout updates!
     click_test_id(&mut host, "theme-safe-island", &pending_ev, &mut plugin, &pctx, &frame_slot, 4);
@@ -326,8 +319,8 @@ fn theme_env_plugin_interactive_nv02_surface_roundtrip() {
         traits.peek::<SafeAreaInsets>(),
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0)
     );
-    assert!(host_has_text(
-        &host,
+    assert!(has_live_text(
+        host.store(),
         "Insets: top 59px · right 0px · bottom 34px · left 0px"
     ));
 
@@ -353,5 +346,5 @@ fn theme_env_plugin_interactive_nv02_surface_roundtrip() {
         frame_slot.get().expect("frame signal").set(Some(polled));
     });
     host.reconcile(FrameId(7));
-    assert!(host_has_text(&host, "#12AB34"));
+    assert!(has_live_text(host.store(), "#12AB34"));
 }
