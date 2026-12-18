@@ -102,6 +102,20 @@ interface NvComposePaintComponent : NvComposeComponent {
     fun createPainter(): NvComposeComponentPainter
 }
 
+/**
+ * A runtime leaf measurer reading each callback into one reused [LeafMeasure.Input] (owner thread)
+ * and sizing it with [measure] (content box in dp into `outWh`).
+ */
+fun nvLeafMeasurer(measure: (LeafMeasure.Input, FloatArray) -> Boolean): NativeRuntime.LeafMeasurer {
+    val input = LeafMeasure.Input()
+    return NativeRuntime.LeafMeasurer { nodeId, flags, knownW, knownH, availW, availH,
+        availWKind, availHKind, padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab, outWh ->
+        input.set(nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
+            padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab)
+        measure(input, outWh)
+    }
+}
+
 /** Native-view Compose component (e.g. interactive text inputs, `AndroidView`-backed video, webview, camera leaves). */
 interface NvComposeNativeViewComponent : NvComposeComponent {
     /**
@@ -117,14 +131,8 @@ interface NvComposeNativeViewComponent : NvComposeComponent {
      */
     fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer? {
         val views = sizedLike?.takeIf { it.hasLeafMeasurer() } ?: return null
-        val input = LeafMeasure.Input()
-        return NativeRuntime.LeafMeasurer { nodeId, flags, knownW, knownH, availW, availH,
-            availWKind, availHKind, padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab, outWh ->
-            input.set(nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
-                padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab)
-            // No Context: a Views leaf that measures a real widget falls back to its policy size.
-            views.measureLeaf(null, 1f, 1f, textMeasurer(), input, outWh)
-        }
+        // No Context: a Views leaf that probes a real widget falls back to its content measure.
+        return nvLeafMeasurer { input, outWh -> views.measureLeaf(null, 1f, 1f, textMeasurer(), input, outWh) }
     }
 
     /**

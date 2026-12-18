@@ -3,12 +3,8 @@ package io.github.nativeview.modules.segmented_control;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.text.TextUtils;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -22,6 +18,7 @@ import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeLeafMeasurer;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
@@ -53,6 +50,8 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
 
     private final Map<Integer, NodeState> states = new HashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
+    private final NativeLeafMeasurer nativeMeasurer = new NativeLeafMeasurer(SegmentedControlModel.defaultHeightDp());
+    private final SegmentRow probe = new SegmentRow();
     private int reconcileDepth;
 
     @Override public Key64 tableKey() { return NvSegmentedControlTables.SegmentedControl.KEY; }
@@ -77,7 +76,11 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
     public boolean measureLeaf(
             Context context, float density, float fontScale,
             NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
-        return SegmentedControlModel.measureLeaf(textMeasurer, in, outWh);
+        return nativeMeasurer.measure(
+                in,
+                (input, box) -> probe.measure(context, input, box),
+                (input, minHeight, wh) -> SegmentedControlModel.measureLeaf(textMeasurer, input, minHeight, wh),
+                outWh);
     }
 
     @Override public void onReconcileStart() { reconcileDepth++; }
@@ -99,11 +102,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             view = new FrameLayout(context);
             row = null;
         } else {
-            row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setClipToPadding(false);
-            row.setFocusableInTouchMode(false);
+            row = SegmentRow.newRow(context, d);
             view = row;
         }
 
@@ -307,8 +306,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         st.resolvedOuterRadiusDp = outerRadiusDp;
         st.resolvedPillRadiusDp = pillRadiusDp;
 
-        final int insetPx = Math.max(0, Math.round(SegmentedControlModel.innerInsetDp() * density));
-        row.setPadding(insetPx, insetPx, insetPx, insetPx);
+        SegmentRow.applyMetrics(row, density);
         st.trackBackground.setColor(trackArgb);
         st.trackBackground.setStroke(strokePx, borderArgb);
         st.trackStyled = true;
@@ -358,18 +356,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         }
         while (st.buttons.size() < count) {
             final int segIdx = st.buttons.size();
-            final Button btn = new Button(st.context);
-            btn.setAllCaps(false);
-            btn.setIncludeFontPadding(false);
-            btn.setStateListAnimator(null);
-            btn.setGravity(Gravity.CENTER);
-            btn.setMaxLines(1);
-            btn.setEllipsize(TextUtils.TruncateAt.END);
-            btn.setMinWidth(0);
-            btn.setMinimumWidth(0);
-            btn.setMinHeight(0);
-            btn.setMinimumHeight(0);
-            btn.setFocusableInTouchMode(false);
+            final Button btn = SegmentRow.newButton(st.context);
             final GradientDrawable pill = new GradientDrawable();
             btn.setAccessibilityDelegate(new View.AccessibilityDelegate() {
                 @SuppressWarnings("deprecation")
@@ -391,14 +378,11 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                 dispatchChange(st, nodeId, segIdx);
             });
             btn.setOnFocusChangeListener((v, hasFocus) -> onChildOrRowFocusChanged(st, nodeId, hasFocus));
-            final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-            row.addView(btn, lp);
+            row.addView(btn, SegmentRow.buttonLayout());
             st.buttons.add(btn);
             st.pillDrawables.add(pill);
         }
 
-        final int padXPx = Math.max(0, Math.round(SegmentedControlModel.segmentPaddingXDp() * 0.5f * density));
         for (int i = 0; i < count; i++) {
             final SegmentedControlModel.Option opt = st.options.get(i);
             final Button btn = st.buttons.get(i);
@@ -406,17 +390,12 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             final boolean selected = i == st.selectedIndex;
             final boolean segEnabled = controlEnabled && !opt.disabled();
 
-            if (!opt.label().contentEquals(btn.getText())) {
-                btn.setText(opt.label());
-            }
             btn.setEnabled(segEnabled);
             btn.setClickable(segEnabled);
             btn.setSelected(selected);
             btn.setLayoutDirection(layoutDir);
             applyFocusable(btn, segEnabled);
-            btn.setPadding(padXPx, 0, padXPx, 0);
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
-            btn.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            SegmentRow.styleButton(btn, opt.label(), fontSizeSp, selected, density);
 
             int fgArgb = selected ? selectedTextArgb : unselectedTextArgb;
             if (opt.disabled() && controlEnabled) {
@@ -463,7 +442,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             final int tr = scene.rowOf(tables.typography, nodeIndex);
             if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
                 final float sz = SceneSemantics.finite(
-                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 13f);
+                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 0f);
                 if (sz > 0f) return sz;
             }
         }

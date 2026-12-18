@@ -17,6 +17,7 @@ import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeLeafMeasurer;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
@@ -46,6 +47,8 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
 
     private final Map<Integer, NodeState> states = new HashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
+    private final NativeLeafMeasurer nativeMeasurer = new NativeLeafMeasurer(SelectModel.defaultHeightDp());
+    private final TriggerProbe probe = new TriggerProbe();
     private int reconcileDepth;
 
     @Override
@@ -104,7 +107,11 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             NativeRuntime.TextMeasurer textMeasurer,
             LeafMeasure.Input in,
             float[] outWh) {
-        return SelectModel.measureLeaf(textMeasurer, in, outWh);
+        return nativeMeasurer.measure(
+                in,
+                (input, box) -> probe.measure(context, input, box),
+                (input, minHeight, wh) -> SelectModel.measureLeaf(textMeasurer, input, minHeight, wh),
+                outWh);
     }
 
     @Override
@@ -135,9 +142,8 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             spinner = null;
             adapter = null;
         } else {
-            spinner = new Spinner(context, Spinner.MODE_DROPDOWN);
             adapter = new SelectAdapter(context);
-            spinner.setAdapter(adapter);
+            spinner = TriggerProbe.newTrigger(context, adapter, d);
             view = spinner;
         }
 
@@ -467,11 +473,11 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             final int tr = scene.rowOf(tables.typography, nodeIndex);
             if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
                 final float sz = SceneSemantics.finite(
-                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 14f);
+                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 0f);
                 if (sz > 0f) return sz;
             }
         }
-        return 14f;
+        return SelectModel.defaultFontSizeDp();
     }
 
     private void applyFallbackContentDescription(
@@ -586,8 +592,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         final GradientDrawable background = new GradientDrawable();
         final GradientDrawable popupBackground = new GradientDrawable();
         final ChevronDrawable chevronDrawable = new ChevronDrawable();
-        final LayerDrawable layeredBackground =
-                new LayerDrawable(new Drawable[] {background, chevronDrawable});
+        final LayerDrawable layeredBackground = TriggerProbe.newTriggerBackground(background, chevronDrawable);
         View.OnLayoutChangeListener layoutListener;
         FrameHost host;
         float density;

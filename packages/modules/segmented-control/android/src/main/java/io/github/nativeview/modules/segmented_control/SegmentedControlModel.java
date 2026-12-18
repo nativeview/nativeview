@@ -173,10 +173,17 @@ public final class SegmentedControlModel {
     /**
      * Resolves intrinsic leaf content-box size for {@code segmentCount} equal segments the widest
      * {@code widestLabelDp} wide ({@code segmentCount <= 0}: one empty segment). Mirrors C++
-     * {@code nv::segmented_control::segment_widths}.
+     * {@code nv::segmented_control::segment_widths}, {@code minHeight} tall (the native control's
+     * height; the policy height by default).
      */
     public static boolean measureLeaf(
             LeafMeasure.Input in, int segmentCount, float widestLabelDp, float[] outWh) {
+        return measureLeaf(in, segmentCount, widestLabelDp, defaultHeightDp(), outWh);
+    }
+
+    /** {@link #measureLeaf(LeafMeasure.Input, int, float, float[])} {@code minHeight} tall. */
+    public static boolean measureLeaf(
+            LeafMeasure.Input in, int segmentCount, float widestLabelDp, float minHeight, float[] outWh) {
         if (LeafMeasure.hasVisualChildren(in.flags)) return false;
         final int count = Math.max(1, Math.min(segmentCount > 0 ? segmentCount : 1, MAX_SEGMENTS));
         final float minSegW = minSegmentWidthDp();
@@ -187,7 +194,7 @@ public final class SegmentedControlModel {
                 : minSegW;
         final float preferredW = count * maxSegW + inset * 2f;
         final float minW = count * minSegW + inset * 2f;
-        return LeafMeasure.clampedBox(in, preferredW, defaultHeightDp(), minW, outWh);
+        return LeafMeasure.clampedBox(in, preferredW, minHeight, minW, outWh);
     }
 
     /**
@@ -196,13 +203,24 @@ public final class SegmentedControlModel {
      * the same rule as Rust {@code SegmentedControlMeasureHook}.
      */
     public static boolean measureLeaf(NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
-        final float fontSize = Float.isFinite(in.fontSize) && in.fontSize > 0f ? in.fontSize : 13f;
+        return measureLeaf(textMeasurer, in, defaultHeightDp(), outWh);
+    }
+
+    /** {@link #measureLeaf(NativeRuntime.TextMeasurer, LeafMeasure.Input, float[])} {@code minHeight} tall. */
+    public static boolean measureLeaf(
+            NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float minHeight, float[] outWh) {
+        final float fontSize = measureFontSizeDp(in);
         final int fontWeight = in.fontWeight > 0 ? in.fontWeight : 500;
         final float[] labels = new float[4];
         LeafMeasure.measureLines(textMeasurer,
                 LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSegmentedControlTables.SegmentedControl.SIZING_LABELS),
                 fontSize, fontWeight, labels);
-        return measureLeaf(in, (int) labels[3], labels[0], outWh);
+        return measureLeaf(in, (int) labels[3], labels[0], minHeight, outWh);
+    }
+
+    /** Segment label font size of a measured leaf: the resolved size, else 13 dp. */
+    public static float measureFontSizeDp(LeafMeasure.Input in) {
+        return Float.isFinite(in.fontSize) && in.fontSize > 0f ? in.fontSize : 13f;
     }
 
     /** Strictly validates and decodes an {@code nv.res.segmented_options} LE word buffer. */

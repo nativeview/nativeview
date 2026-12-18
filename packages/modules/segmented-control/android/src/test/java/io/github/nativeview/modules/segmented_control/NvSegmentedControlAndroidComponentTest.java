@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.os.Looper;
 import android.view.View;
@@ -44,6 +45,8 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.GraphicsMode;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {34})
@@ -283,8 +286,10 @@ public final class NvSegmentedControlAndroidComponentTest {
         row.setEnabled(true);
         assertFalse(comp.ownsNativePointer(deferred, NvSegmentedControlAndroidComponent.SUBTAG_CONTAINER));
 
-        // measureLeaf sizes from the row's `sizing_labels` (3 segments at the minimum width without a
-        // text measurer); visual children defer.
+        // measureLeaf sizes the real segment row holding the `sizing_labels` (3 short labels: the
+        // minimum segment width, at least the policy height: this test runs Robolectric's legacy
+        // text metrics, so the exact native height is covered by the NATIVE-graphics test below);
+        // visual children defer.
         final byte[] labelSlab = "Day\nWeek\nMonth".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         final int[] rowWords = new int[NvSegmentedControlTables.SegmentedControl.WORDS];
         rowWords[NvSegmentedControlTables.SegmentedControl.SIZING_LABELS.word] = 0;
@@ -296,12 +301,68 @@ public final class NvSegmentedControlAndroidComponentTest {
         final float[] outWh = new float[2];
         assertTrue(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
         assertEquals(3f * 64f + 4f, outWh[0], 0.01f);
-        assertEquals(32f, outWh[1], 0.01f);
-        // A text measurer widens each segment to the widest label plus padding.
-        assertTrue(comp.measureLeaf(activity, 1f, 1f,
+        final float nativeH = outWh[1];
+        assertTrue(nativeH >= 32f);
+        // Without a Context (or off the UI thread) the shared content measure runs at the last
+        // native height: a text measurer widens each segment to the widest label plus padding.
+        assertTrue(comp.measureLeaf(null, 1f, 1f,
                 (text, size, weight, maxWidth, out) -> { out[0] = text.length() * 20f; out[1] = 16f; }, in, outWh));
         assertEquals(3f * (100f + 24f) + 4f, outWh[0], 0.01f);
+        assertEquals(nativeH, outWh[1], 0.01f);
+
         in.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
         assertFalse(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
+        assertFalse(comp.measureLeaf(null, 1f, 1f, null, in, outWh));
+    }
+    /** A `nv.segmented_control` row with `labels` (one per line) at `fontSize`. */
+    private static LeafMeasure.Input segmentedLeaf(String labels, float fontSize) {
+        final byte[] slab = labels.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        final int[] row = new int[NvSegmentedControlTables.SegmentedControl.WORDS];
+        row[NvSegmentedControlTables.SegmentedControl.SIZING_LABELS.word + 1] = slab.length;
+        final LeafMeasure.Input in = new LeafMeasure.Input();
+        in.set(2, 0, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
+                NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT,
+                0f, 0f, 0f, Float.NaN, fontSize, 500, row, java.nio.ByteBuffer.wrap(slab));
+        return in;
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void measuresTheRealSegmentRowOnTheUiThreadAndFallsBackAtItsHeightElsewhere() throws Exception {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final NvSegmentedControlAndroidComponent comp = new NvSegmentedControlAndroidComponent();
+        final float[] wh = new float[2];
+        final float minW = 2f * SegmentedControlModel.minSegmentWidthDp() + 2f * SegmentedControlModel.innerInsetDp();
+
+        // Short labels: the policy minimum segment width and height.
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, segmentedLeaf("A\nB", 13f), wh));
+        assertEquals(minW, wh[0], 0.01f);
+        assertEquals(SegmentedControlModel.defaultHeightDp(), wh[1], 0.01f);
+
+        // A long label widens every equal segment; MinContent still shrinks to the minimum.
+        final LeafMeasure.Input longIn = segmentedLeaf("Day\nA considerably longer segment label", 13f);
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, longIn, wh));
+        assertTrue(wh[0] > minW);
+        longIn.availWidthKind = NvRuntimeAbi.AVAIL_SPACE_MIN_CONTENT;
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, longIn, wh));
+        assertEquals(minW, wh[0], 0.01f);
+
+        // A large font grows the real row past the policy height...
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, segmentedLeaf("A\nB", 60f), wh));
+        final float tallH = wh[1];
+        assertTrue(tallH > SegmentedControlModel.defaultHeightDp());
+
+        // ...and off the UI thread (or without a Context) the content measure keeps that height.
+        final float[] off = new float[2];
+        final boolean[] measured = new boolean[1];
+        final Thread worker = new Thread(() -> measured[0] =
+                comp.measureLeaf(ctx, 1f, 1f, null, segmentedLeaf("A\nB", 13f), off));
+        worker.start();
+        worker.join();
+        assertTrue(measured[0]);
+        assertEquals(tallH, off[1], 0.01f);
+        assertEquals(minW, off[0], 0.01f);
+        assertTrue(comp.measureLeaf(null, 1f, 1f, null, segmentedLeaf("A\nB", 13f), off));
+        assertEquals(tallH, off[1], 0.01f);
     }
 }

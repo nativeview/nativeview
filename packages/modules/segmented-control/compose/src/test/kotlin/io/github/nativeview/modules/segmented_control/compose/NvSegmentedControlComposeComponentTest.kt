@@ -1,16 +1,29 @@
 package io.github.nativeview.modules.segmented_control.compose
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.compose.NvComposeComponentRegistry
 import io.github.nativeview.compose.NvHostBridge
@@ -31,6 +44,7 @@ import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.segmented_control.SegmentedControlModel
 import io.github.nativeview.modules.segmented_control.generated.NvSegmentedControlTables
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,6 +132,38 @@ class NvSegmentedControlComposeComponentTest {
         override val dispatchIsSynchronous: Boolean = true
         override val lastError: String = ""
         override fun close() {}
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun leafMeasurerReportsTheHeightMaterialDrawsSegmentedButtonsAt() {
+        // The real Material3 row of segmented buttons, unconstrained, draws the measurer's height
+        // (its 48 dp minimum touch target only pads the hit area around the drawn button).
+        compose.setContent {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                SingleChoiceSegmentedButtonRow(Modifier.testTag("row")) {
+                    SegmentedButton(selected = true, onClick = {}, shape = RectangleShape, icon = {}, label = { Text("Day") })
+                    SegmentedButton(selected = false, onClick = {}, shape = RectangleShape, icon = {}, label = { Text("Week") })
+                }
+            }
+        }
+        val drawnH = compose.onNodeWithTag("row").getUnclippedBoundsInRoot().height
+        assertEquals(ButtonDefaults.MinHeight.value, drawnH.value, 0.5f)
+
+        val labels = "Day\nWeek".toByteArray()
+        val row = IntArray(NvSegmentedControlTables.SegmentedControl.WORDS)
+        row[NvSegmentedControlTables.SegmentedControl.SIZING_LABELS.word + 1] = labels.size
+        val measurer = NvSegmentedControlComposeComponent().createLeafMeasurer { null }
+        val wh = FloatArray(2)
+        val measure = { flags: Int ->
+            measurer.measure(2, flags, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
+                NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT,
+                0f, 0f, 0f, Float.NaN, 13f, 500, row, ByteBuffer.wrap(labels), wh)
+        }
+        assertTrue(measure(0))
+        assertEquals(drawnH.value, wh[1], 0.5f)
+        assertEquals(2f * SegmentedControlModel.minSegmentWidthDp() + 2f * SegmentedControlModel.innerInsetDp(), wh[0], 0.01f)
+        assertFalse(measure(NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN))
     }
 
     @Test

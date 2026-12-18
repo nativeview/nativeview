@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -38,7 +39,9 @@ import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
+import io.github.nativeview.compose.nvLeafMeasurer
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
@@ -90,7 +93,15 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvSegmentedControlTables.SegmentedControl.KEY
 
-    override val sizedLike = io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent()
+    /**
+     * Equal segments fitting the widest `sizing_labels` line (the shared content measure) at the
+     * height Material3 draws them: [SegmentedButton] and its row default to
+     * [ButtonDefaults.MinHeight] tall.
+     */
+    override fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer =
+        nvLeafMeasurer { input, outWh ->
+            SegmentedControlModel.measureLeaf(textMeasurer(), input, ButtonDefaults.MinHeight.value, outWh)
+        }
 
     override val watchesChildren: Boolean = true
 

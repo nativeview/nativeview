@@ -232,14 +232,35 @@ public final class SelectModel {
      * Resolves intrinsic leaf content-box size for standalone {@code nv.select}: the trigger fits the
      * widest of its option labels ({@code sizing_labels}), and its placeholder while unselected, measured by
      * {@code textMeasurer} (may be {@code null}: chrome and floor only), the same rule as Rust
-     * {@code SelectMeasureHook}.
+     * {@code SelectMeasureHook}, at least {@code minHeight} tall (the native trigger's height; the
+     * policy height by default).
      */
     public static boolean measureLeaf(NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
-        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
-        final float fontSize = (in.flags & NvRuntimeAbi.LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0
+        return measureLeaf(textMeasurer, in, defaultHeightDp(), outWh);
+    }
+
+    /** Trigger label font size of a measured leaf: the authored size, else the policy default. */
+    public static float measureFontSizeDp(LeafMeasure.Input in) {
+        return (in.flags & NvRuntimeAbi.LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0
                         && Float.isFinite(in.fontSize) && in.fontSize > 0f
                 ? in.fontSize
                 : defaultFontSizeDp();
+    }
+
+    /**
+     * Whether a measured trigger shows (and so is sized by) its placeholder: no valid selection
+     * among its {@code optionCount} {@code sizing_labels} lines.
+     */
+    public static boolean showsPlaceholder(LeafMeasure.Input in, int optionCount) {
+        final int selected = LeafMeasure.rowBits(in.rowWords, NvSelectTables.Select.SELECTED_INDEX, -1);
+        return selected < 0 || selected >= optionCount;
+    }
+
+    /** {@link #measureLeaf(NativeRuntime.TextMeasurer, LeafMeasure.Input, float[])} at least {@code minHeight} tall. */
+    public static boolean measureLeaf(
+            NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float minHeight, float[] outWh) {
+        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
+        final float fontSize = measureFontSizeDp(in);
         final int fontWeight = (in.flags & NvRuntimeAbi.LEAF_MEASURE_FONT_WEIGHT_EXPLICIT) != 0 && in.fontWeight > 0
                 ? in.fontWeight
                 : 400;
@@ -248,9 +269,7 @@ public final class SelectModel {
         LeafMeasure.measureLines(textMeasurer,
                 LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSelectTables.Select.SIZING_LABELS),
                 fontSize, fontWeight, labels);
-        // The placeholder only shows (and so only sizes the trigger) without a valid selection.
-        final int selected = LeafMeasure.rowBits(in.rowWords, NvSelectTables.Select.SELECTED_INDEX, -1);
-        if (selected < 0 || selected >= (int) labels[3]) {
+        if (showsPlaceholder(in, (int) labels[3])) {
             LeafMeasure.measureLines(textMeasurer,
                     LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSelectTables.Select.PLACEHOLDER),
                     fontSize, fontWeight, placeholder);
@@ -263,7 +282,7 @@ public final class SelectModel {
         return LeafMeasure.clampedBox(
                 in,
                 preferredTriggerWidthDp(textW, paddingX, borderWidth),
-                Math.max(defaultHeightDp(), textH + insetY),
+                Math.max(minHeight, textH + insetY),
                 minWidthDp(),
                 outWh);
     }

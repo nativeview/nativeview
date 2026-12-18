@@ -22,12 +22,14 @@ import io.github.nativeview.host.EventRingReader;
 import io.github.nativeview.host.EventRingWriter;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.PackedTable;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.select.generated.NvSelectTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -38,6 +40,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {34})
@@ -116,6 +119,86 @@ public final class NvSelectAndroidComponentTest {
         final NvAndroidComponentRegistry reg = new NvAndroidComponentRegistry()
                 .register(new NvSelectAndroidComponent());
         return new NvSceneRenderer(ctx, new FrameLayout(ctx), 1f, reg);
+    }
+
+    /** A `nv.select` row with `labels` (one per line), `placeholder`, and `selected`, its text in one slab. */
+    private static LeafMeasure.Input selectLeaf(String labels, String placeholder, int selected, float fontSize) {
+        final byte[] l = labels.getBytes(StandardCharsets.UTF_8);
+        final byte[] p = placeholder.getBytes(StandardCharsets.UTF_8);
+        final byte[] slab = new byte[l.length + p.length];
+        System.arraycopy(l, 0, slab, 0, l.length);
+        System.arraycopy(p, 0, slab, l.length, p.length);
+        final int[] row = new int[NvSelectTables.Select.WORDS];
+        row[NvSelectTables.Select.SIZING_LABELS.word] = 0;
+        row[NvSelectTables.Select.SIZING_LABELS.word + 1] = l.length;
+        row[NvSelectTables.Select.PLACEHOLDER.word] = l.length;
+        row[NvSelectTables.Select.PLACEHOLDER.word + 1] = p.length;
+        row[NvSelectTables.Select.SELECTED_INDEX.word] = selected;
+        final LeafMeasure.Input in = new LeafMeasure.Input();
+        in.set(2, fontSize > 0f ? NvRuntimeAbi.LEAF_MEASURE_FONT_SIZE_EXPLICIT : 0, Float.NaN, Float.NaN,
+                Float.NaN, Float.NaN, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT,
+                0f, 0f, 0f, Float.NaN, fontSize, 400, row, ByteBuffer.wrap(slab));
+        return in;
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void measuresTheRealSpinnerTriggerOnTheUiThreadAndFallsBackAtItsHeightElsewhere() throws Exception {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final NvSelectAndroidComponent comp = new NvSelectAndroidComponent();
+        final float[] wh = new float[2];
+
+        // UI thread + Context: the probe Spinner sizes the leaf, never below the policy box.
+        final LeafMeasure.Input shortLabels = selectLeaf("A\nB", "", 0, 0f);
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, shortLabels, wh));
+        assertTrue(wh[1] >= SelectModel.defaultHeightDp());
+        assertTrue(wh[0] >= SelectModel.minWidthDp());
+        final float shortH = wh[1];
+
+        // A longer label widens the trigger: the widest row the adapter shows, not the selected one.
+        final LeafMeasure.Input longLabels = selectLeaf("A\nA much longer option label than the minimum width", "", 0, 0f);
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, longLabels, wh));
+        final float longW = wh[0];
+        assertTrue(longW > SelectModel.minWidthDp());
+        // The placeholder only sizes an unselected trigger.
+        final String longPlaceholder = "Choose one of the many available options please";
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, selectLeaf("A\nB", longPlaceholder, -1, 0f), wh));
+        final float placeholderW = wh[0];
+        assertTrue(placeholderW > SelectModel.minWidthDp());
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, selectLeaf("A\nB", longPlaceholder, 1, 0f), wh));
+        assertTrue(wh[0] < placeholderW);
+
+        // MinContent shrinks to the policy minimum width.
+        longLabels.availWidthKind = NvRuntimeAbi.AVAIL_SPACE_MIN_CONTENT;
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, longLabels, wh));
+        assertEquals(SelectModel.minWidthDp(), wh[0], 0.01f);
+
+        // A large authored font grows the real control past the policy height.
+        assertTrue(comp.measureLeaf(ctx, 1f, 1f, null, selectLeaf("A\nB", "", 0, 60f), wh));
+        final float tallH = wh[1];
+        assertTrue(tallH > shortH);
+        assertTrue(tallH > SelectModel.defaultHeightDp());
+
+        // Off the UI thread (and without a Context) the shared content measure runs at the last
+        // native height a probe reported (the large-font one).
+        final float[] off = new float[2];
+        final boolean[] measured = new boolean[1];
+        final Thread worker = new Thread(() -> measured[0] =
+                comp.measureLeaf(ctx, 2f, 1f, null, selectLeaf("A\nB", "", 0, 0f), off));
+        worker.start();
+        worker.join();
+        assertTrue(measured[0]);
+        assertEquals(tallH, off[1], 0.01f);
+        assertTrue(comp.measureLeaf(null, 1f, 1f, null, selectLeaf("A\nB", "", 0, 0f), off));
+        assertEquals(tallH, off[1], 0.01f);
+        // A fresh component without any probe falls back to the policy height.
+        assertTrue(new NvSelectAndroidComponent().measureLeaf(null, 1f, 1f, null, shortLabels, off));
+        assertEquals(SelectModel.defaultHeightDp(), off[1], 0.01f);
+
+        // Visual children defer on every path.
+        shortLabels.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+        assertFalse(comp.measureLeaf(ctx, 1f, 1f, null, shortLabels, wh));
+        assertFalse(comp.measureLeaf(null, 1f, 1f, null, shortLabels, wh));
     }
 
     @Test
