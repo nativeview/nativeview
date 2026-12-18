@@ -1,4 +1,4 @@
-// Zero-JSON C++20 wire decoder and encoder for `nv.res.conversation_context`,
+// C++20 binary wire decoder and encoder for `nv.res.conversation_context`,
 // shared by desktop C++ leaves (GTK4, Qt Widgets/Quick, Windows Win32/D2D, Apple ObjC++).
 #pragma once
 

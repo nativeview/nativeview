@@ -4,7 +4,7 @@
 //!
 //! ## Wire Layout (Little-Endian `u32` Words)
 //!
-//! Flat word buffer designed for zero-JSON, zero-allocation decoding across Rust, C++, Swift,
+//! Flat word buffer designed for allocation-free binary decoding across Rust, C++, Swift,
 //! Java, Kotlin, Dart, and JavaScript. Strings use `nativeview_store`'s canonical length-prefixed
 //! UTF-8 word encoding (`[byte_len: u32, padded UTF-8 LE u32 words with zero trailing pad bytes]`):
 //!

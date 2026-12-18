@@ -1,7 +1,7 @@
 /* Header-only C99/C11 zero-copy reader for binary `assets.nvmanifest` (`NVAM0001`).
  *
  * Shared across Apple (macOS/iOS ObjC), C++ desktop shells, and parity tests.
- * Uses Cyan4973 XXH64 (`nativeview_hash::xxh64`, seed 0) — zero FNV-1a, zero heap allocations.
+ * Uses Cyan4973 XXH64 (`nativeview_hash::xxh64`, seed 0), zero heap allocations.
  *
  * Layout (all little-endian, 8-byte aligned):
  *   Header (32 bytes):
