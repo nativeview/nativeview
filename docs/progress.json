@@ -2032,6 +2032,15 @@
         "summary": "nv new module and nv new scene-fact generator using embedded include_str! OS-first templates, validated kebab/snake names, next free interface_id discovery, sorted root Cargo.toml edits, canonical docs/progress.json updates, and atomic rollback writes backed by [INV:module-scaffold-roundtrip] compiling and testing Rust plus all 5 scaffolded host-language leaves (CMake Apple ObjC++/C11, CMake MinGW-w64 Windows, SwiftPM Swift 6 -warnings-as-errors, Dart analyze/test, Android Gradle compileDebugKotlin)."
       },
       {
+        "id": "showcase-kit",
+        "level": "L1",
+        "disposition": "keep",
+        "summary": "Shared Flutter scaffolding (`nativeview_showcase`) for NativeView module showcase apps: status badges, cached scene stage render box, and caller-or-owned controller state.",
+        "gaps": [
+          "Live real-target verification has not been recorded yet."
+        ]
+      },
+      {
         "id": "test-support",
         "level": "L3",
         "disposition": "keep",
