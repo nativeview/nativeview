@@ -61,6 +61,21 @@ pub const fn finite_non_neg_f32(v: f32) -> f32 {
     }
 }
 
+/// Returns `v` when finite, otherwise `fallback`.
+#[inline(always)]
+pub const fn finite_or_f32(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+/// Parses two ASCII hex digits `(hi, lo)` into a byte.
+#[inline(always)]
+pub const fn parse_hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    match (crate::hex_nibble(hi), crate::hex_nibble(lo)) {
+        (Some(h), Some(l)) => Some((h << 4) | l),
+        _ => None,
+    }
+}
+
 /// Narrows `v` to the nearest finite `f32` (saturating at `f32::MIN` / `f32::MAX`; non-finite and
 /// `-0.0` become `0.0`).
 #[inline]

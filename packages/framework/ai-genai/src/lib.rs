@@ -294,12 +294,7 @@ fn ensure_trailing_slash(mut url: String) -> String {
     url
 }
 
-fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
+use nativeview_abi::num::starts_with_ignore_ascii_case as starts_with_ascii_ci;
 
 /// Returns whether `url` targets this machine (`localhost`, `127.0.0.1`, or `[::1]`), which is
 /// how [`GenAiProvider`] classifies an endpoint as on-device.

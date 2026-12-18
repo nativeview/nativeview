@@ -265,10 +265,7 @@ pub struct ComputedPosition {
     pub fallback: ResolvedAnchorFallback,
 }
 
-#[inline]
-fn sanitize_non_neg(v: f32) -> f32 {
-    if v.is_finite() { v.max(0.0) } else { 0.0 }
-}
+use nativeview_abi::num::finite_non_neg_f32 as sanitize_non_neg;
 
 #[inline]
 fn sanitize_finite(v: f32) -> f32 {

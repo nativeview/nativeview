@@ -27,10 +27,7 @@ pub const DEFAULT_WHEEL_ZOOM_SENSITIVITY: f32 = 0.0025;
 const FLOAT_EPS: f32 = 1e-6;
 const MIN_POSITIVE_ZOOM: f32 = 1e-4;
 
-#[inline]
-pub(super) fn finite_or(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() { v } else { fallback }
-}
+pub(super) use nativeview_abi::num::finite_or_f32 as finite_or;
 
 /// 2D point in either world coordinates or viewport-local screen coordinates.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

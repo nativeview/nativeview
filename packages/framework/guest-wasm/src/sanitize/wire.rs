@@ -416,15 +416,7 @@ fn encode_url_resource_blob(url: &str) -> Vec<u8> {
     out
 }
 
-#[inline]
-fn pad4(n: usize) -> usize {
-    (n + 3) & !3
-}
-
-#[inline]
-fn pad4_checked(n: usize) -> Option<usize> {
-    n.checked_add(3).map(|v| v & !3)
-}
+use nativeview_store::wire::{pad4, pad4_checked};
 
 #[inline]
 fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {

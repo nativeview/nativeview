@@ -129,10 +129,7 @@ impl FilterKind {
     }
 }
 
-#[inline]
-fn finite_or(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() { v } else { fallback }
-}
+use nativeview_abi::num::finite_or_f32 as finite_or;
 
 impl Filter {
     /// This function's [`FilterKind`].

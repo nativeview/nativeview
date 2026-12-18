@@ -22,10 +22,7 @@ pub struct RunFontSettings {
     pub feat_len: u16,
 }
 
-#[inline]
-fn finite_or(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() { v } else { fallback }
-}
+use nativeview_abi::num::finite_or_f32 as finite_or;
 
 /// The run `style` paints, its family at `family_off..family_off + family_len` of the paragraph's
 /// family slab and its settings at `fonts`. Text range, node, background and the

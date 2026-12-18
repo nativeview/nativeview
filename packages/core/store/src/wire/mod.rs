@@ -117,13 +117,15 @@ impl core::fmt::Display for WireError {
 
 impl std::error::Error for WireError {}
 
+/// Rounds `n` up to the next 4-byte boundary.
 #[inline(always)]
-pub(crate) const fn pad4(n: usize) -> usize {
+pub const fn pad4(n: usize) -> usize {
     (n + 3) & !3
 }
 
+/// Checked version of [`pad4`], returning `None` on overflow.
 #[inline(always)]
-pub(crate) const fn pad4_checked(n: usize) -> Option<usize> {
+pub const fn pad4_checked(n: usize) -> Option<usize> {
     match n.checked_add(3) {
         Some(v) => Some(v & !3),
         None => None,

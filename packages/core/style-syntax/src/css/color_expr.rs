@@ -128,21 +128,8 @@ pub(crate) fn parse_hex(digits: &str) -> Option<Rgba8> {
     }
 }
 
-#[inline]
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match (b as char).to_digit(16) {
-        Some(d) => Some(d as u8),
-        None => None,
-    }
-}
-
-#[inline]
-const fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
-    match (hex_nibble(hi), hex_nibble(lo)) {
-        (Some(h), Some(l)) => Some((h << 4) | l),
-        _ => None,
-    }
-}
+use nativeview_abi::hex_nibble;
+use nativeview_abi::num::parse_hex_byte as hex_byte;
 
 fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
     let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;

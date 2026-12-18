@@ -51,13 +51,7 @@ const fn write_hex_byte(b: u8, out: &mut [u8], pos: usize) {
     out[pos + 1] = HEX_LOWER[(b & 0x0F) as usize];
 }
 
-#[inline]
-const fn parse_hex_byte(hi: u8, lo: u8) -> Option<u8> {
-    match (hex_nibble(hi), hex_nibble(lo)) {
-        (Some(h), Some(l)) => Some((h << 4) | l),
-        _ => None,
-    }
-}
+use nativeview_abi::num::parse_hex_byte;
 
 /// Formats `color` as lowercase `#rrggbb` into the stack buffer `buf` with zero heap allocations.
 #[inline]
