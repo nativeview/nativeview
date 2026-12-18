@@ -14,7 +14,12 @@ final class _DartIoHttpTransport implements NvServiceTransport {
       throw DirectException(ModStatus.unsupported.code, 'async only');
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async {
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async {
     final r = WireReader(request);
     final req = HttpRequest.decodeWire(r);
     r.requireEnd();

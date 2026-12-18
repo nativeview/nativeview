@@ -38,7 +38,12 @@ final class _LocalStorageTransport implements NvServiceTransport {
   }
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async =>
       invokeSync(serviceId, methodId, request);
 
   @override

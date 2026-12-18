@@ -54,7 +54,12 @@ final class _DemoCameraTransport implements NvServiceTransport {
   }
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async {
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async {
     if (methodId == CameraDirectConstants.method_openSession) {
       return (WireWriter()..putU32(1)).toBytes();
     }
