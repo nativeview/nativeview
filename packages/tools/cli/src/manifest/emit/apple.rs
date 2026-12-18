@@ -1,18 +1,17 @@
-//! Deterministic XML & JSON platform manifest emitters for [`super::NvManifest`].
+//! Apple manifests: macOS / iOS / App Clip `Info.plist`, entitlements, the
+//! `apple-app-site-association` file, and the Smart App Banner meta tag.
 
 use std::collections::BTreeMap;
 
 use nativeview_codegen::xml_escape;
 use serde_json::{json, Value};
 
-use super::{
-    sanitize_android_package_id, validate_non_empty_label, validate_rel_asset_path, AndroidShell,
-    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, ANDROID_DEFAULT_THEME,
-    ANDROID_META_BACKGROUND, ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD,
-    ANDROID_META_IMAGE_WIDTH, ANDROID_SPLASH_THEME, APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
-    APPLE_PLIST_KEY_BACKGROUND, APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE,
-    APPLE_PLIST_KEY_HOLD, APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH,
-    IOS_SPLASH_COLOR_NAME, IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME, WebSection,
+use crate::manifest::{
+    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
+    APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, APPLE_PLIST_KEY_BACKGROUND,
+    APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE, APPLE_PLIST_KEY_HOLD,
+    APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH, IOS_SPLASH_COLOR_NAME,
+    IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
 };
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
@@ -77,7 +76,7 @@ pub(super) fn emit_macos_info_plist(
     push_plist_str(&mut out, "  ", "CFBundleShortVersionString", &info.package_version);
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     if manifest.app.icon.is_some() {
-        push_plist_str(&mut out, "  ", "CFBundleIconFile", super::MACOS_ICON_FILE);
+        push_plist_str(&mut out, "  ", "CFBundleIconFile", crate::manifest::MACOS_ICON_FILE);
     }
     push_plist_str(&mut out, "  ", "LSMinimumSystemVersion", &manifest.apple.min_macos);
     push_plist_bool(&mut out, "  ", "NSHighResolutionCapable", true);
@@ -117,7 +116,7 @@ pub(super) fn emit_macos_info_plist(
     out
 }
 
-pub(super) fn validate_apple_version(
+pub(crate) fn validate_apple_version(
     field: &'static str,
     raw: &str,
 ) -> Result<String, ManifestError> {
@@ -523,319 +522,4 @@ pub(super) fn emit_apple_smart_app_banner_meta(
             "<meta name=\"apple-itunes-app\" content=\"app-id={app_store_id}\">"
         ))
     }
-}
-
-pub(super) fn emit_android_asset_links(
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-) -> Option<String> {
-    if manifest.android.app_links.is_empty() || manifest.android.sha256_cert_fingerprints.is_empty() {
-        return None;
-    }
-    let package_name = manifest
-        .resolved_android_id(info)
-        .unwrap_or_else(|_| sanitize_android_package_id(&manifest.resolved_id(info)));
-    let doc = json!([{
-        "relation": ["delegate_permission/common.handle_all_urls"],
-        "target": {
-            "namespace": "android_app",
-            "package_name": package_name,
-            "sha256_cert_fingerprints": manifest.android.sha256_cert_fingerprints,
-        }
-    }]);
-    serde_json::to_string_pretty(&doc).ok().map(|mut s| {
-        s.push('\n');
-        s
-    })
-}
-
-pub(super) fn emit_android_manifest_xml(
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-    shell: AndroidShell,
-) -> String {
-    let app_label = xml_escape(&manifest.resolved_name(info));
-    let resizeable = manifest.app.multi_scene || manifest.app.pip;
-    // INTERNET is always requested: dev builds stream UI from the host over the network.
-    let mut perms: BTreeMap<&str, Option<u32>> = BTreeMap::new();
-    perms.insert("android.permission.INTERNET", None);
-    for p in &manifest.android.permissions {
-        perms.insert(p.name.as_str(), p.max_sdk);
-    }
-
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-    match shell {
-        AndroidShell::Compose => {
-            out.push_str("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n");
-        }
-        AndroidShell::View => {
-            let android_id = manifest
-                .resolved_android_id(info)
-                .unwrap_or_else(|_| sanitize_android_package_id(&manifest.resolved_id(info)));
-            let pkg = xml_escape(&android_id);
-            let ver = xml_escape(&info.package_version);
-            out.push_str(&format!(
-                "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\
-                 \x20   package=\"{pkg}\"\n\
-                 \x20   android:versionCode=\"1\"\n\
-                 \x20   android:versionName=\"{ver}\">\n\
-                 \x20   <uses-sdk\n\
-                 \x20       android:minSdkVersion=\"{}\"\n\
-                 \x20       android:targetSdkVersion=\"{}\" />\n",
-                manifest.android.min_sdk, manifest.android.target_sdk,
-            ));
-        }
-    }
-    for (perm, max_sdk) in perms {
-        let max_sdk = max_sdk.map(|v| format!(" android:maxSdkVersion=\"{v}\"")).unwrap_or_default();
-        out.push_str(&format!(
-            "    <uses-permission android:name=\"{}\"{max_sdk} />\n",
-            xml_escape(perm)
-        ));
-    }
-    for feature in &manifest.android.features {
-        out.push_str(&format!(
-            "    <uses-feature android:name=\"{}\" android:required=\"{}\" />\n",
-            xml_escape(&feature.name),
-            feature.required
-        ));
-    }
-    out.push_str(
-        "    <queries>\n\
-         \x20       <intent>\n\
-         \x20           <action android:name=\"android.intent.action.VIEW\" />\n\
-         \x20           <category android:name=\"android.intent.category.BROWSABLE\" />\n\
-         \x20           <data android:scheme=\"https\" />\n\
-         \x20       </intent>\n\
-         \x20       <intent>\n\
-         \x20           <action android:name=\"android.intent.action.VIEW\" />\n\
-         \x20           <category android:name=\"android.intent.category.BROWSABLE\" />\n\
-         \x20           <data android:scheme=\"http\" />\n\
-         \x20       </intent>\n\
-         \x20       <intent>\n\
-         \x20           <action android:name=\"android.support.customtabs.action.CustomTabsService\" />\n\
-         \x20       </intent>\n\
-         \x20       <intent>\n\
-         \x20           <action android:name=\"android.intent.action.SEND\" />\n\
-         \x20           <data android:mimeType=\"*/*\" />\n\
-         \x20       </intent>\n\
-         \x20       <intent>\n\
-         \x20           <action android:name=\"android.intent.action.SEND_MULTIPLE\" />\n\
-         \x20           <data android:mimeType=\"*/*\" />\n\
-         \x20       </intent>\n\
-         \x20   </queries>\n",
-    );
-    let activity_name = match shell {
-        AndroidShell::Compose => ".MainActivity",
-        AndroidShell::View => "io.github.nativeview.android.NvMainActivity",
-    };
-    let app_theme = if manifest.app.splash.is_some() {
-        ANDROID_SPLASH_THEME
-    } else {
-        ANDROID_DEFAULT_THEME
-    };
-    let icon = if manifest.app.icon.is_some() {
-        format!("        android:icon=\"@mipmap/{}\"\n", super::ANDROID_LAUNCHER_ICON)
-    } else {
-        String::new()
-    };
-    out.push_str(&format!(
-        "    <application\n\
-         {icon}\
-         \x20       android:allowBackup=\"false\"\n\
-         \x20       android:label=\"{app_label}\"\n\
-         \x20       android:extractNativeLibs=\"true\"\n\
-         \x20       android:hardwareAccelerated=\"true\"\n\
-         \x20       android:enableOnBackInvokedCallback=\"true\"\n\
-         \x20       android:theme=\"{app_theme}\">\n"
-    ));
-    if let Some(splash) = &manifest.app.splash {
-        out.push_str(&format!(
-            "        <meta-data\n\
-             \x20           android:name=\"{ANDROID_META_HOLD}\"\n\
-             \x20           android:value=\"{}\" />\n\
-             \x20       <meta-data\n\
-             \x20           android:name=\"{ANDROID_META_BACKGROUND}\"\n\
-             \x20           android:value=\"{}\" />\n",
-            xml_escape(splash.hold.as_str()),
-            xml_escape(&splash.background),
-        ));
-        if let Some(dark_bg) = &splash.dark_background {
-            out.push_str(&format!(
-                "        <meta-data\n\
-                 \x20           android:name=\"{ANDROID_META_DARK_BACKGROUND}\"\n\
-                 \x20           android:value=\"{}\" />\n",
-                xml_escape(dark_bg),
-            ));
-        }
-        out.push_str(&format!(
-            "        <meta-data\n\
-             \x20           android:name=\"{ANDROID_META_IMAGE_WIDTH}\"\n\
-             \x20           android:value=\"{}\" />\n",
-            splash.image_width,
-        ));
-    }
-    let launch_mode_attr =
-        if !manifest.android.url_schemes.is_empty() || !manifest.android.app_links.is_empty() {
-            "\n            android:launchMode=\"singleTask\""
-        } else {
-            ""
-        };
-    out.push_str(&format!(
-        "        <activity\n\
-         \x20           android:name=\"{activity_name}\"\n\
-         \x20           android:exported=\"true\"{launch_mode_attr}\n\
-         \x20           android:windowSoftInputMode=\"adjustNothing|stateHidden\"\n\
-         \x20           android:resizeableActivity=\"{}\"\n\
-         \x20           android:supportsPictureInPicture=\"{}\"",
-        if resizeable { "true" } else { "false" },
-        if manifest.app.pip { "true" } else { "false" },
-    ));
-    match shell {
-        AndroidShell::View => {
-            out.push_str(
-                "\n            android:configChanges=\"orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density\"",
-            );
-        }
-        AndroidShell::Compose if manifest.app.pip => {
-            out.push_str(
-                "\n            android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"",
-            );
-        }
-        AndroidShell::Compose => {}
-    }
-    out.push_str(
-        ">\n\
-         \x20           <intent-filter>\n\
-         \x20               <action android:name=\"android.intent.action.MAIN\" />\n\
-         \x20               <category android:name=\"android.intent.category.LAUNCHER\" />\n\
-         \x20           </intent-filter>\n",
-    );
-    for scheme in &manifest.android.url_schemes {
-        out.push_str(&format!(
-            "            <intent-filter>\n\
-             \x20               <action android:name=\"android.intent.action.VIEW\" />\n\
-             \x20               <category android:name=\"android.intent.category.DEFAULT\" />\n\
-             \x20               <category android:name=\"android.intent.category.BROWSABLE\" />\n\
-             \x20               <data android:scheme=\"{}\" />\n\
-             \x20           </intent-filter>\n",
-            xml_escape(scheme),
-        ));
-    }
-    for link in &manifest.android.app_links {
-        let verify_attr = if link.auto_verify { " android:autoVerify=\"true\"" } else { "" };
-        let path_attr = link
-            .path_prefix
-            .as_deref()
-            .map(|p| format!(" android:pathPrefix=\"{}\"", xml_escape(p)))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "            <intent-filter{verify_attr}>\n\
-             \x20               <action android:name=\"android.intent.action.VIEW\" />\n\
-             \x20               <category android:name=\"android.intent.category.DEFAULT\" />\n\
-             \x20               <category android:name=\"android.intent.category.BROWSABLE\" />\n\
-             \x20               <data android:scheme=\"{}\" android:host=\"{}\"{path_attr} />\n\
-             \x20           </intent-filter>\n",
-            xml_escape(&link.scheme),
-            xml_escape(&link.host),
-        ));
-    }
-    out.push_str(
-        "        </activity>\n\
-         \x20   </application>\n\
-         </manifest>\n",
-    );
-    out
-}
-
-fn sanitize_mv3_version(raw: &str) -> Result<String, ManifestError> {
-    let base = raw.trim().split(['-', '+']).next().unwrap_or("");
-    let parts: Vec<&str> = base.split('.').collect();
-    if parts.is_empty() || parts.len() > 4 {
-        return Err(ManifestError::InvalidField {
-            field: "package.version",
-            reason: "MV3 version must have 1 to 4 numeric segments (0..=65535)".to_owned(),
-        });
-    }
-    for part in &parts {
-        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) || part.parse::<u16>().is_err() {
-            return Err(ManifestError::InvalidField {
-                field: "package.version",
-                reason: format!("invalid MV3 version segment '{part}' in '{raw}'"),
-            });
-        }
-    }
-    Ok(base.to_owned())
-}
-
-pub(super) fn emit_web_mv3_manifest_json(
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-) -> Result<String, ManifestError> {
-    let ext = manifest.web.extension.as_ref().ok_or_else(|| ManifestError::InvalidField {
-        field: "web.extension",
-        reason: "cannot emit MV3 manifest.json without [web.extension]".to_owned(),
-    })?;
-    let name = match ext.name.as_deref() {
-        Some(n) => validate_non_empty_label("web.extension.name", n)?,
-        None => validate_non_empty_label("app.name", &manifest.resolved_name(info))?,
-    };
-    let version = sanitize_mv3_version(&info.package_version)?;
-    let popup = validate_rel_asset_path("web.extension.popup", &ext.popup)?;
-    let service_worker = validate_rel_asset_path("web.extension.service_worker", &ext.service_worker)?;
-    let mut doc: Value = json!({
-        "manifest_version": 3,
-        "name": name,
-        "version": version,
-        "action": {
-            "default_popup": popup,
-        },
-        "background": {
-            "service_worker": service_worker,
-            "type": "module",
-        },
-        "content_security_policy": {
-            "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
-        },
-    });
-    if manifest.app.icon.is_some() {
-        let icons = WebSection::EXTENSION_ICON_SIZES.into_iter()
-            .map(|side| (side.to_string(), Value::String(WebSection::icon_filename(side))))
-            .collect::<serde_json::Map<_, _>>();
-        doc["action"]["default_icon"] = Value::Object(icons.clone());
-        doc["icons"] = Value::Object(icons);
-    }
-    serde_json::to_string_pretty(&doc)
-        .map(|s| s + "\n")
-        .map_err(|e| ManifestError::InvalidField { field: "manifest.json", reason: e.to_string() })
-}
-
-pub(super) fn emit_web_pwa_manifest_json(
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-) -> Result<String, ManifestError> {
-    let name = validate_non_empty_label("app.name", &manifest.resolved_name(info))?;
-    let mut obj = serde_json::Map::new();
-    obj.insert("name".to_owned(), Value::String(name.clone()));
-    obj.insert("short_name".to_owned(), Value::String(name));
-    obj.insert("display".to_owned(), Value::String("standalone".to_owned()));
-    obj.insert("start_url".to_owned(), Value::String(".".to_owned()));
-    if manifest.app.icon.is_some() {
-        let icons = WebSection::PWA_ICON_SIZES.map(|side| json!({
-            "src": WebSection::icon_filename(side),
-            "sizes": format!("{side}x{side}"),
-            "type": "image/png",
-        }));
-        obj.insert("icons".to_owned(), Value::Array(icons.into()));
-    }
-    if let Some(splash) = &manifest.app.splash {
-        obj.insert("background_color".to_owned(), Value::String(splash.background.clone()));
-        obj.insert("theme_color".to_owned(), Value::String(splash.background.clone()));
-    }
-    serde_json::to_string_pretty(&Value::Object(obj))
-        .map(|s| s + "\n")
-        .map_err(|e| ManifestError::InvalidField {
-            field: "manifest.webmanifest",
-            reason: e.to_string(),
-        })
 }
