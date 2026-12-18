@@ -213,6 +213,46 @@ export function App() {
 
 </LangTabs>
 
+## Verify SDK Suites Side by Side
+
+<LangTabs>
+
+```bash title="Rust" sdk=rust
+cargo test --locked -p nativeview-view -p nativeview-app
+```
+
+```bash title="Swift" sdk=swift
+swift test --package-path packages/core/host-swift --scratch-path "$TMPDIR/nv-host-swift" -Xswiftc -warnings-as-errors
+swift test --package-path packages/backends/swiftui
+swift test --package-path packages/packs/standard-swift
+```
+
+```bash title="Kotlin / Android" sdk=kotlin
+packages/backends/compose/gradlew -p packages/core/host-java --offline check
+packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon
+(cd packages/backends/compose && ./run-tests.sh)
+```
+
+```bash title="Dart / Flutter" sdk=dart
+(cd packages/core/host-dart && dart analyze --fatal-infos && dart run test/host_test.dart)
+(cd packages/backends/flutter && flutter analyze --fatal-infos && flutter test)
+(cd packages/packs/standard-flutter && flutter analyze --fatal-infos && flutter test)
+```
+
+```bash title="C++" sdk=cpp
+cmake -S packages/core/host-cxx -B "$TMPDIR/nv-host-cxx" -G Ninja \
+  && cmake --build "$TMPDIR/nv-host-cxx" \
+  && ctest --test-dir "$TMPDIR/nv-host-cxx" --output-on-failure
+```
+
+```bash title="TypeScript" sdk=typescript
+node --test packages/core/host-ts/test/*.test.ts
+npx -y -p typescript tsc --noEmit -p packages/core/host-ts/tsconfig.json
+node hosts/web-kit/e2e/run.mjs
+```
+
+</LangTabs>
+
 ## Guides by Language
 
 :::cards
