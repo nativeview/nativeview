@@ -25,6 +25,7 @@ base64 = { version = "0.23" }
 brotli-decompressor = { version = "6" }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 chacha20 = { version = "0.10", default-features = false, features = ["rng", "xchacha"] }
 clap = { version = "4", features = ["derive"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "help", "std", "suggestions", "usage"] }
@@ -108,6 +109,7 @@ aho-corasick = { version = "1", default-features = false, features = ["perf-lite
 allocator-api2 = { version = "0.2" }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 cranelift-bitset = { version = "0.138", default-features = false, features = ["enable-serde"] }
 crc32fast = { version = "1" }
 fastrand = { version = "2" }
@@ -163,8 +165,9 @@ zerovec = { version = "0.11", default-features = false, features = ["alloc", "de
 
 [target.x86_64-unknown-linux-gnu.dependencies]
 ahash = { version = "0.8", features = ["no-rng"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+aws-lc-sys = { version = "0.48", default-features = false, features = ["prebuilt-nasm"] }
 bitflags = { version = "2", default-features = false, features = ["std"] }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 concurrent-queue = { version = "2" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -177,16 +180,15 @@ naga = { version = "31", features = ["glsl-out", "hlsl-out", "msl-out", "spv-out
 num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
 phf_shared = { version = "0.14", default-features = false, features = ["std"] }
 rustix = { version = "1", features = ["event", "mm", "net", "param", "pipe", "process", "shm", "stdio", "system", "termios", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["fs", "io-std", "test-util"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 ttf-parser = { version = "0.25", default-features = false, features = ["apple-layout", "glyph-names", "gvar-alloc", "no-std-float", "opentype-layout", "variable-fonts"] }
 uuid = { version = "1", features = ["serde", "v4"] }
@@ -197,7 +199,6 @@ x11rb-protocol = { version = "0.13", default-features = false, features = ["rand
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 base64 = { version = "0.23" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 derive_more-impl = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -215,10 +216,11 @@ ttf-parser = { version = "0.25", default-features = false, features = ["apple-la
 unicode-bidi = { version = "0.3" }
 
 [target.x86_64-apple-darwin.dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+aws-lc-sys = { version = "0.48", default-features = false, features = ["prebuilt-nasm"] }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 block2-3b31131e45eafb45 = { package = "block2", version = "0.6" }
 block2-d8f496e17d97b5cb = { package = "block2", version = "0.5" }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 errno = { version = "0.3" }
@@ -237,23 +239,21 @@ objc2-foundation-6f8ce4dd05d13bba = { package = "objc2-foundation", version = "0
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLAccelerationStructureCommandEncoder", "MTLAccelerationStructureTypes", "MTLArgumentEncoder", "MTLBlitCommandEncoder", "MTLBlitPass", "MTLBuffer", "MTLCaptureManager", "MTLCaptureScope", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "MTLDrawable", "MTLEvent", "MTLIndirectCommandBuffer", "MTLIndirectCommandEncoder", "MTLLogState", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLSampler", "MTLStageInputOutputDescriptor", "MTLTexture", "MTLTypes", "MTLVertexDescriptor", "block2", "objc2-io-surface", "std"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTiming", "CAMediaTimingFunction", "CAMetalLayer", "CAOpenGLLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "std"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "termios"] }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 security-framework-sys = { version = "2" }
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["fs", "io-std", "test-util"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.x86_64-apple-darwin.build-dependencies]
 base64 = { version = "0.23" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 derive_more-impl = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -269,10 +269,11 @@ simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
 unicode-bidi = { version = "0.3" }
 
 [target.aarch64-apple-darwin.dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+aws-lc-sys = { version = "0.48", default-features = false, features = ["prebuilt-nasm"] }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 block2-3b31131e45eafb45 = { package = "block2", version = "0.6" }
 block2-d8f496e17d97b5cb = { package = "block2", version = "0.5" }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 errno = { version = "0.3" }
@@ -291,23 +292,21 @@ objc2-foundation-6f8ce4dd05d13bba = { package = "objc2-foundation", version = "0
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLAccelerationStructureCommandEncoder", "MTLAccelerationStructureTypes", "MTLArgumentEncoder", "MTLBlitCommandEncoder", "MTLBlitPass", "MTLBuffer", "MTLCaptureManager", "MTLCaptureScope", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "MTLDrawable", "MTLEvent", "MTLIndirectCommandBuffer", "MTLIndirectCommandEncoder", "MTLLogState", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLSampler", "MTLStageInputOutputDescriptor", "MTLTexture", "MTLTypes", "MTLVertexDescriptor", "block2", "objc2-io-surface", "std"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTiming", "CAMediaTimingFunction", "CAMetalLayer", "CAOpenGLLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "std"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "termios"] }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 security-framework-sys = { version = "2" }
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["fs", "io-std", "test-util"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.aarch64-apple-darwin.build-dependencies]
 base64 = { version = "0.23" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 derive_more-impl = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -323,7 +322,8 @@ simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
 unicode-bidi = { version = "0.3" }
 
 [target.x86_64-pc-windows-msvc.dependencies]
-cc = { version = "1", default-features = false, features = ["parallel"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+aws-lc-sys = { version = "0.48", default-features = false, features = ["prebuilt-nasm"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 foldhash = { version = "0.2", default-features = false, features = ["std"] }
@@ -331,15 +331,14 @@ futures-io = { version = "0.3" }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16" }
 naga = { version = "31", features = ["glsl-out", "hlsl-out", "msl-out", "spv-out", "wgsl-in", "wgsl-out"] }
 num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["fs", "io-std", "test-util"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 uuid = { version = "1", features = ["v4"] }
 windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Globalization", "Win32_Graphics_Direct3D12", "Win32_Graphics_Direct3D_Dxc", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
@@ -348,7 +347,6 @@ windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_Fil
 
 [target.x86_64-pc-windows-msvc.build-dependencies]
 base64 = { version = "0.23" }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 derive_more-impl = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }

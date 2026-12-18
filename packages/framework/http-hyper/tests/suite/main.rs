@@ -1,4 +1,5 @@
 //! Consolidated integration test binary for `nativeview-http-hyper`.
+#![cfg(test)]
 
 nativeview_test_support::install_counting_allocator!();
 

@@ -497,7 +497,7 @@ fn loopback_https_supports_tls13_tls12_http11_alpn_and_validates_peer_identity()
 
     let make_server_cfg = |versions: &[&'static rustls::SupportedProtocolVersion]| {
         #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(versions)
             .expect("protocol versions")

@@ -44,14 +44,15 @@ pub const DEV_CERT_VALIDITY_DAYS: u64 = 13;
 
 static CRYPTO_INIT: Once = Once::new();
 
-/// Ensures the process-wide `rustls` `ring` CryptoProvider is installed once.
+/// Ensures the process-wide `rustls` `aws-lc-rs` CryptoProvider (post-quantum `X25519MLKEM768`
+/// hybrid key exchange preferred) is installed once.
 pub fn ensure_crypto_provider() -> Arc<CryptoProvider> {
     CRYPTO_INIT.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
     CryptoProvider::get_default()
         .cloned()
-        .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
 }
 
 /// Generated 13-day ECDSA P-256 TLS certificate with precomputed SHA-256 DER fingerprint.

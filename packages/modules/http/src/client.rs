@@ -98,7 +98,7 @@ pub fn tls_config_with_roots(
 #[cfg(feature = "https")]
 fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
     #[allow(deprecated)]
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 #[cfg(feature = "https")]

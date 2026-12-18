@@ -71,10 +71,7 @@ impl Body for PanicIfPolledBody {
         self: Pin<&mut Self>,
         _cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        #[expect(clippy::panic, reason = "test double verifying body is never polled after preflight failure")]
-        {
-            panic!("body was polled despite failing preflight checks!");
-        }
+        panic!("body was polled despite failing preflight checks!");
     }
 }
 

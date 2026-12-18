@@ -123,10 +123,10 @@ impl HttpsConnector {
     }
 }
 
-/// Builds a default `rustls::ClientConfig` backed by `ring` and the OS native root certificate
+/// Builds a default `rustls::ClientConfig` backed by `aws-lc-rs` and the OS native root certificate
 /// store (`rustls-native-certs`).
 pub(crate) fn default_tls_client_config(protocol: HttpProtocol) -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = rustls::RootCertStore::empty();
     let native = rustls_native_certs::load_native_certs();
     for cert in native.certs {
