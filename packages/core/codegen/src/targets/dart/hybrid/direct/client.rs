@@ -463,7 +463,6 @@ fn emit_dart_client_event(
     writeln!(out, "      }} on ArgumentError {{");
     writeln!(out, "        return const <{ev_struct}>[];");
     writeln!(out, "      }}");
->>>>>>> 91f440bf50 (feat(camera,storage,codegen): add 5-language CameraClient tests/examples, fix direct event codegen, and wire live Android/Apple clients)
     writeln!(out, "    }});");
     writeln!(out, "  }}");
     writeln!(out);
