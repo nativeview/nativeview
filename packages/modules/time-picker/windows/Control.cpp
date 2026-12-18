@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <mutex>
 #include <string>
 
 namespace nv::time_picker_windows {
@@ -28,16 +27,6 @@ using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
 using nv::win_child::BusyGuard;
-
-void ensure_time_picker_common_controls() noexcept {
-  static std::once_flag once;
-  std::call_once(once, [] {
-    INITCOMMONCONTROLSEX icc{};
-    icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_DATE_CLASSES;
-    (void)::InitCommonControlsEx(&icc);
-  });
-}
 
 [[nodiscard]] SYSTEMTIME secs_to_systemtime(int32_t secs) noexcept {
   SYSTEMTIME st{};
@@ -80,30 +69,18 @@ void WinTimePickerComponent::detach_native_children() noexcept {
 bool WinTimePickerComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32_t msg, uintptr_t,
                                                    intptr_t lparam, intptr_t* out_result) {
   host_ = ctx.host;
-  if (msg == WM_NOTIFY) {
-    if (on_notify(static_cast<LPARAM>(lparam))) {
-      if (out_result != nullptr) *out_result = 0;
-      return true;
-    }
-  }
-  return false;
+  return nv::win_child::route_notify(msg, lparam, out_result, [this](LPARAM l) { return on_notify(l); });
 }
 
 void WinTimePickerComponent::destroy_hwnd(Entry& e) noexcept {
-  nv::win_child::destroy_child_hwnd(e.hwnd, by_hwnd_, e.bg_brush, e.bg_brush_rgba, e.placement);
-  if (e.font != nullptr) {
-    ::DeleteObject(e.font);
-    e.font = nullptr;
-  }
-  e.font_key = nv::win_child::FontKey{};
+  nv::win_child::destroy_child_entry(e, by_hwnd_);
   e.value_sent = -2;
   e.min_sent = -2;
   e.max_sent = -2;
-  e.props_synced = false;
 }
 
 void WinTimePickerComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
-  ensure_time_picker_common_controls();
+  nv::win_child::ensure_common_controls(ICC_DATE_CLASSES);
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | DTS_TIMEFORMAT | DTS_UPDOWN | DTS_SHOWNONE;
   const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;

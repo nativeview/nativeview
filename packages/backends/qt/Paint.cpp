@@ -58,25 +58,6 @@ BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> sh
   return out;
 }
 
-QPainterPath rounded_path(const QRectF& r, qreal radius, uint8_t curve) {
-  QPainterPath path;
-  const qreal clamped = std::clamp(radius, 0.0, std::min(r.width(), r.height()) * 0.5);
-  if (clamped > 0.0 && curve == NV_CORNER_CURVE_CONTINUOUS) {
-    host::emit_continuous_rrect(
-        static_cast<float>(r.x()), static_cast<float>(r.y()), static_cast<float>(r.width()),
-        static_cast<float>(r.height()), static_cast<float>(clamped),
-        [&](float x, float y) { path.moveTo(x, y); },
-        [&](float x, float y) { path.lineTo(x, y); },
-        [&](float c1x, float c1y, float c2x, float c2y, float x, float y) { path.cubicTo(c1x, c1y, c2x, c2y, x, y); },
-        [&]() { path.closeSubpath(); });
-  } else if (clamped > 0.0) {
-    path.addRoundedRect(r, clamped, clamped);
-  } else {
-    path.addRect(r);
-  }
-  return path;
-}
-
 QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px) {
   QPainterPath path;
   path.setFillRule(Qt::OddEvenFill);

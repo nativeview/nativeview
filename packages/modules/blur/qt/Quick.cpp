@@ -7,6 +7,7 @@
 #include <nv/blur/spec.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/paint_helpers.hpp>
+#include <nv/qt/paint.hpp>
 
 #include <QColor>
 #include <QPainter>
@@ -24,35 +25,6 @@
 namespace nv::blur_qt {
 
 namespace {
-
-[[nodiscard]] QColor to_qcolor(host::Rgba c) noexcept {
-  return QColor(static_cast<int>(c.r()), static_cast<int>(c.g()), static_cast<int>(c.b()), static_cast<int>(c.a()));
-}
-
-[[nodiscard]] QPainterPath build_clip_path(const QRectF& bounds, float radius, uint8_t corner_curve) {
-  QPainterPath path;
-  const float r = blur_cxx::clamp_corner_radius(radius, static_cast<float>(bounds.width()),
-                                                static_cast<float>(bounds.height()));
-  if (r <= 0.0f) {
-    path.addRect(bounds);
-    return path;
-  }
-  if (corner_curve == NV_CORNER_CURVE_CONTINUOUS) {
-    host::emit_continuous_rrect(
-        static_cast<float>(bounds.x()), static_cast<float>(bounds.y()), static_cast<float>(bounds.width()),
-        static_cast<float>(bounds.height()), r,
-        [&path](float x, float y) { path.moveTo(static_cast<qreal>(x), static_cast<qreal>(y)); },
-        [&path](float x, float y) { path.lineTo(static_cast<qreal>(x), static_cast<qreal>(y)); },
-        [&path](float c1x, float c1y, float c2x, float c2y, float x, float y) {
-          path.cubicTo(static_cast<qreal>(c1x), static_cast<qreal>(c1y), static_cast<qreal>(c2x),
-                       static_cast<qreal>(c2y), static_cast<qreal>(x), static_cast<qreal>(y));
-        },
-        [&path]() { path.closeSubpath(); });
-    return path;
-  }
-  path.addRoundedRect(bounds, static_cast<qreal>(r), static_cast<qreal>(r));
-  return path;
-}
 
 class NvQtQuickBlurItem final : public QQuickPaintedItem {
  public:
@@ -86,7 +58,7 @@ class NvQtQuickBlurItem final : public QQuickPaintedItem {
     const auto tint = state_.effective_tint();
     if (blur_px <= 0.0f && !tint.has_value()) return;
 
-    const QPainterPath clip = build_clip_path(box, state_.border_radius, state_.corner_curve);
+    const QPainterPath clip = qt::rounded_path(box, state_.border_radius, state_.corner_curve);
     p->save();
     p->setRenderHint(QPainter::Antialiasing, true);
     p->setPen(Qt::NoPen);
@@ -96,12 +68,12 @@ class NvQtQuickBlurItem final : public QQuickPaintedItem {
     if (blur_px > 0.0f) {
       const host::Rgba frost = blur_cxx::material_frost_tint(state_.row.material, state_.row.intensity);
       if (frost.a() > 0u) {
-        p->fillPath(clip, to_qcolor(frost));
+        p->fillPath(clip, qt::qcolor(frost));
       }
     }
 
     if (tint.has_value()) {
-      p->fillPath(clip, to_qcolor(*tint));
+      p->fillPath(clip, qt::qcolor(*tint));
     }
 
     p->restore();

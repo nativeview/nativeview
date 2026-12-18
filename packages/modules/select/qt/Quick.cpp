@@ -153,10 +153,8 @@ class QtQuickSelectComponent final : public QtQuickNativeViewComponent {
   }
 
   void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {
-    for (const auto& it : items) {
-      options_cache_.erase(it.id);
-      items_.erase(it.id);
-    }
+    options_cache_.erase_unmounted(items);
+    for (const auto& it : items) items_.erase(it.id);
   }
 
   void clear() noexcept override {

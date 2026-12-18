@@ -58,12 +58,11 @@ class NvQtQuickCheckboxItem final : public QQuickPaintedItem {
     p->setClipRect(box, Qt::IntersectClip);
     p->translate(box.topLeft());
 
-    const auto to_qcolor = [](host::Rgba c) { return QColor(c.r(), c.g(), c.b(), c.a()); };
     const QRectF rect(geom->box_x, geom->box_y, geom->box_size, geom->box_size);
 
     if (geom->draw_fill) {
       p->setPen(Qt::NoPen);
-      p->setBrush(to_qcolor(geom->fill_color));
+      p->setBrush(qt::qcolor(geom->fill_color));
       p->drawRoundedRect(rect, geom->radius, geom->radius);
     }
     if (geom->draw_border && geom->border_width > 0.0f) {
@@ -72,11 +71,11 @@ class NvQtQuickCheckboxItem final : public QQuickPaintedItem {
                          std::max(0.0f, geom->box_size - geom->border_width));
       const float ir = std::max(0.0f, geom->radius - half);
       p->setBrush(Qt::NoBrush);
-      p->setPen(QPen(to_qcolor(geom->border_color), geom->border_width));
+      p->setPen(QPen(qt::qcolor(geom->border_color), geom->border_width));
       p->drawRoundedRect(inner, ir, ir);
     }
     if (geom->active) {
-      QPen glyph_pen(to_qcolor(geom->glyph_color), geom->glyph_stroke_width, Qt::SolidLine, Qt::RoundCap,
+      QPen glyph_pen(qt::qcolor(geom->glyph_color), geom->glyph_stroke_width, Qt::SolidLine, Qt::RoundCap,
                      Qt::RoundJoin);
       p->setPen(glyph_pen);
       if (geom->is_checked) {

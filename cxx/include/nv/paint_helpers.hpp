@@ -166,6 +166,13 @@ inline void trace_rounded_rect(double x, double y, double w, double h, double r,
   return false;
 }
 
+/// The `NativeViewComponent::owns_native_pointer` rule of native leaf controls: the control is the
+/// pointer target (it does not defer to visual children) and it is enabled.
+template <class State>
+[[nodiscard]] constexpr bool leaf_owns_native_pointer(bool defers_to_children, const State& state) noexcept {
+  return !defers_to_children && !state.effective_disabled();
+}
+
 /// True when `nid` still refers to a live node owning a row in `table`.
 [[nodiscard]] inline bool is_live_table_owner(const SceneReader& scene, const TableReader& table,
                                               uint32_t nid) noexcept {

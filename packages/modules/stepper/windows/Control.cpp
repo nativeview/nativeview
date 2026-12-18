@@ -76,13 +76,7 @@ bool WinStepperComponent::handle_parent_message(WinNativeSyncContext& ctx, uint3
 void WinStepperComponent::destroy_hwnd(Entry& e) noexcept {
   e.dec_hwnd = nullptr;
   e.inc_hwnd = nullptr;
-  nv::win_child::destroy_child_hwnd(e.hwnd, by_hwnd_, e.bg_brush, e.bg_brush_rgba, e.placement);
-  if (e.font != nullptr) {
-    ::DeleteObject(e.font);
-    e.font = nullptr;
-  }
-  e.font_key = nv::win_child::FontKey{};
-  e.props_synced = false;
+  nv::win_child::destroy_child_entry(e, by_hwnd_);
 }
 
 void WinStepperComponent::layout_buttons(Entry& e) noexcept {

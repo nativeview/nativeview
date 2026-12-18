@@ -77,7 +77,7 @@ class NvColorPickerWidget final : public nv::qt_util::NvForwardingWidget<QPushBu
       entry_->syncing = true;
       const QSignalBlocker blocker(dialog_.data());
       dialog_->setOption(QColorDialog::ShowAlphaChannel, entry_->state.supports_alpha);
-      const QColor want = detail::to_qcolor(entry_->state.normalized_value());
+      const QColor want = qt::qcolor(entry_->state.normalized_value());
       if (dialog_->currentColor() != want) dialog_->setCurrentColor(want);
       entry_->syncing = false;
     }
@@ -112,7 +112,7 @@ class NvColorPickerWidget final : public nv::qt_util::NvForwardingWidget<QPushBu
   void open_dialog() {
     if (entry_ == nullptr || entry_->state.effective_disabled()) return;
     if (dialog_.isNull()) {
-      auto* dlg = new QColorDialog(detail::to_qcolor(entry_->state.normalized_value()), this);
+      auto* dlg = new QColorDialog(qt::qcolor(entry_->state.normalized_value()), this);
       dlg->setObjectName(QStringLiteral("nvColorPickerDialog"));
       dlg->setOption(QColorDialog::DontUseNativeDialog, true);
       dlg->setOption(QColorDialog::ShowAlphaChannel, entry_->state.supports_alpha);
@@ -157,9 +157,7 @@ class QtWidgetColorPickerComponent final : public QtWidgetNativeViewComponent {
     return nv::color_picker::measure_color_picker_leaf(input, out_w, out_h);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, QWidget* const&) const noexcept override {
-    const auto it = entries_.find(node_id);
-    return it != entries_.end() && it->second && !it->second->has_visual_children &&
-           !it->second->state.effective_disabled();
+    return nv::qt_util::pointer_owner(entries_, node_id) != nullptr;
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

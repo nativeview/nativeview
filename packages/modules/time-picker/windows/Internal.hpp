@@ -45,9 +45,7 @@ class WinTimePickerComponent final : public nv::win::WinNativeViewComponent, pub
     return nv::time_picker::measure_time_picker_leaf(input, out_w, out_h);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, const nv::win::WinNativeViewHandle& handle) const noexcept override {
-    if (handle.hwnd == nullptr) return false;
-    const auto it = entries_.find(node_id);
-    return it != entries_.end() && !it->second.state.defer_to_children() && !it->second.state.effective_disabled();
+    return nv::win_child::pointer_owner_state(entries_, node_id, handle) != nullptr;
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

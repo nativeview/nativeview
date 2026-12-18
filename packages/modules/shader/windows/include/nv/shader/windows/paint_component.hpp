@@ -59,8 +59,7 @@ class WinShaderPaintComponent final : public nv::win::WinPaintComponent {
 
   /// Returns the cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent/preset).
   [[nodiscard]] uint64_t tracked_source_hash(uint32_t node_id) const noexcept {
-    const auto* e = state_.find(node_id);
-    return e != nullptr ? e->source_hash : 0u;
+    return state_.source_hash(node_id);
   }
 
   /// Returns `true` when `node_id` has a decoded custom HLSL source attached.

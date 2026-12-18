@@ -30,8 +30,6 @@ using nv::qt::QtQuickNativeViewComponent;
 using nv::qt::QtQuickSyncContext;
 using nv::segmented_control::SegmentedControlResolvedState;
 
-inline QColor to_qcolor(host::Rgba c) noexcept { return QColor(c.r(), c.g(), c.b(), c.a()); }
-
 class SegmentedControlQuickItem final : public QQuickPaintedItem {
  public:
   explicit SegmentedControlQuickItem(uint32_t id, QQuickItem* parent = nullptr) : QQuickPaintedItem(parent) {
@@ -61,14 +59,14 @@ class SegmentedControlQuickItem final : public QQuickPaintedItem {
     nv::qt_util::paint_with_layer_alpha_qt(p, box, geom->disabled_layer_alpha, [&](QPainter& lp) {
       if (geom->draw_track && geom->track_color.a() > 0u) {
         lp.setPen(Qt::NoPen);
-        lp.setBrush(to_qcolor(geom->track_color));
+        lp.setBrush(qt::qcolor(geom->track_color));
         lp.drawRoundedRect(QRectF(0.0, 0.0, geom->width, geom->height), geom->outer_radius, geom->outer_radius);
       }
       if (geom->draw_border && geom->border_width > 0.0f && geom->border_color.a() > 0u) {
         const float half = geom->border_width * 0.5f;
         const float ir = std::max(0.0f, geom->outer_radius - half);
         lp.setBrush(Qt::NoBrush);
-        lp.setPen(QPen(to_qcolor(geom->border_color), geom->border_width));
+        lp.setPen(QPen(qt::qcolor(geom->border_color), geom->border_width));
         lp.drawRoundedRect(QRectF(half, half, std::max(0.0f, geom->width - geom->border_width),
                                   std::max(0.0f, geom->height - geom->border_width)),
                            ir, ir);
@@ -79,7 +77,7 @@ class SegmentedControlQuickItem final : public QQuickPaintedItem {
         const float y0 = geom->inset + geom->inner_h * 0.22f;
         const float y1 = geom->inset + geom->inner_h * 0.78f;
         lp.setBrush(Qt::NoBrush);
-        lp.setPen(QPen(to_qcolor(geom->border_color), 1.0));
+        lp.setPen(QPen(qt::qcolor(geom->border_color), 1.0));
         for (size_t b = 1u; b < geom->count; ++b) {
           const bool touches =
               geom->selected_visual_slot.has_value() && (*geom->selected_visual_slot == b || *geom->selected_visual_slot + 1u == b);
@@ -95,9 +93,9 @@ class SegmentedControlQuickItem final : public QQuickPaintedItem {
         const float px = geom->inset + geom->seg_w * static_cast<float>(*geom->selected_visual_slot);
         const float py = geom->inset;
         lp.setPen(Qt::NoPen);
-        lp.setBrush(to_qcolor(geom->pill_shadow_color));
+        lp.setBrush(qt::qcolor(geom->pill_shadow_color));
         lp.drawRoundedRect(QRectF(px, py + 1.0f, geom->seg_w, geom->inner_h), geom->pill_radius, geom->pill_radius);
-        lp.setBrush(to_qcolor(geom->pill_color));
+        lp.setBrush(qt::qcolor(geom->pill_color));
         lp.drawRoundedRect(QRectF(px, py, geom->seg_w, geom->inner_h), geom->pill_radius, geom->pill_radius);
       }
 
@@ -123,7 +121,7 @@ class SegmentedControlQuickItem final : public QQuickPaintedItem {
         lp.save();
         lp.setClipRect(text_rc, Qt::IntersectClip);
         lp.setFont(font);
-        lp.setPen(to_qcolor(fg));
+        lp.setPen(qt::qcolor(fg));
         lp.drawText(text_rc, Qt::AlignCenter | Qt::TextSingleLine, nv::qt::scene_string(opt.label));
         lp.restore();
       }
@@ -206,10 +204,8 @@ class QtQuickSegmentedControlComponent final : public QtQuickNativeViewComponent
   }
 
   void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {
-    for (const auto& it : items) {
-      options_cache_.erase(it.id);
-      items_.erase(it.id);
-    }
+    options_cache_.erase_unmounted(items);
+    for (const auto& it : items) items_.erase(it.id);
   }
 
   void clear() noexcept override {

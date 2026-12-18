@@ -5,6 +5,7 @@
 #include <nv/host/component_registry.hpp>
 #include <nv/host/scene_reader.hpp>
 #include <nv/windows/component.hpp>
+#include <nv/paint_helpers.hpp>
 
 #include <cstdint>
 #include <span>
@@ -55,6 +56,17 @@ template <class Map>
     -> const decltype(entries.begin()->second.state)* {
   const auto it = entries.find(node_id);
   return it != entries.end() ? &it->second.state : nullptr;
+}
+
+/// The state of the mounted entry for `node_id` when its HWND control owns primary pointer
+/// handling (`host::leaf_owns_native_pointer`), else `nullptr`.
+template <class Map>
+[[nodiscard]] inline auto pointer_owner_state(const Map& entries, uint32_t node_id,
+                                              const nv::win::WinNativeViewHandle& handle) noexcept
+    -> decltype(state_for_node(entries, node_id)) {
+  if (handle.hwnd == nullptr) return nullptr;
+  const auto* s = state_for_node(entries, node_id);
+  return s != nullptr && host::leaf_owns_native_pointer(s->defer_to_children(), *s) ? s : nullptr;
 }
 
 #if defined(_WIN32)
@@ -244,6 +256,25 @@ inline void apply_child_font(HWND hwnd, float base_font_dip, uint16_t weight, co
   }
 }
 
+/// Registers the `commctrl` window classes in `classes` (`ICC_*` flags) once per process.
+inline void ensure_common_controls(DWORD classes) noexcept {
+  static std::atomic<DWORD> registered{0u};
+  if ((registered.load(std::memory_order_acquire) & classes) == classes) return;
+  INITCOMMONCONTROLSEX icc{};
+  icc.dwSize = sizeof(icc);
+  icc.dwICC = classes;
+  if (::InitCommonControlsEx(&icc) != FALSE) registered.fetch_or(classes, std::memory_order_acq_rel);
+}
+
+/// Routes a parent `WM_NOTIFY` to `on_notify(lparam)`; a handled notification returns `true` with
+/// result 0.
+template <class NotifyFn>
+inline bool route_notify(uint32_t msg, intptr_t lparam, intptr_t* out_result, NotifyFn&& on_notify) {
+  if (msg != WM_NOTIFY || !on_notify(static_cast<LPARAM>(lparam))) return false;
+  if (out_result != nullptr) *out_result = 0;
+  return true;
+}
+
 /// Destroys a child HWND and releases its cached GDI brush/placement state.
 template <class HwndMap>
 inline void destroy_child_hwnd(HWND& hwnd_slot, HwndMap& by_hwnd, HBRUSH& bg_brush, uint32_t& bg_brush_rgba,
@@ -259,6 +290,19 @@ inline void destroy_child_hwnd(HWND& hwnd_slot, HwndMap& by_hwnd, HBRUSH& bg_bru
   }
   bg_brush_rgba = 0u;
   placement.reset();
+}
+
+/// Destroys a child-HWND entry: its window, cached brush / placement, and font; the next sync
+/// re-sends every prop. Entry-specific sent-state caches are reset by the caller.
+template <class Entry, class HwndMap>
+inline void destroy_child_entry(Entry& e, HwndMap& by_hwnd) noexcept {
+  destroy_child_hwnd(e.hwnd, by_hwnd, e.bg_brush, e.bg_brush_rgba, e.placement);
+  if (e.font != nullptr) {
+    ::DeleteObject(e.font);
+    e.font = nullptr;
+  }
+  e.font_key = FontKey{};
+  e.props_synced = false;
 }
 
 /// Removes entries from `entries` that are no longer present in `tree`.

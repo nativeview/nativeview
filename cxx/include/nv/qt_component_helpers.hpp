@@ -8,6 +8,7 @@
 #include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
 
+#include <QApplication>
 #include <QColor>
 #include <QEnterEvent>
 #include <QFocusEvent>
@@ -73,6 +74,35 @@ inline void push_progress_semantics(nv::qt::QtHost* host, uint32_t id, bool has_
       s.busy = true;
     }
   });
+}
+
+/// The entry for `id` of a `unique_ptr` entry map when its control owns primary pointer handling
+/// (`host::leaf_owns_native_pointer`), else `nullptr`.
+template <class Map>
+[[nodiscard]] inline auto pointer_owner(const Map& entries, uint32_t id) noexcept
+    -> const typename Map::mapped_type::element_type* {
+  const auto it = entries.find(id);
+  if (it == entries.end() || !it->second) return nullptr;
+  const auto* e = it->second.get();
+  return host::leaf_owns_native_pointer(e->has_visual_children, e->state) ? e : nullptr;
+}
+
+/// Clears keyboard focus held by `widget` or any widget inside it (application focus and the
+/// subtree's remembered focus widget).
+inline void clear_focus_within(QWidget* widget) {
+  if (widget == nullptr) return;
+  const auto inside = [widget](QWidget* w) { return w != nullptr && (w == widget || widget->isAncestorOf(w)); };
+  if (QWidget* fw = QApplication::focusWidget(); inside(fw)) fw->clearFocus();
+  if (QWidget* lfw = widget->focusWidget(); inside(lfw)) lfw->clearFocus();
+  if (widget->hasFocus()) widget->clearFocus();
+}
+
+/// Detaches an entry made of a multi-part `control` (`detach_all`) inside a deferral `container`.
+template <class Entry>
+inline void detach_control_entry(Entry* e) noexcept {
+  if (e == nullptr) return;
+  if (!e->control.isNull()) e->control->detach_all();
+  if (!e->container.isNull()) e->container->detach();
 }
 
 template <class Map, class DetachFn>

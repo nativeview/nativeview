@@ -29,8 +29,6 @@ using nv::qt::QtQuickNativeViewComponent;
 using nv::qt::QtQuickSyncContext;
 using nv::stepper::StepperResolvedState;
 
-inline QColor to_qcolor(host::Rgba c) noexcept { return QColor(c.r(), c.g(), c.b(), c.a()); }
-
 class StepperQuickItem final : public QQuickPaintedItem {
  public:
   explicit StepperQuickItem(uint32_t id, QQuickItem* parent = nullptr) : QQuickPaintedItem(parent) {
@@ -61,31 +59,31 @@ class StepperQuickItem final : public QQuickPaintedItem {
     nv::qt_util::paint_with_layer_alpha_qt(p, box, geom->disabled_layer_alpha, [&](QPainter& lp) {
       if (geom->draw_surface && geom->surface_color.a() > 0u) {
         lp.setPen(Qt::NoPen);
-        lp.setBrush(to_qcolor(geom->surface_color));
+        lp.setBrush(qt::qcolor(geom->surface_color));
         lp.drawRoundedRect(QRectF(0.0, 0.0, geom->width, geom->height), geom->radius, geom->radius);
       }
       if (geom->draw_border && geom->border_width > 0.0f && geom->border_color.a() > 0u) {
         const float half = geom->border_width * 0.5f;
         const float ir = std::max(0.0f, geom->radius - half);
         lp.setBrush(Qt::NoBrush);
-        lp.setPen(QPen(to_qcolor(geom->border_color), geom->border_width));
+        lp.setPen(QPen(qt::qcolor(geom->border_color), geom->border_width));
         lp.drawRoundedRect(QRectF(half, half, std::max(0.0f, geom->width - geom->border_width),
                                   std::max(0.0f, geom->height - geom->border_width)),
                            ir, ir);
       }
       if (geom->draw_divider && geom->divider_color.a() > 0u) {
         lp.setBrush(Qt::NoBrush);
-        lp.setPen(QPen(to_qcolor(geom->divider_color), geom->border_width, Qt::SolidLine, Qt::FlatCap));
+        lp.setPen(QPen(qt::qcolor(geom->divider_color), geom->border_width, Qt::SolidLine, Qt::FlatCap));
         lp.drawLine(QPointF(geom->mid_x, geom->div_y0), QPointF(geom->mid_x, geom->div_y1));
       }
       if (geom->dec_color.a() > 0u) {
         lp.setBrush(Qt::NoBrush);
-        lp.setPen(QPen(to_qcolor(geom->dec_color), geom->glyph_stroke_w, Qt::SolidLine, Qt::RoundCap));
+        lp.setPen(QPen(qt::qcolor(geom->dec_color), geom->glyph_stroke_w, Qt::SolidLine, Qt::RoundCap));
         lp.drawLine(QPointF(geom->dec_cx - geom->arm, geom->cy), QPointF(geom->dec_cx + geom->arm, geom->cy));
       }
       if (geom->inc_color.a() > 0u) {
         lp.setBrush(Qt::NoBrush);
-        lp.setPen(QPen(to_qcolor(geom->inc_color), geom->glyph_stroke_w, Qt::SolidLine, Qt::RoundCap));
+        lp.setPen(QPen(qt::qcolor(geom->inc_color), geom->glyph_stroke_w, Qt::SolidLine, Qt::RoundCap));
         lp.drawLine(QPointF(geom->inc_cx - geom->arm, geom->cy), QPointF(geom->inc_cx + geom->arm, geom->cy));
         lp.drawLine(QPointF(geom->inc_cx, geom->cy - geom->arm), QPointF(geom->inc_cx, geom->cy + geom->arm));
       }

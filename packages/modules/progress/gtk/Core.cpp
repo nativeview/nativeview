@@ -144,7 +144,7 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
                   const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
                   std::span<const uint32_t> detached_owners) override {
     css_.ensure_provider();
-    for (const uint32_t id : detached_owners) entries_.teardown(id, css_, disconnect_entry);
+    for (const uint32_t id : detached_owners) entries_.teardown(id, css_, nv::gtk_util::release_entry_widget<Entry>);
 
     const int64_t now_s = host::current_epoch_seconds();
     ProgressResolvedState next;
@@ -184,13 +184,13 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
-    entries_.unmount_all(items, css_, disconnect_entry);
+    entries_.unmount_all(items, css_, nv::gtk_util::release_entry_widget<Entry>);
     update_live_timer(host::current_epoch_seconds());
   }
 
   void clear() noexcept override {
     stop_live_timer();
-    entries_.clear(css_, disconnect_entry);
+    entries_.clear(css_, nv::gtk_util::release_entry_widget<Entry>);
   }
 
  private:
@@ -210,13 +210,6 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
         s.busy = true;
       }
     });
-  }
-
-  static void disconnect_entry(Entry& e) noexcept {
-    if (e.widget != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
-      e.widget = nullptr;
-    }
   }
 
   [[nodiscard]] static bool entry_wants_tick(const Entry& e, int64_t now_s) noexcept {

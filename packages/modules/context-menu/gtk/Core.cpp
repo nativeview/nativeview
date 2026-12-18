@@ -277,15 +277,17 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     dispatch_event(e, NV_CONTEXT_MENU_EVENT_DID_OPEN);
   }
 
-  static void on_secondary_pressed(GtkGestureClick*, int, double x, double y, gpointer data) {
+  /// Opens the menu of the gesture's entry at `(x, y)` unless the component is gone.
+  static void open_if_alive(gpointer data, double x, double y) {
     auto* e = static_cast<Entry*>(data);
     if (e != nullptr && e->alive && e->alive->load(std::memory_order_acquire)) open_at(*e, x, y);
   }
 
-  static void on_long_pressed(GtkGestureLongPress*, double x, double y, gpointer data) {
-    auto* e = static_cast<Entry*>(data);
-    if (e != nullptr && e->alive && e->alive->load(std::memory_order_acquire)) open_at(*e, x, y);
+  static void on_secondary_pressed(GtkGestureClick*, int, double x, double y, gpointer data) {
+    open_if_alive(data, x, y);
   }
+
+  static void on_long_pressed(GtkGestureLongPress*, double x, double y, gpointer data) { open_if_alive(data, x, y); }
 
   static gboolean on_key_pressed(GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, gpointer data) {
     auto* e = static_cast<Entry*>(data);
@@ -344,10 +346,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
       g_object_unref(e.action_group);
       e.action_group = nullptr;
     }
-    if (e.widget != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
-      e.widget = nullptr;
-    }
+    nv::gtk_util::release_weak_ref(e.widget);
   }
 
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);

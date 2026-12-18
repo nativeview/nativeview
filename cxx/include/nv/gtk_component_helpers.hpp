@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/gtk/host.hpp>
+#include <nv/paint_helpers.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -187,6 +188,20 @@ class ScopedCssStore {
   bool css_dirty_ = false;
 };
 
+/// Removes the weak pointer `g_object_add_weak_pointer` installed on `slot` and nulls it.
+template <class T>
+inline void release_weak_ref(T*& slot) noexcept {
+  if (slot == nullptr) return;
+  g_object_remove_weak_pointer(G_OBJECT(slot), reinterpret_cast<gpointer*>(&slot));
+  slot = nullptr;
+}
+
+/// `NativeWidgetMap` disconnect for entries that own only a weak `widget` pointer.
+template <class Entry>
+inline void release_entry_widget(Entry& e) noexcept {
+  release_weak_ref(e.widget);
+}
+
 /// Shared per-node/per-widget entry table + teardown/clear/child-container lookup for GTK4
 /// `NativeViewComponent` plugins.
 template <class Entry>
@@ -210,6 +225,13 @@ class NativeWidgetMap {
   [[nodiscard]] Entry* find_by_widget(GtkWidget* widget) const noexcept {
     const auto it = by_widget_.find(widget);
     return it != by_widget_.end() ? it->second : nullptr;
+  }
+
+  /// The entry for `id` when its control owns primary pointer handling
+  /// (`host::leaf_owns_native_pointer`), else `nullptr`.
+  [[nodiscard]] const Entry* pointer_owner(uint32_t id) const noexcept {
+    const Entry* e = find(id);
+    return e != nullptr && host::leaf_owns_native_pointer(e->has_visual_children, e->state) ? e : nullptr;
   }
 
   /// Returns `widget` itself when the entry is mounted as a `GtkFixed` child-deferral container.

@@ -100,8 +100,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
     return e != nullptr && !e->has_visual_children && GTK_IS_BOX(widget);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
-    const Entry* e = entries_.find(node_id);
-    return e != nullptr && !e->has_visual_children && !e->state.effective_disabled();
+    return entries_.pointer_owner(node_id) != nullptr;
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
@@ -212,7 +211,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
-    for (const auto& it : items) options_cache_.erase(it.id);
+    options_cache_.erase_unmounted(items);
     entries_.unmount_all(items, css_, disconnect_entry);
   }
 
@@ -324,10 +323,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   static void disconnect_entry(Entry& e) noexcept {
     e.owner = nullptr;
     clear_slots(e);
-    if (e.widget != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
-      e.widget = nullptr;
-    }
+    nv::gtk_util::release_weak_ref(e.widget);
   }
 
   static void on_segment_active_changed(GObject* obj, GParamSpec*, gpointer data) {

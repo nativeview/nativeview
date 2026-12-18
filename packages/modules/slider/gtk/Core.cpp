@@ -115,8 +115,8 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     return widget != nullptr && GTK_IS_SCALE(widget);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
-    const Entry* e = entries_.find(node_id);
-    return e != nullptr && !e->has_visual_children && !e->state.effective_disabled() && !e->state.has_degenerate_range();
+    const Entry* e = entries_.pointer_owner(node_id);
+    return e != nullptr && !e->state.has_degenerate_range();
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

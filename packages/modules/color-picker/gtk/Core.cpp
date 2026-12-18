@@ -99,8 +99,7 @@ class GtkColorPickerComponent final : public GtkNativeViewComponent {
     return e != nullptr && !e->has_visual_children;
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
-    const Entry* e = entries_.find(node_id);
-    return e != nullptr && !e->has_visual_children && !e->state.effective_disabled();
+    return entries_.pointer_owner(node_id) != nullptr;
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
@@ -268,10 +267,7 @@ class GtkColorPickerComponent final : public GtkNativeViewComponent {
   static void disconnect_entry(Entry& e) noexcept {
     e.owner = nullptr;
 #if GTK_CHECK_VERSION(4, 10, 0)
-    if (e.dialog != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.dialog), reinterpret_cast<gpointer*>(&e.dialog));
-      e.dialog = nullptr;
-    }
+    nv::gtk_util::release_weak_ref(e.dialog);
 #endif
     if (e.widget != nullptr) {
       if (e.color_handler != 0u) {

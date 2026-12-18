@@ -3,6 +3,8 @@
 
 #include <nv/context_menu/nv_context_menu_tables.generated.h>
 #include <nv/context_menu/state.hpp>
+
+#include "Events.hpp"
 #include <nv/qt_component_helpers.hpp>
 
 #include <QAction>
@@ -12,7 +14,6 @@
 #include <QPointer>
 #include <QWidget>
 
-#include <array>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,12 +38,6 @@ struct ContextMenuEntry {
   QMetaObject::Connection ctx_conn;
   ContextMenuResolvedState state;
 };
-
-void dispatch_qt_event(ContextMenuEntry& e, uint32_t event_id, uint32_t w0 = 0u) {
-  if (e.host == nullptr) return;
-  const std::array<uint32_t, 6> words{w0, 0u, 0u, 0u, 0u, 0u};
-  (void)e.host->dispatch_table_event(NV_TABLE_CONTEXT_MENU_KEY, e.id, event_id, words);
-}
 
 void teardown_widget_entry(const std::shared_ptr<ContextMenuEntry>& e) noexcept {
   if (!e) return;
@@ -73,7 +68,7 @@ void populate_qmenu(const std::shared_ptr<ContextMenuEntry>& entry, QMenu* menu,
       } else {
         QAction* loading = menu->addAction(QStringLiteral("Loading\u2026"));
         loading->setEnabled(false);
-        if (emit_deferred) dispatch_qt_event(*entry, NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST, it.id);
+        if (emit_deferred) dispatch_menu_event(*entry, NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST, it.id);
       }
     } else if (it.kind == nv::context_menu::kElementAction) {
       if (it.is_hidden()) continue;
@@ -95,7 +90,7 @@ void populate_qmenu(const std::shared_ptr<ContextMenuEntry>& entry, QMenu* menu,
       QObject::connect(act, &QAction::triggered, menu, [weak, item_id]() {
         if (const auto locked = weak.lock()) {
           if (!locked->state.effective_disabled()) {
-            dispatch_qt_event(*locked, NV_CONTEXT_MENU_EVENT_ACTION, item_id);
+            dispatch_menu_event(*locked, NV_CONTEXT_MENU_EVENT_ACTION, item_id);
           }
         }
       });
@@ -151,7 +146,7 @@ class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
               ep->active_menu->close();
               ep->active_menu.clear();
             }
-            dispatch_qt_event(*ep, NV_CONTEXT_MENU_EVENT_WILL_OPEN);
+            dispatch_menu_event(*ep, NV_CONTEXT_MENU_EVENT_WILL_OPEN);
             auto* menu = new QMenu(safe_widget.data());
             menu->setAttribute(Qt::WA_DeleteOnClose);
             if (!ep->state.spec.title.empty()) menu->addSection(nv::qt::scene_string(ep->state.spec.title));
@@ -161,12 +156,12 @@ class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
             QObject::connect(menu, &QMenu::aboutToHide, safe_widget.data(), [weak]() {
               if (const auto locked = weak.lock()) {
                 locked->active_menu.clear();
-                dispatch_qt_event(*locked, NV_CONTEXT_MENU_EVENT_WILL_CLOSE);
-                dispatch_qt_event(*locked, NV_CONTEXT_MENU_EVENT_DID_CLOSE);
+                dispatch_menu_event(*locked, NV_CONTEXT_MENU_EVENT_WILL_CLOSE);
+                dispatch_menu_event(*locked, NV_CONTEXT_MENU_EVENT_DID_CLOSE);
               }
             });
             menu->popup(safe_widget->mapToGlobal(pos));
-            dispatch_qt_event(*ep, NV_CONTEXT_MENU_EVENT_DID_OPEN);
+            dispatch_menu_event(*ep, NV_CONTEXT_MENU_EVENT_DID_OPEN);
           });
       *it.handle = widget;
       entries_[it.id] = std::move(entry);

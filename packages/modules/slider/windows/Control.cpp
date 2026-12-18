@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <mutex>
 
 namespace nv::slider_windows {
 
@@ -24,16 +23,6 @@ using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
 using nv::win_child::BusyGuard;
-
-void ensure_trackbar_common_controls() noexcept {
-  static std::once_flag once;
-  std::call_once(once, [] {
-    INITCOMMONCONTROLSEX icc{};
-    icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_BAR_CLASSES;
-    (void)::InitCommonControlsEx(&icc);
-  });
-}
 
 [[nodiscard]] int to_trackbar_pos(int logical_pos, bool vertical) noexcept {
   const int clamped = std::clamp(logical_pos, 0, nv::slider::kSliderIntRange);
@@ -125,7 +114,7 @@ void WinSliderComponent::destroy_hwnd(Entry& e) noexcept {
 }
 
 void WinSliderComponent::create_hwnd(uint32_t node_id, Entry& e, bool vertical, bool rtl) {
-  ensure_trackbar_common_controls();
+  nv::win_child::ensure_common_controls(ICC_BAR_CLASSES);
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | TBS_NOTICKS | (vertical ? TBS_VERT : TBS_HORZ);
   // `WS_EX_LAYOUTRTL` mirrors horizontal trackbar visuals/input natively; vertical trackbars keep
   // bottom=min / top=max via `to_trackbar_pos` inversion regardless of RTL.

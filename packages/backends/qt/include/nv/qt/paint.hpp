@@ -17,6 +17,7 @@
 #include <QRectF>
 #include <QSizeF>
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -28,6 +29,7 @@ namespace nv::qt {
   return QColor(static_cast<int>(rgba & 0xFFu), static_cast<int>((rgba >> 8u) & 0xFFu),
                 static_cast<int>((rgba >> 16u) & 0xFFu), static_cast<int>((rgba >> 24u) & 0xFFu));
 }
+[[nodiscard]] inline QColor qcolor(host::Rgba c) noexcept { return qcolor(c.packed); }
 /// Converts a decoded `WideColor` into an OKLab gamut-mapped sRGB `QColor`.
 [[nodiscard]] QColor qcolor_from_wide(const host::WideColor& c) noexcept;
 /// Decodes solid / wide-solid `nv.res.background_fill` bytes into an override `QColor`, or `nullopt`
@@ -88,8 +90,27 @@ void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v);
 void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box, const BoxVisual& v);
 [[nodiscard]] QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept;
 
-/// Rounded-rect or G2 continuous squircle path with radius clamped to half the shorter side.
-[[nodiscard]] QPainterPath rounded_path(const QRectF& r, qreal radius, uint8_t curve = NV_CORNER_CURVE_CIRCULAR);
+/// Rounded-rect or G2 continuous squircle path with radius clamped to half the shorter side (inline:
+/// module leaves link only the backend headers).
+[[nodiscard]] inline QPainterPath rounded_path(const QRectF& r, qreal radius,
+                                               uint8_t curve = NV_CORNER_CURVE_CIRCULAR) {
+  QPainterPath path;
+  const qreal clamped = std::clamp(radius, 0.0, std::min(r.width(), r.height()) * 0.5);
+  if (clamped > 0.0 && curve == NV_CORNER_CURVE_CONTINUOUS) {
+    host::emit_continuous_rrect(
+        static_cast<float>(r.x()), static_cast<float>(r.y()), static_cast<float>(r.width()),
+        static_cast<float>(r.height()), static_cast<float>(clamped),
+        [&](float x, float y) { path.moveTo(x, y); },
+        [&](float x, float y) { path.lineTo(x, y); },
+        [&](float c1x, float c1y, float c2x, float c2y, float x, float y) { path.cubicTo(c1x, c1y, c2x, c2y, x, y); },
+        [&]() { path.closeSubpath(); });
+  } else if (clamped > 0.0) {
+    path.addRoundedRect(r, clamped, clamped);
+  } else {
+    path.addRect(r);
+  }
+  return path;
+}
 /// Even-odd path for a flat `nv.res.box_shape` resource (`clip_path` or `border_shape`) inside
 /// `box` with concentric `inset_px`.
 [[nodiscard]] QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px = 0.0f);

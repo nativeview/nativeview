@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <mutex>
 #include <string>
 
 namespace nv::select_windows {
@@ -28,16 +27,6 @@ using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
 using nv::win_child::BusyGuard;
-
-void ensure_combo_common_controls() noexcept {
-  static std::once_flag once;
-  std::call_once(once, [] {
-    INITCOMMONCONTROLSEX icc{};
-    icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_STANDARD_CLASSES;
-    (void)::InitCommonControlsEx(&icc);
-  });
-}
 
 }  // namespace
 
@@ -89,20 +78,14 @@ bool WinSelectComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32
 }
 
 void WinSelectComponent::destroy_hwnd(Entry& e) noexcept {
-  nv::win_child::destroy_child_hwnd(e.hwnd, by_hwnd_, e.bg_brush, e.bg_brush_rgba, e.placement);
-  if (e.font != nullptr) {
-    ::DeleteObject(e.font);
-    e.font = nullptr;
-  }
-  e.font_key = nv::win_child::FontKey{};
+  nv::win_child::destroy_child_entry(e, by_hwnd_);
   e.sel_sent = -2;
   e.placeholder_sent.clear();
   e.options_sent.clear();
-  e.props_synced = false;
 }
 
 void WinSelectComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
-  ensure_combo_common_controls();
+  nv::win_child::ensure_common_controls(ICC_STANDARD_CLASSES);
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | CBS_DROPDOWNLIST | WS_VSCROLL | CBS_HASSTRINGS;
   const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;

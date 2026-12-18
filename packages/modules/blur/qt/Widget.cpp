@@ -5,6 +5,7 @@
 #include <nv/blur/spec.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/paint_helpers.hpp>
+#include <nv/qt/paint.hpp>
 
 #include <QColor>
 #include <QGraphicsBlurEffect>
@@ -26,35 +27,6 @@ namespace nv::blur_qt {
 
 namespace {
 
-[[nodiscard]] QColor to_qcolor(host::Rgba c) noexcept {
-  return QColor(static_cast<int>(c.r()), static_cast<int>(c.g()), static_cast<int>(c.b()), static_cast<int>(c.a()));
-}
-
-[[nodiscard]] QPainterPath build_clip_path(const QRectF& bounds, float radius, uint8_t corner_curve) {
-  QPainterPath path;
-  const float r = blur_cxx::clamp_corner_radius(radius, static_cast<float>(bounds.width()),
-                                                static_cast<float>(bounds.height()));
-  if (r <= 0.0f) {
-    path.addRect(bounds);
-    return path;
-  }
-  if (corner_curve == NV_CORNER_CURVE_CONTINUOUS) {
-    host::emit_continuous_rrect(
-        static_cast<float>(bounds.x()), static_cast<float>(bounds.y()), static_cast<float>(bounds.width()),
-        static_cast<float>(bounds.height()), r,
-        [&path](float x, float y) { path.moveTo(static_cast<qreal>(x), static_cast<qreal>(y)); },
-        [&path](float x, float y) { path.lineTo(static_cast<qreal>(x), static_cast<qreal>(y)); },
-        [&path](float c1x, float c1y, float c2x, float c2y, float x, float y) {
-          path.cubicTo(static_cast<qreal>(c1x), static_cast<qreal>(c1y), static_cast<qreal>(c2x),
-                       static_cast<qreal>(c2y), static_cast<qreal>(x), static_cast<qreal>(y));
-        },
-        [&path]() { path.closeSubpath(); });
-    return path;
-  }
-  path.addRoundedRect(bounds, static_cast<qreal>(r), static_cast<qreal>(r));
-  return path;
-}
-
 class ClippedBlurEffect final : public QGraphicsBlurEffect {
  public:
   explicit ClippedBlurEffect(QObject* parent = nullptr) : QGraphicsBlurEffect(parent) {}
@@ -71,7 +43,7 @@ class ClippedBlurEffect final : public QGraphicsBlurEffect {
     if (const QRectF src = sourceBoundingRect(Qt::LogicalCoordinates); src.width() > 0.0 && src.height() > 0.0) {
       painter->save();
       painter->setRenderHint(QPainter::Antialiasing, true);
-      painter->setClipPath(build_clip_path(src, radius_, corner_curve_), Qt::IntersectClip);
+      painter->setClipPath(qt::rounded_path(src, radius_, corner_curve_), Qt::IntersectClip);
       QGraphicsBlurEffect::draw(painter);
       painter->restore();
       return;
@@ -121,8 +93,8 @@ class NvQtBlurBackdrop final : public QWidget {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
-    p.setBrush(to_qcolor(frost));
-    p.drawPath(build_clip_path(box, state_.border_radius, state_.corner_curve));
+    p.setBrush(qt::qcolor(frost));
+    p.drawPath(qt::rounded_path(box, state_.border_radius, state_.corner_curve));
   }
 
  private:
@@ -154,8 +126,8 @@ class NvQtBlurTintLayer final : public QWidget {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
-    p.setBrush(to_qcolor(*tint));
-    p.drawPath(build_clip_path(box, state_.border_radius, state_.corner_curve));
+    p.setBrush(qt::qcolor(*tint));
+    p.drawPath(qt::rounded_path(box, state_.border_radius, state_.corner_curve));
   }
 
  private:

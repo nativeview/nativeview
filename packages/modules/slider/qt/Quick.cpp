@@ -58,24 +58,23 @@ class NvQtQuickSliderItem final : public QQuickPaintedItem {
     p->setClipRect(box, Qt::IntersectClip);
     p->translate(box.topLeft());
 
-    const auto to_qcolor = [](host::Rgba c) { return QColor(c.r(), c.g(), c.b(), c.a()); };
     p->setPen(Qt::NoPen);
     if (geom->draw_inactive) {
-      p->setBrush(to_qcolor(geom->track_color));
+      p->setBrush(qt::qcolor(geom->track_color));
       p->drawRoundedRect(QRectF(geom->inactive_x, geom->inactive_y, geom->inactive_w, geom->inactive_h),
                          geom->rail_radius, geom->rail_radius);
     }
     if (geom->draw_fill) {
-      p->setBrush(to_qcolor(geom->fill_color));
+      p->setBrush(qt::qcolor(geom->fill_color));
       p->drawRoundedRect(QRectF(geom->fill_x, geom->fill_y, geom->fill_w, geom->fill_h), geom->rail_radius,
                          geom->rail_radius);
     }
-    p->setBrush(to_qcolor(geom->thumb_color));
+    p->setBrush(qt::qcolor(geom->thumb_color));
     p->drawEllipse(QPointF(geom->thumb_cx, geom->thumb_cy), geom->thumb_r, geom->thumb_r);
     if (geom->draw_thumb_border) {
       const float sr = std::max(0.5f, geom->thumb_r - 0.5f);
       p->setBrush(Qt::NoBrush);
-      p->setPen(QPen(to_qcolor(geom->thumb_border_color), 1.0));
+      p->setPen(QPen(qt::qcolor(geom->thumb_border_color), 1.0));
       p->drawEllipse(QPointF(geom->thumb_cx, geom->thumb_cy), sr, sr);
     }
 

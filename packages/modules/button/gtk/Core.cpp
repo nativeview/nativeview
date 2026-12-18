@@ -332,17 +332,10 @@ class GtkPressableComponent final : public GtkNativeViewComponent {
     return true;
   }
 
-  void clear() noexcept override { entries_.clear(unused_css_, disconnect_entry); }
+  void clear() noexcept override { entries_.clear(unused_css_, nv::gtk_util::release_entry_widget<Entry>); }
 
  private:
-  static void disconnect_entry(Entry& e) noexcept {
-    if (e.widget != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
-      e.widget = nullptr;
-    }
-  }
-
-  void teardown_entry(uint32_t id) { entries_.teardown(id, unused_css_, disconnect_entry); }
+  void teardown_entry(uint32_t id) { entries_.teardown(id, unused_css_, nv::gtk_util::release_entry_widget<Entry>); }
 
   nv::gtk_util::ScopedCssStore unused_css_;
   nv::gtk_util::NativeWidgetMap<Entry> entries_;

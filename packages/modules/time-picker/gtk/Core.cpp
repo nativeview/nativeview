@@ -113,8 +113,8 @@ class GtkTimePickerComponent final : public GtkNativeViewComponent {
     return e != nullptr && !e->has_visual_children && GTK_IS_BOX(widget);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
-    const Entry* e = entries_.find(node_id);
-    return e != nullptr && e->widget != nullptr && !e->has_visual_children && !e->state.effective_disabled();
+    const Entry* e = entries_.pointer_owner(node_id);
+    return e != nullptr && e->widget != nullptr;
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

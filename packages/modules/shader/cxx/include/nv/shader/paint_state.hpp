@@ -23,6 +23,7 @@
 #include "evaluator.hpp"
 #include "nv_shader_policy.generated.h"
 #include "source.hpp"
+#include "uniform_packer.hpp"
 #include "uniforms.hpp"
 
 namespace nv::shader_cxx {
@@ -393,6 +394,19 @@ class ShaderPaintState {
   [[nodiscard]] const Entry* find(uint32_t node_id) const noexcept {
     const auto it = entries_.find(node_id);
     return it == entries_.end() ? nullptr : &it->second;
+  }
+
+  /// The cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent / preset).
+  [[nodiscard]] uint64_t source_hash(uint32_t node_id) const noexcept {
+    const Entry* e = find(node_id);
+    return e != nullptr ? e->source_hash : 0u;
+  }
+
+  /// The attached SPIR-V module header of `node_id`, if present and valid.
+  [[nodiscard]] std::optional<SpirvHeaderInfo> inspect_spirv(uint32_t node_id) const noexcept {
+    const Entry* e = find(node_id);
+    if (e == nullptr || !e->source_view.has_value()) return std::nullopt;
+    return inspect_spirv_header(*e->source_view);
   }
 
   [[nodiscard]] bool has_live_nodes() const noexcept { return !live_nodes_.empty(); }

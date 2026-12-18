@@ -248,9 +248,8 @@ class QtWidgetTimePickerComponent final : public QtWidgetNativeViewComponent {
     return nv::time_picker::measure_time_picker_leaf(input, out_w, out_h);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, QWidget* const&) const noexcept override {
-    const auto it = entries_.find(node_id);
-    return it != entries_.end() && it->second && !it->second->widget.isNull() && !it->second->has_visual_children &&
-           !it->second->state.effective_disabled();
+    const auto* e = nv::qt_util::pointer_owner(entries_, node_id);
+    return e != nullptr && !e->widget.isNull();
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

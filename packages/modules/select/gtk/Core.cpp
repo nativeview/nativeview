@@ -209,7 +209,7 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
-    for (const auto& it : items) options_cache_.erase(it.id);
+    options_cache_.erase_unmounted(items);
     entries_.unmount_all(items, css_, disconnect_entry);
   }
 

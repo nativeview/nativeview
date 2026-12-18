@@ -119,14 +119,8 @@ bool WinCheckboxComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_
 }
 
 void WinCheckboxComponent::destroy_hwnd(Entry& e) noexcept {
-  nv::win_child::destroy_child_hwnd(e.hwnd, by_hwnd_, e.bg_brush, e.bg_brush_rgba, e.placement);
-  if (e.font != nullptr) {
-    ::DeleteObject(e.font);
-    e.font = nullptr;
-  }
-  e.font_key = FontKey{};
+  nv::win_child::destroy_child_entry(e, by_hwnd_);
   e.label_sent.clear();
-  e.props_synced = false;
 }
 
 void WinCheckboxComponent::create_hwnd(uint32_t node_id, Entry& e) {

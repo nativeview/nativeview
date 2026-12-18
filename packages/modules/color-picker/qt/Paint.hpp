@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/color_picker/state.hpp>
+#include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
 
 #include <QBrush>
@@ -19,20 +20,18 @@
 
 namespace nv::color_picker_qt::detail {
 
-[[nodiscard]] inline QColor to_qcolor(host::Rgba c) noexcept { return QColor(c.r(), c.g(), c.b(), c.a()); }
-
 inline void paint_color_picker_swatch_qt(QPainter& p, const color_picker::ColorPickerGeometry& g,
                                          const color_picker::ColorPickerEntry& entry) {
   if (g.draw_surface && g.surface_color.a() > 0u) {
     p.setPen(Qt::NoPen);
-    p.setBrush(to_qcolor(g.surface_color));
+    p.setBrush(qt::qcolor(g.surface_color));
     p.drawRoundedRect(QRectF(0.0, 0.0, g.width, g.height), g.radius, g.radius);
   }
   if (g.draw_border && g.border_width > 0.0f && g.border_color.a() > 0u) {
     const float half = g.border_width * 0.5f;
     const float ir = std::max(0.0f, g.radius - half);
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(to_qcolor(g.border_color), g.border_width));
+    p.setPen(QPen(qt::qcolor(g.border_color), g.border_width));
     p.drawRoundedRect(QRectF(half, half, std::max(0.0f, g.width - g.border_width),
                              std::max(0.0f, g.height - g.border_width)),
                       ir, ir);
@@ -43,11 +42,11 @@ inline void paint_color_picker_swatch_qt(QPainter& p, const color_picker::ColorP
     if (g.draw_checkerboard) {
       const int tile = std::max(2, static_cast<int>(std::lround(g.checker_size)));
       QPixmap tile_pm(tile * 2, tile * 2);
-      tile_pm.fill(to_qcolor(g.checker_light));
+      tile_pm.fill(qt::qcolor(g.checker_light));
       {
         QPainter tp(&tile_pm);
         tp.setPen(Qt::NoPen);
-        tp.setBrush(to_qcolor(g.checker_dark));
+        tp.setBrush(qt::qcolor(g.checker_dark));
         tp.drawRect(tile, 0, tile, tile);
         tp.drawRect(0, tile, tile, tile);
       }
@@ -60,13 +59,13 @@ inline void paint_color_picker_swatch_qt(QPainter& p, const color_picker::ColorP
 
     if (g.swatch_color.a() > 0u) {
       p.setPen(Qt::NoPen);
-      p.setBrush(to_qcolor(g.swatch_color));
+      p.setBrush(qt::qcolor(g.swatch_color));
       p.drawRoundedRect(swatch_rc, g.swatch_radius, g.swatch_radius);
     }
 
     if (g.inner_border_color.a() > 0u) {
       p.setBrush(Qt::NoBrush);
-      p.setPen(QPen(to_qcolor(g.inner_border_color), 1.0));
+      p.setPen(QPen(qt::qcolor(g.inner_border_color), 1.0));
       const float ir = std::max(0.0f, g.swatch_radius - 0.5f);
       p.drawRoundedRect(
           QRectF(g.swatch_x + 0.5f, g.swatch_y + 0.5f, std::max(0.0f, g.swatch_w - 1.0f),
@@ -95,7 +94,7 @@ inline void paint_color_picker_swatch_qt(QPainter& p, const color_picker::ColorP
     p.save();
     p.setClipRect(text_rc, Qt::IntersectClip);
     p.setFont(font);
-    p.setPen(to_qcolor(g.text_color));
+    p.setPen(qt::qcolor(g.text_color));
     const int align = Qt::AlignVCenter | (entry.rtl ? Qt::AlignRight : Qt::AlignLeft);
     p.drawText(text_rc, align | Qt::TextSingleLine, nv::qt::scene_string(hex));
     p.restore();

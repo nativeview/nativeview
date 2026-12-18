@@ -55,15 +55,12 @@ class GtkShaderPaintComponent final : public nv::gtk::GtkPaintComponent {
 
   /// Returns the cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent/preset).
   [[nodiscard]] uint64_t tracked_source_hash(uint32_t node_id) const noexcept {
-    const auto* e = state_.find(node_id);
-    return e != nullptr ? e->source_hash : 0u;
+    return state_.source_hash(node_id);
   }
 
   /// Inspects the attached SPIR-V module header for `node_id`, if present and valid.
   [[nodiscard]] std::optional<shader_cxx::SpirvHeaderInfo> inspect_node_spirv(uint32_t node_id) const noexcept {
-    const auto* e = state_.find(node_id);
-    if (e == nullptr || !e->source_view.has_value()) return std::nullopt;
-    return shader_cxx::inspect_spirv_header(*e->source_view);
+    return state_.inspect_spirv(node_id);
   }
 
   [[nodiscard]] size_t cached_surface_count() const noexcept { return cache_.size(); }

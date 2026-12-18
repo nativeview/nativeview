@@ -6,7 +6,6 @@
 #include <nv/segmented_control/nv_segmented_control_tables.generated.h>
 #include <nv/segmented_control/state.hpp>
 
-#include <QApplication>
 #include <QButtonGroup>
 #include <QFont>
 #include <QHBoxLayout>
@@ -326,9 +325,7 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
     return nv::segmented_control::measure_segmented_control_leaf(input, out_w, out_h);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, QWidget* const&) const noexcept override {
-    const auto it = entries_.find(node_id);
-    return it != entries_.end() && it->second && !it->second->has_visual_children &&
-           !it->second->state.effective_disabled();
+    return nv::qt_util::pointer_owner(entries_, node_id) != nullptr;
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
@@ -443,30 +440,19 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
   }
 
   void blur(QtWidgetSyncContext&, QWidget*& widget) override {
-    if (widget == nullptr) return;
-    if (QWidget* fw = QApplication::focusWidget(); fw != nullptr && (fw == widget || widget->isAncestorOf(fw))) {
-      fw->clearFocus();
-    }
-    if (QWidget* lfw = widget->focusWidget(); lfw != nullptr && (lfw == widget || widget->isAncestorOf(lfw))) {
-      lfw->clearFocus();
-    }
-    if (widget->hasFocus()) widget->clearFocus();
+    nv::qt_util::clear_focus_within(widget);
   }
 
   void clear() noexcept override {
     options_cache_.clear();
-    for (auto& [id, e] : entries_) detach_entry(e.get());
+    for (auto& [id, e] : entries_) nv::qt_util::detach_control_entry(e.get());
     entries_.clear();
   }
 
  private:
-  static void detach_entry(SegmentedWidgetEntry* e) noexcept {
-    if (e == nullptr) return;
-    if (!e->control.isNull()) e->control->detach_all();
-    if (!e->container.isNull()) e->container->detach();
+  void teardown_entry(uint32_t id) {
+    nv::qt_util::teardown_widget_entry(entries_, id, &nv::qt_util::detach_control_entry<SegmentedWidgetEntry>);
   }
-
-  void teardown_entry(uint32_t id) { nv::qt_util::teardown_widget_entry(entries_, id, &detach_entry); }
 
   nv::segmented_control::SegmentedOptionsCache options_cache_;
   std::unordered_map<uint32_t, std::unique_ptr<SegmentedWidgetEntry>> entries_;

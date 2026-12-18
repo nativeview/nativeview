@@ -258,14 +258,8 @@ class GtkDatePickerComponent final : public GtkNativeViewComponent {
     } else {
       e.day_selected_handler = 0u;
     }
-    if (e.popover != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.popover), reinterpret_cast<gpointer*>(&e.popover));
-      e.popover = nullptr;
-    }
-    if (e.widget != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
-      e.widget = nullptr;
-    }
+    nv::gtk_util::release_weak_ref(e.popover);
+    nv::gtk_util::release_weak_ref(e.widget);
   }
 
   static void on_day_selected(GtkCalendar* cal, gpointer data) {

@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <mutex>
 #include <utility>
 
 namespace nv::progress_windows {
@@ -22,16 +21,6 @@ using nv::win::Rect;
 using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
-
-void ensure_progress_common_controls() noexcept {
-  static std::once_flag once;
-  std::call_once(once, [] {
-    INITCOMMONCONTROLSEX icc{};
-    icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_PROGRESS_CLASS;
-    (void)::InitCommonControlsEx(&icc);
-  });
-}
 
 }  // namespace
 
@@ -108,7 +97,7 @@ void WinProgressComponent::destroy_hwnd(Entry& e) noexcept {
 }
 
 void WinProgressComponent::create_hwnd(uint32_t node_id, Entry& e, bool indeterminate) {
-  ensure_progress_common_controls();
+  nv::win_child::ensure_common_controls(ICC_PROGRESS_CLASS);
   const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | PBS_SMOOTH | (indeterminate ? PBS_MARQUEE : 0u);
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 4000u : static_cast<uint16_t>(next_control_id_ + 1u);
