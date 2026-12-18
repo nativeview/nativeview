@@ -300,7 +300,7 @@ pub mod ffi {
     /// Orthogonal progress state for a live notification.
     #[nv_hybrid_struct]
     pub struct LiveProgress {
-        /// Normalized progress (`0.0..=1.0`); `None` renders an indeterminate progress bar.
+        /// Normalized progress (`0.0..=1.0`); omitted renders an indeterminate progress bar.
         pub value: Option<f32>,
         /// Optional packed RGBA accent color (`0xRRGGBBAA`).
         pub accent_rgba: Option<u32>,
@@ -308,7 +308,7 @@ pub mod ffi {
         pub segments: Vec<LiveProgressSegment>,
         /// Optional milestone markers along the progress track.
         pub milestones: Vec<LiveProgressMilestone>,
-        /// Optional override for `ProgressStyle.setStyledByProgress` (`None` preserves OS default).
+        /// Optional override for `ProgressStyle.setStyledByProgress` (omitted preserves OS default).
         pub fill_by_progress: Option<bool>,
         /// Optional tracker/start/end progress-track icons.
         pub icons: Option<LiveProgressIcons>,
@@ -375,7 +375,7 @@ pub mod ffi {
         pub badge: Option<u32>,
         /// Optional deep-link URI routed into `nativeview-router` when the notification is tapped.
         pub url: Option<String>,
-        /// Optional delivery schedule trigger (`None` delivers immediately).
+        /// Optional delivery schedule trigger (omitted delivers immediately).
         pub trigger: Option<NotificationTrigger>,
         /// Optional bounded list of interactive actions (up to `MAX_NOTIFICATION_ACTIONS`).
         pub actions: Vec<NotificationAction>,
@@ -432,7 +432,7 @@ pub mod ffi {
         pub id: String,
         /// Deterministic action identifier when an action button or inline reply was activated.
         pub action_id: Option<String>,
-        /// Zero-based index into `actions` when an action was activated (`None` for body clicks or dismissals).
+        /// Zero-based index into `actions` when an action was activated (absent for body clicks or dismissals).
         pub action_index: Option<u32>,
         /// User-entered reply text when `kind == NotificationEventKind::Replied`.
         pub reply_text: Option<String>,
@@ -534,7 +534,7 @@ pub mod ffi {
         fn upsert_channel(&self, channel: NotificationChannelSpec) -> Result<(), NvModStatus>;
         /// Deletes a previously created custom notification channel by `channel_id`.
         fn delete_channel(&self, channel_id: String) -> Result<(), NvModStatus>;
-        /// Sets or clears (`None` / `Some(0)`) the OS application icon badge count.
+        /// Sets or clears (absent or `0`) the OS application icon badge count.
         fn set_badge_count(&self, count: Option<u32>) -> Result<(), NvModStatus>;
         /// Configures how notifications are presented while this application is in the foreground.
         fn set_foreground_presentation(

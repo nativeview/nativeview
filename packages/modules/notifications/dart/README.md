@@ -8,7 +8,7 @@ NativeView Direct-First Hybrid FFI Notifications host leaf for Dart and Flutter.
 import 'package:nativeview_notifications_dart/nativeview_notifications_dart.dart';
 
 final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
-final client = NotificationsClient(host);
+final client = host.toClient();
 
 client.scheduleOrShow(notificationRequest(
   'build-1',

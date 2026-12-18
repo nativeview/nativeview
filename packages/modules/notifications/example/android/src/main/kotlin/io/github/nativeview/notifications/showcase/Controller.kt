@@ -13,6 +13,7 @@ import io.github.nativeview.hybrid.NotificationTrigger
 import io.github.nativeview.hybrid.NotificationTriggerKind
 import io.github.nativeview.hybrid.NotificationUrgency
 import io.github.nativeview.hybrid.NotificationsCapabilities
+import io.github.nativeview.hybrid.NotificationsClient
 import io.github.nativeview.hybrid.PendingNotificationInfo
 import io.github.nativeview.notifications.AndroidNotificationsHost
 import io.github.nativeview.notifications.NotificationEvents
@@ -65,6 +66,7 @@ enum class ValidationProbe(val label: String) {
 class ShowcaseController(
     val host: AndroidNotificationsHost,
 ) {
+    val client: NotificationsClient = NotificationsClient(host, SURFACE_TOKEN)
     private val stateLock = Any()
     private val log = BoundedLog<LogEntry>(MAX_LOG_ENTRIES)
     private val _polledRecords = ArrayDeque<NotificationEventRecord>()
@@ -152,7 +154,7 @@ class ShowcaseController(
     }
 
     fun refreshPermission(): NotificationPermission =
-        perform("checkPermission", { host.checkPermission(SURFACE_TOKEN).also { synchronized(stateLock) { _permission = it } } }) {
+        perform("checkPermission", { client.checkPermission().also { synchronized(stateLock) { _permission = it } } }) {
             it.name
         } ?: permission
 
@@ -243,8 +245,7 @@ class ShowcaseController(
     )
 
     fun upsertChatChannel(): Boolean = perform("upsertChannel", {
-        host.upsertChannel(
-            SURFACE_TOKEN,
+        client.upsertChannel(
             NotificationChannelSpec(
                 id = CHAT_CHANNEL,
                 name = "Chats",
@@ -258,34 +259,34 @@ class ShowcaseController(
     }) { CHAT_CHANNEL } != null
 
     fun listPending(): List<PendingNotificationInfo> =
-        perform("listPending", { host.listPending(SURFACE_TOKEN) }) { list ->
+        perform("listPending", { client.listPending() }) { list ->
             list.joinToString { "${it.id}@${it.nextFireUnixMs}${if (it.repeats) "↻" else ""}" }.ifEmpty { "none" }
         } ?: emptyList()
 
     fun listDelivered(): List<String> =
-        perform("listDelivered", { host.listDelivered(SURFACE_TOKEN) }) { it.joinToString().ifEmpty { "none" } }
+        perform("listDelivered", { client.listDelivered() }) { it.joinToString().ifEmpty { "none" } }
             ?: emptyList()
 
     fun setBadge(count: Int?): Boolean =
-        perform("setBadgeCount", { host.setBadgeCount(SURFACE_TOKEN, count) }) { "${count ?: "cleared"}" } != null
+        perform("setBadgeCount", { client.setBadgeCount(count) }) { "${count ?: "cleared"}" } != null
 
     /** Reads the live capabilities (push support follows the installed push transport). */
     fun loadCapabilities(): NotificationsCapabilities? =
         perform("capabilities", {
-            host.capabilities(SURFACE_TOKEN).also { synchronized(stateLock) { _capabilities = it } }
+            client.capabilities().also { synchronized(stateLock) { _capabilities = it } }
         }) { "push=${it.pushTransport.name} maxActions=${it.maxActions}" }
 
     /** Forwards the launch Activity's intent; a notification tap is dispatched exactly once. */
     fun handleLaunchIntent(intent: Intent?): Boolean = host.handleLaunchIntent(intent)
 
     fun cancelById(id: String): Boolean =
-        perform("cancelNotification", { host.cancelNotification(SURFACE_TOKEN, id) }) { id } != null
+        perform("cancelNotification", { client.cancelNotification(id) }) { id } != null
 
-    fun cancelAll(): Boolean = perform("cancelAll", { host.cancelAll(SURFACE_TOKEN) }) { "cleared" } != null
+    fun cancelAll(): Boolean = perform("cancelAll", { client.cancelAll() }) { "cleared" } != null
 
     fun pollEvents(): List<NotificationEventRecord> =
         perform("pollEvents", {
-            host.pollEvents(SURFACE_TOKEN).also { drained ->
+            client.pollEvents().also { drained ->
                 synchronized(stateLock) {
                     for (rec in drained) {
                         if (_polledRecords.size >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
@@ -299,7 +300,7 @@ class ShowcaseController(
 
     fun runValidationProbe(probe: ValidationProbe): Int {
         val code = try {
-            host.scheduleOrShow(SURFACE_TOKEN, probe.buildRequest())
+            client.scheduleOrShow(probe.buildRequest())
             WireCodec.ModStatus.OK.code
         } catch (e: WireCodec.DirectException) {
             e.statusCode()
@@ -337,7 +338,7 @@ class ShowcaseController(
     }
 
     private fun show(action: String, request: NotificationRequest): Boolean = perform(action, {
-        host.scheduleOrShow(SURFACE_TOKEN, request)
+        client.scheduleOrShow(request)
         synchronized(stateLock) {
             _lastPostedId = request.id
             _postedCount += 1

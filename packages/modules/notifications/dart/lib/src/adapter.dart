@@ -2,10 +2,13 @@
 /// [UnsupportedNotificationsAdapter] default.
 library;
 
+import 'dart:async';
+
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'builders.dart';
 import 'notifications_hybrid_types.generated.dart';
+import 'validation.dart';
 
 export 'builders.dart';
 export 'memory.dart';
@@ -167,4 +170,129 @@ final class UnsupportedNotificationsAdapter implements NotificationsPlatformAdap
   @override
   Stream<NotificationsPushReceivedEvent> get pushReceived =>
       const Stream<NotificationsPushReceivedEvent>.empty();
+}
+
+final class _AdapterLocalProvider implements NotificationsLocalProvider {
+  _AdapterLocalProvider(this._adapter);
+  final NotificationsPlatformAdapter _adapter;
+
+  @override
+  NotificationsCapabilities capabilities() => _adapter.capabilitiesSync();
+
+  @override
+  NotificationPermission checkPermission() => _adapter.checkPermissionSync();
+
+  @override
+  Future<NotificationPermission> requestPermission({NvCancelToken? cancelToken}) =>
+      _cancellable(() => _adapter.requestPermissionAsync(), cancelToken);
+
+  @override
+  void scheduleOrShow(NotificationRequest request) {
+    _adapter.scheduleOrShowSync(sanitizeNotificationRequest(request));
+  }
+
+  @override
+  void cancelNotification(String id) {
+    validateNotificationId(id);
+    _adapter.cancelNotificationSync(id);
+  }
+
+  @override
+  void cancelAll() => _adapter.cancelAllSync();
+
+  @override
+  void cancelAllPackage() => _adapter.cancelAllPackageSync();
+
+  @override
+  List<PendingNotificationInfo> listPending() => _adapter.listPendingSync();
+
+  @override
+  List<String> listDelivered() => _adapter.listDeliveredSync();
+
+  @override
+  void upsertChannel(NotificationChannelSpec channel) {
+    _adapter.upsertChannelSync(sanitizeNotificationChannel(channel));
+  }
+
+  @override
+  void deleteChannel(String channelId) {
+    validateNotificationChannelId(channelId);
+    _adapter.deleteChannelSync(channelId);
+  }
+
+  @override
+  void setBadgeCount(int? count) {
+    if (count != null && (count < 0 || count > 0xFFFFFFFF)) {
+      throw DirectException(ModStatus.invalidArg.code, 'badge count out of u32 range');
+    }
+    _adapter.setBadgeCountSync(count == 0 ? null : count);
+  }
+
+  @override
+  void setForegroundPresentation(ForegroundPresentation policy) =>
+      _adapter.setForegroundPresentationSync(policy);
+
+  @override
+  Future<PushRegistration> registerPush(PushRegisterConfig config, {NvCancelToken? cancelToken}) {
+    validatePushRegisterConfig(config);
+    return _cancellable(() => _adapter.registerPushAsync(config), cancelToken);
+  }
+
+  @override
+  Future<void> unregisterPush({NvCancelToken? cancelToken}) =>
+      _cancellable(() => _adapter.unregisterPushAsync(), cancelToken);
+
+  @override
+  PushRegistration? currentPushRegistration() => _adapter.currentPushRegistrationSync();
+
+  @override
+  List<NotificationEventRecord> pollEvents() => _adapter.pollEventsSync();
+
+  @override
+  List<PushMessageRecord> pollPushMessages() => _adapter.pollPushMessagesSync();
+
+  static Future<T> _cancellable<T>(Future<T> Function() start, NvCancelToken? cancelToken) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<T>.error(
+        DirectException(ModStatus.cancelled.code, 'notifications request cancelled'),
+      );
+    }
+    final completer = Completer<T>();
+    final detach = cancelToken?.onCancel(() {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DirectException(ModStatus.cancelled.code, 'notifications request cancelled'),
+        );
+      }
+    });
+    unawaited(
+      start().then(
+        (v) {
+          detach?.call();
+          if (!completer.isCompleted) completer.complete(v);
+        },
+        onError: (Object err, StackTrace st) {
+          detach?.call();
+          if (!completer.isCompleted) completer.completeError(err, st);
+        },
+      ),
+    );
+    return completer.future;
+  }
+}
+
+/// Adapts any pure-Dart/Flutter [NotificationsPlatformAdapter] into a zero-FFI
+/// [NotificationsClient].
+extension NotificationsPlatformAdapterClientExt on NotificationsPlatformAdapter {
+  /// Returns an in-process [NotificationsClient] backed by this adapter (web-safe, zero FFI hop).
+  NotificationsClient toClient({NvServiceTransport? events}) =>
+      NotificationsClient.inProcess(_AdapterLocalProvider(this), events: events);
+
+  /// Registers this adapter as the default in-process provider for `NotificationsClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(
+      NotificationsDirectConstants.serviceId,
+      _AdapterLocalProvider(this),
+    );
+  }
 }

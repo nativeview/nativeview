@@ -243,7 +243,7 @@ void main() {
     final memory = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
     final linux = FlutterNotificationsAdapter(fallback: memory, platformOverride: TargetPlatform.linux);
     final host = DartNotificationsHost(adapter: linux);
-    final client = NotificationsClient(host);
+    final client = host.toClient();
     client.scheduleOrShow(_chat('l-1'));
     client.upsertChannel(notificationChannel('ops', 'Ops'));
     expect(client.listDelivered(), <String>['l-1']);

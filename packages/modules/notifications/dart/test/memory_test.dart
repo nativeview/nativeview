@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:nativeview_host/ffi.dart' show nvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_notifications_dart/nativeview_notifications_dart.dart';
 import 'package:test/test.dart';
@@ -9,7 +10,7 @@ import 'support.dart';
 void main() {
   test('MemoryNotificationsHost + NotificationsClient lifecycle, FIFO overflow, and async cancel', () async {
     final host = MemoryNotificationsHost();
-    final client = NotificationsClient(host);
+    final client = host.toClient();
 
     expect(client.checkPermission(), NotificationPermission.notDetermined);
     final caps = client.capabilities();
@@ -27,7 +28,7 @@ void main() {
 
     // Request permission transitions to Granted.
     host.requestPermissionResult = NotificationPermission.granted;
-    expect(await client.requestPermission(requestId: 1), NotificationPermission.granted);
+    expect(await client.requestPermission(), NotificationPermission.granted);
     expect(client.checkPermission(), NotificationPermission.granted);
     expect(host.pendingRequestCount, 0);
 
@@ -117,15 +118,15 @@ void main() {
     expect(client.pollEvents(), isEmpty);
 
     // Pre-arrival cancel tombstone rejects immediately.
-    client.cancel(99);
-    await expectLater(client.requestPermission(requestId: 99), throwsStatus(ModStatus.cancelled));
+    host.cancel(99);
+    await expectLater(host.requestPermission(nvSurfaceToken(), requestId: 99), throwsStatus(ModStatus.cancelled));
 
     // Mid-flight cancel rejects pending future and ignores late completion.
     final gate = Completer<NotificationPermission>();
     host.asyncRequestPermissionHook = (_) => gate.future;
-    final inFlight = client.requestPermission(requestId: 55);
+    final inFlight = host.requestPermission(nvSurfaceToken(), requestId: 55);
     expect(host.pendingRequestCount, 1);
-    client.cancel(55);
+    host.cancel(55);
     expect(host.pendingRequestCount, 0);
     await expectLater(inFlight, throwsStatus(ModStatus.cancelled));
     gate.complete(NotificationPermission.provisional);
@@ -134,8 +135,8 @@ void main() {
     // Duplicate requestId supersedes the prior in-flight request.
     final gate2 = Completer<NotificationPermission>();
     host.asyncRequestPermissionHook = (_) => gate2.future;
-    final first = client.requestPermission(requestId: 56);
-    final second = client.requestPermission(requestId: 56);
+    final first = host.requestPermission(nvSurfaceToken(), requestId: 56);
+    final second = host.requestPermission(nvSurfaceToken(), requestId: 56);
     expect(host.pendingRequestCount, 1);
     gate2.complete(NotificationPermission.granted);
     await expectLater(first, throwsStatus(ModStatus.cancelled));
@@ -145,7 +146,7 @@ void main() {
 
   test('MemoryNotificationsHost reports foreground per activated action and kind', () {
     final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
-    final client = NotificationsClient(host);
+    final client = host.toClient();
     final req = notificationRequest(
       'fg-1',
       'New message',
@@ -177,7 +178,7 @@ void main() {
 
   test('MemoryNotificationsHost v2 scheduling, channels, badge, foreground policy, and push', () async {
     final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
-    final client = NotificationsClient(host);
+    final client = host.toClient();
 
     NotificationTrigger delay(int seconds, {bool repeats = false}) => NotificationTrigger(
           kind: NotificationTriggerKind.delaySeconds,
@@ -248,14 +249,13 @@ void main() {
     expect(client.currentPushRegistration(), isNull);
     final reg = await client.registerPush(
       pushRegisterConfig(vapidPublicKey: 'BKey', serviceWorkerPath: '/sw.js'),
-      requestId: 7,
     );
     expect(reg.transport, PushTransportKind.custom);
     expect(client.currentPushRegistration()?.token, 'memory-push-token-1');
-    client.cancel(8);
-    await expectLater(client.unregisterPush(requestId: 8), throwsStatus(ModStatus.cancelled));
+    host.cancel(8);
+    await expectLater(host.unregisterPush(nvSurfaceToken(), requestId: 8), throwsStatus(ModStatus.cancelled));
     expect(client.currentPushRegistration(), isNotNull);
-    await client.unregisterPush(requestId: 9);
+    await client.unregisterPush();
     expect(client.currentPushRegistration(), isNull);
 
     // Push messages drain FIFO.
@@ -287,7 +287,7 @@ void main() {
 
   test('MemoryNotificationsHost live notifications capabilities and monotonic rev', () {
     final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
-    final client = NotificationsClient(host);
+    final client = host.toClient();
 
     final caps = client.capabilities();
     expect(caps.liveSurface, LiveSurfaceKind.userNotification);

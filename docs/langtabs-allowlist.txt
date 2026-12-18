@@ -12,6 +12,5 @@
 #   3. Keep entries sorted alphabetically with no duplicates.
 camera
 http
-notifications
 storage
 system-env

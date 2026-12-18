@@ -140,7 +140,7 @@ public final class NotificationsShowcaseController: ObservableObject {
     private let appleHost: (any NotificationsProvider)?
     private let simulatedHost: SimulatedNotificationsHost
     private var activeHost: any NotificationsProvider
-    private var nextRequestId: UInt64 = 1
+    private var activeClient: NotificationsClient
     private var nextEventSeq: Int = 1
     private var scheduledTasks: [String: Task<Void, Never>] = [:]
 
@@ -170,6 +170,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         sleep: @escaping SleepClosure = { try await Task.sleep(for: $0) }
     ) {
         self.activeHost = host
+        self.activeClient = NotificationsClient(provider: host, surface: NvSurfaceToken(surface_id: 1, reload_gen: 1))
         self.backendMode = mode
         self.isBundled = isBundled
         self.appleHost = appleHost
@@ -198,6 +199,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         case .simulated:
             activeHost = simulatedHost
         }
+        activeClient = NotificationsClient(provider: activeHost, surface: surface)
         activeNotifications.removeAll()
         validationErrors.removeAll()
         lastError = nil
@@ -205,10 +207,10 @@ public final class NotificationsShowcaseController: ObservableObject {
         checkPermission()
     }
 
-    /// Synchronously queries permission via `NotificationsProvider.checkPermission`.
+    /// Synchronously queries permission via `NotificationsClient.checkPermission`.
     public func checkPermission() {
         do {
-            permission = try activeHost.checkPermission(surface: surface)
+            permission = try activeClient.checkPermission()
             lastOperation = "Checked Permission"
             lastError = nil
         } catch {
@@ -217,25 +219,21 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
     }
 
-    /// Requests notification permission asynchronously via `NotificationsProvider.requestPermission`.
+    /// Requests notification permission asynchronously via `NotificationsClient.requestPermission`.
     public func requestPermission(onComplete: (@MainActor () -> Void)? = nil) {
-        let reqId = nextRequestId
-        nextRequestId += 1
         lastOperation = "Requesting Permission..."
-        activeHost.requestPermission(surface: surface, requestId: reqId) { [weak self] result in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                switch result {
-                case .success(let perm):
-                    self.permission = perm
-                    self.lastOperation = "Requested Permission"
-                    self.lastError = nil
-                case .failure(let err):
-                    self.lastOperation = "Request Permission"
-                    self.lastError = describeDirectError(err)
-                }
-                onComplete?()
+        let client = activeClient
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                self.permission = try await client.requestPermission()
+                self.lastOperation = "Requested Permission"
+                self.lastError = nil
+            } catch {
+                self.lastOperation = "Request Permission"
+                self.lastError = describeDirectError(error)
             }
+            onComplete?()
         }
     }
 
@@ -325,7 +323,7 @@ public final class NotificationsShowcaseController: ObservableObject {
     private func deliverNow(request: NotificationRequest, precomputedErrors: [String]) {
         cancelScheduledTask(for: request.id)
         do {
-            try activeHost.scheduleOrShow(surface: surface, request: request)
+            try activeClient.scheduleOrShow(request)
             let entry = DeliveredNotificationEntry(request: request)
             if let idx = activeNotifications.firstIndex(where: { $0.id == request.id }) {
                 activeNotifications[idx] = entry
@@ -371,9 +369,9 @@ public final class NotificationsShowcaseController: ObservableObject {
     public func cancelNotification(id: String) {
         if let idErr = validateNotificationIdWithC11(id) {
             validationErrors = [idErr]
-            // Still invoke host to verify real host rejection parity.
+            // Still invoke client to verify real host rejection parity.
             do {
-                try activeHost.cancelNotification(surface: surface, id: id)
+                try activeClient.cancelNotification(id)
             } catch {
                 lastOperation = "Cancel Rejected"
                 lastError = "\(describeDirectError(error)) \(idErr)"
@@ -390,7 +388,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
 
         do {
-            try activeHost.cancelNotification(surface: surface, id: id)
+            try activeClient.cancelNotification(id)
             activeNotifications.removeAll { $0.id == id }
             validationErrors = []
             lastOperation = "Cancelled \(id)"
@@ -401,11 +399,11 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
     }
 
-    /// Cancels all pending delayed notifications and invokes `NotificationsProvider.cancelAll`.
+    /// Cancels all pending delayed notifications and invokes `NotificationsClient.cancelAll`.
     public func cancelAll() {
         cancelScheduledTasksOnly()
         do {
-            try activeHost.cancelAll(surface: surface)
+            try activeClient.cancelAll()
             activeNotifications.removeAll()
             validationErrors = []
             lastOperation = "Cancelled All"
@@ -419,7 +417,7 @@ public final class NotificationsShowcaseController: ObservableObject {
     /// Atomically drains click/dismiss `NotificationEventRecord`s from the host into `eventLog`.
     public func pollEvents() {
         do {
-            let drained = try activeHost.pollEvents(surface: surface)
+            let drained = try activeClient.pollEvents()
             for rec in drained {
                 activeNotifications.removeAll { $0.id == rec.id }
                 eventLog.insert(EventLogEntry(id: nextEventSeq, record: rec), at: 0)

@@ -6,7 +6,7 @@ import 'support.dart';
 void main() {
   test('validation enforces every v2 policy cap and identifier rule', () {
     final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
-    final client = NotificationsClient(host);
+    final client = host.toClient();
 
     void expectInvalid(NotificationRequest req) =>
         expect(() => client.scheduleOrShow(req), throwsInvalid, reason: req.id);

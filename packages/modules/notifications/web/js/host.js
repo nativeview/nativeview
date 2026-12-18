@@ -312,15 +312,16 @@ class WebNotificationsHost {
         const oldestKey = this.liveRevs.keys().next().value;
         if (oldestKey !== undefined) this.liveRevs.delete(oldestKey);
       }
-      this.liveRevs.set(request.id, request.live.rev);
+      const liveRev = request.live.rev;
+      this.liveRevs.set(request.id, liveRev);
       if (request.live.phase === 1 && request.live.dismissAfterEpochS != null) {
-        const delayMs = request.live.dismissAfterEpochS * 1000 - Date.now();
+        const delayMs = Number(request.live.dismissAfterEpochS) * 1000 - Date.now();
         if (delayMs <= 0) {
           this.cancelNotification(request.id);
           return;
         }
         setTimeout(() => {
-          if (this.liveRevs.get(request.id) === request.live.rev) {
+          if (this.liveRevs.get(request.id) === liveRev) {
             this.cancelNotification(request.id);
           }
         }, Math.min(delayMs, 2147483647));

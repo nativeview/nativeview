@@ -42,14 +42,25 @@ public final class NvNotificationAppGroupStore: @unchecked Sendable {
 
     private let backing: Backing
 
-    /// Returns `nil` when `suiteName` can back neither a container file nor a `UserDefaults` suite.
+    /// Returns `nil` when `suiteName` can back neither a writable container file nor a `UserDefaults` suite.
     public convenience init?(suiteName: String) {
-        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName),
+           Self.isWritableContainer(container)
+        {
             self.init(directory: container)
         } else if let defaults = UserDefaults(suiteName: suiteName) {
             self.init(backing: .defaults(defaults))
         } else {
             return nil
+        }
+    }
+
+    private static func isWritableContainer(_ url: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return access(url.path, W_OK) == 0
+        } catch {
+            return false
         }
     }
 
