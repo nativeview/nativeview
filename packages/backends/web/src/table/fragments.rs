@@ -75,7 +75,8 @@ impl Fragments {
 // Parse on an inert shallow copy of the exact element, so the browser supplies the right
 // insertion mode and namespace without wrapping or concatenating trusted markup. Use the
 // native setter for contexts that depend on ancestors, scripting, a changing encoding
-// attribute, a template's separate content tree, or a Trusted Types conversion policy.
+// attribute, a template's separate content tree, custom-element reactions, or a Trusted
+// Types conversion policy.
 #[wasm_bindgen(inline_js = r#"
 function canReuse(el) {
   const doc = el.ownerDocument;
@@ -91,6 +92,9 @@ export function nv_parse_fragment(el, html) {
       el.localName === "noscript" || el.localName === "form" ||
       el.localName === "script" || el.localName === "style" ||
       /<(?:form|noscript|script)\b/i.test(html) ||
+      // importNode upgrades custom elements before insertion. Keep native
+      // reaction timing for autonomous elements and customized built-ins.
+      /<[a-z][^\t\n\f\r />]*-|\bis\s*=/i.test(html) ||
       (doc.compatMode === "BackCompat" && /<table\b/i.test(html))) {
     el.innerHTML = html;
     return;
@@ -126,6 +130,9 @@ extern "C" {
     type Prototype;
     fn nv_parse_fragment(el: &Element, html: &str) -> Option<Prototype>;
     fn nv_clone_fragment(el: &Element, prototype: &Prototype) -> bool;
+    #[cfg(test)]
+    #[wasm_bindgen(catch, js_name = nv_parse_fragment)]
+    fn try_parse(el: &Element, html: &str) -> Result<Option<Prototype>, JsValue>;
     #[cfg(test)]
     #[wasm_bindgen(catch, js_name = nv_clone_fragment)]
     fn try_clone(el: &Element, prototype: &Prototype) -> Result<bool, JsValue>;
@@ -215,6 +222,8 @@ mod tests {
             (None, "div", "<script>throw 'must stay inert'</script>"),
             (None, "div", "<noscript><b>fallback</b></noscript>"),
             (None, "div", "<form><input></form>"),
+            (None, "div", "<x-widget>hello</x-widget>"),
+            (None, "div", "<button IS = 'x-submit'>submit</button>"),
             (Some(MATH), "annotation-xml", "<span>note</span>"),
         ] {
             let el = element(ns, name);
@@ -241,6 +250,35 @@ export function nv_test_frame(quirks) {
   }
   return doc.createElement("div");
 }
+export function nv_test_custom_parent(el) {
+  const view = el.ownerDocument.defaultView;
+  view.customElements.define("x-child", class extends view.HTMLElement {
+    constructor() {
+      super();
+      this.events = [["ctor", this.parentNode, this.isConnected]];
+    }
+    connectedCallback() {
+      this.events.push(["connect", this.parentNode, this.isConnected]);
+    }
+  });
+  view.customElements.define("x-btn", class extends view.HTMLButtonElement {
+    constructor() {
+      super();
+      this.events = [["ctor", this.parentNode, this.isConnected]];
+    }
+    connectedCallback() {
+      this.events.push(["connect", this.parentNode, this.isConnected]);
+    }
+  }, { extends: "button" });
+  el.ownerDocument.body.append(el);
+}
+export function nv_test_upgraded_in_place(el) {
+  const child = el.firstElementChild;
+  if (!child || !Array.isArray(child.events) || child.events.length !== 2) return false;
+  const [[k0, p0, c0], [k1, p1, c1]] = child.events;
+  return k0 === "ctor" && p0 === el && c0 === true &&
+         k1 === "connect" && p1 === el && c1 === true;
+}
 export function nv_test_require_trusted_html(el) {
   const doc = el.ownerDocument;
   const meta = doc.createElement("meta");
@@ -258,9 +296,32 @@ export function nv_test_remove_frame(el) {
 "#)]
     extern "C" {
         fn nv_test_frame(quirks: bool) -> Element;
+        fn nv_test_custom_parent(el: &Element);
+        fn nv_test_upgraded_in_place(el: &Element) -> bool;
         fn nv_test_require_trusted_html(el: &Element);
         fn nv_test_install_policy(el: &Element);
         fn nv_test_remove_frame(el: &Element);
+    }
+
+    #[wasm_bindgen_test]
+    fn custom_elements_upgrade_in_the_target_tree() {
+        let shadow = DomShadow::new(1);
+        let el = nv_test_frame(false);
+        nv_test_custom_parent(&el);
+        let tag = Some(shadow.tag_key(None, "div"));
+        for html in [
+            "<X-Child>text</X-Child>",
+            "<button IS = 'x-btn'>submit</button>",
+        ] {
+            el.set_inner_html(html);
+            assert!(nv_test_upgraded_in_place(&el), "native baseline: {html}");
+            for _ in 0..2 {
+                shadow.fragments.write(tag, &el, html);
+                assert!(nv_test_upgraded_in_place(&el), "fragment write: {html}");
+            }
+        }
+        nv_test_remove_frame(&el);
+        assert!(shadow.fragments.0.borrow().is_empty());
     }
 
     #[wasm_bindgen_test]
@@ -298,6 +359,7 @@ export function nv_test_remove_frame(el) {
             .clone();
         nv_test_require_trusted_html(&el);
         assert!(try_clone(&el, &prototype).is_err());
+        assert!(try_parse(&el, "<i>cold</i>").is_err());
         nv_test_install_policy(&el);
         shadow.fragments.write(tag, &el, html);
         let result = el.inner_html();
