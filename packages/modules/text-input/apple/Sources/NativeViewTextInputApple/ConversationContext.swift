@@ -228,24 +228,18 @@ public struct NvConversationContext: Equatable, Hashable, Sendable {
         let totalWords = bytes.count / 4
         guard totalWords <= NvTextInputConversationPolicy.maxTextInputConversationWords else { return nil }
 
-        func readU32(_ wordIndex: Int) -> UInt32 {
-            let off = wordIndex * 4
-            return UInt32(base[off])
-                | (UInt32(base[off + 1]) << 8)
-                | (UInt32(base[off + 2]) << 16)
-                | (UInt32(base[off + 3]) << 24)
-        }
+        let raw = UnsafeRawBufferPointer(bytes)
 
-        let contentHash = UInt64(readU32(0)) | (UInt64(readU32(1)) << 32)
-        guard let kind = NvConversationKind(wireValue: readU32(2)) else { return nil }
-        let rawFlags = readU32(3)
+        let contentHash = UInt64(raw.leU32(word: 0)) | (UInt64(raw.leU32(word: 1)) << 32)
+        guard let kind = NvConversationKind(wireValue: raw.leU32(word: 2)) else { return nil }
+        let rawFlags = raw.leU32(word: 3)
         guard (rawFlags & ~NvConversationFlags.knownMask) == 0 else { return nil }
 
-        let selfCountU32 = readU32(4)
-        let primaryCountU32 = readU32(5)
-        let secondaryCountU32 = readU32(6)
-        let participantCountU32 = readU32(7)
-        let entryCountU32 = readU32(8)
+        let selfCountU32 = raw.leU32(word: 4)
+        let primaryCountU32 = raw.leU32(word: 5)
+        let secondaryCountU32 = raw.leU32(word: 6)
+        let participantCountU32 = raw.leU32(word: 7)
+        let entryCountU32 = raw.leU32(word: 8)
         guard selfCountU32 <= UInt32(NvTextInputConversationPolicy.maxTextInputConversationIds),
               primaryCountU32 <= UInt32(NvTextInputConversationPolicy.maxTextInputConversationIds),
               secondaryCountU32 <= UInt32(NvTextInputConversationPolicy.maxTextInputConversationIds),
@@ -262,7 +256,7 @@ public struct NvConversationContext: Equatable, Hashable, Sendable {
         var pos = headerWords
         func readStr(maxBytes: Int) -> String? {
             guard pos < totalWords else { return nil }
-            let byteLenU32 = readU32(pos)
+            let byteLenU32 = raw.leU32(word: pos)
             guard byteLenU32 <= UInt32(maxBytes) else { return nil }
             let byteLen = Int(byteLenU32)
             let paddedWords = (byteLen + 3) / 4
@@ -319,9 +313,9 @@ public struct NvConversationContext: Equatable, Hashable, Sendable {
         entries.reserveCapacity(Int(entryCountU32))
         for _ in 0..<Int(entryCountU32) {
             guard 3 <= totalWords - pos else { return nil }
-            let tsLo = UInt64(readU32(pos))
-            let tsHi = UInt64(readU32(pos + 1))
-            let rcU32 = readU32(pos + 2)
+            let tsLo = UInt64(raw.leU32(word: pos))
+            let tsHi = UInt64(raw.leU32(word: pos + 1))
+            let rcU32 = raw.leU32(word: pos + 2)
             guard rcU32 <= UInt32(NvTextInputConversationPolicy.maxTextInputConversationIds) else { return nil }
             pos += 3
             let sentAtUnixMs = Int64(bitPattern: tsLo | (tsHi << 32))

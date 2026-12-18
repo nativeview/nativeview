@@ -12,62 +12,9 @@ import NativeViewTimePickerApple
 import SwiftUI
 
 /// Mounted overlay descriptor for one standalone visible `nv.time_picker` node in surface coordinates.
-public struct NvTimePickerDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let model: NvTimePickerModel
-    public let coreDisabled: Bool
-    public let isDisabled: Bool
-    public let isRtl: Bool
-    public let background: NvColor?
-    public let resolvedBackground: Color?
-    public let borderColor: NvColor?
-    public let borderWidth: CGFloat
-    public let borderRadius: CGFloat
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-    public let accessibilityValue: String?
-    public let accessibilityHidden: Bool
+public typealias NvTimePickerDescriptor = NvControlDescriptor<NvTimePickerModel>
 
-    public init(
-        id: NodeId,
-        frame: CGRect,
-        visibleClip: CGRect?,
-        model: NvTimePickerModel,
-        coreDisabled: Bool,
-        isRtl: Bool = false,
-        background: NvColor? = nil,
-        resolvedBackground: Color? = nil,
-        borderColor: NvColor? = nil,
-        borderWidth: CGFloat = 0,
-        borderRadius: CGFloat = 0,
-        opacity: Double = 1.0,
-        accessibilityLabel: String = "",
-        accessibilityHint: String? = nil,
-        accessibilityValue: String? = nil,
-        accessibilityHidden: Bool = false
-    ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.model = model
-        self.coreDisabled = coreDisabled
-        self.isDisabled = model.disabled || coreDisabled
-        self.isRtl = isRtl
-        self.background = background
-        self.resolvedBackground = resolvedBackground ?? NvSceneRenderer.color(background)
-        self.borderColor = borderColor
-        self.borderWidth = borderWidth
-        self.borderRadius = borderRadius
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValue = accessibilityValue
-        self.accessibilityHidden = accessibilityHidden
-    }
-}
+extension NvTimePickerModel: NvControlModel {}
 
 // MARK: - SwiftUI Native TimePicker View
 
@@ -280,36 +227,15 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             resolveText: { tables.scene.text($0) }
         ) else { return nil }
 
-        let a11y = tables.accessibility(nodeIndex)
-        let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
-        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
-        let isRtl = tables.scene.facts.layoutDirectionAt(UInt32(nodeIndex)) == nvLayoutDirRtl
-        let payload = NvTimePickerDescriptor(
-            id: nodeId,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            model: model,
-            coreDisabled: tables.isSubtreeDisabled(nodeIndex),
-            isRtl: isRtl,
-            background: tables.background(nodeIndex),
-            resolvedBackground: NvSceneRenderer.resolveBackgroundColor(tables, nodeIndex),
-            borderColor: tables.borderColor(nodeIndex),
-            borderWidth: tables.borderWidth(nodeIndex),
-            borderRadius: tables.borderRadius(nodeIndex),
-            opacity: opacity,
-            accessibilityLabel: a11yLabel ?? model.label,
-            accessibilityHint: hint,
-            accessibilityValue: explicitValue,
-            accessibilityHidden: a11y?.hidden == true
-        )
-        return NvAnyOverlayDescriptor(
-            id: nodeId,
+        return NvTimePickerDescriptor.overlay(
             tableKey: tableKey,
-            frame: borderBox,
+            tables: tables,
+            nodeIndex: nodeIndex,
+            nodeId: nodeId,
+            borderBox: borderBox,
             visibleClip: visibleClip,
             opacity: opacity,
-            payload: payload
+            model: model
         )
     }
 
@@ -372,7 +298,7 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             contentRect: contentBox,
             cornerRadius: radius,
             isRtl: isRtl,
-            isDark: Self.currentIsDarkAppearance(),
+            isDark: NvSystemAppearance.isDark(),
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
             textColorOverride: explicitTextColor,
@@ -411,16 +337,6 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
     public func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
         guard let desc = descriptor.payload(as: NvTimePickerDescriptor.self) else { return AnyView(EmptyView()) }
         return AnyView(NvSwiftUITimePickerView(descriptor: desc, controller: controller).id(desc.id))
-    }
-
-    private static func currentIsDarkAppearance() -> Bool {
-        #if os(macOS)
-        return NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        #elseif os(iOS) || os(tvOS) || os(visionOS)
-        return UITraitCollection.current.userInterfaceStyle == .dark
-        #else
-        return false
-        #endif
     }
 
     /// Paints a decoded `NvTimePickerModel` trigger box, formatted time / placeholder, and RTL-aware clock glyph.

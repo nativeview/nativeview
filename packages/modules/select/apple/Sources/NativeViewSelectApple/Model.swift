@@ -22,86 +22,21 @@ public enum NvSelectOptionsCodec {
     public static let flagDisabled: UInt32 = 1 << 0
     public static let nonePayload: UInt32 = UInt32.max
 
-    /// Decodes a validated `nv.res.select_options` byte buffer (`word[0] = count`, followed by
-    /// `[flags, value_len, value_words..., label_len, label_words...]`). Returns `nil` on any
-    /// bounds, flag, padding, or UTF-8 violation.
+    /// Decodes a validated `nv.res.select_options` byte buffer (`NvOptionWords`). Returns `nil` on
+    /// any bounds, flag, padding, or UTF-8 violation.
     public static func decode(bytes: [UInt8]) -> [NvSelectOption]? {
-        guard bytes.count >= 4, bytes.count % 4 == 0 else { return nil }
-        let wordCount = bytes.count / 4
-
-        func readU32(_ wordIndex: Int) -> UInt32 {
-            let off = wordIndex * 4
-            return UInt32(bytes[off])
-                | (UInt32(bytes[off + 1]) << 8)
-                | (UInt32(bytes[off + 2]) << 16)
-                | (UInt32(bytes[off + 3]) << 24)
+        NvOptionWords.decode(bytes, maxItems: maxOptions, maxStrBytes: maxStrBytes, allowedFlags: flagDisabled)?.map {
+            NvSelectOption(value: $0.value, label: $0.label, disabled: $0.flags & flagDisabled != 0)
         }
-
-        func readStr(_ pos: inout Int) -> String? {
-            guard pos < wordCount else { return nil }
-            let rawByteLen = readU32(pos)
-            guard rawByteLen <= UInt32(maxStrBytes) else { return nil }
-            let byteLen = Int(rawByteLen)
-            pos += 1
-            let strWords = (byteLen + 3) / 4
-            guard strWords <= wordCount - pos else { return nil }
-            let startByte = pos * 4
-            let endByte = startByte + byteLen
-            let paddedEnd = startByte + strWords * 4
-            for i in endByte..<paddedEnd where bytes[i] != 0 {
-                return nil
-            }
-            let slice = Array(bytes[startByte..<endByte])
-            guard let text = String(bytes: slice, encoding: .utf8) else { return nil }
-            pos += strWords
-            return text
-        }
-
-        let rawCount = readU32(0)
-        guard rawCount <= UInt32(maxOptions) else { return nil }
-        let count = Int(rawCount)
-        var out: [NvSelectOption] = []
-        out.reserveCapacity(count)
-        var pos = 1
-        for _ in 0..<count {
-            guard pos < wordCount else { return nil }
-            let flags = readU32(pos)
-            guard (flags & ~flagDisabled) == 0 else { return nil }
-            pos += 1
-            guard let value = readStr(&pos), let label = readStr(&pos) else { return nil }
-            out.append(NvSelectOption(value: value, label: label, disabled: (flags & flagDisabled) != 0))
-        }
-        guard pos == wordCount else { return nil }
-        return out
     }
 
     /// Encodes `options` into the canonical `nv.res.select_options` little-endian byte buffer.
     public static func encode(_ options: [NvSelectOption]) -> [UInt8]? {
-        guard options.count <= maxOptions else { return nil }
-        var out: [UInt8] = []
-        func pushU32(_ v: UInt32) {
-            out.append(UInt8(truncatingIfNeeded: v))
-            out.append(UInt8(truncatingIfNeeded: v >> 8))
-            out.append(UInt8(truncatingIfNeeded: v >> 16))
-            out.append(UInt8(truncatingIfNeeded: v >> 24))
-        }
-        func pushStr(_ s: String) -> Bool {
-            let utf8 = Array(s.utf8)
-            guard utf8.count <= maxStrBytes else { return false }
-            pushU32(UInt32(utf8.count))
-            out.append(contentsOf: utf8)
-            let rem = utf8.count % 4
-            if rem != 0 {
-                for _ in 0..<(4 - rem) { out.append(0) }
-            }
-            return true
-        }
-        pushU32(UInt32(options.count))
-        for opt in options {
-            pushU32(opt.disabled ? flagDisabled : 0)
-            guard pushStr(opt.value), pushStr(opt.label) else { return nil }
-        }
-        return out
+        NvOptionWords.encode(
+            options.map { (flags: $0.disabled ? flagDisabled : 0, value: $0.value, label: $0.label) },
+            maxItems: maxOptions,
+            maxStrBytes: maxStrBytes
+        )
     }
 }
 

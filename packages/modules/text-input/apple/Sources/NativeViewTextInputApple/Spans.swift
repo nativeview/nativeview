@@ -126,22 +126,16 @@ public struct NvTextInputSpans: Equatable, Hashable, Sendable {
         guard bytes.count >= headerWords * 4, (bytes.count % 4) == 0 else { return nil }
         guard let base = bytes.baseAddress else { return nil }
 
-        func readU32(_ wordIndex: Int) -> UInt32 {
-            let offset = wordIndex * 4
-            return UInt32(base[offset])
-                | (UInt32(base[offset + 1]) << 8)
-                | (UInt32(base[offset + 2]) << 16)
-                | (UInt32(base[offset + 3]) << 24)
-        }
+        let raw = UnsafeRawBufferPointer(bytes)
 
-        let countU32 = readU32(0)
+        let countU32 = raw.leU32(word: 0)
         // Validate in UInt32 before Int conversion so 32-bit targets (watchOS) cannot overflow.
         guard countU32 <= UInt32(NvTextInputSpansPolicy.maxTextInputSpans) else { return nil }
         let count = Int(countU32)
         let totalWords = bytes.count / 4
         guard totalWords == headerWords + count * entryWords else { return nil }
 
-        let contentHash = UInt64(readU32(1)) | (UInt64(readU32(2)) << 32)
+        let contentHash = UInt64(raw.leU32(word: 1)) | (UInt64(raw.leU32(word: 2)) << 32)
         let payloadOffset = headerWords * 4
         var hasher = Xxh64Hasher(seed: NvTextInputTables.TextInput.spansResourceKind.value)
         if bytes.count > payloadOffset {
@@ -156,11 +150,11 @@ public struct NvTextInputSpans: Equatable, Hashable, Sendable {
         var prevEnd: UInt32 = 0
         for i in 0..<count {
             let w = headerWords + i * entryWords
-            let startByte = readU32(w)
-            let endByte = readU32(w + 1)
-            let colorRgba = readU32(w + 2)
-            let backgroundRgba = readU32(w + 3)
-            let wf = readU32(w + 4)
+            let startByte = raw.leU32(word: w)
+            let endByte = raw.leU32(word: w + 1)
+            let colorRgba = raw.leU32(word: w + 2)
+            let backgroundRgba = raw.leU32(word: w + 3)
+            let wf = raw.leU32(word: w + 4)
             let fontWeight = UInt16(wf & 0xFFFF)
             let rawFlags = UInt16(wf >> 16)
 

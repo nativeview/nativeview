@@ -12,61 +12,13 @@ import NativeViewSwiftUI
 import SwiftUI
 
 /// Mounted overlay descriptor for one standalone visible `nv.stepper` node in surface coordinates.
-public struct NvStepperDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let model: NvStepperModel
-    public let coreDisabled: Bool
-    public let isDisabled: Bool
-    public let isRtl: Bool
-    public let background: NvColor?
-    public let resolvedBackground: Color?
-    public let borderColor: NvColor?
-    public let borderWidth: CGFloat
-    public let borderRadius: CGFloat
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-    public let accessibilityValue: String?
-    public let accessibilityHidden: Bool
+public typealias NvStepperDescriptor = NvControlDescriptor<NvStepperModel>
 
-    public init(
-        id: NodeId,
-        frame: CGRect,
-        visibleClip: CGRect?,
-        model: NvStepperModel,
-        coreDisabled: Bool,
-        isRtl: Bool = false,
-        background: NvColor? = nil,
-        resolvedBackground: Color? = nil,
-        borderColor: NvColor? = nil,
-        borderWidth: CGFloat = 0,
-        borderRadius: CGFloat = 0,
-        opacity: Double = 1.0,
-        accessibilityLabel: String = "",
-        accessibilityHint: String? = nil,
-        accessibilityValue: String? = nil,
-        accessibilityHidden: Bool = false
-    ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.model = model
-        self.coreDisabled = coreDisabled
-        let (lo, hi) = model.normalizedBounds
-        self.isDisabled = model.disabled || coreDisabled || hi <= lo
-        self.isRtl = isRtl
-        self.background = background
-        self.resolvedBackground = resolvedBackground ?? NvSceneRenderer.color(background)
-        self.borderColor = borderColor
-        self.borderWidth = borderWidth
-        self.borderRadius = borderRadius
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValue = accessibilityValue
-        self.accessibilityHidden = accessibilityHidden
+extension NvStepperModel: NvControlModel {
+    /// An empty or inverted range leaves nothing to step through.
+    public var blocksInteraction: Bool {
+        let (lo, hi) = normalizedBounds
+        return hi <= lo
     }
 }
 
@@ -280,36 +232,15 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
             resolveText: { tables.scene.text($0) }
         ) else { return nil }
 
-        let a11y = tables.accessibility(nodeIndex)
-        let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
-        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
-        let isRtl = tables.scene.facts.layoutDirectionAt(UInt32(nodeIndex)) == nvLayoutDirRtl
-        let payload = NvStepperDescriptor(
-            id: nodeId,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            model: model,
-            coreDisabled: tables.isSubtreeDisabled(nodeIndex),
-            isRtl: isRtl,
-            background: tables.background(nodeIndex),
-            resolvedBackground: NvSceneRenderer.resolveBackgroundColor(tables, nodeIndex),
-            borderColor: tables.borderColor(nodeIndex),
-            borderWidth: tables.borderWidth(nodeIndex),
-            borderRadius: tables.borderRadius(nodeIndex),
-            opacity: opacity,
-            accessibilityLabel: a11yLabel ?? model.label,
-            accessibilityHint: hint,
-            accessibilityValue: explicitValue,
-            accessibilityHidden: a11y?.hidden == true
-        )
-        return NvAnyOverlayDescriptor(
-            id: nodeId,
+        return NvStepperDescriptor.overlay(
             tableKey: tableKey,
-            frame: borderBox,
+            tables: tables,
+            nodeIndex: nodeIndex,
+            nodeId: nodeId,
+            borderBox: borderBox,
             visibleClip: visibleClip,
             opacity: opacity,
-            payload: payload
+            model: model
         )
     }
 
@@ -351,7 +282,7 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
             in: rect,
             cornerRadius: radius,
             isRtl: isRtl,
-            isDark: Self.currentIsDarkAppearance(),
+            isDark: NvSystemAppearance.isDark(),
             effectiveDisabled: effectiveDisabled,
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
@@ -389,16 +320,6 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
     public func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
         guard let desc = descriptor.payload(as: NvStepperDescriptor.self) else { return AnyView(EmptyView()) }
         return AnyView(NvSwiftUIStepperView(descriptor: desc, controller: controller).id(desc.id))
-    }
-
-    private static func currentIsDarkAppearance() -> Bool {
-        #if os(macOS)
-        return NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        #elseif os(iOS) || os(tvOS) || os(visionOS)
-        return UITraitCollection.current.userInterfaceStyle == .dark
-        #else
-        return false
-        #endif
     }
 
     /// Paints a decoded `NvStepperModel` split `-`/`+` pill, divider, and RTL-aware boundary glyphs.

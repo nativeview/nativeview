@@ -78,23 +78,17 @@ public struct FileListPreset: Identifiable, Sendable {
 
 /// Deterministic in-memory `HybridClipboardHost` enforcing `NvClipboardPolicy` so `swift test`
 /// and offline demos exercise all clipboard operations without mutating `NSPasteboard.general`.
-public final class InMemoryClipboardHost: HybridClipboardHost, @unchecked Sendable {
-    private static let maxCancelTombstones = 256
+public final class InMemoryClipboardHost: NvInlineClipboardHost, @unchecked Sendable {
+    public let cancelTombstones = NvLockedState(NvCancelTombstones())
     private let lock = NSLock()
     private var payload: RichClipboardPayload?
     private var pngBytes: [UInt8]?
     private var filePaths: [String]?
-    private var cancelled: Set<UInt64> = []
-    private var cancelOrder: [UInt64] = []
 
     public init(initialText: String? = nil) {
         if let initialText {
             self.payload = RichClipboardPayload(plainText: initialText, html: nil, rtf: nil)
         }
-    }
-
-    private func consumeCancelled(_ requestId: UInt64) -> Bool {
-        lock.withLock { cancelled.remove(requestId) != nil }
     }
 
     public func readText(surface: NvSurfaceToken) throws -> String? {
@@ -124,38 +118,6 @@ public final class InMemoryClipboardHost: HybridClipboardHost, @unchecked Sendab
             payload = nil
             pngBytes = nil
             filePaths = nil
-        }
-    }
-
-    public func readTextAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<String?, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            completion(.success(try readText(surface: surface)))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
-    public func writeTextAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        text: String,
-        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            try writeText(surface: surface, text: text)
-            completion(.success(()))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
         }
     }
 
@@ -194,38 +156,6 @@ public final class InMemoryClipboardHost: HybridClipboardHost, @unchecked Sendab
         }
     }
 
-    public func readRichAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<RichClipboardPayload?, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            completion(.success(try readRich(surface: surface)))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
-    public func writeRichAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        payload: RichClipboardPayload,
-        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            try writeRich(surface: surface, payload: payload)
-            completion(.success(()))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
     public func readImagePng(surface: NvSurfaceToken) throws -> [UInt8]? {
         _ = surface
         return lock.withLock { pngBytes }
@@ -243,38 +173,6 @@ public final class InMemoryClipboardHost: HybridClipboardHost, @unchecked Sendab
         }
     }
 
-    public func readImagePngAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<[UInt8]?, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            completion(.success(try readImagePng(surface: surface)))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
-    public func writeImagePngAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        png: [UInt8],
-        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            try writeImagePng(surface: surface, png: png)
-            completion(.success(()))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
     public func readFiles(surface: NvSurfaceToken) throws -> [String]? {
         _ = surface
         return lock.withLock { filePaths }
@@ -289,52 +187,6 @@ public final class InMemoryClipboardHost: HybridClipboardHost, @unchecked Sendab
             payload = nil
             pngBytes = nil
             filePaths = paths
-        }
-    }
-
-    public func readFilesAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<[String]?, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            completion(.success(try readFiles(surface: surface)))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
-    public func writeFilesAsync(
-        surface: NvSurfaceToken,
-        requestId: UInt64,
-        paths: [String],
-        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
-    ) {
-        if consumeCancelled(requestId) { return }
-        do {
-            try writeFiles(surface: surface, paths: paths)
-            completion(.success(()))
-        } catch let err as DirectError {
-            completion(.failure(err))
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-        }
-    }
-
-    public func cancel(surface: NvSurfaceToken, requestId: UInt64) {
-        _ = surface
-        guard requestId != 0 else { return }
-        lock.withLock {
-            if cancelled.insert(requestId).inserted {
-                cancelOrder.append(requestId)
-                if cancelOrder.count > Self.maxCancelTombstones {
-                    let evicted = cancelOrder.removeFirst()
-                    cancelled.remove(evicted)
-                }
-            }
         }
     }
 }

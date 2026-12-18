@@ -39,6 +39,20 @@ public enum DirectError: Error, Equatable, Sendable {
     case invalidEnum(String, Int64)
 }
 
+public extension Result where Failure == DirectError {
+    /// The outcome of a throwing host operation: its value, the `DirectError` it threw, or
+    /// `ModStatus.internalError` for any other error.
+    init(directCatching body: () throws -> Success) {
+        do {
+            self = .success(try body())
+        } catch let err as DirectError {
+            self = .failure(err)
+        } catch {
+            self = .failure(.status(ModStatus.internalError.rawValue))
+        }
+    }
+}
+
 /// A generated hybrid enum with any integer representation (`UInt8`, `UInt16`, `UInt32`, `Int32`).
 public protocol HybridRawEnum: RawRepresentable, Hashable, Sendable where RawValue: FixedWidthInteger {}
 

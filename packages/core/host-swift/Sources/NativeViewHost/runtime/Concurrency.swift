@@ -1,6 +1,6 @@
 /// Swift 6 strict-concurrency primitives shared across NativeViewHost, Apple Direct-FFI
-/// module leaves, and SwiftUI overlays (`NvLockedState`, `NvOpaqueHandle`, and
-/// `NvCancellableRequestTracker`).
+/// module leaves, and SwiftUI overlays (`NvLockedState`, `NvOpaqueHandle`, `NvCancelTombstones`,
+/// and `NvCancellableRequestTracker`).
 
 import Foundation
 
@@ -53,6 +53,42 @@ public struct NvOpaqueHandle: Hashable, @unchecked Sendable {
     }
 }
 
+/// Bounded FIFO set of request ids cancelled before their request started: a cancel that races
+/// ahead of its request leaves a tombstone the request consumes, and the oldest tombstones are
+/// evicted beyond `capacity` so unmatched cancels cannot grow memory.
+public struct NvCancelTombstones: Sendable {
+    private var ids: Set<UInt64> = []
+    private var order: [UInt64] = []
+    private let capacity: Int
+
+    public init(capacity: Int = 256) {
+        self.capacity = max(1, capacity)
+    }
+
+    /// Records a tombstone for `requestId` (idempotent), evicting the oldest beyond capacity.
+    public mutating func insert(_ requestId: UInt64) {
+        guard ids.insert(requestId).inserted else { return }
+        order.append(requestId)
+        if order.count > capacity {
+            ids.remove(order.removeFirst())
+        }
+    }
+
+    /// Removes the tombstone for `requestId`, returning whether one was recorded.
+    public mutating func consume(_ requestId: UInt64) -> Bool {
+        guard ids.remove(requestId) != nil else { return false }
+        if let idx = order.firstIndex(of: requestId) {
+            order.remove(at: idx)
+        }
+        return true
+    }
+
+    public mutating func removeAll() {
+        ids.removeAll()
+        order.removeAll()
+    }
+}
+
 /// Single-shot, cancellation-aware callback box owned by ``NvCancellableRequestTracker``.
 ///
 /// Holds a `weak` reference to its tracker so `tracker -> active[id] -> box` never forms a retain
@@ -95,15 +131,13 @@ public final class NvCancellableRequestTracker<Value: Sendable>: Sendable {
     private struct State {
         var destroyed = false
         var active: [UInt64: NvCancellableRequestBox<Value>] = [:]
-        var cancelledTombstones: Set<UInt64> = []
-        var cancelOrder: [UInt64] = []
+        var tombstones: NvCancelTombstones
     }
 
-    private let maxCancelTombstones: Int
-    private let state = NvLockedState(State())
+    private let state: NvLockedState<State>
 
     public init(maxCancelTombstones: Int = 256) {
-        self.maxCancelTombstones = max(1, maxCancelTombstones)
+        self.state = NvLockedState(State(tombstones: NvCancelTombstones(capacity: maxCancelTombstones)))
     }
 
     /// Registers `requestId` unless the host was destroyed or a matching cancel tombstone arrived
@@ -117,10 +151,7 @@ public final class NvCancellableRequestTracker<Value: Sendable>: Sendable {
             if s.destroyed {
                 return (nil, nil)
             }
-            if s.cancelledTombstones.remove(requestId) != nil {
-                if let idx = s.cancelOrder.firstIndex(of: requestId) {
-                    s.cancelOrder.remove(at: idx)
-                }
+            if s.tombstones.consume(requestId) {
                 return (nil, nil)
             }
             let box = NvCancellableRequestBox(requestId: requestId, tracker: self, completion: completion)
@@ -160,13 +191,7 @@ public final class NvCancellableRequestTracker<Value: Sendable>: Sendable {
             if let removed = s.active.removeValue(forKey: requestId) {
                 return (true, removed)
             }
-            if s.cancelledTombstones.insert(requestId).inserted {
-                s.cancelOrder.append(requestId)
-                if s.cancelOrder.count > maxCancelTombstones {
-                    let evicted = s.cancelOrder.removeFirst()
-                    s.cancelledTombstones.remove(evicted)
-                }
-            }
+            s.tombstones.insert(requestId)
             return (false, nil)
         }
         withExtendedLifetime(removed) {}
@@ -180,8 +205,7 @@ public final class NvCancellableRequestTracker<Value: Sendable>: Sendable {
             s.destroyed = true
             let active = s.active
             s.active = [:]
-            s.cancelledTombstones.removeAll()
-            s.cancelOrder.removeAll()
+            s.tombstones.removeAll()
             return active
         }
         withExtendedLifetime(removed) {}

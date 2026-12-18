@@ -397,13 +397,13 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
     }
 }
 
-#if os(macOS)
-private struct NvPlatformNativeComponentView: NSViewRepresentable {
+private struct NvPlatformNativeComponentView {
     let descriptor: NvNativeComponentDescriptor
     let registry: NvNativeComponentRegistry
     let controller: NvSurfaceController
 
-    func makeNSView(context: Context) -> NvNativeComponentHostView {
+    @MainActor
+    func makeHost() -> NvNativeComponentHostView {
         let host = NvNativeComponentHostView(
             frame: CGRect(origin: .zero, size: descriptor.frame.size),
             registry: registry
@@ -411,6 +411,11 @@ private struct NvPlatformNativeComponentView: NSViewRepresentable {
         host.apply(descriptor: descriptor, controller: controller)
         return host
     }
+}
+
+#if os(macOS)
+extension NvPlatformNativeComponentView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NvNativeComponentHostView { makeHost() }
 
     func updateNSView(_ nsView: NvNativeComponentHostView, context: Context) {
         nsView.apply(descriptor: descriptor, controller: controller)
@@ -421,19 +426,8 @@ private struct NvPlatformNativeComponentView: NSViewRepresentable {
     }
 }
 #elseif canImport(UIKit)
-private struct NvPlatformNativeComponentView: UIViewRepresentable {
-    let descriptor: NvNativeComponentDescriptor
-    let registry: NvNativeComponentRegistry
-    let controller: NvSurfaceController
-
-    func makeUIView(context: Context) -> NvNativeComponentHostView {
-        let host = NvNativeComponentHostView(
-            frame: CGRect(origin: .zero, size: descriptor.frame.size),
-            registry: registry
-        )
-        host.apply(descriptor: descriptor, controller: controller)
-        return host
-    }
+extension NvPlatformNativeComponentView: UIViewRepresentable {
+    func makeUIView(context: Context) -> NvNativeComponentHostView { makeHost() }
 
     func updateUIView(_ uiView: NvNativeComponentHostView, context: Context) {
         uiView.apply(descriptor: descriptor, controller: controller)
