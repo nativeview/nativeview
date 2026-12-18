@@ -18,7 +18,7 @@ Status: in progress. Decision (user, 2026-12-18): option B. Every module's API c
    - Codegen: one "client over transport" emitter shape per target. It replaces and merges the Swift `<Name>HybridClient` and the TS `<Name>DirectWasmClient`. Transports: in-process, runtime router, WASM exports.
    - Native idioms: errors → `throws` (Swift), `Result`/exceptions (Kotlin), exceptions (Dart, TS), `std::expected` (C++). Events → `AsyncSequence` / `Flow` / `Stream` / `AsyncIterable` / callback plus RAII subscription.
 4. **Kotlin: both transports behind one generated client.** The generated Kotlin client targets a small `NvTransport` interface:
-   - JNI on Android (ART has no `java.lang.foreign`), using `@CriticalNative` / `@FastNative` for scalar or non-blocking calls. Also the default on JVM 11+.
+   - JNI on Android (ART has no `java.lang.foreign`) and JVM 11–21. `@CriticalNative` / `@FastNative` are not used: every router entry point can take Rust locks, block on drains or call back into Java, and `host-java` is shared Java 11 code that also runs on desktop JVMs.
    - FFM (`java.lang.foreign`, JDK 22+) on the desktop JVM: no C glue, and `Linker.Option.critical` for short calls.
    - Measured on HotSpot JDK 27 (aarch64): standard FFM is 2.8–3.7× faster than JNI for native implementations and 1.3–1.4× faster when the implementation calls back into Java. `Linker.Option.critical` is not used: it is illegal with upcalls and gains 0–2 ns where legal. An OpenJ9 run showed the opposite, but OpenJ9's FFM is not representative. Shipped: `FfmNvTransport` (Multi-Release JAR, `META-INF/versions/22`) for JDK 22+, and `JniNvTransport` for Android and JDK 11–21 (`9a56e5b437`).
 5. **Modules without a spec get one.** Each gets an `impl = "rust"` spec and a caller API in every language, after the pilot proves the shape.
@@ -38,6 +38,7 @@ Status: in progress. Decision (user, 2026-12-18): option B. Every module's API c
 | 4 | Roll out to the other 20 spec modules (parallel by family) | same checks per module |
 | 5 | Specs for spec-less modules (decision 5) | same |
 | 6 | UI component export docs per language | screenshots + check |
+| 7 | Delete the legacy `binding = "vtable"` module emitters and `<Pascal>HybridClient` paths (no production module uses them), and move hybrid views and test fixtures onto the direct binding | no `HybridBinding::Vtable` left |
 
 ## Phase 4 rollout checklist (per spec module)
 
