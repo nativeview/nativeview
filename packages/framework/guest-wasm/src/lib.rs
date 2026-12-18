@@ -8,7 +8,7 @@ pub mod error;
 /// Origin manifest discovery, `JsonScanner` parsing, streaming bounded decompression, Ed25519
 /// verification, and content-addressed `.wasm` caching.
 pub mod manifest;
-/// Cryptographic `OriginId`, explicit 20-module Direct-FFI policy matrix, [`policy::PermissionStore`],
+/// Cryptographic `OriginId`, explicit 21-module Direct-FFI policy matrix, [`policy::PermissionStore`],
 /// and [`policy::OriginPolicyProxy`].
 pub mod policy;
 /// `wasmi` 2.0.x [`runner::WasmGuestApp`] implementing `RuntimeApp` with fuel/memory limits,

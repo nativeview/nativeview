@@ -1,5 +1,5 @@
 //! Exhaustive tests for `OriginId`, `PermissionStore`, `OriginPolicyProxy` across ALL 20
-//! Direct-FFI modules (`0x0010`..=`0x0023`), deny-by-default unknown services, and
+//! Direct-FFI modules (`0x0010`..=`0x0024`), deny-by-default unknown services, and
 //! `DirectEventHub` event isolation (`filter_event`).
 
 use std::sync::{Arc, Mutex};
@@ -37,15 +37,15 @@ fn origin_id_is_128_bit_sha256_hex_and_collision_resistant() {
 }
 
 #[test]
-fn policy_table_covers_all_20_direct_modules_and_denies_unknown() {
-    assert_eq!(ORIGIN_POLICY_TABLE.len(), 20);
-    for id in 0x0010u32..=0x0023u32 {
+fn policy_table_covers_all_21_direct_modules_and_denies_unknown() {
+    assert_eq!(ORIGIN_POLICY_TABLE.len(), 21);
+    for id in 0x0010u32..=0x0024u32 {
         assert!(
             lookup_module_policy(id).is_some(),
             "missing policy entry for 0x{id:04X}"
         );
     }
-    assert!(lookup_module_policy(0x0024).is_none());
+    assert!(lookup_module_policy(0x0025).is_none());
     assert!(lookup_module_policy(0x9999).is_none());
 
     let perms = Arc::new(PermissionStore::in_memory());
@@ -53,6 +53,11 @@ fn policy_table_covers_all_20_direct_modules_and_denies_unknown() {
     assert!(matches!(
         proxy.evaluate_call(0x9999, 1, &[]),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
+    ));
+    // On-device AI is auto-granted and forwarded untouched, like the browser Prompt API.
+    assert!(matches!(
+        proxy.evaluate_call(0x0024, 1, &[]),
+        ProxyAction::Forward { .. }
     ));
 }
 

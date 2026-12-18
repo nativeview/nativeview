@@ -1,4 +1,4 @@
-//! Cryptographic 128-bit `OriginId`, explicit 20-module Direct-FFI policy matrix,
+//! Cryptographic 128-bit `OriginId`, explicit 21-module Direct-FFI policy matrix,
 //! [`PermissionStore`], and [`OriginPolicyProxy`].
 
 pub mod camera;
@@ -32,7 +32,7 @@ pub const DEFAULT_ORIGIN_STORAGE_QUOTA_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum per-origin polled notification events buffered for `notifications::poll_events`.
 const MAX_POLLED_NOTIFICATION_EVENTS: usize = 128;
 
-// Direct-FFI module interface IDs (`0x0010..=0x0023`).
+// Direct-FFI module interface IDs (`0x0010..=0x0024`).
 pub(crate) const SVC_CLIPBOARD: u32 = 0x0010;
 pub(crate) const SVC_FILESYSTEM: u32 = 0x0011;
 pub(crate) const SVC_SECURE_STORE: u32 = 0x0012;
@@ -53,6 +53,7 @@ pub(crate) const SVC_GPU_CANVAS: u32 = 0x0020;
 pub(crate) const SVC_SPLASH: u32 = 0x0021;
 pub(crate) const SVC_MEDIA_PICKER: u32 = 0x0022;
 pub(crate) const SVC_HTTP: u32 = 0x0023;
+pub(crate) const SVC_AI: u32 = 0x0024;
 
 /// High-level sandbox policy tier assigned to each Direct-FFI capability module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +90,7 @@ pub enum PolicyTier {
 /// `[INV:origin-proxy-covers-all-direct-modules]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModulePolicyEntry {
-    /// Direct-FFI `interface_id` (`0x0010..=0x0023`).
+    /// Direct-FFI `interface_id` (`0x0010..=0x0024`).
     pub interface_id: u32,
     /// Directory name under `packages/modules/<module_dir>`.
     pub module_dir: &'static str,
@@ -122,6 +123,8 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: 0x0021, module_dir: "splash", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: 0x0022, module_dir: "media-picker", tier: PolicyTier::GestureGated },
     ModulePolicyEntry { interface_id: 0x0023, module_dir: "http", tier: PolicyTier::HttpOriginFiltered },
+    // Auto-granted like the browser Prompt API (`LanguageModel`), which any page may call.
+    ModulePolicyEntry { interface_id: 0x0024, module_dir: "ai", tier: PolicyTier::AutoGranted },
 ];
 
 /// Looks up the explicit [`ModulePolicyEntry`] for `interface_id` (`None` => deny-by-default).

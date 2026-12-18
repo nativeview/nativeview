@@ -15,10 +15,10 @@ use super::events::read_u32_head;
 use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{
-    OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_APP_SCENE, SVC_CAMERA, SVC_CLIPBOARD,
-    SVC_DESKTOP_MENU, SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_HAPTICS, SVC_HTTP, SVC_LINKING,
-    SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SECURE_STORE, SVC_SHARE, SVC_SPLASH, SVC_STORAGE,
-    SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
+    OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_AI, SVC_APP_SCENE, SVC_CAMERA,
+    SVC_CLIPBOARD, SVC_DESKTOP_MENU, SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_HAPTICS, SVC_HTTP,
+    SVC_LINKING, SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SECURE_STORE, SVC_SHARE, SVC_SPLASH,
+    SVC_STORAGE, SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 
 /// Wire byte length of `CpuFrameDescriptor` (`#[nv_hybrid_struct(size = 32)]`).
@@ -34,7 +34,7 @@ impl OriginPolicyProxy {
         req: &'a [u8],
     ) -> ProxyAction<'a> {
         match service_id {
-            SVC_HAPTICS | SVC_SPLASH | SVC_SYSTEM_ENV => ProxyAction::Forward {
+            SVC_AI | SVC_HAPTICS | SVC_SPLASH | SVC_SYSTEM_ENV => ProxyAction::Forward {
                 req: Cow::Borrowed(req),
                 post_reply: PostReplyAction::None,
             },
