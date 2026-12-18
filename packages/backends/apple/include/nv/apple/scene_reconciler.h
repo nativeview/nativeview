@@ -40,6 +40,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)nvWillDestroyNativeView:(NvPlatformView *)view forNodeId:(uint32_t)nodeId;
 /// Container override for mounting children (e.g. AppKit `NSScrollView.documentView`).
 - (NvPlatformView *)nvChildContainerForParentView:(NvPlatformView *)parentView;
+/// Syncs the host's `NvAppleNodePressRecognizer` (and UIKit `tag`/`userInteractionEnabled`) on a
+/// `NativeViewComponent` view that opts in via `uses_host_press_recognizer()`.
+- (void)nvSyncPressRecognizerForPluginView:(NvPlatformView *)view
+                                    nodeId:(uint32_t)nodeId
+                               interactive:(BOOL)interactive;
 /// Content size of a scroll node after its children were laid out.
 - (void)nvUpdateScrollView:(NvPlatformView *)scrollView contentSize:(CGSize)contentSize;
 /// Runtime scroll offset (programmatic `requested_scroll_seq` when `explicitSeek` is YES, or

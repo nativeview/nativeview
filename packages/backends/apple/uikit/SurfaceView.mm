@@ -353,6 +353,22 @@ using nv::apple::NodeView;
   }
 }
 
+- (void)nvSyncPressRecognizerForPluginView:(UIView *)view
+                                    nodeId:(uint32_t)nodeId
+                               interactive:(BOOL)interactive {
+  view.tag = static_cast<NSInteger>(nodeId);
+  view.userInteractionEnabled = YES;
+  if (interactive) {
+    if (!nv::apple::takes_node_presses(view)) {
+      [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
+    }
+  } else if (nv::apple::takes_node_presses(view)) {
+    for (UIGestureRecognizer *gr in [view.gestureRecognizers copy]) {
+      if ([gr isKindOfClass:[NvAppleNodePressRecognizer class]]) [view removeGestureRecognizer:gr];
+    }
+  }
+}
+
 - (void)nvUpdateScrollView:(UIView *)scrollView contentSize:(CGSize)contentSize {
   if (![scrollView isKindOfClass:[UIScrollView class]]) return;
   UIScrollView *scroll = (UIScrollView *)scrollView;

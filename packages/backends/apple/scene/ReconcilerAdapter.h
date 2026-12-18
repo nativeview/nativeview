@@ -1,5 +1,4 @@
 #pragma once
-
 #import "Animation.h"
 #import <nv/apple/scene_reconciler.h>
 #import <QuartzCore/QuartzCore.h>
@@ -11,9 +10,7 @@
 #import <nv/apple/scroll_sync.h>
 #import <nv/apple/table_plugin_registry.h>
 #import <nv/apple/top_layer.h>
-
 #include <nv/host/retained_tree.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -281,9 +278,7 @@ struct NvAppleAdapter {
       if (h.native_plugin != nullptr) {
         h.native_plugin->destroy_view(h.view, u.id);
       } else {
-        if ([h.view isKindOfClass:[NvApplePaintHostView class]]) {
-          [(NvApplePaintHostView *)h.view setPaintComponent:nullptr forNodeId:0u];
-        }
+        if ([h.view isKindOfClass:[NvApplePaintHostView class]]) [(NvApplePaintHostView *)h.view setPaintComponent:nullptr forNodeId:0u];
         if (notifyDestroy) [adapter nvWillDestroyNativeView:h.view forNodeId:u.id];
       }
       note_superview_children_changed(h.view);
@@ -312,6 +307,10 @@ struct NvAppleAdapter {
     h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
     apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size, true);
     apple::apply_node_accessibility(h.view, v.kind, v.semantics);
+    if (h.native_plugin && h.native_plugin->uses_host_press_recognizer() && [views respondsToSelector:@selector(nvSyncPressRecognizerForPluginView:nodeId:interactive:)]) {
+      const BOOL on = (v.interactive && !v.semantics.disabled && !v.style.pointer_events_none && v.style.visible) ? YES : NO;
+      [views nvSyncPressRecognizerForPluginView:h.view nodeId:h.node_id interactive:on];
+    }
   }
 
   void apply_z_and_place(AppleView &h, int32_t z, const NodeGeometry &g) {

@@ -173,6 +173,10 @@ class NativeViewComponent : public ComponentPlugin {
   [[nodiscard]] PluginKind kind() const noexcept final { return PluginKind::NativeView; }
   [[nodiscard]] virtual uint8_t subtag(uint32_t node_index) const noexcept { (void)node_index; return 0u; }
   [[nodiscard]] virtual bool needs_view_data() const noexcept { return false; }
+  /// Returns `true` when this component is a surface/container view (such as `nv.glass`) that
+  /// delegates `Pressable` / click recognition to the host's `NvAppleNodePressRecognizer` instead
+  /// of handling `UIControl`/`NSControl` target-actions itself.
+  [[nodiscard]] virtual bool uses_host_press_recognizer() const noexcept { return false; }
   [[nodiscard]] virtual uint32_t resource_id(uint32_t node_index) const noexcept { (void)node_index; return 0u; }
   virtual void bind_resources(uint32_t node_id, uint32_t node_index, nv::host::ResourceBinder &binder) const {
     binder.set_one(node_id, resource_id(node_index));

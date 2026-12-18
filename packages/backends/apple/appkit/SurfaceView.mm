@@ -546,4 +546,19 @@ using nv::apple::NodeView;
   [self simulatePressOnNodeId:nodeId atPoint:pt];
 }
 
+- (void)nvSyncPressRecognizerForPluginView:(NSView *)view
+                                    nodeId:(uint32_t)nodeId
+                               interactive:(BOOL)interactive {
+  (void)nodeId;
+  if (interactive) {
+    if (!nv::apple::takes_node_presses(view)) {
+      [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
+    }
+  } else if (nv::apple::takes_node_presses(view)) {
+    for (NSGestureRecognizer *gr in [view.gestureRecognizers copy]) {
+      if ([gr isKindOfClass:[NvAppleNodePressRecognizer class]]) [view removeGestureRecognizer:gr];
+    }
+  }
+}
+
 @end

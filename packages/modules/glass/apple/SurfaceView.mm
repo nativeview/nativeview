@@ -19,6 +19,7 @@ class GlassTablePlugin final : public nv::apple::NativeViewComponent {
  public:
   uint64_t table_key() const noexcept override { return NV_TABLE_GLASS_KEY; }
   bool needs_view_data() const noexcept override { return true; }
+  bool uses_host_press_recognizer() const noexcept override { return true; }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     table_.bind(scene, NV_TABLE_GLASS_DESC);

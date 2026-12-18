@@ -129,12 +129,7 @@ pub fn Button(
             let native_label = TextProp::Derived(Box::new(move || {
                 label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))
             }));
-            let mut mods = with.call();
-            #[cfg(feature = "glass")]
-            mods.push(nativeview_glass::glass_modifier(move || {
-                (variant.get() == ButtonVariant::Glass)
-                    .then(|| nativeview_glass::GlassSpec::regular().interactive(true))
-            }));
+            let mods = with.call();
             let mut native = NativeButton::builder()
                 .label(native_label)
                 .variant(variant)
