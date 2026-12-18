@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import NativeViewHost
 @testable import NativeViewStorageApple
+import NativeViewStorageDirect
 import StorageHybridAbi
 import XCTest
 

@@ -86,6 +86,13 @@ class ShowcaseActivity : Activity() {
         }
         root.addView(summaryView)
 
+        NativeRustWalCheck.run(this)?.let { nativeWalStatus ->
+            root.addView(TextView(this).apply {
+                text = nativeWalStatus
+                setPadding(0, dp(2), 0, dp(4))
+            })
+        }
+
         statusView = TextView(this).apply {
             tag = TAG_STATUS
             setPadding(0, dp(2), 0, dp(2))

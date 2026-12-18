@@ -8,8 +8,8 @@
 
 #include <arpa/inet.h>
 #include <atomic>
-#include <cassert>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -32,11 +32,18 @@ void nv_mod_http_unregister_runtime();
 
 namespace {
 
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::cerr << "FAIL: " << msg << "\n";
+    std::abort();
+  }
+}
+
 class LocalHttpServer {
  public:
   LocalHttpServer() {
     fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(fd_ >= 0);
+    require(fd_ >= 0, "socket");
     int one = 1;
     ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 
@@ -44,12 +51,12 @@ class LocalHttpServer {
     addr.sin_family = AF_INET;
     addr.sin_port = 0;
     addr.sin_addr.s_addr = ::inet_addr("127.0.0.1");
-    assert(::bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
-    assert(::listen(fd_, 16) == 0);
+    require(::bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0, "bind");
+    require(::listen(fd_, 16) == 0, "listen");
 
     sockaddr_in bound{};
     socklen_t len = sizeof(bound);
-    assert(::getsockname(fd_, reinterpret_cast<sockaddr*>(&bound), &len) == 0);
+    require(::getsockname(fd_, reinterpret_cast<sockaddr*>(&bound), &len) == 0, "getsockname");
     port_ = ntohs(bound.sin_port);
 
     thread_ = std::thread([this]() { serve(); });
@@ -141,13 +148,13 @@ int main() {
 
   // `libnativeview_http` auto-registered at load time against the shared `libnv_runtime`;
   // enable loopback HTTP for the local test server.
-  assert(nv_mod_http_set_allow_loopback(1u) == 0);
+  require(nv_mod_http_set_allow_loopback(1u) == 0, "nv_mod_http_set_allow_loopback");
 
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-  assert(api != nullptr);
+  require(api != nullptr, "nv_runtime_get_interface");
   auto session = nv::host::RuntimeSession::create(
       api, nv::host::RuntimeSession::default_config(1u, 390.0f, 844.0f, 2.0f));
-  assert(session.has_value());
+  require(session.has_value(), "RuntimeSession::create");
 
   auto router = std::make_shared<nv::host::RuntimeRouterTransport>(*session);
   nv::hybrid::HttpClient client(router);
@@ -162,10 +169,10 @@ int main() {
   get_req.followRedirects = true;
 
   auto get_res = send_blocking(client, get_req);
-  assert(get_res.has_value());
-  assert(get_res->status == 200u);
+  require(get_res.has_value(), "GET has_value");
+  require(get_res->status == 200u, "GET status == 200");
   const std::string get_body(reinterpret_cast<const char*>(get_res->body.data()), get_res->body.size());
-  assert(get_body == "hello-from-cpp-http-server");
+  require(get_body == "hello-from-cpp-http-server", "GET body mismatch");
 
   // 2. Live POST
   nv::hybrid::HttpRequest post_req{};
@@ -177,17 +184,17 @@ int main() {
   post_req.maxResponseBytes = 65536u;
 
   auto post_res = send_blocking(client, post_req);
-  assert(post_res.has_value());
-  assert(post_res->status == 200u);
+  require(post_res.has_value(), "POST has_value");
+  require(post_res->status == 200u, "POST status == 200");
   const std::string post_body(reinterpret_cast<const char*>(post_res->body.data()), post_res->body.size());
-  assert(post_body == "echo:cpp-payload");
+  require(post_body == "echo:cpp-payload", "POST body mismatch");
 
   // 3. Invalid scheme rejected by Rust DirectHttpEngine
   nv::hybrid::HttpRequest bad_req{};
   bad_req.method = nv::hybrid::HttpMethod::Get;
   bad_req.url = "file:///etc/passwd";
   auto bad_res = send_blocking(client, bad_req);
-  assert(!bad_res.has_value());
+  require(!bad_res.has_value(), "invalid scheme must fail");
 
   router->shutdown();
   nv_mod_http_unregister_runtime();

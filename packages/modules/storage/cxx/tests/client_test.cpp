@@ -5,8 +5,8 @@
 #include <nv/host/service_transport.hpp>
 #include <nv/storage/StorageHybridSpec.generated.hpp>
 
-#include <cassert>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -22,6 +22,13 @@ void nv_mod_storage_unregister_runtime();
 
 namespace {
 
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::cerr << "FAIL: " << msg << "\n";
+    std::abort();
+  }
+}
+
 std::vector<uint8_t> to_bytes(std::string_view s) {
   return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(s.data()),
                               reinterpret_cast<const uint8_t*>(s.data()) + s.size());
@@ -31,10 +38,10 @@ std::vector<uint8_t> to_bytes(std::string_view s) {
 
 int main() {
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-  assert(api != nullptr);
+  require(api != nullptr, "nv_runtime_get_interface");
   auto session = nv::host::RuntimeSession::create(
       api, nv::host::RuntimeSession::default_config(1u, 390.0f, 844.0f, 2.0f));
-  assert(session.has_value());
+  require(session.has_value(), "RuntimeSession::create");
 
   auto router = std::make_shared<nv::host::RuntimeRouterTransport>(*session);
   nv::hybrid::StorageClient client(router);
@@ -42,9 +49,10 @@ int main() {
   // 1. Verify load-time auto-registration works immediately with zero manual register calls.
   const auto auto_key = to_bytes("autoload_key");
   const auto auto_val = to_bytes("autoload_ok");
-  assert(client.put("autoload_ns", auto_key, auto_val).has_value());
+  require(client.put("autoload_ns", auto_key, auto_val).has_value(), "autoload put");
   auto auto_got = client.get("autoload_ns", auto_key);
-  assert(auto_got.has_value() && auto_got.value().has_value() && auto_got.value().value() == auto_val);
+  require(auto_got.has_value() && auto_got.value().has_value() && auto_got.value().value() == auto_val,
+          "autoload get");
 
   // 2. Point the auto-registered module at a fresh WAL directory and verify persistence across reopen.
   const auto wal_dir =
@@ -52,39 +60,41 @@ int main() {
   std::error_code ec;
   std::filesystem::remove_all(wal_dir, ec);
   std::filesystem::create_directories(wal_dir, ec);
-  assert(!ec);
+  require(!ec, "create wal_dir");
 
   const std::string wal_dir_str = wal_dir.string();
-  assert(nv_mod_storage_set_data_dir(
-             reinterpret_cast<const uint8_t*>(wal_dir_str.data()), wal_dir_str.size()) == 0);
+  require(nv_mod_storage_set_data_dir(
+              reinterpret_cast<const uint8_t*>(wal_dir_str.data()), wal_dir_str.size()) == 0,
+          "nv_mod_storage_set_data_dir");
 
   const auto key = to_bytes("cpp_router_key");
   const std::vector<uint8_t> val{0x00u, 0xDEu, 0xADu, 0xBEu, 0xEFu, 0x55u};
 
   auto missing = client.get("cpp_ns", key);
-  assert(missing.has_value() && !missing.value().has_value());
+  require(missing.has_value() && !missing.value().has_value(), "missing get");
 
-  assert(client.put("cpp_ns", key, val).has_value());
+  require(client.put("cpp_ns", key, val).has_value(), "wal put");
   auto read1 = client.get("cpp_ns", key);
-  assert(read1.has_value() && read1.value().has_value() && read1.value().value() == val);
+  require(read1.has_value() && read1.value().has_value() && read1.value().value() == val, "wal get");
 
   // Invalid namespace propagates NV_MOD_INVALID_ARG from Rust DirectStorageEngine through libnv_runtime.
   auto bad = client.put("../escape", key, val);
-  assert(!bad.has_value());
-  assert(bad.error().code() == NV_MOD_INVALID_ARG);
+  require(!bad.has_value(), "invalid ns rejected");
+  require(bad.error().code() == NV_MOD_INVALID_ARG, "invalid ns code");
 
   // Reopen fresh DirectStorageEngine on same WAL directory to verify durability through libnv_runtime.
-  assert(nv_mod_storage_reregister_runtime() == 0);
+  require(nv_mod_storage_reregister_runtime() == 0, "reregister_runtime");
 
   auto reopened = client.get("cpp_ns", key);
-  assert(reopened.has_value() && reopened.value().has_value() && reopened.value().value() == val);
+  require(reopened.has_value() && reopened.value().has_value() && reopened.value().value() == val,
+          "reopened get");
 
   auto del1 = client.delete_("cpp_ns", key);
-  assert(del1.has_value() && del1.value() == true);
+  require(del1.has_value() && del1.value() == true, "del1");
   auto del2 = client.delete_("cpp_ns", key);
-  assert(del2.has_value() && del2.value() == false);
+  require(del2.has_value() && del2.value() == false, "del2");
   auto after_del = client.get("cpp_ns", key);
-  assert(after_del.has_value() && !after_del.value().has_value());
+  require(after_del.has_value() && !after_del.value().has_value(), "after_del");
 
   router->shutdown();
   nv_mod_storage_unregister_runtime();

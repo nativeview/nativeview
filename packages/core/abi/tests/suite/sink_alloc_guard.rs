@@ -487,3 +487,94 @@ fn async_bytes_done_guard_drop_during_running_and_concurrent_cancel_are_sound() 
         }
     }
 }
+
+#[test]
+fn dispatch_rust_sync_wire_zero_alloc_steady_state() {
+    use nativeview_abi::id::InterfaceId;
+    use nativeview_abi::sink::{
+        dispatch_rust_sync_wire, NvAsyncBytesDone, NvModStatus, RustServiceHandle,
+    };
+
+    const IFACE: InterfaceId = InterfaceId(0x7F42);
+    const HASH: u64 = 0xDEAD_BEEF_CAFE_BABE;
+
+    unsafe extern "C" fn zero_copy_bridge(
+        ops: *const c_void,
+        surface: SurfaceToken,
+        request_id: u64,
+        method_id: u32,
+        req_ptr: *const u8,
+        req_len: usize,
+        on_done: NvAsyncBytesDone,
+        done_ctx: *mut c_void,
+    ) -> i32 {
+        // SAFETY: Valid test ops and request slice.
+        unsafe {
+            dispatch_rust_sync_wire::<AtomicUsize, _>(
+                ops,
+                surface,
+                request_id,
+                method_id,
+                req_ptr,
+                req_len,
+                on_done,
+                done_ctx,
+                IFACE,
+                HASH,
+                |counter, _mid, req, reply| {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    reply(req);
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    unsafe extern "C" fn checksum_done(
+        ctx: *mut c_void,
+        _req_id: u64,
+        status: i32,
+        ptr: *const u8,
+        len: usize,
+    ) {
+        assert_eq!(status, NvModStatus::Ok.as_i32());
+        // SAFETY: `ctx` points to a local `usize` accumulator; `ptr..len` is valid during `on_done`.
+        let acc = unsafe { &mut *ctx.cast::<usize>() };
+        if len > 0 && !ptr.is_null() {
+            let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+            *acc = acc.wrapping_add(slice.len() + usize::from(slice[0]));
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handle = RustServiceHandle::new(IFACE, HASH, Arc::clone(&calls), zero_copy_bridge);
+    let payload = b"zero-copy-rust-module-wire";
+
+    let (checksum, allocs) = count_allocs(|| {
+        let mut acc = 0usize;
+        for i in 0u64..256 {
+            // SAFETY: Live handle ops and stack accumulator.
+            let rc = unsafe {
+                zero_copy_bridge(
+                    handle.ops_ptr(),
+                    SurfaceToken::NULL,
+                    i + 1,
+                    1,
+                    payload.as_ptr(),
+                    payload.len(),
+                    checksum_done,
+                    (&raw mut acc).cast(),
+                )
+            };
+            assert_eq!(rc, NvModStatus::Ok.as_i32());
+        }
+        acc
+    });
+
+    assert_eq!(
+        allocs, 0,
+        "dispatch_rust_sync_wire steady-state path must perform 0 heap allocations"
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 256);
+    assert_eq!(checksum, 256 * (payload.len() + usize::from(payload[0])));
+}

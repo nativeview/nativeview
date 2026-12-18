@@ -75,7 +75,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 
   // 1. Direct single-op CRUD + binary embedded-NUL payload + delete idempotence.
   {
-    StorageClient client;
+    auto client = StorageClient::direct();
 
     const auto theme_key = to_bytes("theme_pref");
     const auto theme_val = to_bytes("dark-high-contrast");
@@ -139,7 +139,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
   // 4. When backed by an on-disk WAL directory, reopen a fresh client and verify durability.
   if (data_dir.has_value()) {
     {
-      StorageClient reopened;
+      auto reopened = StorageClient::direct();
       const auto theme = reopened.get("showcase", to_bytes("theme_pref")).value();
       require(theme.has_value() && to_string(*theme) == "dark-high-contrast",
               "WAL durability across StorageClient reopen (theme_pref)");
@@ -165,7 +165,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 
 int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
   configure_storage_env(data_dir, /*clean_existing=*/false);
-  StorageClient client;
+  auto client = StorageClient::direct();
   std::cout << "NativeView Storage C++20 Host Showcase\n"
             << "Mode: " << (data_dir.has_value() ? data_dir->string() : "in-memory") << "\n"
             << "Commands: put <ns> <key> <value> | get <ns> <key> | del <ns> <key> | demo | quit\n";

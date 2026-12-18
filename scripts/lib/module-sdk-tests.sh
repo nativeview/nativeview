@@ -515,6 +515,7 @@ module_sdk_run_ts() {
     }
   },
   "files": [
+    "$host_ts/test/node.d.ts",
     "$ex"
   ]
 }
