@@ -5,6 +5,7 @@
 #include <nv/native_component/qt/core.hpp>
 #include <nv/native_component/testing/host_suite.hpp>
 #include <nv/native_component/testing/rating_card_codec.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include <nv/qt/widget.hpp>
 
 #if defined(NV_QT_HAS_QUICK)
@@ -27,13 +28,6 @@ namespace {
 
 namespace nc = nv::native_component;
 namespace nct = nv::native_component::testing;
-
-void spin_qt(int rounds = 6) {
-  for (int i = 0; i < rounds; ++i) {
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
-  }
-}
 
 struct QtWidgetOps {
   bool with_container = false;
@@ -68,9 +62,8 @@ struct QtWidgetDriver {
   }
 
   void flush() {
-    (void)widget.host().session().dispatch(nv::host::testing::ScriptedApp::flush_event(widget.host().surface_id()));
-    (void)widget.host().pump();
-    spin_qt();
+    nv::host::testing::ScriptedApp::flush(widget.host());
+    nv::host::testing::spin_qt_events();
   }
 
   QWidget* view_of(uint32_t node_id) const { return widget.nativeWidgetForNodeId(node_id); }
@@ -105,13 +98,13 @@ struct QtQuickDriver {
     window.resize(320, 240);
     item->setSize(QSizeF(320, 240));
     window.show();
-    spin_qt();
+    nv::host::testing::spin_qt_events();
     NV_NC_CHECK(item->registerNativeViewComponent(nv::native_component_qt::make_quick_native_component()));
   }
 
   ~QtQuickDriver() {
     window.hide();
-    spin_qt();
+    nv::host::testing::spin_qt_events();
   }
 
   nc::Registry<QQuickItem*, QQuickItem*>& registry() { return nv::native_component_qt::quick_registry(); }
@@ -122,14 +115,13 @@ struct QtQuickDriver {
 
   bool attach(nv::host::testing::ScriptedApp&) {
     const bool ok = item->host().attach_interface(&nv::host::testing::ScriptedApp::get_interface);
-    spin_qt();
+    nv::host::testing::spin_qt_events();
     return ok;
   }
 
   void flush() {
-    (void)item->host().session().dispatch(nv::host::testing::ScriptedApp::flush_event(item->host().surface_id()));
-    (void)item->host().pump();
-    spin_qt();
+    nv::host::testing::ScriptedApp::flush(item->host());
+    nv::host::testing::spin_qt_events();
   }
 
   QQuickItem* view_of(uint32_t) const { return nullptr; }
@@ -314,17 +306,17 @@ int main(int argc, char** argv) {
     QtWidgetDriver widgets;
     nct::run_host_suite(widgets, "qt_widgets");
   }
-  spin_qt();
+  nv::host::testing::spin_qt_events();
   test_rating_card_dogfood_factory();
-  spin_qt();
+  nv::host::testing::spin_qt_events();
 #if defined(NV_QT_HAS_QUICK)
   {
     QtQuickDriver quick;
     nct::run_host_suite(quick, "qt_quick");
   }
-  spin_qt();
+  nv::host::testing::spin_qt_events();
   test_rating_card_dogfood_quick_factory();
-  spin_qt();
+  nv::host::testing::spin_qt_events();
 #endif
   std::puts("qt_native_component_test: ok");
   return 0;

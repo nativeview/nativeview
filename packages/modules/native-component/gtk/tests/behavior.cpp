@@ -51,8 +51,7 @@ struct GtkDriver {
   }
 
   void flush() {
-    (void)host.session().dispatch(nv::host::testing::ScriptedApp::flush_event(host.surface_id()));
-    (void)host.pump();
+    nv::host::testing::ScriptedApp::flush(host);
   }
 
   GtkWidget* view_of(uint32_t node_id) const { return host.widget_for_node_id(node_id); }

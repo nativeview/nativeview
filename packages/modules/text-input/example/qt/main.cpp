@@ -34,18 +34,6 @@ namespace sc = nv::text_input::showcase;
 using nv::host::testing::RecordedEvent;
 using nv::host::testing::ScriptedApp;
 
-void spin_events(int rounds = 6) {
-  for (int i = 0; i < rounds; ++i) {
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
-  }
-}
-
-void flush_host(nv::qt::QtHost& host) {
-  (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
-  (void)host.pump();
-}
-
 bool has_span_tint_pixel(const QImage& img) {
   for (int y = 0; y < img.height(); ++y) {
     for (int x = 0; x < img.width(); ++x) {
@@ -91,7 +79,7 @@ int run_self_test(int& argc, char** argv) {
     return 1;
   }
   nv_widget.show();
-  spin_events();
+  nv::host::testing::spin_qt_events();
 
   // 1. Plain Text preset mounts QLineEdit, fires Change on user edit and Submit on Return.
   auto* line = dynamic_cast<QLineEdit*>(nv_widget.nativeWidgetForNodeId(sc::kInputNodeId));
@@ -104,7 +92,7 @@ int run_self_test(int& argc, char** argv) {
   line->selectAll();
   QKeyEvent type_ev(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier, QStringLiteral("Grace Hopper"));
   QCoreApplication::sendEvent(line, &type_ev);
-  spin_events();
+  nv::host::testing::spin_qt_events();
   if (st.change_count != changes_before + 1u || st.value != "Grace Hopper") {
     std::cerr << "FAIL: QLineEdit user edit did not round-trip NV_TEXT_INPUT_EVENT_CHANGE "
               << "(changes=" << st.change_count << ", value='" << st.value << "')\n";
@@ -112,7 +100,7 @@ int run_self_test(int& argc, char** argv) {
   }
   QKeyEvent ret_key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
   QCoreApplication::sendEvent(line, &ret_key);
-  spin_events();
+  nv::host::testing::spin_qt_events();
   if (st.submit_count != 1u || st.last_submitted != "Grace Hopper") {
     std::cerr << "FAIL: Return key on QLineEdit did not emit NV_TEXT_INPUT_EVENT_SUBMIT\n";
     return 1;
@@ -121,8 +109,8 @@ int run_self_test(int& argc, char** argv) {
   // 2. Email preset sets Qt::ImhEmailCharactersOnly input method hint.
   st.apply_preset(sc::FieldPreset::Email);
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(nv_widget.host());
-  spin_events();
+  ScriptedApp::flush(nv_widget.host());
+  nv::host::testing::spin_qt_events();
   line = dynamic_cast<QLineEdit*>(nv_widget.nativeWidgetForNodeId(sc::kInputNodeId));
   if (line == nullptr || line->text().toStdString() != "ada@nativeview.dev" ||
       !(line->inputMethodHints() & Qt::ImhEmailCharactersOnly)) {
@@ -136,8 +124,8 @@ int run_self_test(int& argc, char** argv) {
   st.value = sc::preset_spec(sc::FieldPreset::StyledSpans).initial_value;
   st.enable_spans = true;
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(nv_widget.host());
-  spin_events();
+  ScriptedApp::flush(nv_widget.host());
+  nv::host::testing::spin_qt_events();
   line = dynamic_cast<QLineEdit*>(nv_widget.nativeWidgetForNodeId(sc::kInputNodeId));
   if (line == nullptr || line->echoMode() != QLineEdit::Password) {
     std::cerr << "FAIL: Password preset did not keep single-line Password QLineEdit\n";
@@ -155,8 +143,8 @@ int run_self_test(int& argc, char** argv) {
   st.value = "deploy \xF0\x9F\x9A\x80\n@urgent old_api";
   st.enable_spans = true;
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(nv_widget.host());
-  spin_events();
+  ScriptedApp::flush(nv_widget.host());
+  nv::host::testing::spin_qt_events();
   auto* plain = dynamic_cast<QPlainTextEdit*>(nv_widget.nativeWidgetForNodeId(sc::kInputNodeId));
   if (plain == nullptr || plain->document()->isUndoAvailable()) {
     std::cerr << "FAIL: Multiline preset did not mount clean QPlainTextEdit\n";
@@ -175,8 +163,8 @@ int run_self_test(int& argc, char** argv) {
   //    cleanly without spurious Change events.
   st.apply_preset(sc::FieldPreset::StyledSpans);
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(nv_widget.host());
-  spin_events();
+  ScriptedApp::flush(nv_widget.host());
+  nv::host::testing::spin_qt_events();
   line = dynamic_cast<QLineEdit*>(nv_widget.nativeWidgetForNodeId(sc::kInputNodeId));
   if (line == nullptr) {
     std::cerr << "FAIL: Styled Spans preset did not restore QLineEdit\n";
@@ -190,8 +178,8 @@ int run_self_test(int& argc, char** argv) {
 
   st.enable_spans = false;
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(nv_widget.host());
-  spin_events();
+  ScriptedApp::flush(nv_widget.host());
+  nv::host::testing::spin_qt_events();
   const QImage plain_grab = line->grab().toImage().convertToFormat(QImage::Format_RGBA8888);
   if (plain_grab.isNull() || has_span_tint_pixel(plain_grab)) {
     std::cerr << "FAIL: Plain QLineEdit grab unexpectedly painted span tint pixels\n";
@@ -207,8 +195,8 @@ int run_self_test(int& argc, char** argv) {
   st.read_only = true;
   st.clear_value();
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(nv_widget.host());
-  spin_events();
+  ScriptedApp::flush(nv_widget.host());
+  nv::host::testing::spin_qt_events();
   if (!line->isReadOnly() || !line->text().isEmpty() || st.change_count != changes_pre_reset) {
     std::cerr << "FAIL: Read-only controlled clear failed or emitted spurious Change event\n";
     return 1;
@@ -297,7 +285,7 @@ int run_interactive(int& argc, char** argv) {
 
   auto push_scene = [&]() {
     sc::write_showcase_scene(scripted.w, st, /*create_nodes=*/false, 560.0f);
-    flush_host(nv_widget->host());
+    ScriptedApp::flush(nv_widget->host());
     refresh_chrome();
   };
 

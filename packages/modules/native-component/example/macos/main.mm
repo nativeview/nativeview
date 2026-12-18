@@ -12,6 +12,7 @@
 #include <nv/host/testing/scripted_app.hpp>
 #include <nv/native_component/core.hpp>
 #include <nv/native_component/testing/rating_card_codec.hpp>
+#include <nv/native_component/testing/rating_card_scene.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -26,9 +27,8 @@ namespace nct = nv::native_component::testing;
 
 namespace {
 
-constexpr uint32_t kRatingNodeId = 2u;
-constexpr uint32_t kPlaceholderNodeId = 3u;
-constexpr uint32_t kPropsResourceId = 10u;
+using nct::kPlaceholderNodeId;
+using nct::kRatingNodeId;
 
 NSString *to_ns_string(std::string_view sv) {
   if (sv.empty()) return @"";
@@ -202,75 +202,16 @@ void pump_main_loop(int rounds = 5) {
 
 namespace {
 
-struct ShowcaseState {
-  nct::RatingCardProps props{};
-  std::string secondary_component = "LegacyUnregisteredBanner";
-  uint32_t next_res_id = kPropsResourceId;
-  int rate_events = 0;
-  int reset_events = 0;
-  nct::RatingCardRateEvent last_rate{};
-};
-
-void push_rating_props(nv::host::Nv02Writer &w, ShowcaseState &st) {
-  const uint32_t res_id = st.next_res_id++;
-  const auto raw_props = nct::encode_rating_card_props(st.props);
-  w.define_resource(res_id, nc::kPropsKind, nc::encode_props_words(raw_props));
-  (void)w.set(kRatingNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, res_id);
-}
-
-void init_scene(nv::host::Nv02Writer &w, ShowcaseState &st) {
-  w.create(1u);
-  w.create(kRatingNodeId);
-  w.create(kPlaceholderNodeId);
-
-  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(640.0f));
-  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(340.0f));
-  w.set(kRatingNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(608.0f));
-  w.set(kRatingNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(150.0f));
-  w.set(kPlaceholderNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(608.0f));
-  w.set(kPlaceholderNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(96.0f));
-
-  (void)w.set_str(kRatingNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT,
-                  nct::kRatingCardComponent);
-  push_rating_props(w, st);
-
-  (void)w.set_str(kPlaceholderNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT,
-                  st.secondary_component);
-  (void)w.set(kPlaceholderNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, 0u);
-
-  const uint32_t kids[] = {kRatingNodeId, kPlaceholderNodeId};
-  w.set_children(1u, kids);
-}
-
-void wire_events(nv::host::testing::ScriptedApp &app, ShowcaseState &state) {
-  app.on_event = [&](nv::host::testing::ScriptedApp &a, const nv::host::testing::RecordedEvent &rec) {
-    if (rec.ev.table != NV_TABLE_CUSTOM || rec.ev.node != kRatingNodeId) return;
-    const std::string_view name = rec.custom_name();
-    if (name == "onRate") {
-      if (const auto ev = nct::decode_rate_event(rec.custom_data())) {
-        state.rate_events += 1;
-        state.last_rate = *ev;
-        state.props.rating = ev->rating;
-        push_rating_props(a.w, state);
-      }
-    } else if (name == "onReset") {
-      state.reset_events += 1;
-      state.props.rating = 0;
-      push_rating_props(a.w, state);
-    }
-  };
-}
-
 int run_self_test() {
   @autoreleasepool {
     [NSApplication sharedApplication];
-    ShowcaseState state{};
+    nct::RatingCardScene state{};
     NvShowcaseRatingCardFactory *factory = [NvShowcaseRatingCardFactory new];
     [NvNativeComponentRegistry registerFactory:factory forName:to_ns_string(nct::kRatingCardComponent)];
 
     nv::host::testing::ScriptedApp app;
-    init_scene(app.w, state);
-    wire_events(app, state);
+    state.init(app.w);
+    state.wire(app);
 
     NvAppKitSurfaceView *surface = [[NvAppKitSurfaceView alloc] initWithFrame:NSMakeRect(0, 0, 640, 340)];
     [surface.nvHost registerTablePlugin:nv::native_component::apple::make_native_component_view_component()];
@@ -334,7 +275,7 @@ int run_self_test() {
     // Toggle interactive=false -> buttons disable in-place.
     state.props.interactive = false;
     state.props.variant = "compact";
-    push_rating_props(app.w, state);
+    state.push_props(app.w);
     flush();
     if (card.starButtons[0].enabled || card.resetButton.enabled || factory.createCount != 1) {
       std::fprintf(stderr, "interactive=false did not disable buttons in-place\n");
@@ -369,13 +310,13 @@ int main(int argc, char **argv) {
     NSApplication *app = [NSApplication sharedApplication];
     [app setActivationPolicy:NSApplicationActivationPolicyRegular];
 
-    ShowcaseState state{};
+    nct::RatingCardScene state{};
     NvShowcaseRatingCardFactory *factory = [NvShowcaseRatingCardFactory new];
     [NvNativeComponentRegistry registerFactory:factory forName:to_ns_string(nct::kRatingCardComponent)];
 
     nv::host::testing::ScriptedApp scripted;
-    init_scene(scripted.w, state);
-    wire_events(scripted, state);
+    state.init(scripted.w);
+    state.wire(scripted);
 
     NvShowcaseWindowDelegate *delegate = [NvShowcaseWindowDelegate new];
     app.delegate = delegate;

@@ -27,11 +27,6 @@ void drain_main_context(int rounds = 8) {
   }
 }
 
-void flush_host(nv::gtk::NvGtkHost& host) {
-  (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
-  (void)host.pump();
-}
-
 size_t count_entry_pango_attrs(GtkEntry* entry) {
   PangoAttrList* list = gtk_entry_get_attributes(entry);
   if (list == nullptr) return 0u;
@@ -120,7 +115,7 @@ int run_self_test() {
   // 2. Email preset applies GTK_INPUT_PURPOSE_EMAIL.
   st.apply_preset(sc::FieldPreset::Email);
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(host);
+  ScriptedApp::flush(host);
   drain_main_context();
   w = host.widget_for_node_id(sc::kInputNodeId);
   if (w == nullptr || !GTK_IS_ENTRY(w) ||
@@ -134,7 +129,7 @@ int run_self_test() {
   st.apply_preset(sc::FieldPreset::Password);
   st.enable_spans = true;
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(host);
+  ScriptedApp::flush(host);
   drain_main_context();
   w = host.widget_for_node_id(sc::kInputNodeId);
   if (w == nullptr || !GTK_IS_ENTRY(w) || gtk_entry_get_visibility(GTK_ENTRY(w)) ||
@@ -148,7 +143,7 @@ int run_self_test() {
   st.value = "deploy \xF0\x9F\x9A\x80\n@urgent old_api";
   st.enable_spans = true;
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(host);
+  ScriptedApp::flush(host);
   drain_main_context();
   w = host.widget_for_node_id(sc::kInputNodeId);
   if (w == nullptr || !GTK_IS_TEXT_VIEW(w)) {
@@ -166,7 +161,7 @@ int run_self_test() {
   //    clear sync cleanly without emitting spurious Change events.
   st.apply_preset(sc::FieldPreset::StyledSpans);
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(host);
+  ScriptedApp::flush(host);
   drain_main_context();
   w = host.widget_for_node_id(sc::kInputNodeId);
   if (w == nullptr || !GTK_IS_ENTRY(w) || count_entry_pango_attrs(GTK_ENTRY(w)) < 4u) {
@@ -178,7 +173,7 @@ int run_self_test() {
   st.read_only = true;
   st.clear_value();
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
-  flush_host(host);
+  ScriptedApp::flush(host);
   drain_main_context();
   if (gtk_editable_get_editable(GTK_EDITABLE(w)) ||
       std::strlen(gtk_editable_get_text(GTK_EDITABLE(w))) != 0u ||
@@ -225,7 +220,7 @@ struct InteractiveCtx {
   void push_scene() {
     if (!active || status_lbl == nullptr || !host) return;
     sc::write_showcase_scene(scripted.w, st, false, 560.0f);
-    flush_host(*host);
+    ScriptedApp::flush(*host);
     refresh_chrome();
   }
 

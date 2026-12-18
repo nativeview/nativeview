@@ -65,8 +65,7 @@ inline uint32_t click(NvWinHost& host, float x, float y) {
 
 /// Renders the `ScriptedApp`'s pending ops and mirrors them into the visual tree.
 inline void flush(NvWinHost& host) {
-  (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
-  (void)host.pump();
+  ScriptedApp::flush(host);
 }
 
 /// Text node helper for scripted scenes.

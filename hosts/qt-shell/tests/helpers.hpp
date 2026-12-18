@@ -49,8 +49,7 @@ inline void spin(int rounds = 8) {
 
 /// Renders the `ScriptedApp`'s pending ops and mirrors them into views.
 inline void flush(QtHost& host) {
-  (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
-  (void)host.pump();
+  ScriptedApp::flush(host);
 }
 
 inline void text_node(host::Nv02Writer& w, uint32_t id, std::string_view text) {

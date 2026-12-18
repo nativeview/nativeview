@@ -8,6 +8,7 @@
 #include <nv/host/testing/scripted_app.hpp>
 #include <nv/native_component/gtk/core.hpp>
 #include <nv/native_component/testing/rating_card_codec.hpp>
+#include <nv/native_component/testing/rating_card_scene.hpp>
 
 #include <gtk/gtk.h>
 
@@ -26,9 +27,8 @@ namespace {
 namespace nc = nv::native_component;
 namespace nct = nv::native_component::testing;
 
-constexpr uint32_t kRatingNodeId = 2u;
-constexpr uint32_t kPlaceholderNodeId = 3u;
-constexpr uint32_t kPropsResourceId = 10u;
+using nct::kPlaceholderNodeId;
+using nct::kRatingNodeId;
 
 struct CardViewState {
   nc::Emit emit;
@@ -168,78 +168,19 @@ class RatingCardGtkFactory final : public nv::native_component_gtk::Factory {
   std::unordered_map<GtkWidget*, std::shared_ptr<CardViewState>> views_;
 };
 
-struct ShowcaseState {
-  nct::RatingCardProps props{};
-  std::string secondary_component = "LegacyUnregisteredBanner";
-  uint32_t next_res_id = kPropsResourceId;
-  int rate_events = 0;
-  int reset_events = 0;
-  nct::RatingCardRateEvent last_rate{};
-};
-
-void push_rating_props(nv::host::Nv02Writer& w, ShowcaseState& st) {
-  const uint32_t res_id = st.next_res_id++;
-  const auto raw_props = nct::encode_rating_card_props(st.props);
-  w.define_resource(res_id, nc::kPropsKind, nc::encode_props_words(raw_props));
-  (void)w.set(kRatingNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, res_id);
-}
-
-void init_scene(nv::host::Nv02Writer& w, ShowcaseState& st) {
-  w.create(1u);
-  w.create(kRatingNodeId);
-  w.create(kPlaceholderNodeId);
-
-  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(640.0f));
-  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(340.0f));
-  w.set(kRatingNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(608.0f));
-  w.set(kRatingNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(150.0f));
-  w.set(kPlaceholderNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(608.0f));
-  w.set(kPlaceholderNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(96.0f));
-
-  (void)w.set_str(kRatingNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT,
-                  nct::kRatingCardComponent);
-  push_rating_props(w, st);
-
-  (void)w.set_str(kPlaceholderNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT,
-                  st.secondary_component);
-  (void)w.set(kPlaceholderNodeId, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, 0u);
-
-  const uint32_t kids[] = {kRatingNodeId, kPlaceholderNodeId};
-  w.set_children(1u, kids);
-}
-
-void wire_events(nv::host::testing::ScriptedApp& app, ShowcaseState& state) {
-  app.on_event = [&](nv::host::testing::ScriptedApp& a, const nv::host::testing::RecordedEvent& rec) {
-    if (rec.ev.table != NV_TABLE_CUSTOM || rec.ev.node != kRatingNodeId) return;
-    const std::string_view name = rec.custom_name();
-    if (name == "onRate") {
-      if (const auto ev = nct::decode_rate_event(rec.custom_data())) {
-        state.rate_events += 1;
-        state.last_rate = *ev;
-        state.props.rating = ev->rating;
-        push_rating_props(a.w, state);
-      }
-    } else if (name == "onReset") {
-      state.reset_events += 1;
-      state.props.rating = 0;
-      push_rating_props(a.w, state);
-    }
-  };
-}
-
 int run_self_test() {
   if (!gtk_init_check()) {
     std::printf("native_component_gtk_showcase --self-test: SKIP (no GTK4 display)\n");
     return 77;
   }
 
-  ShowcaseState state{};
+  nct::RatingCardScene state{};
   auto factory = std::make_shared<RatingCardGtkFactory>();
   nv::native_component_gtk::registry().add(std::string(nct::kRatingCardComponent), factory);
 
   nv::host::testing::ScriptedApp app;
-  init_scene(app.w, state);
-  wire_events(app, state);
+  state.init(app.w);
+  state.wire(app);
 
   GtkWidget* retained_card = nullptr;
   GtkWidget* retained_star = nullptr;
@@ -257,8 +198,7 @@ int run_self_test() {
     }
 
     auto flush = [&]() {
-      (void)host.session().dispatch(nv::host::testing::ScriptedApp::flush_event(host.surface_id()));
-      (void)host.pump();
+      nv::host::testing::ScriptedApp::flush(host);
     };
     flush();
 
@@ -308,7 +248,7 @@ int run_self_test() {
     // Toggle interactive=false -> buttons disabled in-place.
     state.props.interactive = false;
     state.props.variant = "compact";
-    push_rating_props(app.w, state);
+    state.push_props(app.w);
     flush();
     if (gtk_widget_get_sensitive(card->star_buttons[0]) || gtk_widget_get_sensitive(card->reset_button) ||
         factory->create_count != 1) {
@@ -319,7 +259,7 @@ int run_self_test() {
     // Keep an extra ref on the card and its buttons across host teardown / release()
     // so we can verify post-release button clicks neither UAF nor emit stale events.
     state.props.interactive = true;
-    push_rating_props(app.w, state);
+    state.push_props(app.w);
     flush();
     retained_card = GTK_WIDGET(g_object_ref(card_widget));
     retained_star = GTK_WIDGET(g_object_ref(card->star_buttons[0]));
@@ -354,7 +294,7 @@ int run_self_test() {
 }
 
 struct InteractiveApp {
-  ShowcaseState state{};
+  nct::RatingCardScene state{};
   std::shared_ptr<RatingCardGtkFactory> factory;
   nv::host::testing::ScriptedApp scripted;
   std::unique_ptr<nv::gtk::NvGtkHost> host;
@@ -371,8 +311,8 @@ void on_app_activate(GtkApplication* gapp, gpointer user_data) {
 
   ctx->factory = std::make_shared<RatingCardGtkFactory>();
   nv::native_component_gtk::registry().add(std::string(nct::kRatingCardComponent), ctx->factory);
-  init_scene(ctx->scripted.w, ctx->state);
-  wire_events(ctx->scripted, ctx->state);
+  ctx->state.init(ctx->scripted.w);
+  ctx->state.wire(ctx->scripted);
 
   ctx->host = std::make_unique<nv::gtk::NvGtkHost>(nv::gtk::GtkHostConfig{
       .surface_id = 1u,
@@ -403,8 +343,7 @@ void on_app_activate(GtkApplication* gapp, gpointer user_data) {
   ctx->host->attach_window_resize(ctx->window);
   gtk_window_set_child(ctx->window, ctx->host->host_widget());
 
-  (void)ctx->host->session().dispatch(nv::host::testing::ScriptedApp::flush_event(ctx->host->surface_id()));
-  (void)ctx->host->pump();
+  nv::host::testing::ScriptedApp::flush(*ctx->host);
   gtk_window_present(ctx->window);
 }
 

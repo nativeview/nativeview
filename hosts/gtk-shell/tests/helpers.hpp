@@ -88,8 +88,7 @@ inline void spin(int iterations = 50) {
 
 /// Renders the `ScriptedApp`'s pending ops and mirrors them into widgets.
 inline void flush(NvGtkHost& host) {
-  (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
-  (void)host.pump();
+  ScriptedApp::flush(host);
 }
 
 /// Text node helper for scripted scenes.
