@@ -12,9 +12,12 @@
 
 use nativeview_abi_macros::NvAbi;
 
-use crate::{const_id, Key64};
+use crate::{const_id, ColorScheme, Key64};
 
-use super::{NV_BOX_KIND_NONE, NV_LAYOUT_DIR_RTL, NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN};
+use super::{
+    NV_BOX_KIND_NONE, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_COLOR_SCHEME_NONE, NV_LAYOUT_DIR_RTL,
+    NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN,
+};
 
 /// One entry of `NvSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
 /// valid until `scene_release`. `align(8)`: 24 bytes on every data model (i686 included).
@@ -179,6 +182,17 @@ scene_facts! {
         elem: U32,
         doc: "Non-zero (1) when the runtime has a KeyDown default action or live KeyDown listener that may consume Back without an overlay, else 0.",
     },
+    /// `NV_COLOR_SCHEME_*`: the app's colour scheme, the outermost `color-scheme` declaration
+    /// (the shallowest displayed node declaring `light` or `dark`, first in tree order; see
+    /// `nativeview_layout::outermost_color_scheme`), or `NONE` when the app declares none. Hosts
+    /// style the system chrome they own from it (status / navigation bar icons, `theme-color`,
+    /// title bars) and follow the OS on `NONE`.
+    ColorScheme {
+        name: "color_scheme",
+        shape: Scalar,
+        elem: U32,
+        doc: "NV_COLOR_SCHEME_* (0 = none declared: follow the OS, 1 = light, 2 = dark): the app's outermost color-scheme declaration, for the system chrome the host owns (status / navigation bars, theme-color, title bars).",
+    },
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.
@@ -235,6 +249,10 @@ impl SceneFact {
 
 const _: () = {
     assert!(SceneFact::ALL.len() as u32 <= NV_SCENE_FACT_MAX);
+    // `color_scheme` carries `ColorScheme::opt_to_u8`.
+    assert!(ColorScheme::opt_to_u8(None) == NV_COLOR_SCHEME_NONE);
+    assert!(ColorScheme::opt_to_u8(Some(ColorScheme::Light)) == NV_COLOR_SCHEME_LIGHT);
+    assert!(ColorScheme::opt_to_u8(Some(ColorScheme::Dark)) == NV_COLOR_SCHEME_DARK);
     // Identities are distinct and each variant sits at its own `ALL` / `SPECS` position.
     let mut i = 0;
     while i < SceneFact::ALL.len() {

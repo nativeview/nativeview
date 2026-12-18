@@ -61,6 +61,12 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    /** Sets the `color_scheme` scene fact (`NvRuntimeAbi.COLOR_SCHEME_*`). */
+    fun colorScheme(scheme: Int): TestScene {
+        builder.colorScheme(scheme)
+        return this
+    }
+
     /** The table with [key], using core descriptor density or sparse storage for module tables. */
     fun table(
         key: Key64,

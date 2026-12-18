@@ -9,10 +9,10 @@
 //! by their input table words in `ChangeSet` (O(1) skip on unrelated commits).
 
 use nativeview_abi::{
-    slab_ptr, InteractionEvent, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR,
+    slab_ptr, ColorScheme, InteractionEvent, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR,
     NV_LAYOUT_DIR_RTL,
 };
-use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
+use nativeview_layout::{color_scheme_inputs_touched, DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Direction, Interaction, Layout, Overlay, Responsive, Visual};
 
@@ -74,8 +74,8 @@ impl DirtyScratch {
 /// `incremental_changes` is `Some(changes)` only when [`DeriveInputs`] matched and `out.len() == capacity`.
 type DeriveColumn = fn(&mut Vec<u8>, FactFrame<'_>, Option<&ChangeSet>, usize, &mut DirtyScratch);
 
-/// Everything besides a store commit a derived column may read: the store instance, its
-/// capacity, both cascade epochs and the topmost modal.
+/// Everything besides a store commit a derived fact may read: the store instance, its
+/// capacity, both cascade epochs, the topmost modal and the installed `KeyDown` default action.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DeriveInputs {
     store: u64,
@@ -83,6 +83,7 @@ struct DeriveInputs {
     responsive_epoch: u64,
     interaction_epoch: u64,
     topmost_modal: Option<NodeId>,
+    keydown_default_action: bool,
 }
 
 impl DeriveInputs {
@@ -93,16 +94,21 @@ impl DeriveInputs {
             responsive_epoch: frame.scene.responsive_epoch(),
             interaction_epoch: frame.scene.interaction_facts_epoch(),
             topmost_modal: frame.scene.topmost_modal(),
+            keydown_default_action: frame.has_keydown_default_action,
         }
     }
 }
 
-/// An owned derived column and the inputs it reflects (`None`: never derived, or reset).
+/// An owned derived column or scalar and the inputs it reflects (`None`: never derived, or reset).
 #[derive(Default)]
 struct DerivedColumn {
     column: Vec<u8>,
+    scalar: u32,
     inputs: Option<DeriveInputs>,
 }
+
+/// Derives a scalar fact from one frame; `NodeId` scratch is the publisher's grow-only buffer.
+type DeriveScalar = fn(FactFrame<'_>, &mut Vec<NodeId>) -> u32;
 
 /// Where a fact's value comes from this frame.
 enum FactSource<'a> {
@@ -112,8 +118,9 @@ enum FactSource<'a> {
     Derived(DeriveColumn),
     /// One scalar `u32` (node id raw value or scalar flag).
     Scalar(u32),
-    /// Scalar derived lazily with change-set gating (`BackHandler`).
-    BackHandler,
+    /// A scalar the publisher derives and keeps until [`DeriveInputs`] change or a commit
+    /// `touches` its inputs.
+    DerivedScalar { derive: DeriveScalar, touches: fn(&ChangeSet) -> bool },
 }
 
 /// The one place a fact's value is derived: one arm per registered fact, no wildcard.
@@ -126,7 +133,14 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
         SceneFact::LayoutDirection => FactSource::Derived(fill_layout_direction),
-        SceneFact::BackHandler => FactSource::BackHandler,
+        SceneFact::BackHandler => FactSource::DerivedScalar {
+            derive: |frame, _| u32::from(frame.has_keydown_default_action || store_has_keydown_listener(frame.store)),
+            touches: |cs| !cs.removed.is_empty() || cs.table(Interaction::slot()).is_some(),
+        },
+        SceneFact::ColorScheme => FactSource::DerivedScalar {
+            derive: |frame, queue| u32::from(ColorScheme::opt_to_u8(frame.scene.color_scheme(frame.store, queue))),
+            touches: color_scheme_inputs_touched,
+        },
     }
 }
 
@@ -145,9 +159,6 @@ pub(crate) struct PublishedFacts {
     /// One grow-only buffer per fact slot (empty, unallocated, for every non-derived fact).
     derived: [DerivedColumn; FACTS],
     scratch: DirtyScratch,
-    /// Cached `store` scan for live `KeyDown` listeners (`0`: uninitialized / invalidated).
-    keydown_store: u64,
-    has_keydown_listener: bool,
 }
 
 impl PublishedFacts {
@@ -157,8 +168,6 @@ impl PublishedFacts {
             scalars: Box::new([0; FACTS]),
             derived: core::array::from_fn(|_| DerivedColumn::default()),
             scratch: DirtyScratch::default(),
-            keydown_store: 0,
-            has_keydown_listener: false,
         }
     }
 
@@ -166,8 +175,6 @@ impl PublishedFacts {
     /// re-derives them.
     pub(crate) fn reset_derived(&mut self) {
         self.derived.iter_mut().for_each(|d| d.inputs = None);
-        self.keydown_store = 0;
-        self.has_keydown_listener = false;
     }
 
     /// Rewrites every fact from `frame` for a store of `capacity` node slots (`None`: the empty
@@ -183,24 +190,15 @@ impl PublishedFacts {
         for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
             self.table[slot] = match frame.map(|frame| (frame, source(fact, frame))) {
                 Some((_, FactSource::Scalar(value))) => self.scalar(slot, fact, value),
-                Some((frame, FactSource::BackHandler)) => {
-                    let interaction_changed = changes.is_none_or(|cs| {
-                        !cs.removed.is_empty() || cs.table(Interaction::slot()).is_some()
-                    });
-                    let val = if frame.has_keydown_default_action {
-                        if interaction_changed {
-                            self.keydown_store = 0;
-                        }
-                        1u32
-                    } else {
-                        let sid = frame.store.instance_id();
-                        if self.keydown_store != sid || interaction_changed {
-                            self.keydown_store = sid;
-                            self.has_keydown_listener = store_has_keydown_listener(frame.store);
-                        }
-                        u32::from(self.has_keydown_listener)
-                    };
-                    self.scalar(slot, fact, val)
+                Some((frame, FactSource::DerivedScalar { derive, touches })) => {
+                    let d = &mut self.derived[slot];
+                    let inputs = DeriveInputs::of(frame, capacity);
+                    if d.inputs != Some(inputs) || changes.is_none_or(touches) {
+                        d.inputs = Some(inputs);
+                        d.scalar = derive(frame, &mut self.scratch.stack);
+                    }
+                    let value = d.scalar;
+                    self.scalar(slot, fact, value)
                 }
                 Some((_, FactSource::PerNode(column))) => per_node(fact, column, capacity),
                 Some((frame, FactSource::Derived(derive))) => {
@@ -248,7 +246,7 @@ impl PublishedFacts {
                 FactSource::PerNode(column) => {
                     self.table[slot].data == per_node_slab(column, capacity, fact.elem().stride() as usize).0
                 }
-                FactSource::Derived(_) | FactSource::Scalar(_) | FactSource::BackHandler => true,
+                FactSource::Derived(_) | FactSource::Scalar(_) | FactSource::DerivedScalar { .. } => true,
             })
     }
 }

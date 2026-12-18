@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## System bar appearance follows the app's `color_scheme` scene fact
+
+- `SceneFact::ColorScheme` (`color_scheme`, `NV_COLOR_SCHEME_{NONE,LIGHT,DARK}`) publishes the app's outermost displayed `color-scheme` declaration (`nativeview_layout::outermost_color_scheme`, breadth first, re-derived only when tree structure, `color-scheme`/`display` words, overlays, or cascade rules change). Clean frames republish it with zero allocations.
+- Android Views (`NvSystemBars` in `NvSceneRenderer`) and Jetpack Compose (`NvSystemBarAppearance` in `NvSurface`) update status and navigation bar icon appearance from `color_scheme`, falling back to system night mode on `NONE`.
+- Apple hosts expose `NvAppleComponentHost.colorScheme` and `preferredStatusBarStyle` (iOS, calling `setNeedsStatusBarAppearanceUpdate` on the hosting `UIViewController` when the scheme changes); `hosts/ios-shell` forwards `preferredStatusBarStyle` from it, and SwiftUI (`NvSceneCanvasView`) applies `.preferredColorScheme(store.preferredColorScheme)`.
+- Flutter (`NvCanvasController.colorScheme` in `NvCanvasView`) wraps its canvas in `AnnotatedRegion<SystemUiOverlayStyle>`, falling back to `MediaQuery.maybePlatformBrightnessOf` on `NONE`.
+- Web (`DocumentColorScheme` on unscoped page surfaces; islands never touch document chrome) writes `color-scheme` on `<html>` and maintains a runtime-owned `<meta name="theme-color" data-nv-theme-color>` placed before authored metas, preferring the matching `<meta name="theme-color" media="(prefers-color-scheme: …)">` and falling back to `<body>`/`<html>` computed background color, releasing both on hide or unmount.
+
 ## Web reuses styles when mounting repeated rows
 
 - Within a commit, elements with matching style rows and context share their resolved classes. Custom Web table systems can opt in with `WebTableCaps::STYLE_BY_ROW` when their stylesheet hooks depend only on the documented inputs. `StyleSheetCache::resolve_node` and `resolve_node_with_active` return a shared `Rc<AppliedStyle>`.

@@ -8,6 +8,7 @@
 
 mod cascade_support;
 mod close_request;
+mod color_scheme;
 mod commit;
 mod events;
 mod focus_recovery;
@@ -53,6 +54,7 @@ use crate::{
 use crate::TaffyStoreLayout;
 
 pub use close_request::CloseRequestAction;
+pub use color_scheme::{color_scheme_inputs_touched, outermost_color_scheme};
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
 pub use focus_traversal::{
     FocusTraversalCtx, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraversalScratch,

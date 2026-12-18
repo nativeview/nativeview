@@ -514,4 +514,21 @@ class NvSceneCaptureTest {
         assertEquals(bg, state.at(0x1000002).box.backgroundFill)
         assertEquals(ColorSpaces.Bt2020, nvResolveBoxFill(state.at(0x1000002).box)!!.colorSpace)
     }
+
+    @Test
+    fun capturesColorSchemeFactAndResetsOnClear() {
+        val state = NvSceneState()
+        assertEquals(NvRuntimeAbi.COLOR_SCHEME_NONE, state.colorScheme)
+
+        val dark = TestScene(frameId = 1L).colorScheme(NvRuntimeAbi.COLOR_SCHEME_DARK)
+        capture(dark, NvResourceLookup.EMPTY, state)
+        assertEquals(NvRuntimeAbi.COLOR_SCHEME_DARK, state.colorScheme)
+
+        val light = TestScene(frameId = 2L).colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT)
+        capture(light, NvResourceLookup.EMPTY, state)
+        assertEquals(NvRuntimeAbi.COLOR_SCHEME_LIGHT, state.colorScheme)
+
+        state.clear()
+        assertEquals(NvRuntimeAbi.COLOR_SCHEME_NONE, state.colorScheme)
+    }
 }

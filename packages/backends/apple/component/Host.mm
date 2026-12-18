@@ -26,6 +26,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   CFTimeInterval _lastTick;
   /// Last reported scene acquisition failure (`SceneError` + 1, 0 = none): logged once per change.
   uint32_t _reportedSceneFailure;
+  /// The last frame's `color_scheme` scene fact (`NV_COLOR_SCHEME_*`).
+  uint32_t _colorScheme;
 }
 
 - (instancetype)initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter errorDomain:(NSString *)errorDomain {
@@ -526,12 +528,40 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [_reconciler syncFromScene:guard->reader()];
     _activeScene = nullptr;
     _reconciling = NO;
+    [self _applyColorScheme:guard->reader().facts().color_scheme()];
   }
   ++_syncGeneration;
   [self _settleOverlayFocusFrom:focusedBefore];
   [self _drainPendingScrollEvents];
   if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns();
   [self _armIdlePreallocObserver];
+}
+
+- (uint32_t)colorScheme { return _colorScheme; }
+
+#if !TARGET_OS_OSX
+- (UIStatusBarStyle)preferredStatusBarStyle {
+  switch (_colorScheme) {
+    case NV_COLOR_SCHEME_DARK: return UIStatusBarStyleLightContent;
+    case NV_COLOR_SCHEME_LIGHT: return UIStatusBarStyleDarkContent;
+    default: return UIStatusBarStyleDefault;
+  }
+}
+#endif
+
+/// Records the app's colour scheme and, on iOS, asks the view controller that owns the root view to
+/// re-query `preferredStatusBarStyle` (UIKit then asks the window's root controller chain).
+- (void)_applyColorScheme:(uint32_t)scheme {
+  if (scheme == _colorScheme) return;
+  _colorScheme = scheme;
+#if !TARGET_OS_OSX
+  for (UIResponder *r = [_adapter nvHostRootView]; r != nil; r = r.nextResponder) {
+    if ([r isKindOfClass:[UIViewController class]]) {
+      [(UIViewController *)r setNeedsStatusBarAppearanceUpdate];
+      break;
+    }
+  }
+#endif
 }
 
 /// Payload of resource `id` matching `expectedKind` (copied: it borrows the scene guard).

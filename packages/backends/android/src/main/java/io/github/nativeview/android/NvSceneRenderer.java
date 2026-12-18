@@ -65,6 +65,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
     private final List<View> desired = new ArrayList<>();
     private final NvScrollSync scrollSync = new NvScrollSync();
+    private final NvSystemBars systemBars = new NvSystemBars();
     /** Node indexes whose child list must be reconciled this frame ({@code relinkPass}: by index). */
     private int[] relink = new int[16];
     private int relinkCount;
@@ -192,6 +193,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             }
             if (prealloc.isClosed()) return;
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
+            systemBars.update(root, s.facts().colorScheme());
             scrollSync.applyScrollOffsets(this, s);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();

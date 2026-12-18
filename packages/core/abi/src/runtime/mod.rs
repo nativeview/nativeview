@@ -169,6 +169,12 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_LAYOUT_DIR_LTR: u8 = 0;
     /// `layout_direction` scene fact: resolved right-to-left layout direction (`Direction::Rtl`).
     pub const NV_LAYOUT_DIR_RTL: u8 = 1;
+    /// `color_scheme` scene fact: the app declares no colour scheme (system chrome follows the OS).
+    pub const NV_COLOR_SCHEME_NONE: u8 = 0;
+    /// `color_scheme` scene fact: the app is light (dark status-bar icons, `ColorScheme::Light`).
+    pub const NV_COLOR_SCHEME_LIGHT: u8 = 1;
+    /// `color_scheme` scene fact: the app is dark (light status-bar icons, `ColorScheme::Dark`).
+    pub const NV_COLOR_SCHEME_DARK: u8 = 2;
     /// Sentinel value in `NvSceneView::node_to_paragraph` meaning the node is not a paragraph root.
     #[nativeview_abi(hex)]
     pub const NV_PARAGRAPH_NONE: u32 = u32::MAX;

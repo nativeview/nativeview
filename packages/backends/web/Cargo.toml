@@ -52,6 +52,7 @@ web-sys = { workspace = true, features = [
     "FocusEvent",
     "FocusOptions",
     "HtmlElement",
+    "HtmlHeadElement",
     "HtmlInputElement",
     "HtmlOptionElement",
     "HtmlSelectElement",

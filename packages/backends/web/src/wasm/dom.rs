@@ -88,6 +88,9 @@ impl WebBackend {
         self.renderer.registry().reset();
         self.own_text.clear();
         self.stylesheet.release_palette_sheet();
+        if let Some(doc) = &self.doc {
+            self.document_color_scheme.release(doc);
+        }
         self.mount_root = None;
         self.doc = None;
     }
@@ -512,6 +515,10 @@ impl WebBackend {
         }
         // 9. Frame hooks observe the committed, styled DOM before the browser paints.
         self.renderer.registry().for_each_frame_hook(|sys| sys.after_live_commit(store, &self.live_elements));
+        // 10. The page surface's colour scheme styles the browser's own chrome.
+        if self.id_scope.is_none() {
+            self.document_color_scheme.sync(&doc, store, changes);
+        }
         core_muts + plugin_muts
     }
 

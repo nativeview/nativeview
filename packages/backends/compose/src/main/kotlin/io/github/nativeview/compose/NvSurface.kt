@@ -176,6 +176,7 @@ fun NvSurface(
     val surfaceBottomInWindowPx = remember { mutableIntStateOf(0) }
     NvWindowInsetsObserver(controller, surfaceBottomInWindowPx)
     val scene = controller.scene
+    NvSystemBarAppearance(scene.colorScheme)
     val root = scene.rootBox
     val hasModal = scene.topmostModal != 0
     // Back is intercepted when an overlay owns close requests or the runtime has a Back/KeyDown

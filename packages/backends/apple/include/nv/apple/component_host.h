@@ -32,6 +32,16 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 @property (nonatomic, readonly) BOOL isReconciling;
 @property (nonatomic, readonly) BOOL hasReplayedFrame0;
 
+/// The app's colour scheme, the `color_scheme` scene fact of the last frame (`NV_COLOR_SCHEME_*`:
+/// `NONE` when the app declares none). Hosts style the system chrome they own from it.
+@property (nonatomic, readonly) uint32_t colorScheme;
+#if !TARGET_OS_OSX
+/// The status bar style for `colorScheme`: light content over a dark app, dark content over a
+/// light one, `UIStatusBarStyleDefault` (follows the trait collection) when the app declares none.
+/// A view controller hosting the root view returns it from `preferredStatusBarStyle`; the host
+/// calls `setNeedsStatusBarAppearanceUpdate` on that controller when it changes.
+@property (nonatomic, readonly) UIStatusBarStyle preferredStatusBarStyle;
+#endif
 /// Raw `libnv_runtime` handle owned by this host (owner thread only; `NULL` after teardown).
 @property (nonatomic, readonly, nullable) NvRuntimeHandle runtimeHandle;
 /// Optional owner-thread hook invoked immediately before each frame tick.

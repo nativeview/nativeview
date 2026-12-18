@@ -229,6 +229,10 @@ class NvSceneState {
     var hasBackHandler: Boolean by mutableStateOf(false)
         private set
 
+    /** The `color_scheme` scene fact (`NvRuntimeAbi.COLOR_SCHEME_*`): the app's declared appearance. */
+    var colorScheme: Int by mutableIntStateOf(NvRuntimeAbi.COLOR_SCHEME_NONE)
+        internal set
+
     /**
      * The last frame's overlay snapshot (valid after the frame is released): the press check
      * ([OverlaySlab.pressOutcome]) every pointer DOWN runs against, on the owner (main) thread.
@@ -279,6 +283,7 @@ class NvSceneState {
         scrolled = emptySet()
         rootDisabled = false
         setOverlays(emptyList(), slab = null, topmostModal = 0, closeTarget = 0, hasBackHandler = false)
+        colorScheme = NvRuntimeAbi.COLOR_SCHEME_NONE
     }
 
     internal fun setRoot(box: NvBox, children: List<Int>, disabled: Boolean = false) {

@@ -227,6 +227,7 @@ object NvSceneCapture {
             s.facts().closeTarget(),
             s.facts().backHandler() != 0,
         )
+        into.colorScheme = s.facts().colorScheme()
         into.applyScrollOffsets(s)
         into.setFrame(s.frameId(), s.sceneEpoch())
     }

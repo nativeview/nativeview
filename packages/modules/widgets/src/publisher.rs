@@ -180,7 +180,8 @@ impl WidgetScenePublisher {
                 SceneFact::BoxKinds => per_node_bytes_fact(fact, &self.box_kinds, cap),
                 SceneFact::Focusable => per_node_bytes_fact(fact, &self.zero_u8_slab, cap),
                 SceneFact::LayoutDirection => per_node_bytes_fact(fact, &self.layout_direction, cap),
-                SceneFact::BackHandler => {
+                // A widget owns no Back handling and no system chrome to colour.
+                SceneFact::BackHandler | SceneFact::ColorScheme => {
                     self.fact_scalars[slot] = 0;
                     fact.entry(1, (&raw const self.fact_scalars[slot]).cast::<u8>())
                 }

@@ -76,6 +76,7 @@ public struct NvSceneCanvasView: View {
         }
         .nvCloseRequestKey { controller.forwardCloseKey(CloseRequestKey.escape, down: $0, repeat: $1) }
         .nvTabFocusKey { controller.handleTabKey(reverse: $0) }
+        .preferredColorScheme(store.preferredColorScheme)
         .accessibilityElement(children: .contain)
     }
 
@@ -196,5 +197,18 @@ struct NvSceneAccessibilityLayer: View {
         if element.isInteractive && !element.isTextField && element.role != .link { _ = result.insert(.isButton) }
         if !element.isInteractive && !element.isImage { _ = result.insert(.isStaticText) }
         return result
+    }
+}
+
+public extension NvSceneStore {
+    /// The app's declared colour scheme (`color_scheme` scene fact; `nil`: follow the OS).
+    var preferredColorScheme: ColorScheme? {
+        withTables { t in
+            switch t.scene.facts.colorScheme {
+            case nvColorSchemeLight: return .light
+            case nvColorSchemeDark: return .dark
+            default: return nil
+            }
+        } ?? nil
     }
 }

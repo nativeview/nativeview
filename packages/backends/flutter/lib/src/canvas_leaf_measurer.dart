@@ -111,7 +111,7 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
       return res.kind == OverlayPressKind.lightDismiss && !res.modalBarrier && closes.isNotEmpty;
     });
     if (shouldDismiss) {
-      final ts = timestampUs != 0 ? timestampUs : NvCanvasController._nowUs();
+      final ts = timestampUs != 0 ? timestampUs : _nowUs();
       dispatch(<RuntimeEvent>[
         for (final id in closes) RuntimeEvent.custom(id, 'close', flags: nvEventFlagNoBubble, timestampUs: ts),
       ]);
@@ -157,7 +157,7 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
       return i > 0 && !t.isDisplayNone(i) && t.wantsScrollPrepare(i) && !t.isSubtreeDisabled(i);
     });
     if (!subscribed) return false;
-    final ts = timestampUs != 0 ? timestampUs : NvCanvasController._nowUs();
+    final ts = timestampUs != 0 ? timestampUs : _nowUs();
     dispatch([RuntimeEvent.scrollPrepare(nodeId, x, y, width, height, timestampUs: ts)]);
     return true;
   }
@@ -257,3 +257,6 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
     }
   }
 }
+
+/// Event timestamps of every [NvCanvasController] dispatch (wall clock, microseconds).
+int _nowUs() => DateTime.now().microsecondsSinceEpoch;

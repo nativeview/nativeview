@@ -146,9 +146,9 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   return self;
 }
 
-// The status bar keeps UIKit's default style: dark glyphs in light appearance, light in dark, the
-// same appearance the runtime reports to the app (`prefers-color-scheme`). The shell's own
-// surfaces (shown before the app paints, and behind its error label) follow it too.
+// Status bar: the app's `color_scheme` fact (else the OS). Shell surfaces follow the OS appearance.
+- (UIStatusBarStyle)preferredStatusBarStyle { return self.componentView.nvHost.preferredStatusBarStyle; }
+
 - (void)viewDidLoad {
   [super viewDidLoad];
   if (self.surfaceId == 0u) self.surfaceId = NvAllocateIosSurfaceId();

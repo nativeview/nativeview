@@ -235,9 +235,30 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     );
   }
 
+  /// Light status / navigation bar icons over a dark app, dark icons over a light one; with no
+  /// declared scheme, the OS appearance ([MediaQuery.maybePlatformBrightnessOf]) decides.
+  static SystemUiOverlayStyle _systemBarStyle(BuildContext context, int scheme) {
+    final dark = switch (scheme) {
+      nvColorSchemeDark => true,
+      nvColorSchemeLight => false,
+      _ => MediaQuery.maybePlatformBrightnessOf(context) == Brightness.dark,
+    };
+    return dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    // The app's `color_scheme` styles the status and navigation bars this canvas lies under.
+    return ValueListenableBuilder<int>(
+      valueListenable: c.colorScheme,
+      builder: (context, scheme, child) =>
+          AnnotatedRegion<SystemUiOverlayStyle>(value: _systemBarStyle(context, scheme), child: child!),
+      child: _buildPopScope(c),
+    );
+  }
+
+  Widget _buildPopScope(NvCanvasController c) {
     return ValueListenableBuilder<int>(
       valueListenable: c.closeRequestTarget,
       builder: (context, target, child) => PopScope<Object?>(

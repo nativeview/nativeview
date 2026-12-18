@@ -269,6 +269,8 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) doc: Option<web_sys::Document>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) document_color_scheme: wasm::theme_color::DocumentColorScheme,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) layout_observer: wasm::layout_observer::LayoutObserver,
@@ -386,6 +388,7 @@ impl WebBackend {
             text_lane: Default::default(),
             #[cfg(target_arch = "wasm32")]
             doc: None,
+            #[cfg(target_arch = "wasm32")] document_color_scheme: Default::default(),
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]

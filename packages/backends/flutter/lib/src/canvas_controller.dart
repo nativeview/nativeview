@@ -19,6 +19,7 @@ import 'scroll_paging.dart';
 import 'table_dispatch.dart' show NvTableLeaf;
 import 'table_overlay.dart';
 
+part 'canvas_color_scheme.dart';
 part 'canvas_host_environment.dart';
 part 'canvas_leaf_measurer.dart';
 
@@ -179,6 +180,7 @@ class NvCanvasController extends ChangeNotifier {
       final (:closeTarget, :epoch) = withTree((t) => (closeTarget: t.s.facts.closeTarget, epoch: t.s.sceneEpoch));
       final effectiveBefore = _overlayFocus.onEpoch(epoch, focusedBefore);
       _closeRequestTarget.value = closeTarget;
+      _syncColorScheme();
       if (isDisposed) return;
       _settleOverlayFocus(effectiveBefore);
       if (isDisposed) return;
@@ -632,8 +634,6 @@ class NvCanvasController extends ChangeNotifier {
   void _report(Exception e, StackTrace st) {
     lastError = e; FlutterError.reportError(FlutterErrorDetails(exception: e, stack: st, library: 'nativeview_flutter'));
   }
-
-  static int _nowUs() => DateTime.now().microsecondsSinceEpoch;
 
   @override
   void dispose() {
