@@ -8,7 +8,7 @@ use nativeview_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
 };
 use nativeview_engine::semantics::SemanticStyleOracle;
-use nativeview_tables::snapshots::{
+use nativeview_engine::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nativeview_tables::tables::{

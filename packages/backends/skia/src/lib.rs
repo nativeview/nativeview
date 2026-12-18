@@ -145,7 +145,7 @@ pub use nativeview_tables::paint::{
     lerp_color_premul, sample_gradient_stops, BackgroundFill, GradientStop, LinearGradient,
     RadialGradient,
 };
-pub use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+pub use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nativeview_tables::tables::{BoxShadow, Display};
 pub use nativeview_tables::transform::Transform2D;
 pub use nativeview_tables::{RowPatch, StylePatchExt};

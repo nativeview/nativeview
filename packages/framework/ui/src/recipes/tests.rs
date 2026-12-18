@@ -10,7 +10,8 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, SemanticColor, StyleEnv, StyleSpec};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::tables::{Layout, Visual};
-use nativeview_tables::{TestIdExt, VisualSnapshot};
+use nativeview_engine::VisualSnapshot;
+use nativeview_tables::TestIdExt;
 use nativeview_view::{view, ReactiveSurface};
 
 use super::*;
@@ -75,7 +76,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         for rule in input_field.state_rules() {
             if rule.state == state {
                 saw_state = true;
-                nativeview_tables::apply_patch_to_visual(&rule.patch.patch, &mut vis);
+                nativeview_engine::apply_patch_to_visual(&rule.patch.patch, &mut vis);
             }
         }
         assert!(saw_state, "terminal input must retain {label} rules");
@@ -124,7 +125,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         for rule in trigger.state_rules() {
             if rule.state == InteractionState::FOCUS_VISIBLE {
                 saw_fv = true;
-                nativeview_tables::apply_patch_to_visual(&rule.patch.patch, &mut fv_vis);
+                nativeview_engine::apply_patch_to_visual(&rule.patch.patch, &mut fv_vis);
             }
         }
         assert!(saw_fv, "terminal select trigger must retain focus-visible rules");

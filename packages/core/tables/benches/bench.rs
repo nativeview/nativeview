@@ -14,10 +14,8 @@ mod native {
     use nativeview_abi::ColorRgba;
     use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, RowPatch, RowPatchView};
     use nativeview_tables::{
-        affine_concat, affine_map_point, apply_patch_view_to_layout,
-        apply_patch_view_to_layout_ext, apply_patch_view_to_visual, sample_gradient_stops,
-        transform_from_patch_view, GradientStop, LayoutExt, LayoutSnapshot, StylePatchExt,
-        Transform2D, VisualSnapshot,
+        affine_concat, affine_map_point, sample_gradient_stops, GradientStop, StylePatchExt,
+        Transform2D,
     };
 
     fn bench_row_patch_apply(c: &mut Criterion) {
@@ -44,19 +42,6 @@ mod native {
         let mut words_b = Vec::new();
         assert!(patch_b.write_words(&mut words_b));
         let view_b = RowPatchView::from_words(&words_b).expect("valid patch view");
-
-        c.bench_function("tables_row_patch_view_snapshots", |b| {
-            b.iter(|| {
-                let mut vis = VisualSnapshot::default();
-                let mut lay = LayoutSnapshot::default();
-                let mut ext = LayoutExt::default();
-                apply_patch_view_to_visual(black_box(view_a), &mut vis);
-                apply_patch_view_to_layout(black_box(view_a), &mut lay);
-                apply_patch_view_to_layout_ext(black_box(view_a), &mut ext);
-                let tf = transform_from_patch_view(black_box(view_a));
-                black_box((vis.background.to_u32(), lay.gap, ext.aspect_ratio, tf.is_some()))
-            });
-        });
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

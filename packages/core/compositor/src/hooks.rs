@@ -12,7 +12,7 @@ use nativeview_layout::{
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::RectShape;
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::TextAlign;
 use nativeview_tables::transform::Transform2D;
 

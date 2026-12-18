@@ -12,7 +12,7 @@ order: 2
 
 `resolve_node_role(store, id)` maps each `NodeId` to an `accesskit::Role` in a single place:
 
-1. `nativeview_tables::semantics::resolve_node_role` resolves explicit `Accessibility::role` (`AriaRole`) or implicit native roles.
+1. `nativeview_engine::semantics::resolve_node_role` resolves explicit `Accessibility::role` (`AriaRole`) or implicit native roles.
 2. If the node has a `TextInput` row, `text_input_role` refines generic or `AriaRole::TextBox` roles:
    - `secure()` or `InputKind::Password` → `Role::PasswordInput`
    - `multiline()` → `Role::MultilineTextInput`

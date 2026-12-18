@@ -2,15 +2,12 @@
 //! RTL logical inline edges, `compute_sticky_offset`, and table-generic `RowPatch` overlays.
 
 use nativeview_abi::{Dimension, EdgeInsets};
-use nativeview_tables::layout_ext::{
-    compute_sticky_offset, GridTrack,
-    LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
-};
-use nativeview_tables::snapshots::transform_from_patch;
-use nativeview_tables::tables::{Display, GridLayout, GridTracks};
-use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_store::NodeStore;
+use nativeview_tables::layout_ext::{
+    compute_sticky_offset, LayoutDirection, LogicalInlineEdges, PositionInsets,
+};
 use nativeview_tables::transform::{affine_concat, Transform2D};
+use nativeview_tables::{RowPatch, StylePatchExt};
 
 fn assert_close(actual: f32, expected: f32, eps: f32, label: &str) {
     assert!(
@@ -197,95 +194,4 @@ fn sticky_offset_clamps_before_during_and_after_containing_block() {
         compute_sticky_offset(item, container, viewport, (0.0, 480.0), insets),
         (0.0, 340.0)
     );
-}
-
-#[test]
-fn row_patch_merges_and_applies_extended_layout_and_transform() {
-    let mut store = NodeStore::new();
-    let (cols1, cols3) = {
-        let mut tx = store.tx();
-        let n1 = tx.create();
-        let n3 = tx.create();
-        tx.edit::<GridLayout>(n1)
-            .template_columns(Some(&GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(1)])));
-        tx.edit::<GridLayout>(n3)
-            .template_columns(Some(&GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(3)])));
-        let mut ch = nativeview_store::ChangeSet::default();
-        tx.commit_into(&mut ch);
-        (
-            store.row::<GridLayout>(n1).template_columns(),
-            store.row::<GridLayout>(n3).template_columns(),
-        )
-    };
-
-    let p1 = RowPatch::new()
-        .display_grid()
-        .grid_cols_id(cols1)
-        .flex_basis_px(120.0)
-        .aspect_ratio(16.0 / 9.0)
-        .position(PositionMode::Sticky)
-        .inset_top(Dimension::Points(12.0))
-        .direction(LayoutDirection::Rtl)
-        .padding_inline_start(16.0)
-        .translate(4.0, 8.0);
-    let p2 = RowPatch::new().grid_cols_id(cols3).scale(1.1);
-    let mut merged = p1;
-    merged.merge(&p2);
-
-    let mut ext = LayoutExt::default();
-    merged.apply_layout_ext_to(&mut ext);
-    assert_eq!(ext.display, Display::Grid);
-    assert_eq!(merged.get_res_id(GridLayout::TEMPLATE_COLUMNS), Some(cols3));
-    let view = store.resource::<GridTracks>(cols3).unwrap();
-    assert_eq!(
-        view.iter().collect::<Vec<_>>(),
-        vec![GridTrack::repeat_minmax_zero_fr(3)]
-    );
-    assert_eq!(ext.flex_basis, Dimension::Points(120.0));
-    assert_close(ext.aspect_ratio.unwrap(), 16.0 / 9.0, 1e-5, "aspect");
-    assert_eq!(ext.position, PositionMode::Sticky);
-    assert_eq!(ext.insets.top, Dimension::Points(12.0));
-    assert_eq!(ext.direction, Some(LayoutDirection::Rtl));
-    assert_eq!(ext.padding_inline.start, Some(16.0));
-    let tf = transform_from_patch(&merged).unwrap();
-    assert_eq!(tf.translate_x, 4.0);
-    assert_eq!(tf.translate_y, 8.0);
-    assert_eq!(tf.scale_x, 1.1);
-    assert_eq!(tf.scale_y, 1.1);
-}
-
-#[test]
-fn snapshots_apply_patch_propagates_padding_phys_x_for_owned_and_view() {
-    use nativeview_store::{FlatResource, RowPatchView};
-    use nativeview_tables::snapshots::{apply_patch_to_layout_ext, apply_patch_view_to_layout_ext};
-    use nativeview_tables::tables::Layout;
-
-    let mut patch = RowPatch::new();
-    patch
-        .set(Layout::PADDING_INLINE_LOGICAL, true)
-        .set(Layout::PADDING_LEFT, nativeview_store::Length::points(16.0))
-        .set(Layout::PADDING_PHYS_LEFT, 59.0)
-        .set(Layout::PADDING_PHYS_RIGHT, 12.0);
-
-    let mut ext_owned = LayoutExt::default();
-    apply_patch_to_layout_ext(&patch, &mut ext_owned);
-    assert_eq!(ext_owned.padding_inline.start, Some(16.0));
-    assert_eq!(ext_owned.padding_phys_x, (59.0, 12.0));
-    assert!(!ext_owned.is_default());
-
-    let mut words = Vec::new();
-    assert!(patch.write_words(&mut words));
-    let view = RowPatchView::from_words(&words).expect("valid patch view");
-    let mut ext_view = LayoutExt::default();
-    apply_patch_view_to_layout_ext(view, &mut ext_view);
-    assert_eq!(ext_view.padding_inline.start, Some(16.0));
-    assert_eq!(ext_view.padding_phys_x, (59.0, 12.0));
-
-    // Negative / non-finite values sanitize to 0.0 and overwrite prior insets cleanly.
-    let mut clear = RowPatch::new();
-    clear
-        .set(Layout::PADDING_PHYS_LEFT, f32::NAN)
-        .set(Layout::PADDING_PHYS_RIGHT, -8.0);
-    apply_patch_to_layout_ext(&clear, &mut ext_owned);
-    assert_eq!(ext_owned.padding_phys_x, (0.0, 0.0));
 }

@@ -3,7 +3,7 @@
 
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_tables::media::MediaEnv;
-use nativeview_tables::snapshots::VisualSnapshot as StyleProps;
+use nativeview_engine::snapshots::VisualSnapshot as StyleProps;
 use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::{

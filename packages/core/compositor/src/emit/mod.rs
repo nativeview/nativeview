@@ -8,7 +8,7 @@ use nativeview_layout::{
     StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, Position, Scroll, TextContent,
 };

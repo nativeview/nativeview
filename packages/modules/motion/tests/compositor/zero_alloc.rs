@@ -222,7 +222,7 @@ fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
     use nativeview_abi::ColorRgba;
     use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_motion::SpringSpec;
-    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_engine::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;
 
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
@@ -307,7 +307,7 @@ fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
 fn presence_exit_ticks_are_zero_alloc() {
     use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_motion::{update_presence_motion, ExitToken, FadeOut, SpringSpec};
-    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_engine::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;
 
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());

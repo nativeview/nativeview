@@ -13,10 +13,8 @@ use nativeview_tables::tables::{
     GridTracks, Layout as LayoutTable, Typography, Visual,
 };
 use nativeview_tables::{
-    affine_concat, affine_inverse_map_point, affine_map_point, apply_patch_view_to_layout,
-    apply_patch_view_to_layout_ext, apply_patch_view_to_visual, effective_text_color,
-    sample_normalized_stops, transform_from_patch_view, BackgroundFill, GradientStop, LayoutExt,
-    LayoutSnapshot, StylePatchExt, Transform2D, VisualSnapshot,
+    affine_concat, affine_inverse_map_point, affine_map_point, effective_text_color,
+    sample_normalized_stops, BackgroundFill, GradientStop, StylePatchExt, Transform2D,
 };
 
 use nativeview_test_support::count_allocs;
@@ -119,15 +117,6 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
                 let c = sample_normalized_stops(black_box(&stops), i as f32 / 7.0);
                 sum = sum.wrapping_add(u64::from(c.to_u32()));
             }
-
-            let mut vis = VisualSnapshot::default();
-            let mut lay = LayoutSnapshot::default();
-            let mut ext = LayoutExt::default();
-            apply_patch_view_to_visual(patch_view, &mut vis);
-            apply_patch_view_to_layout(patch_view, &mut lay);
-            apply_patch_view_to_layout_ext(patch_view, &mut ext);
-            let tf = transform_from_patch_view(patch_view);
-            sum = sum.wrapping_add(u64::from(vis.background.to_u32()) + u64::from(tf.is_some()));
 
             // Zero-alloc inherited text color walk + flat resource views from NodeStore.
             sum = sum.wrapping_add(u64::from(effective_text_color(&store, leaf).0));

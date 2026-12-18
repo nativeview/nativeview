@@ -121,6 +121,7 @@ pub mod profiler;
 pub mod runtime_app;
 pub mod semantics;
 pub use semantics::query as semantics_query;
+pub mod snapshots;
 pub mod store_backend;
 pub mod wake;
 pub mod tracker;
@@ -176,6 +177,11 @@ pub use persistence::{
 };
 pub use launch_props::LaunchProps;
 pub use profiler::{FrameProfiler, FrameTiming};
+pub use snapshots::{
+    apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
+    apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
+    paint_of_box, transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
+};
 
 /// Logical surface viewport dimensions and display scale factor.
 #[derive(Debug, Clone, Copy, PartialEq)]

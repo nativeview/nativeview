@@ -30,7 +30,7 @@ struct TestScMarker {
     #[effect(paint)]
     pub intensity: f32,
 }
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
     DebugId, Display, FlexDirection, GridLayout, GridTracks, Interaction, Isolation, Layout,
     Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Position, Scroll, StateRules,

@@ -8,7 +8,7 @@ use nativeview_engine::LayoutRect;
 use crate::projection::{authored_transform, ProjectionHandle, ProjectionLayout};
 use crate::{Motion, MotionPreference, ProjectionEngine};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 
 struct SkiaLayout<'a> {
@@ -187,7 +187,7 @@ mod tests {
     use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_engine::LayoutRect;
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
-    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_engine::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;
 
     use crate::compositor::MotionDriver;

@@ -6,7 +6,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_engine::semantics::is_subtree_closed_overlay;
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 
 use crate::SkiaBackend;

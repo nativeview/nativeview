@@ -230,21 +230,6 @@ pub fn visual_clips_overflow(v: &VisualRef<'_>) -> bool {
     v.overflow_x().clips() || v.overflow_y().clips()
 }
 
-/// `v` resolved for `id` (e.g. after state rules) with box paint dropped when `id` generates no
-/// box, so no pseudo-state can paint, fade, or cull a box-less node's subtree.
-#[inline]
-pub fn paint_of_box(
-    store: &nativeview_store::NodeStore,
-    id: nativeview_store::NodeId,
-    v: crate::snapshots::VisualSnapshot,
-) -> crate::snapshots::VisualSnapshot {
-    if generates_box(store, id) {
-        v
-    } else {
-        v.without_box_paint()
-    }
-}
-
 /// Returns `true` when `id` or any ancestor is excluded from layout, paint, hit-testing, and focus
 /// (`Layout::display == Display::None` or a closed [`Overlay`]).
 #[inline]

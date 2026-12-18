@@ -588,7 +588,7 @@ void test_scroll_priority_zero_modifier() {
 }
 
 void test_aria_role_precedence_all_combinations() {
-  // Exhaustive 2^3 parity test matching canonical Rust `nativeview_tables::semantics::resolve_node_role`:
+  // Exhaustive 2^3 parity test matching canonical Rust `nativeview_engine::semantics::resolve_node_role`:
   // Scroll > TextContent > Press(Button) > None.
   Harness h;
   CHECK(h.host != nullptr);

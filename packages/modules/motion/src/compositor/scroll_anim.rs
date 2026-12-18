@@ -10,7 +10,7 @@ use crate::{
     ScrollContainerGeometry, ScrollDrivenValues, ScrollSubjectGeometry,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::Transform;
 use nativeview_tables::transform::Transform2D;
 

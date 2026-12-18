@@ -88,7 +88,6 @@ pub mod media;
 pub mod paint;
 pub mod shape;
 pub mod test_id;
-pub mod snapshots;
 pub mod style;
 pub use style::ext as style_ext;
 pub use style::layers as style_layers;
@@ -136,11 +135,6 @@ pub use nativeview_store::{RowPatch, RowPatchView};
 pub use paint::{
     lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
     stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
-};
-pub use snapshots::{
-    apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
-    apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
-    transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};

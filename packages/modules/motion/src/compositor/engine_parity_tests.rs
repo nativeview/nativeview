@@ -17,7 +17,7 @@ use crate::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_tables::shape::RectShape;
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{register_core_tables, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 

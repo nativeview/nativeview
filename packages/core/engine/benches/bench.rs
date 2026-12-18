@@ -329,12 +329,49 @@ mod native {
         });
     }
 
+    fn bench_row_patch_view_snapshots(c: &mut Criterion) {
+        use nativeview_abi::ColorRgba;
+        use nativeview_engine::{
+            apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
+            transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
+        };
+        use nativeview_store::{FlatResource, RowPatch, RowPatchView};
+        use nativeview_tables::{LayoutExt, StylePatchExt};
+
+        nativeview_tables::tables::register_core_tables();
+        let patch = RowPatch::new()
+            .bg(ColorRgba::rgb(15, 23, 42))
+            .opacity(0.85)
+            .radius(8.0)
+            .flex_row()
+            .width_px(240.0)
+            .padding(16.0)
+            .rotate(12.0);
+        let mut words = Vec::new();
+        assert!(patch.write_words(&mut words));
+        let view = RowPatchView::from_words(&words).expect("valid patch view");
+
+        c.bench_function("engine_row_patch_view_snapshots", |b| {
+            b.iter(|| {
+                let mut vis = VisualSnapshot::default();
+                let mut lay = LayoutSnapshot::default();
+                let mut ext = LayoutExt::default();
+                apply_patch_view_to_visual(black_box(view), &mut vis);
+                apply_patch_view_to_layout(black_box(view), &mut lay);
+                apply_patch_view_to_layout_ext(black_box(view), &mut ext);
+                let tf = transform_from_patch_view(black_box(view));
+                black_box((vis.background.to_u32(), lay.gap, ext.aspect_ratio, tf.is_some()))
+            });
+        });
+    }
+
     criterion_group!(
         benches,
         bench_persistence,
         bench_input_chain,
         bench_loader_staging,
-        bench_semantics_queries
+        bench_semantics_queries,
+        bench_row_patch_view_snapshots
     );
 }
 

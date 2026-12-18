@@ -1,7 +1,7 @@
 //! Value-type layout/visual snapshots and visibility helpers over `NodeStore`.
 
 use nativeview_abi::ColorRgba;
-use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};
 use nativeview_tables::tables::{Layout as NvLayout, Typography, Visual};
 use nativeview_store::{Length, NodeId, NodeStore};
 

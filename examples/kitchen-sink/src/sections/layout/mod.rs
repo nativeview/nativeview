@@ -3,12 +3,12 @@
 
 pub mod observer;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify, KeyboardInsetFlags};
 use nativeview_interop::traits::{use_trait, SafeAreaInsets};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
-use nativeview_tables::{ContainerQuery, FlexWrap, KeyboardInsetFlags, StylePatchExt};
+use nativeview_tables::{ContainerQuery, FlexWrap, StylePatchExt};
 use nativeview_ui::{
     effective_bottom_inset, use_keyboard_insets, use_theme, Accordion, AccordionItem, Badge,
     BadgeVariant, Button, ButtonSize, ButtonVariant, Collapsible, Input, KeyboardAvoidingView,

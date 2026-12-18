@@ -302,9 +302,9 @@ impl Default for EffectNode {
     }
 }
 
-/// Computes the outline part of `EffectNode::paint_outset_px` from a resolved [`nativeview_tables::snapshots::VisualSnapshot`].
+/// Computes the outline part of `EffectNode::paint_outset_px` from a resolved [`nativeview_engine::snapshots::VisualSnapshot`].
 #[inline]
-pub fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot) -> u16 {
+pub fn outline_outset_px_of(style: &nativeview_engine::snapshots::VisualSnapshot) -> u16 {
     if style.outline_color.a == 0 {
         return 0;
     }

@@ -8,7 +8,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_layout::{GestureEngine, PointerResolution, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
-use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};
 
 use crate::HeadlessBackend;
 

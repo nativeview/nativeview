@@ -16,7 +16,7 @@ use crate::{
     StartingPose, Transitions,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::transform::Transform2D;
 

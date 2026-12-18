@@ -1,7 +1,7 @@
 //! Safe scalar, premultiplied-color, [`VisualSnapshot`], and [`Transform2D`] interpolation.
 
 use nativeview_abi::ColorRgba;
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 
 use crate::table::TransitionProperty;

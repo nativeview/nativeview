@@ -111,7 +111,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         &mut self,
         rect: LayoutRect,
         radius: f32,
-        style: &nativeview_tables::snapshots::VisualSnapshot,
+        style: &nativeview_engine::snapshots::VisualSnapshot,
         border_shape: Option<&BoxShape>,
     ) {
         if style.outline_color.a == 0 {
@@ -161,7 +161,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         &mut self,
         id: NodeId,
         rect: LayoutRect,
-        style: &nativeview_tables::snapshots::VisualSnapshot,
+        style: &nativeview_engine::snapshots::VisualSnapshot,
         hidden: bool,
         clip_bounds: LayoutRect,
         any_tf: bool,

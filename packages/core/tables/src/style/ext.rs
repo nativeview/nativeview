@@ -9,11 +9,7 @@ use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection,
 use nativeview_store::{GridLine, Length, ResourceId, Rgba, RowPatch};
 
 use crate::interaction::CursorKind;
-use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, LayoutExt, PositionMode};
-use crate::snapshots::{
-    apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual, LayoutSnapshot,
-    VisualSnapshot,
-};
+use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionMode};
 use crate::style_layers::dim_to_length;
 use crate::tables::{
     AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction,
@@ -614,23 +610,6 @@ pub trait StylePatchExt: Sized {
             .set(Transform::ORIGIN_X, if ox.is_finite() { ox } else { 0.5 })
             .set(Transform::ORIGIN_Y, if oy.is_finite() { oy } else { 0.5 });
         self
-    }
-    // --- Snapshot application ---
-
-    /// Overlays visual and typography patches onto `style`.
-    #[inline]
-    fn apply_style_to(&self, style: &mut VisualSnapshot) { apply_patch_to_visual(self.row_patch(), style); }
-    /// Overlays core layout patches onto `layout`.
-    #[inline]
-    fn apply_layout_to(&self, layout: &mut LayoutSnapshot) { apply_patch_to_layout(self.row_patch(), layout); }
-    /// Overlays extended layout patches onto `ext`.
-    #[inline]
-    fn apply_layout_ext_to(&self, ext: &mut LayoutExt) { apply_patch_to_layout_ext(self.row_patch(), ext); }
-    /// Overlays both layout and visual patches onto `layout` and `style`.
-    #[inline]
-    fn apply_to(&self, layout: &mut LayoutSnapshot, style: &mut VisualSnapshot) {
-        self.apply_layout_to(layout);
-        self.apply_style_to(style);
     }
 }
 

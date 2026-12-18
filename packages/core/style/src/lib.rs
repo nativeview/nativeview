@@ -179,7 +179,7 @@ use nativeview_tables::tables::{
     TextDecoration, TextTransform, TouchAction, UserSelect, HitOutset, Visibility, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
-use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
+use nativeview_engine::{LayoutSnapshot, VisualSnapshot};
 
 /// Concise alias for [`TypedStyle`].
 pub type Style = TypedStyle;

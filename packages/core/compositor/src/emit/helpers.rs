@@ -4,7 +4,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{BoxShadow, CornerCurve, OutlineOuterBox};
 
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};

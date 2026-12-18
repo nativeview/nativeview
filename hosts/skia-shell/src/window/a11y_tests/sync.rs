@@ -341,7 +341,7 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
         fn set_reduce_animations(&mut self, _: bool) -> bool {
             false
         }
-        fn apply_visual(&self, node: NodeId, style: &mut nativeview_tables::snapshots::VisualSnapshot) {
+        fn apply_visual(&self, node: NodeId, style: &mut nativeview_engine::snapshots::VisualSnapshot) {
             if node == self.target {
                 style.opacity = self.opacity;
             }

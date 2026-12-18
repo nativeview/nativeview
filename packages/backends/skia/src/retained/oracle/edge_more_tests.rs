@@ -9,7 +9,7 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSlot};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, DebugId, FlexDirection, Layout, Overflow, Overlay,
     OverlayFlags, OverlayLayer, OverlayPlacement, Position, TextContent, Typography, Visibility,

@@ -4,7 +4,7 @@ pub(crate) mod overrides;
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 
-/// Typed bitmask tracking [`nativeview_tables::LayoutSnapshot`] fields set on a [`crate::TypedStyle`]
+/// Typed bitmask tracking [`nativeview_engine::LayoutSnapshot`] fields set on a [`crate::TypedStyle`]
 /// or overridden by a standalone layout modifier.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -111,7 +111,7 @@ impl Not for LayoutMask {
     }
 }
 
-/// Typed bitmask tracking [`nativeview_tables::VisualSnapshot`] fields set on a [`crate::TypedStyle`]
+/// Typed bitmask tracking [`nativeview_engine::VisualSnapshot`] fields set on a [`crate::TypedStyle`]
 /// or overridden by a standalone visual/typography modifier.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

@@ -104,7 +104,7 @@ pub use nativeview_tables::layout_ext::{
     GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
 };
 pub use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-pub use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+pub use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nativeview_tables::tables::Display;
 pub use nativeview_tables::{RowPatch, StylePatchExt};
 pub use nativeview_layout::{layout_snapshot_of, visual_snapshot_of};

@@ -5,7 +5,7 @@ use nativeview_compositor::{CompositorFrameHook, TargetsOf};
 use crate::value::{CompletionCallback, MotionChannel, MotionValueArena};
 use crate::{MotionPreference, MotionValues};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 
 /// [`CompositorFrameHook`] advancing a [`MotionValues`] arena and overriding the painted properties of

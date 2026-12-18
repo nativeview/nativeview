@@ -3,13 +3,11 @@
 
 use std::mem::{align_of, offset_of, size_of};
 
-use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_abi::ColorRgba;
 use nativeview_tables::media::{
-    ColorScheme, FlexWrap, MediaEnv, MediaPointer, MediaQuery, Overflow, ResponsiveRule, RowPatch,
-    TextAlign, MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION,
-    MEDIA_FLAG_REDUCED_MOTION_VAL,
+    ColorScheme, MediaEnv, MediaPointer, MediaQuery, RowPatch, MEDIA_FLAG_HAS_MAX_WIDTH,
+    MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
 };
-use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 use nativeview_tables::tables::{Layout, Typography, Visual};
 use nativeview_tables::StylePatchExt;
 
@@ -93,76 +91,8 @@ fn size_class_and_custom_breakpoints_partition_widths_with_zero_gap_or_overlap()
 }
 
 #[test]
-fn responsive_row_patch_applies_all_26_fields() {
-    assert!(RowPatch::new().is_empty());
-
-    let full_patch = RowPatch::new()
-        .flex_direction(FlexDirection::RowReverse)
-        .justify_content(FlexJustify::SpaceBetween)
-        .align_items(FlexAlign::Baseline)
-        .flex_grow(2.5)
-        .flex_shrink(0.5)
-        .gap(14.0)
-        .width_pct(75.0)
-        .height_px(420.0)
-        .min_width_px(320.0)
-        .max_width_px(1200.0)
-        .min_height(Dimension::Auto)
-        .max_height(Dimension::Percent(90.0))
-        .padding_insets(EdgeInsets { top: 4.0, right: 8.0, bottom: 12.0, left: 16.0 })
-        .margin_xy(20.0, 10.0)
-        .bg(ColorRgba::rgba(15, 23, 42, 240))
-        .color(ColorRgba::rgb(248, 250, 252))
-        .border(2.0, ColorRgba::rgb(59, 130, 246))
-        .radius(12.0)
-        .opacity(0.92)
-        .font_size(18.5)
-        .z_index(42)
-        .flex_wrap(FlexWrap::Wrap)
-        .overflow(Overflow::Auto)
-        .text_align(TextAlign::Center)
-        .font_weight(700);
-    assert!(!full_patch.is_empty());
-
-    let rule = ResponsiveRule::new(MediaQuery::expanded(), full_patch);
-    assert_eq!(rule.query, MediaQuery::expanded());
-
-    let mut layout = LayoutSnapshot::default();
-    let mut style = VisualSnapshot::default();
-    rule.patch.apply_to(&mut layout, &mut style);
-
-    assert_eq!(layout.flex_direction, FlexDirection::RowReverse);
-    assert_eq!(layout.justify_content, FlexJustify::SpaceBetween);
-    assert_eq!(layout.align_items, FlexAlign::Baseline);
-    assert_eq!(layout.flex_grow, 2.5);
-    assert_eq!(layout.flex_shrink, 0.5);
-    assert_eq!(layout.gap, 14.0);
-    assert_eq!(layout.width, Dimension::Percent(75.0));
-    assert_eq!(layout.height, Dimension::Points(420.0));
-    assert_eq!(layout.min_width, Dimension::Points(320.0));
-    assert_eq!(layout.max_width, Dimension::Points(1200.0));
-    assert_eq!(layout.min_height, Dimension::Auto);
-    assert_eq!(layout.max_height, Dimension::Percent(90.0));
-    assert_eq!(layout.padding, EdgeInsets { top: 4.0, right: 8.0, bottom: 12.0, left: 16.0 });
-    assert_eq!(layout.margin, EdgeInsets::symmetric(10.0, 20.0));
-    assert_eq!(style.background, ColorRgba::rgba(15, 23, 42, 240));
-    assert_eq!(style.text_color, ColorRgba::rgb(248, 250, 252));
-    assert_eq!(style.border_width, 2.0);
-    assert_eq!(style.border_color, ColorRgba::rgb(59, 130, 246));
-    assert_eq!(style.border_radius, 12.0);
-    assert_eq!(style.opacity, 0.92);
-    assert_eq!(style.font_size, 18.5);
-    assert_eq!(style.z_index, Some(nativeview_abi::ZIndex(42)));
-    assert_eq!(rule.patch.get_prop(Layout::FLEX_WRAP), Some(FlexWrap::Wrap));
-    assert_eq!(rule.patch.get_prop(Visual::OVERFLOW_X), Some(Overflow::Auto));
-    assert_eq!(rule.patch.get_prop(Typography::TEXT_ALIGN), Some(TextAlign::Center));
-    assert_eq!(rule.patch.get_prop(Typography::FONT_WEIGHT), Some(700));
-}
-
-#[test]
 fn single_side_padding_and_margin_helpers_preserve_unrelated_edges_and_logical_state() {
     use nativeview_store::Length;
-    use nativeview_tables::layout_ext::LayoutExt;
 
     // Single-side vertical padding leaves other edges and PADDING_INLINE_LOGICAL untouched.
     let pb = RowPatch::new().padding_bottom(24.0);
@@ -197,26 +127,6 @@ fn single_side_padding_and_margin_helpers_preserve_unrelated_edges_and_logical_s
     assert_eq!(pr.get_prop(Layout::PADDING_LEFT), None);
     assert_eq!(pr.get_prop(Layout::PADDING_INLINE_LOGICAL), Some(false));
 
-    // Overlaying single-side patches onto a snapshot preserves untouched edges.
-    let mut snap = LayoutSnapshot::default();
-    RowPatch::new().padding_insets(EdgeInsets { top: 4.0, right: 8.0, bottom: 12.0, left: 16.0 }).apply_layout_to(&mut snap);
-    RowPatch::new().padding_bottom(32.0).apply_layout_to(&mut snap);
-    assert_eq!(snap.padding, EdgeInsets { top: 4.0, right: 8.0, bottom: 32.0, left: 16.0 });
-    RowPatch::new().padding_x(20.0).apply_layout_to(&mut snap);
-    assert_eq!(snap.padding, EdgeInsets { top: 4.0, right: 20.0, bottom: 32.0, left: 20.0 });
-    RowPatch::new().padding_top(10.0).apply_layout_to(&mut snap);
-    assert_eq!(snap.padding, EdgeInsets { top: 10.0, right: 20.0, bottom: 32.0, left: 20.0 });
-
-    // Sanitization: negative / non-finite padding clamps to 0.0; negative margin is preserved.
-    let bad_pad = RowPatch::new()
-        .padding_top(-5.0)
-        .padding_right(f32::NAN)
-        .padding_bottom(f32::INFINITY)
-        .padding_left(f32::NEG_INFINITY);
-    let mut bad_snap = LayoutSnapshot::default();
-    bad_pad.apply_layout_to(&mut bad_snap);
-    assert_eq!(bad_snap.padding, EdgeInsets::all(0.0));
-
     let neg_mar = RowPatch::new()
         .margin_top(-6.0)
         .margin_bottom(14.0)
@@ -229,19 +139,10 @@ fn single_side_padding_and_margin_helpers_preserve_unrelated_edges_and_logical_s
     assert_eq!(RowPatch::new().margin_y(10.0).get_prop(Layout::MARGIN_INLINE_LOGICAL), None);
     assert_eq!(RowPatch::new().margin_left(f32::NAN).get_prop(Layout::MARGIN_LEFT), Some(Length::points(0.0)));
 
-    // Logical-to-physical override clears inline flags & LayoutExt; vertical preserves logical state.
     let mut merged = RowPatch::new().padding_inline_start(20.0).margin_inline_end(12.0);
     merged.merge(&RowPatch::new().padding_bottom(10.0).margin_top(4.0));
     assert_eq!(merged.get_prop(Layout::PADDING_INLINE_LOGICAL), Some(true));
     assert_eq!(merged.get_prop(Layout::MARGIN_INLINE_LOGICAL), Some(true));
-    let mut ext = LayoutExt::default();
-    merged.apply_layout_ext_to(&mut ext);
-    assert_eq!(ext.padding_inline.start, Some(20.0));
-    assert_eq!(ext.margin_inline.end, Some(12.0));
-
-    RowPatch::new().padding_left(8.0).margin_right(6.0).apply_layout_ext_to(&mut ext);
-    assert_eq!(ext.padding_inline.start, None);
-    assert_eq!(ext.margin_inline.end, None);
 }
 
 #[test]
@@ -284,14 +185,6 @@ fn promoted_style_patch_ext_helpers_round_trip_through_nodestore() {
         .scale_x(1.25)
         .scale_y(0.75)
         .transform_origin(0.25, 0.75);
-
-    let mut snap = LayoutSnapshot::default();
-    patch.apply_layout_to(&mut snap);
-    assert_eq!(snap.align_self, AlignSelf::Center);
-    assert_eq!(snap.flex_grow, 2.0);
-    assert_eq!(snap.flex_shrink, 1.0);
-    assert_eq!(snap.min_width, Dimension::Percent(25.0));
-    assert_eq!(snap.max_height, Dimension::Percent(80.0));
 
     let mut words = Vec::new();
     assert!(patch.write_words(&mut words));

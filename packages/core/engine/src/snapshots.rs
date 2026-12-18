@@ -6,11 +6,12 @@ use nativeview_abi::{
 };
 use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
-use crate::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
-use crate::tables::{
-    AlignSelf, ColorSchemeHint, CornerCurve, Direction, GridItem, Layout, Transform, Typography, Visual,
+use nativeview_tables::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
+use nativeview_tables::tables::{
+    generates_box, AlignSelf, ColorSchemeHint, CornerCurve, Direction, GridItem, Layout,
+    Transform, Typography, Visual,
 };
-use crate::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 /// Resolved value-type snapshot of core visual + typography properties (used by motion
 /// interpolation and pseudo-state resolution; derived directly from `NodeStore` word tables).
@@ -499,4 +500,19 @@ pub fn apply_patch_to_layout_ext(patch: &RowPatch, ext: &mut LayoutExt) {
 #[inline]
 pub fn transform_from_patch(patch: &RowPatch) -> Option<Transform2D> {
     transform_from(patch)
+}
+
+/// `v` resolved for `id` (e.g. after state rules) with box paint dropped when `id` generates no
+/// box, so no pseudo-state can paint, fade, or cull a box-less node's subtree.
+#[inline]
+pub fn paint_of_box(
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
+    v: VisualSnapshot,
+) -> VisualSnapshot {
+    if generates_box(store, id) {
+        v
+    } else {
+        v.without_box_paint()
+    }
 }
