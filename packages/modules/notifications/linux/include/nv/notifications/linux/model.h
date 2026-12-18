@@ -46,6 +46,13 @@ static inline int nv_linux_str_eq(NvNotifCStr a, const uint8_t* ptr, size_t len)
   return a.len == len && (len == 0u || memcmp(a.ptr, ptr, len) == 0);
 }
 
+/* Tables of `count` entries, `stride` bytes apart, that each start with an `NvLinuxOwnedRequest`
+ * (the delivered tracker and the schedule). `find` returns the index of the entry whose request
+ * id is `id`, or -1; `free_all` releases every entry's request. */
+long nv_linux_owned_find(const void* entries, size_t count, size_t stride, const uint8_t* id,
+                         size_t id_len);
+void nv_linux_owned_free_all(void* entries, size_t count, size_t stride);
+
 /* ---- Delivered tracker (tracker.c) --------------------------------------------------------- */
 
 #define NV_LINUX_TRACKER_CAP ((size_t)NV_MAX_NOTIFICATION_PENDING_LIST)

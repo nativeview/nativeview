@@ -7,10 +7,7 @@
 #include <string.h>
 
 long nv_linux_tracker_find(const NvLinuxTracker* t, const uint8_t* id, size_t id_len) {
-  for (size_t i = 0u; i < t->count; ++i) {
-    if (nv_linux_str_eq(t->entries[i].owned.req.id, id, id_len)) return (long)i;
-  }
-  return -1;
+  return nv_linux_owned_find(t->entries, t->count, sizeof(t->entries[0]), id, id_len);
 }
 
 long nv_linux_tracker_find_server(const NvLinuxTracker* t, uint32_t server_id) {
@@ -62,7 +59,7 @@ int nv_linux_tracker_upsert(
 }
 
 void nv_linux_tracker_clear(NvLinuxTracker* t) {
-  for (size_t i = 0u; i < t->count; ++i) nv_linux_request_free(&t->entries[i].owned);
+  nv_linux_owned_free_all(t->entries, t->count, sizeof(t->entries[0]));
   t->count = 0u;
 }
 

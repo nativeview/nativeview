@@ -1,6 +1,7 @@
 /* Owned, sanitized deep copies of `NvNotifCShowRequest` (pure C11). */
 #include <nv/notifications/linux/model.h>
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -174,4 +175,21 @@ void nv_linux_request_free(NvLinuxOwnedRequest* r) {
   if (r == NULL) return;
   free(r->blob);
   memset(r, 0, sizeof(*r));
+}
+
+_Static_assert(offsetof(NvLinuxTracked, owned) == 0u, "tracker entries start with their request");
+_Static_assert(offsetof(NvLinuxPending, owned) == 0u, "schedule entries start with their request");
+
+long nv_linux_owned_find(const void* entries, size_t count, size_t stride, const uint8_t* id,
+                         size_t id_len) {
+  const unsigned char* at = (const unsigned char*)entries;
+  for (size_t i = 0u; i < count; ++i, at += stride) {
+    if (nv_linux_str_eq(((const NvLinuxOwnedRequest*)at)->req.id, id, id_len)) return (long)i;
+  }
+  return -1;
+}
+
+void nv_linux_owned_free_all(void* entries, size_t count, size_t stride) {
+  unsigned char* at = (unsigned char*)entries;
+  for (size_t i = 0u; i < count; ++i, at += stride) nv_linux_request_free((NvLinuxOwnedRequest*)at);
 }
