@@ -340,6 +340,13 @@ pub fn resolve_items_topological(
     Ok(out)
 }
 
+/// Case-insensitive identity of a registry item name or spec (`visited` / `visiting` key).
+fn registry_key(name: &str) -> String {
+    let mut key = name.to_owned();
+    key.make_ascii_lowercase();
+    key
+}
+
 fn visit_spec(
     spec: &str,
     registries: &BTreeMap<String, RegistryTarget>,
@@ -348,7 +355,7 @@ fn visit_spec(
     visiting: &mut Vec<String>,
     out: &mut Vec<RegistryItem>,
 ) -> Result<(), String> {
-    let key = spec.trim().to_ascii_lowercase();
+    let key = registry_key(spec.trim());
     if visited.contains(&key) {
         return Ok(());
     }
@@ -361,7 +368,7 @@ fn visit_spec(
         visit_spec(dep, registries, project_root, visited, visiting, out)?;
     }
     visiting.pop();
-    if visited.insert(item.name.to_ascii_lowercase()) {
+    if visited.insert(registry_key(&item.name)) {
         visited.insert(key);
         out.push(item);
     }

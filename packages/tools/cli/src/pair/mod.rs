@@ -303,6 +303,14 @@ impl<A: PairedApp> PairSession<A> {
         self.render_and_broadcast_with_kind(force, false)
     }
 
+    /// Re-sends the paired host's environment to a freshly reloaded app (it starts without it),
+    /// then renders and broadcasts a keyframe.
+    fn render_reloaded_app(&mut self) -> Result<bool, String> {
+        let _ = self.window_state.rearm();
+        let _ = self.deliver_window_state();
+        self.render_and_broadcast_with_kind(true, true)
+    }
+
     fn render_and_broadcast_with_kind(
         &mut self,
         force: bool,
@@ -404,12 +412,7 @@ impl<A: PairedApp> PairSession<A> {
                         }
                     }
                     PairControlMsg::DylibReload { generation, path } => match self.app.reload(&path) {
-                        Ok(_) => match {
-                            // The reloaded app starts without the paired host's environment.
-                            let _ = self.window_state.rearm();
-                            let _ = self.deliver_window_state();
-                            self.render_and_broadcast_with_kind(true, true)
-                        } {
+                        Ok(_) => match self.render_reloaded_app() {
                             Ok(broadcasted) => {
                                 let wire_seq = if broadcasted {
                                     outcome.frames_broadcast += 1;

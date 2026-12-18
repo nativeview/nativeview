@@ -378,7 +378,8 @@ fn companion_daemon_reuse_only_runs_without_conflicting_startup_flags() {
     with_device_and_target.device = Some("iPhone 16 Pro".to_owned());
     assert!(can_reuse_running_daemon_for_companion(&with_device_and_target));
 
-    let conflicts: Vec<(&str, Box<dyn Fn(&mut DevOptions)>)> = vec![
+    type Conflict = (&'static str, Box<dyn Fn(&mut DevOptions)>);
+    let conflicts: Vec<Conflict> = vec![
         ("--skia", Box::new(|o| o.skia = true)),
         ("--shell", Box::new(|o| o.shell = Some("macos".to_owned()))),
         ("--web", Box::new(|o| o.web = true)),

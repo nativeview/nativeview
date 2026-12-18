@@ -109,13 +109,12 @@ pub(crate) fn cmd_mcp(opts: McpOptions) {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_jsonrpc_line(trimmed, &mut backend) {
-            if serde_json::to_writer(&mut out, &reply).is_err()
+        if let Some(reply) = handle_jsonrpc_line(trimmed, &mut backend)
+            && (serde_json::to_writer(&mut out, &reply).is_err()
                 || out.write_all(b"\n").is_err()
-                || out.flush().is_err()
-            {
-                break;
-            }
+                || out.flush().is_err())
+        {
+            break;
         }
     }
 }
@@ -136,9 +135,7 @@ fn handle_jsonrpc_line(line: &str, backend: &mut dyn McpBackend) -> Option<Value
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
 
     // Notifications (no `id`) receive no response per JSON-RPC 2.0.
-    let Some(req_id) = id else {
-        return None;
-    };
+    let req_id = id?;
 
     match method {
         "initialize" => Some(json!({

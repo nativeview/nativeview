@@ -5,8 +5,7 @@
 mod mode;
 
 pub(crate) use mode::{
-    default_desktop_shell_for_os, resolve_dev_mode_for_os, validate_desktop_shell_for_host_os,
-    DevLaunchTarget, ResolvedDevMode,
+    resolve_dev_mode_for_os, validate_desktop_shell_for_host_os, DevLaunchTarget,
 };
 
 use std::path::{Path, PathBuf};

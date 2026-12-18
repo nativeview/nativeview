@@ -77,7 +77,7 @@ fn cli_parses_features_no_default_wire_and_size_opt_on_build_and_run() {
     .expect("parse nv build flags")
     .command
     {
-        Commands::Build { release, dry_run, profile_args, .. } => {
+        Commands::Build(crate::BuildArgs { release, dry_run, profile_args, .. }) => {
             assert!(release);
             assert!(dry_run);
             assert_eq!(profile_args.features, vec!["foo", "bar", "baz"]);
@@ -103,7 +103,7 @@ fn cli_parses_features_no_default_wire_and_size_opt_on_build_and_run() {
     .expect("parse nv run flags")
     .command
     {
-        Commands::Run { release, dry_run, profile_args, .. } => {
+        Commands::Run(crate::RunArgs { release, dry_run, profile_args, .. }) => {
             assert!(release);
             assert!(dry_run);
             assert_eq!(profile_args.features, vec!["alpha", "beta"]);

@@ -450,7 +450,7 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
     .unwrap()
     .command
     {
-        Commands::Xcframework {
+        Commands::Xcframework(crate::XcframeworkArgs {
             targets,
             package,
             lib_name,
@@ -459,7 +459,7 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
             headers,
             target_dir,
             dry_run,
-        } => {
+        }) => {
             assert_eq!(targets, vec!["tvos", "tvos-sim"]);
             assert_eq!(package, "nativeview-example-kitchen-sink");
             assert!(lib_name.is_none());
@@ -489,7 +489,7 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
     .unwrap()
     .command
     {
-        Commands::Xcframework {
+        Commands::Xcframework(crate::XcframeworkArgs {
             targets,
             package,
             lib_name,
@@ -498,7 +498,7 @@ fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
             headers,
             target_dir,
             dry_run,
-        } => {
+        }) => {
             let opts = XcframeworkOptions {
                 targets,
                 package,

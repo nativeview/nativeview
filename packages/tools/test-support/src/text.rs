@@ -60,6 +60,7 @@ pub fn subtree_text(store: &NodeStore, id: NodeId, scope: TextScope) -> String {
 ///
 /// # Panics
 /// When no live node carries `test_id`.
+#[expect(clippy::panic, reason = "test helper: a missing `test_id` is the calling test's failure")]
 pub fn test_id_text(store: &NodeStore, test_id: &str, scope: TextScope) -> String {
     let id = store
         .find_by_test_id(test_id)

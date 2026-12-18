@@ -382,7 +382,7 @@ pub(crate) fn submit_ios_build_to_app_store(
     submit_ios_build_with_transport(
         &mut transport,
         || mint_asc_jwt(auth, unix_now_secs()),
-        |d| thread::sleep(d),
+        thread::sleep,
         req,
     )
 }

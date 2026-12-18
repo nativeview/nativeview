@@ -97,7 +97,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Build {
+        Commands::Build(crate::BuildArgs {
             app_path,
             package,
             target,
@@ -109,7 +109,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             sdk_root,
             dry_run,
             ..
-        } => {
+        }) => {
             assert_eq!(app_path, Some(PathBuf::from("packages/modules/camera/example")));
             assert!(package.is_none());
             assert_eq!(target.as_deref(), Some("macos"));
@@ -137,13 +137,13 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Build {
+        Commands::Build(crate::BuildArgs {
             app_path,
             target,
             platforms,
             dry_run,
             ..
-        } => {
+        }) => {
             assert_eq!(app_path, Some(PathBuf::from("examples/embed-card")));
             assert_eq!(target.as_deref(), Some("rn-pkg"));
             assert_eq!(platforms.as_deref(), Some("ios-sim,android"));
@@ -168,14 +168,14 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Run {
+        Commands::Run(crate::RunArgs {
             target,
             device,
             headless,
             pair_uri,
             dry_run,
             ..
-        } => {
+        }) => {
             assert_eq!(target.as_deref(), Some("ios-sim"));
             assert_eq!(device.as_deref(), Some("iPhone 16 Pro"));
             assert!(headless);
@@ -215,7 +215,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Build { signing, dry_run, .. } => {
+        Commands::Build(crate::BuildArgs { signing, dry_run, .. }) => {
             assert!(dry_run);
             assert_eq!(signing.sign_mode.as_deref(), Some("release"));
             assert_eq!(signing.sign_identity.as_deref(), Some("Developer ID Application: Example Corp"));
@@ -250,7 +250,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Build {
+        Commands::Build(crate::BuildArgs {
             target,
             team,
             pair_only,
@@ -258,7 +258,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             open,
             dry_run,
             ..
-        } => {
+        }) => {
             assert_eq!(target.as_deref(), Some("ios"));
             assert_eq!(team.as_deref(), Some("A1B2C3D4E5"));
             assert!(pair_only);
@@ -284,14 +284,14 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Run {
+        Commands::Run(crate::RunArgs {
             target,
             team,
             device,
             pair_dev,
             dry_run,
             ..
-        } => {
+        }) => {
             assert_eq!(target.as_deref(), Some("ios"));
             assert_eq!(team.as_deref(), Some("A1B2C3D4E5"));
             assert_eq!(device.as_deref(), Some("My iPhone"));
@@ -320,7 +320,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Run {
+        Commands::Run(crate::RunArgs {
             app_path,
             target,
             http_port,
@@ -329,7 +329,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             dry_run,
             shell_args,
             ..
-        } => {
+        }) => {
             assert_eq!(app_path, Some(PathBuf::from("packages/modules/app-scene/example")));
             assert_eq!(target.as_deref(), Some("web"));
             assert_eq!(http_port, 8095);
@@ -356,14 +356,14 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             package,
             target,
             device,
             team,
             no_pair,
             ..
-        } => {
+        }) => {
             assert_eq!(package.as_deref(), Some("nativeview-docs-site"));
             assert_eq!(target.as_deref(), Some("ios"));
             assert_eq!(device.as_deref(), Some("My iPhone"));
@@ -386,14 +386,14 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     .unwrap()
     .command
     {
-        Commands::Build {
+        Commands::Build(crate::BuildArgs {
             app_path,
             target,
             companion,
             release,
             dry_run,
             ..
-        } => {
+        }) => {
             assert_eq!(app_path, Some(PathBuf::from("examples/companion")));
             assert_eq!(target.as_deref(), Some("android"));
             assert!(companion);
@@ -624,7 +624,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     ));
     assert!(matches!(
         Cli::try_parse_from(["nv", "init", "--no-cache"]).unwrap().command,
-        Commands::Init { no_cache: true, .. }
+        Commands::Init(crate::InitArgs { no_cache: true, .. })
     ));
 
     // `nv add` subcommand
@@ -666,10 +666,10 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         .unwrap()
         .command
     {
-        Commands::Debug {
+        Commands::Debug(crate::DebugArgs {
             action: crate::debug::DebugAction::Export { out },
             ..
-        } => assert_eq!(out, Some(PathBuf::from("diag.json"))),
+        }) => assert_eq!(out, Some(PathBuf::from("diag.json"))),
         _ => panic!("expected Debug Export"),
     }
 

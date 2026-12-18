@@ -169,7 +169,11 @@ pub(crate) fn resolve_srv_target_labels(record: &MdnsServiceRecord) -> Vec<Strin
     let mut labels: Vec<String> = trimmed
         .split('.')
         .filter(|seg| !seg.is_empty())
-        .map(str::to_ascii_lowercase)
+        .map(|seg| {
+            let mut label = seg.to_owned();
+            label.make_ascii_lowercase();
+            label
+        })
         .collect();
     if labels.is_empty() {
         return vec![sanitize_host_label(&record.name), MDNS_SERVICE_DOMAIN.to_owned()];

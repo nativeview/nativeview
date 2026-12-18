@@ -29,19 +29,20 @@ pub(crate) enum HostShell {
 impl HostShell {
     pub(crate) fn parse(raw: &str) -> Result<Self, String> {
         let s = raw.trim();
-        match s.to_ascii_lowercase().as_str() {
-            "macos" => Ok(Self::Macos),
-            "skia" => Ok(Self::Skia),
-            "tui" => Ok(Self::Tui),
-            "gtk" => Ok(Self::Gtk),
-            "qt" => Ok(Self::Qt),
-            "windows" => Ok(Self::Windows),
-            "view" => Ok(Self::View),
-            "compose" => Ok(Self::Compose),
-            _ => Err(format!(
-                "unknown --shell '{s}' (expected one of: macos, skia, tui, gtk, qt, windows, view, compose)"
-            )),
-        }
+        let all = [
+            Self::Macos,
+            Self::Skia,
+            Self::Tui,
+            Self::Gtk,
+            Self::Qt,
+            Self::Windows,
+            Self::View,
+            Self::Compose,
+        ]
+        .map(|shell| (shell.as_str(), shell));
+        nativeview_abi::lookup_ignore_ascii_case(&all, s).ok_or_else(|| {
+            format!("unknown --shell '{s}' (expected one of: macos, skia, tui, gtk, qt, windows, view, compose)")
+        })
     }
 
     pub(crate) const fn as_str(self) -> &'static str {

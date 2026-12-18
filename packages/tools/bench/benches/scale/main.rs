@@ -52,20 +52,20 @@ pub(crate) fn measure_latency_and_allocs(
     use nativeview_test_support::measure_allocs;
 
     for i in 0..warmup {
-        black_box(step(black_box(i)));
+        step(black_box(i));
     }
 
     let mut durations_us = Vec::with_capacity(samples);
     for i in 0..samples {
         let t0 = Instant::now();
-        black_box(step(black_box(warmup + i)));
+        step(black_box(warmup + i));
         durations_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
     }
     durations_us.sort_by(|a, b| a.total_cmp(b));
 
     let (_, stats) = measure_allocs(|| {
         for i in 0..alloc_frames {
-            black_box(step(black_box(warmup + samples + i)));
+            step(black_box(warmup + samples + i));
         }
     });
 

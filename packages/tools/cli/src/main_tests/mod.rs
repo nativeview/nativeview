@@ -40,7 +40,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     ));
     assert!(matches!(
         Cli::try_parse_from(["nv", "init"]).unwrap().command,
-        Commands::Init { .. }
+        Commands::Init(crate::InitArgs { .. })
     ));
 
     match Cli::try_parse_from([
@@ -64,7 +64,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             action,
             app_path,
             package,
@@ -82,7 +82,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             pair_token,
             auto_ports,
             ..
-        } => {
+        }) => {
             assert!(action.is_none());
             assert!(app_path.is_none());
             assert_eq!(package.as_deref(), Some("my-app"));
@@ -117,7 +117,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             action,
             app_path,
             package,
@@ -125,7 +125,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             skia,
             auto_ports,
             ..
-        } => {
+        }) => {
             assert!(action.is_none());
             assert_eq!(
                 app_path,
@@ -151,14 +151,14 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             shell,
             target,
             skia,
             headless,
             auto_ports,
             ..
-        } => {
+        }) => {
             assert_eq!(shell.as_deref(), Some("macos"));
             assert_eq!(target.as_deref(), Some("desktop"));
             assert!(!skia);
@@ -181,7 +181,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             target,
             shell,
             device,
@@ -189,7 +189,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             companion_target,
             no_mdns,
             ..
-        } => {
+        }) => {
             assert_eq!(target.as_deref(), Some("android"));
             assert_eq!(shell.as_deref(), Some("compose"));
             assert_eq!(device.as_deref(), Some("emulator-5554"));
@@ -211,13 +211,13 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             companion,
             companion_target,
             no_mdns,
             no_pair,
             ..
-        } => {
+        }) => {
             assert!(companion);
             assert_eq!(companion_target.as_deref(), Some("ios-sim"));
             assert!(no_mdns);
@@ -238,11 +238,11 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             action: Some(crate::DevAction::Wait { paths, package, json, .. }),
             app_path,
             ..
-        } => {
+        }) => {
             assert!(app_path.is_none());
             assert_eq!(
                 paths,
@@ -269,7 +269,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             action:
                 Some(crate::DevAction::Wait {
                     paths,
@@ -280,7 +280,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
                     json,
                 }),
             ..
-        } => {
+        }) => {
             assert_eq!(paths, vec![PathBuf::from("examples/studio-workspace/src/lib.rs")]);
             assert!(package.is_none());
             assert_eq!(timeout_ms, 15_000);
@@ -292,10 +292,10 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     match Cli::try_parse_from(["nv", "dev", "status", "--json"]).unwrap().command {
-        Commands::Dev {
+        Commands::Dev(crate::DevArgs {
             action: Some(crate::DevAction::Status { package, json }),
             ..
-        } => {
+        }) => {
             assert!(package.is_none());
             assert!(json);
         }
@@ -303,7 +303,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     match Cli::try_parse_from(["nv", "pair"]).unwrap().command {
-        Commands::Pair {
+        Commands::Pair(crate::PairArgs {
             dylib,
             package,
             host,
@@ -313,7 +313,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             width,
             height,
             fps,
-        } => {
+        }) => {
             assert!(dylib.is_none());
             assert!(package.is_none());
             assert_eq!(host, "0.0.0.0");
@@ -350,7 +350,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .unwrap()
     .command
     {
-        Commands::Pair {
+        Commands::Pair(crate::PairArgs {
             dylib,
             package,
             host,
@@ -360,7 +360,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             width,
             height,
             fps,
-        } => {
+        }) => {
             assert_eq!(
                 dylib,
                 Some(PathBuf::from(

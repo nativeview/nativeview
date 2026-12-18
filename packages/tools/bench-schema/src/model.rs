@@ -131,7 +131,7 @@ impl BenchMetric {
     ) -> Self {
         let rounded = round_metric(median_ns);
         let computed_ops = ops_per_sec
-            .or_else(|| (median_ns > 0.0).then(|| 1_000_000_000.0 / median_ns))
+            .or_else(|| (median_ns > 0.0).then_some(1_000_000_000.0 / median_ns))
             .map(round_metric);
         Self {
             name: name.into(),

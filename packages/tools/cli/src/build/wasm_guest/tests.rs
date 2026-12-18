@@ -124,7 +124,7 @@ fn target_parsing_shell_validation_cli_and_out_dir() {
     .expect("CLI parses nv build -t wasm-guest")
     .command
     {
-        Commands::Build { package, target, release, dry_run, .. } => {
+        Commands::Build(crate::BuildArgs { package, target, release, dry_run, .. }) => {
             assert_eq!(package.as_deref(), Some("nativeview-docs-site"));
             assert_eq!(target.as_deref(), Some("wasm-guest"));
             assert!(release);

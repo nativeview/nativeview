@@ -22,6 +22,7 @@ pub mod theme;
 pub mod workspace_hack;
 pub mod zero_python;
 
+use nativeview_abi::contains_ignore_ascii_case;
 use std::sync::Arc;
 
 pub use crate::persistence_guard::{
@@ -203,7 +204,7 @@ pub fn check_zero_json_buzzword(idx: &RepoIndex) -> Vec<Violation> {
         }
         if let Some(content) = idx.read_text(rel) {
             for (i, line) in content.lines().enumerate() {
-                if contains_ascii_ci(line, &needle) {
+                if contains_ignore_ascii_case(line, &needle) {
                     violations.push(Violation::new(
                         rel,
                         i + 1,
@@ -259,9 +260,9 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
 }
 
 pub fn detect_personal_endpoint_or_path(line: &str, is_test_or_doc: bool) -> Option<&'static str> {
-    if contains_ascii_ci(line, ".ts.net")
-        || contains_ascii_ci(line, "ngrok.io")
-        || contains_ascii_ci(line, "trycloudflare.com")
+    if contains_ignore_ascii_case(line, ".ts.net")
+        || contains_ignore_ascii_case(line, "ngrok.io")
+        || contains_ignore_ascii_case(line, "trycloudflare.com")
     {
         return Some("Hardcoded personal tunnel/Tailscale endpoint is forbidden");
     }
@@ -482,15 +483,6 @@ pub fn hex_literal_digit_counts(line: &str) -> impl Iterator<Item = usize> + '_ 
         }
         None
     })
-}
-
-pub(crate) fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
-    let nb = needle.as_bytes();
-    !nb.is_empty()
-        && haystack
-            .as_bytes()
-            .windows(nb.len())
-            .any(|w| w.eq_ignore_ascii_case(nb))
 }
 
 fn has_user_home_prefix(line: &str, prefix: &str) -> bool {

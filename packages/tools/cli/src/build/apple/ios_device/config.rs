@@ -18,15 +18,13 @@ pub(crate) enum IosExportMethod {
 impl IosExportMethod {
     pub(crate) fn parse(raw: &str) -> Result<Self, String> {
         let trimmed = raw.trim();
-        match trimmed.to_ascii_lowercase().as_str() {
-            "app-store-connect" => Ok(Self::AppStoreConnect),
-            "ad-hoc" => Ok(Self::AdHoc),
-            "development" => Ok(Self::Development),
-            "enterprise" => Ok(Self::Enterprise),
-            _ => Err(format!(
+        let all = [Self::AppStoreConnect, Self::AdHoc, Self::Development, Self::Enterprise]
+            .map(|m| (m.as_str(), m));
+        nativeview_abi::lookup_ignore_ascii_case(&all, trimmed).ok_or_else(|| {
+            format!(
                 "unknown --export method '{trimmed}' (expected one of: app-store-connect, ad-hoc, development, enterprise)"
-            )),
-        }
+            )
+        })
     }
 
     pub(crate) const fn as_str(self) -> &'static str {

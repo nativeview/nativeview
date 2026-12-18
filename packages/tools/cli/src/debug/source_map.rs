@@ -158,7 +158,7 @@ fn collect_block_origins(
             ViewNode::Element(el) => {
                 let key = el.anchor.raw();
                 if key != 0 {
-                    let (line, col) = byte_offset_to_line_col(line_starts, el.span.start as usize);
+                    let (line, col) = byte_offset_to_line_col(line_starts, el.span.start);
                     let authored_class = el.args.as_ref().and_then(|args| {
                         args.iter().find_map(|arg| match arg {
                             ViewArg::Named { name, .. } if name == "class" => arg
@@ -188,7 +188,7 @@ fn collect_block_origins(
             ViewNode::TextLit(t) => {
                 let key = t.anchor.raw();
                 if key != 0 {
-                    let (line, col) = byte_offset_to_line_col(line_starts, t.span.start as usize);
+                    let (line, col) = byte_offset_to_line_col(line_starts, t.span.start);
                     entries.insert(
                         key,
                         SourceOrigin {

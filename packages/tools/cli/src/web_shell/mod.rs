@@ -2,8 +2,8 @@
 //!
 //! Replaces Unix-only `./hosts/web-shell/build.sh --dev` spawning inside `nv dev` with direct
 //! `cargo rustc --target wasm32-unknown-unknown --message-format=json-render-diagnostics` +
-//! in-process glue generation (`nativeview_web_pack::bindgen`) + lock-free content-hashed staging
-//! + atomic `manifest.json` publishing so Windows, macOS, and Linux behave identically without
+//! in-process glue generation (`nativeview_web_pack::bindgen`), lock-free content-hashed staging
+//! and atomic `manifest.json` publishing so Windows, macOS, and Linux behave identically without
 //! `bash`, `awk`, `find`, `xargs`, `shasum`, or a `wasm-bindgen` executable, and HTTP readers are
 //! never blocked across `cargo rustc` / glue generation.
 

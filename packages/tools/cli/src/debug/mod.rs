@@ -450,18 +450,21 @@ fn parse_overlay_flags(raw: &str) -> Result<u8, String> {
     }
     let mut mask = 0u8;
     for part in s.split(['|', ',']).map(str::trim).filter(|p| !p.is_empty()) {
-        match part.to_ascii_lowercase().as_str() {
-            "box" | "box_model" => mask |= 1 << 0,
-            "flash" | "paint_flashes" => mask |= 1 << 1,
-            "stack" | "stacking" => mask |= 1 << 2,
-            "warn" | "warnings" => mask |= 1 << 3,
-            "pick" | "picker" => mask |= 1 << 4,
-            other => {
-                return Err(format!(
-                    "unknown overlay flag `{other}` (expected box|flash|stack|warn|pick|all|none)"
-                ));
-            }
-        }
+        const FLAGS: [(&str, u8); 10] = [
+            ("box", 1 << 0),
+            ("box_model", 1 << 0),
+            ("flash", 1 << 1),
+            ("paint_flashes", 1 << 1),
+            ("stack", 1 << 2),
+            ("stacking", 1 << 2),
+            ("warn", 1 << 3),
+            ("warnings", 1 << 3),
+            ("pick", 1 << 4),
+            ("picker", 1 << 4),
+        ];
+        mask |= nativeview_abi::lookup_ignore_ascii_case(&FLAGS, part).ok_or_else(|| {
+            format!("unknown overlay flag `{part}` (expected box|flash|stack|warn|pick|all|none)")
+        })?;
     }
     Ok(mask)
 }
@@ -473,18 +476,22 @@ pub(crate) fn parse_pseudo_mask(raw: &str) -> Result<u8, String> {
     }
     let mut mask = 0u8;
     for part in s.split(['|', ',']).map(str::trim).filter(|p| !p.is_empty()) {
-        match part.to_ascii_lowercase().as_str() {
-            "hover" | ":hover" => mask |= PSEUDO_HOVER,
-            "active" | ":active" => mask |= PSEUDO_ACTIVE,
-            "focus" | ":focus" => mask |= PSEUDO_FOCUS,
-            "focus-visible" | "focus_visible" | ":focus-visible" => mask |= PSEUDO_FOCUS_VISIBLE,
-            "disabled" | ":disabled" => mask |= PSEUDO_DISABLED,
-            other => {
-                return Err(format!(
-                    "unknown pseudo state `{other}` (expected hover|active|focus|focus-visible|disabled|none)"
-                ));
-            }
-        }
+        const STATES: [(&str, u8); 11] = [
+            ("hover", PSEUDO_HOVER),
+            (":hover", PSEUDO_HOVER),
+            ("active", PSEUDO_ACTIVE),
+            (":active", PSEUDO_ACTIVE),
+            ("focus", PSEUDO_FOCUS),
+            (":focus", PSEUDO_FOCUS),
+            ("focus-visible", PSEUDO_FOCUS_VISIBLE),
+            ("focus_visible", PSEUDO_FOCUS_VISIBLE),
+            (":focus-visible", PSEUDO_FOCUS_VISIBLE),
+            ("disabled", PSEUDO_DISABLED),
+            (":disabled", PSEUDO_DISABLED),
+        ];
+        mask |= nativeview_abi::lookup_ignore_ascii_case(&STATES, part).ok_or_else(|| {
+            format!("unknown pseudo state `{part}` (expected hover|active|focus|focus-visible|disabled|none)")
+        })?;
     }
     Ok(mask)
 }

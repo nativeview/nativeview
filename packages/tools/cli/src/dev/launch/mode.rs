@@ -1,29 +1,9 @@
 //! `nv dev` target parsing ([`DevLaunchTarget`]) and resolution of the dev mode (desktop shell,
 //! web, paired device) for the host OS.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
-
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
-use crate::build::android::apksim::spawn_android_apksim_detached;
-use crate::build::android::bundle::build_android_apk;
-use crate::build::android::run::run_android_apk;
-use crate::build::apple::devicectl::launch_ios_device_app;
-use crate::build::apple::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
-use crate::build::apple::ios_device::{build_ios_device_app, IosDeviceBuildOptions};
 use crate::build::host_cache::HostShell;
-use crate::build::pipeline::{detect_linux_default_shell, resolved_out_dir, BuildTarget};
-use crate::build::signing::SigningCliArgs;
-use crate::build::options::AppFeatureSelection;
-use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
-
-use crate::dev::session::{discover_live_session, DevSessionInfo};
-use crate::dev::shutdown::DevShutdownCoordinator;
-use crate::dev::skia::run_desktop_shell_subprocess;
-use crate::dev::tty::DevLogSink;
-use crate::dev::tui::{run_tui_dev_session, TuiSessionConfig};
 
 /// Target platform launched directly from `nv dev -t <target>` or interactive TTY shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

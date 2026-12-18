@@ -13,7 +13,7 @@ use syn::{
     LitStr, Macro, Token,
 };
 
-use super::contains_ascii_ci;
+use nativeview_abi::contains_ignore_ascii_case;
 use crate::{RepoIndex, Violation};
 
 /// Source roots whose colors must all come from `nativeview_ui::Theme`.
@@ -350,10 +350,10 @@ pub fn check_solid_only_as_fill(idx: &RepoIndex) -> Vec<Violation> {
 fn tokens_mention_theme(tokens: TokenStream) -> bool {
     for tt in tokens {
         match tt {
-            TokenTree::Ident(id) if contains_ascii_ci(&id.to_string(), "theme") => return true,
+            TokenTree::Ident(id) if contains_ignore_ascii_case(&id.to_string(), "theme") => return true,
             TokenTree::Literal(_) => {
                 if let Ok(s) = syn::parse2::<LitStr>(TokenStream::from(tt))
-                    && contains_ascii_ci(&s.value(), "theme")
+                    && contains_ignore_ascii_case(&s.value(), "theme")
                 {
                     return true;
                 }
@@ -369,12 +369,12 @@ fn expr_mentions_theme(expr: &Expr) -> bool {
     struct ThemeMention(bool);
     impl<'ast> Visit<'ast> for ThemeMention {
         fn visit_lit_str(&mut self, lit: &'ast LitStr) {
-            if contains_ascii_ci(&lit.value(), "theme") {
+            if contains_ignore_ascii_case(&lit.value(), "theme") {
                 self.0 = true;
             }
         }
         fn visit_ident(&mut self, ident: &'ast Ident) {
-            if contains_ascii_ci(&ident.to_string(), "theme") {
+            if contains_ignore_ascii_case(&ident.to_string(), "theme") {
                 self.0 = true;
             }
         }

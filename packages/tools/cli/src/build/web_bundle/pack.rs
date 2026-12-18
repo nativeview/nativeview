@@ -152,7 +152,7 @@ pub(crate) fn flatten_dev_web_pkg(bindings: &Bindings) -> Result<(), String> {
         },
     )
     .map_err(|e| format!("failed to flatten dev JS snippets in '{}': {e}", entry_js.display()))?;
-    fs::write(&entry_js, bundled.code)
+    fs::write(entry_js, bundled.code)
         .map_err(|e| format!("failed to write flattened '{}': {e}", entry_js.display()))?;
     fs::remove_dir_all(&snippets_dir)
         .map_err(|e| format!("failed to remove '{}': {e}", snippets_dir.display()))?;
@@ -351,7 +351,6 @@ export default async function init(url) {{
             popup: "popup.html".into(),
             service_worker: "background.js".into(),
             assets: vec!["popup.js".into()],
-            ..Default::default()
         };
         stage_release_extension_assets(&pwa_dir, &ext_dir, &manifest, "demo_app", &ext_cfg)
             .expect("stage release ext");

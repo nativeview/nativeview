@@ -46,7 +46,7 @@ pub(crate) struct MacosDmgOutput {
 
 /// Returns whether the `.app` inside a `.dmg` should auto-install on double-click (default `true`).
 pub(crate) fn should_enable_dmg_auto_install(manifest: &NvManifest) -> bool {
-    manifest.apple.dmg.as_ref().map_or(true, |d| d.auto_install)
+    manifest.apple.dmg.as_ref().is_none_or(|d| d.auto_install)
 }
 
 /// Resolves the mounted `.dmg` volume name (`[apple.dmg].volume_name` or app display name).
@@ -91,9 +91,7 @@ pub(crate) fn render_fallback_dmg_background_png() -> Result<Vec<u8>, String> {
         SpreadMode::Pad,
         Transform::identity(),
     ) {
-        let mut paint = Paint::default();
-        paint.shader = shader;
-        paint.anti_alias = true;
+        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
         if let Some(path) = PathBuilder::from_circle(cx, cy, radius) {
             pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
         }

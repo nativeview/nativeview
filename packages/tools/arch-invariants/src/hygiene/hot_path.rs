@@ -470,8 +470,9 @@ fn is_plugin_registry_ident(name: &str) -> bool {
         "plugin_systems",
     ];
     EXACT.iter().any(|&kw| name.eq_ignore_ascii_case(kw))
-        || ((super::contains_ascii_ci(name, "table") || super::contains_ascii_ci(name, "plugin"))
-            && super::contains_ascii_ci(name, "registry"))
+        || ((nativeview_abi::contains_ignore_ascii_case(name, "table")
+            || nativeview_abi::contains_ignore_ascii_case(name, "plugin"))
+            && nativeview_abi::contains_ignore_ascii_case(name, "registry"))
 }
 
 fn expr_mentions_plugin_registry(expr: &syn::Expr) -> bool {
