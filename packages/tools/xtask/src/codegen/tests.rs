@@ -73,12 +73,24 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     let specs = discovered_specs(&tmp).expect("discover specs");
     assert!(specs.len() >= 8, "every built-in module spec is discovered: {specs:?}");
     for spec in &specs {
-        let per_spec = registry
+        let spec_files: Vec<&str> = registry
             .iter()
-            .filter(|f| f.relative_path.starts_with(&format!("packages/modules/{}/", spec.cap_dir)))
-            .filter(|f| f.relative_path.contains("Hybrid") || f.relative_path.contains("_hybrid"))
+            .map(|f| f.relative_path.as_str())
+            .filter(|p| p.starts_with(&format!("packages/modules/{}/", spec.cap_dir)))
+            .filter(|p| p.contains("Hybrid") || p.contains("_hybrid"))
+            .collect();
+        // Pure Direct `impl = "host"` specs also emit a web-safe `<stem>_hybrid_types.generated.dart`.
+        let split_types = spec_files
+            .iter()
+            .filter(|p| p.ends_with("_hybrid_types.generated.dart"))
             .count();
-        assert_eq!(per_spec, 8, "{} must emit 8 host bindings (C ABI, C11 wire, C++, Swift, Kotlin, JNI, TS, Dart)", spec.stem);
+        assert!(split_types <= 1, "{} emitted multiple _hybrid_types files: {spec_files:?}", spec.stem);
+        assert_eq!(
+            spec_files.len() - split_types,
+            8,
+            "{} must emit 8 host bindings (C ABI, C11 wire, C++, Swift, Kotlin, JNI, TS, Dart): {spec_files:?}",
+            spec.stem
+        );
     }
     assert!(tmp.join("packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h").exists());
     for vectors in [
