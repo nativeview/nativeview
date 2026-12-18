@@ -1,10 +1,9 @@
 /// Native-only `dart:ffi` Direct-First Hybrid FFI Splash host leaf (`SplashProvider`).
 library;
 
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 
 import 'adapter.dart';
-import 'nv_splash_policy.generated.dart';
 import 'splash_hybrid.generated.dart';
 import 'validation.dart';
 
@@ -66,46 +65,4 @@ final class MemorySplashHost extends DartSplashHost {
   MemorySplashHost._(this.memory) : super(adapter: memory);
 
   final InMemorySplashAdapter memory;
-}
-
-/// Typed Dart client facade over a [SplashProvider] bound to a surface token.
-final class SplashClient {
-  SplashClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
-
-  final SplashProvider host;
-  final NvSurfaceToken? _surface;
-
-  NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();
-
-  void preventAutoHide() => host.preventAutoHide(_effectiveSurface);
-
-  void hide(SplashExit exit) => host.hideValue(_effectiveSurface, exit);
-
-  void hideInstant() => hide(
-        const SplashExit(
-          kind: SplashExitKind.instant,
-          durationMs: 0,
-          scaleX1000: NvSplashPolicy.exitScaleIdentityX1000,
-        ),
-      );
-
-  void hideFade({int? durationMs}) => hide(
-        SplashExit(
-          kind: SplashExitKind.fade,
-          durationMs: durationMs ?? NvSplashPolicy.defaultExitDurationMs,
-          scaleX1000: NvSplashPolicy.exitScaleIdentityX1000,
-        ),
-      );
-
-  void hideScaleFade({int? durationMs, int? scaleX1000}) => hide(
-        SplashExit(
-          kind: SplashExitKind.scaleFade,
-          durationMs: durationMs ?? NvSplashPolicy.defaultExitDurationMs,
-          scaleX1000: scaleX1000 ?? NvSplashPolicy.defaultExitScaleX1000,
-        ),
-      );
-
-  SplashState state() => host.state(_effectiveSurface);
-
-  SplashMetrics metrics() => host.metrics(_effectiveSurface);
 }

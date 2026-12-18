@@ -1,0 +1,12 @@
+{
+  "name": "@nativeview/splash",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./web": "./web.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}

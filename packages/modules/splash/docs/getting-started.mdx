@@ -1,34 +1,86 @@
 ---
 title: "Getting Started"
-description: "Install nativeview-splash, configure [app.splash] in nativeview.toml, dismiss with SplashHandoff::fade or scale_fade, and control the launch screen via use_splash()."
+description: "Install nativeview-splash across Rust, C++, Swift, Kotlin, Dart, and TypeScript, configure [app.splash] in nativeview.toml, and control the launch screen."
 order: 1
 ---
 
 # Getting Started
 
-This guide covers installing `nativeview-splash`, configuring `[app.splash]` in `nativeview.toml`, dismissing the native launch screen with `SplashHandoff`, and calling `use_splash()` directly.
+This guide covers installing the splash module, holding the native launch screen open during startup, querying launch-screen geometry metrics, and dismissing it with a validated exit transition.
 
 ## Installation
 
-Add `nativeview-splash` with `features = ["view"]` to enable `SplashHandoff`, `use_splash`, `try_use_splash`, `provide_splash`, and `provide_splash_backend`:
-
+<LangTabs>
+  <LangTab lang="rust">
 ```toml
 [dependencies]
 nativeview-splash = { version = "0.1", features = ["view"] }
 ```
 
-If your application uses the `nativeview` umbrella crate, `nativeview-splash` (with `features = ["view"]`) is already included under the default `ui` feature and re-exported at `nativeview::modules::splash`:
-
-```toml
-[dependencies]
-nativeview = "0.1"
+If your application uses the `nativeview` umbrella crate, `nativeview-splash` (with `features = ["view"]`) is already included under the default `ui` feature and re-exported at `nativeview::modules::splash`.
+  </LangTab>
+  <LangTab lang="cpp">
+```cmake
+add_subdirectory(packages/modules/splash)
+target_link_libraries(my_app PRIVATE nativeview_splash_cxx)
 ```
+  </LangTab>
+  <LangTab lang="swift">
+```swift
+dependencies: [
+    .package(path: "packages/modules/splash"),
+]
+```
+  </LangTab>
+  <LangTab lang="kotlin">
+```kotlin
+dependencies {
+    implementation("io.github.nativeview:nativeview-splash-android:0.1.0-rc.1")
+}
+```
+  </LangTab>
+  <LangTab lang="dart">
+```yaml
+dependencies:
+  nativeview_splash_dart:
+    path: packages/modules/splash/dart
+```
+  </LangTab>
+  <LangTab lang="typescript">
+```json
+{
+  "dependencies": {
+    "@nativeview/splash": "workspace:*"
+  }
+}
+```
+  </LangTab>
+</LangTabs>
 
-### Feature Flags
+## Quickstart
 
-- `spec` *(default)*: `SplashState`, `SplashExit`, `SplashExitKind`, `SplashMetrics`, `SplashError`, `SplashHandle`, `SplashBackend`, `SplashRules`, `SPLASH_POLICY`, and `MemorySplash`.
-- `view`: `SplashHandoff`, `use_splash`, `try_use_splash`, `provide_splash`, and `provide_splash_backend`.
-- `native`: Links native OS splash cores when compiling a host process directly. Leave disabled on dynamically loaded app `cdylib` crates.
+<LangTabs>
+  <LangTab lang="rust">
+```rust
+use std::sync::Arc;
+use nativeview_splash::{MemorySplash, SplashExit, SplashHandle, SplashState};
+
+let splash = SplashHandle::new(Arc::new(MemorySplash::new()));
+splash.prevent_auto_hide()?;
+if splash.metrics()?.visible {
+    splash.hide(SplashExit::fade(240))?;
+}
+let state: SplashState = splash.state()?;
+assert_eq!(state, SplashState::Hidden);
+# Ok::<(), nativeview_splash::SplashError>(())
+```
+  </LangTab>
+  <LangTab lang="cpp" file="../examples/cpp/main.cpp" region="quickstart" />
+  <LangTab lang="swift" file="../examples/swift/Sources/SplashSwiftExample/main.swift" region="quickstart" />
+  <LangTab lang="kotlin" file="../examples/kotlin/Main.kt" region="quickstart" />
+  <LangTab lang="dart" file="../examples/dart/main.dart" region="quickstart" />
+  <LangTab lang="typescript" file="../examples/typescript/main.ts" region="quickstart" />
+</LangTabs>
 
 ## Configuring `[app.splash]` in `nativeview.toml`
 
@@ -56,6 +108,26 @@ hold = "first-frame"
 | `dark_image` | `string` | *(none)* | Optional relative path to a dark-mode `.svg` or `.png` artwork file (can be paired with `image` or used standalone). |
 | `image_width` | `integer` | `120` | Logical width of the centered artwork in `dp`/`pt`/`px`. Must be in `24..=512`. |
 | `hold` | `string` | `"first-frame"` | `"first-frame"` dismisses after frame 1 unless `prevent_auto_hide()` is called; `"manual"` holds until app code calls `hide(...)`. |
+
+## Exit Transitions and Validation Bounds
+
+Every `hide(...)` call is validated against the shared `SPLASH_POLICY` bounds before reaching a host:
+
+| Transition | Kind | Bounds |
+| :--- | :--- | :--- |
+| Instant | `Instant` | `duration_ms` must be `0`. |
+| Fade | `Fade` | `duration_ms` in `0..=5000` (default `240` ms). |
+| Scale-Fade | `ScaleFade` | `duration_ms` in `0..=5000` (default `240` ms); `scale_x1000` in `500..=3000` (default `1080` = `1.08x`). |
+
+Passing an out-of-range duration or scale returns `InvalidArg` without changing splash state.
+
+<LangOnly lang="rust">
+
+### Feature Flags
+
+- `spec` *(default)*: `SplashState`, `SplashExit`, `SplashExitKind`, `SplashMetrics`, `SplashError`, `SplashHandle`, `SplashBackend`, `SplashRules`, `SPLASH_POLICY`, and `MemorySplash`.
+- `view`: `SplashHandoff`, `use_splash`, `try_use_splash`, `provide_splash`, and `provide_splash_backend`.
+- `native`: Links native OS splash cores when compiling a host process directly. Leave disabled on dynamically loaded app `cdylib` crates.
 
 ## Native Fade and Scale-Fade Handoff
 
@@ -99,18 +171,6 @@ Any `SplashHandoff` can be customized before mounting:
 
 Dismissal is strictly idempotent: `SplashHandoff` calls `hide(...)` at most once per mount even if `ready` toggles later.
 
-## Exit Transitions and Validation Bounds
-
-Every `hide(...)` call is validated against the shared `SPLASH_POLICY` bounds before reaching a host:
-
-| Constructor | Kind | Bounds |
-| :--- | :--- | :--- |
-| `SplashExit::instant()` | `SplashExitKind::Instant` | `duration_ms` must be `0`. |
-| `SplashExit::fade(duration_ms)` / `SplashExit::default_fade()` | `SplashExitKind::Fade` | `duration_ms` in `0..=5000` (default `240` ms). |
-| `SplashExit::scale_fade(duration_ms, scale)` / `SplashExit::default_scale_fade()` | `SplashExitKind::ScaleFade` | `duration_ms` in `0..=5000` (default `240` ms); `scale` in `0.50..=3.00` (default `1.08`). |
-
-Passing an out-of-range duration or non-finite/out-of-range scale returns `Err(SplashError::Validation)` without changing splash state.
-
 ## Imperative Control with `use_splash()`
 
 Inside any `view!` component, call `use_splash()` to resolve the active `SplashHandle` (checking reactive context overrides first, then the bound Direct-FFI host, and falling back to a no-op hidden handle if no splash host is registered). Use `try_use_splash()` when you want `Option<SplashHandle>` without the no-op fallback.
@@ -149,3 +209,5 @@ assert_eq!(splash.hide(SplashExit::scale_fade(240, 1.08)), Ok(()));
 ```
 
 `SplashHandle` also provides convenience methods `hide_instant()`, `hide_fade(duration_ms)`, and `hide_scale_fade(duration_ms, scale)` alongside `prevent_auto_hide()`, `hide(exit)`, `state()`, and `metrics()`.
+
+</LangOnly>

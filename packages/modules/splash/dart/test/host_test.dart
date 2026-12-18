@@ -23,9 +23,8 @@ final class _BadMetricsAdapter implements SplashPlatformAdapter {
 void main() {
   group('DartSplashHost & MemorySplashHost', () {
     test('defaults to InMemorySplashAdapter starting Visible and supports full lifecycle', () {
-      final surface = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
       final host = DartSplashHost();
-      final client = SplashClient(host, surface: surface);
+      final client = host.adapter.toClient();
 
       expect(client.state(), SplashState.visible);
       expect(client.metrics().visible, isTrue);
@@ -44,7 +43,6 @@ void main() {
     });
 
     test('supports deferred hiding for Fade and ScaleFade and immediate settling for Instant', () {
-      final surface = nvSurfaceToken(surfaceId: 2, reloadGen: 1);
       final host = MemorySplashHost(
         deferredSettling: true,
         initialMetrics: const SplashMetrics(
@@ -58,7 +56,7 @@ void main() {
           viewportHeight: 844,
         ),
       );
-      final client = SplashClient(host, surface: surface);
+      final client = host.adapter.toClient();
 
       client.hideScaleFade(durationMs: 240, scaleX1000: 1120);
       expect(client.state(), SplashState.hiding);

@@ -1,6 +1,8 @@
 /// Web-safe splash platform adapter contracts and deterministic in-memory adapter (zero `dart:ffi`).
 library;
 
+import 'package:nativeview_host/nativeview_host.dart' show NvServiceRegistry;
+
 import 'nv_splash_policy.generated.dart';
 import 'splash_hybrid_types.generated.dart';
 import 'validation.dart';
@@ -175,4 +177,66 @@ final class InMemorySplashAdapter implements SplashPlatformAdapter {
     SplashValidator.validateMetrics(result);
     return result;
   }
+}
+
+final class _AdapterLocalProvider implements SplashLocalProvider {
+  _AdapterLocalProvider(this._adapter);
+  final SplashPlatformAdapter _adapter;
+
+  @override
+  void preventAutoHide() => _adapter.preventAutoHide();
+
+  @override
+  void hideValue(SplashExit exit) {
+    SplashValidator.validateExit(exit);
+    _adapter.hide(exit);
+  }
+
+  @override
+  SplashState state() => _adapter.state();
+
+  @override
+  SplashMetrics metrics() {
+    final value = _adapter.metrics();
+    SplashValidator.validateMetrics(value);
+    return value;
+  }
+}
+
+/// Adapts any pure-Dart/Flutter [SplashPlatformAdapter] into a zero-FFI [SplashClient].
+extension SplashPlatformAdapterClientExt on SplashPlatformAdapter {
+  /// Returns an in-process [SplashClient] backed by this adapter (web-safe, zero FFI hop).
+  SplashClient toClient() => SplashClient.inProcess(_AdapterLocalProvider(this));
+
+  /// Registers this adapter as the default in-process provider for `SplashClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(SplashDirectConstants.serviceId, _AdapterLocalProvider(this));
+  }
+}
+
+/// Convenience exit helpers on the generated [SplashClient].
+extension SplashClientConvenienceExt on SplashClient {
+  void hideInstant() => hideValue(
+        const SplashExit(
+          kind: SplashExitKind.instant,
+          durationMs: 0,
+          scaleX1000: NvSplashPolicy.exitScaleIdentityX1000,
+        ),
+      );
+
+  void hideFade({int? durationMs}) => hideValue(
+        SplashExit(
+          kind: SplashExitKind.fade,
+          durationMs: durationMs ?? NvSplashPolicy.defaultExitDurationMs,
+          scaleX1000: NvSplashPolicy.exitScaleIdentityX1000,
+        ),
+      );
+
+  void hideScaleFade({int? durationMs, int? scaleX1000}) => hideValue(
+        SplashExit(
+          kind: SplashExitKind.scaleFade,
+          durationMs: durationMs ?? NvSplashPolicy.defaultExitDurationMs,
+          scaleX1000: scaleX1000 ?? NvSplashPolicy.defaultExitScaleX1000,
+        ),
+      );
 }
