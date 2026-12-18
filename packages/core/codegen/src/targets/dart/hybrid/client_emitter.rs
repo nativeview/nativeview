@@ -474,7 +474,8 @@ pub(super) fn dart_read_ptr_expr(ptr: &str, ty: &HybridType) -> String {
         | HybridType::U64
         | HybridType::F32
         | HybridType::F64
-        | HybridType::Enum(_) => format!("{ptr}.value"),
+        | HybridType::Enum(_)
+        | HybridType::Handle(_) => format!("{ptr}.value"),
         _ => format!("{ptr}.ref"),
     }
 }

@@ -123,6 +123,10 @@ pub(super) fn emit_dart_tagged_enum(
                     writeln!(out, "    _nvW.putU8({});", v.tag);
                     writeln!(out, "  }}");
                 }
+                writeln!(out, "  @override");
+                writeln!(out, "  bool operator ==(Object other) => other is {sub};");
+                writeln!(out, "  @override");
+                writeln!(out, "  int get hashCode => runtimeType.hashCode;");
             }
             HybridTaggedVariantFields::Tuple(tys) => {
                 if tys.len() == 1 {
@@ -148,6 +152,12 @@ pub(super) fn emit_dart_tagged_enum(
                     }
                     writeln!(out, "  }}");
                 }
+                let fspecs: Vec<(String, &HybridType)> = if tys.len() == 1 {
+                    vec![("value".to_owned(), &tys[0])]
+                } else {
+                    tys.iter().enumerate().map(|(i, t)| (format!("v{i}"), t)).collect()
+                };
+                emit_dart_variant_equality(out, &sub, &fspecs);
             }
             HybridTaggedVariantFields::Struct(fields) => {
                 for f in fields {
@@ -175,11 +185,55 @@ pub(super) fn emit_dart_tagged_enum(
                     }
                     writeln!(out, "  }}");
                 }
+                let fspecs: Vec<(String, &HybridType)> = fields
+                    .iter()
+                    .map(|f| (dart_ident(&f.name), &f.ty))
+                    .collect();
+                emit_dart_variant_equality(out, &sub, &fspecs);
             }
         }
         writeln!(out, "}}");
         writeln!(out);
         api.push_member(name, &sub, GeneratedApiKind::Variant, vsig, v.doc.as_deref());
+    }
+}
+
+fn emit_dart_variant_equality(out: &mut CodeWriter, cls: &str, fields: &[(String, &HybridType)]) {
+    let mut eq_parts = Vec::with_capacity(fields.len());
+    let mut hash_parts = Vec::with_capacity(fields.len());
+    for (fname, ty) in fields {
+        match ty {
+            HybridType::Vec(_) | HybridType::FixedArray { .. } | HybridType::Bytes => {
+                eq_parts.push(format!(
+                    "({fname}.length == other.{fname}.length && Iterable<int>.generate({fname}.length).every((i) => {fname}[i] == other.{fname}[i]))"
+                ));
+                hash_parts.push(format!("Object.hashAll({fname})"));
+            }
+            _ => {
+                eq_parts.push(format!("{fname} == other.{fname}"));
+                hash_parts.push(fname.clone());
+            }
+        }
+    }
+    writeln!(out, "  @override");
+    if eq_parts.is_empty() {
+        writeln!(out, "  bool operator ==(Object other) => other is {cls};");
+    } else {
+        writeln!(
+            out,
+            "  bool operator ==(Object other) => identical(this, other) || (other is {cls} && {});",
+            eq_parts.join(" && ")
+        );
+    }
+    writeln!(out, "  @override");
+    match hash_parts.len() {
+        0 => writeln!(out, "  int get hashCode => runtimeType.hashCode;"),
+        1 => writeln!(out, "  int get hashCode => Object.hash(runtimeType, {});", hash_parts[0]),
+        _ => writeln!(
+            out,
+            "  int get hashCode => Object.hashAll(<Object?>[runtimeType, {}]);",
+            hash_parts.join(", ")
+        ),
     }
 }
 

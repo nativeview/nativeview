@@ -508,7 +508,7 @@ fn emit_swift_req_encode(
                 if swift_wire_write_can_throw(&p.ty) {
                     writeln!(out, "{ind}do {{");
                     emit_swift_wire_write(out, &format!("{ind}    "), "_w", &pn, &p.ty, spec, 0);
-                    writeln!(out, "{ind}}} catch WireCodecError.invalidHandle {{ throw DirectError.status(ModStatus.nullHandle.rawValue) }} catch {{ throw DirectError.codec(String(describing: error)) }}");
+                    writeln!(out, "{ind}}} catch WireCodecError.invalidHandle(_) {{ throw DirectError.status(ModStatus.nullHandle.rawValue) }} catch {{ throw DirectError.codec(String(describing: error)) }}");
                 } else {
                     emit_swift_wire_write(out, ind, "_w", &pn, &p.ty, spec, 0);
                 }

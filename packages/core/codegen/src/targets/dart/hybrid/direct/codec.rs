@@ -159,7 +159,7 @@ pub(crate) fn emit_dart_wire_read(
             writeln!(out, "{indent}  final _nvH{d} = {r}.readU64();");
             writeln!(
                 out,
-                "{indent}  if (_nvH{d} == 0) throw WireCodecException('zero {name} on wire', WireCodecErrorKind.invalidHandle);"
+                "{indent}  if (_nvH{d} == 0) throw const WireCodecException('zero {name} on wire', WireCodecErrorKind.invalidHandle);"
             );
             writeln!(out, "{indent}  {dst} = {name}(_nvH{d});");
             writeln!(out, "{indent}}}");

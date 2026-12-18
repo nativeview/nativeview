@@ -105,7 +105,7 @@ pub(super) fn emit_cpp_tagged_enum_decl(
 
     let mut variant_types = Vec::with_capacity(te.variants.len());
     for v in &te.variants {
-        let vname = cpp_ident(&v.name);
+        let vname = v.name.clone();
         variant_types.push(vname.clone());
         write_triple_slash_doc(out, "  ", v.doc.as_deref());
         match &v.fields {
@@ -191,7 +191,7 @@ pub(super) fn emit_cpp_tagged_enum_wire_impl(
     writeln!(out, "inline void {name}::encode_wire(WireWriter& w) const {{");
     writeln!(out, "  switch (this->value.index()) {{");
     for (idx, v) in te.variants.iter().enumerate() {
-        let vname = cpp_ident(&v.name);
+        let vname = &v.name;
         writeln!(out, "    case {idx}u: {{");
         writeln!(out, "      w.put_u8(static_cast<uint8_t>({}u));", v.tag);
         match &v.fields {
@@ -230,7 +230,7 @@ pub(super) fn emit_cpp_tagged_enum_wire_impl(
     writeln!(out, "  if (r.ok()) {{");
     writeln!(out, "    switch (_tag) {{");
     for v in &te.variants {
-        let vname = cpp_ident(&v.name);
+        let vname = &v.name;
         writeln!(out, "      case {}u: {{", v.tag);
         writeln!(out, "        {vname} _v{{}};");
         match &v.fields {

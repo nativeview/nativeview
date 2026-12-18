@@ -549,7 +549,15 @@ fn emit_swift_direct_invoke(
     let ret_kw = if returns_value { "return " } else { "" };
     for (idx, p) in params.iter().enumerate() {
         let pn = swift_ident(&p.name);
-        let inner_throws = (can_throw && params[idx + 1..].iter().any(|q| swift_param_encode_throws(&q.ty, spec)))
+        let prior_scalar_throws = params[..idx].iter().any(|q| {
+            matches!(classify_direct_param(&q.ty, spec), DirectParamKind::Scalar)
+                && swift_param_encode_throws(&q.ty, spec)
+        });
+        let inner_throws = (can_throw
+            && (prior_scalar_throws
+                || params[idx + 1..]
+                    .iter()
+                    .any(|q| swift_param_encode_throws(&q.ty, spec))))
             || body_throws;
         let try_kw = if inner_throws { "try " } else { "" };
         match classify_direct_param(&p.ty, spec) {

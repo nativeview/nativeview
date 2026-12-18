@@ -138,7 +138,7 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
             if !mod_cxx_inc.join("module.modulemap").is_file() {
                 continue;
             }
-            let parsed = parse_hybrid_rust_spec_file(&ds.path).expect("parse module spec");
+            let parsed = parse_hybrid_rust_spec_file(&ds.spec_path).expect("parse module spec");
             let mod_name = format!("{}HybridAbi", parsed.stem_pascal());
             let tu = dir.join(format!("{}_fmodules.m", ds.stem));
             std::fs::write(&tu, format!("@import CNvAbi;\n@import {mod_name};\n"))

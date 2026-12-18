@@ -30,6 +30,24 @@ mod native {
         active: bool,
     }
 
+    #[derive(Debug, Clone, PartialEq, NvCodec)]
+    enum BenchAstNode {
+        #[nativeview_codec(tag = 0)]
+        Empty,
+        #[nativeview_codec(tag = 1)]
+        Span(u32, u32),
+        #[nativeview_codec(tag = 2)]
+        Link {
+            href: String,
+            body: Box<BenchAstNode>,
+        },
+        #[nativeview_codec(tag = 3)]
+        Paragraph {
+            id: u32,
+            children: Vec<BenchAstNode>,
+        },
+    }
+
     fn bench_codec(c: &mut Criterion) {
         let mut w = ByteWriter::with_capacity(4096);
         let sample = BenchRecord {
@@ -159,6 +177,50 @@ mod native {
             });
         });
         g_str.finish();
+
+        // EXT-5 tagged union + Box<Self> recursive AST and zero-alloc fixed variant benchmarks.
+        let mut g_tagged = c.benchmark_group("codec_tagged_union");
+        g_tagged.bench_function("span_variant_stack_zero_alloc_roundtrip", |b| {
+            let mut dst = [0u8; 16];
+            let node = BenchAstNode::Span(12, 48);
+            b.iter(|| {
+                let mut sw = SliceWriter::new(black_box(&mut dst));
+                black_box(&node).encode(&mut sw).expect("encode");
+                let mut r = ByteReader::new(black_box(sw.written()));
+                let dec = BenchAstNode::decode(&mut r).expect("decode");
+                r.finish().expect("finish");
+                black_box(dec)
+            });
+        });
+
+        let ast = BenchAstNode::Paragraph {
+            id: 7,
+            children: vec![
+                BenchAstNode::Empty,
+                BenchAstNode::Span(10, 42),
+                BenchAstNode::Link {
+                    href: "https://nativeview.org".to_owned(),
+                    body: Box::new(BenchAstNode::Link {
+                        href: "inner".to_owned(),
+                        body: Box::new(BenchAstNode::Span(1, 2)),
+                    }),
+                },
+            ],
+        };
+        let mut ast_buf = ByteWriter::with_capacity(512);
+        ast.encode(&mut ast_buf).expect("encode ast");
+        g_tagged.throughput(Throughput::Bytes(ast_buf.len() as u64));
+        g_tagged.bench_function("recursive_boxed_ast_roundtrip", |b| {
+            b.iter(|| {
+                ast_buf.clear();
+                black_box(&ast).encode(&mut ast_buf).expect("encode");
+                let mut r = ByteReader::new(black_box(ast_buf.as_slice()));
+                let dec = BenchAstNode::decode(&mut r).expect("decode");
+                r.finish().expect("finish");
+                black_box(dec)
+            });
+        });
+        g_tagged.finish();
     }
 
     criterion_group!(benches, bench_codec);

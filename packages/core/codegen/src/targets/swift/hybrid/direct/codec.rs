@@ -71,7 +71,10 @@ pub(crate) fn emit_swift_wire_write(
             writeln!(out, "{indent}    let _nvH{depth} = try {expr}.requireRawValue()");
             writeln!(out, "{indent}    {w}.putU64(_nvH{depth})");
             writeln!(out, "{indent}}} catch {{");
-            writeln!(out, "{indent}    throw WireCodecError.invalidHandle");
+            writeln!(
+                out,
+                "{indent}    throw WireCodecError.invalidHandle(\"{name} handle is closed\")"
+            );
             writeln!(out, "{indent}}}");
         }
         HybridType::Optional(inner) => {
@@ -186,7 +189,10 @@ pub(crate) fn emit_swift_wire_read(
         HybridType::Handle(name) if spec.is_serializable_handle(name) => {
             writeln!(out, "{indent}do {{");
             writeln!(out, "{indent}    let _nvH{depth} = try {r}.readU64()");
-            writeln!(out, "{indent}    guard _nvH{depth} != 0 else {{ throw WireCodecError.invalidHandle }}");
+            writeln!(
+                out,
+                "{indent}    guard _nvH{depth} != 0 else {{ throw WireCodecError.invalidHandle(\"zero {name} on wire\") }}"
+            );
             writeln!(out, "{indent}    {dst} = {name}(rawValue: _nvH{depth})");
             writeln!(out, "{indent}}}");
         }
