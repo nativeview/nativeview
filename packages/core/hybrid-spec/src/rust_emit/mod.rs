@@ -23,7 +23,10 @@ use crate::schema::HybridFileSpec;
 use crate::writer::CodeWriter;
 
 use type_map::CodecSupport;
-use types_emitter::{emit_pod_option_structs, emit_rust_enum, emit_rust_struct};
+use types_emitter::{
+    emit_pod_option_structs, emit_rust_enum, emit_rust_handle, emit_rust_struct,
+    emit_rust_tagged_enum,
+};
 use view_emitter::{emit_rust_module, emit_rust_view};
 use wire::emitter::emit_wire_module;
 
@@ -84,8 +87,14 @@ pub fn generate_hybrid_rust_body_validated(spec: &HybridFileSpec) -> Result<Stri
         spec.file_schema_hash()
     );
     writeln!(body);
+    for a in spec.serializable_handles() {
+        emit_rust_handle(&mut body, a, has_direct);
+    }
     for e in &spec.enums {
         emit_rust_enum(&mut body, e, uses_legacy, has_direct);
+    }
+    for te in &spec.tagged_enums {
+        emit_rust_tagged_enum(&mut body, te, spec, &codec, has_direct);
     }
     for s in spec.structs_topological() {
         emit_rust_struct(&mut body, s, spec, &codec, uses_legacy, has_direct);

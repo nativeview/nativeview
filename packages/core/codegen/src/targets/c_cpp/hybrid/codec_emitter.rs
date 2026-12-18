@@ -1,7 +1,9 @@
 use crate::writer::CodeWriter;
 
 use super::client_emitter::{emit_cpp_module, emit_cpp_struct, emit_cpp_view};
-use super::types_emitter::emit_cpp_enum;
+use super::types_emitter::{
+    emit_cpp_enum, emit_cpp_handle, emit_cpp_tagged_enum_decl, emit_cpp_tagged_enum_wire_impl,
+};
 use super::*;
 
 pub(super) fn emit_cpp20_spec(
@@ -28,13 +30,23 @@ pub(super) fn emit_cpp20_spec(
     writeln!(out, "#include <stdexcept>");
     writeln!(out, "#include <string>");
     writeln!(out, "#include <string_view>");
+    writeln!(out, "#include <type_traits>");
     writeln!(out, "#include <utility>");
+    if !spec.tagged_enums.is_empty() {
+        writeln!(out, "#include <variant>");
+    }
     writeln!(out, "#include <vector>");
     writeln!(out, "#include \"{abi_header}\"");
     writeln!(out, "#include <nv/host/bin_codec.hpp>");
     if spec_has_direct_modules(spec) {
         writeln!(out, "#include <nv/host/direct_hybrid.hpp>");
         writeln!(out, "#include <nv/host/service_transport.hpp>");
+    }
+    if !spec.tagged_enums.is_empty() {
+        writeln!(out, "#include <nv/host/box.hpp>");
+    }
+    if spec.serializable_handles().next().is_some() {
+        writeln!(out, "#include <nv/host/handle.hpp>");
     }
     writeln!(out, "#include <nv/host/hybrid_runtime.hpp>");
     writeln!(out, "#include <nv/host/value_tree.hpp>");
@@ -48,14 +60,41 @@ pub(super) fn emit_cpp20_spec(
         .any(|m| m.binding != HybridBinding::Direct)
         || !spec.views.is_empty()
         || !spec.c_functions.is_empty();
-    emit_cpp_bin_codec(&mut out, spec_has_direct_modules(spec), has_legacy);
+    let has_direct = spec_has_direct_modules(spec);
+    emit_cpp_bin_codec(&mut out, has_direct, has_legacy);
 
-    for e in &spec.enums {
-        emit_cpp_enum(&mut out, api, e, spec_has_direct_modules(spec));
+    for alias in spec.serializable_handles() {
+        emit_cpp_handle(&mut out, api, alias);
     }
 
-    for s in spec.structs_topological() {
-        emit_cpp_struct(&mut out, api, s, spec);
+    for e in &spec.enums {
+        emit_cpp_enum(&mut out, api, e, has_direct);
+    }
+
+    // Forward-declare structs & tagged enums so `nv::host::Box<T>` and `std::vector<T>` cycles compile.
+    for te in &spec.tagged_enums {
+        writeln!(out, "struct {};", te.name);
+    }
+    for s in &spec.structs {
+        writeln!(out, "struct {};", s.name);
+    }
+    if !spec.tagged_enums.is_empty() || !spec.structs.is_empty() {
+        writeln!(out);
+    }
+
+    for item in emit_order_structs_and_tagged_enums(spec) {
+        match item {
+            CppRecordOrTagged::Struct(s) => emit_cpp_struct(&mut out, api, s, spec),
+            CppRecordOrTagged::TaggedEnum(te) => {
+                emit_cpp_tagged_enum_decl(&mut out, api, te, has_direct)
+            }
+        }
+    }
+
+    if has_direct {
+        for te in &spec.tagged_enums {
+            emit_cpp_tagged_enum_wire_impl(&mut out, te, spec);
+        }
     }
 
     for m in &spec.modules {
@@ -68,6 +107,65 @@ pub(super) fn emit_cpp20_spec(
 
     writeln!(out, "}} // namespace nv::hybrid");
     out.into_string()
+}
+
+enum CppRecordOrTagged<'a> {
+    Struct(&'a HybridStructSpec),
+    TaggedEnum(&'a crate::schema::hybrid::HybridTaggedEnumSpec),
+}
+
+/// Unified topological sort of `structs` and `tagged_enums` by direct by-value dependencies
+/// (ignoring `Box<T>` and `Vec<T>`, which only require forward declarations in C++20).
+fn emit_order_structs_and_tagged_enums(spec: &HybridFileSpec) -> Vec<CppRecordOrTagged<'_>> {
+    fn visit<'a>(
+        name: &'a str,
+        spec: &'a HybridFileSpec,
+        visited: &mut BTreeSet<&'a str>,
+        out: &mut Vec<CppRecordOrTagged<'a>>,
+    ) {
+        if !visited.insert(name) {
+            return;
+        }
+        fn walk_direct<'a>(
+            ty: &'a HybridType,
+            spec: &'a HybridFileSpec,
+            visited: &mut BTreeSet<&'a str>,
+            out: &mut Vec<CppRecordOrTagged<'a>>,
+        ) {
+            match ty {
+                HybridType::Struct(dep) | HybridType::TaggedEnum(dep) => {
+                    visit(dep.as_str(), spec, visited, out);
+                }
+                HybridType::Optional(inner) | HybridType::FixedArray { elem: inner, .. } => {
+                    walk_direct(inner, spec, visited, out);
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = spec.find_struct(name) {
+            for f in &s.fields {
+                walk_direct(&f.ty, spec, visited, out);
+            }
+            out.push(CppRecordOrTagged::Struct(s));
+        } else if let Some(te) = spec.find_tagged_enum(name) {
+            for v in &te.variants {
+                for ft in v.field_types() {
+                    walk_direct(ft, spec, visited, out);
+                }
+            }
+            out.push(CppRecordOrTagged::TaggedEnum(te));
+        }
+    }
+
+    let mut out = Vec::with_capacity(spec.structs.len() + spec.tagged_enums.len());
+    let mut visited = BTreeSet::new();
+    for s in spec.structs_topological() {
+        visit(s.name.as_str(), spec, &mut visited, &mut out);
+    }
+    for te in &spec.tagged_enums {
+        visit(te.name.as_str(), spec, &mut visited, &mut out);
+    }
+    out
 }
 
 pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool, has_legacy: bool) {

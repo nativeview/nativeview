@@ -24,12 +24,14 @@ pub const SAFE_MODULE_ATTRS: &[&str] = &[
 const MARKERS: &[&str] = &[
     super::SPEC_ATTR,
     "nv_hybrid_enum",
+    "nv_hybrid_tagged_enum",
     "nv_hybrid_struct",
     "nv_hybrid_union",
     "nv_hybrid_module",
     "nv_hybrid_view",
     "nv_hybrid_const",
     "nv_hybrid_alias",
+    "nv_hybrid_handle",
     "nv_hybrid_c_fn",
 ];
 
@@ -37,6 +39,8 @@ const MARKERS: &[&str] = &[
 pub(super) mod keys {
     pub const SPEC: &[&str] = &["namespace"];
     pub const ENUM: &[&str] = &["c_prefix", "dart_fallback"];
+    pub const ALIAS: &[&str] = &["close"];
+    pub const HANDLE: &[&str] = &["close"];
     pub const RECORD: &[&str] = &["size", "size_64", "align", "default"];
     pub const MODULE: &[&str] = &[
         "name",
@@ -588,6 +592,25 @@ pub(super) fn offset(attrs: &[Attribute], name: &str) -> Result<Option<usize>, S
         error_at(
             lit.span(),
             format!("expected `#[{name}(N)]` with a non-negative integer N that fits usize"),
+        )
+    })
+}
+
+/// Optional `#[tag(N)]` (`0..=255`) on a `#[nv_hybrid_tagged_enum]` variant.
+pub(super) fn variant_tag(attrs: &[Attribute]) -> Result<Option<u8>, SpecError> {
+    let Some(attr) = find_member(attrs, "tag") else {
+        return Ok(None);
+    };
+    let lit: LitInt = attr.parse_args().map_err(|e| {
+        error_at(
+            e.span(),
+            format!("expected `#[tag(N)]` with a wire tag in 0..=255: {e}"),
+        )
+    })?;
+    lit.base10_parse::<u8>().map(Some).map_err(|_| {
+        error_at(
+            lit.span(),
+            "expected `#[tag(N)]` with an integer wire tag in 0..=255",
         )
     })
 }

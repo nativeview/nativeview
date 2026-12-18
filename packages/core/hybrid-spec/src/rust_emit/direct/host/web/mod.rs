@@ -28,7 +28,12 @@ pub(super) const STATUS: &str = "nativeview_abi::NvModStatus";
 /// The first type the binding cannot carry, if any.
 fn unsupported(ty: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     match ty {
-        HybridType::Value | HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+        HybridType::Value
+        | HybridType::ConstPtr(_)
+        | HybridType::MutPtr(_)
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => {
             Some(format!("{ty:?}"))
         }
         HybridType::Optional(inner) | HybridType::Vec(inner) => unsupported(inner, spec),

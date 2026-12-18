@@ -1,6 +1,7 @@
 mod batch;
 mod generated_names;
 mod idents;
+mod tagged_and_handles;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -10,6 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use batch::validate_batchable_module;
 use generated_names::validate_generated_type_names;
 use idents::{ident_key, validate_ident, validate_top_level_ident, validate_vtable_method_ident};
+use tagged_and_handles::{
+    detect_recursive_value_types, register_tagged_enums, validate_handle_closers,
+    validate_tagged_enum_fields,
+};
 use types::validate_type;
 
 use super::*;
@@ -33,6 +38,7 @@ impl HybridFileSpec {
         if self.consts.is_empty()
             && self.aliases.is_empty()
             && self.enums.is_empty()
+            && self.tagged_enums.is_empty()
             && self.structs.is_empty()
             && self.modules.is_empty()
             && self.views.is_empty()
@@ -108,6 +114,8 @@ impl HybridFileSpec {
             enum_map.insert(e.name.as_str(), e);
         }
 
+        let tagged_enum_map = register_tagged_enums(&self.tagged_enums, &mut type_names)?;
+
         for s in &self.structs {
             validate_top_level_ident("struct", &s.name)?;
             if !type_names.insert(s.name.as_str()) {
@@ -148,11 +156,20 @@ impl HybridFileSpec {
                 &a.target,
                 true,
                 &enum_map,
+                &tagged_enum_map,
                 &struct_map,
                 &alias_names,
                 &format!("type alias '{}'", a.name),
             )?;
         }
+
+        validate_tagged_enum_fields(
+            &self.tagged_enums,
+            &enum_map,
+            &tagged_enum_map,
+            &struct_map,
+            &alias_names,
+        )?;
 
         // Validate all struct field types and check for infinite-size recursive cycles.
         for s in &self.structs {
@@ -161,13 +178,14 @@ impl HybridFileSpec {
                     &f.ty,
                     false,
                     &enum_map,
+                    &tagged_enum_map,
                     &struct_map,
                     &alias_names,
                     &format!("struct '{}' field '{}'", s.name, f.name),
                 )?;
             }
         }
-        detect_recursive_value_structs(&struct_map)?;
+        detect_recursive_value_types(&struct_map, &tagged_enum_map)?;
 
         let mut item_names = BTreeSet::new();
         let mut iface_ids: BTreeMap<InterfaceId, String> = BTreeMap::new();
@@ -265,11 +283,12 @@ impl HybridFileSpec {
             validate_methods(
                 &m.methods,
                 &enum_map,
+                &tagged_enum_map,
                 &struct_map,
                 &alias_names,
                 &format!("module '{}'", m.name),
             )?;
-            validate_batchable_module(m, &enum_map, &struct_map)?;
+            validate_batchable_module(m, self, &enum_map, &tagged_enum_map, &struct_map)?;
             for ev in &m.events {
                 validate_ident("event", &ev.name)?;
                 if !module_member_names.insert(ident_key(&ev.name)) {
@@ -291,6 +310,7 @@ impl HybridFileSpec {
                         &param.ty,
                         false,
                         &enum_map,
+                        &tagged_enum_map,
                         &struct_map,
                         &alias_names,
                         &format!(
@@ -356,6 +376,7 @@ impl HybridFileSpec {
                     &p.ty,
                     false,
                     &enum_map,
+                    &tagged_enum_map,
                     &struct_map,
                     &alias_names,
                     &format!("view '{}' prop '{}'", v.name, p.name),
@@ -385,6 +406,7 @@ impl HybridFileSpec {
                         &param.ty,
                         false,
                         &enum_map,
+                        &tagged_enum_map,
                         &struct_map,
                         &alias_names,
                         &format!(
@@ -421,6 +443,7 @@ impl HybridFileSpec {
             validate_methods(
                 &v.methods,
                 &enum_map,
+                &tagged_enum_map,
                 &struct_map,
                 &alias_names,
                 &format!("view '{}'", v.name),
@@ -434,6 +457,7 @@ impl HybridFileSpec {
             validate_methods(
                 &self.c_functions,
                 &enum_map,
+                &tagged_enum_map,
                 &struct_map,
                 &alias_names,
                 "c_functions",
@@ -455,6 +479,7 @@ impl HybridFileSpec {
             }
         }
 
+        validate_handle_closers(self)?;
         validate_generated_type_names(self)
     }
 }
@@ -462,6 +487,7 @@ impl HybridFileSpec {
 fn validate_methods(
     methods: &[HybridMethodSpec],
     enum_map: &BTreeMap<&str, &HybridEnumSpec>,
+    tagged_enum_map: &BTreeMap<&str, &HybridTaggedEnumSpec>,
     struct_map: &BTreeMap<&str, &HybridStructSpec>,
     alias_names: &BTreeSet<&str>,
     owner: &str,
@@ -488,6 +514,7 @@ fn validate_methods(
                 &p.ty,
                 false,
                 enum_map,
+                tagged_enum_map,
                 struct_map,
                 alias_names,
                 &format!("{owner} method '{}' param '{}'", m.name, p.name),
@@ -503,6 +530,7 @@ fn validate_methods(
             &m.return_type,
             true,
             enum_map,
+            tagged_enum_map,
             struct_map,
             alias_names,
             &format!("{owner} method '{}' return type", m.name),
@@ -564,69 +592,6 @@ fn validate_default_value(
             def,
             ty.canonical_signature()
         )));
-    }
-    Ok(())
-}
-
-/// Rejects cyclic value-embedded structs (`struct A { b: B }`, `struct B { a: A }`, or through
-/// `Option<B>`), which have infinite size in Rust and C11/C++20.
-fn detect_recursive_value_structs(
-    struct_map: &BTreeMap<&str, &HybridStructSpec>,
-) -> Result<(), SpecError> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Mark {
-        Visiting,
-        Visited,
-    }
-
-    fn dfs<'a>(
-        name: &'a str,
-        struct_map: &BTreeMap<&'a str, &'a HybridStructSpec>,
-        marks: &mut BTreeMap<&'a str, Mark>,
-        stack: &mut Vec<&'a str>,
-    ) -> Result<(), SpecError> {
-        if let Some(mark) = marks.get(name) {
-            if *mark == Mark::Visiting {
-                stack.push(name);
-                return Err(SpecError::validation(format!(
-                    "recursive infinite-size value struct cycle detected: {}",
-                    stack.join(" -> ")
-                )));
-            }
-            return Ok(());
-        }
-        marks.insert(name, Mark::Visiting);
-        stack.push(name);
-        if let Some(spec) = struct_map.get(name) {
-            for field in &spec.fields {
-                collect_direct_struct_edges(&field.ty, &mut |target| {
-                    dfs(target, struct_map, marks, stack)
-                })?;
-            }
-        }
-        stack.pop();
-        marks.insert(name, Mark::Visited);
-        Ok(())
-    }
-
-    fn collect_direct_struct_edges<'a, F>(ty: &'a HybridType, f: &mut F) -> Result<(), SpecError>
-    where
-        F: FnMut(&'a str) -> Result<(), SpecError>,
-    {
-        match ty {
-            HybridType::Struct(name) => f(name.as_str()),
-            HybridType::Optional(inner) | HybridType::FixedArray { elem: inner, .. } => {
-                collect_direct_struct_edges(inner, f)
-            }
-            // `Vec<T>` introduces heap indirection and breaks direct value-size cycles.
-            _ => Ok(()),
-        }
-    }
-
-    let mut marks = BTreeMap::new();
-    let mut stack = Vec::new();
-    for &name in struct_map.keys() {
-        dfs(name, struct_map, &mut marks, &mut stack)?;
     }
     Ok(())
 }

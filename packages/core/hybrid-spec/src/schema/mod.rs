@@ -3,10 +3,13 @@
 //! code generator.
 
 mod file;
+mod hash;
+mod tagged;
 mod types;
 mod validate;
 
 pub use file::{HybridFileSpec, PodOptionScope};
+pub use tagged::{HybridTaggedEnumSpec, HybridTaggedVariantFields, HybridTaggedVariantSpec};
 pub use types::{DefaultLiteral, HybridDefaultValue, HybridType};
 
 use std::collections::BTreeSet;
@@ -16,8 +19,8 @@ use nativeview_hash::Xxh64Hasher;
 
 use crate::error::SpecError;
 use crate::naming::{to_pascal_case, to_snake_case};
-pub(crate) use file::hash_str;
-use file::{hash_method, hash_transitive_types};
+pub(crate) use hash::hash_str;
+use hash::{hash_method, hash_transitive_types};
 pub(crate) use validate::validate_namespace;
 
 /// Modular C ABI interface identifier (`>= 0x1000_0000`, derived deterministically via XXH64).
@@ -214,15 +217,26 @@ pub struct HybridConstSpec {
     pub doc: Option<String>,
 }
 
-/// Opaque handle or typedef alias declared with `#[nv_hybrid_alias] pub type ... = ...;`.
+/// Opaque handle or typedef alias declared with `#[nv_hybrid_alias]` or `#[nv_hybrid_handle]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridAliasSpec {
     /// Alias type identifier.
     pub name: String,
-    /// Underlying target type.
+    /// Underlying target type (`HybridType::U64` for serializable RAII handles).
     pub target: HybridType,
+    /// Optional module method name called automatically on close/drop (`close = "destroy_foo"`).
+    pub close_method: Option<String>,
     /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
+}
+
+impl HybridAliasSpec {
+    /// True when this alias is a serializable `u64` opaque handle (`EXT-4`) that crosses FFI
+    /// and wire codecs with generated RAII/close wrappers in every target language.
+    #[inline]
+    pub fn is_serializable_handle(&self) -> bool {
+        self.target == HybridType::U64
+    }
 }
 
 /// One variant of a `#[repr(u8|u16|u32|i32)] #[nv_hybrid_enum]`.
@@ -330,8 +344,11 @@ impl HybridStructSpec {
         file: &'a HybridFileSpec,
         visited: &mut BTreeSet<&'a str>,
     ) -> bool {
-        if self.is_union || !visited.insert(&self.name) {
+        if self.is_union {
             return false;
+        }
+        if !visited.insert(&self.name) {
+            return true;
         }
         let ok = self
             .fields
@@ -552,8 +569,17 @@ impl HybridModuleSpec {
         }
         let mut ref_structs = BTreeSet::new();
         let mut ref_enums = BTreeSet::new();
+        let mut ref_tagged = BTreeSet::new();
+        let mut ref_handles = BTreeSet::new();
         for m in &self.methods {
-            hash_method(&mut h, m, &mut ref_structs, &mut ref_enums);
+            hash_method(
+                &mut h,
+                m,
+                &mut ref_structs,
+                &mut ref_enums,
+                &mut ref_tagged,
+                &mut ref_handles,
+            );
         }
         if self.has_batch_replies() {
             hash_str(&mut h, "batch_replies");
@@ -565,10 +591,15 @@ impl HybridModuleSpec {
             for param in &ev.params {
                 hash_str(&mut h, &param.name);
                 hash_str(&mut h, &param.ty.canonical_signature());
-                param.ty.collect_refs(&mut ref_structs, &mut ref_enums);
+                param.ty.collect_all_refs(
+                    &mut ref_structs,
+                    &mut ref_enums,
+                    &mut ref_tagged,
+                    &mut ref_handles,
+                );
             }
         }
-        hash_transitive_types(&mut h, file, ref_structs, ref_enums);
+        hash_transitive_types(&mut h, file, ref_structs, ref_enums, ref_tagged, ref_handles);
         h.digest()
     }
 }

@@ -38,6 +38,7 @@ pub(super) fn rust_owned_type_with_prefix(ty: &HybridType, prefix: &str) -> Stri
             format!("::core::option::Option<{}>", rust_owned_type_with_prefix(inner, prefix))
         }
         HybridType::Vec(inner) => format!("::std::vec::Vec<{}>", rust_owned_type_with_prefix(inner, prefix)),
+        HybridType::Box(inner) => format!("::std::boxed::Box<{}>", rust_owned_type_with_prefix(inner, prefix)),
         HybridType::Result { ok, err } => {
             format!(
                 "{RESULT}<{}, {}>",
@@ -45,7 +46,10 @@ pub(super) fn rust_owned_type_with_prefix(ty: &HybridType, prefix: &str) -> Stri
                 rust_owned_type_with_prefix(err, prefix)
             )
         }
-        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::Handle(name) => {
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => {
             format!("{prefix}{name}")
         }
         HybridType::ConstPtr(inner) => format!("*const {}", pointee_with_prefix(inner, prefix)),
@@ -77,6 +81,7 @@ pub(super) fn rust_param_type(ty: &HybridType) -> String {
 pub(super) fn needs_raw(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     match ty {
         HybridType::Bool | HybridType::Enum(_) | HybridType::ModStatus => true,
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => true,
         HybridType::Struct(name) => spec
             .find_struct(name)
             .is_some_and(|s| s.fields.iter().any(|f| needs_raw(&f.ty, spec))),
@@ -99,6 +104,7 @@ pub(super) fn raw_c_type_with_prefix(
     match ty {
         HybridType::Bool => "u8".to_owned(),
         HybridType::ModStatus => "i32".to_owned(),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => "u64".to_owned(),
         HybridType::Enum(name) => spec
             .find_enum(name)
             .map_or("u32", |e| e.repr_str())
@@ -137,6 +143,9 @@ pub(super) fn raw_decode_expr_with_prefix(
         HybridType::ModStatus => format!(
             "nativeview_abi::NvModStatus::try_from_i32({expr}).ok_or(nativeview_abi::DecodeError::InvalidEnum(\"NvModStatus\", ({expr}) as u32))"
         ),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => format!(
+            "{prefix}{name}::from_raw({expr}).ok_or(nativeview_abi::DecodeError::OutOfRange(\"{name}\"))"
+        ),
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
             format!(
@@ -171,6 +180,7 @@ pub(super) fn raw_encode_expr_with_prefix(
     match ty {
         HybridType::Bool => format!("<u8 as {FROM}<bool>>::from({expr})"),
         HybridType::ModStatus => format!("{expr}.as_i32()"),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => format!("{expr}.raw()"),
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
             format!("{expr}.as_{repr}()")
@@ -275,6 +285,7 @@ pub(super) fn rust_prop_default_expr(ty: &HybridType, def: Option<&HybridDefault
 /// Which declared types the `nativeview_abi::hybrid` codec can encode: everything except unions, raw
 /// pointers, and handles (C-only), and structs that contain one transitively.
 pub(super) struct CodecSupport<'a> {
+    spec: &'a HybridFileSpec,
     blocked: BTreeSet<&'a str>,
 }
 
@@ -287,21 +298,38 @@ impl<'a> CodecSupport<'a> {
             .map(|s| s.name.as_str())
             .collect();
         loop {
-            let newly: Vec<&str> = spec
+            let mut newly: Vec<&str> = spec
                 .structs
                 .iter()
                 .filter(|s| !blocked.contains(s.name.as_str()))
-                .filter(|s| s.fields.iter().any(|f| !encodable(&blocked, &f.ty)))
+                .filter(|s| s.fields.iter().any(|f| !encodable(spec, &blocked, &f.ty)))
                 .map(|s| s.name.as_str())
                 .collect();
+            newly.extend(
+                spec.tagged_enums
+                    .iter()
+                    .filter(|te| !blocked.contains(te.name.as_str()))
+                    .filter(|te| {
+                        te.variants.iter().any(|v| {
+                            v.field_types()
+                                .into_iter()
+                                .any(|ty| !encodable(spec, &blocked, ty))
+                        })
+                    })
+                    .map(|te| te.name.as_str()),
+            );
             if newly.is_empty() {
-                return Self { blocked };
+                return Self { spec, blocked };
             }
             blocked.extend(newly);
         }
     }
 
     pub(super) fn encodes_struct(&self, name: &str) -> bool {
+        !self.blocked.contains(name)
+    }
+
+    pub(super) fn encodes_tagged_enum(&self, name: &str) -> bool {
         !self.blocked.contains(name)
     }
 
@@ -361,28 +389,29 @@ impl<'a> CodecSupport<'a> {
     }
 
     fn check(&self, ty: &HybridType, ctx: &str) -> Result<(), SpecError> {
-        if encodable(&self.blocked, ty) {
+        if encodable(self.spec, &self.blocked, ty) {
             return Ok(());
         }
         Err(SpecError::validation(format!(
-            "Rust hybrid target: {ctx} has type '{}', which holds a union, raw pointer, or handle \
-             and cannot cross a Rust hybrid vtable",
+            "Rust hybrid target: {ctx} has type '{}', which holds a union, raw pointer, or non-u64 handle \
+             and cannot cross a Rust hybrid boundary",
             ty.canonical_signature()
         )))
     }
 }
 
-fn encodable(blocked: &BTreeSet<&str>, ty: &HybridType) -> bool {
+fn encodable(spec: &HybridFileSpec, blocked: &BTreeSet<&str>, ty: &HybridType) -> bool {
     match ty {
         HybridType::Void
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => false,
-        HybridType::Struct(name) => !blocked.contains(name.as_str()),
+        | HybridType::MutPtr(_) => false,
+        HybridType::Handle(name) => spec.is_serializable_handle(name),
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) => !blocked.contains(name.as_str()),
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
-        | HybridType::FixedArray { elem: inner, .. } => encodable(blocked, inner),
+        | HybridType::Box(inner)
+        | HybridType::FixedArray { elem: inner, .. } => encodable(spec, blocked, inner),
         _ => true,
     }
 }

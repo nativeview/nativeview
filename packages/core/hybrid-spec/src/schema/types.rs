@@ -51,6 +51,10 @@ pub enum HybridType {
     Struct(String),
     /// Reference to a declared `#[nv_hybrid_enum]`.
     Enum(String),
+    /// Reference to a declared `#[nv_hybrid_tagged_enum]` (algebraic tagged union).
+    TaggedEnum(String),
+    /// Heap-boxed value (`Box<T>`), used to break recursive cycles in tagged unions and structs.
+    Box(Box<HybridType>),
     /// Dynamic tagged value (`NvHybridValue`).
     Value,
     /// Core module status code (`NvModStatus`).
@@ -98,6 +102,8 @@ impl HybridType {
             }
             Self::Struct(name) => format!("struct:{name}"),
             Self::Enum(name) => format!("enum:{name}"),
+            Self::TaggedEnum(name) => format!("tagged_enum:{name}"),
+            Self::Box(inner) => format!("box<{}>", inner.canonical_signature()),
             Self::Value => "nv_value".to_string(),
             Self::ModStatus => "nv_mod_status".to_string(),
             Self::ConstPtr(inner) => format!("*const {}", inner.canonical_signature()),
@@ -130,6 +136,8 @@ impl HybridType {
             | Self::Bytes
             | Self::Optional(_)
             | Self::Vec(_)
+            | Self::TaggedEnum(_)
+            | Self::Box(_)
             | Self::Result { .. }
             | Self::Value
             | Self::ConstPtr(_)
@@ -164,6 +172,7 @@ impl HybridType {
             | Self::ModStatus => true,
             Self::Optional(inner)
             | Self::Vec(inner)
+            | Self::Box(inner)
             | Self::FixedArray { elem: inner, .. } => {
                 inner.supports_eq_and_hash_inner(file, visited)
             }
@@ -174,12 +183,15 @@ impl HybridType {
             Self::Struct(name) => file
                 .find_struct(name)
                 .is_some_and(|s| s.supports_eq_and_hash_inner(file, visited)),
+            Self::TaggedEnum(name) => file
+                .find_tagged_enum(name)
+                .is_some_and(|te| te.supports_eq_and_hash_inner(file, visited)),
+            Self::Handle(name) => file.is_serializable_handle(name),
             Self::F32
             | Self::F64
             | Self::Value
             | Self::ConstPtr(_)
-            | Self::MutPtr(_)
-            | Self::Handle(_) => false,
+            | Self::MutPtr(_) => false,
         }
     }
 
@@ -211,11 +223,14 @@ impl HybridType {
             | Self::Vec(_)
             | Self::Enum(_)
             | Self::Value => true,
-            Self::FixedArray { elem, .. } => elem.supports_default_inner(file, visited),
+            Self::FixedArray { elem, .. } | Self::Box(elem) => {
+                elem.supports_default_inner(file, visited)
+            }
             Self::Struct(name) => file
                 .find_struct(name)
                 .is_some_and(|s| s.supports_default_inner(file, visited)),
-            Self::ModStatus
+            Self::TaggedEnum(_)
+            | Self::ModStatus
             | Self::Result { .. }
             | Self::ConstPtr(_)
             | Self::MutPtr(_)
@@ -251,12 +266,50 @@ impl HybridType {
             }
             Self::Optional(inner)
             | Self::Vec(inner)
+            | Self::Box(inner)
             | Self::ConstPtr(inner)
             | Self::MutPtr(inner)
             | Self::FixedArray { elem: inner, .. } => inner.collect_refs(structs, enums),
             Self::Result { ok, err } => {
                 ok.collect_refs(structs, enums);
                 err.collect_refs(structs, enums);
+            }
+            _ => {}
+        }
+    }
+
+    /// Collects all referenced user structs, enums, tagged enums, and handle aliases.
+    pub fn collect_all_refs(
+        &self,
+        structs: &mut BTreeSet<String>,
+        enums: &mut BTreeSet<String>,
+        tagged_enums: &mut BTreeSet<String>,
+        handles: &mut BTreeSet<String>,
+    ) {
+        match self {
+            Self::Struct(name) => {
+                structs.insert(name.clone());
+            }
+            Self::Enum(name) => {
+                enums.insert(name.clone());
+            }
+            Self::TaggedEnum(name) => {
+                tagged_enums.insert(name.clone());
+            }
+            Self::Handle(name) => {
+                handles.insert(name.clone());
+            }
+            Self::Optional(inner)
+            | Self::Vec(inner)
+            | Self::Box(inner)
+            | Self::ConstPtr(inner)
+            | Self::MutPtr(inner)
+            | Self::FixedArray { elem: inner, .. } => {
+                inner.collect_all_refs(structs, enums, tagged_enums, handles)
+            }
+            Self::Result { ok, err } => {
+                ok.collect_all_refs(structs, enums, tagged_enums, handles);
+                err.collect_all_refs(structs, enums, tagged_enums, handles);
             }
             _ => {}
         }

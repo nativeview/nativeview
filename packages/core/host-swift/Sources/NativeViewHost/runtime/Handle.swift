@@ -8,7 +8,10 @@ public protocol NvHandleTag: Sendable {
 }
 
 /// Thread-safe RAII wrapper over a non-zero `UInt64` opaque handle ID.
-public final class NvHandle<Tag: NvHandleTag>: @unchecked Sendable {
+public final class NvHandle<Tag: NvHandleTag>: Equatable, @unchecked Sendable {
+    public static func == (lhs: NvHandle<Tag>, rhs: NvHandle<Tag>) -> Bool {
+        lhs === rhs
+    }
     public typealias Closer = @Sendable (UInt64) throws -> Void
 
     private struct State: Sendable {

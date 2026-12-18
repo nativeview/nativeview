@@ -41,6 +41,13 @@ class Box final {
   void reset() noexcept { ptr_.reset(); }
   void emplace(T value) { ptr_ = std::make_unique<T>(std::move(value)); }
 
+  template <typename... Args>
+  [[nodiscard]] static Box make(Args&&... args) {
+    Box b;
+    b.ptr_ = std::make_unique<T>(std::forward<Args>(args)...);
+    return b;
+  }
+
   [[nodiscard]] bool operator==(const Box& other) const {
     if (ptr_ == other.ptr_) return true;
     if (!ptr_ || !other.ptr_) return false;

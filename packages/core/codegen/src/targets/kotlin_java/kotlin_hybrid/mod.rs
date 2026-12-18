@@ -18,7 +18,10 @@ use type_helpers::{check_kotlin_supported, kotlin_long_literal};
 
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
-use client_emitter::{emit_kotlin_enum, emit_kotlin_module, emit_kotlin_struct, emit_kotlin_view};
+use client_emitter::{
+    emit_kotlin_enum, emit_kotlin_handle, emit_kotlin_module, emit_kotlin_struct,
+    emit_kotlin_tagged_enum, emit_kotlin_view,
+};
 use jni_emitter::emit_jni_cpp;
 
 use crate::error::CodegenError;
@@ -89,6 +92,9 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
     writeln!(out, "import io.github.nativeview.host.BinWriter");
     writeln!(out, "import io.github.nativeview.host.HybridRuntime");
     writeln!(out, "import io.github.nativeview.host.HybridRuntime.DynamicValue");
+    if spec.serializable_handles().next().is_some() {
+        writeln!(out, "import io.github.nativeview.host.NvHandle");
+    }
     if spec_has_direct_modules(spec) {
         writeln!(out, "import io.github.nativeview.host.DirectException");
         writeln!(out, "import io.github.nativeview.host.NvTransport");
@@ -118,8 +124,16 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
 
     emit_kotlin_common(&mut out, spec);
 
+    for alias in spec.serializable_handles() {
+        emit_kotlin_handle(&mut out, api, alias);
+    }
+
     for e in &spec.enums {
         emit_kotlin_enum(&mut out, api, e);
+    }
+
+    for te in &spec.tagged_enums {
+        emit_kotlin_tagged_enum(&mut out, api, te, spec);
     }
 
     for s in spec.structs_topological() {

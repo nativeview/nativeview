@@ -518,7 +518,10 @@ fn nitro_kt_type(ty: &HybridType) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("Array<{}>", nitro_kt_type(inner))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => nitro_kt_type(inner),
         HybridType::Result { ok, .. } => nitro_kt_type(ok),
         HybridType::Void => "Unit".to_owned(),
         HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {

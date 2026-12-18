@@ -1,9 +1,10 @@
 //! Positional `nativeview-codec` wire encoder/decoder codegen for Android Kotlin (`io.github.nativeview.host.WireCodec`).
 
-use crate::naming::to_pascal_case;
+use crate::naming::{kotlin_ident, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
-    camel_enum_wire_write_method, camel_wire_write_method, enum_repr, wire_min_bytes,
+    DirectClientMethod, WirePayloadShape, camel_enum_wire_write_method, camel_wire_write_method,
+    enum_repr, wire_min_bytes,
 };
 use crate::writer::CodeWriter;
 
@@ -28,7 +29,15 @@ pub(crate) fn emit_kotlin_wire_write(
             let method = camel_enum_wire_write_method(spec, name);
             writeln!(out, "{indent}{w}.{method}({expr}.rawValue)");
         }
-        HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encodeWire({w})"),
+        HybridType::Struct(_) | HybridType::TaggedEnum(_) => {
+            writeln!(out, "{indent}{expr}.encodeWire({w})")
+        }
+        HybridType::Box(inner) => {
+            emit_kotlin_wire_write(out, indent, w, expr, inner, spec, depth);
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{w}.putU64({expr}.requireRawValue())");
+        }
         HybridType::Value => {
             writeln!(out, "{indent}run {{");
             writeln!(out, "{indent}    val _nvBw{depth} = BinWriter()");
@@ -130,7 +139,27 @@ pub(crate) fn emit_kotlin_wire_read(
         }
         HybridType::String => writeln!(out, "{indent}{dst} = {r}.readStr()"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = {r}.readBytes()"),
-        HybridType::Struct(name) => writeln!(out, "{indent}{dst} = {name}.decodeWire({r})"),
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) => {
+            writeln!(out, "{indent}{dst} = {name}.decodeWire({r})")
+        }
+        HybridType::Box(inner) => {
+            writeln!(out, "{indent}{r}.enterDepth()");
+            writeln!(out, "{indent}try {{");
+            emit_kotlin_wire_read(out, &format!("{indent}    "), r, dst, inner, spec, depth + 1);
+            writeln!(out, "{indent}}} finally {{");
+            writeln!(out, "{indent}    {r}.leaveDepth()");
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{dst} = run {{");
+            writeln!(out, "{indent}    val _nvH{depth} = {r}.readU64()");
+            writeln!(
+                out,
+                "{indent}    if (_nvH{depth} == 0L) throw DirectException(WireCodec.ModStatus.CODEC.code, \"zero {name} on wire\")"
+            );
+            writeln!(out, "{indent}    {name}(_nvH{depth})");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Value => {
             writeln!(out, "{indent}{dst} = DynamicValue.read(BinReader({r}.readBytes()))");
         }
@@ -235,7 +264,7 @@ pub(crate) fn jni_sig_direct_host_param(ty: &HybridType, spec: &HybridFileSpec) 
             | HybridType::U32
             | HybridType::ModStatus
             | HybridType::Enum(_) => "I",
-            HybridType::I64 | HybridType::U64 | HybridType::Usize => "J",
+            HybridType::I64 | HybridType::U64 | HybridType::Usize | HybridType::Handle(_) => "J",
             HybridType::F32 => "F",
             HybridType::F64 => "D",
             HybridType::Struct(_) => "[B",
@@ -267,4 +296,95 @@ pub(crate) fn kt_direct_host_param_type(ty: &HybridType, spec: &HybridFileSpec) 
 /// Method name of the internal Kotlin host dispatcher (`_nvDispatch<Pascal>`).
 pub(crate) fn kt_dispatch_method_name(method_name: &str) -> String {
     format!("_nvDispatch{}", to_pascal_case(method_name))
+}
+
+/// Emits Kotlin statements encoding `cm`'s request arguments into `val _nvReqBytes: ByteArray`.
+pub(crate) fn emit_kotlin_encode_req(
+    out: &mut CodeWriter,
+    indent: &str,
+    cm: &DirectClientMethod<'_>,
+    spec: &HybridFileSpec,
+) {
+    match &cm.req_wire_shape {
+        WirePayloadShape::Empty => {
+            writeln!(out, "{indent}val _nvReqBytes = ByteArray(0)");
+        }
+        WirePayloadShape::RawStr => {
+            let p = kotlin_ident(&cm.spec.params[0].name);
+            writeln!(
+                out,
+                "{indent}val _nvReqBytes = WireCodec.utf8BytesStrict({p})"
+            );
+        }
+        WirePayloadShape::RawBytes => {
+            let p = kotlin_ident(&cm.spec.params[0].name);
+            writeln!(out, "{indent}val _nvReqBytes = {p}");
+        }
+        WirePayloadShape::OptRawStr => {
+            let p = kotlin_ident(&cm.spec.params[0].name);
+            writeln!(
+                out,
+                "{indent}val _nvReqBytes = WireCodec.encodeOptRawStr({p})"
+            );
+        }
+        WirePayloadShape::OptRawBytes => {
+            let p = kotlin_ident(&cm.spec.params[0].name);
+            writeln!(
+                out,
+                "{indent}val _nvReqBytes = WireCodec.encodeOptRawBytes({p})"
+            );
+        }
+        WirePayloadShape::FixedScalar(_)
+        | WirePayloadShape::FixedStruct { .. }
+        | WirePayloadShape::Positional => {
+            writeln!(out, "{indent}val _nvW = WireCodec.Writer()");
+            for p in &cm.spec.params {
+                let pname = kotlin_ident(&p.name);
+                emit_kotlin_wire_write(out, indent, "_nvW", &pname, &p.ty, spec, 0);
+            }
+            writeln!(out, "{indent}val _nvReqBytes = _nvW.toByteArray()");
+        }
+    }
+}
+
+/// Emits Kotlin statements decoding `_nvReply` into `val _nvOut`.
+pub(crate) fn emit_kotlin_decode_reply(
+    out: &mut CodeWriter,
+    indent: &str,
+    cm: &DirectClientMethod<'_>,
+    spec: &HybridFileSpec,
+) {
+    let ok_kt = kotlin_type(cm.ok_ty);
+    match &cm.reply_wire_shape {
+        WirePayloadShape::Empty => {}
+        WirePayloadShape::RawStr => {
+            writeln!(
+                out,
+                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeRawStr(_nvReply)"
+            );
+        }
+        WirePayloadShape::RawBytes => {
+            writeln!(out, "{indent}val _nvOut: {ok_kt} = _nvReply");
+        }
+        WirePayloadShape::OptRawStr => {
+            writeln!(
+                out,
+                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawStr(_nvReply)"
+            );
+        }
+        WirePayloadShape::OptRawBytes => {
+            writeln!(
+                out,
+                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawBytes(_nvReply)"
+            );
+        }
+        WirePayloadShape::FixedScalar(_)
+        | WirePayloadShape::FixedStruct { .. }
+        | WirePayloadShape::Positional => {
+            writeln!(out, "{indent}val _nvR = WireCodec.Reader(_nvReply)");
+            writeln!(out, "{indent}val _nvOut: {ok_kt}");
+            emit_kotlin_wire_read(out, indent, "_nvR", "_nvOut", cm.ok_ty, spec, 0);
+            writeln!(out, "{indent}_nvR.requireEnd()");
+        }
+    }
 }

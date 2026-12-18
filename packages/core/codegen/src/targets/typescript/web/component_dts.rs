@@ -191,7 +191,10 @@ pub(crate) fn dts_type(ty: &HybridType) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("ReadonlyArray<{}>", dts_type(inner))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => dts_type(inner),
         HybridType::Value => "unknown".to_owned(),
         HybridType::Result { ok, .. } => dts_type(ok),
         HybridType::Void => "void".to_owned(),

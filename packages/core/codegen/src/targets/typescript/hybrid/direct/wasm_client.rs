@@ -29,7 +29,7 @@ fn is_wasm_scalar(ty: &HybridType, spec: &HybridFileSpec) -> bool {
 
 fn ts_wasm_scalar_type(ty: &HybridType) -> &'static str {
     match ty {
-        HybridType::I64 | HybridType::U64 => "bigint",
+        HybridType::I64 | HybridType::U64 | HybridType::Handle(_) => "bigint",
         _ => "number",
     }
 }
@@ -56,7 +56,7 @@ fn sink_out(ret: &DirectReturnSpec, decoder: &str) -> (&'static str, String) {
 
 fn decoder_name(pascal: &str, method: &HybridMethodSpec, ty: &HybridType) -> String {
     match ty {
-        HybridType::Struct(s) => format!("decode{s}Wire"),
+        HybridType::Struct(s) | HybridType::TaggedEnum(s) => format!("decode{s}Wire"),
         _ => format!("_nvDecode{pascal}{}", to_pascal_case(&method.name)),
     }
 }
@@ -89,7 +89,9 @@ pub(crate) fn emit_ts_direct_wasm_client(
         if !ret.wasm_uses_sync_ok_sink() {
             continue;
         }
-        if let Some(ty) = sink_wire_type(&ret).filter(|ty| !matches!(ty, HybridType::Struct(_))) {
+        if let Some(ty) =
+            sink_wire_type(&ret).filter(|ty| !matches!(ty, HybridType::Struct(_) | HybridType::TaggedEnum(_)))
+        {
             let name = decoder_name(pascal, method, ty);
             let ts = ts_type(ty, imports);
             imports.ty("WireReader");
@@ -234,6 +236,7 @@ fn emit_args(
             args.push(match &p.ty {
                 HybridType::Bool => format!("{pn} ? 1 : 0"),
                 HybridType::Usize => format!("_nv.checkedWasmUsizeArg({pn})"),
+                HybridType::Handle(_) => format!("{pn}.requireRawValue()"),
                 _ => pn,
             });
             continue;
@@ -355,6 +358,11 @@ fn emit_direct_return(out: &mut CodeWriter, c_fn: &str, args: &[String], ret: &D
             writeln!(out, "      return {call} >>> 0;");
         }
         DirectOkKind::Scalar(HybridType::U64) => writeln!(out, "      return BigInt.asUintN(64, {call});"),
+        DirectOkKind::Scalar(HybridType::Handle(h)) => {
+            writeln!(out, "      const _h = BigInt.asUintN(64, {call});");
+            writeln!(out, "      if (_h === 0n) throw new _nv.DirectError(_nv.ModStatus.Codec, 'zero {h} returned from WASM');");
+            writeln!(out, "      return new {h}(_h);");
+        }
         _ => writeln!(out, "      return {call};"),
     }
 }

@@ -81,9 +81,10 @@ pub use schema::{
     DefaultLiteral, HybridAliasSpec, HybridBinding, HybridConstSpec, HybridDefaultValue,
     HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec, HybridFileSpec,
     HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridPropSpec,
-    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, InterfaceId,
-    NV_HYBRID_ABI_VERSION, NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK,
-    PodOptionScope, RESERVED_BATCH_PROTOCOL_STATUSES, compute_hybrid_interface_id,
+    HybridStructSpec, HybridTaggedEnumSpec, HybridTaggedVariantFields, HybridTaggedVariantSpec,
+    HybridTarget, HybridType, HybridViewSpec, InterfaceId, NV_HYBRID_ABI_VERSION,
+    NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK, PodOptionScope,
+    RESERVED_BATCH_PROTOCOL_STATUSES, compute_hybrid_interface_id,
     reserved_batch_protocol_status_name,
 };
 pub use writer::CodeWriter;

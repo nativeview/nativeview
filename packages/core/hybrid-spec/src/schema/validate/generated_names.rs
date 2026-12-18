@@ -60,12 +60,21 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
     names.claim(EVERY_SCOPE, &format!("{stem}HybridFile"), "the spec file")?;
     names.claim(EVERY_SCOPE, &format!("{stem}HybridSchema"), "the spec file")?;
     for alias in &spec.aliases {
-        names.claim(EVERY_SCOPE, &alias.name, &format!("alias '{}'", alias.name))?;
+        let origin = format!("alias '{}'", alias.name);
+        names.claim(EVERY_SCOPE, &alias.name, &origin)?;
+        if alias.is_serializable_handle() {
+            names.claim(&[Scope::CFamily], &format!("{}Tag", alias.name), &origin)?;
+        }
     }
     for e in &spec.enums {
         let origin = format!("enum '{}'", e.name);
         names.claim(EVERY_SCOPE, &e.name, &origin)?;
         names.claim(&[Scope::CFamily], &format!("NvHybrid{}", e.name), &origin)?;
+    }
+    for te in &spec.tagged_enums {
+        let origin = format!("tagged enum '{}'", te.name);
+        names.claim(EVERY_SCOPE, &te.name, &origin)?;
+        names.claim(&[Scope::CFamily], &format!("NvHybrid{}", te.name), &origin)?;
     }
     for s in &spec.structs {
         let origin = format!("struct '{}'", s.name);

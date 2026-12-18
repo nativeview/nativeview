@@ -3,11 +3,12 @@
 //! [`GeneratedApi`] recording. Replaces and merges `<Pascal>DirectWasmClient` for every
 //! `binding = "direct"` module regardless of `impl`.
 
+use crate::naming::to_camel_case;
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_block_doc};
-use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec};
+use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
-    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
-    mod_schema_hash_const, mod_service_id_const,
+    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape, handle_closed_by,
+    mod_schema_hash_const, mod_service_id_const, type_has_bound_handle,
 };
 use crate::writer::CodeWriter;
 
@@ -15,6 +16,35 @@ use super::super::TsImports;
 use super::super::bin_emitter::{ts_param_ident, ts_type};
 use super::codec::{emit_ts_wire_read, emit_ts_wire_write};
 use super::host::{ts_async_options_param, ts_direct_method_sig};
+
+fn emit_ts_bind_returned_handles(
+    out: &mut CodeWriter,
+    ind: &str,
+    expr: &str,
+    ty: &HybridType,
+    model: &DirectClientModel<'_>,
+    spec: &HybridFileSpec,
+) {
+    if !type_has_bound_handle(ty, model, spec) {
+        return;
+    }
+    match ty {
+        HybridType::Handle(name) => {
+            writeln!(out, "{ind}this._nvBind{name}({expr});");
+        }
+        HybridType::Optional(inner) => {
+            writeln!(out, "{ind}if ({expr} !== null) {{");
+            emit_ts_bind_returned_handles(out, &format!("{ind}  "), expr, inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        HybridType::Vec(inner) => {
+            writeln!(out, "{ind}for (const _nvBh of {expr}) {{");
+            emit_ts_bind_returned_handles(out, &format!("{ind}  "), "_nvBh", inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        _ => {}
+    }
+}
 
 /// Emits typed event interfaces (`<Pascal><Event>Event`) for a direct module.
 pub(crate) fn emit_ts_module_events(
@@ -69,9 +99,6 @@ pub(crate) fn emit_ts_unified_client(
     spec: &HybridFileSpec,
 ) {
     imports.ty("NvServiceTransport");
-    if model.methods.iter().any(|m| m.is_async) {
-        imports.ty("DirectCallOptions");
-    }
     let pascal = &model.pascal;
     let client = &model.client_name;
     let provider = &model.provider_name;
@@ -265,6 +292,29 @@ pub(crate) fn emit_ts_unified_client(
         emit_ts_client_event(out, imports, api, model, ev, spec);
     }
 
+    for alias in spec.serializable_handles() {
+        let Some(close_name) = alias.close_method.as_deref() else {
+            continue;
+        };
+        if !model.module.methods.iter().any(|mt| mt.name == close_name) {
+            continue;
+        }
+        let hname = &alias.name;
+        let close_camel = to_camel_case(close_name);
+        writeln!(out, "  private _nvBind{hname}(_h: {hname}): void {{");
+        writeln!(out, "    _h.bindCloser((_id: bigint) => {{");
+        if model.is_rust_impl {
+            writeln!(out, "      if (this._wasm) {{ this._wasm.{close_camel}(new {hname}(_id)); return; }}");
+        }
+        writeln!(out, "      if (this._transport) {{");
+        writeln!(out, "        const _w = new _nv.WireWriter(); _w.putU64(_id);");
+        writeln!(out, "        this._transport.invokeSync({client}.SERVICE_ID, {pascal}Methods.{close_camel}, _w.toBytes());");
+        writeln!(out, "      }}");
+        writeln!(out, "    }});");
+        writeln!(out, "  }}");
+        writeln!(out);
+    }
+
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -282,6 +332,8 @@ fn emit_ts_client_method(
     let mname = &cm.camel_name;
     let sig = ts_direct_method_sig(cm.spec, imports, true);
     let async_kw = if cm.is_async { "async " } else { "" };
+    let closed_handle = handle_closed_by(cm, spec);
+    let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     let opt = ts_async_options_param(cm.spec);
     write_sdk_block_doc(out, "  ", cm.spec.doc.as_deref(), "typescript");
@@ -293,6 +345,14 @@ fn emit_ts_client_method(
         format!("{async_kw}{sig}"),
         cm.spec.doc.as_deref(),
     );
+
+    let consumed_param = closed_handle.and_then(|alias| {
+        cm.spec.params.first().map(|p| (ts_param_ident(&p.name), alias.name.clone()))
+    });
+    if let Some((ref pn, ref hname)) = consumed_param {
+        writeln!(out, "    const _nvTakenId = {pn}.takeRawValue();");
+        writeln!(out, "    const _nvUnmanagedH = new {hname}(_nvTakenId);");
+    }
 
     // 1. In-process host branch (zero FFI hop)
     if model.has_in_process_host {
@@ -340,13 +400,35 @@ fn emit_ts_client_method(
     // 2. Direct WASM exports branch (`impl = "rust"`)
     if model.is_rust_impl {
         writeln!(out, "    if (this._wasm) {{");
-        let mut args: Vec<String> = cm.spec.params.iter().map(|p| ts_param_ident(&p.name)).collect();
+        let mut args: Vec<String> = cm
+            .spec
+            .params
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| {
+                if idx == 0 && consumed_param.is_some() {
+                    "_nvUnmanagedH".to_owned()
+                } else {
+                    ts_param_ident(&p.name)
+                }
+            })
+            .collect();
         if cm.is_async {
             args.push(opt.to_owned());
-            writeln!(out, "      return await this._wasm.{mname}({});", args.join(", "));
+            if has_bound_ret {
+                writeln!(out, "      const _res = await this._wasm.{mname}({});", args.join(", "));
+                emit_ts_bind_returned_handles(out, "      ", "_res", cm.ok_ty, model, spec);
+                writeln!(out, "      return _res;");
+            } else {
+                writeln!(out, "      return await this._wasm.{mname}({});", args.join(", "));
+            }
         } else if cm.is_void_ok {
             writeln!(out, "      this._wasm.{mname}({});", args.join(", "));
             writeln!(out, "      return;");
+        } else if has_bound_ret {
+            writeln!(out, "      const _res = this._wasm.{mname}({});", args.join(", "));
+            emit_ts_bind_returned_handles(out, "      ", "_res", cm.ok_ty, model, spec);
+            writeln!(out, "      return _res;");
         } else {
             writeln!(out, "      return this._wasm.{mname}({});", args.join(", "));
         }
@@ -356,7 +438,12 @@ fn emit_ts_client_method(
     // 3. Transport branch
     writeln!(out, "    const _t = this._transport;");
     writeln!(out, "    if (!_t) throw new _nv.DirectError(_nv.ModStatus.NullHandle, '{client} has no transport');");
-    emit_ts_req_encode(out, imports, "    ", cm, spec);
+    if consumed_param.is_some() {
+        writeln!(out, "    const _w = new _nv.WireWriter(); _w.putU64(_nvTakenId);");
+        writeln!(out, "    const _req = _w.toBytes();");
+    } else {
+        emit_ts_req_encode(out, imports, "    ", cm, spec);
+    }
     if cm.is_async {
         writeln!(
             out,
@@ -368,7 +455,7 @@ fn emit_ts_client_method(
             "    const _reply = _t.invokeSync({client}.SERVICE_ID, {pascal}Methods.{mname}, _req);"
         );
     }
-    emit_ts_reply_decode(out, imports, "    ", cm, spec);
+    emit_ts_reply_decode(out, imports, "    ", cm, model, spec);
     writeln!(out, "  }}");
     writeln!(out);
 }
@@ -418,6 +505,7 @@ fn emit_ts_reply_decode(
     imports: &mut TsImports,
     ind: &str,
     cm: &DirectClientMethod<'_>,
+    model: &DirectClientModel<'_>,
     spec: &HybridFileSpec,
 ) {
     match &cm.reply_wire_shape {
@@ -444,6 +532,7 @@ fn emit_ts_reply_decode(
             writeln!(out, "{ind}let _val!: {ok_ty};");
             emit_ts_wire_read(out, imports, ind, "_r", "_val", cm.ok_ty, spec);
             writeln!(out, "{ind}_r.requireEnd();");
+            emit_ts_bind_returned_handles(out, ind, "_val", cm.ok_ty, model, spec);
             writeln!(out, "{ind}return _val;");
         }
     }

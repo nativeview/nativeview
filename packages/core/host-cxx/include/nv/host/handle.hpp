@@ -47,6 +47,8 @@ class Handle final {
 
   [[nodiscard]] bool is_closed() const noexcept { return raw_ == 0u; }
 
+  [[nodiscard]] bool operator==(const Handle& other) const noexcept { return raw_ == other.raw_; }
+
   /// Returns the underlying non-zero handle ID without allocating, or `NV_MOD_NULL_HANDLE` if closed.
   [[nodiscard]] Expected<uint64_t, DirectError> require_raw() const noexcept {
     if (raw_ == 0u) {

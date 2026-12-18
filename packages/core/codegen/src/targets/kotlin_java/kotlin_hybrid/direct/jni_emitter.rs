@@ -141,6 +141,7 @@ fn emit_jni_direct_arg(
         HybridType::U32 => format!("static_cast<uint32_t>({arg})"),
         HybridType::I64 => format!("static_cast<int64_t>({arg})"),
         HybridType::U64 => format!("static_cast<uint64_t>({arg})"),
+        HybridType::Handle(h) => format!("{h}(static_cast<uint64_t>({arg}))"),
         HybridType::F32 => format!("static_cast<float>({arg})"),
         HybridType::F64 => format!("static_cast<double>({arg})"),
         HybridType::Enum(e) => {

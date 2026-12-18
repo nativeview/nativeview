@@ -332,6 +332,7 @@ fn rejects_generated_names_that_collide_with_each_other() {
     s.aliases.push(HybridAliasSpec {
         name: "ProbeClient".to_owned(),
         target: HybridType::U64,
+        close_method: None,
         doc: None,
     });
     assert!(error_of(&s).contains("generated type name 'ProbeClient'"));
@@ -442,4 +443,86 @@ fn cyclic_structs_through_fixed_arrays_are_not_pod() {
     assert!(!HybridType::Struct("Shape".to_owned()).is_pod(&s));
     s.structs[0].fields[0].ty = fixed(fixed(HybridType::U32, 1), 2);
     assert!(s.structs[0].is_pod(&s));
+}
+
+#[test]
+fn ext4_handle_and_ext5_tagged_enum_parse_validate_and_emit_rust() {
+    use crate::{generate_hybrid_rust_body, parse_hybrid_rust_spec};
+
+    let src = r#"
+        #[nativeview_hybrid_spec(namespace = "ext_demo")]
+        pub mod ffi {
+            #[nv_hybrid_handle(close = "close_session")]
+            pub struct SessionHandle;
+
+            #[nv_hybrid_tagged_enum]
+            pub enum Expr {
+                Empty,
+                #[tag(5)]
+                Int(i64),
+                Add {
+                    left: Box<Expr>,
+                    right: Box<Expr>,
+                },
+                Seq(Vec<Expr>),
+            }
+
+            #[nv_hybrid_module(name = "ExtDemo", binding = "direct", impl = "rust", stateless = true)]
+            pub trait ExtDemoSpec {
+                fn open_session() -> Result<SessionHandle, NvModStatus>;
+                fn eval(session: SessionHandle, expr: Expr) -> Result<Expr, NvModStatus>;
+                fn close_session(session: SessionHandle) -> Result<(), NvModStatus>;
+            }
+        }
+    "#;
+    let parsed = parse_hybrid_rust_spec(src).expect("valid ext4+ext5 spec");
+    assert_eq!(parsed.aliases.len(), 1);
+    assert!(parsed.is_serializable_handle("SessionHandle"));
+    assert_eq!(parsed.aliases[0].close_method.as_deref(), Some("close_session"));
+    assert_eq!(parsed.tagged_enums.len(), 1);
+    assert!(parsed.is_recursive_tagged_enum("Expr"));
+    assert_eq!(parsed.tagged_enums[0].variants[1].tag, 5);
+    assert_eq!(parsed.tagged_enums[0].variants[2].tag, 6);
+
+    let rust = generate_hybrid_rust_body(&parsed).expect("rust emission");
+    assert!(rust.contains("pub struct SessionHandle(pub u64);"));
+    assert!(rust.contains("pub enum Expr {"));
+    assert!(rust.contains("#[nativeview_codec(tag = 5)]"));
+    assert!(rust.contains("::std::boxed::Box<Expr>"));
+    assert!(rust.contains("SessionHandle::from_raw"));
+
+    // Reject direct infinite-size recursion without Box/Vec.
+    let bad_cycle = r#"
+        #[nativeview_hybrid_spec(namespace = "bad")]
+        pub mod ffi {
+            #[nv_hybrid_tagged_enum]
+            pub enum Loop {
+                SelfRef(Loop),
+            }
+        }
+    "#;
+    let err = parse_hybrid_rust_spec(bad_cycle).unwrap_err();
+    assert!(
+        err.to_string().contains("recursive infinite-size"),
+        "unexpected error: {err}"
+    );
+
+    // Reject invalid handle close_method (missing, async, or wrong signature).
+    let bad_close = r#"
+        #[nativeview_hybrid_spec(namespace = "bad_close")]
+        pub mod ffi {
+            #[nv_hybrid_handle(close = "close_it")]
+            pub struct H;
+
+            #[nv_hybrid_module(name = "BadClose", binding = "direct", impl = "rust", stateless = true)]
+            pub trait BadCloseSpec {
+                async fn close_it(h: H) -> Result<(), NvModStatus>;
+            }
+        }
+    "#;
+    let err = parse_hybrid_rust_spec(bad_close).unwrap_err();
+    assert!(
+        err.to_string().contains("synchronous"),
+        "unexpected error: {err}"
+    );
 }

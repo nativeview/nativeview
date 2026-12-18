@@ -282,7 +282,10 @@ fn rn_ts_type(ty: &HybridType) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("ReadonlyArray<{}>", rn_ts_type(inner))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => rn_ts_type(inner),
         HybridType::Value => "CodegenTypes.UnsafeMixed".to_owned(),
         HybridType::Result { ok, .. } => rn_ts_type(ok),
         HybridType::Void => "void".to_owned(),

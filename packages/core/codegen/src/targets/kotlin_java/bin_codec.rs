@@ -34,7 +34,10 @@ pub(crate) fn kotlin_type(ty: &HybridType) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("List<{}>", kotlin_type(inner))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => kotlin_type(inner),
         HybridType::Value => "HybridRuntime.DynamicValue".to_owned(),
         HybridType::Result { ok, .. } => kotlin_type(ok),
         HybridType::Void => "Unit".to_owned(),

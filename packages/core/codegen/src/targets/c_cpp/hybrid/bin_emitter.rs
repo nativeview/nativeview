@@ -96,7 +96,9 @@ pub(crate) fn emit_cpp_bin_write(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => writeln!(out, "{indent}{w}.write_null();"),
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => writeln!(out, "{indent}{w}.write_null();"),
     }
 }
 
@@ -199,7 +201,9 @@ pub(crate) fn emit_cpp_bin_read(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => writeln!(out, "{indent}{r}.skip_value();"),
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => writeln!(out, "{indent}{r}.skip_value();"),
     }
 }
 

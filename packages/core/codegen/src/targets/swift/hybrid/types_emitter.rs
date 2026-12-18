@@ -2,16 +2,194 @@
 //! vtable clients over the static `NativeViewHost` / `NativeViewHostAbi` runtime.
 
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
+use crate::schema::hybrid::{HybridAliasSpec, HybridTaggedEnumSpec, HybridTaggedVariantFields};
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::{
     emit_swift_bin_read, emit_swift_bin_write, emit_swift_nv_value, swift_default_value,
     swift_type,
 };
+use super::direct::codec::{
+    emit_swift_struct_wire_methods, emit_swift_wire_read, emit_swift_wire_write,
+};
 use super::direct::emitter::emit_swift_direct_module;
-use super::direct::codec::emit_swift_struct_wire_methods;
 use super::methods_emitter::{emit_swift_client_method, swift_method_sig};
 use super::*;
+
+pub(super) fn swift_type_has_default(ty: &HybridType, spec: &HybridFileSpec) -> bool {
+    match ty {
+        HybridType::TaggedEnum(_) => false,
+        HybridType::Handle(name) => !spec.is_serializable_handle(name),
+        HybridType::Box(inner) | HybridType::FixedArray { elem: inner, .. } => {
+            swift_type_has_default(inner, spec)
+        }
+        HybridType::Struct(name) => spec
+            .find_struct(name)
+            .is_some_and(|s| s.fields.iter().all(|f| swift_type_has_default(&f.ty, spec))),
+        _ => true,
+    }
+}
+
+pub(super) fn emit_swift_handle(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    alias: &HybridAliasSpec,
+) {
+    let name = &alias.name;
+    let tag = format!("{name}Tag");
+    write_triple_slash_doc(out, "", alias.doc.as_deref());
+    writeln!(out, "public enum {tag}: NvHandleTag {{");
+    writeln!(out, "    public static let typeName = \"{name}\"");
+    writeln!(out, "}}");
+    let sig = format!("public typealias {name} = NvHandle<{tag}>");
+    writeln!(out, "{sig}");
+    writeln!(out);
+    api.push(name, GeneratedApiKind::Struct, sig, alias.doc.as_deref());
+}
+
+pub(super) fn emit_swift_tagged_enum(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    te: &HybridTaggedEnumSpec,
+    spec: &HybridFileSpec,
+) {
+    let name = &te.name;
+    let has_direct = spec_has_direct_modules(spec);
+    let sendable = if has_direct { ", Sendable" } else { "" };
+    let indirect = if spec.is_recursive_tagged_enum(name) {
+        "indirect "
+    } else {
+        ""
+    };
+    let sig = format!("public {indirect}enum {name}: Equatable{sendable}");
+    write_triple_slash_doc(out, "", te.doc.as_deref());
+    writeln!(out, "{sig} {{");
+    api.push(name, GeneratedApiKind::Enum, sig, te.doc.as_deref());
+
+    for v in &te.variants {
+        let cname = swift_ident(&to_camel_case(&v.name));
+        write_triple_slash_doc(out, "    ", v.doc.as_deref());
+        let vsig = match &v.fields {
+            HybridTaggedVariantFields::Unit => format!("case {cname}"),
+            HybridTaggedVariantFields::Tuple(tys) => {
+                let parts: Vec<String> = tys.iter().map(swift_type).collect();
+                format!("case {cname}({})", parts.join(", "))
+            }
+            HybridTaggedVariantFields::Struct(fields) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|f| format!("{}: {}", swift_label(&f.name), swift_type(&f.ty)))
+                    .collect();
+                format!("case {cname}({})", parts.join(", "))
+            }
+        };
+        writeln!(out, "    {vsig}");
+        api.push_member(name, &cname, GeneratedApiKind::Variant, vsig, v.doc.as_deref());
+    }
+
+    if has_direct {
+        writeln!(out);
+        writeln!(
+            out,
+            "    public func encodeWire(into w: inout WireWriter) throws(WireCodecError) {{"
+        );
+        writeln!(out, "        switch self {{");
+        for v in &te.variants {
+            let cname = swift_ident(&to_camel_case(&v.name));
+            match &v.fields {
+                HybridTaggedVariantFields::Unit => {
+                    writeln!(out, "        case .{cname}:");
+                    writeln!(out, "            w.putU8({})", v.tag);
+                }
+                HybridTaggedVariantFields::Tuple(tys) => {
+                    let binds: Vec<String> = (0..tys.len()).map(|i| format!("let _nvV{i}")).collect();
+                    writeln!(out, "        case .{cname}({}):", binds.join(", "));
+                    writeln!(out, "            w.putU8({})", v.tag);
+                    for (i, ty) in tys.iter().enumerate() {
+                        emit_swift_wire_write(
+                            out,
+                            "            ",
+                            "w",
+                            &format!("_nvV{i}"),
+                            ty,
+                            spec,
+                            0,
+                        );
+                    }
+                }
+                HybridTaggedVariantFields::Struct(fields) => {
+                    let binds: Vec<String> = fields
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| format!("{}: let _nvF{i}", swift_label(&f.name)))
+                        .collect();
+                    writeln!(out, "        case .{cname}({}):", binds.join(", "));
+                    writeln!(out, "            w.putU8({})", v.tag);
+                    for (i, f) in fields.iter().enumerate() {
+                        emit_swift_wire_write(
+                            out,
+                            "            ",
+                            "w",
+                            &format!("_nvF{i}"),
+                            &f.ty,
+                            spec,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+        writeln!(out, "        }}");
+        writeln!(out, "    }}");
+        writeln!(out);
+        writeln!(
+            out,
+            "    public static func decodeWire(from r: inout WireReader) throws(WireCodecError) -> {name} {{"
+        );
+        writeln!(out, "        try r.enterDepth()");
+        writeln!(out, "        defer {{ r.leaveDepth() }}");
+        writeln!(out, "        let _nvTag = try r.readU8()");
+        writeln!(out, "        switch _nvTag {{");
+        for v in &te.variants {
+            let cname = swift_ident(&to_camel_case(&v.name));
+            writeln!(out, "        case {}:", v.tag);
+            match &v.fields {
+                HybridTaggedVariantFields::Unit => {
+                    writeln!(out, "            return .{cname}");
+                }
+                HybridTaggedVariantFields::Tuple(tys) => {
+                    let mut args = Vec::with_capacity(tys.len());
+                    for (i, ty) in tys.iter().enumerate() {
+                        let var = format!("_nvV{i}");
+                        writeln!(out, "            let {var}: {}", swift_type(ty));
+                        emit_swift_wire_read(out, "            ", "r", &var, ty, spec, 0);
+                        args.push(var);
+                    }
+                    writeln!(out, "            return .{cname}({})", args.join(", "));
+                }
+                HybridTaggedVariantFields::Struct(fields) => {
+                    let mut args = Vec::with_capacity(fields.len());
+                    for (i, f) in fields.iter().enumerate() {
+                        let var = format!("_nvF{i}");
+                        writeln!(out, "            let {var}: {}", swift_type(&f.ty));
+                        emit_swift_wire_read(out, "            ", "r", &var, &f.ty, spec, 0);
+                        args.push(format!("{}: {var}", swift_label(&f.name)));
+                    }
+                    writeln!(out, "            return .{cname}({})", args.join(", "));
+                }
+            }
+        }
+        writeln!(out, "        default:");
+        writeln!(
+            out,
+            "            throw WireCodecError.invalidEnum(\"{name}\", Int64(_nvTag))"
+        );
+        writeln!(out, "        }}");
+        writeln!(out, "    }}");
+    }
+    writeln!(out, "}}");
+    writeln!(out);
+}
 
 pub(super) fn emit_swift_enum(out: &mut CodeWriter, api: &mut GeneratedApi, e: &HybridEnumSpec) {
     let raw = enum_repr_swift_type(e.repr_str());
@@ -61,18 +239,23 @@ pub(super) fn emit_swift_struct(
     writeln!(out);
 
     // Public memberwise init
+    let all_fields_have_default = s.fields.iter().all(|f| swift_type_has_default(&f.ty, spec));
     write!(out, "    public init(");
     for (idx, f) in s.fields.iter().enumerate() {
         if idx > 0 {
             write!(out, ", ");
         }
         let fname = swift_ident(&f.name);
-        write!(
-            out,
-            "{fname}: {} = {}",
-            swift_type(&f.ty),
-            swift_default_value(&f.ty, None, spec)
-        );
+        if swift_type_has_default(&f.ty, spec) {
+            write!(
+                out,
+                "{fname}: {} = {}",
+                swift_type(&f.ty),
+                swift_default_value(&f.ty, None, spec)
+            );
+        } else {
+            write!(out, "{fname}: {}", swift_type(&f.ty));
+        }
     }
     writeln!(out, ") {{");
     for f in &s.fields {
@@ -138,42 +321,44 @@ pub(super) fn emit_swift_struct(
         writeln!(out, "    }}");
     }
 
-    // `NvBinValue` map codec (field names reach the codec only through `self.` / `_nvOut.`).
-    writeln!(out);
-    writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");
-    writeln!(out, "        let _nvMap = w.beginMap({})", s.fields.len());
-    for f in &s.fields {
-        let fname = swift_ident(&f.name);
-        let key_lit = escape_c_like_string(&f.name);
-        writeln!(out, "        try w.writeMapKey(\"{key_lit}\")");
-        emit_swift_bin_write(out, "        ", "w", &format!("self.{fname}"), &f.ty, 0);
-    }
-    writeln!(out, "        try w.end(_nvMap)");
-    writeln!(out, "    }}");
-    writeln!(out);
+    if all_fields_have_default {
+        // `NvBinValue` map codec (field names reach the codec only through `self.` / `_nvOut.`).
+        writeln!(out);
+        writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");
+        writeln!(out, "        let _nvMap = w.beginMap({})", s.fields.len());
+        for f in &s.fields {
+            let fname = swift_ident(&f.name);
+            let key_lit = escape_c_like_string(&f.name);
+            writeln!(out, "        try w.writeMapKey(\"{key_lit}\")");
+            emit_swift_bin_write(out, "        ", "w", &format!("self.{fname}"), &f.ty, 0);
+        }
+        writeln!(out, "        try w.end(_nvMap)");
+        writeln!(out, "    }}");
+        writeln!(out);
 
-    writeln!(
-        out,
-        "    public static func decodeBin(from r: inout BinReader) throws -> {} {{",
-        s.name
-    );
-    // Open the map first: malformed input throws before any default (e.g. `[T; N]`) is built.
-    writeln!(out, "        let _nvCount = try r.beginMap()");
-    writeln!(out, "        var _nvOut = {}()", s.name);
-    writeln!(out, "        for _ in 0..<_nvCount {{");
-    writeln!(out, "            switch try r.readMapKey() {{");
-    for f in &s.fields {
-        let fname = swift_ident(&f.name);
-        let key_lit = escape_c_like_string(&f.name);
-        writeln!(out, "            case \"{key_lit}\":");
-        emit_swift_bin_read(out, "                ", "r", &format!("_nvOut.{fname}"), &f.ty, 0);
+        writeln!(
+            out,
+            "    public static func decodeBin(from r: inout BinReader) throws -> {} {{",
+            s.name
+        );
+        // Open the map first: malformed input throws before any default (e.g. `[T; N]`) is built.
+        writeln!(out, "        let _nvCount = try r.beginMap()");
+        writeln!(out, "        var _nvOut = {}()", s.name);
+        writeln!(out, "        for _ in 0..<_nvCount {{");
+        writeln!(out, "            switch try r.readMapKey() {{");
+        for f in &s.fields {
+            let fname = swift_ident(&f.name);
+            let key_lit = escape_c_like_string(&f.name);
+            writeln!(out, "            case \"{key_lit}\":");
+            emit_swift_bin_read(out, "                ", "r", &format!("_nvOut.{fname}"), &f.ty, 0);
+        }
+        writeln!(out, "            default:");
+        writeln!(out, "                try r.skipValue()");
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        return _nvOut");
+        writeln!(out, "    }}");
     }
-    writeln!(out, "            default:");
-    writeln!(out, "                try r.skipValue()");
-    writeln!(out, "            }}");
-    writeln!(out, "        }}");
-    writeln!(out, "        return _nvOut");
-    writeln!(out, "    }}");
     if spec_has_direct_modules(spec) {
         emit_swift_struct_wire_methods(out, s, spec);
     }

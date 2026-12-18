@@ -24,7 +24,9 @@ const RESERVED_BATCH_MEMBERS: &[&str] = &[
 
 pub(super) fn validate_batchable_module(
     m: &HybridModuleSpec,
+    spec: &HybridFileSpec,
     enum_map: &BTreeMap<&str, &HybridEnumSpec>,
+    tagged_enum_map: &BTreeMap<&str, &HybridTaggedEnumSpec>,
     struct_map: &BTreeMap<&str, &HybridStructSpec>,
 ) -> Result<(), SpecError> {
     if !m.has_batchable() {
@@ -67,21 +69,23 @@ pub(super) fn validate_batchable_module(
         }
         // R8 — Transitive wire-encodable types on all params and ok return
         for p in &method.params {
-            check_batch_wire_type(&p.ty, struct_map, &mut BTreeSet::new()).map_err(|bad| {
-                SpecError::validation(format!(
-                    "module '{}' method '{}': #[batchable] does not support non-wire type '{bad}'",
-                    m.name, method.name
-                ))
-            })?;
+            check_batch_wire_type(&p.ty, spec, tagged_enum_map, struct_map, &mut BTreeSet::new())
+                .map_err(|bad| {
+                    SpecError::validation(format!(
+                        "module '{}' method '{}': #[batchable] does not support non-wire type '{bad}'",
+                        m.name, method.name
+                    ))
+                })?;
         }
         let ok_ty = method.ok_type();
         if !matches!(ok_ty, HybridType::Void) {
-            check_batch_wire_type(ok_ty, struct_map, &mut BTreeSet::new()).map_err(|bad| {
-                SpecError::validation(format!(
-                    "module '{}' method '{}': #[batchable] does not support non-wire type '{bad}'",
-                    m.name, method.name
-                ))
-            })?;
+            check_batch_wire_type(ok_ty, spec, tagged_enum_map, struct_map, &mut BTreeSet::new())
+                .map_err(|bad| {
+                    SpecError::validation(format!(
+                        "module '{}' method '{}': #[batchable] does not support non-wire type '{bad}'",
+                        m.name, method.name
+                    ))
+                })?;
         }
         // R9 — Unified error type across all batchable methods (infallible normalizes cleanly)
         //      and custom #[repr(i32)] error discriminants must not collide with NvModStatus
@@ -119,20 +123,44 @@ pub(super) fn validate_batchable_module(
 
 fn check_batch_wire_type<'a>(
     ty: &'a HybridType,
+    spec: &HybridFileSpec,
+    tagged_enum_map: &BTreeMap<&str, &'a HybridTaggedEnumSpec>,
     struct_map: &BTreeMap<&str, &'a HybridStructSpec>,
     visited: &mut BTreeSet<&'a str>,
 ) -> Result<(), String> {
     match ty {
-        HybridType::Value
-        | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => Err(ty.canonical_signature()),
+        HybridType::Value | HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
+            Err(ty.canonical_signature())
+        }
+        HybridType::Handle(name) => {
+            if spec.is_serializable_handle(name) {
+                Ok(())
+            } else {
+                Err(ty.canonical_signature())
+            }
+        }
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
+        | HybridType::Box(inner)
         | HybridType::FixedArray { elem: inner, .. } => {
-            check_batch_wire_type(inner, struct_map, visited)
+            check_batch_wire_type(inner, spec, tagged_enum_map, struct_map, visited)
         }
         HybridType::Result { .. } => Err(ty.canonical_signature()),
+        HybridType::TaggedEnum(name) => {
+            let Some(te) = tagged_enum_map.get(name.as_str()) else {
+                return Ok(());
+            };
+            if !visited.insert(te.name.as_str()) {
+                return Ok(());
+            }
+            for v in &te.variants {
+                for ft in v.field_types() {
+                    check_batch_wire_type(ft, spec, tagged_enum_map, struct_map, visited)?;
+                }
+            }
+            visited.remove(te.name.as_str());
+            Ok(())
+        }
         HybridType::Struct(name) => {
             let Some(s) = struct_map.get(name.as_str()) else {
                 return Ok(());
@@ -144,7 +172,7 @@ fn check_batch_wire_type<'a>(
                 return Ok(());
             }
             for f in &s.fields {
-                check_batch_wire_type(&f.ty, struct_map, visited)?;
+                check_batch_wire_type(&f.ty, spec, tagged_enum_map, struct_map, visited)?;
             }
             visited.remove(s.name.as_str());
             Ok(())

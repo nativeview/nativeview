@@ -25,20 +25,27 @@ pub(super) fn field_local(name: &str) -> String {
     format!("_f_{}", kotlin_ident(name).trim_matches('`'))
 }
 
-/// Rejects types the Kotlin / JNI target cannot carry: raw pointers and opaque handles have no JNI
-/// mapping.
+/// Rejects types the Kotlin / JNI target cannot carry: raw pointers and non-u64 opaque aliases.
 pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), CodegenError> {
-    fn check(ty: &HybridType, at: &str) -> Result<(), CodegenError> {
+    fn check(ty: &HybridType, spec: &HybridFileSpec, at: &str) -> Result<(), CodegenError> {
         match ty {
-            HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+            HybridType::ConstPtr(_) | HybridType::MutPtr(_) => Err(CodegenError::validation(
+                format!(
+                    "hybrid Kotlin target: `{at}` has type `{}`, which Kotlin / JNI cannot carry",
+                    ty.canonical_signature()
+                ),
+            )),
+            HybridType::Handle(name) if !spec.is_serializable_handle(name) => {
                 Err(CodegenError::validation(format!(
                     "hybrid Kotlin target: `{at}` has type `{}`, which Kotlin / JNI cannot carry",
                     ty.canonical_signature()
                 )))
             }
-            HybridType::FixedArray { elem, .. } => check(elem, at),
-            HybridType::Optional(inner) | HybridType::Vec(inner) => check(inner, at),
-            HybridType::Result { ok, .. } => check(ok, at),
+            HybridType::FixedArray { elem, .. } => check(elem, spec, at),
+            HybridType::Optional(inner) | HybridType::Vec(inner) | HybridType::Box(inner) => {
+                check(inner, spec, at)
+            }
+            HybridType::Result { ok, .. } => check(ok, spec, at),
             _ => Ok(()),
         }
     }
@@ -47,35 +54,56 @@ pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), Codege
             let at = format!("{owner}::{}", m.name);
             m.params
                 .iter()
-                .try_for_each(|p| check(&p.ty, &at))?;
-            check(&m.return_type, &at)
+                .try_for_each(|p| check(&p.ty, spec, &at))?;
+            check(&m.return_type, spec, &at)
         })
     };
+    for te in &spec.tagged_enums {
+        for v in &te.variants {
+            for ft in v.field_types() {
+                check(ft, spec, &format!("{}::{}", te.name, v.name))?;
+            }
+        }
+    }
     for s in &spec.structs {
         for f in &s.fields {
-            check(&f.ty, &format!("{}.{}", s.name, f.name))?;
+            check(&f.ty, spec, &format!("{}.{}", s.name, f.name))?;
         }
     }
     for m in &spec.modules {
         for e in &m.events {
             for p in &e.params {
-                check(&p.ty, &format!("{}::{}", m.name, e.name))?;
+                check(&p.ty, spec, &format!("{}::{}", m.name, e.name))?;
             }
         }
         check_methods(&m.name, &m.methods)?;
     }
     for v in &spec.views {
         for p in &v.props {
-            check(&p.ty, &format!("{}.{}", v.name, p.name))?;
+            check(&p.ty, spec, &format!("{}.{}", v.name, p.name))?;
         }
         for e in &v.events {
             for p in &e.params {
-                check(&p.ty, &format!("{}::{}", v.name, e.name))?;
+                check(&p.ty, spec, &format!("{}::{}", v.name, e.name))?;
             }
         }
         check_methods(&v.name, &v.methods)?;
     }
     Ok(())
+}
+
+pub(super) fn kotlin_type_has_default(ty: &HybridType, spec: &HybridFileSpec) -> bool {
+    match ty {
+        HybridType::TaggedEnum(_) => false,
+        HybridType::Handle(name) => !spec.is_serializable_handle(name),
+        HybridType::Box(inner) | HybridType::FixedArray { elem: inner, .. } => {
+            kotlin_type_has_default(inner, spec)
+        }
+        HybridType::Struct(name) => spec
+            .find_struct(name)
+            .is_some_and(|s| s.fields.iter().all(|f| kotlin_type_has_default(&f.ty, spec))),
+        _ => true,
+    }
 }
 
 /// A `const val` initializer of an enum/u32/i32 discriminant as a Kotlin `Int`.
@@ -114,12 +142,14 @@ pub(super) fn kotlin_type(ty: &HybridType) -> String {
             format!("List<{}>", kotlin_type(inner))
         }
         HybridType::Result { ok, .. } => kotlin_type(ok),
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Box(inner) => kotlin_type(inner),
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => name.clone(),
         HybridType::Value => "DynamicValue".to_string(),
         // Rejected up front by `check_kotlin_supported`; `Nothing` would fail `kotlinc` loudly.
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
-            "Nothing".to_string()
-        }
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => "Nothing".to_string(),
     }
 }
 
@@ -132,7 +162,9 @@ fn jni_scalar_types(ty: &HybridType) -> Option<(&'static str, &'static str)> {
         | HybridType::U32
         | HybridType::ModStatus
         | HybridType::Enum(_) => ("Int", "jint"),
-        HybridType::Usize | HybridType::I64 | HybridType::U64 => ("Long", "jlong"),
+        HybridType::Usize | HybridType::I64 | HybridType::U64 | HybridType::Handle(_) => {
+            ("Long", "jlong")
+        }
         HybridType::F32 => ("Float", "jfloat"),
         HybridType::F64 => ("Double", "jdouble"),
         HybridType::String => ("String", "jstring"),
@@ -187,6 +219,7 @@ pub(super) fn jni_cpp_zero_return(ty: &HybridType) -> &'static str {
         | HybridType::ModStatus
         | HybridType::I64
         | HybridType::U64
+        | HybridType::Handle(_)
         | HybridType::Enum(_) => " 0",
         HybridType::F32 | HybridType::F64 => " 0.0",
         _ => " nullptr",
@@ -255,12 +288,14 @@ pub(super) fn kotlin_default_value(
             }
         }
         HybridType::Value => "DynamicValue.NULL".to_string(),
+        HybridType::Handle(name) => format!("{name}(0L)"),
+        HybridType::Box(inner) => kotlin_default_value(inner, None, spec),
         // Never a field / prop type, or rejected up front by `check_kotlin_supported`.
         HybridType::Void
+        | HybridType::TaggedEnum(_)
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => "Unit".to_string(),
+        | HybridType::MutPtr(_) => "Unit".to_string(),
     }
 }
 
@@ -353,7 +388,9 @@ pub(super) fn emit_kotlin_bin_write(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {}
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => {}
     }
 }
 
@@ -454,6 +491,8 @@ pub(super) fn emit_kotlin_bin_read(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {}
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => {}
     }
 }

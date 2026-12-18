@@ -4,17 +4,47 @@
 //! `<stem>_hybrid_types.generated.dart`, with an optional native `<Pascal>Provider.toClient()`
 //! adapter emitted in `<stem>_hybrid.generated.dart`.
 
-use crate::naming::{dart_ident, to_pascal_case};
+use crate::naming::{dart_ident, to_camel_case, to_pascal_case};
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_triple_slash_doc};
-use crate::schema::hybrid::HybridFileSpec;
+use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
-    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
+    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape, handle_closed_by,
+    type_has_bound_handle,
 };
 use crate::writer::CodeWriter;
 
 use super::super::type_helpers::{dart_key64_const, dart_type};
 use super::codec::{emit_dart_wire_read, emit_dart_wire_write};
 use super::host::async_request_id_param;
+
+fn emit_dart_bind_returned_handles(
+    out: &mut CodeWriter,
+    ind: &str,
+    expr: &str,
+    ty: &HybridType,
+    model: &DirectClientModel<'_>,
+    spec: &HybridFileSpec,
+) {
+    if !type_has_bound_handle(ty, model, spec) {
+        return;
+    }
+    match ty {
+        HybridType::Handle(name) => {
+            writeln!(out, "{ind}_nvBind{name}({expr});");
+        }
+        HybridType::Optional(inner) => {
+            writeln!(out, "{ind}if ({expr} != null) {{");
+            emit_dart_bind_returned_handles(out, &format!("{ind}  "), expr, inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        HybridType::Vec(inner) => {
+            writeln!(out, "{ind}for (final _nvBh in {expr}) {{");
+            emit_dart_bind_returned_handles(out, &format!("{ind}  "), "_nvBh", inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        _ => {}
+    }
+}
 
 fn dart_cancel_token_param(cm: &DirectClientMethod<'_>) -> &'static str {
     if cm.spec.params.iter().any(|p| dart_ident(&p.name) == "cancelToken") {
@@ -244,6 +274,34 @@ pub(crate) fn emit_dart_unified_client(
         emit_dart_client_event(out, api, model, ev);
     }
 
+    for alias in spec.serializable_handles() {
+        let Some(close_name) = alias.close_method.as_deref() else {
+            continue;
+        };
+        if !model.module.methods.iter().any(|mt| mt.name == close_name) {
+            continue;
+        }
+        let hname = &alias.name;
+        let close_camel = dart_ident(&to_camel_case(close_name));
+        let close_pascal = to_pascal_case(close_name);
+        writeln!(out, "  void _nvBind{hname}({hname} _h) {{");
+        if model.is_rust_impl {
+            writeln!(out, "    final _d = _directFfi;");
+        }
+        writeln!(out, "    final _t = _transport;");
+        writeln!(out, "    _h.bindCloser((_id) {{");
+        if model.is_rust_impl {
+            writeln!(out, "      if (_d != null) {{ _d.{close_camel}({hname}(_id)); return; }}");
+        }
+        writeln!(out, "      if (_t != null) {{");
+        writeln!(out, "        final _w = WireWriter(); _w.putU64(_id);");
+        writeln!(out, "        _t.invokeSync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{close_pascal}, _w.toBytes());");
+        writeln!(out, "      }}");
+        writeln!(out, "    }});");
+        writeln!(out, "  }}");
+        writeln!(out);
+    }
+
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -330,6 +388,8 @@ fn emit_dart_client_method(
     let client = &model.client_name;
     let mname = dart_ident(&cm.camel_name);
     let sig = dart_client_method_sig(cm);
+    let closed_handle = handle_closed_by(cm, spec);
+    let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     write_sdk_triple_slash_doc(out, "  ", cm.spec.doc.as_deref(), "dart");
     let async_kw = if cm.is_async { " async" } else { "" };
@@ -342,7 +402,27 @@ fn emit_dart_client_method(
         cm.spec.doc.as_deref(),
     );
 
-    let call_args: Vec<String> = cm.spec.params.iter().map(|p| dart_ident(&p.name)).collect();
+    let consumed_param = closed_handle.and_then(|alias| {
+        cm.spec.params.first().map(|p| (dart_ident(&p.name), alias.name.clone()))
+    });
+    if let Some((ref pn, ref hname)) = consumed_param {
+        writeln!(out, "    final _nvTakenId = {pn}.takeRawValue();");
+        writeln!(out, "    final _nvUnmanagedH = {hname}(_nvTakenId);");
+    }
+
+    let call_args: Vec<String> = cm
+        .spec
+        .params
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            if idx == 0 && consumed_param.is_some() {
+                "_nvUnmanagedH".to_owned()
+            } else {
+                dart_ident(&p.name)
+            }
+        })
+        .collect();
     if model.has_in_process_host {
         writeln!(out, "    final _h = _inProcess;");
         writeln!(out, "    if (_h != null) {{");
@@ -374,12 +454,20 @@ fn emit_dart_client_method(
             if cm.is_void_ok {
                 writeln!(out, "      await _d.{mname}({});", call_args.join(", "));
                 writeln!(out, "      return;");
+            } else if has_bound_ret {
+                writeln!(out, "      final _res = await _d.{mname}({});", call_args.join(", "));
+                emit_dart_bind_returned_handles(out, "      ", "_res", cm.ok_ty, model, spec);
+                writeln!(out, "      return _res;");
             } else {
                 writeln!(out, "      return await _d.{mname}({});", call_args.join(", "));
             }
         } else if cm.is_void_ok {
             writeln!(out, "      _d.{mname}({});", call_args.join(", "));
             writeln!(out, "      return;");
+        } else if has_bound_ret {
+            writeln!(out, "      final _res = _d.{mname}({});", call_args.join(", "));
+            emit_dart_bind_returned_handles(out, "      ", "_res", cm.ok_ty, model, spec);
+            writeln!(out, "      return _res;");
         } else {
             writeln!(out, "      return _d.{mname}({});", call_args.join(", "));
         }
@@ -391,7 +479,12 @@ fn emit_dart_client_method(
         out,
         "    if (_t == null) throw DirectException(ModStatus.nullHandle.code, '{client} has no transport');"
     );
-    emit_dart_req_encode(out, "    ", cm, spec);
+    if consumed_param.is_some() {
+        writeln!(out, "    final _w = WireWriter(); _w.putU64(_nvTakenId);");
+        writeln!(out, "    final _req = _w.toBytes();");
+    } else {
+        emit_dart_req_encode(out, "    ", cm, spec);
+    }
     let m_pascal = to_pascal_case(&cm.spec.name);
     if cm.is_async {
         let tok = dart_cancel_token_param(cm);
@@ -405,7 +498,7 @@ fn emit_dart_client_method(
             "    final _reply = _t.invokeSync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req);"
         );
     }
-    emit_dart_reply_decode(out, "    ", cm, spec);
+    emit_dart_reply_decode(out, "    ", cm, model, spec);
     writeln!(out, "  }}");
     writeln!(out);
 }
@@ -453,6 +546,7 @@ fn emit_dart_reply_decode(
     out: &mut CodeWriter,
     ind: &str,
     cm: &DirectClientMethod<'_>,
+    model: &DirectClientModel<'_>,
     spec: &HybridFileSpec,
 ) {
     match &cm.reply_wire_shape {
@@ -479,6 +573,7 @@ fn emit_dart_reply_decode(
             writeln!(out, "{ind}final {ok_ty} _val;");
             emit_dart_wire_read(out, ind, "_r", "_val", cm.ok_ty, spec);
             writeln!(out, "{ind}_r.requireEnd();");
+            emit_dart_bind_returned_handles(out, ind, "_val", cm.ok_ty, model, spec);
             writeln!(out, "{ind}return _val;");
         }
     }

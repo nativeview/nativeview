@@ -2,7 +2,10 @@
 //! options.
 
 use crate::naming::{escape_c_like_string, rust_ident};
-use crate::schema::{HybridEnumSpec, HybridFileSpec, HybridStructSpec, HybridType, PodOptionScope};
+use crate::schema::{
+    HybridAliasSpec, HybridEnumSpec, HybridFileSpec, HybridStructSpec, HybridTaggedEnumSpec,
+    HybridTaggedVariantFields, HybridType, PodOptionScope,
+};
 use crate::writer::CodeWriter;
 
 use super::emit_doc_comments;
@@ -375,4 +378,147 @@ pub(super) fn emit_pod_option_structs(out: &mut CodeWriter, spec: &HybridFileSpe
         let name = format!("NvHybridOpt{suffix}");
         emit_record(out, &["#[repr(C)]"], "Debug, Clone, Copy", &name, &fields);
     }
+}
+
+/// Emits a `#[repr(transparent)]` serializable `u64` handle wrapper (`EXT-4`) with zero-alloc
+/// non-zero wire validation.
+pub(super) fn emit_rust_handle(out: &mut CodeWriter, alias: &HybridAliasSpec, has_direct: bool) {
+    if !alias.is_serializable_handle() {
+        return;
+    }
+    let name = &alias.name;
+    emit_doc_comments(out, "", alias.doc.as_deref());
+    writeln!(out, "#[repr(transparent)]");
+    writeln!(
+        out,
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]"
+    );
+    writeln!(out, "pub struct {name}(pub u64);");
+    writeln!(out);
+    writeln!(out, "impl {name} {{");
+    writeln!(out, "    /// Null / closed handle sentinel (`0`).");
+    writeln!(out, "    pub const NULL: Self = Self(0);");
+    writeln!(out);
+    writeln!(
+        out,
+        "    /// Wraps a non-zero raw handle ID, returning `None` for `0`."
+    );
+    writeln!(out, "    #[inline(always)]");
+    writeln!(
+        out,
+        "    pub const fn from_raw(raw: u64) -> ::core::option::Option<Self> {{"
+    );
+    writeln!(
+        out,
+        "        if raw == 0 {{ ::core::option::Option::None }} else {{ ::core::option::Option::Some(Self(raw)) }}"
+    );
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    /// Returns the raw `u64` handle ID.");
+    writeln!(out, "    #[inline(always)]");
+    writeln!(out, "    pub const fn raw(self) -> u64 {{");
+    writeln!(out, "        self.0");
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    /// True when the raw ID is `0`.");
+    writeln!(out, "    #[inline(always)]");
+    writeln!(out, "    pub const fn is_null(self) -> bool {{");
+    writeln!(out, "        self.0 == 0");
+    writeln!(out, "    }}");
+    writeln!(out, "}}");
+    writeln!(out);
+    if has_direct {
+        writeln!(out, "impl nativeview_abi::codec::NvEncode for {name} {{");
+        writeln!(out, "    #[inline]");
+        writeln!(
+            out,
+            "    fn encode<W: nativeview_abi::codec::ByteSink + ?Sized>(&self, w: &mut W) -> {RESULT}<(), nativeview_abi::codec::CodecError> {{"
+        );
+        writeln!(out, "        if self.0 == 0 {{");
+        writeln!(
+            out,
+            "            return {RESULT}::Err(nativeview_abi::codec::CodecError::BadEnum {{ ty: \"{name}\", raw: 0 }});"
+        );
+        writeln!(out, "        }}");
+        writeln!(out, "        w.put_u64(self.0)");
+        writeln!(out, "    }}");
+        writeln!(out, "}}");
+        writeln!(out);
+        writeln!(out, "impl nativeview_abi::codec::NvDecode for {name} {{");
+        writeln!(out, "    const MIN_ENCODED_BYTES: usize = 8;");
+        writeln!(out, "    #[inline]");
+        writeln!(
+            out,
+            "    fn decode(r: &mut nativeview_abi::codec::ByteReader<'_>) -> {RESULT}<Self, nativeview_abi::codec::CodecError> {{"
+        );
+        writeln!(out, "        let raw = r.read_u64()?;");
+        writeln!(
+            out,
+            "        Self::from_raw(raw).ok_or(nativeview_abi::codec::CodecError::BadEnum {{ ty: \"{name}\", raw: 0 }})"
+        );
+        writeln!(out, "    }}");
+        writeln!(out, "}}");
+        writeln!(out);
+    }
+}
+
+/// Emits an algebraic tagged union (`#[nv_hybrid_tagged_enum]`, EXT-5) with `#[derive(NvCodec)]`
+/// and explicit `#[nativeview_codec(tag = N)]` wire tags.
+pub(super) fn emit_rust_tagged_enum(
+    out: &mut CodeWriter,
+    te: &HybridTaggedEnumSpec,
+    spec: &HybridFileSpec,
+    codec: &CodecSupport<'_>,
+    has_direct: bool,
+) {
+    if !codec.encodes_tagged_enum(&te.name) {
+        return;
+    }
+    let name = &te.name;
+    let eq_hash = te.supports_eq_and_hash(spec);
+    emit_doc_comments(out, "", te.doc.as_deref());
+    let derives = match (eq_hash, has_direct) {
+        (true, true) => "Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec",
+        (false, true) => "Debug, Clone, PartialEq, nativeview_abi::NvCodec",
+        (true, false) => "Debug, Clone, PartialEq, Eq, Hash",
+        (false, false) => "Debug, Clone, PartialEq",
+    };
+    writeln!(out, "#[derive({derives})]");
+    if has_direct {
+        writeln!(
+            out,
+            "#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]"
+        );
+    }
+    writeln!(out, "pub enum {name} {{");
+    for v in &te.variants {
+        emit_doc_comments(out, "    ", v.doc.as_deref());
+        if has_direct {
+            writeln!(out, "    #[nativeview_codec(tag = {})]", v.tag);
+        }
+        match &v.fields {
+            HybridTaggedVariantFields::Unit => {
+                writeln!(out, "    {},", v.name);
+            }
+            HybridTaggedVariantFields::Tuple(tys) => {
+                let parts: Vec<String> = tys.iter().map(rust_owned_type).collect();
+                writeln!(out, "    {}({}),", v.name, parts.join(", "));
+            }
+            HybridTaggedVariantFields::Struct(fields) => {
+                writeln!(out, "    {} {{", v.name);
+                for f in fields {
+                    emit_doc_comments(out, "        ", f.doc.as_deref());
+                    writeln!(
+                        out,
+                        "        {}: {},",
+                        rust_ident(&f.name),
+                        rust_owned_type(&f.ty)
+                    );
+                }
+                writeln!(out, "    }},");
+            }
+        }
+    }
+    writeln!(out, "}}");
+    writeln!(out);
 }

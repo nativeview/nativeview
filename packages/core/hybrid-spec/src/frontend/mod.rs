@@ -12,6 +12,7 @@ mod attrs;
 mod detect;
 mod items;
 mod stack;
+mod tagged_enum;
 mod types;
 
 use std::collections::BTreeSet;
@@ -27,6 +28,7 @@ pub use attrs::SAFE_MODULE_ATTRS;
 use attrs::{Args, keys};
 pub use detect::source_has_hybrid_spec_attr;
 use items::{TraitSpec, parse_enum, parse_record, parse_trait, reject_generics};
+use tagged_enum::parse_tagged_enum;
 use types::{convert_type, error_at, ident, is_hex, syn_error, unsigned};
 
 const SPEC_ATTR: &str = "nativeview_hybrid_spec";
@@ -294,9 +296,9 @@ pub(super) fn all_item_attrs(item: &Item) -> &[Attribute] {
 fn markers_for(item: &Item) -> (&'static [&'static str], &'static str) {
     match item {
         Item::Const(_) => (&["nv_hybrid_const"], "a const"),
-        Item::Type(_) => (&["nv_hybrid_alias"], "a type alias"),
-        Item::Enum(_) => (&["nv_hybrid_enum"], "an enum"),
-        Item::Struct(_) => (&["nv_hybrid_struct"], "a struct"),
+        Item::Type(_) => (&["nv_hybrid_alias", "nv_hybrid_handle"], "a type alias"),
+        Item::Enum(_) => (&["nv_hybrid_enum", "nv_hybrid_tagged_enum"], "an enum"),
+        Item::Struct(_) => (&["nv_hybrid_struct", "nv_hybrid_handle"], "a struct"),
         Item::Union(_) => (&["nv_hybrid_union"], "a union"),
         Item::Trait(_) => (
             &["nv_hybrid_module", "nv_hybrid_view", "batchable"],
@@ -337,41 +339,94 @@ fn parse_item(
             });
         }
         Item::Type(t) => {
-            let Some(marker) = attrs::find(&t.attrs, "nv_hybrid_alias") else {
-                return Err(unannotated_item_error(t.ident.span()));
+            let alias_marker = attrs::find(&t.attrs, "nv_hybrid_alias");
+            let handle_marker = attrs::find(&t.attrs, "nv_hybrid_handle");
+            let (marker, is_handle_attr) = match (alias_marker, handle_marker) {
+                (Some(a), Some(_)) => {
+                    return Err(error_at(
+                        attrs::span(a),
+                        "type alias cannot carry both `#[nv_hybrid_alias]` and `#[nv_hybrid_handle]`",
+                    ));
+                }
+                (Some(a), None) => (a, false),
+                (None, Some(h)) => (h, true),
+                (None, None) => return Err(unannotated_item_error(t.ident.span())),
             };
-            Args::parse(marker, keys::NONE)?;
+            let args = Args::parse(marker, if is_handle_attr { keys::HANDLE } else { keys::ALIAS })?;
             reject_generics(&t.generics)?;
+            let target = convert_type(&t.ty)?;
+            if is_handle_attr && target != crate::schema::HybridType::U64 {
+                return Err(error_at(
+                    t.ty.span(),
+                    "`#[nv_hybrid_handle]` type aliases must target `u64`",
+                ));
+            }
             file.aliases.push(HybridAliasSpec {
                 name: ident(&t.ident)?,
-                target: convert_type(&t.ty)?,
+                target,
+                close_method: args.string("close")?,
                 doc: attrs::docs(&t.attrs),
             });
         }
         Item::Enum(e) => {
-            let Some(marker) = attrs::find(&e.attrs, "nv_hybrid_enum") else {
-                return Err(unannotated_item_error(e.ident.span()));
-            };
-            file.enums.push(parse_enum(e, marker)?);
+            let plain = attrs::find(&e.attrs, "nv_hybrid_enum");
+            let tagged = attrs::find(&e.attrs, "nv_hybrid_tagged_enum");
+            match (plain, tagged) {
+                (Some(a), Some(_)) => {
+                    return Err(error_at(
+                        attrs::span(a),
+                        "enum cannot carry both `#[nv_hybrid_enum]` and `#[nv_hybrid_tagged_enum]`",
+                    ));
+                }
+                (Some(marker), None) => file.enums.push(parse_enum(e, marker)?),
+                (None, Some(marker)) => file.tagged_enums.push(parse_tagged_enum(e, marker)?),
+                (None, None) => return Err(unannotated_item_error(e.ident.span())),
+            }
         }
         Item::Struct(s) => {
-            let Some(marker) = attrs::find(&s.attrs, "nv_hybrid_struct") else {
-                return Err(unannotated_item_error(s.ident.span()));
-            };
-            reject_generics(&s.generics)?;
-            let syn::Fields::Named(fields) = &s.fields else {
-                return Err(error_at(
-                    s.fields.span(),
-                    "hybrid structs need named fields",
-                ));
-            };
-            file.structs.push(parse_record(
-                &s.ident,
-                &s.attrs,
-                marker,
-                fields.named.iter(),
-                false,
-            )?);
+            let struct_marker = attrs::find(&s.attrs, "nv_hybrid_struct");
+            let handle_marker = attrs::find(&s.attrs, "nv_hybrid_handle");
+            match (struct_marker, handle_marker) {
+                (Some(a), Some(_)) => {
+                    return Err(error_at(
+                        attrs::span(a),
+                        "struct cannot carry both `#[nv_hybrid_struct]` and `#[nv_hybrid_handle]`",
+                    ));
+                }
+                (None, Some(marker)) => {
+                    reject_generics(&s.generics)?;
+                    if !matches!(s.fields, syn::Fields::Unit) {
+                        return Err(error_at(
+                            s.fields.span(),
+                            "`#[nv_hybrid_handle]` structs must be unit structs (e.g. `pub struct DbHandle;`)",
+                        ));
+                    }
+                    let args = Args::parse(marker, keys::HANDLE)?;
+                    file.aliases.push(HybridAliasSpec {
+                        name: ident(&s.ident)?,
+                        target: crate::schema::HybridType::U64,
+                        close_method: args.string("close")?,
+                        doc: attrs::docs(&s.attrs),
+                    });
+                }
+                (Some(marker), None) => {
+                    reject_generics(&s.generics)?;
+                    let syn::Fields::Named(fields) = &s.fields else {
+                        return Err(error_at(
+                            s.fields.span(),
+                            "hybrid structs need named fields",
+                        ));
+                    };
+                    file.structs.push(parse_record(
+                        &s.ident,
+                        &s.attrs,
+                        marker,
+                        fields.named.iter(),
+                        false,
+                    )?);
+                }
+                (None, None) => return Err(unannotated_item_error(s.ident.span())),
+            }
         }
         Item::Union(u) => {
             let Some(marker) = attrs::find(&u.attrs, "nv_hybrid_union") else {

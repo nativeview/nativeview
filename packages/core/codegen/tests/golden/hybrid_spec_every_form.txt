@@ -24,6 +24,7 @@ HybridFileSpec {
         HybridAliasSpec {
             name: "CameraHandle",
             target: U64,
+            close_method: None,
             doc: Some(
                 "Opaque handle.",
             ),
@@ -65,6 +66,7 @@ HybridFileSpec {
             ),
         },
     ],
+    tagged_enums: [],
     structs: [
         HybridStructSpec {
             name: "Packet",

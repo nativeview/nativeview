@@ -12,6 +12,7 @@
 mod bin_emitter;
 mod client_emitter;
 mod direct;
+mod tagged_emitter;
 
 use std::collections::BTreeSet;
 
@@ -26,6 +27,7 @@ use crate::schema::hybrid::{
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 use client_emitter::{emit_ts_enum, emit_ts_module, emit_ts_struct, emit_ts_view};
+use tagged_emitter::{emit_ts_handle, emit_ts_tagged_enum};
 
 /// Collects `@nativeview/host` type-only imports; all runtime helpers are accessed through the
 /// `import * as _nv from '@nativeview/host'` namespace so user parameter names never shadow them.
@@ -88,8 +90,14 @@ pub fn generate_hybrid_ts_with_api(
     writeln!(body);
 
     let has_direct = spec_has_direct_modules(spec);
+    for alias in spec.serializable_handles() {
+        emit_ts_handle(&mut body, &mut imports, &mut api, alias);
+    }
     for e in &spec.enums {
         emit_ts_enum(&mut body, &mut imports, &mut api, e, has_direct);
+    }
+    for te in &spec.tagged_enums {
+        emit_ts_tagged_enum(&mut body, &mut imports, &mut api, te, spec, has_direct);
     }
 
     for s in spec.structs_topological() {

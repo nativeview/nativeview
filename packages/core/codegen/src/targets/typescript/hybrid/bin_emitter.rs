@@ -47,8 +47,7 @@ pub(super) fn ts_type(ty: &HybridType, imports: &mut TsImports) -> String {
         | HybridType::F32
         | HybridType::F64
         | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => "number".to_string(),
+        | HybridType::MutPtr(_) => "number".to_string(),
         HybridType::I64 | HybridType::U64 => "bigint".to_string(),
         HybridType::String => "string".to_string(),
         HybridType::Bytes => "Uint8Array".to_string(),
@@ -56,8 +55,12 @@ pub(super) fn ts_type(ty: &HybridType, imports: &mut TsImports) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("Array<{}>", ts_type(inner, imports))
         }
+        HybridType::Box(inner) => ts_type(inner, imports),
         HybridType::Result { ok, .. } => ts_type(ok, imports),
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => name.clone(),
         HybridType::Value => {
             imports.ty("DynamicValue");
             "DynamicValue".to_string()
@@ -88,8 +91,7 @@ pub(super) fn emit_ts_bin_write(
         | HybridType::Usize
         | HybridType::Enum(_)
         | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {
+        | HybridType::MutPtr(_) => {
             writeln!(
                 out,
                 "{indent}_nv.writeIntInRange({w}, {expr}, 0, 0xffff_ffff);"
@@ -144,7 +146,11 @@ pub(super) fn emit_ts_bin_write(
             writeln!(out, "{indent}  {w}.end(_mark{d});");
             writeln!(out, "{indent}}}");
         }
-        HybridType::Void | HybridType::Result { .. } => {
+        HybridType::Void
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_)
+        | HybridType::Result { .. } => {
             writeln!(out, "{indent}{w}.writeNull();");
         }
     }
@@ -172,8 +178,7 @@ pub(super) fn emit_ts_bin_read(
         HybridType::U32
         | HybridType::Usize
         | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {
+        | HybridType::MutPtr(_) => {
             writeln!(
                 out,
                 "{indent}{dst} = _nv.readIntInRange({r}, 0, 0xffff_ffff);"
@@ -246,7 +251,11 @@ pub(super) fn emit_ts_bin_read(
             writeln!(out, "{indent}  return _arr{d};");
             writeln!(out, "{indent}}});");
         }
-        HybridType::Void | HybridType::Result { .. } => {
+        HybridType::Void
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_)
+        | HybridType::Result { .. } => {
             writeln!(out, "{indent}{r}.skipValue();");
         }
     }

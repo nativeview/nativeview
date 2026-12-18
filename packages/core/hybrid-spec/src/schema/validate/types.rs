@@ -18,6 +18,7 @@ pub(super) fn validate_type(
     ty: &HybridType,
     allow_void: bool,
     enum_map: &BTreeMap<&str, &HybridEnumSpec>,
+    tagged_enum_map: &BTreeMap<&str, &HybridTaggedEnumSpec>,
     struct_map: &BTreeMap<&str, &HybridStructSpec>,
     alias_names: &BTreeSet<&str>,
     ctx: &str,
@@ -45,9 +46,15 @@ pub(super) fn validate_type(
         | HybridType::Bytes
         | HybridType::Value
         | HybridType::ModStatus => Ok(()),
-        HybridType::ConstPtr(inner) | HybridType::MutPtr(inner) => {
-            validate_type(inner, true, enum_map, struct_map, alias_names, ctx)
-        }
+        HybridType::ConstPtr(inner) | HybridType::MutPtr(inner) => validate_type(
+            inner,
+            true,
+            enum_map,
+            tagged_enum_map,
+            struct_map,
+            alias_names,
+            ctx,
+        ),
         HybridType::FixedArray { elem, len } => {
             if *len == 0 {
                 return Err(SpecError::validation(format!(
@@ -61,7 +68,31 @@ pub(super) fn validate_type(
                     ty.canonical_signature()
                 )));
             }
-            validate_type(elem, false, enum_map, struct_map, alias_names, ctx)
+            validate_type(
+                elem,
+                false,
+                enum_map,
+                tagged_enum_map,
+                struct_map,
+                alias_names,
+                ctx,
+            )
+        }
+        HybridType::Box(inner) => {
+            if matches!(inner.as_ref(), HybridType::Result { .. }) {
+                return Err(SpecError::validation(format!(
+                    "{ctx}: Box<Result<...>> is not supported across FFI"
+                )));
+            }
+            validate_type(
+                inner,
+                false,
+                enum_map,
+                tagged_enum_map,
+                struct_map,
+                alias_names,
+                ctx,
+            )
         }
         HybridType::Handle(name) => {
             if !alias_names.contains(name.as_str()) {
@@ -85,7 +116,15 @@ pub(super) fn validate_type(
                     inner.canonical_signature()
                 )));
             }
-            validate_type(inner, false, enum_map, struct_map, alias_names, ctx)
+            validate_type(
+                inner,
+                false,
+                enum_map,
+                tagged_enum_map,
+                struct_map,
+                alias_names,
+                ctx,
+            )
         }
         HybridType::Vec(inner) => {
             if matches!(inner.as_ref(), HybridType::Result { .. }) {
@@ -99,7 +138,15 @@ pub(super) fn validate_type(
                     "{ctx}: Vec<u8> must be declared as Bytes (one `Bytes` run on the wire)"
                 )));
             }
-            validate_type(inner, false, enum_map, struct_map, alias_names, ctx)
+            validate_type(
+                inner,
+                false,
+                enum_map,
+                tagged_enum_map,
+                struct_map,
+                alias_names,
+                ctx,
+            )
         }
         HybridType::Result { ok, err } => {
             if !allow_void {
@@ -125,7 +172,15 @@ pub(super) fn validate_type(
                     err.canonical_signature()
                 )));
             }
-            validate_type(ok, true, enum_map, struct_map, alias_names, ctx)
+            validate_type(
+                ok,
+                true,
+                enum_map,
+                tagged_enum_map,
+                struct_map,
+                alias_names,
+                ctx,
+            )
         }
         HybridType::Struct(name) => {
             if !struct_map.contains_key(name.as_str()) {
@@ -139,6 +194,14 @@ pub(super) fn validate_type(
             if !enum_map.contains_key(name.as_str()) {
                 return Err(SpecError::validation(format!(
                     "{ctx}: unknown enum '{name}'"
+                )));
+            }
+            Ok(())
+        }
+        HybridType::TaggedEnum(name) => {
+            if !tagged_enum_map.contains_key(name.as_str()) {
+                return Err(SpecError::validation(format!(
+                    "{ctx}: unknown tagged enum '{name}'"
                 )));
             }
             Ok(())

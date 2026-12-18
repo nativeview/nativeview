@@ -16,6 +16,8 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::super::codec_emitter::{swift_default_value, swift_type};
+use super::super::swift_label;
+use super::super::types_emitter::swift_type_has_default;
 use super::batch::{emit_swift_batch_builder, emit_swift_direct_client_submit_batch};
 use super::client::emit_swift_unified_client;
 use super::host::emit_swift_direct_host;
@@ -119,13 +121,17 @@ fn emit_swift_module_event(
         if idx > 0 {
             write!(out, ", ");
         }
-        write!(
-            out,
-            "{}: {} = {}",
-            swift_ident(&p.name),
-            swift_type(&p.ty),
-            swift_default_value(&p.ty, None, spec)
-        );
+        if swift_type_has_default(&p.ty, spec) {
+            write!(
+                out,
+                "{}: {} = {}",
+                swift_ident(&p.name),
+                swift_type(&p.ty),
+                swift_default_value(&p.ty, None, spec)
+            );
+        } else {
+            write!(out, "{}: {}", swift_ident(&p.name), swift_type(&p.ty));
+        }
     }
     writeln!(out, ") {{");
     for p in &ev.params {
@@ -142,11 +148,14 @@ fn emit_swift_module_event(
     if ev.params.is_empty() {
         writeln!(out, "        {ev_name}()");
     } else {
-        writeln!(out, "        var _nvOut = {ev_name}()");
-        for p in &ev.params {
-            emit_swift_wire_read(out, "        ", "r", &format!("_nvOut.{}", swift_ident(&p.name)), &p.ty, spec, 0);
+        let mut args = Vec::with_capacity(ev.params.len());
+        for (idx, p) in ev.params.iter().enumerate() {
+            let var = format!("_nvP{idx}");
+            writeln!(out, "        let {var}: {}", swift_type(&p.ty));
+            emit_swift_wire_read(out, "        ", "r", &var, &p.ty, spec, 0);
+            args.push(format!("{}: {var}", swift_label(&p.name)));
         }
-        writeln!(out, "        return _nvOut");
+        writeln!(out, "        return {ev_name}({})", args.join(", "));
     }
     writeln!(out, "    }}");
     writeln!(out, "}}");
@@ -190,6 +199,7 @@ pub(crate) fn swift_c_scalar_type(ty: &HybridType, spec: &HybridFileSpec) -> Str
     match ty {
         HybridType::Bool => "UInt8".to_owned(),
         HybridType::ModStatus => "Int32".to_owned(),
+        HybridType::Handle(_) => "UInt64".to_owned(),
         HybridType::Enum(e) => enum_repr_swift_type(enum_repr(spec, e)).to_owned(),
         HybridType::Struct(s) => format!("NvHybrid{s}"),
         other => swift_type(other),
@@ -208,6 +218,7 @@ pub(crate) fn swift_to_c_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => format!("({expr} ? UInt8(1) : UInt8(0))"),
         HybridType::Enum(_) | HybridType::ModStatus => format!("{expr}.rawValue"),
+        HybridType::Handle(_) => format!("try {expr}.requireRawValue()"),
         HybridType::Struct(_) => format!("try {expr}.toAbi()"),
         _ => expr.to_owned(),
     }
@@ -216,7 +227,11 @@ pub(crate) fn swift_to_c_scalar(expr: &str, ty: &HybridType) -> String {
 pub(crate) fn swift_from_c_scalar_throws(ty: &HybridType) -> bool {
     matches!(
         ty,
-        HybridType::Bool | HybridType::ModStatus | HybridType::Enum(_) | HybridType::Struct(_)
+        HybridType::Bool
+            | HybridType::ModStatus
+            | HybridType::Handle(_)
+            | HybridType::Enum(_)
+            | HybridType::Struct(_)
     )
 }
 
@@ -224,6 +239,9 @@ pub(crate) fn swift_from_c_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => format!("try decodeBoolAbi({expr})"),
         HybridType::ModStatus => format!("try ModStatus.decodeRaw({expr})"),
+        HybridType::Handle(h) => format!(
+            "try {{ let _nvH = {expr}; guard _nvH != 0 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}; return {h}(rawValue: _nvH) }}()"
+        ),
         HybridType::Enum(e) => format!("try {e}.decodeRaw({expr})"),
         HybridType::Struct(s) => format!("try {s}.fromAbi({expr})"),
         _ => expr.to_owned(),
@@ -507,7 +525,7 @@ fn emit_swift_direct_client_method(
 
 pub(crate) fn swift_param_encode_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     match classify_direct_param(ty, spec) {
-        DirectParamKind::Scalar => matches!(ty, HybridType::Struct(_)),
+        DirectParamKind::Scalar => matches!(ty, HybridType::Struct(_) | HybridType::Handle(_)),
         DirectParamKind::OptPod { inner, .. } => matches!(inner, HybridType::Struct(_)),
         DirectParamKind::WireEncoded => swift_wire_write_can_throw(ty),
         _ => false,

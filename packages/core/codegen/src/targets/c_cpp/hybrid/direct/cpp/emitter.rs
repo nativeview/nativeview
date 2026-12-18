@@ -352,6 +352,7 @@ pub(crate) fn c11_pod_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => "uint8_t".to_owned(),
         HybridType::ModStatus => "int32_t".to_owned(),
+        HybridType::Handle(_) => "uint64_t".to_owned(),
         HybridType::Enum(e) => format!("NvHybrid{e}"),
         HybridType::Struct(s) => format!("NvHybrid{s}"),
         other => cpp_owned_type(other),
@@ -364,6 +365,9 @@ pub(crate) fn cpp_from_c11_scalar(expr: &str, ty: &HybridType) -> String {
         HybridType::Enum(e) => format!("decode_{e}({expr})"),
         HybridType::ModStatus => format!("nv::host::decode_mod_status_abi({expr})"),
         HybridType::Struct(s) => format!("{s}::from_abi({expr})"),
+        HybridType::Handle(h) => format!(
+            "([](uint64_t _nv_h) {{ if (_nv_h == 0u) throw DirectError(NV_MOD_CODEC, \"zero {h} returned from FFI\"); return {h}(_nv_h); }})({expr})"
+        ),
         _ => expr.to_owned(),
     }
 }
@@ -374,6 +378,9 @@ pub(crate) fn cpp_to_c11_scalar(expr: &str, ty: &HybridType) -> String {
         HybridType::Enum(e) => format!("static_cast<NvHybrid{e}>({expr})"),
         HybridType::ModStatus => format!("static_cast<int32_t>({expr})"),
         HybridType::Struct(_) => format!("{expr}.to_abi()"),
+        HybridType::Handle(_) => format!(
+            "([](const auto& _nv_h) {{ const auto _nv_r = _nv_h.require_raw(); if (!_nv_r) throw _nv_r.error(); return *_nv_r; }})({expr})"
+        ),
         _ => expr.to_owned(),
     }
 }

@@ -7,6 +7,7 @@ use crate::targets::direct_model::{enum_repr, wire_min_bytes};
 use crate::writer::CodeWriter;
 
 use super::super::codec_emitter::swift_type;
+use super::super::swift_label;
 
 pub(crate) fn swift_wire_write_can_throw(ty: &HybridType) -> bool {
     match ty {
@@ -14,9 +15,11 @@ pub(crate) fn swift_wire_write_can_throw(ty: &HybridType) -> bool {
         | HybridType::String
         | HybridType::Bytes
         | HybridType::Struct(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Handle(_)
         | HybridType::Vec(_)
         | HybridType::FixedArray { .. } => true,
-        HybridType::Optional(inner) => swift_wire_write_can_throw(inner),
+        HybridType::Optional(inner) | HybridType::Box(inner) => swift_wire_write_can_throw(inner),
         _ => false,
     }
 }
@@ -57,7 +60,20 @@ pub(crate) fn emit_swift_wire_write(
         }
         HybridType::String => writeln!(out, "{indent}try {w}.putStr({expr})"),
         HybridType::Bytes => writeln!(out, "{indent}try {w}.putBytes({expr})"),
-        HybridType::Struct(_) => writeln!(out, "{indent}try {expr}.encodeWire(into: &{w})"),
+        HybridType::Struct(_) | HybridType::TaggedEnum(_) => {
+            writeln!(out, "{indent}try {expr}.encodeWire(into: &{w})")
+        }
+        HybridType::Box(inner) => {
+            emit_swift_wire_write(out, indent, w, expr, inner, spec, depth);
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    let _nvH{depth} = try {expr}.requireRawValue()");
+            writeln!(out, "{indent}    {w}.putU64(_nvH{depth})");
+            writeln!(out, "{indent}}} catch {{");
+            writeln!(out, "{indent}    throw WireCodecError.invalidHandle");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if let _nvOpt{depth} = {expr} {{");
             writeln!(out, "{indent}    {w}.putBool(true)");
@@ -157,8 +173,22 @@ pub(crate) fn emit_swift_wire_read(
         }
         HybridType::String => writeln!(out, "{indent}{dst} = try {r}.readStr()"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = try {r}.readBytes()"),
-        HybridType::Struct(name) => {
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) => {
             writeln!(out, "{indent}{dst} = try {name}.decodeWire(from: &{r})");
+        }
+        HybridType::Box(inner) => {
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    try {r}.enterDepth()");
+            writeln!(out, "{indent}    defer {{ {r}.leaveDepth() }}");
+            emit_swift_wire_read(out, &format!("{indent}    "), r, dst, inner, spec, depth + 1);
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    let _nvH{depth} = try {r}.readU64()");
+            writeln!(out, "{indent}    guard _nvH{depth} != 0 else {{ throw WireCodecError.invalidHandle }}");
+            writeln!(out, "{indent}    {dst} = {name}(rawValue: _nvH{depth})");
+            writeln!(out, "{indent}}}");
         }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}do {{");
@@ -257,11 +287,13 @@ pub(crate) fn emit_swift_struct_wire_methods(
         "    public static func decodeWire(from r: inout WireReader) throws(WireCodecError) -> {} {{",
         s.name
     );
-    writeln!(out, "        var _nvOut = {}()", s.name);
-    for f in &s.fields {
-        let fname = swift_ident(&f.name);
-        emit_swift_wire_read(out, "        ", "r", &format!("_nvOut.{fname}"), &f.ty, spec, 0);
+    let mut args = Vec::with_capacity(s.fields.len());
+    for (idx, f) in s.fields.iter().enumerate() {
+        let var = format!("_nvF{idx}");
+        writeln!(out, "        let {var}: {}", swift_type(&f.ty));
+        emit_swift_wire_read(out, "        ", "r", &var, &f.ty, spec, 0);
+        args.push(format!("{}: {var}", swift_label(&f.name)));
     }
-    writeln!(out, "        return _nvOut");
+    writeln!(out, "        return {}({})", s.name, args.join(", "));
     writeln!(out, "    }}");
 }

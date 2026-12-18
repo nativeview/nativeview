@@ -358,6 +358,12 @@ pub(super) fn emit_jni_return(
         HybridType::Usize | HybridType::I64 | HybridType::U64 => {
             writeln!(out, "    return static_cast<jlong>({call});");
         }
+        HybridType::Handle(_) => {
+            writeln!(out, "    const auto _res = {call};");
+            writeln!(out, "    const auto _raw = _res.require_raw();");
+            writeln!(out, "    if (!_raw) throw _raw.error();");
+            writeln!(out, "    return static_cast<jlong>(*_raw);");
+        }
         HybridType::F32 => writeln!(out, "    return static_cast<jfloat>({call});"),
         HybridType::F64 => writeln!(out, "    return static_cast<jdouble>({call});"),
         HybridType::Enum(e) => {

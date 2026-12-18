@@ -25,9 +25,11 @@ pub(super) fn swift_type(ty: &HybridType) -> String {
             format!("[{}]", swift_type(inner))
         }
         HybridType::Result { ok, .. } => swift_type(ok),
-        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::Handle(name) => {
-            name.clone()
-        }
+        HybridType::Box(inner) => swift_type(inner),
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => name.clone(),
         HybridType::Value => "DynamicValue".to_string(),
         HybridType::ModStatus => "ModStatus".to_string(),
         HybridType::ConstPtr(inner) => {
@@ -84,10 +86,12 @@ pub(super) fn swift_default_value(
         HybridType::FixedArray { elem, len } => {
             format!("Array(repeating: {}, count: {len})", swift_default_value(elem, None, spec))
         }
-        HybridType::Optional(_)
-        | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => "nil".to_string(),
+        HybridType::Optional(_) | HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
+            "nil".to_string()
+        }
+        HybridType::Handle(name) => format!("{name}(rawValue: 0)"),
+        HybridType::Box(inner) => swift_default_value(inner, None, spec),
+        HybridType::TaggedEnum(_) => "()".to_string(),
         HybridType::Struct(name) => format!("{name}()"),
         // `validate()` guarantees the enum exists and has at least one variant.
         HybridType::Enum(name) => spec
@@ -188,7 +192,9 @@ pub(super) fn emit_swift_bin_write(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => writeln!(out, "{indent}{w}.writeNull()"),
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => writeln!(out, "{indent}{w}.writeNull()"),
     }
 }
 
@@ -270,11 +276,16 @@ pub(super) fn emit_swift_bin_read(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => {
             writeln!(out, "{indent}try {r}.skipValue()");
             match ty {
-                HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+                HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
                     writeln!(out, "{indent}{dst} = nil");
+                }
+                HybridType::Handle(name) => {
+                    writeln!(out, "{indent}{dst} = {name}(rawValue: 0)");
                 }
                 HybridType::Void => writeln!(out, "{indent}{dst} = ()"),
                 // `validate()` only admits `Result` as a top-level return type.

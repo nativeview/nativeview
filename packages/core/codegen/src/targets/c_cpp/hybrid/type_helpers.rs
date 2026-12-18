@@ -39,10 +39,12 @@ pub(crate) fn cpp_owned_type(ty: &HybridType) -> String {
         HybridType::Bytes => "std::vector<uint8_t>".to_string(),
         HybridType::Optional(inner) => format!("std::optional<{}>", cpp_owned_type(inner)),
         HybridType::Vec(inner) => format!("std::vector<{}>", cpp_owned_type(inner)),
+        HybridType::Box(inner) => format!("nv::host::Box<{}>", cpp_owned_type(inner)),
         HybridType::Result { ok, .. } => cpp_owned_type(ok),
-        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::Handle(name) => {
-            name.clone()
-        }
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => name.clone(),
         HybridType::Value => "DynamicValue".to_string(),
         HybridType::ModStatus => "NvModStatus".to_string(),
         HybridType::ConstPtr(inner) => format!("const {}*", cpp_owned_type(inner)),
@@ -70,7 +72,10 @@ pub(super) fn cpp_param_type(ty: &HybridType) -> String {
         HybridType::String => "std::string_view".to_string(),
         HybridType::Bytes => "std::span<const uint8_t>".to_string(),
         HybridType::Value => "const DynamicValue&".to_string(),
-        HybridType::Struct(name) => format!("const {name}&"),
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) | HybridType::Handle(name) => {
+            format!("const {name}&")
+        }
+        HybridType::Box(inner) => format!("const nv::host::Box<{}>&", cpp_owned_type(inner)),
         HybridType::Optional(inner) => format!("const std::optional<{}>&", cpp_owned_type(inner)),
         HybridType::Vec(_) | HybridType::FixedArray { .. } => {
             format!("const {}&", cpp_owned_type(ty))
@@ -84,6 +89,7 @@ pub(super) fn cpp_param_type(ty: &HybridType) -> String {
 pub(super) fn c_value_type(ty: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     match ty {
         HybridType::ModStatus => Some("int32_t".to_string()),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => Some("uint64_t".to_string()),
         HybridType::Enum(name) => Some(format!("NvHybrid{name}")),
         HybridType::Struct(name) if ty.is_pod(spec) => Some(format!("NvHybrid{name}")),
         scalar => c_scalar_type(scalar).map(str::to_owned),

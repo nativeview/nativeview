@@ -163,8 +163,9 @@ pub use schema::hybrid::{
     compute_hybrid_interface_id, HybridAliasSpec, HybridBinding, HybridConstSpec,
     HybridDefaultValue, HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec,
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
-    HybridPropSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
-    NV_HYBRID_ABI_VERSION, NV_HYBRID_INTERFACE_ID_BASE,
+    HybridPropSpec, HybridStructSpec, HybridTaggedEnumSpec, HybridTaggedVariantFields,
+    HybridTaggedVariantSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
+    NV_HYBRID_INTERFACE_ID_BASE,
 };
 pub use targets::{
     generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,

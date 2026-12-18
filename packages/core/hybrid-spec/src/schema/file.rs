@@ -1,6 +1,10 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::hash::{
+    expand_transitive_refs, hash_alias, hash_enum, hash_method, hash_str, hash_struct,
+    hash_tagged_enum, hash_transitive_types,
+};
 use super::*;
 
 /// Complete parsed or programmatically constructed Hybrid FFI specification file.
@@ -14,6 +18,8 @@ pub struct HybridFileSpec {
     pub aliases: Vec<HybridAliasSpec>,
     /// Declared `#[nv_hybrid_enum]` C-ABI enums.
     pub enums: Vec<HybridEnumSpec>,
+    /// Declared `#[nv_hybrid_tagged_enum]` algebraic tagged unions (EXT-5).
+    pub tagged_enums: Vec<HybridTaggedEnumSpec>,
     /// Declared `#[nv_hybrid_struct]` and `#[nv_hybrid_union]` record types.
     pub structs: Vec<HybridStructSpec>,
     /// Declared `#[nv_hybrid_module]` capability service contracts.
@@ -25,28 +31,42 @@ pub struct HybridFileSpec {
 }
 
 impl HybridFileSpec {
-    /// Rewrites `Struct(name)` references that name a declared enum into `Enum(name)` and a
-    /// declared alias into `Handle(name)`. Frontends call it once every declaration is known, since
-    /// a type can be used before it is declared.
+    /// Rewrites `Struct(name)` references that name a declared enum into `Enum(name)`, a declared
+    /// tagged enum into `TaggedEnum(name)`, and a declared alias into `Handle(name)`. Frontends
+    /// call it once every declaration is known, since a type can be used before it is declared.
     pub(crate) fn resolve_named_types(&mut self) {
         let Self {
             consts,
             aliases,
             enums,
+            tagged_enums,
             structs,
             modules,
             views,
             c_functions,
             ..
         } = self;
-        if enums.is_empty() && aliases.is_empty() {
+        if enums.is_empty() && tagged_enums.is_empty() && aliases.is_empty() {
             return;
         }
         let enum_names: BTreeSet<&str> = enums.iter().map(|e| e.name.as_str()).collect();
+        let tagged_names: BTreeSet<String> = tagged_enums.iter().map(|e| e.name.clone()).collect();
         let alias_names: BTreeSet<String> = aliases.iter().map(|a| a.name.clone()).collect();
-        let rewrite = |ty: &mut HybridType| rewrite_named_type(ty, &enum_names, &alias_names);
+        let rewrite =
+            |ty: &mut HybridType| rewrite_named_type(ty, &enum_names, &tagged_names, &alias_names);
         consts.iter_mut().for_each(|c| rewrite(&mut c.ty));
         aliases.iter_mut().for_each(|a| rewrite(&mut a.target));
+        for te in tagged_enums.iter_mut() {
+            for v in &mut te.variants {
+                match &mut v.fields {
+                    HybridTaggedVariantFields::Unit => {}
+                    HybridTaggedVariantFields::Tuple(tys) => tys.iter_mut().for_each(rewrite),
+                    HybridTaggedVariantFields::Struct(fields) => {
+                        fields.iter_mut().for_each(|f| rewrite(&mut f.ty))
+                    }
+                }
+            }
+        }
         for f in structs.iter_mut().flat_map(|s| s.fields.iter_mut()) {
             rewrite(&mut f.ty);
         }
@@ -85,6 +105,91 @@ impl HybridFileSpec {
         self.enums.iter().find(|e| e.name == name)
     }
 
+    /// Looks up a declared tagged enum by exact name.
+    pub fn find_tagged_enum(&self, name: &str) -> Option<&HybridTaggedEnumSpec> {
+        self.tagged_enums.iter().find(|e| e.name == name)
+    }
+
+    /// Looks up a declared alias/handle by exact name.
+    pub fn find_alias(&self, name: &str) -> Option<&HybridAliasSpec> {
+        self.aliases.iter().find(|a| a.name == name)
+    }
+
+    /// True iff `name` is a declared serializable `u64` handle alias (`EXT-4`).
+    #[inline]
+    pub fn is_serializable_handle(&self, name: &str) -> bool {
+        self.find_alias(name)
+            .is_some_and(HybridAliasSpec::is_serializable_handle)
+    }
+
+    /// Iterates over all declared serializable `u64` handle aliases (`EXT-4`).
+    pub fn serializable_handles(&self) -> impl Iterator<Item = &HybridAliasSpec> {
+        self.aliases.iter().filter(|a| a.is_serializable_handle())
+    }
+
+    /// True when tagged enum `name` needs `indirect` in Swift (contains `Box<T>` or recursively
+    /// references itself directly or through structs/options/boxes).
+    pub fn is_recursive_tagged_enum(&self, name: &str) -> bool {
+        fn has_box(ty: &HybridType) -> bool {
+            match ty {
+                HybridType::Box(_) => true,
+                HybridType::Optional(inner)
+                | HybridType::Vec(inner)
+                | HybridType::FixedArray { elem: inner, .. } => has_box(inner),
+                _ => false,
+            }
+        }
+        fn reaches_target<'a>(
+            file: &'a HybridFileSpec,
+            ty: &'a HybridType,
+            target: &str,
+            visited: &mut BTreeSet<&'a str>,
+        ) -> bool {
+            match ty {
+                HybridType::TaggedEnum(n) => {
+                    if n == target {
+                        return true;
+                    }
+                    if !visited.insert(n.as_str()) {
+                        return false;
+                    }
+                    file.find_tagged_enum(n).is_some_and(|te| {
+                        te.variants.iter().any(|v| {
+                            v.field_types()
+                                .into_iter()
+                                .any(|ft| reaches_target(file, ft, target, visited))
+                        })
+                    })
+                }
+                HybridType::Struct(n) => {
+                    if !visited.insert(n.as_str()) {
+                        return false;
+                    }
+                    file.find_struct(n).is_some_and(|s| {
+                        s.fields
+                            .iter()
+                            .any(|f| reaches_target(file, &f.ty, target, visited))
+                    })
+                }
+                HybridType::Box(inner)
+                | HybridType::Optional(inner)
+                | HybridType::FixedArray { elem: inner, .. } => {
+                    reaches_target(file, inner, target, visited)
+                }
+                // `Vec<T>` is heap-allocated in Swift (`[T]`) and breaks value recursion on its own.
+                _ => false,
+            }
+        }
+        let Some(te) = self.find_tagged_enum(name) else {
+            return false;
+        };
+        te.variants.iter().any(|v| {
+            v.field_types().into_iter().any(|ft| {
+                has_box(ft) || reaches_target(self, ft, name, &mut BTreeSet::new())
+            })
+        })
+    }
+
     /// PascalCase stem used for generated filenames (`<Stem>HybridAbi.h`, `<Stem>HybridSpec.swift`, etc.).
     pub fn stem_pascal(&self) -> String {
         if let Some(ns) = &self.namespace
@@ -104,6 +209,9 @@ impl HybridFileSpec {
         }
         if let Some(e) = self.enums.first() {
             return to_pascal_case(&e.name);
+        }
+        if let Some(te) = self.tagged_enums.first() {
+            return to_pascal_case(&te.name);
         }
         "Nv".to_string()
     }
@@ -136,12 +244,13 @@ impl HybridFileSpec {
             h.update(&c.value.to_le_bytes());
         }
         for a in &self.aliases {
-            hash_str(&mut h, "alias");
-            hash_str(&mut h, &a.name);
-            hash_str(&mut h, &a.target.canonical_signature());
+            hash_alias(&mut h, a);
         }
         for e in &self.enums {
             hash_enum(&mut h, e);
+        }
+        for te in &self.tagged_enums {
+            hash_tagged_enum(&mut h, te);
         }
         for s in &self.structs {
             hash_struct(&mut h, s);
@@ -155,7 +264,9 @@ impl HybridFileSpec {
         for f in &self.c_functions {
             let mut rs = BTreeSet::new();
             let mut re = BTreeSet::new();
-            hash_method(&mut h, f, &mut rs, &mut re);
+            let mut rt = BTreeSet::new();
+            let mut rh = BTreeSet::new();
+            hash_method(&mut h, f, &mut rs, &mut re, &mut rt, &mut rh);
         }
         h.digest()
     }
@@ -244,72 +355,6 @@ pub enum PodOptionScope {
     WithCFunctions,
 }
 
-pub(crate) fn hash_str(h: &mut Xxh64Hasher, s: &str) {
-    h.update_u32(s.len() as u32);
-    h.update(s.as_bytes());
-}
-
-pub(super) fn hash_method(
-    h: &mut Xxh64Hasher,
-    m: &HybridMethodSpec,
-    ref_structs: &mut BTreeSet<String>,
-    ref_enums: &mut BTreeSet<String>,
-) {
-    hash_str(h, "method");
-    hash_str(h, &m.name);
-    h.update(&[u8::from(m.is_async), u8::from(m.optional)]);
-    if m.batchable {
-        hash_str(h, "batchable");
-    }
-    h.update_u32(m.params.len() as u32);
-    for p in &m.params {
-        hash_str(h, &p.name);
-        hash_str(h, &p.ty.canonical_signature());
-        p.ty.collect_refs(ref_structs, ref_enums);
-    }
-    hash_str(h, &m.return_type.canonical_signature());
-    m.return_type.collect_refs(ref_structs, ref_enums);
-}
-
-fn hash_enum(h: &mut Xxh64Hasher, e: &HybridEnumSpec) {
-    hash_str(h, "enum");
-    hash_str(h, &e.name);
-    hash_str(h, e.repr_str());
-    for v in &e.variants {
-        hash_str(h, &v.name);
-        h.update(&v.value.to_le_bytes());
-    }
-}
-
-fn hash_struct(h: &mut Xxh64Hasher, s: &HybridStructSpec) {
-    hash_str(h, if s.is_union { "union" } else { "struct" });
-    hash_str(h, &s.name);
-    if let Some(align) = s.align {
-        hash_str(h, "align");
-        h.update_u64(align as u64);
-    }
-    if let Some(sz) = s.expected_size {
-        hash_str(h, "size");
-        h.update_u64(sz as u64);
-    }
-    if let Some(sz64) = s.expected_size_64 {
-        hash_str(h, "size64");
-        h.update_u64(sz64 as u64);
-    }
-    for f in &s.fields {
-        hash_str(h, &f.name);
-        hash_str(h, &f.ty.canonical_signature());
-        if let Some(off) = f.offset {
-            hash_str(h, "offset");
-            h.update_u64(off as u64);
-        }
-        if let Some(off64) = f.offset_64 {
-            hash_str(h, "offset64");
-            h.update_u64(off64 as u64);
-        }
-    }
-}
-
 impl HybridViewSpec {
     /// Deterministic XXH64 interface ID in the hybrid range (`>= 0x1000_0000`).
     pub fn interface_id(&self) -> InterfaceId {
@@ -354,8 +399,13 @@ impl HybridViewSpec {
             m.return_type
                 .collect_refs(&mut pending_structs, &mut seen_enums);
         }
-        let (seen_structs, seen_enums) =
-            expand_transitive_refs(file, pending_structs, seen_enums);
+        let (seen_structs, seen_enums, _, _) = expand_transitive_refs(
+            file,
+            pending_structs,
+            seen_enums,
+            BTreeSet::new(),
+            BTreeSet::new(),
+        );
         let enums = file
             .enums
             .iter()
@@ -382,6 +432,8 @@ impl HybridViewSpec {
         }
         let mut ref_structs = BTreeSet::new();
         let mut ref_enums = BTreeSet::new();
+        let mut ref_tagged = BTreeSet::new();
+        let mut ref_handles = BTreeSet::new();
         for p in &self.props {
             hash_str(&mut h, "prop");
             hash_str(&mut h, &p.name);
@@ -389,7 +441,7 @@ impl HybridViewSpec {
             if let Some(def) = &p.default_value {
                 hash_str(&mut h, &def.canonical_signature());
             }
-            p.ty.collect_refs(&mut ref_structs, &mut ref_enums);
+            p.ty.collect_all_refs(&mut ref_structs, &mut ref_enums, &mut ref_tagged, &mut ref_handles);
         }
         for ev in &self.events {
             hash_str(&mut h, "event");
@@ -398,77 +450,56 @@ impl HybridViewSpec {
             for param in &ev.params {
                 hash_str(&mut h, &param.name);
                 hash_str(&mut h, &param.ty.canonical_signature());
-                param.ty.collect_refs(&mut ref_structs, &mut ref_enums);
+                param.ty.collect_all_refs(
+                    &mut ref_structs,
+                    &mut ref_enums,
+                    &mut ref_tagged,
+                    &mut ref_handles,
+                );
             }
         }
         for m in &self.methods {
-            hash_method(&mut h, m, &mut ref_structs, &mut ref_enums);
+            hash_method(
+                &mut h,
+                m,
+                &mut ref_structs,
+                &mut ref_enums,
+                &mut ref_tagged,
+                &mut ref_handles,
+            );
         }
-        hash_transitive_types(&mut h, file, ref_structs, ref_enums);
+        hash_transitive_types(&mut h, file, ref_structs, ref_enums, ref_tagged, ref_handles);
         h.digest()
     }
 }
 
-fn expand_transitive_refs(
-    file: &HybridFileSpec,
-    mut pending_structs: BTreeSet<String>,
-    mut seen_enums: BTreeSet<String>,
-) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut seen_structs = BTreeSet::new();
-    while let Some(name) = pending_structs.pop_first() {
-        if !seen_structs.insert(name.clone()) {
-            continue;
-        }
-        if let Some(s) = file.find_struct(&name) {
-            for f in &s.fields {
-                let mut child_structs = BTreeSet::new();
-                f.ty.collect_refs(&mut child_structs, &mut seen_enums);
-                for cs in child_structs {
-                    if !seen_structs.contains(&cs) {
-                        pending_structs.insert(cs);
-                    }
-                }
-            }
-        }
-    }
-    (seen_structs, seen_enums)
-}
-
-pub(super) fn hash_transitive_types(
-    h: &mut Xxh64Hasher,
-    file: &HybridFileSpec,
-    pending_structs: BTreeSet<String>,
-    seen_enums: BTreeSet<String>,
+fn rewrite_named_type(
+    ty: &mut HybridType,
+    enums: &BTreeSet<&str>,
+    tagged_enums: &BTreeSet<String>,
+    aliases: &BTreeSet<String>,
 ) {
-    let (seen_structs, seen_enums) = expand_transitive_refs(file, pending_structs, seen_enums);
-    for e_name in seen_enums {
-        if let Some(e) = file.find_enum(&e_name) {
-            hash_enum(h, e);
-        }
-    }
-    for s_name in seen_structs {
-        if let Some(s) = file.find_struct(&s_name) {
-            hash_struct(h, s);
-        }
-    }
-}
-
-fn rewrite_named_type(ty: &mut HybridType, enums: &BTreeSet<&str>, aliases: &BTreeSet<String>) {
     match ty {
         HybridType::Struct(name) if enums.contains(name.as_str()) => {
             *ty = HybridType::Enum(std::mem::take(name))
+        }
+        HybridType::Struct(name) if tagged_enums.contains(name) => {
+            *ty = HybridType::TaggedEnum(std::mem::take(name))
         }
         HybridType::Struct(name) if aliases.contains(name) => {
             *ty = HybridType::Handle(std::mem::take(name))
         }
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
+        | HybridType::Box(inner)
         | HybridType::ConstPtr(inner)
         | HybridType::MutPtr(inner)
-        | HybridType::FixedArray { elem: inner, .. } => rewrite_named_type(inner, enums, aliases),
+        | HybridType::FixedArray { elem: inner, .. } => {
+            rewrite_named_type(inner, enums, tagged_enums, aliases)
+        }
         HybridType::Result { ok, err } => {
-            rewrite_named_type(ok, enums, aliases);
-            rewrite_named_type(err, enums, aliases);
+            rewrite_named_type(ok, enums, tagged_enums, aliases);
+            rewrite_named_type(err, enums, tagged_enums, aliases);
         }
         _ => {}
     }

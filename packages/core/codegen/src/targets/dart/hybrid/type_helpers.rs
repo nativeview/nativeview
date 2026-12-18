@@ -38,6 +38,11 @@ fn spec_any_type(spec: &HybridFileSpec, pred: fn(&HybridType) -> bool) -> bool {
     spec.structs
         .iter()
         .any(|s| s.fields.iter().any(|f| pred(&f.ty)))
+        || spec.tagged_enums.iter().any(|te| {
+            te.variants
+                .iter()
+                .any(|v| v.field_types().into_iter().any(pred))
+        })
         || spec.modules.iter().any(|m| any_method(&m.methods))
         || spec.views.iter().any(|v| {
             v.props.iter().any(|p| pred(&p.ty))
@@ -53,6 +58,7 @@ fn type_contains_bytes(ty: &HybridType) -> bool {
         HybridType::Bytes => true,
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
+        | HybridType::Box(inner)
         | HybridType::FixedArray { elem: inner, .. } => type_contains_bytes(inner),
         HybridType::Result { ok, .. } => type_contains_bytes(ok),
         _ => false,
@@ -61,9 +67,10 @@ fn type_contains_bytes(ty: &HybridType) -> bool {
 
 fn type_needs_dart_ffi(ty: &HybridType) -> bool {
     match ty {
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => true,
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => true,
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
+        | HybridType::Box(inner)
         | HybridType::FixedArray { elem: inner, .. } => type_needs_dart_ffi(inner),
         HybridType::Result { ok, err } => type_needs_dart_ffi(ok) || type_needs_dart_ffi(err),
         _ => false,
@@ -133,9 +140,13 @@ pub(super) fn dart_type(ty: &HybridType) -> String {
             format!("List<{}>", dart_type(inner))
         }
         HybridType::Result { ok, .. } => dart_type(ok),
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Box(inner) => dart_type(inner),
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => name.clone(),
         HybridType::Value => "DynamicValue".to_string(),
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
             "ffi.Pointer<ffi.Void>".to_string()
         }
         HybridType::Bool
@@ -232,6 +243,7 @@ pub(super) fn dart_native_value_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         HybridType::Enum(name) => enum_repr_dart_ffi_type(enum_repr(spec, name)).to_string(),
         HybridType::I64 => "ffi.Int64".to_string(),
         HybridType::U64 => "ffi.Uint64".to_string(),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => "ffi.Uint64".to_string(),
         HybridType::F32 => "ffi.Float".to_string(),
         HybridType::F64 => "ffi.Double".to_string(),
         HybridType::Struct(name) if ty.is_pod(spec) => format!("NvHybrid{name}"),
@@ -257,12 +269,16 @@ pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         | HybridType::F64
         | HybridType::Enum(_) => dart_native_value_type(ty, spec),
         HybridType::Struct(_) if ty.is_pod(spec) => dart_native_value_type(ty, spec),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => "ffi.Uint64".to_string(),
         _ if ty.optional_pod_suffix(spec).is_some() => dart_native_value_type(ty, spec),
         _ => "NvBufferSlice".to_string(),
     }
 }
 
 pub(super) fn dart_ffi_call_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
+    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
+        return "int".to_string();
+    }
     dart_scalar_type(ty, true)
         .map(str::to_string)
         .unwrap_or_else(|| dart_native_param_type(ty, spec))
@@ -279,6 +295,7 @@ pub(super) fn dart_ffi_call_return_type(ty: &HybridType, spec: &HybridFileSpec) 
     match ty {
         HybridType::Result { .. } => "int".to_string(),
         HybridType::Void => "void".to_string(),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => "int".to_string(),
         other => dart_scalar_type(other, true)
             .map(str::to_string)
             .unwrap_or_else(|| dart_native_value_type(other, spec)),
@@ -412,10 +429,12 @@ fn dart_default_value_ctx(
             }
         }
         HybridType::Value => "DynamicValue.nullValue".to_string(),
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+        HybridType::Handle(name) => format!("{name}(0)"),
+        HybridType::Box(inner) => dart_default_value_ctx(inner, None, spec, in_const),
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
             "ffi.nullptr".to_string()
         }
-        HybridType::Void | HybridType::Result { .. } => "null".to_string(),
+        HybridType::Void | HybridType::TaggedEnum(_) | HybridType::Result { .. } => "null".to_string(),
     }
 }
 
@@ -501,7 +520,9 @@ pub(super) fn emit_dart_bin_write(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => writeln!(out, "{indent}{w}.writeNull();"),
+        | HybridType::Handle(_)
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_) => writeln!(out, "{indent}{w}.writeNull();"),
     }
 }
 
@@ -606,10 +627,16 @@ pub(super) fn emit_dart_bin_read(
             writeln!(out, "{indent}  return _nvList{d};");
             writeln!(out, "{indent}}});");
         }
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
             writeln!(out, "{indent}{r}.skipValue();");
             writeln!(out, "{indent}{dst} = ffi.nullptr;");
         }
-        HybridType::Void | HybridType::Result { .. } => writeln!(out, "{indent}{r}.skipValue();"),
+        HybridType::Handle(name) => {
+            writeln!(out, "{indent}{r}.skipValue();");
+            writeln!(out, "{indent}{dst} = {name}(0);");
+        }
+        HybridType::Void | HybridType::TaggedEnum(_) | HybridType::Box(_) | HybridType::Result { .. } => {
+            writeln!(out, "{indent}{r}.skipValue();")
+        }
     }
 }

@@ -479,7 +479,10 @@ fn nitro_swift_type(ty: &HybridType) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("[{}]", nitro_swift_type(inner))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => nitro_swift_type(inner),
         HybridType::Result { ok, .. } => nitro_swift_type(ok),
         HybridType::Void => "Void".to_owned(),
         HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {

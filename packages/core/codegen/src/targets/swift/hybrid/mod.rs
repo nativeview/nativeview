@@ -18,7 +18,10 @@ mod types_emitter;
 
 use crate::targets::direct_model::{enum_repr_swift_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
-use types_emitter::{emit_swift_enum, emit_swift_module, emit_swift_struct, emit_swift_view};
+use types_emitter::{
+    emit_swift_enum, emit_swift_handle, emit_swift_module, emit_swift_struct,
+    emit_swift_tagged_enum, emit_swift_view,
+};
 
 use crate::error::CodegenError;
 use crate::naming::{
@@ -99,8 +102,14 @@ pub fn generate_hybrid_swift_with_api(
     writeln!(out, "}}");
     writeln!(out);
 
+    for alias in spec.serializable_handles() {
+        emit_swift_handle(&mut out, &mut api, alias);
+    }
     for e in &spec.enums {
         emit_swift_enum(&mut out, &mut api, e);
+    }
+    for te in &spec.tagged_enums {
+        emit_swift_tagged_enum(&mut out, &mut api, te, spec);
     }
     for s in spec.structs_topological() {
         emit_swift_struct(&mut out, &mut api, s, spec);

@@ -32,7 +32,7 @@ const POSITIONS: [(&str, &str); 6] = [
     ),
 ];
 
-const ALIAS: &str = "#[nv_hybrid_alias]\npub type Cam = u64;\n";
+const ALIAS: &str = "#[nv_hybrid_alias]\npub type Cam = *mut u8;\n";
 
 fn kotlin(source: &str) -> Result<String, CodegenError> {
     let wrapped = format!("#[nativeview_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n");
@@ -114,5 +114,40 @@ pub trait VSpec {
         "val minU32: Int = Int.MIN_VALUE",
     ] {
         assert!(kt.contains(line), "missing `{line}` in:\n{kt}");
+    }
+}
+
+#[test]
+fn ext4_handles_and_ext5_tagged_enums_generate_kotlin() {
+    let kt = kotlin(
+        "#[nv_hybrid_handle(close = \"close_doc\")]
+pub struct DocHandle;
+
+#[nv_hybrid_tagged_enum]
+pub enum Expr {
+    Empty,
+    Num(i64),
+    Bin { op: String, lhs: Box<Expr>, rhs: Box<Expr> },
+}
+
+#[nv_hybrid_module(name = \"Docs\", binding = \"direct\", impl = \"rust\")]
+pub trait DocsSpec {
+    fn open(&self) -> Result<DocHandle, NvModStatus>;
+    fn eval(&self, doc: DocHandle, expr: Expr) -> Result<Expr, NvModStatus>;
+    fn close_doc(&self, doc: DocHandle) -> Result<(), NvModStatus>;
+}",
+    )
+    .expect("generates");
+    for needle in [
+        "class DocHandle(rawValue: Long, closer: Closer? = null) : NvHandle(\"DocHandle\", rawValue, closer)",
+        "sealed interface Expr",
+        "data object Empty : Expr",
+        "data class Num(",
+        "data class Bin(",
+        "override fun encodeWire(",
+        "fun decodeWire(",
+        "private fun _nvBindDocHandle(",
+    ] {
+        assert!(kt.contains(needle), "missing `{needle}` in:\n{kt}");
     }
 }

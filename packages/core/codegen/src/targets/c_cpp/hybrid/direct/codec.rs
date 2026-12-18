@@ -43,7 +43,23 @@ pub(crate) fn emit_cpp_wire_write(
         }
         HybridType::String => writeln!(out, "{indent}{w}.put_str({expr});"),
         HybridType::Bytes => writeln!(out, "{indent}{w}.put_bytes({expr});"),
-        HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encode_wire({w});"),
+        HybridType::Struct(_) | HybridType::TaggedEnum(_) => {
+            writeln!(out, "{indent}{expr}.encode_wire({w});")
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const auto _h{d} = ({expr}).require_raw();");
+            writeln!(out, "{indent}  if (!_h{d}) throw _h{d}.error();");
+            writeln!(out, "{indent}  {w}.put_u64(*_h{d});");
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Box(inner) => {
+            writeln!(out, "{indent}if (!({expr})) {{");
+            writeln!(out, "{indent}  throw DirectError(NV_MOD_CODEC, \"cannot wire-encode null Box\");");
+            writeln!(out, "{indent}}} else {{");
+            emit_cpp_wire_write(out, &format!("{indent}  "), w, &format!("(*({expr}))"), inner, spec);
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if ({expr}.has_value()) {{");
             writeln!(out, "{indent}  {w}.put_bool(true);");
@@ -145,7 +161,26 @@ pub(crate) fn emit_cpp_wire_read(
             writeln!(out, "{indent}  {dst}.assign(_sp{d}.begin(), _sp{d}.end());");
             writeln!(out, "{indent}}}");
         }
-        HybridType::Struct(s) => writeln!(out, "{indent}{dst} = {s}::decode_wire({r});"),
+        HybridType::Struct(s) | HybridType::TaggedEnum(s) => {
+            writeln!(out, "{indent}{dst} = {s}::decode_wire({r});")
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const uint64_t _h{d} = {r}.read_u64();");
+            writeln!(
+                out,
+                "{indent}  if ({r}.ok() && _h{d} == 0u) {{ {r}.fail(nv::host::WireError::InvalidHandle); }} else if ({r}.ok()) {{ {dst} = {name}(_h{d}); }}"
+            );
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Box(inner) => {
+            writeln!(out, "{indent}if ({r}.enter_depth()) {{");
+            writeln!(out, "{indent}  auto _box{d} = nv::host::Box<{}>::make();", cpp_owned_type(inner));
+            emit_cpp_wire_read(out, &format!("{indent}  "), r, &format!("(*_box{d})"), inner, spec);
+            writeln!(out, "{indent}  if ({r}.ok()) {dst} = std::move(_box{d});");
+            writeln!(out, "{indent}  {r}.leave_depth();");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if ({r}.enter_depth()) {{");
             writeln!(out, "{indent}  if ({r}.read_bool()) {{");

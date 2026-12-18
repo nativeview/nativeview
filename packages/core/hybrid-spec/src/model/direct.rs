@@ -79,6 +79,7 @@ pub fn fixed_wire_size(ty: &HybridType, spec: &HybridFileSpec) -> Option<usize> 
         HybridType::U16 => Some(2),
         HybridType::I32 | HybridType::U32 | HybridType::F32 | HybridType::ModStatus => Some(4),
         HybridType::I64 | HybridType::U64 | HybridType::Usize | HybridType::F64 => Some(8),
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => Some(8),
         HybridType::Enum(name) => Some(match enum_repr(spec, name) {
             "u8" => 1,
             "u16" => 2,
@@ -107,8 +108,8 @@ pub fn wire_min_bytes(ty: &HybridType, spec: &HybridFileSpec) -> usize {
         return fixed;
     }
     match ty {
-        HybridType::Void => 0,
-        HybridType::Optional(_) => 1,
+        HybridType::Void | HybridType::Box(_) => 0,
+        HybridType::Optional(_) | HybridType::TaggedEnum(_) => 1,
         HybridType::String | HybridType::Bytes | HybridType::Vec(_) => 4,
         HybridType::Struct(name) => spec
             .find_struct(name)
@@ -161,6 +162,7 @@ pub fn classify_direct_param(ty: &HybridType, spec: &HybridFileSpec) -> DirectPa
                 }
             }
         },
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => DirectParamKind::Scalar,
         other if other.is_pod(spec) && !matches!(other, HybridType::FixedArray { .. }) => {
             DirectParamKind::Scalar
         }
@@ -356,6 +358,9 @@ fn classify_direct_ok(ty: &HybridType, spec: &HybridFileSpec) -> DirectOkKind {
                 }
             }
         },
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            DirectOkKind::Scalar(ty.clone())
+        }
         other if other.is_pod(spec) && !matches!(other, HybridType::FixedArray { .. }) => {
             DirectOkKind::Scalar(other.clone())
         }
@@ -400,6 +405,9 @@ pub fn classify_wire_single(ty: &HybridType, spec: &HybridFileSpec) -> WirePaylo
             HybridType::Bytes => WirePayloadShape::OptRawBytes,
             _ => WirePayloadShape::Positional,
         },
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            WirePayloadShape::FixedScalar(ty.clone())
+        }
         HybridType::Bool
         | HybridType::U8
         | HybridType::U16
@@ -443,6 +451,7 @@ pub fn spec_uses_legacy_hybrid_runtime(spec: &HybridFileSpec) -> bool {
             HybridType::Value => true,
             HybridType::Optional(i)
             | HybridType::Vec(i)
+            | HybridType::Box(i)
             | HybridType::ConstPtr(i)
             | HybridType::MutPtr(i)
             | HybridType::FixedArray { elem: i, .. } => has_value(i),
@@ -453,6 +462,11 @@ pub fn spec_uses_legacy_hybrid_runtime(spec: &HybridFileSpec) -> bool {
     spec.structs
         .iter()
         .flat_map(|s| s.fields.iter().map(|f| &f.ty))
+        .chain(
+            spec.tagged_enums
+                .iter()
+                .flat_map(|te| te.variants.iter().flat_map(|v| v.field_types().into_iter())),
+        )
         .chain(spec.modules.iter().flat_map(|m| {
             m.methods
                 .iter()
@@ -562,5 +576,32 @@ pub fn camel_enum_wire_write_method(spec: &HybridFileSpec, name: &str) -> &'stat
         "u16" => "putU16",
         "i32" => "putI32",
         _ => "putU32",
+    }
+}
+
+/// Returns the serializable handle alias whose `close_method` matches `cm.spec.name`, if any.
+pub fn handle_closed_by<'a>(
+    cm: &DirectClientMethod<'_>,
+    spec: &'a HybridFileSpec,
+) -> Option<&'a crate::schema::HybridAliasSpec> {
+    spec.serializable_handles()
+        .find(|a| a.close_method.as_deref() == Some(cm.spec.name.as_str()))
+}
+
+/// True when `ty` contains a serializable handle whose `close_method` is declared on `model.module`.
+pub fn type_has_bound_handle(
+    ty: &HybridType,
+    model: &DirectClientModel<'_>,
+    spec: &HybridFileSpec,
+) -> bool {
+    match ty {
+        HybridType::Handle(name) => spec
+            .find_alias(name)
+            .and_then(|a| a.close_method.as_deref())
+            .is_some_and(|cm| model.module.methods.iter().any(|m| m.name == cm)),
+        HybridType::Optional(inner) | HybridType::Vec(inner) | HybridType::Box(inner) => {
+            type_has_bound_handle(inner, model, spec)
+        }
+        _ => false,
     }
 }

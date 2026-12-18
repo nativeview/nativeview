@@ -2,16 +2,46 @@
 //! `<Pascal>Provider`, or direct JNI for `impl = "rust"`) + structured [`GeneratedApi`]
 //! recording. Shared across every `binding = "direct"` module regardless of `impl`.
 
-use crate::naming::{kotlin_ident, to_snake_case};
+use crate::naming::{kotlin_ident, to_camel_case, to_snake_case};
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_block_doc};
-use crate::schema::hybrid::HybridFileSpec;
+use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
-    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
+    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape, handle_closed_by,
+    type_has_bound_handle,
 };
 use crate::writer::CodeWriter;
 
 use super::super::type_helpers::kotlin_type;
-use super::codec::{emit_kotlin_wire_read, emit_kotlin_wire_write};
+use super::codec::{emit_kotlin_decode_reply, emit_kotlin_encode_req};
+
+fn emit_kotlin_bind_returned_handles(
+    out: &mut CodeWriter,
+    ind: &str,
+    expr: &str,
+    ty: &HybridType,
+    model: &DirectClientModel<'_>,
+    spec: &HybridFileSpec,
+) {
+    if !type_has_bound_handle(ty, model, spec) {
+        return;
+    }
+    match ty {
+        HybridType::Handle(name) => {
+            writeln!(out, "{ind}_nvBind{name}({expr})");
+        }
+        HybridType::Optional(inner) => {
+            writeln!(out, "{ind}if ({expr} != null) {{");
+            emit_kotlin_bind_returned_handles(out, &format!("{ind}    "), expr, inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        HybridType::Vec(inner) => {
+            writeln!(out, "{ind}for (_nvBh in {expr}) {{");
+            emit_kotlin_bind_returned_handles(out, &format!("{ind}    "), "_nvBh", inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        _ => {}
+    }
+}
 
 /// Renders the idiomatic Kotlin method signature for `<Pascal>Client`.
 pub(crate) fn kotlin_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
@@ -200,6 +230,35 @@ pub(crate) fn emit_kotlin_unified_client(
         emit_kotlin_client_event(out, api, model, ev, spec);
     }
 
+    for alias in spec.serializable_handles() {
+        let Some(close_name) = alias.close_method.as_deref() else {
+            continue;
+        };
+        if !model.module.methods.iter().any(|mt| mt.name == close_name) {
+            continue;
+        }
+        let hname = &alias.name;
+        let close_camel = kotlin_ident(&to_camel_case(close_name));
+        let close_upper = to_snake_case(close_name).to_ascii_uppercase();
+        writeln!(out, "    private fun _nvBind{hname}(_h: {hname}) {{");
+        writeln!(out, "        _h.bindCloser {{ _id ->");
+        if model.is_rust_impl {
+            writeln!(out, "            val _nvDirect = directClient");
+            writeln!(out, "            if (_nvDirect != null) {{");
+            writeln!(out, "                _nvDirect.{close_camel}({hname}(_id))");
+            writeln!(out, "                return@bindCloser");
+            writeln!(out, "            }}");
+        }
+        writeln!(out, "            val _nvTx = transport");
+        writeln!(out, "            if (_nvTx != null) {{");
+        writeln!(out, "                val _w = WireCodec.Writer(); _w.putU64(_id)");
+        writeln!(out, "                _nvTx.invokeSync({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{close_upper}, _w.toByteArray())");
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "    }}");
+        writeln!(out);
+    }
+
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -216,6 +275,8 @@ fn emit_kotlin_client_method(
     let m_upper = to_snake_case(&cm.spec.name).to_ascii_uppercase();
     let ok_kt = kotlin_type(cm.ok_ty);
     let sig = kotlin_client_method_sig(cm);
+    let closed_handle = handle_closed_by(cm, spec);
+    let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     write_sdk_block_doc(out, "    ", cm.spec.doc.as_deref(), "kotlin");
     writeln!(out, "    {sig} {{");
@@ -226,6 +287,14 @@ fn emit_kotlin_client_method(
         sig,
         cm.spec.doc.as_deref(),
     );
+
+    let consumed_param = closed_handle.and_then(|alias| {
+        cm.spec.params.first().map(|p| (kotlin_ident(&p.name), alias.name.clone()))
+    });
+    if let Some((ref pn, ref hname)) = consumed_param {
+        writeln!(out, "        val _nvTakenId = {pn}.takeRawValue()");
+        writeln!(out, "        val _nvUnmanagedH = {hname}(_nvTakenId)");
+    }
 
     if model.has_in_process_host {
         writeln!(out, "        val _nvHost = inProcessHost");
@@ -330,11 +399,22 @@ fn emit_kotlin_client_method(
             .spec
             .params
             .iter()
-            .map(|p| kotlin_ident(&p.name))
+            .enumerate()
+            .map(|(idx, p)| {
+                if idx == 0 && consumed_param.is_some() {
+                    "_nvUnmanagedH".to_owned()
+                } else {
+                    kotlin_ident(&p.name)
+                }
+            })
             .collect();
         if cm.is_void_ok {
             writeln!(out, "            _nvDirect.{mname}({})", args.join(", "));
             writeln!(out, "            return");
+        } else if has_bound_ret {
+            writeln!(out, "            val _nvRes = _nvDirect.{mname}({})", args.join(", "));
+            emit_kotlin_bind_returned_handles(out, "            ", "_nvRes", cm.ok_ty, model, spec);
+            writeln!(out, "            return _nvRes");
         } else {
             writeln!(
                 out,
@@ -349,7 +429,12 @@ fn emit_kotlin_client_method(
         out,
         "        val _nvTx = transport ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"{pascal}Client has no active transport\")"
     );
-    emit_kotlin_encode_req(out, "        ", cm, spec);
+    if consumed_param.is_some() {
+        writeln!(out, "        val _nvW = WireCodec.Writer(); _nvW.putU64(_nvTakenId)");
+        writeln!(out, "        val _nvReqBytes = _nvW.toByteArray()");
+    } else {
+        emit_kotlin_encode_req(out, "        ", cm, spec);
+    }
 
     if cm.is_async {
         writeln!(
@@ -393,6 +478,7 @@ fn emit_kotlin_client_method(
 
     if !cm.is_void_ok {
         emit_kotlin_decode_reply(out, "        ", cm, spec);
+        emit_kotlin_bind_returned_handles(out, "        ", "_nvOut", cm.ok_ty, model, spec);
         writeln!(out, "        return _nvOut");
     }
     writeln!(out, "    }}");
@@ -491,93 +577,4 @@ fn emit_kotlin_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
-}
-
-fn emit_kotlin_encode_req(
-    out: &mut CodeWriter,
-    indent: &str,
-    cm: &DirectClientMethod<'_>,
-    spec: &HybridFileSpec,
-) {
-    match &cm.req_wire_shape {
-        WirePayloadShape::Empty => {
-            writeln!(out, "{indent}val _nvReqBytes = ByteArray(0)");
-        }
-        WirePayloadShape::RawStr => {
-            let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(
-                out,
-                "{indent}val _nvReqBytes = WireCodec.utf8BytesStrict({p})"
-            );
-        }
-        WirePayloadShape::RawBytes => {
-            let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(out, "{indent}val _nvReqBytes = {p}");
-        }
-        WirePayloadShape::OptRawStr => {
-            let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(
-                out,
-                "{indent}val _nvReqBytes = WireCodec.encodeOptRawStr({p})"
-            );
-        }
-        WirePayloadShape::OptRawBytes => {
-            let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(
-                out,
-                "{indent}val _nvReqBytes = WireCodec.encodeOptRawBytes({p})"
-            );
-        }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
-            writeln!(out, "{indent}val _nvW = WireCodec.Writer()");
-            for p in &cm.spec.params {
-                let pname = kotlin_ident(&p.name);
-                emit_kotlin_wire_write(out, indent, "_nvW", &pname, &p.ty, spec, 0);
-            }
-            writeln!(out, "{indent}val _nvReqBytes = _nvW.toByteArray()");
-        }
-    }
-}
-
-fn emit_kotlin_decode_reply(
-    out: &mut CodeWriter,
-    indent: &str,
-    cm: &DirectClientMethod<'_>,
-    spec: &HybridFileSpec,
-) {
-    let ok_kt = kotlin_type(cm.ok_ty);
-    match &cm.reply_wire_shape {
-        WirePayloadShape::Empty => {}
-        WirePayloadShape::RawStr => {
-            writeln!(
-                out,
-                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeRawStr(_nvReply)"
-            );
-        }
-        WirePayloadShape::RawBytes => {
-            writeln!(out, "{indent}val _nvOut: {ok_kt} = _nvReply");
-        }
-        WirePayloadShape::OptRawStr => {
-            writeln!(
-                out,
-                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawStr(_nvReply)"
-            );
-        }
-        WirePayloadShape::OptRawBytes => {
-            writeln!(
-                out,
-                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawBytes(_nvReply)"
-            );
-        }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
-            writeln!(out, "{indent}val _nvR = WireCodec.Reader(_nvReply)");
-            writeln!(out, "{indent}val _nvOut: {ok_kt}");
-            emit_kotlin_wire_read(out, indent, "_nvR", "_nvOut", cm.ok_ty, spec, 0);
-            writeln!(out, "{indent}_nvR.requireEnd()");
-        }
-    }
 }

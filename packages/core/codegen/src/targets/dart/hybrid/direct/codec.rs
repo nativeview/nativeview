@@ -38,7 +38,15 @@ pub(crate) fn emit_dart_wire_write(
             let method = camel_enum_wire_write_method(spec, name);
             writeln!(out, "{indent}{w}.{method}({expr}.rawValue);");
         }
-        HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encodeWire({w});"),
+        HybridType::Struct(_) | HybridType::TaggedEnum(_) => {
+            writeln!(out, "{indent}{expr}.encodeWire({w});")
+        }
+        HybridType::Box(inner) => {
+            emit_dart_wire_write(out, indent, w, expr, inner, spec);
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{w}.putU64({expr}.requireRawValue());");
+        }
         HybridType::Value => {
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  final _nvBw{d} = BinWriter();");
@@ -135,7 +143,27 @@ pub(crate) fn emit_dart_wire_read(
         }
         HybridType::String => writeln!(out, "{indent}{dst} = {r}.readStr();"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = {r}.readBytes();"),
-        HybridType::Struct(name) => writeln!(out, "{indent}{dst} = {name}.decodeWire({r});"),
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) => {
+            writeln!(out, "{indent}{dst} = {name}.decodeWire({r});")
+        }
+        HybridType::Box(inner) => {
+            writeln!(out, "{indent}{r}.enterDepth();");
+            writeln!(out, "{indent}try {{");
+            emit_dart_wire_read(out, &format!("{indent}  "), r, dst, inner, spec);
+            writeln!(out, "{indent}}} finally {{");
+            writeln!(out, "{indent}  {r}.leaveDepth();");
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  final _nvH{d} = {r}.readU64();");
+            writeln!(
+                out,
+                "{indent}  if (_nvH{d} == 0) throw WireCodecException('zero {name} on wire', WireCodecErrorKind.invalidHandle);"
+            );
+            writeln!(out, "{indent}  {dst} = {name}(_nvH{d});");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Value => writeln!(out, "{indent}{dst} = DynamicValue({r}.readBytes());"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if (!{r}.readBool()) {{");
@@ -288,6 +316,10 @@ pub(crate) fn emit_dart_scalar_return(out: &mut CodeWriter, indent: &str, var: &
     match ty {
         HybridType::Bool => writeln!(out, "{indent}return decodeBoolAbi({var});"),
         HybridType::ModStatus => writeln!(out, "{indent}return ModStatus.decodeCode({var}).code;"),
+        HybridType::Handle(h) => {
+            writeln!(out, "{indent}if ({var} == 0) throw DirectException(ModStatus.codec.code, 'zero {h} returned from FFI');");
+            writeln!(out, "{indent}return {h}({var});");
+        }
         HybridType::Enum(e) => writeln!(out, "{indent}return {e}.fromRaw({var});"),
         HybridType::Struct(_) => writeln!(out, "{indent}return {var}.toDart();"),
         _ => writeln!(out, "{indent}return {var};"),
@@ -443,6 +475,7 @@ pub(crate) fn emit_dart_direct_call_params(
             DirectParamKind::Scalar => match &p.ty {
                 HybridType::Bool => args.push(format!("{pn} ? 1 : 0")),
                 HybridType::Enum(_) => args.push(format!("{pn}.rawValue")),
+                HybridType::Handle(_) => args.push(format!("{pn}.requireRawValue()")),
                 HybridType::Struct(_) => args.push(format!("{pn}.toAbi()")),
                 _ => args.push(pn),
             },

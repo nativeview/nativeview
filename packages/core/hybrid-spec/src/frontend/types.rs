@@ -85,13 +85,14 @@ fn convert_at(ty: &Type, depth: usize) -> Result<HybridType, SpecError> {
             let name = ident(&last.ident)?;
             let args = generic_types(&last.arguments)?;
             match (name.as_str(), args.as_slice()) {
-                ("Option" | "Vec" | "Result", []) => Err(error_at(
+                ("Option" | "Vec" | "Result" | "Box", []) => Err(error_at(
                     last.span(),
                     format!("`{name}` needs its type arguments"),
                 )),
                 (_, []) => Ok(scalar(&name)),
                 ("Option", [t]) => Ok(HybridType::Optional(Box::new(inner(t)?))),
                 ("Vec", [t]) => Ok(sequence(inner(t)?)),
+                ("Box", [t]) => Ok(HybridType::Box(Box::new(inner(t)?))),
                 ("Result", [ok, err]) => Ok(HybridType::Result {
                     ok: Box::new(inner(ok)?),
                     err: Box::new(inner(err)?),

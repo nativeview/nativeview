@@ -615,7 +615,10 @@ fn swift_type(ty: &HybridType) -> String {
         HybridType::Vec(item) | HybridType::FixedArray { elem: item, .. } => {
             format!("[{}]", swift_type(item))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => swift_type(inner),
         HybridType::Value => "NvBinValue".to_owned(),
         HybridType::Result { ok, .. } => swift_type(ok),
         HybridType::Void => "Void".to_owned(),

@@ -134,6 +134,7 @@ fn emit_kotlin_direct_rust_client(
                 | HybridType::ModStatus
                 | HybridType::String => args.push(pname),
                 HybridType::Enum(_) => args.push(format!("{pname}.rawValue")),
+                HybridType::Handle(_) => args.push(format!("{pname}.requireRawValue()")),
                 HybridType::Bytes => args.push(format!("HybridRuntime.directBuffer({pname})")),
                 other => {
                     writeln!(out, "        val _nvBuf{idx} = WireCodec.Writer()");
@@ -163,6 +164,11 @@ fn emit_kotlin_direct_rust_client(
             | HybridType::String
             | HybridType::Bytes => writeln!(out, "        return {call}"),
             HybridType::Enum(e) => writeln!(out, "        return {e}.fromRaw({call})"),
+            HybridType::Handle(h) => {
+                writeln!(out, "        val _nvH = {call}");
+                writeln!(out, "        if (_nvH == 0L) throw DirectException(WireCodec.ModStatus.CODEC.code, \"zero {h} returned from JNI\")");
+                writeln!(out, "        return {h}(_nvH)");
+            }
             other => {
                 writeln!(out, "        val _nvR = WireCodec.Reader({call})");
                 writeln!(out, "        val _nvOut: {}", kotlin_type(other));

@@ -2,17 +2,47 @@
 //! `<Pascal>Provider`, or direct C ABI for `impl = "rust"`) + structured [`GeneratedApi`]
 //! recording. Shared across every `binding = "direct"` module regardless of `impl`.
 
-use crate::naming::{swift_ident, to_pascal_case};
+use crate::naming::{swift_ident, to_camel_case, to_pascal_case};
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_triple_slash_doc};
-use crate::schema::hybrid::HybridFileSpec;
+use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
-    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
+    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape, handle_closed_by,
+    type_has_bound_handle,
 };
 use crate::writer::CodeWriter;
 
 use super::super::codec_emitter::swift_type;
 use super::super::swift_label;
 use super::codec::{emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw};
+
+fn emit_swift_bind_returned_handles(
+    out: &mut CodeWriter,
+    ind: &str,
+    expr: &str,
+    ty: &HybridType,
+    model: &DirectClientModel<'_>,
+    spec: &HybridFileSpec,
+) {
+    if !type_has_bound_handle(ty, model, spec) {
+        return;
+    }
+    match ty {
+        HybridType::Handle(name) => {
+            writeln!(out, "{ind}self._nvBind{name}({expr})");
+        }
+        HybridType::Optional(inner) => {
+            writeln!(out, "{ind}if let _nvBh = {expr} {{");
+            emit_swift_bind_returned_handles(out, &format!("{ind}    "), "_nvBh", inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        HybridType::Vec(inner) => {
+            writeln!(out, "{ind}for _nvBh in {expr} {{");
+            emit_swift_bind_returned_handles(out, &format!("{ind}    "), "_nvBh", inner, model, spec);
+            writeln!(out, "{ind}}}");
+        }
+        _ => {}
+    }
+}
 
 /// Renders the idiomatic Swift client method signature (`async throws` for async, `throws` for sync).
 /// Single-parameter methods omit the redundant external label (e.g. `writeText(_ text: String)`).
@@ -244,6 +274,37 @@ pub(crate) fn emit_swift_unified_client(
         emit_swift_client_event(out, api, model, ev, spec);
     }
 
+    for alias in spec.serializable_handles() {
+        let Some(close_name) = alias.close_method.as_deref() else {
+            continue;
+        };
+        let Some(close_method) = model.module.methods.iter().find(|mt| mt.name == close_name) else {
+            continue;
+        };
+        let hname = &alias.name;
+        let close_camel = swift_ident(&to_camel_case(close_name));
+        let close_label = swift_label(&close_method.params[0].name);
+        let close_const = format!("{pascal}DirectConstants.method{}", to_pascal_case(close_name));
+        writeln!(out, "    private func _nvBind{hname}(_ _h: {hname}) {{");
+        writeln!(out, "        _h.bindCloser {{ [self] _id in");
+        writeln!(out, "            switch self._transport {{");
+        if model.is_rust_impl {
+            writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
+            writeln!(out, "            case .directC(let _direct):");
+            writeln!(out, "                try _direct.{close_camel}({close_label}: {hname}(rawValue: _id))");
+            writeln!(out, "#endif");
+        }
+        writeln!(out, "            case .router(let _router):");
+        writeln!(out, "                var _w = WireWriter(); _w.putU64(_id)");
+        writeln!(out, "                _ = try _router.invokeSync(serviceId: {pascal}DirectConstants.serviceId, methodId: {close_const}, request: _w.bytes)");
+        writeln!(out, "            default:");
+        writeln!(out, "                break");
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "    }}");
+        writeln!(out);
+    }
+
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -260,6 +321,8 @@ fn emit_swift_client_method(
     let mname = swift_ident(&cm.camel_name);
     let sig = swift_client_method_sig(cm);
     let ok_ty = swift_type(cm.ok_ty);
+    let closed_handle = handle_closed_by(cm, spec);
+    let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     write_sdk_triple_slash_doc(out, "    ", cm.spec.doc.as_deref(), "swift");
     writeln!(out, "    {sig} {{");
@@ -270,6 +333,14 @@ fn emit_swift_client_method(
         sig,
         cm.spec.doc.as_deref(),
     );
+
+    let consumed_param = closed_handle.and_then(|alias| {
+        cm.spec.params.first().map(|p| (swift_ident(&p.name), alias.name.clone()))
+    });
+    if let Some((ref pn, ref hname)) = consumed_param {
+        writeln!(out, "        let _nvTakenId = try {pn}.takeRawValue()");
+        writeln!(out, "        let _nvUnmanagedH = {hname}(rawValue: _nvTakenId)");
+    }
 
     writeln!(out, "        switch _transport {{");
 
@@ -323,13 +394,17 @@ fn emit_swift_client_method(
             writeln!(out, "            let _cancelState = NvLockedState<(started: Bool, cancelled: Bool)>((false, false))");
             call_args.push("requestId: _reqId".to_owned());
         }
-        for p in &cm.spec.params {
+        for (idx, p) in cm.spec.params.iter().enumerate() {
             let label = swift_label(&p.name);
-            let pn = swift_ident(&p.name);
+            let pn = if idx == 0 && consumed_param.is_some() {
+                "_nvUnmanagedH".to_owned()
+            } else {
+                swift_ident(&p.name)
+            };
             call_args.push(format!("{label}: {pn}"));
         }
         if cm.is_async {
-            writeln!(out, "            return try await withTaskCancellationHandler {{");
+            writeln!(out, "            let _nvRes: {ok_ty} = try await withTaskCancellationHandler {{");
             writeln!(out, "                try await withCheckedThrowingContinuation {{ (_cont: CheckedContinuation<{ok_ty}, Error>) in");
             writeln!(out, "                    let _preCancelled = _cancelState.withLock {{ s -> Bool in");
             writeln!(out, "                        if s.cancelled || Task.isCancelled {{ s.cancelled = true; return true }}");
@@ -347,8 +422,18 @@ fn emit_swift_client_method(
             writeln!(out, "                let _shouldCancel = _cancelState.withLock {{ s -> Bool in s.cancelled = true; return s.started }}");
             writeln!(out, "                if _shouldCancel {{ _direct.{mname}Cancel(requestId: _reqId) }}");
             writeln!(out, "            }}");
+            if has_bound_ret {
+                emit_swift_bind_returned_handles(out, "            ", "_nvRes", cm.ok_ty, model, spec);
+            }
+            if !cm.is_void_ok {
+                writeln!(out, "            return _nvRes");
+            }
         } else if cm.is_void_ok {
             writeln!(out, "            try _direct.{mname}({})", call_args.join(", "));
+        } else if has_bound_ret {
+            writeln!(out, "            let _nvRes = try _direct.{mname}({})", call_args.join(", "));
+            emit_swift_bind_returned_handles(out, "            ", "_nvRes", cm.ok_ty, model, spec);
+            writeln!(out, "            return _nvRes");
         } else {
             writeln!(out, "            return try _direct.{mname}({})", call_args.join(", "));
         }
@@ -357,7 +442,12 @@ fn emit_swift_client_method(
 
     // 3. Transport router branch (canonical wire format matching `wire_to_direct_<snake>`)
     writeln!(out, "        case .router(let _router):");
-    emit_swift_req_encode(out, "            ", cm, spec);
+    if consumed_param.is_some() {
+        writeln!(out, "            var _w = WireWriter(); _w.putU64(_nvTakenId)");
+        writeln!(out, "            let _req = _w.bytes");
+    } else {
+        emit_swift_req_encode(out, "            ", cm, spec);
+    }
     let method_const = format!("{pascal}DirectConstants.method{}", to_pascal_case(&cm.spec.name));
     if cm.is_async {
         writeln!(
@@ -370,7 +460,7 @@ fn emit_swift_client_method(
             "            let _reply = try _router.invokeSync(serviceId: {pascal}DirectConstants.serviceId, methodId: {method_const}, request: _req)"
         );
     }
-    emit_swift_reply_decode(out, "            ", cm, spec);
+    emit_swift_reply_decode(out, "            ", cm, model, spec);
     writeln!(out, "        case .unconfigured:");
     writeln!(out, "            throw DirectError.status(ModStatus.unsupported.rawValue)");
     writeln!(out, "        }}");
@@ -413,7 +503,7 @@ fn emit_swift_req_encode(
                 if swift_wire_write_can_throw(&p.ty) {
                     writeln!(out, "{ind}do {{");
                     emit_swift_wire_write(out, &format!("{ind}    "), "_w", &pn, &p.ty, spec, 0);
-                    writeln!(out, "{ind}}} catch {{ throw DirectError.codec(String(describing: error)) }}");
+                    writeln!(out, "{ind}}} catch WireCodecError.invalidHandle {{ throw DirectError.status(ModStatus.nullHandle.rawValue) }} catch {{ throw DirectError.codec(String(describing: error)) }}");
                 } else {
                     emit_swift_wire_write(out, ind, "_w", &pn, &p.ty, spec, 0);
                 }
@@ -427,6 +517,7 @@ fn emit_swift_reply_decode(
     out: &mut CodeWriter,
     ind: &str,
     cm: &DirectClientMethod<'_>,
+    model: &DirectClientModel<'_>,
     spec: &HybridFileSpec,
 ) {
     match &cm.reply_wire_shape {
@@ -455,6 +546,7 @@ fn emit_swift_reply_decode(
             emit_swift_wire_read(out, &format!("{ind}    "), "_r", "_val", cm.ok_ty, spec, 0);
             writeln!(out, "{ind}    try _r.requireEnd()");
             writeln!(out, "{ind}}} catch {{ throw DirectError.codec(String(describing: error)) }}");
+            emit_swift_bind_returned_handles(out, ind, "_val", cm.ok_ty, model, spec);
             writeln!(out, "{ind}return _val");
         }
     }

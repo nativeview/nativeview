@@ -392,7 +392,10 @@ fn nitro_ts_type(ty: &HybridType) -> String {
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("Array<{}>", nitro_ts_type(inner))
         }
-        HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
+        HybridType::Struct(name) | HybridType::Enum(name) | HybridType::TaggedEnum(name) => {
+            name.clone()
+        }
+        HybridType::Box(inner) => nitro_ts_type(inner),
         HybridType::Result { ok, .. } => nitro_ts_type(ok),
         HybridType::Void => "void".to_owned(),
         HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {

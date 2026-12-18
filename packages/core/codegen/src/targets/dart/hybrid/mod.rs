@@ -31,7 +31,9 @@ use pod_abi::{
     pod_opt_struct_name, record_optional_pod,
 };
 use type_helpers::*;
-use types_emitter::{emit_dart_enum, emit_dart_struct};
+use types_emitter::{
+    emit_dart_enum, emit_dart_handle, emit_dart_struct, emit_dart_tagged_enum,
+};
 
 use crate::error::CodegenError;
 use crate::naming::{
@@ -73,8 +75,14 @@ pub fn generate_hybrid_dart_with_api(
     if split_web_types {
         let mut types_body = CodeWriter::with_capacity(8 * 1024);
         emit_dart_common(&mut types_body, spec);
+        for alias in spec.serializable_handles() {
+            emit_dart_handle(&mut types_body, &mut api, alias);
+        }
         for e in &spec.enums {
             emit_dart_enum(&mut types_body, &mut api, e);
+        }
+        for te in &spec.tagged_enums {
+            emit_dart_tagged_enum(&mut types_body, &mut api, te, spec);
         }
         for s in spec.structs_topological() {
             emit_dart_struct(&mut types_body, &mut api, s, spec);
@@ -206,8 +214,16 @@ pub fn generate_hybrid_dart_with_api(
 
     emit_dart_common(&mut body, spec);
 
+    for alias in spec.serializable_handles() {
+        emit_dart_handle(&mut body, &mut api, alias);
+    }
+
     for e in &spec.enums {
         emit_dart_enum(&mut body, &mut api, e);
+    }
+
+    for te in &spec.tagged_enums {
+        emit_dart_tagged_enum(&mut body, &mut api, te, spec);
     }
 
     for s in spec.structs_topological() {
@@ -235,8 +251,8 @@ pub fn generate_hybrid_dart_with_api(
     let import_ffi = spec_needs_dart_ffi(spec);
     let import_isolate = spec_needs_dart_isolate(spec);
     let import_typed_data = spec_needs_typed_data(spec)
-        || body_str.contains("Uint8List")
-        || body_str.contains("ByteData");
+        || contains_dart_ident(&body_str, "Uint8List")
+        || contains_dart_ident(&body_str, "ByteData");
     let import_host_ffi = spec_needs_nv_host_ffi(spec);
 
     let mut out = CodeWriter::with_capacity(body_str.len() + 512);
@@ -279,6 +295,23 @@ pub fn generate_hybrid_dart_with_api(
         }],
         api,
     ))
+}
+
+fn contains_dart_ident(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let mut pos = 0;
+    while let Some(rel) = haystack[pos..].find(needle) {
+        let start = pos + rel;
+        let end = start + needle.len();
+        let left_ok = start == 0 || !is_id(bytes[start - 1]);
+        let right_ok = end == bytes.len() || !is_id(bytes[end]);
+        if left_ok && right_ok {
+            return true;
+        }
+        pos = end;
+    }
+    false
 }
 
 fn emit_dart_common(out: &mut CodeWriter, spec: &HybridFileSpec) {

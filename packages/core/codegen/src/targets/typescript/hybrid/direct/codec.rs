@@ -28,7 +28,15 @@ pub(crate) fn emit_ts_wire_write(
             let method = camel_enum_wire_write_method(spec, name);
             writeln!(out, "{indent}{w}.{method}({expr});");
         }
-        HybridType::Struct(s) => writeln!(out, "{indent}encode{s}Wire({w}, {expr});"),
+        HybridType::Struct(s) | HybridType::TaggedEnum(s) => {
+            writeln!(out, "{indent}encode{s}Wire({w}, {expr});")
+        }
+        HybridType::Box(inner) => {
+            emit_ts_wire_write(out, indent, w, expr, inner, spec);
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{w}.putU64({expr}.requireRawValue());");
+        }
         HybridType::Value => {
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  const _bw{d} = new _nv.BinWriter();");
@@ -93,7 +101,27 @@ pub(crate) fn emit_ts_wire_read(
         HybridType::Enum(name) => writeln!(out, "{indent}{dst} = decode{name}Wire({r});"),
         HybridType::String => writeln!(out, "{indent}{dst} = {r}.readStr();"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = {r}.readBytes();"),
-        HybridType::Struct(s) => writeln!(out, "{indent}{dst} = decode{s}Wire({r});"),
+        HybridType::Struct(s) | HybridType::TaggedEnum(s) => {
+            writeln!(out, "{indent}{dst} = decode{s}Wire({r});")
+        }
+        HybridType::Box(inner) => {
+            writeln!(out, "{indent}{r}.enterDepth();");
+            writeln!(out, "{indent}try {{");
+            emit_ts_wire_read(out, imports, &format!("{indent}  "), r, dst, inner, spec);
+            writeln!(out, "{indent}}} finally {{");
+            writeln!(out, "{indent}  {r}.leaveDepth();");
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Handle(name) if spec.is_serializable_handle(name) => {
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const _h{d} = {r}.readU64();");
+            writeln!(
+                out,
+                "{indent}  if (_h{d} === 0n) throw new _nv.WireCodecError('invalidHandle', 'zero {name} on wire');"
+            );
+            writeln!(out, "{indent}  {dst} = new {name}(_h{d});");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Value => {
             writeln!(out, "{indent}{dst} = _nv.DynamicValue.read(new _nv.BinReader({r}.readBytes()));");
         }
