@@ -150,19 +150,10 @@ impl NvApp for DocsSiteModule {
             .get("language")
             .and_then(|v| v.as_str())
             .and_then(DocsLanguage::parse)
-            && self
-                .host
-                .state_handle()
-                .write_with(|s| {
-                    if s.language() != lang {
-                        s.set_language(lang);
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .unwrap_or(false)
+            && self.host.language() != lang
         {
+            self.host.restore_language(lang);
+            let _ = self.host.state_handle().write_with(|s| s.set_language(lang));
             changed = true;
         }
         if let Some(route) = props.get("route").and_then(|v| v.as_str()) {

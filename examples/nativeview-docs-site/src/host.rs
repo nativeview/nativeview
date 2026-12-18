@@ -385,6 +385,11 @@ impl DocsHost {
         self.language.get()
     }
 
+    /// Sets the reader's SDK language before mounting (e.g. from native launch props or storage).
+    pub fn restore_language(&self, language: DocsLanguage) {
+        self.language.set(language);
+    }
+
     /// The theme mounted surfaces resolve: user mode over the host appearance.
     pub fn theme(&self) -> Theme {
         docs_theme_config(self.theme_mode())

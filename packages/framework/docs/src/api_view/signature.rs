@@ -3,9 +3,9 @@
 
 use nativeview_mdx::{ApiLanguage, HighlightSpan, MdxTokenKind, highlighted_source, overlay_code_refs};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Display, OverflowWrap, WhiteSpace};
+use nativeview_tables::tables::{AriaRole, Display, OverflowWrap, TextContent, WhiteSpace};
 use nativeview_ui::use_theme;
-use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
+use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component, table_fn};
 
 use crate::api_view::code_links::{code_link_view, resolve_code_links};
 use crate::render::code_block::highlight_with_ambient_highlighter;
@@ -73,17 +73,23 @@ pub(crate) fn ApiSignatureView(
                             }
                         })
                         .collect();
+                    let inline_root_mod = table_fn(|tx, node| {
+                        tx.edit::<TextContent>(node).text("");
+                    });
                     AnyView::new(
                         Node::new()
+                            .with(inline_root_mod)
                             .style(move || {
                                 let theme = use_theme();
                                 TypedStyle::new()
                                     .display(Display::Block)
                                     .width_pct(100.0)
                                     .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::BreakWord)
                                     .font_size(code_font_size(&theme, compact))
+                                    .font_family(theme.typography.code.family.css())
                                     .line_height_ratio(theme.typography.code.line_height)
+                                    .overflow_wrap(OverflowWrap::BreakWord)
+                                    .white_space(WhiteSpace::PreWrap)
                             })
                             .children(spans),
                     )
