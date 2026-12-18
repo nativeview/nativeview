@@ -190,7 +190,7 @@ pub(crate) fn mount_style_only(
                 });
             });
             #[cfg(feature = "devtools")]
-            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+            nativeview_reactive::devtools::bind_effect_node(_eid, node);
         }
         ElementStyle::Optional(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
@@ -201,7 +201,7 @@ pub(crate) fn mount_style_only(
                 });
             });
             #[cfg(feature = "devtools")]
-            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+            nativeview_reactive::devtools::bind_effect_node(_eid, node);
         }
     }
 }

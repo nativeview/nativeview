@@ -94,15 +94,13 @@ pub(super) fn apply_field_override<S: DevToolsStore + ?Sized>(
 pub(super) fn reset_overrides<S: DevToolsStore + ?Sized>(
     ledger: &mut OverrideLedger,
     store_host: &mut S,
-    node_id: Option<u32>,
+    node_id: Option<NodeId>,
     effects: &mut DevToolsEffects,
 ) -> DevToolsResponse {
     let mut restored = 0usize;
     let commit_res = store_host.edit(&mut |tx| {
-        if let Some(raw) = node_id {
-            if let Some(id) = NodeId::from_raw(raw)
-                && ledger.reset_node(tx, id)
-            {
+        if let Some(id) = node_id {
+            if !id.is_null() && ledger.reset_node(tx, id) {
                 restored = 1;
             }
         } else {

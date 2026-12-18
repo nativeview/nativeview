@@ -289,7 +289,12 @@ impl DevToolsAgent {
                 &mut effects,
             ),
             DevToolsRequest::ResetOverrides { node_id } => {
-                reset_overrides(&mut self.overrides, store_host, *node_id, &mut effects)
+                reset_overrides(
+                    &mut self.overrides,
+                    store_host,
+                    node_id.map(NodeId::from_raw_or_null),
+                    &mut effects,
+                )
             }
             DevToolsRequest::SetForcedPseudo {
                 node_id,

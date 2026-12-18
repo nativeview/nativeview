@@ -441,7 +441,7 @@ pub(crate) fn flush_reactive_fast_batch(
             });
         });
         #[cfg(feature = "devtools")]
-        nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+        nativeview_reactive::devtools::bind_effect_node(_eid, node);
         return;
     }
     let ops: Box<[FastOp]> = core::mem::take(batch).into_boxed_slice();
@@ -454,7 +454,7 @@ pub(crate) fn flush_reactive_fast_batch(
         });
     });
     #[cfg(feature = "devtools")]
-    nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+    nativeview_reactive::devtools::bind_effect_node(_eid, node);
 }
 
 /// Applies all ops in `batch` onto `cx.tx` for `node`, stopping early if a prior op faults the

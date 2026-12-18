@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use nativeview_abi::NodeId;
 use nativeview_store::{NodeStore, NvTable, Rgba, MAX_TREE_DEPTH};
+use nativeview_tables::semantics::resolve_semantic_role;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, TextContent, Typography,
     Visual,
@@ -135,13 +136,13 @@ fn walk_a11y(
         || if store.has::<TextContent>(id) { "nv.text" } else { "container" },
         |desc| desc.name,
     );
-    let focusable = is_node_focusable(primary, inter.as_ref());
+    let focusable = crate::is_focusable_self(store, id);
     let disabled = inter.as_ref().is_some_and(|i| i.disabled());
     let role_opt = a11y
         .as_ref()
         .and_then(|a| a.role())
         .or_else(|| AriaRole::try_from_word(primary_desc?.semantic_role?))
-        .or_else(|| infer_role(primary));
+        .or_else(|| resolve_semantic_role(store, id));
 
     // Check 1: Focusable inside aria-hidden subtree.
     if hidden && focusable && !disabled {
@@ -328,44 +329,6 @@ fn walk_a11y(
             last_heading_level,
             seen_test_ids,
         );
-    }
-}
-
-fn is_node_focusable(
-    primary: &str,
-    inter: Option<&nativeview_tables::tables::InteractionRef<'_>>,
-) -> bool {
-    if let Some(i) = inter {
-        if i.focusable() || i.tab_index().is_some_and(|t| t >= 0) {
-            return true;
-        }
-    }
-    matches!(
-        primary,
-        "nv.button"
-            | "nv.text_input"
-            | "nv.checkbox"
-            | "nv.toggle"
-            | "nv.slider"
-            | "nv.select"
-            | "nv.stepper"
-            | "nv.segmented_control"
-            | "nv.date_picker"
-            | "nv.time_picker"
-            | "nv.color_picker"
-    )
-}
-
-fn infer_role(primary: &str) -> Option<AriaRole> {
-    match primary {
-        "nv.button" => Some(AriaRole::Button),
-        "nv.text_input" => Some(AriaRole::TextBox),
-        "nv.checkbox" => Some(AriaRole::Checkbox),
-        "nv.toggle" => Some(AriaRole::Switch),
-        "nv.slider" => Some(AriaRole::Slider),
-        "nv.progress" => Some(AriaRole::ProgressBar),
-        "nv.text" => Some(AriaRole::Text),
-        _ => None,
     }
 }
 

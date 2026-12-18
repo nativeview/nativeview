@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use nativeview_abi::NodeId;
+
 use crate::ids::{DepId, EffectId, ObserverId};
 use crate::memo::MemoState;
 use crate::runtime::{try_with_current_runtime, RuntimeCore};
@@ -200,7 +202,7 @@ pub(crate) struct ReactiveDevToolsState {
     next_flush_seq: u64,
     pending_causes: Vec<ReactiveDepRef>,
     effect_runs: BTreeMap<u32, u32>,
-    effect_target_node: BTreeMap<u32, u32>,
+    effect_target_node: BTreeMap<u32, NodeId>,
     flushes: VecDeque<FlushTraceEntry>,
 }
 
@@ -217,8 +219,8 @@ impl ReactiveDevToolsState {
         *entry = entry.saturating_add(1);
     }
 
-    pub(crate) fn bind_effect_node(&mut self, effect_index: u32, node_id: u32) {
-        if node_id != 0 {
+    pub(crate) fn bind_effect_node(&mut self, effect_index: u32, node_id: NodeId) {
+        if !node_id.is_null() {
             self.effect_target_node.insert(effect_index, node_id);
         }
     }
@@ -258,11 +260,11 @@ impl ReactiveDevToolsState {
     }
 }
 
-/// Associates `effect_id` with the target `NodeId` raw value it updates in `NodeStore`.
+/// Associates `effect_id` with the target [`NodeId`] it updates in `NodeStore`.
 ///
 /// No-op if no [`crate::ReactiveRuntime`] is currently entered on this thread.
 #[inline]
-pub fn bind_effect_node(effect_id: EffectId, node_id: u32) {
+pub fn bind_effect_node(effect_id: EffectId, node_id: NodeId) {
     let _ = try_with_current_runtime(|rt| {
         if rt.id != effect_id.runtime_id {
             return;
@@ -356,7 +358,7 @@ pub(crate) fn snapshot_graph(core: &RuntimeCore) -> ReactiveGraphSnapshot {
             scope_depth: e.scope_depth,
             dirty: e.dirty,
             run_count: core.devtools.effect_runs.get(&u_idx).copied().unwrap_or(0),
-            target_node: core.devtools.effect_target_node.get(&u_idx).copied(),
+            target_node: core.devtools.effect_target_node.get(&u_idx).map(|n| n.raw()),
             deps: e.deps.iter().map(|&(d, _)| ReactiveDepRef::from_dep(d)).collect(),
         });
     }
@@ -391,7 +393,7 @@ mod tests {
             let eid = create_effect(move || {
                 obs_clone.set(doubled.get());
             });
-            bind_effect_node(eid, 42);
+            bind_effect_node(eid, NodeId::from_raw_or_null(42));
             count
         });
         assert_eq!(observed.get(), 4);

@@ -157,7 +157,7 @@ pub(super) fn write_plugin_ui_event(
             w.write_f32(*x);
             w.write_f32(*y);
         }
-        PluginUiEventKind::TextInput { text } => {
+        PluginUiEventKind::TextChange { text } => {
             w.write_u8(5);
             w.write_str_max(text, DEFAULT_MAX_BYTES)?;
         }
@@ -195,7 +195,7 @@ pub(super) fn read_plugin_ui_event(
             x: r.read_f32()?,
             y: r.read_f32()?,
         },
-        5 => PluginUiEventKind::TextInput {
+        5 => PluginUiEventKind::TextChange {
             text: r.read_string(DEFAULT_MAX_BYTES)?,
         },
         6 => PluginUiEventKind::KeyDown {
@@ -357,7 +357,7 @@ mod tests {
                 plugin_id: "nv.router".into(),
                 event: PluginUiEvent {
                     node_id: 9,
-                    kind: PluginUiEventKind::TextInput {
+                    kind: PluginUiEventKind::TextChange {
                         text: "/home".into(),
                     },
                 },

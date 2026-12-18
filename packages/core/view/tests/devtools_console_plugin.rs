@@ -140,7 +140,12 @@ fn console_plugin_headless_snapshot_invoke_and_errors() {
 fn console_plugin_surface_view_roundtrip_filter_clear_and_theme_poll() {
     let log = DevToolsConsoleLog::shared();
     log.info("router", "mounted /dashboard");
-    log.log(ConsoleLogLevel::Error, "net", "500 Internal Error", Some(7));
+    log.log(
+        ConsoleLogLevel::Error,
+        "net",
+        "500 Internal Error",
+        Some(nativeview_abi::NodeId::from_raw_or_null(7)),
+    );
 
     let mut plugin = console_devtools_plugin(Arc::clone(&log));
     let inspected = NodeStore::new();

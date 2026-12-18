@@ -329,9 +329,13 @@ impl ReactiveRuntime {
         crate::devtools::snapshot_graph(&core)
     }
 
-    /// Associates a live `EffectId` with the `NodeId` raw value it mutates (opt-in `devtools` feature).
+    /// Associates a live `EffectId` with the `NodeId` it mutates (opt-in `devtools` feature).
     #[cfg(feature = "devtools")]
-    pub fn devtools_bind_effect_node(&self, effect_id: crate::ids::EffectId, node_id: u32) {
+    pub fn devtools_bind_effect_node(
+        &self,
+        effect_id: crate::ids::EffectId,
+        node_id: nativeview_abi::NodeId,
+    ) {
         if effect_id.runtime_id != self.inner.id {
             return;
         }

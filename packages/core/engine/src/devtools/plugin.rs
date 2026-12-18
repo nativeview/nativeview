@@ -218,8 +218,8 @@ pub enum PluginUiEventKind {
         /// Surface-local logical Y.
         y: f32,
     },
-    /// Text edit / value update on an editable plugin input node.
-    TextInput {
+    /// Text value change on an editable plugin node.
+    TextChange {
         /// Current text string.
         text: String,
     },

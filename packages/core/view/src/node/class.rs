@@ -196,7 +196,7 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
                 });
             });
             #[cfg(feature = "devtools")]
-            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+            nativeview_reactive::devtools::bind_effect_node(_eid, node);
         }
     }
 }

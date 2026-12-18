@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_abi::{ColorRgba, FlexAlign, NodeId};
 use nativeview_engine::devtools::{
     DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
 };
@@ -96,8 +96,8 @@ pub struct ConsoleLogEntry {
     pub target: String,
     /// Log message text.
     pub message: String,
-    /// Optional inspected `NodeId` raw value associated with this log entry.
-    pub node_id: Option<u32>,
+    /// Optional inspected node associated with this log entry.
+    pub node_id: Option<NodeId>,
     /// Wall-clock timestamp in milliseconds since Unix epoch (or caller-supplied timestamp).
     pub timestamp_ms: u64,
 }
@@ -112,7 +112,7 @@ impl ConsoleLogEntry {
             (
                 "node_id",
                 self.node_id
-                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id))),
+                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id.raw()))),
             ),
             ("timestamp_ms", PluginValue::Int(self.timestamp_ms as i64)),
         ])
@@ -216,7 +216,7 @@ impl DevToolsConsoleLog {
         level: ConsoleLogLevel,
         target: impl Into<String>,
         message: impl Into<String>,
-        node_id: Option<u32>,
+        node_id: Option<NodeId>,
     ) -> u64 {
         self.log_with_timestamp(level, target, message, node_id, now_epoch_ms())
     }
@@ -227,7 +227,7 @@ impl DevToolsConsoleLog {
         level: ConsoleLogLevel,
         target: impl Into<String>,
         message: impl Into<String>,
-        node_id: Option<u32>,
+        node_id: Option<NodeId>,
         timestamp_ms: u64,
     ) -> u64 {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -408,7 +408,7 @@ fn render_console_row(
     let (fg, bg) = level_colors(entry.level, p_now);
     let node_badge = entry
         .node_id
-        .map(|id| dt_badge(format!("#{id}"), p_now.tag, p_now.bg_elevated));
+        .map(|id| dt_badge(format!("#{}", id.raw()), p_now.tag, p_now.bg_elevated));
 
     let mut row = Node::new()
         .style(move || {
@@ -602,7 +602,7 @@ pub fn console_devtools_plugin(log: Arc<DevToolsConsoleLog>) -> ViewDevToolsPlug
                         .as_i64()
                         .ok_or_else(|| "`node_id` must be an integer".to_owned())?;
                     u32::try_from(raw)
-                        .map(Some)
+                        .map(|raw| Some(NodeId::from_raw_or_null(raw)))
                         .map_err(|_| "`node_id` must fit in u32".to_owned())?
                 }
             };

@@ -341,8 +341,8 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
             PluginUiEventKind::Scroll { dx, dy } => {
                 batch.push_wheel(surface_id, target, ts, *dx, *dy, EventFlags::EMPTY);
             }
-            PluginUiEventKind::TextInput { text } => {
-                batch.push_custom(surface_id, target, ts, "nv.plugin.text_input", text.as_bytes());
+            PluginUiEventKind::TextChange { text } => {
+                batch.push_custom(surface_id, target, ts, "nv.plugin.text_change", text.as_bytes());
             }
         }
         let validated = batch.as_validated();
