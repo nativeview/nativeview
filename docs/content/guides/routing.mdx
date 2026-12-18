@@ -94,6 +94,27 @@ A notification shown with `NotificationRequest::new("msg-7", "New message").url(
 
 `RouterProvider::retention(RetentionPolicy)` controls whether routes you navigate away from stay mounted (`KeepStack`, `KeepTabs`, `KeepAlive(RetainPolicy)`) or dispose immediately (`Unmount`). Retained routes share `nativeview-view`'s `RetainSet` and `RetainPolicy`: inactive routes suspend their reactive scopes, hide their wrapper nodes (`display: none` or `visibility: hidden` + `aria-hidden`), trim under OS memory pressure, and save `StateSlab` snapshots on eviction. Override retention per route via `Routable::keep_alive(&self) -> KeepAlive`.
 
+## Shared-Element `Hero` & Native Zoom Transitions
+
+Wrap matching elements on source and destination routes in `Hero::new(tag, child)`. By default (`HeroTransitionMode::Native`), `Hero` uses each platform's native transition mechanism and falls back to the engine's cross-platform spring FLIP flight on hosts without a native zoom transition:
+
+- **Web SSR & MPA**: emits a deterministic, CSS-ident-safe, page-unique `view-transition-name` (`nv-vt-<tag>`, with `--dup2`/`--dup3` suffixes if two visible heroes share a tag and hidden `display: none` subtrees skipped) alongside `@view-transition { navigation: auto; }`. Cross-document `pageswap` / `pagereveal` listeners tag `<html>` with navigation direction (`forward`, `back`, `traverse`, `replace`, `reload`) and respect `prefers-reduced-motion: reduce`. On hydrated client-side SPA flights, `view-transition-name` is suppressed while the FLIP transform is in flight and restored at rest.
+- **iOS 18+ (SwiftUI & UIKit)**: SwiftUI pairs `.matchedTransitionSource(id:in:)` with `.navigationTransition(.zoom(sourceID:in:))`; UIKit presents the destination via `UIViewController.preferredTransition = .zoom(options:sourceViewProvider:)`. Both support interactive swipe-to-dismiss back to the source view and fall back cleanly on iOS < 18 and macOS.
+- **Android (Views & Jetpack Compose)**: Android Views sets `View.setTransitionName(tag)`, animates container-zoom entry from the source bounds, and integrates API 34+ `OnBackAnimationCallback` for live predictive-back scrubbing. Jetpack Compose wraps the surface in `SharedTransitionLayout` (`Modifier.sharedElement`) and `PredictiveBackHandler` for draw-phase predictive-back scrubbing.
+
+To force the cross-platform spring FLIP flight on every platform, call `.cross_platform()` (or `.transition_mode(HeroTransitionMode::CrossPlatform)`). Outside `Outlet` (for example in a custom modal or overlay), mark the zooming destination container explicitly with `Hero::zoom_destination(tag, child)`.
+
+```rust title="Shared-element Hero with default native zoom and cross-platform opt-out"
+use nativeview_router::{Hero, HeroTransitionMode};
+
+// Uses native iOS 18+ zoom, Android shared-element + predictive back,
+// Web SSR view-transition-name, and spring FLIP fallback elsewhere.
+let card = Hero::new("photo-42", thumbnail_view);
+
+// Opt out to the engine's cross-platform spring FLIP flight on every host.
+let custom = Hero::new("photo-42", thumbnail_view).cross_platform();
+```
+
 ## Interactive Router Sandbox
 
 Experiment with stack pushes, pops, modal sheets, guarded redirects, and deep-link URI resolution live:

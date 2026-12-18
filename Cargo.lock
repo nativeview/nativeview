@@ -6043,6 +6043,7 @@ dependencies = [
  "nativeview-progress-skia",
  "nativeview-progress-web",
  "nativeview-reactive",
+ "nativeview-router",
  "nativeview-segmented-control",
  "nativeview-segmented-control-skia",
  "nativeview-segmented-control-web",

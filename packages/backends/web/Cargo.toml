@@ -105,5 +105,9 @@ name = "perf"
 harness = false
 required-features = ["ssr"]
 
+[[example]]
+name = "ssr_view_transitions"
+required-features = ["ssr"]
+
 [lints]
 workspace = true

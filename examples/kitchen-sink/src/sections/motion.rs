@@ -23,6 +23,7 @@ use nativeview_view::{
 use crate::i18n_copy::copy;
 use crate::sections::animation_card::AnimationCard;
 use crate::sections::effects::{CornerShapeCard, FiltersCard};
+use crate::sections::hero_zoom_card::HeroZoomCard;
 use crate::sections::camera::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
@@ -141,6 +142,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                 ),
                 tag: "4 Engine Systems",
             )
+
+            // Hero shared-element & native iOS 18+ / Android / Web View Transitions zoom gallery
+            HeroZoomCard(handle: handle)
 
             // filter / backdrop-filter lists: toggles, glass, scrubbing
             FiltersCard(handle: handle)
