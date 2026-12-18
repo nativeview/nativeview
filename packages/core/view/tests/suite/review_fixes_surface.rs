@@ -246,7 +246,8 @@ fn event_registry_faulted_listener_does_not_suppress_global_key_target() {
             .child(Show::new(show_target, move || {
                 Node::new()
                     .node_ref(tref)
-                    .on_key(InteractionEvent::KeyDown, |_| {
+                    .on_key(InteractionEvent::KeyDown, |cx| {
+                        cx.stop_propagation();
                         throw_ui_error("fault-target-scope");
                     })
             }))
