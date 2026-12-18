@@ -6,6 +6,7 @@ import android.graphics.RecordingCanvas;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -104,6 +105,10 @@ final class NvGlassBackdropPyramid {
         final int h1 = Math.max(1, (h0 + 1) / 2);
 
         // Pass 1 (1/2 scale): draw root excluding live glass surfaces + light blur (~4 dp).
+        // Walk ancestors of any NvGlassSurfaceView manually instead of calling `root.draw(rc0)`
+        // directly: on a hardware RecordingCanvas, ViewGroup.drawChild replays each child's cached
+        // mRenderNode, which for an ancestor containing an NvGlassSurfaceView already references
+        // `glassNode -> mip1 -> mip0`, creating an HWUI RenderNode cycle and libhwui stack overflow.
         final float sigma0 = Math.max(1.5f, 2.2f * density);
         mip0.setPosition(0, 0, w0, h0);
         mip0.setRenderEffect(RenderEffect.createBlurEffect(sigma0, sigma0, Shader.TileMode.CLAMP));
@@ -112,7 +117,7 @@ final class NvGlassBackdropPyramid {
         capturingBackdrop = true;
         try {
             rc0.scale((float) w0 / w, (float) h0 / h);
-            root.draw(rc0);
+            drawSubtreeWithoutGlass(rc0, root);
         } finally {
             capturingBackdrop = prevCapturing;
             mip0.endRecording();
@@ -154,5 +159,49 @@ final class NvGlassBackdropPyramid {
         target.scale(cachedWidth / mipW, cachedHeight / mipH);
         target.drawRenderNode(mip);
         target.restoreToCount(save);
+    }
+
+    private static boolean subtreeHasGlass(View view) {
+        if (view instanceof NvGlassSurfaceView) return true;
+        if (!(view instanceof ViewGroup)) return false;
+        final ViewGroup vg = (ViewGroup) view;
+        final int n = vg.getChildCount();
+        for (int i = 0; i < n; i++) {
+            if (subtreeHasGlass(vg.getChildAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static void drawSubtreeWithoutGlass(Canvas c, View view) {
+        if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0f) return;
+        if (view instanceof NvGlassSurfaceView) return;
+        if (!(view instanceof ViewGroup) || !subtreeHasGlass(view)) {
+            view.draw(c);
+            return;
+        }
+        final ViewGroup vg = (ViewGroup) view;
+        final Drawable bg = vg.getBackground();
+        if (bg != null) {
+            bg.setBounds(0, 0, vg.getWidth(), vg.getHeight());
+            bg.draw(c);
+        }
+        final int saveScroll = c.save();
+        c.translate(-vg.getScrollX(), -vg.getScrollY());
+        final int n = vg.getChildCount();
+        for (int i = 0; i < n; i++) {
+            final View child = vg.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0f) continue;
+            if (child instanceof NvGlassSurfaceView) continue;
+            final int s = c.save();
+            c.translate(child.getLeft(), child.getTop());
+            if (!child.getMatrix().isIdentity()) c.concat(child.getMatrix());
+            final float alpha = child.getAlpha();
+            if (alpha < 1f) {
+                c.saveLayerAlpha(0f, 0f, child.getWidth(), child.getHeight(), Math.round(alpha * 255f));
+            }
+            drawSubtreeWithoutGlass(c, child);
+            c.restoreToCount(s);
+        }
+        c.restoreToCount(saveScroll);
     }
 }
