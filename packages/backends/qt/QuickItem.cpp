@@ -408,6 +408,8 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   v.wants_press = node.wants(NV_INTERACTION_EVENT_PRESS);
   v.dom_id.assign(node.debug_id.id);
   v.disabled = node.interaction.disabled;
+  v.pointer_events_none = node.pointer_events_none;
+  v.hit_outset = node.interaction.hit_outset;
   v.tab_index = node.interaction.tab_index;
   v.captures_text_keys = node.interaction.captures_text_keys;
   v.keep_focus_on_press = node.interaction.keep_focus_on_press;

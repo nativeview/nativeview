@@ -15,6 +15,7 @@
 #include <nv/host/ascii.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/utf8.h>
+#include <nv/host/wire_codec.hpp>
 #include <nv/host/xxh64.hpp>
 
 #include "nv/image/nv_image_cache_policy.generated.h"
@@ -102,25 +103,23 @@ struct ImageSource {
 [[nodiscard]] inline std::vector<uint8_t> encode_image_url(std::string_view url) {
   if (url.size() > kMaxImageUrlBytes) return {};
   const size_t padded = (url.size() + 3u) & ~size_t{3u};
-  std::vector<uint8_t> out;
-  out.reserve(8u + padded);
-  nv::host::detail::put_u32(out, 0u);
-  nv::host::detail::put_u32(out, static_cast<uint32_t>(url.size()));
-  out.insert(out.end(), url.begin(), url.end());
-  nv::host::detail::pad4(out);
-  return out;
+  nv::host::WireWriter w(8u + padded);
+  w.put_u32(0u);
+  w.put_u32(static_cast<uint32_t>(url.size()));
+  w.put_raw({reinterpret_cast<const uint8_t*>(url.data()), url.size()});
+  while ((w.size() & 3u) != 0u) w.put_u8(0u);
+  return w.take_bytes();
 }
 
 [[nodiscard]] inline std::vector<uint8_t> encode_image_bytes(std::span<const uint8_t> encoded) {
   if (encoded.size() > kMaxImagePayloadBytes) return {};
   const size_t padded = (encoded.size() + 3u) & ~size_t{3u};
-  std::vector<uint8_t> out;
-  out.reserve(8u + padded);
-  nv::host::detail::put_u32(out, 1u);
-  nv::host::detail::put_u32(out, static_cast<uint32_t>(encoded.size()));
-  out.insert(out.end(), encoded.begin(), encoded.end());
-  nv::host::detail::pad4(out);
-  return out;
+  nv::host::WireWriter w(8u + padded);
+  w.put_u32(1u);
+  w.put_u32(static_cast<uint32_t>(encoded.size()));
+  w.put_raw(encoded);
+  while ((w.size() & 3u) != 0u) w.put_u8(0u);
+  return w.take_bytes();
 }
 
 }  // namespace nv::image

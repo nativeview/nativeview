@@ -54,6 +54,15 @@ bool PaintFrame::hit(float px, float py) const noexcept {
   return !clipped || (clip_transform.inverse_map(px, py, cx, cy) && clip.contains(cx, cy));
 }
 
+bool PaintFrame::hit_outset(float px, float py, host::HitOutset outset) const noexcept {
+  if (outset.is_zero() || !visible || opacity <= 0.0f) return false;
+  float lx = 0.0f, ly = 0.0f, cx = px, cy = py;
+  if (!local_point(px, py, lx, ly) || !outset.contains(lx - rect.x, ly - rect.y, rect.width, rect.height)) {
+    return false;
+  }
+  return !clipped || (clip_transform.inverse_map(px, py, cx, cy) && clip.contains(cx, cy));
+}
+
 Rect PaintFrame::painted(const Rect& r) const noexcept {
   if (transform.is_identity()) return r;
   const auto map = [&](float x, float y) {

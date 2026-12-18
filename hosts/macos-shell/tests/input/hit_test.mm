@@ -186,12 +186,78 @@ void test_contents_wrapper_and_overflow_hit_testing() {
   [window close];
 }
 
+void set_outset(Nv02Writer &w, uint32_t node, uint8_t top, uint8_t right, uint8_t bottom, uint8_t left) {
+  CHECK(w.set(node, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_TOP, top));
+  CHECK(w.set(node, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_RIGHT, right));
+  CHECK(w.set(node, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_BOTTOM, bottom));
+  CHECK(w.set(node, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_LEFT, left));
+}
+
+void place_abs(Nv02Writer &w, uint32_t node, float x, float y, float width, float height) {
+  CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE));
+  CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, length_points(x)));
+  CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, length_points(y)));
+  size(w, node, width, height);
+}
+
+void test_hit_outset_priority_and_clipping() {
+  NvRecordingMacView *root = [[NvRecordingMacView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+  NvAppleComponentHost *host = root.nvHost;
+  CHECK(host != nil);
+  if (host == nil) return;
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                 styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  window.contentView = root;
+  [window setFrameOrigin:NSMakePoint(-20000, -20000)];
+  [window orderFrontRegardless];
+  [host updateSurfaceWidth:400.0f height:300.0f scaleFactor:2.0f];
+
+  constexpr uint32_t kCard = 2u, kSib = 3u, kBtn = 4u, kClip = 5u, kClippedBtn = 6u;
+  Nv02Writer w;
+  uint64_t frame = 0u;
+  for (uint32_t id = kRoot; id <= kClippedBtn; ++id) w.create(id);
+  place_abs(w, kCard, 20.0f, 20.0f, 200.0f, 120.0f);
+  place_abs(w, kSib, 40.0f, 40.0f, 16.0f, 16.0f);
+  pressable(w, kSib);
+  place_abs(w, kBtn, 60.0f, 40.0f, 16.0f, 16.0f);
+  pressable(w, kBtn);
+  set_outset(w, kBtn, 12u, 12u, 12u, 12u);
+  place_abs(w, kClip, 240.0f, 20.0f, 40.0f, 40.0f);
+  CHECK(w.set(kClip, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_HIDDEN));
+  CHECK(w.set(kClip, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_HIDDEN));
+  place_abs(w, kClippedBtn, 0.0f, 0.0f, 12.0f, 12.0f);
+  pressable(w, kClippedBtn);
+  set_outset(w, kClippedBtn, 10u, 10u, 10u, 10u);
+  w.set_children(kRoot, std::vector<uint32_t>{kCard, kClip});
+  w.set_children(kCard, std::vector<uint32_t>{kSib, kBtn});
+  w.set_children(kClip, std::vector<uint32_t>{kClippedBtn});
+  CHECK(submit(host, w, frame));
+
+  NSView *card = [root nativeViewForNodeId:kCard];
+  NSView *sib = [root nativeViewForNodeId:kSib];
+  NSView *btn = [root nativeViewForNodeId:kBtn];
+  NSView *clippedBtn = [root nativeViewForNodeId:kClippedBtn];
+  // Card at (20,20): sib at (60..76, 60..76), btn at (80..96, 60..76) with 12px ring (68..108, 48..88).
+  CHECK(hit(root, NSMakePoint(104, 68)) == btn);   // inside btn's right outset ring
+  CHECK(hit(root, NSMakePoint(78, 68)) == btn);    // gap between sib and btn: ring wins over card
+  CHECK(hit(root, NSMakePoint(72, 68)) == sib);    // overlap with sib's real box: sib wins even though btn paints above
+  CHECK(hit(root, NSMakePoint(110, 68)) == card);  // past btn's outset ring: card wins
+  // Clipping ancestor cuts off clippedBtn's outset past (240, 20).
+  CHECK(hit(root, NSMakePoint(258, 26)) == clippedBtn);
+  CHECK([host nodeIdForNativeView:hit(root, NSMakePoint(235, 26))] == 0u);
+  [window close];
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     test_contents_wrapper_and_overflow_hit_testing();
+    test_hit_outset_priority_and_clipping();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "macos_hit_test_test: %d failure(s)\n", g_failures);

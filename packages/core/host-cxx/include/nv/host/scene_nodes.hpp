@@ -141,6 +141,17 @@ struct ScrollData {
   float fading_edge_length = 0.0f;
 };
 
+/// Physical pointer hit-area outset past the border box in logical px (`Interaction::hit_outset_*`).
+struct HitOutset {
+  uint8_t top = 0u, right = 0u, bottom = 0u, left = 0u;
+  [[nodiscard]] constexpr bool is_zero() const noexcept { return (top | right | bottom | left) == 0u; }
+  [[nodiscard]] constexpr bool contains(float lx, float ly, float w, float h) const noexcept {
+    return w >= 0.0f && h >= 0.0f && lx >= -static_cast<float>(left) && lx <= w + static_cast<float>(right) &&
+           ly >= -static_cast<float>(top) && ly <= h + static_cast<float>(bottom);
+  }
+  bool operator==(const HitOutset&) const noexcept = default;
+};
+
 struct InteractionData {
   uint32_t events = 0u;  // `NV_INTERACTION_EVENT_SET_*` bits
   uint8_t cursor = 0u;
@@ -149,6 +160,7 @@ struct InteractionData {
   std::optional<int16_t> tab_index;
   bool captures_text_keys = false;
   bool keep_focus_on_press = false;  // a pointer press on it leaves focus where it is (Tab still lands)
+  HitOutset hit_outset{};
 };
 
 struct DragDropData {
@@ -535,7 +547,11 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                     r.boolean(NV_TABLE_INTERACTION_FOCUSABLE),
                                     tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
                                     r.boolean(NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS),
-                                    r.boolean(NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS)};
+                                    r.boolean(NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS),
+                                    HitOutset{static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_TOP)),
+                                              static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_RIGHT)),
+                                              static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_BOTTOM)),
+                                              static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_LEFT))}};
   }
   if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
     n.drag_drop = DragDropData{r.events(NV_TABLE_DRAG_DROP_EVENTS_WORD),

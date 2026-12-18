@@ -212,9 +212,21 @@ std::optional<PaintFrame> NvWinVisualTree::frame_of(uint32_t id) const {
 }
 
 const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
+  constexpr size_t kMaxOutsets = 8u;
   struct Hit {
+    const NvWinVisualTree* tree;
     float x, y;
     const WinNodeVisual* top = nullptr;
+    const WinNodeVisual* outsets[kMaxOutsets]{};
+    size_t outset_len = 0u;
+    void record_outset(const WinNodeVisual* n) noexcept {
+      if (outset_len < kMaxOutsets) {
+        outsets[outset_len++] = n;
+      } else {
+        for (size_t i = 1u; i < kMaxOutsets; ++i) outsets[i - 1u] = outsets[i];
+        outsets[kMaxOutsets - 1u] = n;
+      }
+    }
     bool enter(const WinNodeVisual& n, const PaintFrame& f) {
       float lx = 0.0f, ly = 0.0f;  // through the node's `nv.transform`: it hits where it paints
       if (!f.local_point(x, y, lx, ly)) return false;
@@ -225,24 +237,41 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
       const bool in_shape = !n.has_border_shape() || host::box_shape_contains_point(
                                                          n.border_shape_bytes, lx - f.rect.x, ly - f.rect.y,
                                                          f.rect.width, f.rect.height);
-      if (f.hit(x, y) && in_shape) top = &n;
+      if (!n.pointer_events_none) {
+        if (f.hit(x, y) && in_shape) {
+          top = &n;
+        } else if (f.hit_outset(x, y, n.interaction.hit_outset)) {
+          record_outset(&n);
+        }
+      }
       return !n.clips() || (f.rect.contains(lx, ly) && in_shape);  // nothing under a clip outside its box/shape is hit
     }
     void leave(const WinNodeVisual&, const PaintFrame&, bool) {}
+    [[nodiscard]] const WinNodeVisual* resolve() const noexcept {
+      if (outset_len == 0u) return top;
+      if (top == nullptr) return outsets[outset_len - 1u];
+      for (size_t i = outset_len; i-- > 0u;) {
+        const WinNodeVisual* cur = tree->parent_in_layer(outsets[i]);
+        for (uint32_t hops = 0u; cur != nullptr && hops < kMaxDepth; ++hops, cur = tree->parent_in_layer(cur)) {
+          if (cur == top) return outsets[i];
+        }
+      }
+      return top;
+    }
   };
   const auto overlays = top_layer().overlays();
   for (size_t i = overlays.size(); i-- > 0u;) {
-    Hit ov_hit{x, y};
+    Hit ov_hit{this, x, y};
     walk_overlay(overlays[i], ov_hit);
-    if (ov_hit.top != nullptr) return ov_hit.top;
+    if (const WinNodeVisual* resolved = ov_hit.resolve(); resolved != nullptr) return resolved;
     if (host::overlay_blocks_input(overlays[i])) return nullptr;  // modal barrier / scrim
     // A non-modal overlay covers what it paints: its transformed box, not its layout rect.
     const WinNodeVisual* root = find(overlays[i].node_id);
     if (root != nullptr && PaintFrame::overlay(Rect::of(overlays[i]), *root).hit(x, y)) return nullptr;
   }
-  Hit hit{x, y};
+  Hit hit{this, x, y};
   walk(hit);
-  return hit.top;
+  return hit.resolve();
 }
 
 host::ScrollbarThumbs NvWinVisualTree::scrollbar_thumbs(const WinNodeVisual& node, const Rect& rect) const {
@@ -499,6 +528,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     tree->scroll_seq_changed_.push_back(v.id);
   }
   v.interaction = node.interaction;
+  v.pointer_events_none = node.pointer_events_none;
   v.a11y_expanded = node.a11y.present ? node.a11y.expanded : std::nullopt;
   v.native_semantics = {};
   v.drag_events = node.drag_drop.events;

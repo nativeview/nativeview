@@ -1,4 +1,5 @@
 #import <nv/apple/top_layer.h>
+#import <nv/apple/component_view_base.h>
 #import "NativePopover.h"
 
 #include <algorithm>
@@ -8,7 +9,14 @@ using nv::host::TopLayerPolicy;
 @implementation NvAppleContentContainerView
 #if TARGET_OS_OSX
 - (BOOL)isFlipped { return YES; }
-- (NSView *)hitTest:(NSPoint)point { return self.nvInert ? nil : [super hitTest:point]; }
+- (NSView *)hitTest:(NSPoint)point {
+  if (self.nvInert || self.hidden || self.superview == nil) return nil;
+  const NSPoint local = [self convertPoint:point fromView:self.superview];
+  NSView *outset = nil;
+  if (NSView *exact = nv::apple::hit_test_subviews(self, local, &outset)) return exact;
+  if (outset != nil) return outset;
+  return NSPointInRect(local, self.bounds) ? self : nil;
+}
 - (void)scrollWheel:(NSEvent *)event { if (!self.nvInert) [super scrollWheel:event]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)event { return self.nvInert ? NO : [super performKeyEquivalent:event]; }
 - (BOOL)isAccessibilityElement { return NO; }
@@ -21,6 +29,13 @@ using nv::host::TopLayerPolicy;
   self.userInteractionEnabled = !nvInert;
   self.accessibilityElementsHidden = nvInert;
   if (nvInert) [self endEditing:YES];
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  if (self.nvInert || !self.userInteractionEnabled || self.hidden) return nil;
+  UIView *outset = nil;
+  if (UIView *exact = nv::apple::hit_test_subviews(self, point, event, &outset)) return exact;
+  if (outset != nil) return outset;
+  return [self pointInside:point withEvent:event] ? self : nil;
 }
 #endif
 @end
@@ -51,8 +66,11 @@ using nv::host::TopLayerPolicy;
 - (BOOL)isFlipped { return YES; }
 
 - (NSView *)hitTest:(NSPoint)point {
-  NSView *hit = [super hitTest:point];
-  return hit == self ? nil : hit;
+  if (self.hidden || self.superview == nil) return nil;
+  const NSPoint local = [self convertPoint:point fromView:self.superview];
+  NSView *outset = nil;
+  if (NSView *exact = nv::apple::hit_test_subviews(self, local, &outset)) return exact;
+  return outset;
 }
 
 - (NSArray *)accessibilityChildren {
@@ -66,8 +84,10 @@ using nv::host::TopLayerPolicy;
 }
 #else
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-  UIView *hit = [super hitTest:point withEvent:event];
-  return hit == self ? nil : hit;
+  if (!self.userInteractionEnabled || self.hidden) return nil;
+  UIView *outset = nil;
+  if (UIView *exact = nv::apple::hit_test_subviews(self, point, event, &outset)) return exact;
+  return outset;
 }
 #endif
 @end

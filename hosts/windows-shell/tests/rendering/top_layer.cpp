@@ -144,10 +144,69 @@ void test_transformed_popover_hit_test() {
   NV_CHECK(host.visual_tree().hit_test(10.0f, 10.0f) == nullptr);
 }
 
+void test_hit_outset_priority_cursor_and_clipping() {
+  constexpr uint32_t kCard = 2u, kSib = 3u, kBtn = 4u, kClip = 5u, kClipped = 6u;
+  ScriptedApp app;
+  auto& w = app.w;
+  const auto place = [&](uint32_t id, float x, float y, float width, float height) {
+    w.create(id);
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE);
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, h::length_points(x));
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, h::length_points(y));
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(width));
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(height));
+  };
+  const auto outset = [&](uint32_t id, uint8_t px) {
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_TOP, px);
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_RIGHT, px);
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_BOTTOM, px);
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_LEFT, px);
+  };
+  w.create(1u);
+  place(kCard, 20.0f, 20.0f, 200.0f, 120.0f);
+  place(kSib, 40.0f, 40.0f, 16.0f, 16.0f);
+  w.set(kSib, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CURSOR, NV_CURSOR_KIND_TEXT);
+  place(kBtn, 60.0f, 40.0f, 16.0f, 16.0f);
+  w.set(kBtn, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CURSOR, NV_CURSOR_KIND_POINTER);
+  w.set_bool(kBtn, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
+  outset(kBtn, 12u);
+  place(kClip, 240.0f, 20.0f, 40.0f, 40.0f);
+  w.set(kClip, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_HIDDEN);
+  w.set(kClip, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_HIDDEN);
+  place(kClipped, 0.0f, 0.0f, 12.0f, 12.0f);
+  outset(kClipped, 10u);
+  const uint32_t root_kids[] = {kCard, kClip};
+  const uint32_t card_kids[] = {kSib, kBtn};
+  const uint32_t clip_kids[] = {kClipped};
+  w.set_children(1u, root_kids);
+  w.set_children(kCard, card_kids);
+  w.set_children(kClip, clip_kids);
+
+  const auto owner = make_host(WinHostConfig{.width = 400.0f, .height = 300.0f});
+  NvWinHost& host = *owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  flush(host);
+  const auto& tree = host.visual_tree();
+  const WinNodeVisual* card = tree.find(kCard);
+  const WinNodeVisual* sib = tree.find(kSib);
+  const WinNodeVisual* btn = tree.find(kBtn);
+  const WinNodeVisual* clipped = tree.find(kClipped);
+  NV_CHECK(tree.hit_test(104.0f, 68.0f) == btn);
+  NV_CHECK(host.cursor_at(104.0f, 68.0f) == NV_CURSOR_KIND_POINTER);
+  NV_CHECK(host.focus_target(104.0f, 68.0f) == std::optional<uint32_t>{kBtn});
+  NV_CHECK(tree.hit_test(78.0f, 68.0f) == btn);
+  NV_CHECK(tree.hit_test(72.0f, 68.0f) == sib);  // sibling real box beats btn's ring
+  NV_CHECK(host.cursor_at(72.0f, 68.0f) == NV_CURSOR_KIND_TEXT);
+  NV_CHECK(tree.hit_test(110.0f, 68.0f) == card);
+  NV_CHECK(tree.hit_test(258.0f, 26.0f) == clipped);
+  NV_CHECK(tree.hit_test(235.0f, 26.0f) == nullptr);  // clipped by overflow: hidden
+}
+
 }  // namespace
 
 void nv_test_win_top_layer() {
   test_top_layer_contract();
   test_modal_focus_contract();
   test_transformed_popover_hit_test();
+  test_hit_outset_priority_cursor_and_clipping();
 }

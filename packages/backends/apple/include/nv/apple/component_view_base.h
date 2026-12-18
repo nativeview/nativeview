@@ -56,6 +56,10 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 @property (nonatomic, assign) BOOL nvPointerEventsNone;
 @property (nonatomic, assign) BOOL nvHasClipPath;
 @property (nonatomic, assign) BOOL nvHasBoxShape;
+@property (nonatomic, assign) uint8_t nvHitOutsetTop;
+@property (nonatomic, assign) uint8_t nvHitOutsetRight;
+@property (nonatomic, assign) uint8_t nvHitOutsetBottom;
+@property (nonatomic, assign) uint8_t nvHitOutsetLeft;
 @end
 
 /// Shared iOS & macOS view hosting one runtime surface through `NvAppleComponentHost`.
@@ -169,6 +173,19 @@ namespace nv::apple {
 [[nodiscard]] inline bool clips_overflow(NvAppleBasePlatformView *_Nonnull view) {
   return view.layer.masksToBounds;
 }
+
+/// Walks `parent.subviews` topmost-first, returning the topmost exact-box hit immediately and
+/// recording the topmost `hit_outset` candidate into `*outset` when no exact hit matched.
+#if TARGET_OS_OSX
+NvAppleBasePlatformView *_Nullable hit_test_subviews(NvAppleBasePlatformView *_Nonnull parent,
+                                                     NSPoint local,
+                                                     NvAppleBasePlatformView *_Nullable *_Nonnull outset);
+#else
+NvAppleBasePlatformView *_Nullable hit_test_subviews(NvAppleBasePlatformView *_Nonnull parent,
+                                                     CGPoint local,
+                                                     UIEvent *_Nullable event,
+                                                     NvAppleBasePlatformView *_Nullable *_Nonnull outset);
+#endif
 
 /// Forwards a native focus/blur transition when `ok && nodeId != 0` and `host` is not reconciling.
 BOOL notify_responder_focus(BOOL ok, NvAppleComponentHost *_Nullable host, uint32_t nodeId, BOOL focused);

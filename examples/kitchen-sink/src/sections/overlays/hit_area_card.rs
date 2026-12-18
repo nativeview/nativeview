@@ -29,7 +29,7 @@ fn sample(
     caption: &'static str,
     count_id: &'static str,
     count: LocalSignal<u32>,
-    button: impl View,
+    button: impl View + 'static,
     ring: Option<LocalSignal<bool>>,
 ) -> impl View {
     let ring_view = ring.map(|show| {

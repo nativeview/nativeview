@@ -38,36 +38,80 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 - (BOOL)resignFirstResponder {
   return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
 }
-- (NSView *)hitTest:(NSPoint)point {
+- (nullable NSView *)_nvHitTest:(NSPoint)point outsetCandidate:(NSView *_Nullable *_Nonnull)outset {
   NSView *superview = self.superview;
   if (self.hidden || superview == nil) return nil;
-  const BOOL inside = NSPointInRect(point, self.frame);  // both in the superview's coordinates
+  const NSPoint local = [self convertPoint:point fromView:superview];
+  const NSRect bounds = self.bounds;
+  const BOOL inside = NSPointInRect(local, bounds);
   const bool clips = nv::apple::clips_overflow(self);
   if (!inside && clips) return nil;
-  const NSPoint local = [self convertPoint:point fromView:superview];
-  if (self.nvHasClipPath && !nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size)) return nil;
+  if (self.nvHasClipPath && !nv::apple::clip_path_contains_point(self.layer, local, bounds.size)) return nil;
   // `border_shape` gates children only when it clips them; overflowing children of a
   // `overflow: visible` shape (e.g. a badge in a cutout) stay hittable.
-  const bool in_shape = !self.nvHasBoxShape || nv::apple::box_shape_contains_point(self.layer, local, self.bounds.size);
+  const bool in_shape = !self.nvHasBoxShape || nv::apple::box_shape_contains_point(self.layer, local, bounds.size);
   if (clips && !in_shape) return nil;
-  for (NSView *sub in self.subviews.reverseObjectEnumerator) {
-    if (NSView *hit = [sub hitTest:local]) return hit;
+  NSView *subOutset = nil;
+  if (NSView *exact = nv::apple::hit_test_subviews(self, local, &subOutset)) return exact;
+  const bool selfHittable = inside && in_shape && !self.nvVisibilityHidden && !self.nvPointerEventsNone;
+  if (subOutset != nil) {
+    if (selfHittable) return subOutset;
+    if (*outset == nil) *outset = subOutset;
+    return nil;
   }
-  return (inside && in_shape && !self.nvVisibilityHidden && !self.nvPointerEventsNone) ? self : nil;
+  if (selfHittable) return self;
+  if (!self.nvVisibilityHidden && !self.nvPointerEventsNone) {
+    const nv::host::HitOutset ho{self.nvHitOutsetTop, self.nvHitOutsetRight,
+                                 self.nvHitOutsetBottom, self.nvHitOutsetLeft};
+    if (!ho.is_zero() &&
+        ho.contains(static_cast<float>(local.x - bounds.origin.x), static_cast<float>(local.y - bounds.origin.y),
+                    static_cast<float>(bounds.size.width), static_cast<float>(bounds.size.height))) {
+      if (*outset == nil) *outset = self;
+    }
+  }
+  return nil;
+}
+- (NSView *)hitTest:(NSPoint)point {
+  NSView *outset = nil;
+  if (NSView *exact = [self _nvHitTest:point outsetCandidate:&outset]) return exact;
+  return outset;
 }
 #else
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+- (nullable UIView *)_nvHitTest:(CGPoint)point
+                      withEvent:(nullable UIEvent *)event
+                outsetCandidate:(UIView *_Nullable *_Nonnull)outset {
   if (!self.userInteractionEnabled || self.hidden) return nil;
+  const CGRect bounds = self.bounds;
   const BOOL inside = [self pointInside:point withEvent:event];
   const bool clips = nv::apple::clips_overflow(self);
   if (!inside && clips) return nil;
-  if (self.nvHasClipPath && !nv::apple::clip_path_contains_point(self.layer, point, self.bounds.size)) return nil;
-  const bool in_shape = !self.nvHasBoxShape || nv::apple::box_shape_contains_point(self.layer, point, self.bounds.size);
+  if (self.nvHasClipPath && !nv::apple::clip_path_contains_point(self.layer, point, bounds.size)) return nil;
+  const bool in_shape = !self.nvHasBoxShape || nv::apple::box_shape_contains_point(self.layer, point, bounds.size);
   if (clips && !in_shape) return nil;
-  for (UIView *sub in self.subviews.reverseObjectEnumerator) {
-    if (UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event]) return hit;
+  UIView *subOutset = nil;
+  if (UIView *exact = nv::apple::hit_test_subviews(self, point, event, &subOutset)) return exact;
+  const bool selfHittable = inside && in_shape && !self.nvVisibilityHidden && !self.nvPointerEventsNone;
+  if (subOutset != nil) {
+    if (selfHittable) return subOutset;
+    if (*outset == nil) *outset = subOutset;
+    return nil;
   }
-  return (inside && in_shape && !self.nvVisibilityHidden && !self.nvPointerEventsNone) ? self : nil;
+  if (selfHittable) return self;
+  if (!self.nvVisibilityHidden && !self.nvPointerEventsNone) {
+    const nv::host::HitOutset ho{self.nvHitOutsetTop, self.nvHitOutsetRight,
+                                 self.nvHitOutsetBottom, self.nvHitOutsetLeft};
+    if (!ho.is_zero() &&
+        ho.contains(static_cast<float>(point.x - bounds.origin.x), static_cast<float>(point.y - bounds.origin.y),
+                    static_cast<float>(bounds.size.width), static_cast<float>(bounds.size.height))) {
+      if (*outset == nil) *outset = self;
+    }
+  }
+  return nil;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *outset = nil;
+  if (UIView *exact = [self _nvHitTest:point withEvent:event outsetCandidate:&outset]) return exact;
+  return outset;
 }
 
 /// Hardware-keyboard / tvOS focus engine and programmatic non-text focus restoration.
@@ -90,6 +134,40 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 }
 #endif
 @end
+
+#if TARGET_OS_OSX
+NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
+    NvAppleBasePlatformView *_Nonnull parent,
+    NSPoint local,
+    NvAppleBasePlatformView *_Nullable *_Nonnull outset) {
+  for (NSView *sub in parent.subviews.reverseObjectEnumerator) {
+    if ([sub isKindOfClass:[NvAppleContainerView class]]) {
+      if (NSView *exact = [(NvAppleContainerView *)sub _nvHitTest:local outsetCandidate:outset]) return exact;
+    } else if (NSView *hit = [sub hitTest:local]) {
+      return hit;
+    }
+  }
+  return nil;
+}
+#else
+NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
+    NvAppleBasePlatformView *_Nonnull parent,
+    CGPoint local,
+    UIEvent *_Nullable event,
+    NvAppleBasePlatformView *_Nullable *_Nonnull outset) {
+  for (UIView *sub in parent.subviews.reverseObjectEnumerator) {
+    const CGPoint subPt = [parent convertPoint:local toView:sub];
+    if ([sub isKindOfClass:[NvAppleContainerView class]]) {
+      if (UIView *exact = [(NvAppleContainerView *)sub _nvHitTest:subPt withEvent:event outsetCandidate:outset]) {
+        return exact;
+      }
+    } else if (UIView *hit = [sub hitTest:subPt withEvent:event]) {
+      return hit;
+    }
+  }
+  return nil;
+}
+#endif
 
 @implementation NvAppleComponentViewBase
 
@@ -398,6 +476,10 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
     c.nvPointerEventsNone = node.style.pointer_events_none;
     c.nvHasClipPath = !node.style.clip_path_bytes.empty() ? YES : NO;
     c.nvHasBoxShape = !node.style.border_shape_bytes.empty() ? YES : NO;
+    c.nvHitOutsetTop = node.style.hit_outset.top;
+    c.nvHitOutsetRight = node.style.hit_outset.right;
+    c.nvHitOutsetBottom = node.style.hit_outset.bottom;
+    c.nvHitOutsetLeft = node.style.hit_outset.left;
   }
   const bool paintsContent = node.kind == nv::apple::NodeKind::Text || [view isKindOfClass:[NvApplePaintHostView class]];
   nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size, paintsContent);

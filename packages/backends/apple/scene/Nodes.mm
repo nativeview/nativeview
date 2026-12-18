@@ -78,6 +78,7 @@ NodeView node_view(const NodeData &n) {
   s.visible = !n.display_none && !n.visibility_hidden;
   s.display_none = n.display_none;
   s.pointer_events_none = n.pointer_events_none;
+  s.hit_outset = n.interaction.hit_outset;
   s.text_rgba = n.text_style.color;
   s.font_family.assign(n.text_style.font_family);
   if (std::isfinite(n.text_style.font_size) && n.text_style.font_size > 0.0f) s.font_size = n.text_style.font_size;

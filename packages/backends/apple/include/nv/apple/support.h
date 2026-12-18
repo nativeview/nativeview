@@ -36,6 +36,7 @@ static inline CGRect nv_content_rect(CGRect bounds, CGRect content_box, bool has
 #include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
+#include <nv/host/scene_nodes.hpp>
 #include <nv/host/transform.hpp>
 
 #include <cstdint>
@@ -138,6 +139,7 @@ struct NodeStyle {
   bool visible{true};
   bool display_none{false};
   bool pointer_events_none{false};
+  nv::host::HitOutset hit_outset{};
   uint32_t text_rgba{0xFF000000u};
   std::string font_family;
   float font_size{16.0f};

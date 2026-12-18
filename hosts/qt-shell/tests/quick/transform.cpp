@@ -72,6 +72,54 @@ void test_quick_paints_and_picks_through_transforms() {
   NV_CHECK(item.hitTestNode(QPointF(50, 60)) == kSpin);
 }
 
+void test_quick_hit_outset_priority_and_clipping() {
+  constexpr uint32_t kCard = 2u, kSib = 3u, kBtn = 4u, kClip = 5u, kClipped = 6u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  const auto outset = [&](uint32_t id, uint8_t px) {
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_TOP, px);
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_RIGHT, px);
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_BOTTOM, px);
+    w.set(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_HIT_OUTSET_LEFT, px);
+  };
+  w.create(1u);
+  w.create(kCard);
+  place(w, kCard, 20.0f, 20.0f, 200.0f, 120.0f, h::rgba(240, 240, 240));
+  w.create(kSib);
+  place(w, kSib, 40.0f, 40.0f, 16.0f, 16.0f, h::rgba(200, 200, 200));
+  subscribe(w, kSib, {NV_INTERACTION_EVENT_PRESS});
+  w.create(kBtn);
+  place(w, kBtn, 60.0f, 40.0f, 16.0f, 16.0f, h::rgba(37, 99, 235));
+  subscribe(w, kBtn, {NV_INTERACTION_EVENT_PRESS});
+  outset(kBtn, 12u);
+  w.create(kClip);
+  place(w, kClip, 240.0f, 20.0f, 40.0f, 40.0f, h::rgba(230, 230, 230));
+  w.set(kClip, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_HIDDEN);
+  w.set(kClip, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_HIDDEN);
+  w.create(kClipped);
+  place(w, kClipped, 0.0f, 0.0f, 12.0f, 12.0f, h::rgba(22, 163, 74));
+  outset(kClipped, 10u);
+  const uint32_t root_kids[] = {kCard, kClip};
+  const uint32_t card_kids[] = {kSib, kBtn};
+  const uint32_t clip_kids[] = {kClipped};
+  w.set_children(1u, root_kids);
+  w.set_children(kCard, card_kids);
+  w.set_children(kClip, clip_kids);
+
+  QuickHarness q(QSize(400, 300));
+  ProbeItem& item = *q.item;
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  NV_CHECK(item.hitTestNode(QPointF(104, 68)) == kBtn);
+  NV_CHECK(item.hitTestNode(QPointF(78, 68)) == kBtn);
+  NV_CHECK(item.hitTestNode(QPointF(72, 68)) == kSib);   // sibling real box beats btn's ring
+  NV_CHECK(item.hitTestNode(QPointF(110, 68)) == kCard);
+  NV_CHECK(item.hitTestNode(QPointF(258, 26)) == kClipped);
+  NV_CHECK(item.hitTestNode(QPointF(235, 26)) == 0u);    // clipped by overflow: hidden
+}
+
 }  // namespace
 
-void nv_test_qt_quick_transform() { test_quick_paints_and_picks_through_transforms(); }
+void nv_test_qt_quick_transform() {
+  test_quick_paints_and_picks_through_transforms();
+  test_quick_hit_outset_priority_and_clipping();
+}

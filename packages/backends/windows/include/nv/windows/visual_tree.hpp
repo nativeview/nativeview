@@ -160,6 +160,7 @@ struct WinNodeVisual {
   uint8_t drop_effect = 0u;   // `NV_DROP_EFFECT_*`
   uint32_t layout_events = 0u;  // `NV_LAYOUT_EVENT_SET_*` bits
   bool display_none = false;    // `Display::None` or closed `Overlay` (`!OverlayFlags::OPEN`)
+  bool pointer_events_none = false;
   bool is_top_layer = false;    // open top-layer overlay root (hoisted out of DOM parent)
   std::vector<uint32_t> children;     // packed `NodeId`s, scene order
   std::vector<uint32_t> paint_order;  // `children` stable-sorted by `z_index`
@@ -223,6 +224,7 @@ struct PaintFrame {
     return transform.inverse_map(px, py, lx, ly);
   }
   [[nodiscard]] bool hit(float px, float py) const noexcept;
+  [[nodiscard]] bool hit_outset(float px, float py, host::HitOutset outset) const noexcept;
   /// Surface area `r` (in this frame's untransformed space) paints: its transformed bounding box.
   [[nodiscard]] Rect painted(const Rect& r) const noexcept;
 };

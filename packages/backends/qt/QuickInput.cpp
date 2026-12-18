@@ -54,7 +54,7 @@ bool passes_border_shape(const QuickNodeView& v, QPointF local) noexcept {
                                         static_cast<float>(v.local.height()));
 }
 
-QuickNodeView* pick_in(QuickNodeView& parent, QPointF p) {
+QuickNodeView* pick_in(QuickNodeView& parent, QPointF p, QuickNodeView*& outset) {
   for (QuickNodeView* v : topmost_first(parent)) {
     if (!v->visible) continue;
     QPointF local = p - v->local.topLeft();
@@ -69,8 +69,20 @@ QuickNodeView* pick_in(QuickNodeView& parent, QPointF p) {
                         local.y() <= v->local.height() && v->local.width() > 0.0 && v->local.height() > 0.0 &&
                         passes_border_shape(*v, local);
     if (!inside && v->clips) continue;
-    if (QuickNodeView* hit = pick_in(*v, local + v->scroll)) return hit;
-    if (inside) return v;
+    QuickNodeView* sub_outset = nullptr;
+    if (QuickNodeView* hit = pick_in(*v, local + v->scroll, sub_outset)) return hit;
+    const bool self_hittable = inside && !v->pointer_events_none;
+    if (sub_outset != nullptr) {
+      if (self_hittable) return sub_outset;
+      if (outset == nullptr) outset = sub_outset;
+      continue;
+    }
+    if (self_hittable) return v;
+    if (!v->pointer_events_none && !v->hit_outset.is_zero() &&
+        v->hit_outset.contains(static_cast<float>(local.x()), static_cast<float>(local.y()),
+                               static_cast<float>(v->local.width()), static_cast<float>(v->local.height()))) {
+      if (outset == nullptr) outset = v;
+    }
   }
   return nullptr;
 }
@@ -106,13 +118,21 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
     }
     const bool inside = item.width > 0.0f && item.height > 0.0f && local.x() >= 0.0 && local.y() >= 0.0 &&
                         local.x() <= item.width && local.y() <= item.height && passes_border_shape(*ov, local);
+    QuickNodeView* ov_outset = nullptr;
     if (inside || !ov->clips) {
-      if (QuickNodeView* hit = pick_in(*ov, local + ov->scroll)) return hit;
+      if (QuickNodeView* hit = pick_in(*ov, local + ov->scroll, ov_outset)) return hit;
     }
-    if (inside) return ov;
+    if (ov_outset != nullptr) return ov_outset;
+    if (inside && !ov->pointer_events_none) return ov;
+    if (!ov->pointer_events_none && !ov->hit_outset.is_zero() &&
+        ov->hit_outset.contains(static_cast<float>(local.x()), static_cast<float>(local.y()), item.width, item.height)) {
+      return ov;
+    }
     if (host::overlay_blocks_input(item)) return nullptr;  // modal barrier / scrim
   }
-  return pick_in(root_, item_pos);
+  QuickNodeView* root_outset = nullptr;
+  if (QuickNodeView* hit = pick_in(root_, item_pos, root_outset)) return hit;
+  return root_outset;
 }
 
 // --- Pointer -----------------------------------------------------------------------------------
