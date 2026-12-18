@@ -15,22 +15,23 @@ mod client_emitter;
 mod direct;
 mod pod_abi;
 mod type_helpers;
+mod types_emitter;
 
 use std::collections::BTreeSet;
 
-use crate::targets::direct_model::spec_has_direct_modules;
+use crate::schema::api::{GeneratedApi, GeneratedApiKind};
+use crate::targets::direct_model::DirectClientModel;
 use crate::writer::CodeWriter;
 use client_emitter::{DartClientTarget, emit_dart_client, emit_dart_direct_prop_write};
-use direct::codec::{
-    emit_dart_module_event_class, emit_dart_module_event_emitter, emit_dart_wire_read,
-    emit_dart_wire_write,
-};
+use direct::client::emit_dart_unified_client;
+use direct::codec::{emit_dart_module_event_class, emit_dart_module_event_emitter};
 use direct::emitter::{emit_dart_direct_host_ffi_only, emit_dart_direct_module};
 use pod_abi::{
     dart_ffi_array_annotation, emit_dart_pod_ffi_struct, emit_dart_pod_option_structs,
     pod_opt_struct_name, record_optional_pod,
 };
 use type_helpers::*;
+use types_emitter::{emit_dart_enum, emit_dart_struct};
 
 use crate::error::CodegenError;
 use crate::naming::{
@@ -38,20 +39,30 @@ use crate::naming::{
 };
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    DefaultLiteral, HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridImpl,
-    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec,
-    NV_HYBRID_ABI_VERSION, PodOptionScope,
+    DefaultLiteral, HybridBinding, HybridDefaultValue, HybridFileSpec, HybridImpl,
+    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType,
+    HybridViewSpec, NV_HYBRID_ABI_VERSION, PodOptionScope,
 };
 
 /// Emits `<stem>_hybrid.generated.dart` using `dart:ffi` and `package:nativeview_host`.
 ///
 /// For pure Direct `impl = "host"` specs (zero views), also emits a web-safe
 /// `<stem>_hybrid_types.generated.dart` (zero `dart:ffi` / `dart:isolate`) containing the pure
-/// Dart enums, value structs, and event classes, while keeping POD `ffi.Struct`s, ABI conversion
-/// extensions, and FFI thunks in `<stem>_hybrid.generated.dart` (which re-exports the types file).
+/// Dart enums, value structs, event classes, and unified `<Pascal>Client`, while keeping POD
+/// `ffi.Struct`s, ABI conversion extensions, and FFI thunks in `<stem>_hybrid.generated.dart`
+/// (which re-exports the types file).
 pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
+    generate_hybrid_dart_with_api(spec).map(|(files, _)| files)
+}
+
+/// Like [`generate_hybrid_dart`], also returning the structured [`GeneratedApi`] inventory for
+/// documentation indexing.
+pub fn generate_hybrid_dart_with_api(
+    spec: &HybridFileSpec,
+) -> Result<(Vec<GeneratedFile>, GeneratedApi), CodegenError> {
     spec.validate()?;
     let stem = spec.stem_snake();
+    let mut api = GeneratedApi::new(HybridTarget::Dart, &stem);
     let split_web_types = !spec.modules.is_empty()
         && spec.views.is_empty()
         && spec
@@ -63,15 +74,24 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         let mut types_body = CodeWriter::with_capacity(8 * 1024);
         emit_dart_common(&mut types_body, spec);
         for e in &spec.enums {
-            emit_dart_enum(&mut types_body, e);
+            emit_dart_enum(&mut types_body, &mut api, e);
         }
         for s in spec.structs_topological() {
-            emit_dart_struct(&mut types_body, s, spec);
+            emit_dart_struct(&mut types_body, &mut api, s, spec);
         }
         for m in &spec.modules {
             let pascal = to_pascal_case(&m.name);
             for (idx, ev) in m.events.iter().enumerate() {
                 emit_dart_module_event_class(&mut types_body, &pascal, idx + 1, ev, spec);
+            }
+            api.push(
+                format!("Hybrid{pascal}Host"),
+                GeneratedApiKind::HostProtocol,
+                format!("abstract interface class Hybrid{pascal}Host"),
+                m.doc.as_deref(),
+            );
+            if let Some(model) = DirectClientModel::from_module(m, spec) {
+                emit_dart_unified_client(&mut types_body, &mut api, &model, spec);
             }
         }
         let types_str = types_body.into_string();
@@ -87,7 +107,7 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         );
         writeln!(
             types_out,
-            "// Pure Dart data types and wire/binary codecs (zero `dart:ffi`)."
+            "// Pure Dart data types, wire/binary codecs, and unified caller clients (zero `dart:ffi`)."
         );
         writeln!(
             types_out,
@@ -161,27 +181,25 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         if import_host_ffi {
             writeln!(out, "import 'package:nativeview_host/ffi.dart';");
         }
-        let ffi_uses_types = !spec.enums.is_empty()
-            || !spec.structs.is_empty()
-            || spec.modules.iter().any(|m| !m.events.is_empty());
         writeln!(out);
-        if ffi_uses_types {
-            writeln!(out, "import '{types_file}';");
-        }
+        writeln!(out, "import '{types_file}';");
         writeln!(out, "export '{types_file}';");
         writeln!(out);
         out.push_str(&ffi_str);
 
-        return Ok(vec![
-            GeneratedFile {
-                relative_path: format!("{stem}_hybrid.generated.dart"),
-                content: out.into_string(),
-            },
-            GeneratedFile {
-                relative_path: types_file,
-                content: types_out.into_string(),
-            },
-        ]);
+        return Ok((
+            vec![
+                GeneratedFile {
+                    relative_path: format!("{stem}_hybrid.generated.dart"),
+                    content: out.into_string(),
+                },
+                GeneratedFile {
+                    relative_path: types_file,
+                    content: types_out.into_string(),
+                },
+            ],
+            api,
+        ));
     }
 
     let mut body = CodeWriter::with_capacity(16 * 1024);
@@ -189,11 +207,11 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     emit_dart_common(&mut body, spec);
 
     for e in &spec.enums {
-        emit_dart_enum(&mut body, e);
+        emit_dart_enum(&mut body, &mut api, e);
     }
 
     for s in spec.structs_topological() {
-        emit_dart_struct(&mut body, s, spec);
+        emit_dart_struct(&mut body, &mut api, s, spec);
         if s.is_pod(spec) {
             emit_dart_pod_ffi_struct(&mut body, s, spec)?;
         }
@@ -202,7 +220,7 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     let mut iface_body = CodeWriter::with_capacity(12 * 1024);
     let mut used_opt_pods = BTreeSet::new();
     for m in &spec.modules {
-        emit_dart_module(&mut iface_body, m, spec, &mut used_opt_pods);
+        emit_dart_module(&mut iface_body, &mut api, m, spec, &mut used_opt_pods);
     }
 
     for v in &spec.views {
@@ -213,12 +231,15 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     emit_dart_pod_option_structs(&mut body, spec, &used_opt_pods)?;
     body.push_str(&iface_str);
 
+    let body_str = body.into_string();
     let import_ffi = spec_needs_dart_ffi(spec);
     let import_isolate = spec_needs_dart_isolate(spec);
-    let import_typed_data = spec_needs_typed_data(spec);
+    let import_typed_data = spec_needs_typed_data(spec)
+        || body_str.contains("Uint8List")
+        || body_str.contains("ByteData");
     let import_host_ffi = spec_needs_nv_host_ffi(spec);
 
-    let mut out = CodeWriter::with_capacity(body.len() + 512);
+    let mut out = CodeWriter::with_capacity(body_str.len() + 512);
     writeln!(
         out,
         "// @generated by nativeview-codegen (hybrid Flutter/Dart dart:ffi target) — DO NOT EDIT."
@@ -249,12 +270,15 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         writeln!(out, "import 'package:nativeview_host/ffi.dart';");
     }
     writeln!(out);
-    out.push_str(&body);
+    out.push_str(&body_str);
 
-    Ok(vec![GeneratedFile {
-        relative_path: format!("{stem}_hybrid.generated.dart"),
-        content: out.into_string(),
-    }])
+    Ok((
+        vec![GeneratedFile {
+            relative_path: format!("{stem}_hybrid.generated.dart"),
+            content: out.into_string(),
+        }],
+        api,
+    ))
 }
 
 fn emit_dart_common(out: &mut CodeWriter, spec: &HybridFileSpec) {
@@ -267,140 +291,21 @@ fn emit_dart_common(out: &mut CodeWriter, spec: &HybridFileSpec) {
     writeln!(out);
 }
 
-fn emit_dart_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
-    writeln!(out, "enum {} {{", e.name);
-    for (idx, v) in e.variants.iter().enumerate() {
-        let vname = dart_ident(&v.name);
-        let sep = if idx + 1 == e.variants.len() {
-            ";"
-        } else {
-            ","
-        };
-        writeln!(out, "  {vname}({}){sep}", v.value);
-    }
-    writeln!(out, "  final int rawValue;");
-    writeln!(out, "  const {}(this.rawValue);", e.name);
-    writeln!(
-        out,
-        "  static {} fromRaw(int raw) => switch (raw) {{",
-        e.name
-    );
-    for v in &e.variants {
-        writeln!(
-            out,
-            "    {} => {}.{},",
-            v.value,
-            e.name,
-            dart_ident(&v.name)
-        );
-    }
-    writeln!(
-        out,
-        "    _ => throw ArgumentError('invalid {} discriminant: $raw'),",
-        e.name
-    );
-    writeln!(out, "  }};");
-    writeln!(out, "}}");
-    writeln!(out);
-}
-
 /// The brackets of a constructor's named parameters: none when it has no parameter (`X()`; Dart
 /// rejects an empty `X({})`).
 pub(super) fn named_params(empty: bool) -> (&'static str, &'static str) {
     if empty { ("", "") } else { ("{", "}") }
 }
 
-fn emit_dart_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
-    writeln!(out, "class {} {{", s.name);
-    for f in &s.fields {
-        let fname = dart_ident(&f.name);
-        writeln!(out, "  final {} {fname};", dart_type(&f.ty));
-    }
-    writeln!(out);
-    let (open, close) = named_params(s.fields.is_empty());
-    write!(out, "  const {}({open}", s.name);
-    for f in &s.fields {
-        let fname = dart_ident(&f.name);
-        write!(out, "required this.{fname}, ");
-    }
-    writeln!(out, "{close});");
-
-    writeln!(out);
-    writeln!(out, "  void encodeBin(BinWriter _nvW) {{");
-    writeln!(out, "    final _nvMark = _nvW.beginMap({});", s.fields.len());
-    for f in &s.fields {
-        let fname = dart_ident(&f.name);
-        let key_lit = escape_dart_single_quoted_string(&f.name);
-        writeln!(out, "    _nvW.writeMapKey('{key_lit}');");
-        emit_dart_bin_write(out, "    ", "_nvW", &fname, &f.ty);
-    }
-    writeln!(out, "    _nvW.end(_nvMark);");
-    writeln!(out, "  }}");
-    writeln!(out);
-
-    writeln!(out, "  factory {}.decodeBin(BinReader _nvR) {{", s.name);
-    // Fields start unset; a missing one takes its default after the map is read, so malformed
-    // input fails before any default (`List.generate` of a `[T; N]`) is built.
-    let defaults: Vec<String> = s.fields.iter().map(|f| dart_default_value(&f.ty, None, spec)).collect();
-    for (idx, (f, def)) in s.fields.iter().zip(&defaults).enumerate() {
-        let nullable = if def == "null" { "" } else { "?" };
-        writeln!(out, "    {}{nullable} _nvF{idx};", dart_type(&f.ty));
-    }
-    writeln!(out, "    _nvR.readMapScope<void>((_nvCount) {{");
-    writeln!(out, "      for (var _nvI = 0; _nvI < _nvCount; _nvI++) {{");
-    writeln!(out, "        switch (_nvR.readMapKey()) {{");
-    for (idx, f) in s.fields.iter().enumerate() {
-        let key_lit = escape_dart_single_quoted_string(&f.name);
-        writeln!(out, "          case '{key_lit}':");
-        emit_dart_bin_read(out, "            ", "_nvR", &format!("_nvF{idx}"), &f.ty);
-    }
-    writeln!(out, "          default:");
-    writeln!(out, "            _nvR.skipValue();");
-    writeln!(out, "        }}");
-    writeln!(out, "      }}");
-    writeln!(out, "    }});");
-    writeln!(out, "    return {}(", s.name);
-    for (idx, (f, def)) in s.fields.iter().zip(&defaults).enumerate() {
-        let fname = dart_ident(&f.name);
-        let fallback = if def == "null" { String::new() } else { format!(" ?? {def}") };
-        writeln!(out, "      {fname}: _nvF{idx}{fallback},");
-    }
-    writeln!(out, "    );");
-    writeln!(out, "  }}");
-    if spec_has_direct_modules(spec) {
-        writeln!(out);
-        writeln!(out, "  void encodeWire(WireWriter _nvW) {{");
-        for f in &s.fields {
-            let fname = dart_ident(&f.name);
-            emit_dart_wire_write(out, "    ", "_nvW", &fname, &f.ty, spec);
-        }
-        writeln!(out, "  }}");
-        writeln!(out);
-        writeln!(out, "  factory {}.decodeWire(WireReader _nvR) {{", s.name);
-        for (idx, f) in s.fields.iter().enumerate() {
-            writeln!(out, "    late final {} _nvF{idx};", dart_type(&f.ty));
-            emit_dart_wire_read(out, "    ", "_nvR", &format!("_nvF{idx}"), &f.ty, spec);
-        }
-        writeln!(out, "    return {}(", s.name);
-        for (idx, f) in s.fields.iter().enumerate() {
-            let fname = dart_ident(&f.name);
-            writeln!(out, "      {fname}: _nvF{idx},");
-        }
-        writeln!(out, "    );");
-        writeln!(out, "  }}");
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-}
-
 fn emit_dart_module(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
     used_opt_pods: &mut BTreeSet<String>,
 ) {
     if m.binding == HybridBinding::Direct {
-        emit_dart_direct_module(out, m, spec, used_opt_pods);
+        emit_dart_direct_module(out, api, m, spec, used_opt_pods);
         return;
     }
     let pascal = to_pascal_case(&m.name);

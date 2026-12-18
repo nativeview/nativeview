@@ -3,5 +3,5 @@
 pub mod hybrid;
 pub mod swiftui;
 
-pub use hybrid::generate_hybrid_swift;
+pub use hybrid::{generate_hybrid_swift, generate_hybrid_swift_with_api};
 pub use swiftui::generate_export_swiftui;

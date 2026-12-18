@@ -158,8 +158,8 @@ import {
   ColorScheme,
   MotionPreference,
   DialogError,
-  DirectMathDirectWasmClient,
-  DirectCounterDirectWasmClient,
+  DirectMathClient,
+  DirectCounterClient,
   type ThemeSnapshot,
   type PickedFile,
   type HybridSystemThemeHost,
@@ -194,7 +194,7 @@ const exports: AllExports = {
   },
 };
 
-const math = new DirectMathDirectWasmClient(exports, sinks);
+const math = DirectMathClient.fromWasm(exports, sinks);
 assert(math.add(100n, -58n) === 42n, 'wasm add');
 assert(math.formatLabel('tag', 7) === 'tag:7', 'wasm formatLabel');
 assert(math.formatLabel('\uFEFFbom', 1) === '\uFEFFbom:1', 'wasm BOM preserved');
@@ -249,7 +249,7 @@ try { await math.computeAsync(5n, { signal: preAborted.signal }); } catch (e) { 
 assert(preCode === _nv.ModStatus.Cancelled && exports.nv_test_last_cancelled() === 4n, 'an aborted signal never starts the call');
 assert((await math.computeAsync(7n, { signal: new AbortController().signal })) === 'seed=7#6', 'an unaborted signal completes normally (the pre-aborted call consumed id 5)');
 
-const counter = new DirectCounterDirectWasmClient(exports, sinks);
+const counter = DirectCounterClient.fromWasm(exports, sinks);
 assert(counter.increment(5) === 5 && counter.increment(3) === 8, 'wasm counter increment');
 assert(counter.getOptionalTag() === null, 'wasm counter tag null');
 counter.setTag('');
@@ -317,7 +317,7 @@ assert(sinks.liveCount === 0, `expected 0 open frames after nesting, got ${sinks
 
 // Same stateful handle re-entered from inside its own call: refused (no second `&mut`), and a
 // dispose inside the nested callback is deferred until the outer call returns.
-const counter2 = new DirectCounterDirectWasmClient(exports, sinks);
+const counter2 = DirectCounterClient.fromWasm(exports, sinks);
 let nestedCode = 0;
 reenterHook = (): void => {
   try { counter2.setTag('inner'); } catch (e) { nestedCode = e instanceof _nv.DirectError ? e.code : 1; }
@@ -334,7 +334,7 @@ const oomExports: DirectMathDirectWasmExports = {
   ...exports,
   nv_hybrid_alloc: () => 0,
 };
-const oomMath = new DirectMathDirectWasmClient(oomExports, new _nv.DirectWasmHost());
+const oomMath = DirectMathClient.fromWasm(oomExports, new _nv.DirectWasmHost());
 let oomCaught = false;
 try { oomMath.formatLabel('oom', 1); } catch (e) { oomCaught = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InternalError; }
 assert(oomCaught, 'OOM alloc === 0 must throw DirectError(InternalError)');
@@ -503,7 +503,7 @@ usize_edge::export_usize_edge_direct!(Impl);
 import * as _nv from '@nativeview/host';
 import { WASM_BYTES } from './wasm_bytes.ts';
 import {
-  UsizeEdgeDirectWasmClient,
+  UsizeEdgeClient,
   type UsizeEdgeDirectWasmExports,
 } from './usize_edge_hybrid.generated.ts';
 
@@ -523,7 +523,7 @@ for (let i = 0; i < 64; i += 1) {
   exports.nv_hybrid_free(ptr, 8);
 }
 
-const edge = new UsizeEdgeDirectWasmClient(exports, sinks);
+const edge = UsizeEdgeClient.fromWasm(exports, sinks);
 assert(edge.okUsize(42) === 42, `okUsize(42) got ${edge.okUsize(42)}`);
 assert(edge.okUsize(0x80000001) === 0x80000001, 'okUsize high-bit u32');
 let errCaught = false;

@@ -89,7 +89,7 @@ import * as _nv from '@nativeview/host';
 import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   BatchKvBatch,
-  BatchKvDirectWasmClient,
+  BatchKvClient,
   type BatchKvDirectWasmExports,
   type BatchRecord,
 } from './batch_services_hybrid.generated.ts';
@@ -116,7 +116,7 @@ function expectBatchErr(
 const sinks = new _nv.DirectWasmHost();
 const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
 const exports = instance.exports as unknown as BatchKvDirectWasmExports;
-const kv = new BatchKvDirectWasmClient(exports, sinks);
+const kv = BatchKvClient.fromWasm(exports, sinks);
 assert(kv.nonBatchPing() === 9901, 'nonBatchPing');
 
 const b = new BatchKvBatch();
@@ -175,7 +175,7 @@ const oomExports: BatchKvDirectWasmExports = {
   ...exports,
   nv_hybrid_alloc: () => 0,
 };
-const kvOom = new BatchKvDirectWasmClient(oomExports, new _nv.DirectWasmHost());
+const kvOom = BatchKvClient.fromWasm(oomExports, new _nv.DirectWasmHost());
 b.resetBatch();
 b.incCounter(1n);
 let oomCaught = false;

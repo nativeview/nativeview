@@ -295,11 +295,11 @@ fun main(args: Array<String>) {
             r#"
 import * as _nv from '@nativeview/host';
 import { W } from './bench_wasm.ts';
-import { BatchKvBatch, BatchKvDirectWasmClient, type BatchKvDirectWasmExports } from './batch_services_hybrid.generated.ts';
+import { BatchKvBatch, BatchKvClient, type BatchKvDirectWasmExports } from './batch_services_hybrid.generated.ts';
 
 const sinks = new _nv.DirectWasmHost();
 const { instance } = await WebAssembly.instantiate(W.slice(), sinks.imports());
-const kv = new BatchKvDirectWasmClient(instance.exports as unknown as BatchKvDirectWasmExports, sinks);
+const kv = BatchKvClient.fromWasm(instance.exports as unknown as BatchKvDirectWasmExports, sinks);
 const payload = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
 const batch = new BatchKvBatch(8192);
 let expectedCounter = 0n;

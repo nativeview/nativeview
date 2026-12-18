@@ -102,7 +102,7 @@ pub(crate) fn emit_ts_direct_wasm_client(
         }
     }
 
-    writeln!(out, "export class {pascal}DirectWasmClient implements Hybrid{pascal}Spec {{");
+    writeln!(out, "class _Nv{pascal}WasmBackend implements Hybrid{pascal}Spec {{");
     writeln!(out, "  static readonly SERVICE_ID = {svc_const};");
     writeln!(out, "  static readonly SCHEMA_HASH = {hash_const};");
     writeln!(out, "  private readonly wasm: {pascal}DirectWasmExports;");

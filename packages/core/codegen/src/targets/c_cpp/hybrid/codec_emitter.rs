@@ -1,9 +1,14 @@
 use crate::writer::CodeWriter;
 
-use super::client_emitter::{emit_cpp_enum, emit_cpp_module, emit_cpp_struct, emit_cpp_view};
+use super::client_emitter::{emit_cpp_module, emit_cpp_struct, emit_cpp_view};
+use super::types_emitter::emit_cpp_enum;
 use super::*;
 
-pub(super) fn emit_cpp20_spec(spec: &HybridFileSpec, abi_header: &str) -> String {
+pub(super) fn emit_cpp20_spec(
+    spec: &HybridFileSpec,
+    abi_header: &str,
+    api: &mut GeneratedApi,
+) -> String {
     let mut out = CodeWriter::with_capacity(16 * 1024);
     writeln!(
         out,
@@ -29,6 +34,7 @@ pub(super) fn emit_cpp20_spec(spec: &HybridFileSpec, abi_header: &str) -> String
     writeln!(out, "#include <nv/host/bin_codec.hpp>");
     if spec_has_direct_modules(spec) {
         writeln!(out, "#include <nv/host/direct_hybrid.hpp>");
+        writeln!(out, "#include <nv/host/service_transport.hpp>");
     }
     writeln!(out, "#include <nv/host/hybrid_runtime.hpp>");
     writeln!(out, "#include <nv/host/value_tree.hpp>");
@@ -45,15 +51,15 @@ pub(super) fn emit_cpp20_spec(spec: &HybridFileSpec, abi_header: &str) -> String
     emit_cpp_bin_codec(&mut out, spec_has_direct_modules(spec), has_legacy);
 
     for e in &spec.enums {
-        emit_cpp_enum(&mut out, e, spec_has_direct_modules(spec));
+        emit_cpp_enum(&mut out, api, e, spec_has_direct_modules(spec));
     }
 
     for s in spec.structs_topological() {
-        emit_cpp_struct(&mut out, s, spec);
+        emit_cpp_struct(&mut out, api, s, spec);
     }
 
     for m in &spec.modules {
-        emit_cpp_module(&mut out, m, spec);
+        emit_cpp_module(&mut out, api, m, spec);
     }
 
     for v in &spec.views {

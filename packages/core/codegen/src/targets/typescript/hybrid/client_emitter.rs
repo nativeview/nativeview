@@ -1,3 +1,4 @@
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_block_doc};
 use crate::writer::CodeWriter;
 
 use super::bin_emitter::{
@@ -10,14 +11,30 @@ use super::*;
 pub(super) fn emit_ts_enum(
     out: &mut CodeWriter,
     imports: &mut TsImports,
+    api: &mut GeneratedApi,
     e: &HybridEnumSpec,
     emit_wire: bool,
 ) {
     imports.ty("BinReader");
 
+    write_block_doc(out, "", e.doc.as_deref());
     writeln!(out, "export const {} = {{", e.name);
+    api.push(
+        &e.name,
+        GeneratedApiKind::Enum,
+        format!("export type {} = (typeof {})[keyof typeof {}]", e.name, e.name, e.name),
+        e.doc.as_deref(),
+    );
     for v in &e.variants {
+        write_block_doc(out, "  ", v.doc.as_deref());
         writeln!(out, "  {}: {},", v.name, v.value);
+        api.push_member(
+            &e.name,
+            &v.name,
+            GeneratedApiKind::Variant,
+            format!("{}: {}", v.name, v.value),
+            v.doc.as_deref(),
+        );
     }
     writeln!(out, "}} as const;");
     writeln!(
@@ -82,6 +99,7 @@ pub(super) fn emit_ts_enum(
 pub(super) fn emit_ts_struct(
     out: &mut CodeWriter,
     imports: &mut TsImports,
+    api: &mut GeneratedApi,
     s: &HybridStructSpec,
     spec: &HybridFileSpec,
     emit_wire: bool,
@@ -89,10 +107,26 @@ pub(super) fn emit_ts_struct(
     imports.ty("BinWriter");
     imports.ty("BinReader");
 
+    write_block_doc(out, "", s.doc.as_deref());
     writeln!(out, "export interface {} {{", s.name);
+    api.push(
+        &s.name,
+        GeneratedApiKind::Struct,
+        format!("export interface {}", s.name),
+        s.doc.as_deref(),
+    );
     for f in &s.fields {
         let fname = to_camel_case(&f.name);
-        writeln!(out, "  {fname}: {};", ts_type(&f.ty, imports));
+        let fty = ts_type(&f.ty, imports);
+        write_block_doc(out, "  ", f.doc.as_deref());
+        writeln!(out, "  {fname}: {fty};");
+        api.push_member(
+            &s.name,
+            &fname,
+            GeneratedApiKind::Field,
+            format!("{fname}: {fty}"),
+            f.doc.as_deref(),
+        );
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -200,11 +234,12 @@ pub(super) fn emit_ts_struct(
 pub(super) fn emit_ts_module(
     out: &mut CodeWriter,
     imports: &mut TsImports,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
     if m.binding == HybridBinding::Direct {
-        emit_ts_direct_module(out, imports, m, spec);
+        emit_ts_direct_module(out, imports, api, m, spec);
         return;
     }
     let pascal = to_pascal_case(&m.name);

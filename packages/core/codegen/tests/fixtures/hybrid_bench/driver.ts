@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { PerformanceObserver } from 'node:perf_hooks';
 import * as _nv from '@nativeview/host';
 import {
-  BenchRustDirectWasmClient,
+  BenchRustClient,
   type BenchPod,
   type BenchRustDirectWasmExports,
 } from './hybrid_bench_hybrid.generated.ts';
@@ -60,7 +60,7 @@ const wasmBytes = readFileSync(new URL('./bench.wasm', import.meta.url));
 const { instance } = await WebAssembly.instantiate(wasmBytes, sinks.imports());
 const rawExports = instance.exports as unknown as BenchRustDirectWasmExports & { nv_bench_rust_allocs(): bigint };
 let wasmAllocs = 0;
-const rust = new BenchRustDirectWasmClient(
+const rust = BenchRustClient.fromWasm(
   {
     ...rawExports,
     nv_hybrid_alloc: (n: number): number => {

@@ -1,6 +1,7 @@
 //! Swift hybrid enums, structs (C ABI + `NvBinValue` codecs), module / view protocols, and the
 //! vtable clients over the static `NativeViewHost` / `NativeViewHostAbi` runtime.
 
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::{
@@ -12,32 +13,50 @@ use super::direct::codec::emit_swift_struct_wire_methods;
 use super::methods_emitter::{emit_swift_client_method, swift_method_sig};
 use super::*;
 
-pub(super) fn emit_swift_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
+pub(super) fn emit_swift_enum(out: &mut CodeWriter, api: &mut GeneratedApi, e: &HybridEnumSpec) {
     let raw = enum_repr_swift_type(e.repr_str());
     let conform = if raw == "UInt32" {
         "HybridEnum"
     } else {
         "HybridRawEnum"
     };
-    writeln!(out, "public enum {}: {raw}, {conform} {{", e.name);
+    let sig = format!("public enum {}: {raw}, {conform}", e.name);
+    write_triple_slash_doc(out, "", e.doc.as_deref());
+    writeln!(out, "{sig} {{");
+    api.push(&e.name, GeneratedApiKind::Enum, sig, e.doc.as_deref());
     for v in &e.variants {
         let vname = swift_ident(&v.name);
-        writeln!(out, "    case {vname} = {}", v.value);
+        let vsig = format!("case {vname} = {}", v.value);
+        write_triple_slash_doc(out, "    ", v.doc.as_deref());
+        writeln!(out, "    {vsig}");
+        api.push_member(&e.name, &vname, GeneratedApiKind::Variant, vsig, v.doc.as_deref());
     }
     writeln!(out, "}}");
     writeln!(out);
 }
 
-pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
+pub(super) fn emit_swift_struct(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    s: &HybridStructSpec,
+    spec: &HybridFileSpec,
+) {
     let sendable = if spec_has_direct_modules(spec) {
         ", Sendable"
     } else {
         ""
     };
-    writeln!(out, "public struct {}: Equatable{sendable} {{", s.name);
+    let sig = format!("public struct {}: Equatable{sendable}", s.name);
+    write_triple_slash_doc(out, "", s.doc.as_deref());
+    writeln!(out, "{sig} {{");
+    api.push(&s.name, GeneratedApiKind::Struct, sig, s.doc.as_deref());
     for f in &s.fields {
         let fname = swift_ident(&f.name);
-        writeln!(out, "    public var {fname}: {}", swift_type(&f.ty));
+        let fty = swift_type(&f.ty);
+        let fsig = format!("public var {fname}: {fty}");
+        write_triple_slash_doc(out, "    ", f.doc.as_deref());
+        writeln!(out, "    {fsig}");
+        api.push_member(&s.name, &fname, GeneratedApiKind::Field, fsig, f.doc.as_deref());
     }
     writeln!(out);
 
@@ -231,9 +250,14 @@ fn swift_fixed_from_abi(src: &str, ty: &HybridType) -> String {
     format!("{try_}withUnsafeBytes(of: {src}) {{ _nvBuf in {body} }}")
 }
 
-pub(super) fn emit_swift_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+pub(super) fn emit_swift_module(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    m: &HybridModuleSpec,
+    spec: &HybridFileSpec,
+) {
     if m.binding == HybridBinding::Direct {
-        emit_swift_direct_module(out, m, spec);
+        emit_swift_direct_module(out, api, m, spec);
         return;
     }
     let pascal = to_pascal_case(&m.name);

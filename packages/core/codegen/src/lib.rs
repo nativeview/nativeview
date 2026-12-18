@@ -149,6 +149,7 @@ pub use error::CodegenError;
 pub use frontend::{
     parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_rn_spec, parse_rn_spec_file,
 };
+pub use schema::api::{GeneratedApi, GeneratedApiItem, GeneratedApiKind, hybrid_target_slug};
 pub use schema::export::{
     CommandSpec, ComponentOptions, DefaultValue, EventBubbling, EventSpec, ExportComposeOutput,
     ExportFlutterOutput, ExportNitroUiOutput, ExportRnOutput, ExportSwiftUiOutput, ExportTarget,
@@ -166,8 +167,10 @@ pub use schema::hybrid::{
 pub use targets::{
     generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,
     generate_export_rn_with_ios_module, generate_export_swiftui, generate_export_web_component,
-    generate_hybrid_all, generate_hybrid_cpp, generate_hybrid_dart, generate_hybrid_kotlin,
-    generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts, generate_import_rn,
+    generate_hybrid_all, generate_hybrid_cpp, generate_hybrid_cpp_with_api, generate_hybrid_dart,
+    generate_hybrid_dart_with_api, generate_hybrid_kotlin, generate_hybrid_kotlin_with_api,
+    generate_hybrid_swift, generate_hybrid_swift_with_api, generate_hybrid_target,
+    generate_hybrid_ts, generate_hybrid_ts_with_api, generate_import_rn,
     HybridGenerateOutput,
 };
 

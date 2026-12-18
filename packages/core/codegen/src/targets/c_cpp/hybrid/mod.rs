@@ -14,6 +14,7 @@ mod client_emitter;
 mod codec_emitter;
 mod direct;
 mod type_helpers;
+mod types_emitter;
 
 // The JNI glue includes the C++ client, so it reuses its codec emitters.
 pub(crate) use bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write};
@@ -37,40 +38,53 @@ use crate::naming::{
     c_field_ident, cpp_ident, escape_c_like_string, format_float_literal, to_camel_case,
     to_pascal_case, to_snake_case,
 };
+use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec,
-    HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
+    HybridBinding, HybridDefaultValue, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
+    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
     PodOptionScope,
 };
 
 /// Emits `<Stem>HybridAbi.generated.h` (pure C11 ABI), `<Stem>HybridSpec.generated.hpp` (C++20),
 /// and `<Stem>HybridWire.generated.h` (pure C11 positional wire codec & direct host helpers).
 pub fn generate_hybrid_cpp(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
+    generate_hybrid_cpp_with_api(spec).map(|(files, _)| files)
+}
+
+/// Like [`generate_hybrid_cpp`], also returning the structured [`GeneratedApi`] inventory for
+/// documentation indexing.
+pub fn generate_hybrid_cpp_with_api(
+    spec: &HybridFileSpec,
+) -> Result<(Vec<GeneratedFile>, GeneratedApi), CodegenError> {
     spec.validate()?;
     let stem = spec.stem_pascal();
     let header_name = format!("{stem}HybridAbi.generated.h");
     let hpp_name = format!("{stem}HybridSpec.generated.hpp");
     let wire_name = format!("{stem}HybridWire.generated.h");
 
+    let mut api = GeneratedApi::new(HybridTarget::Cpp, spec.stem_snake());
     let c_header = emit_c11_header(spec)?;
-    let cpp_header = emit_cpp20_spec(spec, &header_name);
+    let cpp_header = emit_cpp20_spec(spec, &header_name, &mut api);
     let c11_wire_header = direct::c11_wire_codec::emit_c11_wire_header(spec, &header_name);
 
-    Ok(vec![
-        GeneratedFile {
-            relative_path: header_name,
-            content: c_header,
-        },
-        GeneratedFile {
-            relative_path: hpp_name,
-            content: cpp_header,
-        },
-        GeneratedFile {
-            relative_path: wire_name,
-            content: c11_wire_header,
-        },
-    ])
+    Ok((
+        vec![
+            GeneratedFile {
+                relative_path: header_name,
+                content: c_header,
+            },
+            GeneratedFile {
+                relative_path: hpp_name,
+                content: cpp_header,
+            },
+            GeneratedFile {
+                relative_path: wire_name,
+                content: c11_wire_header,
+            },
+        ],
+        api,
+    ))
 }
 
 fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {

@@ -1,3 +1,4 @@
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_block_doc};
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 
@@ -6,11 +7,17 @@ use super::direct::codec::{emit_kotlin_wire_read, emit_kotlin_wire_write};
 use super::*;
 use super::type_helpers::*;
 
-pub(super) fn emit_kotlin_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
-    writeln!(out, "enum class {}(val rawValue: Int) {{", e.name);
+pub(super) fn emit_kotlin_enum(out: &mut CodeWriter, api: &mut GeneratedApi, e: &HybridEnumSpec) {
+    let sig = format!("enum class {}(val rawValue: Int)", e.name);
+    write_block_doc(out, "", e.doc.as_deref());
+    writeln!(out, "{sig} {{");
+    api.push(&e.name, GeneratedApiKind::Enum, sig, e.doc.as_deref());
     for (idx, v) in e.variants.iter().enumerate() {
         let sep = if idx + 1 == e.variants.len() { ";" } else { "," };
-        writeln!(out, "    {}({}){sep}", v.name, kotlin_enum_literal(v.value));
+        let vsig = format!("{}({})", v.name, kotlin_enum_literal(v.value));
+        write_block_doc(out, "    ", v.doc.as_deref());
+        writeln!(out, "    {vsig}{sep}");
+        api.push_member(&e.name, &v.name, GeneratedApiKind::Variant, vsig, v.doc.as_deref());
     }
     writeln!(out, "    companion object {{");
     writeln!(out, "        fun fromRaw(raw: Int): {} = when (raw) {{", e.name);
@@ -28,13 +35,29 @@ pub(super) fn emit_kotlin_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
     writeln!(out);
 }
 
-pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
+pub(super) fn emit_kotlin_struct(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    s: &HybridStructSpec,
+    spec: &HybridFileSpec,
+) {
+    write_block_doc(out, "", s.doc.as_deref());
     writeln!(out, "data class {} (", s.name);
+    api.push(
+        &s.name,
+        GeneratedApiKind::Struct,
+        format!("data class {}", s.name),
+        s.doc.as_deref(),
+    );
     for (idx, f) in s.fields.iter().enumerate() {
         let fname = kotlin_ident(&f.name);
+        let fty = kotlin_type(&f.ty);
         let comma = if idx + 1 == s.fields.len() { "" } else { "," };
         let def = kotlin_default_value(&f.ty, None, spec);
-        writeln!(out, "    val {fname}: {} = {def}{comma}", kotlin_type(&f.ty));
+        let fsig = format!("val {fname}: {fty}");
+        write_block_doc(out, "    ", f.doc.as_deref());
+        writeln!(out, "    {fsig} = {def}{comma}");
+        api.push_member(&s.name, &fname, GeneratedApiKind::Field, fsig, f.doc.as_deref());
     }
     writeln!(out, ") {{");
     // Fields are read through `this.`, so a field named like the writer (`w`) never resolves to it.
@@ -110,9 +133,14 @@ pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spe
     writeln!(out);
 }
 
-pub(super) fn emit_kotlin_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+pub(super) fn emit_kotlin_module(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    m: &HybridModuleSpec,
+    spec: &HybridFileSpec,
+) {
     if m.binding == HybridBinding::Direct {
-        emit_kotlin_direct_module(out, m, spec);
+        emit_kotlin_direct_module(out, api, m, spec);
         return;
     }
     let pascal = to_pascal_case(&m.name);

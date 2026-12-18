@@ -8,13 +8,14 @@
 use std::collections::BTreeSet;
 
 use crate::naming::{dart_ident, to_camel_case, to_pascal_case, to_snake_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind};
 use crate::schema::hybrid::{
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
-    DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
-    mod_c_fn_name,
+    DirectClientModel, DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec,
+    classify_direct_param, mod_c_fn_name,
 };
 use crate::writer::CodeWriter;
 
@@ -23,6 +24,7 @@ use super::batch::{
     emit_dart_batch_builder, emit_dart_client_submit_batch_lookup,
     emit_dart_client_submit_batch_method, emit_dart_client_submit_batch_typedefs,
 };
+use super::client::{emit_dart_host_to_client_adapter, emit_dart_unified_client};
 use super::codec::{
     dart_direct_c_scalar_dart, dart_direct_c_scalar_native, emit_dart_direct_call_params,
     emit_dart_module_event, emit_dart_scalar_return, emit_dart_wire_read,
@@ -43,10 +45,14 @@ pub(crate) fn emit_dart_direct_host_ffi_only(
         emit_dart_batch_builder(out, batch, spec);
     }
     emit_dart_direct_host_module(out, m, &pascal, spec, used_opt_pods);
+    if let Some(model) = DirectClientModel::from_module(m, spec) {
+        emit_dart_host_to_client_adapter(out, &model);
+    }
 }
 
 pub(crate) fn emit_dart_direct_module(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
     used_opt_pods: &mut BTreeSet<String>,
@@ -60,9 +66,22 @@ pub(crate) fn emit_dart_direct_module(
     }
     if m.implementation == HybridImpl::Host {
         emit_dart_direct_host_module(out, m, &pascal, spec, used_opt_pods);
+        api.push(
+            format!("Hybrid{pascal}Host"),
+            GeneratedApiKind::HostProtocol,
+            format!("abstract interface class Hybrid{pascal}Host"),
+            m.doc.as_deref(),
+        );
+        if let Some(model) = DirectClientModel::from_module(m, spec) {
+            emit_dart_unified_client(out, api, &model, spec);
+            emit_dart_host_to_client_adapter(out, &model);
+        }
         return;
     }
     emit_dart_direct_rust_client(out, m, &pascal, spec, used_opt_pods);
+    if let Some(model) = DirectClientModel::from_module(m, spec) {
+        emit_dart_unified_client(out, api, &model, spec);
+    }
 }
 
 fn emit_dart_direct_rust_client(

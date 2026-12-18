@@ -9,4 +9,4 @@ pub mod import_rn;
 pub use export::ios as export_rn_ios;
 pub use export::windows as export_rn_windows;
 
-pub use hybrid::generate_hybrid_cpp;
+pub use hybrid::{generate_hybrid_cpp, generate_hybrid_cpp_with_api};

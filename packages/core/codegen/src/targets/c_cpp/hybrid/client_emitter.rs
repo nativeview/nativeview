@@ -1,3 +1,4 @@
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
 use crate::writer::CodeWriter;
 
 use super::bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write, emit_cpp_struct_codec};
@@ -6,57 +7,27 @@ use super::direct::codec::emit_cpp_struct_wire_methods;
 use super::type_helpers::*;
 use super::*;
 
-pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec, has_direct: bool) {
-    let c_repr = enum_repr_c_type(e.repr_str());
-    let suffix = if e.repr_str() == "i32" { "" } else { "u" };
-    writeln!(out, "enum class {} : {c_repr} {{", e.name);
-    for v in &e.variants {
-        writeln!(out, "  {} = {}{suffix},", v.name, v.value);
-    }
-    writeln!(out, "}};");
-    writeln!(out);
-    writeln!(
-        out,
-        "[[nodiscard]] inline bool is_valid_{}(NvHybrid{} raw) noexcept {{",
-        e.name, e.name
-    );
-    writeln!(out, "  switch (raw) {{");
-    for v in &e.variants {
-        writeln!(out, "    case {}{suffix}:", v.value);
-    }
-    writeln!(out, "      return true;");
-    writeln!(out, "    default: return false;");
-    writeln!(out, "  }}");
-    writeln!(out, "}}");
-    writeln!(out);
-    writeln!(
-        out,
-        "[[nodiscard]] inline {} decode_{}(NvHybrid{} raw) {{",
-        e.name, e.name, e.name
-    );
-    if has_direct {
-        writeln!(
-            out,
-            "  if (!is_valid_{}(raw)) throw nv::host::DirectError(NV_MOD_CODEC, \"invalid enum discriminant for {}\");",
-            e.name, e.name
-        );
-    } else {
-        writeln!(
-            out,
-            "  if (!is_valid_{}(raw)) throw std::invalid_argument(\"invalid enum discriminant for {}\");",
-            e.name, e.name
-        );
-    }
-    writeln!(out, "  return static_cast<{}>(raw);", e.name);
-    writeln!(out, "}}");
-    writeln!(out);
-}
-
-pub(super) fn emit_cpp_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
+pub(super) fn emit_cpp_struct(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    s: &HybridStructSpec,
+    spec: &HybridFileSpec,
+) {
+    write_triple_slash_doc(out, "", s.doc.as_deref());
     writeln!(out, "struct {} {{", s.name);
+    api.push(&s.name, GeneratedApiKind::Struct, format!("struct {}", s.name), s.doc.as_deref());
     for f in &s.fields {
         let fname = cpp_ident(&f.name);
-        writeln!(out, "  {} {fname}{{}};", cpp_owned_type(&f.ty));
+        let fty = cpp_owned_type(&f.ty);
+        write_triple_slash_doc(out, "  ", f.doc.as_deref());
+        writeln!(out, "  {fty} {fname}{{}};");
+        api.push_member(
+            &s.name,
+            &fname,
+            GeneratedApiKind::Field,
+            format!("{fty} {fname}"),
+            f.doc.as_deref(),
+        );
     }
     writeln!(out);
 
@@ -100,9 +71,14 @@ pub(super) fn emit_cpp_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: 
     writeln!(out);
 }
 
-pub(super) fn emit_cpp_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+pub(super) fn emit_cpp_module(
+    out: &mut CodeWriter,
+    api: &mut GeneratedApi,
+    m: &HybridModuleSpec,
+    spec: &HybridFileSpec,
+) {
     if m.binding == HybridBinding::Direct {
-        emit_cpp_direct_module(out, m, spec);
+        emit_cpp_direct_module(out, api, m, spec);
         return;
     }
     let pascal = to_pascal_case(&m.name);

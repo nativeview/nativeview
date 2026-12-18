@@ -4,49 +4,75 @@
 //! - Delegates `impl = "host"` to [`super::host`].
 
 use crate::naming::{cpp_ident, to_camel_case, to_pascal_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
-    DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param, mod_c_fn_name,
-    mod_schema_hash_const, mod_service_id_const,
+    DirectClientModel, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
+    mod_c_fn_name, mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
 use super::super::batch::{emit_cpp_batch_builder, emit_cpp_direct_client_submit_batch};
+use super::client::emit_cpp_unified_client;
 use super::host::emit_cpp_direct_host;
 use super::super::codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 use super::super::super::type_helpers::{cpp_method_signature, cpp_owned_type, cpp_param_type};
 
 pub(crate) fn emit_cpp_direct_module(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
     let pascal = to_pascal_case(&m.name);
     for ev in &m.events {
-        emit_cpp_module_event(out, &pascal, ev, spec);
+        emit_cpp_module_event(out, api, &pascal, ev, spec);
     }
     if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
         emit_cpp_batch_builder(out, b, spec);
     }
     match m.implementation {
         HybridImpl::Rust => emit_cpp_direct_rust_client(out, m, spec),
-        HybridImpl::Host => emit_cpp_direct_host(out, m, spec),
+        HybridImpl::Host => {
+            emit_cpp_direct_host(out, m, spec);
+            api.push(
+                format!("Hybrid{pascal}Host"),
+                GeneratedApiKind::HostProtocol,
+                format!("class Hybrid{pascal}Host"),
+                m.doc.as_deref(),
+            );
+        }
+    }
+    if let Some(model) = DirectClientModel::from_module(m, spec) {
+        emit_cpp_unified_client(out, api, &model, spec);
     }
 }
 
 fn emit_cpp_module_event(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     pascal: &str,
     ev: &HybridEventSpec,
     spec: &HybridFileSpec,
 ) {
     let ev_name = format!("{pascal}{}Event", to_pascal_case(&ev.name));
+    write_triple_slash_doc(out, "", ev.doc.as_deref());
     writeln!(out, "struct {ev_name} {{");
+    api.push(&ev_name, GeneratedApiKind::Struct, format!("struct {ev_name}"), ev.doc.as_deref());
     for p in &ev.params {
-        writeln!(out, "  {} {}{{}};", cpp_owned_type(&p.ty), cpp_ident(&p.name));
+        let pty = cpp_owned_type(&p.ty);
+        let pname = cpp_ident(&p.name);
+        writeln!(out, "  {pty} {pname}{{}};");
+        api.push_member(
+            &ev_name,
+            &pname,
+            GeneratedApiKind::Field,
+            format!("{pty} {pname}"),
+            None,
+        );
     }
     let w_arg = if ev.params.is_empty() { "/*w*/" } else { "w" };
     let r_arg = if ev.params.is_empty() { "/*r*/" } else { "r" };

@@ -2,4 +2,5 @@
 //! `nativeview-hybrid-spec`'s Rust emitter and `nativeview-codegen`'s foreign-host emitters.
 
 pub mod batch;
+pub mod client;
 pub mod direct;

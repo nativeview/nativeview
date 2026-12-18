@@ -24,10 +24,11 @@ use crate::error::CodegenError;
 use crate::naming::{
     c_field_ident, escape_c_like_string, swift_ident, to_camel_case, to_pascal_case,
 };
+use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
     DefaultLiteral, HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec,
-    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec,
+    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
     NV_HYBRID_ABI_VERSION,
 };
 
@@ -56,9 +57,18 @@ fn swift_label(raw: &str) -> String {
 
 /// Emits `<Stem>HybridSpec.generated.swift` targeting direct C interop with `<Stem>HybridAbi.generated.h`.
 pub fn generate_hybrid_swift(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
+    generate_hybrid_swift_with_api(spec).map(|(files, _)| files)
+}
+
+/// Like [`generate_hybrid_swift`], also returning the structured [`GeneratedApi`] inventory for
+/// documentation indexing.
+pub fn generate_hybrid_swift_with_api(
+    spec: &HybridFileSpec,
+) -> Result<(Vec<GeneratedFile>, GeneratedApi), CodegenError> {
     spec.validate()?;
     let stem = spec.stem_pascal();
     let mut out = CodeWriter::with_capacity(16 * 1024);
+    let mut api = GeneratedApi::new(HybridTarget::Swift, spec.stem_snake());
 
     writeln!(
         out,
@@ -90,20 +100,23 @@ pub fn generate_hybrid_swift(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>
     writeln!(out);
 
     for e in &spec.enums {
-        emit_swift_enum(&mut out, e);
+        emit_swift_enum(&mut out, &mut api, e);
     }
     for s in spec.structs_topological() {
-        emit_swift_struct(&mut out, s, spec);
+        emit_swift_struct(&mut out, &mut api, s, spec);
     }
     for m in &spec.modules {
-        emit_swift_module(&mut out, m, spec);
+        emit_swift_module(&mut out, &mut api, m, spec);
     }
     for v in &spec.views {
         emit_swift_view(&mut out, v, spec);
     }
 
-    Ok(vec![GeneratedFile {
-        relative_path: format!("{stem}HybridSpec.generated.swift"),
-        content: out.into_string(),
-    }])
+    Ok((
+        vec![GeneratedFile {
+            relative_path: format!("{stem}HybridSpec.generated.swift"),
+            content: out.into_string(),
+        }],
+        api,
+    ))
 }

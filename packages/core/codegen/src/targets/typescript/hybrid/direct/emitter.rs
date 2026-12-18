@@ -6,18 +6,21 @@
 //!   types of the web host binding ([`super::host`], ADR-018)
 
 use crate::naming::to_pascal_case;
+use crate::schema::api::{GeneratedApi, GeneratedApiKind};
 use crate::schema::hybrid::{HybridFileSpec, HybridImpl, HybridModuleSpec};
 use crate::targets::batch_model::DirectBatchSpec;
-use crate::targets::direct_model::{mod_schema_hash_const, mod_service_id_const};
+use crate::targets::direct_model::{DirectClientModel, mod_schema_hash_const, mod_service_id_const};
 use crate::writer::CodeWriter;
 
 use super::batch::emit_ts_batch_builder;
+use super::client::{emit_ts_module_events, emit_ts_unified_client};
 use super::host::emit_ts_web_host_interface;
 use super::super::{TsImports, format_key64};
 
 pub(crate) fn emit_ts_direct_module(
     out: &mut CodeWriter,
     imports: &mut TsImports,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
@@ -36,6 +39,19 @@ pub(crate) fn emit_ts_direct_module(
             }
             super::wasm_client::emit_ts_direct_wasm_client(out, imports, m, &pascal, spec);
         }
-        HybridImpl::Host => emit_ts_web_host_interface(out, imports, m),
+        HybridImpl::Host => {
+            emit_ts_web_host_interface(out, imports, m);
+            api.push(
+                format!("Hybrid{pascal}Host"),
+                GeneratedApiKind::HostProtocol,
+                format!("export interface Hybrid{pascal}Host"),
+                m.doc.as_deref(),
+            );
+        }
+    }
+
+    if let Some(model) = DirectClientModel::from_module(m, spec) {
+        emit_ts_module_events(out, imports, api, &model);
+        emit_ts_unified_client(out, imports, api, &model, spec);
     }
 }

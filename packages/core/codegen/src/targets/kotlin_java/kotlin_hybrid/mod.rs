@@ -22,10 +22,12 @@ use client_emitter::{emit_kotlin_enum, emit_kotlin_module, emit_kotlin_struct, e
 use jni_emitter::emit_jni_cpp;
 
 use crate::error::CodegenError;
+use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
     HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec,
-    HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
+    HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
+    NV_HYBRID_ABI_VERSION,
 };
 use crate::naming::{
     cpp_ident, escape_kotlin_string, format_float_literal, kotlin_ident, to_camel_case,
@@ -37,6 +39,14 @@ const JNI_PACKAGE_PREFIX: &str = "Java_io_github_nativeview_hybrid";
 
 /// Emits `<Stem>HybridSpec.generated.kt` and `<Stem>HybridJni.generated.cpp`.
 pub fn generate_hybrid_kotlin(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
+    generate_hybrid_kotlin_with_api(spec).map(|(files, _)| files)
+}
+
+/// Like [`generate_hybrid_kotlin`], also returning the structured [`GeneratedApi`] inventory for
+/// documentation indexing.
+pub fn generate_hybrid_kotlin_with_api(
+    spec: &HybridFileSpec,
+) -> Result<(Vec<GeneratedFile>, GeneratedApi), CodegenError> {
     spec.validate()?;
     check_kotlin_supported(spec)?;
     let stem = spec.stem_pascal();
@@ -44,22 +54,26 @@ pub fn generate_hybrid_kotlin(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile
     let jni_name = format!("{stem}HybridJni.generated.cpp");
     let hpp_name = format!("{stem}HybridSpec.generated.hpp");
 
-    let kt = emit_kotlin_spec(spec);
+    let mut api = GeneratedApi::new(HybridTarget::Kotlin, spec.stem_snake());
+    let kt = emit_kotlin_spec(spec, &mut api);
     let jni = emit_jni_cpp(spec, &hpp_name);
 
-    Ok(vec![
-        GeneratedFile {
-            relative_path: kt_name,
-            content: kt,
-        },
-        GeneratedFile {
-            relative_path: jni_name,
-            content: jni,
-        },
-    ])
+    Ok((
+        vec![
+            GeneratedFile {
+                relative_path: kt_name,
+                content: kt,
+            },
+            GeneratedFile {
+                relative_path: jni_name,
+                content: jni,
+            },
+        ],
+        api,
+    ))
 }
 
-fn emit_kotlin_spec(spec: &HybridFileSpec) -> String {
+fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
     let mut out = CodeWriter::with_capacity(16 * 1024);
     writeln!(
         out,
@@ -76,6 +90,7 @@ fn emit_kotlin_spec(spec: &HybridFileSpec) -> String {
     writeln!(out, "import io.github.nativeview.host.HybridRuntime");
     writeln!(out, "import io.github.nativeview.host.HybridRuntime.DynamicValue");
     if spec_has_direct_modules(spec) {
+        writeln!(out, "import io.github.nativeview.host.NvTransport");
         writeln!(out, "import io.github.nativeview.host.WireCodec");
         if spec.modules.iter().any(|m| crate::targets::batch_model::DirectBatchSpec::from_module(m, spec).is_some()) {
             writeln!(out, "import io.github.nativeview.host.BatchRuntime");
@@ -88,15 +103,15 @@ fn emit_kotlin_spec(spec: &HybridFileSpec) -> String {
     emit_kotlin_common(&mut out, spec);
 
     for e in &spec.enums {
-        emit_kotlin_enum(&mut out, e);
+        emit_kotlin_enum(&mut out, api, e);
     }
 
     for s in spec.structs_topological() {
-        emit_kotlin_struct(&mut out, s, spec);
+        emit_kotlin_struct(&mut out, api, s, spec);
     }
 
     for m in &spec.modules {
-        emit_kotlin_module(&mut out, m, spec);
+        emit_kotlin_module(&mut out, api, m, spec);
     }
 
     for v in &spec.views {

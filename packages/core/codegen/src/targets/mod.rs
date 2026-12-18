@@ -16,30 +16,37 @@ use std::path::{Path, PathBuf};
 
 use crate::error::CodegenError;
 use crate::naming::{rust_ident, to_snake_case};
+use crate::schema::api::GeneratedApi;
 use crate::schema::export::{
     write_generated_files, ExportRnOutput, GeneratedFile, ImportRnOutput, ParsedRnSpec,
     RnComponentSpec, TurboModuleSpec,
 };
 use crate::schema::hybrid::{HybridFileSpec, HybridTarget, HybridViewSpec};
 
-pub use c_cpp::generate_hybrid_cpp;
-pub use dart::{generate_export_flutter, generate_hybrid_dart};
-pub use kotlin_java::{generate_export_compose, generate_hybrid_kotlin};
+pub use c_cpp::{generate_hybrid_cpp, generate_hybrid_cpp_with_api};
+pub use dart::{generate_export_flutter, generate_hybrid_dart, generate_hybrid_dart_with_api};
+pub use kotlin_java::{
+    generate_export_compose, generate_hybrid_kotlin, generate_hybrid_kotlin_with_api,
+};
 pub use nitro_ui::generate_export_nitro_ui;
-pub use swift::{generate_export_swiftui, generate_hybrid_swift};
-pub use typescript::{generate_export_web_component, generate_hybrid_ts};
+pub use swift::{generate_export_swiftui, generate_hybrid_swift, generate_hybrid_swift_with_api};
+pub use typescript::{
+    generate_export_web_component, generate_hybrid_ts, generate_hybrid_ts_with_api,
+};
 
 // ============================================================================
 // Hybrid FFI Dispatchers
 // ============================================================================
 
-/// Generated files emitted for one [`HybridTarget`].
+/// Generated files and structured public API surface emitted for one [`HybridTarget`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct HybridGenerateOutput {
     /// Target language emitted by this bundle.
     pub target: HybridTarget,
     /// All generated source/header files for `target`.
     pub files: Vec<GeneratedFile>,
+    /// Structured public API inventory for documentation indexing (same emitters, zero drift).
+    pub api: GeneratedApi,
 }
 
 impl HybridGenerateOutput {
@@ -55,14 +62,14 @@ pub fn generate_hybrid_target(
     target: HybridTarget,
 ) -> Result<HybridGenerateOutput, CodegenError> {
     spec.validate()?;
-    let files = match target {
-        HybridTarget::Cpp => generate_hybrid_cpp(spec)?,
-        HybridTarget::Swift => generate_hybrid_swift(spec)?,
-        HybridTarget::Kotlin => generate_hybrid_kotlin(spec)?,
-        HybridTarget::Dart => generate_hybrid_dart(spec)?,
-        HybridTarget::TypeScript => generate_hybrid_ts(spec)?,
+    let (files, api) = match target {
+        HybridTarget::Cpp => generate_hybrid_cpp_with_api(spec)?,
+        HybridTarget::Swift => generate_hybrid_swift_with_api(spec)?,
+        HybridTarget::Kotlin => generate_hybrid_kotlin_with_api(spec)?,
+        HybridTarget::Dart => generate_hybrid_dart_with_api(spec)?,
+        HybridTarget::TypeScript => generate_hybrid_ts_with_api(spec)?,
     };
-    Ok(HybridGenerateOutput { target, files })
+    Ok(HybridGenerateOutput { target, files, api })
 }
 
 /// Generates binary Hybrid FFI bindings for all requested [`HybridTarget`]s (or

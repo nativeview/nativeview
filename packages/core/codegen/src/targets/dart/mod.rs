@@ -5,4 +5,4 @@ pub mod flutter;
 pub mod hybrid;
 
 pub use flutter::generate_export_flutter;
-pub use hybrid::generate_hybrid_dart;
+pub use hybrid::{generate_hybrid_dart, generate_hybrid_dart_with_api};

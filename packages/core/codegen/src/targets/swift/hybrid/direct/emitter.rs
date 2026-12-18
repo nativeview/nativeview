@@ -4,18 +4,20 @@
 //! - Delegates `impl = "host"` to [`super::host`].
 
 use crate::naming::{swift_ident, to_camel_case, to_pascal_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
-    DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
-    enum_repr, enum_repr_swift_type, mod_c_fn_name,
+    DirectClientModel, DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec,
+    classify_direct_param, enum_repr, enum_repr_swift_type, mod_c_fn_name,
 };
 use crate::writer::CodeWriter;
 
 use super::super::codec_emitter::{swift_default_value, swift_type};
 use super::batch::{emit_swift_batch_builder, emit_swift_direct_client_submit_batch};
+use super::client::emit_swift_unified_client;
 use super::host::emit_swift_direct_host;
 use super::codec::{
     emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
@@ -23,6 +25,7 @@ use super::codec::{
 
 pub(crate) fn emit_swift_direct_module(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
@@ -58,7 +61,7 @@ pub(crate) fn emit_swift_direct_module(
     writeln!(out);
 
     for ev in &m.events {
-        emit_swift_module_event(out, &pascal, ev, spec);
+        emit_swift_module_event(out, api, &pascal, ev, spec);
     }
 
     if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
@@ -67,20 +70,49 @@ pub(crate) fn emit_swift_direct_module(
 
     match m.implementation {
         HybridImpl::Rust => emit_swift_direct_rust_client(out, m, spec),
-        HybridImpl::Host => emit_swift_direct_host(out, m, spec),
+        HybridImpl::Host => {
+            emit_swift_direct_host(out, m, spec);
+            api.push(
+                format!("Hybrid{pascal}Host"),
+                GeneratedApiKind::HostProtocol,
+                format!("public protocol Hybrid{pascal}Host: Sendable"),
+                m.doc.as_deref(),
+            );
+        }
+    }
+
+    if let Some(model) = DirectClientModel::from_module(m, spec) {
+        emit_swift_unified_client(out, api, &model, spec);
     }
 }
 
 fn emit_swift_module_event(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     pascal: &str,
     ev: &HybridEventSpec,
     spec: &HybridFileSpec,
 ) {
     let ev_name = format!("{pascal}{}Event", to_pascal_case(&ev.name));
+    write_triple_slash_doc(out, "", ev.doc.as_deref());
     writeln!(out, "public struct {ev_name}: Equatable, Sendable {{");
+    api.push(
+        &ev_name,
+        GeneratedApiKind::Struct,
+        format!("public struct {ev_name}: Equatable, Sendable"),
+        ev.doc.as_deref(),
+    );
     for p in &ev.params {
-        writeln!(out, "    public var {}: {}", swift_ident(&p.name), swift_type(&p.ty));
+        let pname = swift_ident(&p.name);
+        let pty = swift_type(&p.ty);
+        writeln!(out, "    public var {pname}: {pty}");
+        api.push_member(
+            &ev_name,
+            &pname,
+            GeneratedApiKind::Field,
+            format!("public var {pname}: {pty}"),
+            None,
+        );
     }
     write!(out, "    public init(");
     for (idx, p) in ev.params.iter().enumerate() {

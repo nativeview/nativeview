@@ -8,4 +8,4 @@ pub mod kotlin_hybrid;
 mod rn_bridge;
 
 pub use compose::generate_export_compose;
-pub use kotlin_hybrid::generate_hybrid_kotlin;
+pub use kotlin_hybrid::{generate_hybrid_kotlin, generate_hybrid_kotlin_with_api};

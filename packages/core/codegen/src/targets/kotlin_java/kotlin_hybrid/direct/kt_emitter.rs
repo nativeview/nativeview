@@ -4,13 +4,14 @@
 //! - `impl = "host"`: `interface Hybrid<Pascal>Host` + `class <Pascal>HostRegistration` + `object <Pascal>HostBridge`
 
 use crate::naming::{kotlin_ident, to_camel_case, to_pascal_case, to_snake_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
-    DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
-    classify_direct_param, classify_wire_params,
+    DirectClientModel, DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec,
+    WirePayloadShape, classify_direct_param, classify_wire_params,
 };
 use crate::writer::CodeWriter;
 
@@ -18,115 +19,45 @@ use super::batch::{
     emit_kotlin_batch_builder, emit_kotlin_direct_client_submit_batch,
     emit_kotlin_host_batch_interface_methods, emit_kotlin_host_dispatch_batch,
 };
+use super::client::emit_kotlin_unified_client;
 use super::codec::{
     emit_kotlin_wire_read, emit_kotlin_wire_write, kt_direct_host_param_type,
     kt_dispatch_method_name,
 };
+use super::events::{emit_kotlin_direct_constants, emit_kotlin_module_event};
 use super::super::type_helpers::{
-    kotlin_int_literal, kotlin_jni_param_type, kotlin_jni_return_type, kotlin_long_literal,
-    kotlin_method_sig, kotlin_type,
+    kotlin_jni_param_type, kotlin_jni_return_type, kotlin_method_sig, kotlin_type,
 };
 
 pub(crate) fn emit_kotlin_direct_module(
     out: &mut CodeWriter,
+    api: &mut GeneratedApi,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
     let pascal = to_pascal_case(&m.name);
     emit_kotlin_direct_constants(out, &pascal, m, spec);
     for ev in &m.events {
-        emit_kotlin_module_event(out, &pascal, ev, spec);
+        emit_kotlin_module_event(out, api, &pascal, ev, spec);
     }
     if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
         emit_kotlin_batch_builder(out, b, spec);
     }
     match m.implementation {
         HybridImpl::Rust => emit_kotlin_direct_rust_client(out, &pascal, m, spec),
-        HybridImpl::Host => emit_kotlin_direct_host(out, &pascal, m, spec),
-    }
-}
-
-fn emit_kotlin_direct_constants(
-    out: &mut CodeWriter,
-    pascal: &str,
-    m: &HybridModuleSpec,
-    spec: &HybridFileSpec,
-) {
-    writeln!(out, "object {pascal}DirectConstants {{");
-    writeln!(out, "    const val ABI_VERSION: Int = NvAbi.DIRECT_ABI_VERSION");
-    writeln!(
-        out,
-        "    const val SERVICE_ID: Int = {} // 0x{:08X}",
-        kotlin_int_literal(m.interface_id().raw()),
-        m.interface_id()
-    );
-    writeln!(
-        out,
-        "    const val SCHEMA_HASH: Long = {} // 0x{:016X}",
-        kotlin_long_literal(m.schema_hash(spec)),
-        m.schema_hash(spec)
-    );
-    for (idx, method) in m.methods.iter().enumerate() {
-        let m_upper = to_snake_case(&method.name).to_ascii_uppercase();
-        writeln!(
-            out,
-            "    const val METHOD_{m_upper}: Int = {}",
-            idx + 1
-        );
-    }
-    for (idx, ev) in m.events.iter().enumerate() {
-        let e_upper = to_snake_case(&ev.name).to_ascii_uppercase();
-        writeln!(
-            out,
-            "    const val EVENT_{e_upper}: Int = {}",
-            idx + 1
-        );
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-}
-
-fn emit_kotlin_module_event(
-    out: &mut CodeWriter,
-    pascal: &str,
-    ev: &HybridEventSpec,
-    spec: &HybridFileSpec,
-) {
-    let ev_name = format!("{pascal}{}Event", to_pascal_case(&ev.name));
-    if ev.params.is_empty() {
-        writeln!(out, "class {ev_name} {{");
-    } else {
-        writeln!(out, "data class {ev_name}(");
-        for (idx, p) in ev.params.iter().enumerate() {
-            let comma = if idx + 1 == ev.params.len() { "" } else { "," };
-            writeln!(out, "    val {}: {}{comma}", kotlin_ident(&p.name), kotlin_type(&p.ty));
+        HybridImpl::Host => {
+            emit_kotlin_direct_host(out, &pascal, m, spec);
+            api.push(
+                format!("Hybrid{pascal}Host"),
+                GeneratedApiKind::HostProtocol,
+                format!("interface Hybrid{pascal}Host"),
+                m.doc.as_deref(),
+            );
         }
-        writeln!(out, ") {{");
     }
-    writeln!(out, "    fun encodeWire(w: WireCodec.Writer) {{");
-    for p in &ev.params {
-        let pname = kotlin_ident(&p.name);
-        emit_kotlin_wire_write(out, "        ", "w", &format!("this.{pname}"), &p.ty, spec, 0);
+    if let Some(model) = DirectClientModel::from_module(m, spec) {
+        emit_kotlin_unified_client(out, api, &model, spec);
     }
-    writeln!(out, "    }}");
-    writeln!(out, "    companion object {{");
-    writeln!(out, "        fun decodeWire(r: WireCodec.Reader): {ev_name} {{");
-    for (idx, p) in ev.params.iter().enumerate() {
-        writeln!(out, "            val _nvF{idx}: {}", kotlin_type(&p.ty));
-        emit_kotlin_wire_read(out, "            ", "r", &format!("_nvF{idx}"), &p.ty, spec, 0);
-    }
-    write!(out, "            return {ev_name}(");
-    for (idx, p) in ev.params.iter().enumerate() {
-        if idx > 0 {
-            write!(out, ", ");
-        }
-        write!(out, "{} = _nvF{idx}", kotlin_ident(&p.name));
-    }
-    writeln!(out, ")");
-    writeln!(out, "        }}");
-    writeln!(out, "    }}");
-    writeln!(out, "}}");
-    writeln!(out);
 }
 
 fn emit_kotlin_direct_rust_client(

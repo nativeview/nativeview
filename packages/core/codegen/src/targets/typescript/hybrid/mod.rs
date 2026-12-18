@@ -17,10 +17,11 @@ use std::collections::BTreeSet;
 
 use crate::error::CodegenError;
 use crate::naming::{escape_ts_single_quoted, to_camel_case, to_pascal_case, to_snake_case};
+use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
     HybridBinding, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
+    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
 };
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
@@ -58,13 +59,22 @@ pub(super) fn format_key64(hash: u64) -> String {
     format!("new _nv.Key64(0x{:08X}, 0x{:08X})", k.lo(), k.hi())
 }
 
-/// Emits `<stem>_hybrid.generated.ts` with typed interfaces and direct WASM linear-memory clients
+/// Emits `<stem>_hybrid.generated.ts` with typed interfaces and unified `<Pascal>Client`
 /// backed by `@nativeview/host`.
 pub fn generate_hybrid_ts(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
+    generate_hybrid_ts_with_api(spec).map(|(files, _)| files)
+}
+
+/// Like [`generate_hybrid_ts`], also returning the structured [`GeneratedApi`] inventory for
+/// documentation indexing.
+pub fn generate_hybrid_ts_with_api(
+    spec: &HybridFileSpec,
+) -> Result<(Vec<GeneratedFile>, GeneratedApi), CodegenError> {
     spec.validate()?;
     let stem = spec.stem_snake();
     let mut imports = TsImports::default();
     let mut body = CodeWriter::with_capacity(8 * 1024);
+    let mut api = GeneratedApi::new(HybridTarget::TypeScript, &stem);
 
     writeln!(
         body,
@@ -79,15 +89,15 @@ pub fn generate_hybrid_ts(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, C
 
     let has_direct = spec_has_direct_modules(spec);
     for e in &spec.enums {
-        emit_ts_enum(&mut body, &mut imports, e, has_direct);
+        emit_ts_enum(&mut body, &mut imports, &mut api, e, has_direct);
     }
 
     for s in spec.structs_topological() {
-        emit_ts_struct(&mut body, &mut imports, s, spec, has_direct);
+        emit_ts_struct(&mut body, &mut imports, &mut api, s, spec, has_direct);
     }
 
     for m in &spec.modules {
-        emit_ts_module(&mut body, &mut imports, m, spec);
+        emit_ts_module(&mut body, &mut imports, &mut api, m, spec);
     }
 
     for v in &spec.views {
@@ -107,8 +117,11 @@ pub fn generate_hybrid_ts(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, C
     imports.emit(&mut out);
     out.push_str(&body);
 
-    Ok(vec![GeneratedFile {
-        relative_path: format!("{stem}_hybrid.generated.ts"),
-        content: out.into_string(),
-    }])
+    Ok((
+        vec![GeneratedFile {
+            relative_path: format!("{stem}_hybrid.generated.ts"),
+            content: out.into_string(),
+        }],
+        api,
+    ))
 }
