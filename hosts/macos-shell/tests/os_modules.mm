@@ -602,7 +602,7 @@ int main() {
           warmCfg.content_width = 400;
           warmCfg.content_height = 300;
           warmCfg.theme = NV_MACOS_FAST_LAUNCH_THEME_LIGHT;
-          warmCfg.frame0_path = f0Path.UTF8String;
+          warmCfg.frame0_path = reinterpret_cast<const uint8_t*>(f0Path.UTF8String);
           warmCfg.app_build_id = buildA;
           warmCfg.env_hash = envLight;
           NvMacosFastLaunchHandle hWarm = nv_macos_fast_launch_begin(&warmCfg);
@@ -628,7 +628,7 @@ int main() {
             const std::string p = f0Dir.file(suffix);
             [payload writeToFile:[NSString stringWithUTF8String:(p + ".snap").c_str()] atomically:YES];
             NvMacosFastLaunchConfig c = warmCfg;
-            c.app_build_id = buildA; c.frame0_path = p.c_str();
+            c.app_build_id = buildA; c.frame0_path = reinterpret_cast<const uint8_t*>(p.c_str());
             NvMacosFastLaunchHandle h = nv_macos_fast_launch_begin(&c);
             CHECK(h != nullptr && nv_macos_fast_launch_planned_rect(h).snapshot_hit == 0u);
             nv_macos_fast_launch_destroy(h);
@@ -651,7 +651,7 @@ int main() {
           const std::string dirBase = f0Dir.file("dirsnap.nv02");
           [[NSFileManager defaultManager] createDirectoryAtPath:[NSString stringWithUTF8String:(dirBase + ".snap").c_str()]
                                     withIntermediateDirectories:YES attributes:nil error:nil];
-          warmCfg.app_build_id = buildA; warmCfg.frame0_path = dirBase.c_str();
+          warmCfg.app_build_id = buildA; warmCfg.frame0_path = reinterpret_cast<const uint8_t*>(dirBase.c_str());
           NvMacosFastLaunchHandle hDir = nv_macos_fast_launch_begin(&warmCfg);
           CHECK(hDir != nullptr && nv_macos_fast_launch_planned_rect(hDir).snapshot_hit == 0u);
           auto makeWin = [] {

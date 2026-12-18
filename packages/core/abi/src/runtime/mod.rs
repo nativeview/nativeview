@@ -8,6 +8,7 @@ mod focus;
 mod gesture;
 mod input;
 mod leaf_measure;
+mod macos_launch;
 mod overlay;
 mod paragraph;
 mod scene_facts;
@@ -87,6 +88,7 @@ pub use scene_facts::{
     is_close_request_key, NvSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
     CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
 };
+pub use macos_launch::{NvMacosFastLaunchConfig, NvMacosFastLaunchRect};
 pub use scene_view::NvSceneView;
 pub use paragraph::{
     NvFontSetting, NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount,
@@ -609,6 +611,8 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvWmOpenDesc as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmEvent as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmToggleDebounce as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvMacosFastLaunchRect as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvMacosFastLaunchConfig as NvStructSchema>::SCHEMA),
 ];
 
 const RUNTIME_VTABLES: &[AbiVtableDescriptor] =

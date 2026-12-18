@@ -606,7 +606,9 @@ int main(int argc, const char *argv[]) {
         .theme = static_cast<uint8_t>(opts.theme == "dark" ? NV_MACOS_FAST_LAUNCH_THEME_DARK
                                       : opts.theme == "light" ? NV_MACOS_FAST_LAUNCH_THEME_LIGHT
                                                               : NV_MACOS_FAST_LAUNCH_THEME_SYSTEM),
-        .frame0_path = opts.frame0_path.empty() ? nullptr : opts.frame0_path.c_str(),
+        .frame0_path = opts.frame0_path.empty()
+                           ? nullptr
+                           : reinterpret_cast<const uint8_t*>(opts.frame0_path.c_str()),
         .process_start_ns = processStartNs,
     };
     if (!opts.frame0_path.empty()) {

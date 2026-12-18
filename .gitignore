@@ -66,6 +66,7 @@ packages/tools/cache-cdn/wrangler.toml
 **/generated/*.java
 # Core C runtime headers mirrored into `nativeview-module-build` so published module crates compile their OS cores
 /packages/tools/module-build/include/
+/packages/tools/module-build/apple/
 
 # Mobile & desktop shells
 hosts/ios-shell/Pods/

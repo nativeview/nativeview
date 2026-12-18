@@ -102,7 +102,7 @@ use std::process::Command;
 mod headers;
 
 use headers::core_build;
-pub use headers::{core_include_dir, require_headers, MissingHeader};
+pub use headers::{core_include_dir, core_source, require_headers, MissingHeader};
 
 /// Configuration for compiling an Apple Objective-C core (`.m`) on `macos` / `ios`.
 ///

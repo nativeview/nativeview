@@ -1,26 +1,34 @@
-//! The portable C11 core runtime headers mirrored into `nativeview-module-build`'s `include/`
-//! (`nativeview_module_build::core_include_dir`).
+//! The portable C core runtime headers and shared C sources mirrored into
+//! `nativeview-module-build` (`nativeview_module_build::core_include_dir`,
+//! `nativeview_module_build::core_source`).
 //!
-//! Module `build.rs` scripts compile their OS cores against that directory, so a publishable
-//! module crate never reaches outside its crate root ([INV:publish-closure-clean]) and the headers
-//! ship to crates.io with the build helper. The mirror is the transitive closure of [`ROOTS`] over
-//! `#include "relative"` and `#include <nv/...>` directives in `packages/core/host-cxx/include`,
-//! byte-identical to it: generated headers come from this run's output, hand-written ones from the
-//! checkout. The whole mirror directory belongs to this generator: any other file in it is stale.
+//! Module and backend `build.rs` scripts compile their OS cores against that mirror, so a
+//! publishable crate never reaches outside its crate root ([INV:publish-closure-clean]) and the
+//! files ship to crates.io with the build helper. The mirror is the transitive closure of [`ROOTS`]
+//! over `#include`/`#import "relative"` and `<nv/...>` directives in `packages/core/host-cxx`,
+//! byte-identical to it: generated headers come from this run's output, hand-written files from
+//! the checkout. The mirrored directories belong to this generator: any other file in them is
+//! stale.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use nativeview_codegen::GeneratedFile;
 
-const HOST_INCLUDE: &str = "packages/core/host-cxx/include";
+const HOST_ROOT: &str = "packages/core/host-cxx";
+const MIRROR_ROOT: &str = "packages/tools/module-build";
+/// The subtrees of [`HOST_ROOT`] the mirror may contain: `<nv/...>` resolves below `include`.
+const MIRROR_DIRS: &[&str] = &["include", "apple"];
+#[cfg(test)]
 const MIRROR_INCLUDE: &str = "packages/tools/module-build/include";
-/// Headers a module OS core includes directly (as `<nv/...>`).
+/// Files a module or backend OS core uses directly, relative to [`HOST_ROOT`].
 const ROOTS: &[&str] = &[
-    "nv/generated/nv_abi.generated.h",
-    "nv/generated/nv_wire_c11.generated.h",
-    "nv/host/xxh64.h",
-    "nv/host/monotonic.h",
+    "include/nv/generated/nv_abi.generated.h",
+    "include/nv/generated/nv_wire_c11.generated.h",
+    "include/nv/host/xxh64.h",
+    "include/nv/host/monotonic.h",
+    // macOS Hyper-Fast Launch core (`nativeview-backend-skia-desktop`).
+    "apple/fast_launch.m",
 ];
 
 /// The mirror files of [`ROOTS`] and everything they include, given the `generated` host files.
@@ -29,9 +37,9 @@ pub(crate) fn core_header_mirror(
     checkout: &Path,
 ) -> Result<Vec<GeneratedFile>, String> {
     let host_root = checkout
-        .join(HOST_INCLUDE)
+        .join(HOST_ROOT)
         .canonicalize()
-        .map_err(|e| format!("core header mirror: {HOST_INCLUDE}: {e}"))?;
+        .map_err(|e| format!("core mirror: {HOST_ROOT}: {e}"))?;
     let mut queue: Vec<String> = ROOTS.iter().map(|&r| r.to_owned()).collect();
     let mut seen = BTreeSet::new();
     let mut mirror = Vec::new();
@@ -39,23 +47,27 @@ pub(crate) fn core_header_mirror(
         if !seen.insert(rel.clone()) {
             continue;
         }
-        let source = format!("{HOST_INCLUDE}/{rel}");
+        let source = format!("{HOST_ROOT}/{rel}");
         let content = match generated.iter().find(|f| f.relative_path == source) {
             Some(file) => file.content.clone(),
             None => read_inside(&host_root, &rel)
-                .map_err(|e| format!("core header mirror: {source}: {e}"))?,
+                .map_err(|e| format!("core mirror: {source}: {e}"))?,
         };
         for include in includes(&content) {
             let target = match include {
                 Include::Quoted(ref path) => resolve(&rel, path),
-                Include::Nv(ref path) => resolve("", path),
-            };
+                Include::Nv(ref path) => resolve("", path).map(|p| format!("include/{p}")),
+            }
+            .filter(|t| MIRROR_DIRS.iter().any(|d| t.split('/').next() == Some(*d)));
             queue.push(target.ok_or_else(|| {
-                format!("core header mirror: {include:?} in {source} does not name a header in {HOST_INCLUDE}")
+                format!(
+                    "core mirror: {include:?} in {source} does not name a file in {HOST_ROOT}/{{{}}}",
+                    MIRROR_DIRS.join(",")
+                )
             })?);
         }
         mirror.push(GeneratedFile {
-            relative_path: format!("{MIRROR_INCLUDE}/{rel}"),
+            relative_path: format!("{MIRROR_ROOT}/{rel}"),
             content,
         });
     }
@@ -81,10 +93,12 @@ fn read_inside(host_root: &Path, rel: &str) -> Result<String, String> {
         .replace("\r\n", "\n"))
 }
 
-/// Files below the mirror directory of `out_root` that `expected` (absolute paths) does not list.
+/// Files below the mirror directories of `out_root` that `expected` (absolute paths) does not list.
 pub(crate) fn stale_mirror_files(expected: &BTreeSet<PathBuf>, out_root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    collect_files(&out_root.join(MIRROR_INCLUDE), &mut files);
+    for dir in MIRROR_DIRS {
+        collect_files(&out_root.join(MIRROR_ROOT).join(dir), &mut files);
+    }
     files.retain(|f| !expected.contains(f));
     files
 }
@@ -102,7 +116,7 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Removes the directories below the mirror directory of `out_root` that are (now) empty.
+/// Removes the directories below the mirror directories of `out_root` that are (now) empty.
 pub(crate) fn prune_empty_mirror_dirs(out_root: &Path) -> Result<(), String> {
     fn prune(dir: &Path) -> Result<bool, String> {
         let entries = std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
@@ -117,9 +131,11 @@ pub(crate) fn prune_empty_mirror_dirs(out_root: &Path) -> Result<(), String> {
         }
         Ok(empty)
     }
-    let root = out_root.join(MIRROR_INCLUDE);
-    if root.is_dir() {
-        prune(&root)?;
+    for dir in MIRROR_DIRS {
+        let root = out_root.join(MIRROR_ROOT).join(dir);
+        if root.is_dir() {
+            prune(&root)?;
+        }
     }
     Ok(())
 }
@@ -127,14 +143,14 @@ pub(crate) fn prune_empty_mirror_dirs(out_root: &Path) -> Result<(), String> {
 /// One `#include` directive the mirror follows.
 #[derive(Debug, PartialEq, Eq)]
 enum Include {
-    /// `#include "path"`: relative to the including header.
+    /// `#include "path"` / `#import "path"`: relative to the including file.
     Quoted(String),
     /// `#include <nv/...>`: relative to the include root.
     Nv(String),
 }
 
-/// The `#include "..."` and `#include <nv/...>` directives of `source`, ignoring `/* */` and `//`
-/// comments (system headers such as `<stdint.h>` are not followed).
+/// The `#include` / `#import` `"..."` and `<nv/...>` directives of `source`, ignoring `/* */` and
+/// `//` comments (system headers such as `<stdint.h>` are not followed).
 fn includes(source: &str) -> Vec<Include> {
     let mut out = Vec::new();
     let mut in_block = false;
@@ -143,7 +159,8 @@ fn includes(source: &str) -> Vec<Include> {
         let Some(rest) = code.trim_start().strip_prefix('#') else {
             continue;
         };
-        let Some(rest) = rest.trim_start().strip_prefix("include") else {
+        let directive = rest.trim_start();
+        let Some(rest) = directive.strip_prefix("include").or_else(|| directive.strip_prefix("import")) else {
             continue;
         };
         let rest = rest.trim_start();
@@ -219,7 +236,7 @@ mod tests {
 
     #[test]
     fn follows_quoted_and_nv_includes_outside_comments() {
-        let src = "#include <stdint.h>\n  #  include \"api.h\" // x\n#include \"../generated/a.h\"\n\
+        let src = "#include <stdint.h>\n  #  include \"api.h\" // x\n#import \"../generated/a.h\"\n\
                    #define X \"y.h\"\n/* #include \"blocked.h\"\n#include <nv/host/hidden.h> */\n\
                    // #include \"line.h\"\n#include <nv/host/utf8.h>\n#include /* c */ \"after.h\"\n";
         assert_eq!(

@@ -35,44 +35,7 @@ mod ffi {
     pub const THEME_LIGHT: u8 = 1;
     pub const THEME_DARK: u8 = 2;
 
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    pub struct NvMacosFastLaunchRect {
-        pub content_x: f64,
-        pub content_y: f64,
-        pub content_w: f64,
-        pub content_h: f64,
-        pub frame_x: f64,
-        pub frame_y: f64,
-        pub frame_w: f64,
-        pub frame_h: f64,
-        pub skylight_x: f64,
-        pub skylight_y: f64,
-        pub titlebar_h: f64,
-        pub display_scale: f64,
-        pub valid: u8,
-        pub skylight_active: u8,
-        pub snapshot_hit: u8,
-        pub dark_mode: u8,
-    }
-
-    #[repr(C)]
-    pub struct NvMacosFastLaunchConfig {
-        pub content_width: i32,
-        pub content_height: i32,
-        pub disable_fast_launch: u8,
-        pub headless: u8,
-        pub theme: u8,
-        pub initial_pixel_format: u8,
-        pub frame0_path: *const c_char,
-        pub app_build_id: u64,
-        pub env_hash: u64,
-        pub initial_pixels: *const u8,
-        pub initial_pixels_w: u32,
-        pub initial_pixels_h: u32,
-        pub initial_pixels_bpr: u32,
-        pub process_start_ns: u64,
-    }
+    pub use nativeview_abi::runtime::{NvMacosFastLaunchConfig, NvMacosFastLaunchRect};
 
     unsafe extern "C" {
         pub fn nv_macos_fast_launch_now_ns() -> u64;
@@ -186,7 +149,7 @@ impl MacosFastLaunch {
                 headless: u8::from(options.presence != AppPresence::Standard),
                 theme,
                 initial_pixel_format: pix_fmt,
-                frame0_path: c_frame0.as_ref().map_or(core::ptr::null(), |s| s.as_ptr()),
+                frame0_path: c_frame0.as_ref().map_or(core::ptr::null(), |s| s.as_ptr().cast()),
                 app_build_id: 0,
                 env_hash: 0,
                 initial_pixels: pix_ptr,

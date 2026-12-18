@@ -23,6 +23,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../../generated/nv_runtime_abi.generated.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,41 +44,8 @@ typedef enum NvMacosFastLaunchTheme {
   NV_MACOS_FAST_LAUNCH_THEME_DARK = 2,
 } NvMacosFastLaunchTheme;
 
-typedef struct NvMacosFastLaunchRect {
-  double content_x;
-  double content_y;
-  double content_w;
-  double content_h;
-  double frame_x;
-  double frame_y;
-  double frame_w;
-  double frame_h;
-  double skylight_x;
-  double skylight_y;
-  double titlebar_h;
-  double display_scale;
-  uint8_t valid;
-  uint8_t skylight_active;
-  uint8_t snapshot_hit;
-  uint8_t dark_mode;
-} NvMacosFastLaunchRect;
-
-typedef struct NvMacosFastLaunchConfig {
-  int32_t content_width;
-  int32_t content_height;
-  uint8_t disable_fast_launch;
-  uint8_t headless;
-  uint8_t theme;
-  uint8_t initial_pixel_format;
-  const char* frame0_path;
-  uint64_t app_build_id;
-  uint64_t env_hash;
-  const uint8_t* initial_pixels;
-  uint32_t initial_pixels_w;
-  uint32_t initial_pixels_h;
-  uint32_t initial_pixels_bpr;
-  uint64_t process_start_ns;
-} NvMacosFastLaunchConfig;
+/* `NvMacosFastLaunchRect` and `NvMacosFastLaunchConfig` are generated from
+ * `packages/core/abi/src/runtime/macos_launch.rs` into `nv_runtime_abi.generated.h`. */
 
 /* High-resolution monotonic `CLOCK_UPTIME_RAW` timestamp in nanoseconds. */
 uint64_t nv_macos_fast_launch_now_ns(void);

@@ -320,7 +320,7 @@ NvMacosFastLaunchHandle nv_macos_fast_launch_begin(const NvMacosFastLaunchConfig
     bpr = config->initial_pixels_bpr;
     if (config->initial_pixel_format != NV_MACOS_FAST_LAUNCH_PIXELS_NONE) pix_fmt = config->initial_pixel_format;
     snap_hit = true;
-  } else if (nv_load_snapshot(config->frame0_path, config, scale, dark, &disk_snap)) {
+  } else if (nv_load_snapshot((const char*)config->frame0_path, config, scale, dark, &disk_snap)) {
     pixels = (const uint8_t*)disk_snap.mapping + sizeof(NvSnapshotHeader);
     px_w = disk_snap.header.px_w;
     px_h = disk_snap.header.px_h;

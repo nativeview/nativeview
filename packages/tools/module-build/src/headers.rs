@@ -24,6 +24,23 @@ pub fn core_include_dir() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/include"))
 }
 
+/// A shared C / Objective-C core source mirrored into this crate (`rel` relative to the mirror
+/// root, e.g. `"apple/fast_launch.m"`), compiled by the `build.rs` that needs it against
+/// [`core_include_dir`]. Like the headers, it ships with this crate, so the caller never reaches
+/// outside its own crate root.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_module_build::core_source;
+///
+/// assert!(core_source("apple/fast_launch.m").ends_with("apple/fast_launch.m"));
+/// ```
+#[must_use]
+pub fn core_source(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+}
+
 /// A required header that does not exist yet. Generated headers (`*.generated.h`) are gitignored,
 /// so a fresh checkout has none until `cargo xtask codegen abi` writes them. `Debug` prints the
 /// same message as `Display`, so `fn main() -> Result<(), _>` in a `build.rs` shows the hint.
