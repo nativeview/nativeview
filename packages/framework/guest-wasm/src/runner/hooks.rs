@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
 use nativeview_abi::ResourceOverrideRecord;
-use nativeview_abi::{GuestTickDemand, NodeId, NvPublishOverride};
+use nativeview_abi::{NodeId, NvPublishOverride};
 use nativeview_engine::{
     AppTickHook, NodePublishOverride, PublishOverrideSink, TickDemand, TickHookWaker, TickPriority,
 };
@@ -23,11 +23,11 @@ pub(crate) enum CachedTickDemand {
 
 impl CachedTickDemand {
     #[inline]
-    pub(crate) fn from_guest(demand: GuestTickDemand, now_ms: Option<u64>) -> Self {
+    pub(crate) fn from_guest(demand: TickDemand, now_ms: Option<u64>) -> Self {
         match demand.normalize() {
-            GuestTickDemand::Idle => Self::Idle,
-            GuestTickDemand::NextFrame => Self::NextFrame,
-            GuestTickDemand::AfterMs(ms) => match now_ms {
+            TickDemand::Idle => Self::Idle,
+            TickDemand::NextFrame => Self::NextFrame,
+            TickDemand::AfterMs(ms) => match now_ms {
                 Some(now) => Self::AtDeadline(now.saturating_add(u64::from(ms))),
                 None => Self::RelativeAfterMs(ms),
             },

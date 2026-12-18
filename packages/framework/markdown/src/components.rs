@@ -59,27 +59,27 @@ pub fn ComponentBlockView(
 ) -> impl View {
     match comp.name.as_str() {
         "Callout" => {
-            let kind = prop_str(&comp, "kind")
+            let kind = comp.prop_str("kind")
                 .map(CalloutKind::parse)
                 .unwrap_or(CalloutKind::Info);
-            let title = prop_str(&comp, "title").map(str::to_string);
+            let title = comp.prop_str("title").map(str::to_string);
             AnyView::new(
                 CalloutView::new(kind, title, comp.children, scope_key).task_base(task_base),
             )
         }
         "Tabs" => {
-            let group = prop_str(&comp, "id")
-                .or_else(|| prop_str(&comp, "group"))
+            let group = comp.prop_str("id")
+                .or_else(|| comp.prop_str("group"))
                 .map(str::to_string)
                 .unwrap_or_else(|| scope_key.clone());
-            let default_label = prop_str(&comp, "default").map(str::to_string);
+            let default_label = comp.prop_str("default").map(str::to_string);
             let items: Vec<TabItem> = comp
                 .children
                 .into_iter()
                 .filter_map(|child| match child {
                     Block::Component(tab) if tab.name == TAB => {
-                        let label = prop_str(&tab, "label")
-                            .or_else(|| prop_str(&tab, "value"))
+                        let label = tab.prop_str("label")
+                            .or_else(|| tab.prop_str("value"))
                             .unwrap_or("Tab")
                             .to_string();
                         Some(TabItem {
@@ -102,7 +102,7 @@ pub fn ComponentBlockView(
                 .into_iter()
                 .filter_map(|child| match child {
                     Block::Component(step) if step.name == STEP => Some(StepItem {
-                        title: prop_str(&step, "title").unwrap_or("Step").to_string(),
+                        title: step.prop_str("title").unwrap_or("Step").to_string(),
                         blocks: step.children,
                         line: step.pos.line,
                     }),
@@ -118,10 +118,10 @@ pub fn ComponentBlockView(
                 .into_iter()
                 .filter_map(|child| match child {
                     Block::Component(card) if card.name == CARD => Some(CardItem {
-                        title: prop_str(&card, "title").unwrap_or("Card").to_string(),
-                        href: prop_str(&card, "href").map(str::to_string),
-                        description: prop_str(&card, "description").map(str::to_string),
-                        icon: prop_str(&card, "icon").map(str::to_string),
+                        title: card.prop_str("title").unwrap_or("Card").to_string(),
+                        href: card.prop_str("href").map(str::to_string),
+                        description: card.prop_str("description").map(str::to_string),
+                        icon: card.prop_str("icon").map(str::to_string),
                         blocks: card.children,
                         line: card.pos.line,
                     }),
@@ -136,10 +136,10 @@ pub fn ComponentBlockView(
         }
         "Card" => {
             let item = CardItem {
-                title: prop_str(&comp, "title").unwrap_or("Card").to_string(),
-                href: prop_str(&comp, "href").map(str::to_string),
-                description: prop_str(&comp, "description").map(str::to_string),
-                icon: prop_str(&comp, "icon").map(str::to_string),
+                title: comp.prop_str("title").unwrap_or("Card").to_string(),
+                href: comp.prop_str("href").map(str::to_string),
+                description: comp.prop_str("description").map(str::to_string),
+                icon: comp.prop_str("icon").map(str::to_string),
                 blocks: comp.children,
                 line: comp.pos.line,
             };
@@ -150,13 +150,13 @@ pub fn ComponentBlockView(
             )
         }
         "LiveDemo" | "Demo" => {
-            let id = prop_str(&comp, "id").unwrap_or("demo").to_string();
-            let title = prop_str(&comp, "title").map(str::to_string);
-            let hydrate = prop_str(&comp, "hydrate")
+            let id = comp.prop_str("id").unwrap_or("demo").to_string();
+            let title = comp.prop_str("title").map(str::to_string);
+            let hydrate = comp.prop_str("hydrate")
                 .and_then(IslandTrigger::parse)
                 .unwrap_or(IslandTrigger::Visible);
             let height = prop_int(&comp, "height").and_then(|v| u32::try_from(v).ok());
-            let code_override = prop_str(&comp, "code").map(str::to_string);
+            let code_override = comp.prop_str("code").map(str::to_string);
             render_demo_block(
                 id,
                 hydrate,
@@ -169,7 +169,7 @@ pub fn ComponentBlockView(
             )
         }
         "CodeGroup" => {
-            let default_label = prop_str(&comp, "default").map(str::to_string);
+            let default_label = comp.prop_str("default").map(str::to_string);
             let items: Vec<TabItem> = comp
                 .children
                 .into_iter()
@@ -201,8 +201,8 @@ pub fn ComponentBlockView(
             )
         }
         "ApiTable" => {
-            let title = prop_str(&comp, "title").map(str::to_string);
-            let caption = prop_str(&comp, "caption").map(str::to_string);
+            let title = comp.prop_str("title").map(str::to_string);
+            let caption = comp.prop_str("caption").map(str::to_string);
             let title_view = title.map(|t| {
                 Text(t).style(move || {
                     let theme = use_theme();
@@ -288,9 +288,9 @@ pub fn InlineComponentView(
 ) -> impl View {
     match comp.name.as_str() {
         "Badge" => {
-            let label = prop_str(&comp, "label").unwrap_or("Badge").to_string();
-            let tone = prop_str(&comp, "tone")
-                .or_else(|| prop_str(&comp, "variant"))
+            let label = comp.prop_str("label").unwrap_or("Badge").to_string();
+            let tone = comp.prop_str("tone")
+                .or_else(|| comp.prop_str("variant"))
                 .unwrap_or("accent")
                 .to_owned();
             let tone_for_fg = tone.clone();
@@ -334,7 +334,7 @@ pub fn InlineComponentView(
             )
         }
         "Kbd" => {
-            let keys = prop_str(&comp, "keys").unwrap_or("").to_string();
+            let keys = comp.prop_str("keys").unwrap_or("").to_string();
             AnyView::new(
                 Node::new()
                     .with(html_semantic(SemanticElement::Kbd))
@@ -369,13 +369,6 @@ pub fn InlineComponentView(
                     .color(theme.text.secondary)
             }))
         }
-    }
-}
-
-fn prop_str<'a>(comp: &'a ComponentNode, name: &str) -> Option<&'a str> {
-    match comp.prop(name)? {
-        PropValue::String(s) => Some(s.as_str()),
-        _ => None,
     }
 }
 

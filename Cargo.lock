@@ -5690,6 +5690,7 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-web",
  "nativeview-clipboard",
+ "nativeview-codec",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-image",
@@ -6951,6 +6952,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-codec",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",

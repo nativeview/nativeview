@@ -132,6 +132,7 @@ pub enum NameWidth {
 ///
 /// let date = CalendarDate::new(2026, 3, 15).expect("valid date");
 /// assert_eq!(date.weekday(), Weekday::Sunday);
+/// assert_eq!(date.to_string(), "2026-03-15");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CalendarDate {
@@ -179,6 +180,13 @@ impl CalendarDate {
     pub fn weekday(self) -> Weekday {
         let sun_idx = (self.days_since_unix_epoch() + 4).rem_euclid(7) as usize;
         Weekday::from_sunday_index(sun_idx)
+    }
+}
+
+/// ISO-8601 calendar date (`YYYY-MM-DD`).
+impl core::fmt::Display for CalendarDate {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 }
 

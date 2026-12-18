@@ -40,14 +40,7 @@ impl PopoverContext {
     }
 
     fn set_open(&self, next: bool) {
-        if next {
-            if !untrack(|| self.open.get()) {
-                self.open.set(true);
-            }
-        } else {
-            let sig = self.open.clone();
-            let _ = self.latch.close(move || sig.set(false));
-        }
+        self.latch.set_open(&self.open, next);
     }
 }
 

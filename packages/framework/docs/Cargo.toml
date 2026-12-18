@@ -40,6 +40,7 @@ math = ["nativeview-markdown/math"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
 nativeview-interop = { version = "=0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-island = { workspace = true }
 nativeview-markdown = { version = "=0.1.0", path = "../markdown", default-features = false, features = ["highlight-core"] }

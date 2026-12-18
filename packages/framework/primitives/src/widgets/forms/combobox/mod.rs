@@ -68,8 +68,7 @@ pub(super) struct ComboboxContext {
 #[cfg(all(feature = "button", feature = "text-input"))]
 impl ComboboxContext {
     fn bump_value_gen(&self) {
-        let next = untrack(|| self.value_gen.get()).wrapping_add(1);
-        self.value_gen.set(next);
+        self.value_gen.with_mut(|g| *g = g.wrapping_add(1));
     }
 
     fn set_open(&self, next: bool) {
@@ -189,8 +188,7 @@ pub fn Root(
                     s.set_query_only(String::new());
                 }
             });
-            let next_gen = untrack(|| value_gen.get()).wrapping_add(1);
-            value_gen.set(next_gen);
+            value_gen.with_mut(|g| *g = g.wrapping_add(1));
         }
     });
 

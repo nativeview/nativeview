@@ -66,8 +66,7 @@ impl PlaygroundMeta {
     /// Associates this playground with a [`crate::DemoManifest`] id for per-platform screenshot
     /// switching inside [`crate::InteractiveStage`] and [`crate::PlatformShowcase`].
     pub fn with_demo_id(mut self, demo_id: impl Into<String>) -> Self {
-        let s = demo_id.into();
-        self.demo_id = (!s.trim().is_empty()).then_some(s);
+        self.demo_id = crate::non_blank(demo_id);
         self
     }
 }

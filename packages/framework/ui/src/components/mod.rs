@@ -256,7 +256,7 @@ pub use primitives::{DateText, DateTextMode};
 pub use primitives::{Gauge, GaugeStyle};
 #[cfg(feature = "icons")]
 pub use primitives::{
-    icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
+    icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
 #[cfg(feature = "image")]

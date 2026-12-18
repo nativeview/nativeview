@@ -41,15 +41,10 @@ const MAX_DISK_CWASM_BYTES: u64 = 128 * 1024 * 1024;
 type ModuleCacheKey = [u8; 32];
 type ModuleLru = Mutex<VecDeque<(ModuleCacheKey, Module)>>;
 
-fn optimized_cache() -> &'static ModuleLru {
-    static CACHE: OnceLock<ModuleLru> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_CACHED_WASMTIME_MODULES)))
-}
-
-fn fast_cache() -> &'static ModuleLru {
-    static CACHE: OnceLock<ModuleLru> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_CACHED_WASMTIME_MODULES)))
-}
+/// Cranelift-optimized modules (preferred once their background AOT compile lands).
+static OPTIMIZED_CACHE: ModuleLru = Mutex::new(VecDeque::new());
+/// Fast-compiled modules serving cold starts until the optimized build replaces them.
+static FAST_CACHE: ModuleLru = Mutex::new(VecDeque::new());
 
 fn lru_get(cache: &ModuleLru, key: ModuleCacheKey) -> Option<Module> {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -133,8 +128,8 @@ fn aot_worker_loop(worker: &'static AotWorker) {
 
         if let Ok(compiled) = Module::new(optimized_engine(), &job.wasm_bytes) {
             store_cached_cwasm(&compiled, &job.cwasm_path, &job.compat_hex);
-            lru_insert(optimized_cache(), job.key, compiled);
-            lru_remove(fast_cache(), job.key);
+            lru_insert(&OPTIMIZED_CACHE, job.key, compiled);
+            lru_remove(&FAST_CACHE, job.key);
         }
 
         let mut guard = worker.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -172,11 +167,11 @@ fn enqueue_background_aot(
 
 #[cfg(test)]
 pub(crate) fn clear_module_cache_for_test() {
-    optimized_cache()
+    OPTIMIZED_CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
-    fast_cache()
+    FAST_CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
@@ -214,7 +209,7 @@ pub(crate) fn compile_or_cached_module(
     let key: ModuleCacheKey = sha256;
 
     // 1. Tier-2 in-memory LRU hit (OptLevel::Speed).
-    if let Some(module) = lru_get(optimized_cache(), key) {
+    if let Some(module) = lru_get(&OPTIMIZED_CACHE, key) {
         return Ok(module);
     }
 
@@ -229,19 +224,19 @@ pub(crate) fn compile_or_cached_module(
     if let Some((ref path, _)) = cwasm_target
         && let Some(deserialized) = try_load_cached_cwasm(optimized_engine(), path)
     {
-        lru_insert(optimized_cache(), key, deserialized.clone());
-        lru_remove(fast_cache(), key);
+        lru_insert(&OPTIMIZED_CACHE, key, deserialized.clone());
+        lru_remove(&FAST_CACHE, key);
         return Ok(deserialized);
     }
 
     // 3. Cold miss: serve immediately via Tier-1 (`OptLevel::None`) without blocking on
     //    `OptLevel::Speed` or `.cwasm` disk I/O.
-    let module = if let Some(cached_fast) = lru_get(fast_cache(), key) {
+    let module = if let Some(cached_fast) = lru_get(&FAST_CACHE, key) {
         cached_fast
     } else {
         let compiled = Module::new(fast_cold_engine(), wasm_bytes)
             .map_err(|e| GuestLoadError::Compile(e.to_string()))?;
-        lru_insert(fast_cache(), key, compiled.clone());
+        lru_insert(&FAST_CACHE, key, compiled.clone());
         compiled
     };
 
@@ -268,7 +263,7 @@ fn cwasm_artifact_path_with_compat(
     wasm_sha256: &[u8; 32],
     compat_hex: &str,
 ) -> PathBuf {
-    let sha_hex = encode_hex(wasm_sha256);
+    let sha_hex = nativeview_codec::encode_hex(wasm_sha256);
     cache_dir
         .join("cwasm")
         .join(format!("{sha_hex}-{compat_hex}.cwasm"))
@@ -288,17 +283,7 @@ fn engine_compat_hash_hex(engine: &Engine) -> String {
     let mut hasher = Sha256Hasher(Sha256::new());
     engine.precompile_compatibility_hash().hash(&mut hasher);
     let digest: [u8; 32] = hasher.0.finalize().into();
-    encode_hex(&digest[..8])
-}
-
-fn encode_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    nativeview_codec::encode_hex(&digest[..8])
 }
 
 fn open_verified_regular_file(path: &Path) -> Option<File> {

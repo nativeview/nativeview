@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use nativeview_codec::hex_nibble;
 use nativeview_http::{parse_url, SsrfPolicy};
 
 use crate::error::SanitizeError;
@@ -498,16 +499,6 @@ pub(crate) fn percent_decode_strict(input: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
-}
-
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Returns `true` if `host` is a loopback hostname (`localhost`, `*.localhost`) or loopback IP.

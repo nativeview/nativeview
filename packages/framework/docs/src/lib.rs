@@ -295,3 +295,9 @@ pub fn create_docs_surface_with_state(
 ) -> ReactiveSurface {
     ReactiveSurface::new(surface_id, move || DocsApp::new(initial_state))
 }
+
+/// `Some(value)` unless it is empty or whitespace-only (optional builder strings).
+pub(crate) fn non_blank(value: impl Into<String>) -> Option<String> {
+    let value = value.into();
+    (!value.trim().is_empty()).then_some(value)
+}

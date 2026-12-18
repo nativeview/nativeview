@@ -22,14 +22,13 @@ mod imports;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use nativeview_abi::MAX_HOST_RPC_PAYLOAD_BYTES;
 use wasmtime::{
     Config, Engine, Linker, Memory, OptLevel, Store, StoreLimitsBuilder, Trap, TypedFunc,
 };
 
 use crate::error::{GuestLoadError, GuestTrapKind};
 
-use super::backend::{BackendTrap, GuestBackend};
+use super::backend::{read_guest_mem, write_guest_mem, BackendTrap, GuestBackend};
 use super::host_core::GuestHostCore;
 use super::sandbox::{
     validate_guest_artifact_with_limits, DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL,
@@ -321,31 +320,12 @@ impl GuestBackend for WasmtimeBackend {
 
     #[inline]
     fn read_linear_mem(&self, ptr: u32, len: u32) -> Option<&[u8]> {
-        if len == 0 {
-            return Some(&[]);
-        }
-        if ptr == 0 || (len as usize) > MAX_HOST_RPC_PAYLOAD_BYTES {
-            return None;
-        }
-        let start = ptr as usize;
-        let end = start.checked_add(len as usize)?;
-        self.memory.data(&self.store).get(start..end)
+        read_guest_mem(self.memory.data(&self.store), ptr, len)
     }
 
     #[inline]
     fn write_linear_mem(&mut self, ptr: u32, bytes: &[u8]) -> bool {
-        if bytes.is_empty() {
-            return true;
-        }
-        let start = ptr as usize;
-        let Some(end) = start.checked_add(bytes.len()) else {
-            return false;
-        };
-        let Some(dst) = self.memory.data_mut(&mut self.store).get_mut(start..end) else {
-            return false;
-        };
-        dst.copy_from_slice(bytes);
-        true
+        write_guest_mem(self.memory.data_mut(&mut self.store), ptr, bytes)
     }
 
     fn call_abi_info(&mut self, out_ptr: u32) -> Result<u32, BackendTrap> {

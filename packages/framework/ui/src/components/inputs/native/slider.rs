@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use nativeview_abi::num::saturating_f32;
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
 pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderValue};
@@ -30,15 +31,6 @@ use crate::components::tooltip::{
     use_tooltip_trigger,
 };
 use crate::focus::Orientation;
-
-#[inline]
-fn clamp_f64_to_f32(v: f64) -> f32 {
-    if !v.is_finite() {
-        return 0.0;
-    }
-    let clamped = v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
-    if clamped == 0.0 { 0.0 } else { clamped }
-}
 
 /// Native OS slider primitive emitting a child-free [`LeafNode`] carrying `nv.slider`.
 ///
@@ -101,10 +93,10 @@ pub fn NativeSlider(
     let slider_row = Prop::Derived(Box::new(move || {
         let r = range.get();
         SliderValue {
-            value: clamp_f64_to_f32(current.get()),
-            min: clamp_f64_to_f32(r.min()),
-            max: clamp_f64_to_f32(r.max()),
-            step: clamp_f64_to_f32(r.step().unwrap_or(0.0)),
+            value: saturating_f32(current.get()),
+            min: saturating_f32(r.min()),
+            max: saturating_f32(r.max()),
+            step: saturating_f32(r.step().unwrap_or(0.0)),
             disabled: disabled_copy.get(),
             vertical: orientation_copy.get() == Orientation::Vertical,
             label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
@@ -203,9 +195,9 @@ pub fn NativeSlider(
                         AriaOrientation::Horizontal
                     })
                 })
-                .value_min(move || Some(clamp_f64_to_f32(range.get().min())))
-                .value_max(move || Some(clamp_f64_to_f32(range.get().max())))
-                .value_now(move || Some(clamp_f64_to_f32(current.get())))
+                .value_min(move || Some(saturating_f32(range.get().min())))
+                .value_max(move || Some(saturating_f32(range.get().max())))
+                .value_now(move || Some(saturating_f32(current.get())))
                 .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get()))),
         )
         .with(inter_props);

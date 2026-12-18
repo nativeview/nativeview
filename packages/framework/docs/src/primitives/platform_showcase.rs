@@ -56,18 +56,6 @@ pub(crate) struct ShowcaseTabOpts {
     pub compact: bool,
 }
 
-fn sanitize_scope_segment(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_owned()
-}
-
 /// Builds the segmented platform selector (`role="tablist"`) and reactive body (`live_slot` kept
 /// alive when hidden + themed `<Image>` frame when a platform tab is selected).
 ///
@@ -453,7 +441,7 @@ pub fn PlatformShowcase(
 
     let id_prefix = match scope_key
         .as_deref()
-        .map(sanitize_scope_segment)
+        .map(super::id_segment)
         .filter(|s| !s.is_empty())
     {
         Some(scope) => format!("docs-platform-showcase-{demo_id}-{scope}"),

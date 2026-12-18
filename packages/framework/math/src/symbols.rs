@@ -1,5 +1,7 @@
 //! Comprehensive Unicode symbol tables, big operators, Unicode math alphabets, and safe color validation.
 
+use nativeview_codec::hex_nibble;
+
 use crate::ast::{LimitsMode, MathFontStyle};
 
 /// Semantic category of a TeX command symbol.
@@ -519,15 +521,6 @@ pub fn parse_color_rgba(raw: &str) -> Option<(u8, u8, u8, u8)> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(trimmed))
         .map(|(_, [r, g, b, a])| (*r, *g, *b, *a))
-}
-
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 const fn hex_byte(hi: u8, lo: u8) -> Option<u8> {

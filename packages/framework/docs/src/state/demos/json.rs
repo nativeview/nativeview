@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use nativeview_codec::json::push_string;
+
 use super::{DemoCaptureEntry, DemoManifest, DemoPlatform};
 
 pub(super) fn serialize_manifest(manifest: &DemoManifest) -> String {
@@ -10,21 +12,21 @@ pub(super) fn serialize_manifest(manifest: &DemoManifest) -> String {
         if demo_idx > 0 {
             out.push(',');
         }
-        write_json_str(&mut out, demo_id);
+        push_string(&mut out, demo_id);
         out.push_str(":[");
         for (idx, entry) in entries.iter().enumerate() {
             if idx > 0 {
                 out.push(',');
             }
             out.push_str("{\"platform\":");
-            write_json_str(&mut out, entry.platform.slug());
+            push_string(&mut out, entry.platform.slug());
             if let Some(dark) = &entry.dark {
                 out.push_str(",\"dark\":");
-                write_json_str(&mut out, dark);
+                push_string(&mut out, dark);
             }
             if let Some(light) = &entry.light {
                 out.push_str(",\"light\":");
-                write_json_str(&mut out, light);
+                push_string(&mut out, light);
             }
             if entry.width > 0 {
                 let _ = write!(out, ",\"width\":{}", entry.width);
@@ -166,24 +168,6 @@ fn parse_capture_entry(
         height,
     };
     Ok(entry.has_any_capture().then_some(entry))
-}
-
-fn write_json_str(out: &mut String, s: &str) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }
 
 enum JsonVal {

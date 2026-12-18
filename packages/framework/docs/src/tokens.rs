@@ -227,22 +227,8 @@ pub fn above_indicator(style: TypedStyle) -> TypedStyle {
     style.position_relative().z_index(1)
 }
 
-/// Decorative 16px (or `px`) vector icon painted in `color`.
-pub fn icon(
-    picture: nativeview_svg::SvgPicture,
-    px: f32,
-    color: impl Fn(&Theme) -> ColorRgba + 'static,
-) -> impl View {
-    Icon::new(IconSource::Picture {
-        picture,
-        mirror_rtl: false,
-    })
-    .size(IconSize::Px(px))
-    .nv_style(move || {
-        let theme = use_theme();
-        Some(TypedStyle::new().color(color(&theme)).flex_shrink(0.0))
-    })
-}
+/// Decorative vector icon painted in a theme-derived color.
+pub use nativeview_ui::themed_icon as icon;
 
 /// Decorative vector icon painted in `color` at rest and `hover_color` when its `.group()`
 /// ancestor is hovered.

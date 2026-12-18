@@ -95,18 +95,6 @@ pub struct TabView<T: Clone + PartialEq + 'static> {
     panel: Option<Panel<T>>,
 }
 
-fn slug(label: &str) -> String {
-    let mut out = String::with_capacity(label.len());
-    for ch in label.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_owned()
-}
-
 impl<T: Clone + PartialEq + 'static> TabView<T> {
     /// A tab view reading the selection from `selected` and reporting presses to `on_select`
     /// (e.g. route-driven tabs). `label` is the tab list's accessible name.
@@ -176,7 +164,7 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
 
     /// Test id and DOM id (`aria-labelledby` target) of tab `index`.
     fn tab_id(&self, index: usize) -> String {
-        format!("{}-tab-{}", self.id, slug(&self.items[index].label))
+        format!("{}-tab-{}", self.id, super::id_segment(&self.items[index].label))
     }
 
     fn panel_id(&self) -> String {

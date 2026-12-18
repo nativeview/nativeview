@@ -1,10 +1,9 @@
 //! Reactive [`CodeEditorHandle`], [`use_code_editor`] hooks, and pluggable [`LineTokenizer`].
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_reactive::{batch, LocalSignal, Signal};
+use nativeview_reactive::{batch, Signal, StoredValue};
 
 use super::state::CodeEditorState;
 use super::tokens::{CodeEditorAction, CodeEditorConfig, CodeSelection, CodeSpan};
@@ -42,7 +41,7 @@ where
 /// `cursor_rev` revision signals so cursor movement never forces full document re-reads.
 #[derive(Clone, Copy)]
 pub struct CodeEditorHandle {
-    state: LocalSignal<Rc<RefCell<CodeEditorState>>>,
+    state: StoredValue<CodeEditorState>,
     pub(super) content_rev: Signal<u64>,
     pub(super) cursor_rev: Signal<u64>,
     pub(super) read_only: Signal<bool>,
@@ -60,9 +59,7 @@ pub fn use_code_editor_with(
 ) -> CodeEditorHandle {
     let ro = config.read_only;
     CodeEditorHandle {
-        state: LocalSignal::new(Rc::new(RefCell::new(CodeEditorState::with_config(
-            initial, config,
-        )))),
+        state: StoredValue::new(CodeEditorState::with_config(initial, config)),
         content_rev: Signal::new(0),
         cursor_rev: Signal::new(0),
         read_only: Signal::new(ro),
@@ -72,16 +69,12 @@ pub fn use_code_editor_with(
 impl CodeEditorHandle {
     #[inline]
     pub(super) fn with_state<Out>(&self, f: impl FnOnce(&CodeEditorState) -> Out) -> Out {
-        let rc = self.state.with_untracked(Rc::clone);
-        let borrowed = rc.borrow();
-        f(&borrowed)
+        self.state.with(f)
     }
 
     #[inline]
     pub(super) fn with_state_mut<Out>(&self, f: impl FnOnce(&mut CodeEditorState) -> Out) -> Out {
-        let rc = self.state.with_untracked(Rc::clone);
-        let mut borrowed = rc.borrow_mut();
-        f(&mut borrowed)
+        self.state.with_mut(f)
     }
 
     fn bump_content(&self) {

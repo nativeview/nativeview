@@ -241,3 +241,15 @@ pub fn Icon(
         })
         .with(with)
 }
+
+/// Decorative [`Icon`] of `picture` at `px` (Dynamic-Type scaled), painted in a color derived
+/// reactively from the active [`Theme`] so it follows theme polarity switches.
+pub fn themed_icon(
+    picture: impl Into<IconSource>,
+    px: f32,
+    color: impl Fn(&Theme) -> ColorRgba + 'static,
+) -> impl View {
+    Icon::new(picture.into())
+        .size(IconSize::Px(px))
+        .nv_style(move || Some(TypedStyle::new().color(color(&use_theme()))))
+}

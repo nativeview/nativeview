@@ -1,10 +1,8 @@
 //! Copyable reactive controller [`DataGridHandle`] and [`use_data_grid`] hook with fine-grained
 //! revision signals (`viewport_rev`, `selection_rev`, `layout_rev`, `sort_rev`, `scroll_seq`).
 
-use std::cell::RefCell;
-use std::rc::Rc;
 
-use nativeview_reactive::{batch, LocalSignal, Signal, StoredValue};
+use nativeview_reactive::{batch, Signal, StoredValue};
 
 use super::state::DataGridState;
 use super::types::{
@@ -17,7 +15,7 @@ use super::types::{
 /// the underlying [`nativeview_virtual_list::VirtualGrid2DController`].
 #[derive(Clone, Copy)]
 pub struct DataGridHandle {
-    state: LocalSignal<Rc<RefCell<DataGridState>>>,
+    state: StoredValue<DataGridState>,
     viewport_rev: Signal<u64>,
     selection_rev: Signal<u64>,
     layout_rev: Signal<u64>,
@@ -32,7 +30,7 @@ pub struct DataGridHandle {
 /// Allocates a scope-owned [`DataGridHandle`] initialized from `initial`.
 pub fn use_data_grid(initial: DataGridState) -> DataGridHandle {
     DataGridHandle {
-        state: LocalSignal::new(Rc::new(RefCell::new(initial))),
+        state: StoredValue::new(initial),
         viewport_rev: Signal::new(0),
         selection_rev: Signal::new(0),
         layout_rev: Signal::new(0),
@@ -53,16 +51,12 @@ fn scroll_changed(prev_x: f64, prev_y: f64, state: &DataGridState) -> bool {
 impl DataGridHandle {
     #[inline]
     pub(super) fn with_state<Out>(&self, f: impl FnOnce(&DataGridState) -> Out) -> Out {
-        let rc = self.state.with_untracked(Rc::clone);
-        let borrowed = rc.borrow();
-        f(&borrowed)
+        self.state.with(f)
     }
 
     #[inline]
     pub(super) fn with_state_mut<Out>(&self, f: impl FnOnce(&mut DataGridState) -> Out) -> Out {
-        let rc = self.state.with_untracked(Rc::clone);
-        let mut borrowed = rc.borrow_mut();
-        f(&mut borrowed)
+        self.state.with_mut(f)
     }
 
     fn bump_viewport(&self) {

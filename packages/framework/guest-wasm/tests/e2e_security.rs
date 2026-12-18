@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::{
     DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, EventBatchBuf, EventFlags,
-    GuestTickDemand, GuestTickResult, InteractionEvent, InterfaceId, NodeId, NvAsyncBytesDone,
+    TickDemand, GuestTickResult, InteractionEvent, InterfaceId, NodeId, NvAsyncBytesDone,
     NvHostCallbacks, NvMapEntry, NvModStatus, NvPropsRef, NvStrSlice, NvSurfaceToken, NvValue,
     PointerEventInput, SurfaceId, TimestampUs, METHOD_WINDOW_SET_INSPECTOR, NV_DIRECT_ABI_VERSION,
     NV_POINTER_TYPE_MOUSE, SERVICE_WINDOW,
 };
-use nativeview_engine::{RuntimeApp, TickDemand, Viewport};
+use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_guest_wasm::{GuestEngineKind, PermissionStore, WasmGuestApp, WasmGuestConfig};
 use nv_runtime::SurfaceRuntime;
 
@@ -375,7 +375,7 @@ fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEng
     let tick_after_500 = GuestTickResult {
         dirty: false,
         has_overrides: false,
-        demand: GuestTickDemand::AfterMs(500),
+        demand: TickDemand::AfterMs(500),
     }
     .pack();
     let mut tick_body = vec![0x00, 0x42];
@@ -404,7 +404,7 @@ fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEng
     let tick_ov = GuestTickResult {
         dirty: false,
         has_overrides: true,
-        demand: GuestTickDemand::NextFrame,
+        demand: TickDemand::NextFrame,
     }
     .pack();
     let mut tick_ov_body = vec![0x00, 0x42];

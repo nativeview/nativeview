@@ -64,7 +64,7 @@ pub use self::attributed_text::{
 };
 #[cfg(feature = "icons")]
 pub use self::icon::{
-    icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
+    icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
 #[cfg(feature = "date-text")]

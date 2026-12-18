@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use nativeview_abi::num::saturating_f32;
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
 pub use nativeview_stepper::{Stepper as StepperTable, StepperEvent, StepperValue};
@@ -24,15 +25,6 @@ use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
-
-#[inline]
-fn clamp_f64_to_f32(v: f64) -> f32 {
-    if !v.is_finite() {
-        return 0.0;
-    }
-    let clamped = v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
-    if clamped == 0.0 { 0.0 } else { clamped }
-}
 
 /// Native OS stepper primitive emitting a child-free [`LeafNode`] carrying `nv.stepper`.
 ///
@@ -92,12 +84,12 @@ pub fn NativeStepper(
         if !min_v.is_finite() || !max_v.is_finite() {
             (0.0_f32, 0.0_f32)
         } else {
-            normalize_stepper_bounds(clamp_f64_to_f32(min_v), clamp_f64_to_f32(max_v))
+            normalize_stepper_bounds(saturating_f32(min_v), saturating_f32(max_v))
         }
     });
     let current_f32 = CopyProp::from_derived(move || {
         let (lo, hi) = bounds.get();
-        clamp_stepper_value(clamp_f64_to_f32(value_copy.get()), lo, hi)
+        clamp_stepper_value(saturating_f32(value_copy.get()), lo, hi)
     });
 
     let mut mods = ModifierList::new();
@@ -111,7 +103,7 @@ pub fn NativeStepper(
             value: current_f32.get(),
             min: lo,
             max: hi,
-            step: normalize_stepper_step(clamp_f64_to_f32(step_copy.get())),
+            step: normalize_stepper_step(saturating_f32(step_copy.get())),
             wraps: wraps_copy.get(),
             disabled: disabled_copy.get(),
             label: a11y_label.map(Cow::into_owned).unwrap_or_default(),
@@ -133,7 +125,7 @@ pub fn NativeStepper(
                 && v.is_finite()
             {
                 let (lo, hi) = untrack(|| bounds.get());
-                let clamped = f64::from(clamp_stepper_value(clamp_f64_to_f32(v), lo, hi));
+                let clamped = f64::from(clamp_stepper_value(saturating_f32(v), lo, hi));
                 if let Some(cb) = on_change {
                     let _ = cb.try_call(clamped);
                 }
@@ -310,7 +302,7 @@ pub fn NativeStepper(
                         let next = untrack(|| {
                             let (lo, hi) = bounds.get();
                             let cur = current_f32.get();
-                            let st = normalize_stepper_step(clamp_f64_to_f32(step_copy.get()));
+                            let st = normalize_stepper_step(saturating_f32(step_copy.get()));
                             let wraps = wraps_copy.get();
                             let rtl = is_rtl.get();
                             resolve_stepper_nav_key(mapped_key, cur, lo, hi, st, wraps, rtl)
@@ -342,7 +334,7 @@ pub fn NativeStepper(
                         let next = untrack(|| {
                             let (lo, hi) = bounds.get();
                             let cur = current_f32.get();
-                            let st = normalize_stepper_step(clamp_f64_to_f32(step_copy.get()));
+                            let st = normalize_stepper_step(saturating_f32(step_copy.get()));
                             let wraps = wraps_copy.get();
                             step_stepper_value(cur, lo, hi, st, wraps, delta)
                         });

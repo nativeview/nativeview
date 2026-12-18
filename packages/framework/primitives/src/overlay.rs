@@ -3,7 +3,7 @@
 
 use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, Signal, StoredValue};
 use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
-use nativeview_view::{table_effect, AnyModifier, ModifierList, Node, Prop};
+use nativeview_view::{table_effect, AnyModifier, ControlledSignal, ModifierList, Node, Prop};
 
 /// Latched open state of an overlay, reporting `on_open_change(false)` at most once per open
 /// period across app triggers, backdrop clicks, and runtime close requests (`Escape` / Back).
@@ -67,6 +67,19 @@ impl CloseLatch {
         self.reconcile_tick
             .set(untrack(|| self.reconcile_tick.get()).wrapping_add(1));
         true
+    }
+
+    /// Drives the controlled `open` state: opening sets it (when closed); closing goes through
+    /// [`Self::close`] so it is reported once per open period.
+    pub fn set_open(self, open: &ControlledSignal<bool>, next: bool) {
+        if next {
+            if !untrack(|| open.get()) {
+                open.set(true);
+            }
+        } else {
+            let sig = open.clone();
+            let _ = self.close(move || sig.set(false));
+        }
     }
 }
 

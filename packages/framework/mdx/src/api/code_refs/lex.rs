@@ -1,6 +1,8 @@
 //! Rust lexer for code references: identifiers and ASCII punctuation, with comments, strings,
 //! char literals, lifetimes, and numbers skipped.
 
+use nativeview_codec::is_ident_byte;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tok {
     Ident,
@@ -12,10 +14,6 @@ pub(super) struct Token {
     pub tok: Tok,
     pub start: usize,
     pub end: usize,
-}
-
-fn is_ident_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
 }
 
 pub(super) fn lex(src: &str) -> Vec<Token> {

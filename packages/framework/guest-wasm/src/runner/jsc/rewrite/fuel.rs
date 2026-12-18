@@ -179,32 +179,12 @@ pub(super) fn push_name(name: &str, out: &mut Vec<u8>) {
     out.extend_from_slice(name.as_bytes());
 }
 
-pub(super) fn leb_u32(mut v: u32, out: &mut Vec<u8>) {
-    loop {
-        let mut b = (v & 0x7F) as u8;
-        v >>= 7;
-        if v != 0 {
-            b |= 0x80;
-        }
-        out.push(b);
-        if v == 0 {
-            break;
-        }
-    }
+pub(super) fn leb_u32(v: u32, out: &mut Vec<u8>) {
+    leb_u64(u64::from(v), out);
 }
 
-pub(super) fn leb_u64(mut v: u64, out: &mut Vec<u8>) {
-    loop {
-        let mut b = (v & 0x7F) as u8;
-        v >>= 7;
-        if v != 0 {
-            b |= 0x80;
-        }
-        out.push(b);
-        if v == 0 {
-            break;
-        }
-    }
+pub(super) fn leb_u64(v: u64, out: &mut Vec<u8>) {
+    out.extend_from_slice(nativeview_codec::encode_var_u64(v, &mut [0; nativeview_codec::MAX_VAR_U64_LEN]));
 }
 
 pub(super) fn leb_i64(mut v: i64, out: &mut Vec<u8>) {

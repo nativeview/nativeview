@@ -40,8 +40,7 @@ impl StageSlot {
     /// Attaches a [`crate::DemoManifest`] identifier to this stage slot.
     #[must_use]
     pub fn with_demo_id(mut self, demo_id: impl Into<String>) -> Self {
-        let s = demo_id.into();
-        self.demo_id = (!s.trim().is_empty()).then_some(s);
+        self.demo_id = crate::non_blank(demo_id);
         self
     }
 }

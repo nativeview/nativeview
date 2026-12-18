@@ -503,7 +503,7 @@ impl WebBootPlan {
         }
         if let Some(href) = self.resolved_favicon_href() {
             let escaped = escape_attr(&href);
-            let tag = match favicon_mime_type(&href) {
+            let tag = match nativeview_codec::media_type::for_url(&href).filter(|m| m.starts_with("image/")) {
                 Some(mime) => format!("<link rel=\"icon\" type=\"{mime}\" href=\"{escaped}\">"),
                 None => format!("<link rel=\"icon\" href=\"{escaped}\">"),
             };
@@ -547,26 +547,6 @@ impl WebBootPlan {
             lines.push(adaptive);
         }
         lines.join("\n")
-    }
-}
-
-fn favicon_mime_type(href: &str) -> Option<&'static str> {
-    if href
-        .get(..5)
-        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
-    {
-        return None;
-    }
-    let path = href.split(['?', '#']).next().unwrap_or(href);
-    let (_, ext) = path.rsplit_once('.')?;
-    if ext.eq_ignore_ascii_case("svg") {
-        Some("image/svg+xml")
-    } else if ext.eq_ignore_ascii_case("png") {
-        Some("image/png")
-    } else if ext.eq_ignore_ascii_case("ico") {
-        Some("image/x-icon")
-    } else {
-        None
     }
 }
 

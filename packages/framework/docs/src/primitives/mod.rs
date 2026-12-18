@@ -29,3 +29,17 @@ pub use stage::{page_stage, InteractiveStage, SplitStageLayout, STAGE_SPLIT_MIN_
 pub use surface::{SpanGrid, SpanItem, SurfaceCard};
 pub use tabs::{FilterBar, TabIndicator, TabItem, TabView};
 pub use zoom::{try_use_zoom_handoff, zoom_part_id, DocsLinkExt, ZoomHandoff, ZoomNodeExt, ZOOM_LAYOUT_GROUP};
+
+/// Lowercase ASCII `[a-z0-9-]` id segment of `label` (runs of other characters become one `-`,
+/// trimmed at both ends), for DOM / test ids derived from visible labels.
+pub(crate) fn id_segment(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_owned()
+}

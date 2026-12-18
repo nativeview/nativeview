@@ -5,7 +5,6 @@ mod imports;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
-use nativeview_abi::MAX_HOST_RPC_PAYLOAD_BYTES;
 use sha2::{Digest, Sha256};
 use wasmi::{Config, Engine, Linker, Memory, Module, Store, StoreLimitsBuilder, TrapCode, TypedFunc};
 
@@ -56,7 +55,7 @@ fn compile_or_cached_module(engine: &Engine, wasm_bytes: &[u8]) -> Result<Module
 
 use crate::error::{GuestLoadError, GuestTrapKind};
 
-use super::backend::{BackendTrap, GuestBackend};
+use super::backend::{read_guest_mem, write_guest_mem, BackendTrap, GuestBackend};
 use super::host_core::GuestHostCore;
 use super::WasmGuestLimits;
 
@@ -225,31 +224,12 @@ impl GuestBackend for WasmiBackend {
 
     #[inline]
     fn read_linear_mem(&self, ptr: u32, len: u32) -> Option<&[u8]> {
-        if len == 0 {
-            return Some(&[]);
-        }
-        if ptr == 0 || (len as usize) > MAX_HOST_RPC_PAYLOAD_BYTES {
-            return None;
-        }
-        let start = ptr as usize;
-        let end = start.checked_add(len as usize)?;
-        self.memory.data(&self.store).get(start..end)
+        read_guest_mem(self.memory.data(&self.store), ptr, len)
     }
 
     #[inline]
     fn write_linear_mem(&mut self, ptr: u32, bytes: &[u8]) -> bool {
-        if bytes.is_empty() {
-            return true;
-        }
-        let start = ptr as usize;
-        let Some(end) = start.checked_add(bytes.len()) else {
-            return false;
-        };
-        let Some(dst) = self.memory.data_mut(&mut self.store).get_mut(start..end) else {
-            return false;
-        };
-        dst.copy_from_slice(bytes);
-        true
+        write_guest_mem(self.memory.data_mut(&mut self.store), ptr, bytes)
     }
 
     fn call_abi_info(&mut self, out_ptr: u32) -> Result<u32, BackendTrap> {

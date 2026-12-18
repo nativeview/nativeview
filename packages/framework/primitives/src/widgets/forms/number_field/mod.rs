@@ -120,8 +120,7 @@ struct NumberFieldContext {
 
 impl NumberFieldContext {
     fn bump_gen(&self) {
-        let next = untrack(|| self.value_gen.get()).wrapping_add(1);
-        self.value_gen.set(next);
+        self.value_gen.with_mut(|g| *g = g.wrapping_add(1));
     }
 
     fn set_clamped(&self, next: f64) {

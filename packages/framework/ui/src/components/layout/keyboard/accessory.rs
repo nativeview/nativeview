@@ -2,6 +2,7 @@
 //! ([`AccessoryVisibility`]) coordinating [`KeyboardAccessoryInset`] for wrapped scroll/form
 //! subtrees without scroll hijacking.
 
+use nativeview_abi::num::finite_non_neg_f32;
 use nativeview_reactive::{
     create_child_scope, create_effect_in_scope, current_scope_id, in_scope,
     provide_context_in_scope, try_use_context, untrack, LocalSignal,
@@ -14,7 +15,7 @@ use nativeview_view::{
 
 use crate::components::interactive::InteractionProps;
 use super::avoiding::{
-    sanitize_inset, use_keyboard_insets, KeyboardAccessoryInset, KeyboardInsets,
+    use_keyboard_insets, KeyboardAccessoryInset, KeyboardInsets,
 };
 use super::sticky::KeyboardStickyView;
 use crate::focus::current_focused_id;
@@ -65,7 +66,7 @@ impl<V: View> View for AccessoryInsetScope<V> {
         let height_prop = self.height.into_copy();
         let compute = move || {
             let parent = parent_inset.map_or(0.0, KeyboardAccessoryInset::get);
-            parent + sanitize_inset(height_prop.get())
+            parent + finite_non_neg_f32(height_prop.get())
         };
         let initial = in_scope(effect_scope, || untrack(compute));
         let sig = LocalSignal::new_in_scope(effect_scope, initial);
@@ -132,7 +133,7 @@ pub fn KeyboardAccessoryView(
     let scoped_children = AccessoryInsetScope {
         height: Prop::Derived(Box::new(move || {
             if is_visible() {
-                sanitize_inset(accessory_height.get())
+                finite_non_neg_f32(accessory_height.get())
             } else {
                 0.0
             }

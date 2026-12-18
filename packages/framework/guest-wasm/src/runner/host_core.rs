@@ -57,7 +57,12 @@ pub(crate) trait GuestMemoryAccess {
     fn byte_len(&self) -> usize;
 
     /// Copies `len` bytes starting at `ptr` out of guest linear memory.
-    fn read_bytes(&self, ptr: u32, len: u32) -> Result<Vec<u8>, NvModStatus>;
+    fn read_bytes(&self, ptr: u32, len: u32) -> Result<Vec<u8>, NvModStatus> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        self.read_slice(ptr, len).map(<[u8]>::to_vec)
+    }
 
     /// Borrows `len` bytes starting at `ptr` from guest linear memory.
     fn read_slice(&self, ptr: u32, len: u32) -> Result<&[u8], NvModStatus>;
@@ -71,6 +76,64 @@ pub(crate) trait GuestMemoryAccess {
             return Ok(());
         }
         self.write_bytes(ptr, &val.to_le_bytes())
+    }
+}
+
+/// Byte range `ptr..ptr + len` of guest linear memory (`InvalidArg` on overflow).
+#[inline]
+pub(crate) fn guest_range(ptr: u32, len: usize) -> Result<core::ops::Range<usize>, NvModStatus> {
+    let start = ptr as usize;
+    let end = start.checked_add(len).ok_or(NvModStatus::InvalidArg)?;
+    Ok(start..end)
+}
+
+/// Zero-copy mutable linear-memory adapter over an engine's `Memory::data_and_store_mut` slice
+/// (`None` while the guest exports no memory).
+pub(crate) struct SliceMemory<'a>(pub(crate) Option<&'a mut [u8]>);
+
+impl GuestMemoryAccess for SliceMemory<'_> {
+    #[inline]
+    fn byte_len(&self) -> usize {
+        self.0.as_deref().map_or(0, <[u8]>::len)
+    }
+
+    fn read_slice(&self, ptr: u32, len: u32) -> Result<&[u8], NvModStatus> {
+        if len == 0 {
+            return Ok(&[]);
+        }
+        let data = self.0.as_deref().ok_or(NvModStatus::InternalError)?;
+        data.get(guest_range(ptr, len as usize)?).ok_or(NvModStatus::InvalidArg)
+    }
+
+    fn write_bytes(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), NvModStatus> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let data = self.0.as_deref_mut().ok_or(NvModStatus::InternalError)?;
+        let dst = data.get_mut(guest_range(ptr, bytes.len())?).ok_or(NvModStatus::InvalidArg)?;
+        dst.copy_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// Zero-copy read-only linear-memory adapter (`nv_host_log`).
+pub(crate) struct ReadOnlyMemory<'a>(pub(crate) &'a [u8]);
+
+impl GuestMemoryAccess for ReadOnlyMemory<'_> {
+    #[inline]
+    fn byte_len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn read_slice(&self, ptr: u32, len: u32) -> Result<&[u8], NvModStatus> {
+        if len == 0 {
+            return Ok(&[]);
+        }
+        self.0.get(guest_range(ptr, len as usize)?).ok_or(NvModStatus::InvalidArg)
+    }
+
+    fn write_bytes(&mut self, _ptr: u32, _bytes: &[u8]) -> Result<(), NvModStatus> {
+        Err(NvModStatus::InternalError)
     }
 }
 

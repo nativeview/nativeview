@@ -343,31 +343,24 @@ fn render_directive(directive: &DirectiveBlock, ctx: &dyn RenderContext) -> Stri
     }
 }
 
-fn str_prop<'a>(node: &'a ComponentNode, name: &str) -> Option<&'a str> {
-    match node.prop(name)? {
-        PropValue::String(s) => Some(s.as_str()),
-        _ => None,
-    }
-}
-
 fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
     let children = || render_blocks(&node.children, ctx);
     match node.name.as_str() {
         "Callout" => render_callout(
-            CalloutKind::parse(str_prop(node, "kind").unwrap_or("note")),
-            str_prop(node, "title"),
+            CalloutKind::parse(node.prop_str("kind").unwrap_or("note")),
+            node.prop_str("title"),
             &node.children,
             ctx,
         ),
-        "Tab" => labeled(str_prop(node, "label"), children()),
-        "Step" => labeled(str_prop(node, "title"), children()),
+        "Tab" => labeled(node.prop_str("label"), children()),
+        "Step" => labeled(node.prop_str("title"), children()),
         "Tabs" => children(),
-        "CodeGroup" => labeled(str_prop(node, "title"), children()),
+        "CodeGroup" => labeled(node.prop_str("title"), children()),
         "ApiTable" => labeled(
-            str_prop(node, "title"),
+            node.prop_str("title"),
             join_blocks(
                 [
-                    str_prop(node, "caption").map(escape_text).unwrap_or_default(),
+                    node.prop_str("caption").map(escape_text).unwrap_or_default(),
                     children(),
                 ]
                 .into_iter(),
@@ -383,7 +376,7 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
                 Block::Component(step) if step.name == "Step" => {
                     let marker = format!("{n}. ");
                     n += 1;
-                    let body = labeled(str_prop(step, "title"), render_blocks(&step.children, ctx));
+                    let body = labeled(step.prop_str("title"), render_blocks(&step.children, ctx));
                     list_item(&marker, marker.len(), &body)
                 }
                 other => render_block(other, ctx),
@@ -403,15 +396,15 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
         "LiveDemo" | "Demo" => join_blocks(
             [
                 ctx.demo(
-                    str_prop(node, "id").unwrap_or_default(),
-                    str_prop(node, "title"),
-                    str_prop(node, "code"),
+                    node.prop_str("id").unwrap_or_default(),
+                    node.prop_str("title"),
+                    node.prop_str("code"),
                 ),
                 children(),
             ]
             .into_iter(),
         ),
-        "ModuleBento" => ctx.bento(str_prop(node, "id").unwrap_or_default()),
+        "ModuleBento" => ctx.bento(node.prop_str("id").unwrap_or_default()),
         "PlatformShowcase" => String::new(),
         "Kbd" | "Badge" => render_inline_component(node, ctx),
         _ => children(),
@@ -420,9 +413,9 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
 
 fn render_card_node(card: &ComponentNode, ctx: &dyn RenderContext) -> String {
     render_card(
-        str_prop(card, "title").unwrap_or_default(),
-        str_prop(card, "href"),
-        str_prop(card, "description"),
+        card.prop_str("title").unwrap_or_default(),
+        card.prop_str("href"),
+        card.prop_str("description"),
         render_blocks(&card.children, ctx),
         ctx,
     )
@@ -430,9 +423,9 @@ fn render_card_node(card: &ComponentNode, ctx: &dyn RenderContext) -> String {
 
 fn render_inline_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
     match node.name.as_str() {
-        "Kbd" => code_span(str_prop(node, "keys").unwrap_or_default().trim()),
+        "Kbd" => code_span(node.prop_str("keys").unwrap_or_default().trim()),
         "Badge" => {
-            let label = str_prop(node, "label").unwrap_or_default().trim();
+            let label = node.prop_str("label").unwrap_or_default().trim();
             if label.is_empty() {
                 String::new()
             } else {

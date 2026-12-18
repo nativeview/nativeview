@@ -38,14 +38,7 @@ struct MenuContext {
 
 impl MenuContext {
     fn set_open(&self, next: bool) {
-        if next {
-            if !untrack(|| self.open.get()) {
-                self.open.set(true);
-            }
-        } else {
-            let s = self.open.clone();
-            let _ = self.latch.close(move || s.set(false));
-        }
+        self.latch.set_open(&self.open, next);
     }
 }
 

@@ -2,6 +2,7 @@
 //! [`use_effective_bottom_inset`]), [`KeyboardAccessoryInset`] coordination context, and
 //! [`KeyboardAvoidingView`] layout container built directly on `nativeview_interop::traits::use_trait`.
 
+use nativeview_abi::num::finite_non_neg_f32;
 use nativeview_abi::EdgeInsets;
 pub use nativeview_interop::traits::{
     effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets, SafeAreaEdges, SafeAreaInsets,
@@ -14,16 +15,6 @@ use nativeview_view::{
 };
 
 use crate::components::layout::safe_area::use_safe_area_insets;
-
-/// Clamps non-finite or negative inset values to `0.0`.
-#[inline]
-pub(crate) fn sanitize_inset(value: f32) -> f32 {
-    if value.is_finite() && value > 0.0 {
-        value
-    } else {
-        0.0
-    }
-}
 
 /// Reactive context carrying the vertical height (in logical points/dp) reserved at the bottom of
 /// the viewport by an enclosing [`crate::KeyboardAccessoryView`].
@@ -44,7 +35,7 @@ impl KeyboardAccessoryInset {
     /// Reads the current sanitized accessory height (`>= 0.0`, finite) reactively.
     #[inline]
     pub fn get(self) -> f32 {
-        sanitize_inset(self.height.get())
+        finite_non_neg_f32(self.height.get())
     }
 
     /// Returns the underlying reactive signal.
@@ -116,7 +107,7 @@ pub fn KeyboardAvoidingView(
             } else {
                 0.0
             };
-            let extra = sanitize_inset(extra_bottom_padding.get());
+            let extra = finite_non_neg_f32(extra_bottom_padding.get());
             let accessory = use_keyboard_accessory_inset();
             let bottom = effective_bottom_inset(safe_bottom, keyboard) + accessory + extra;
 

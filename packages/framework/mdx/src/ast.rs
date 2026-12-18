@@ -401,6 +401,14 @@ impl ComponentNode {
     pub fn prop(&self, name: &str) -> Option<&PropValue> {
         self.props.iter().find(|p| p.name == name).map(|p| &p.value)
     }
+
+    /// The string value of prop `name` (`None` when absent or not a string).
+    pub fn prop_str(&self, name: &str) -> Option<&str> {
+        match self.prop(name)? {
+            PropValue::String(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
 }
 
 /// Block-level AST node.

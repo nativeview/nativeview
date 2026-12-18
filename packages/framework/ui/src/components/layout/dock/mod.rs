@@ -13,11 +13,9 @@ pub use state::{
     DockZone, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
 };
 
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use nativeview_codec::CodecError;
-use nativeview_reactive::{batch, untrack, Callback, LocalSignal, Memo, Signal};
+use nativeview_reactive::{batch, untrack, Callback, Memo, Signal, StoredValue};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_view::{
@@ -33,7 +31,7 @@ use view::{render_node, DockRenderCtx};
 /// (`structure_rev`, `ratio_rev`, `tab_rev`, `maximize_rev`) so divider drags, tab switches, and
 /// group maximize/restore never remount sibling panels.
 pub struct DockHandle<K: Clone + Eq + 'static> {
-    state: LocalSignal<Rc<RefCell<DockTreeState<K>>>>,
+    state: StoredValue<DockTreeState<K>>,
     structure_rev: Signal<u64>,
     ratio_rev: Signal<u64>,
     tab_rev: Signal<u64>,
@@ -52,7 +50,7 @@ impl<K: Clone + Eq + 'static> Clone for DockHandle<K> {
 /// Allocates a scope-owned [`DockHandle<K>`] initialized from `initial`.
 pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> DockHandle<K> {
     DockHandle {
-        state: LocalSignal::new(Rc::new(RefCell::new(initial))),
+        state: StoredValue::new(initial),
         structure_rev: Signal::new(0),
         ratio_rev: Signal::new(0),
         tab_rev: Signal::new(0),
@@ -63,16 +61,12 @@ pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> Doc
 impl<K: Clone + Eq + 'static> DockHandle<K> {
     #[inline]
     fn with_state<Out>(&self, f: impl FnOnce(&DockTreeState<K>) -> Out) -> Out {
-        let rc = self.state.with_untracked(Rc::clone);
-        let borrowed = rc.borrow();
-        f(&borrowed)
+        self.state.with(f)
     }
 
     #[inline]
     fn with_state_mut<Out>(&self, f: impl FnOnce(&mut DockTreeState<K>) -> Out) -> Out {
-        let rc = self.state.with_untracked(Rc::clone);
-        let mut borrowed = rc.borrow_mut();
-        f(&mut borrowed)
+        self.state.with_mut(f)
     }
 
     fn bump_structure(&self) {

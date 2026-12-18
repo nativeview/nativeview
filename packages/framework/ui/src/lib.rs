@@ -335,7 +335,7 @@ pub use components::{DateText, DateTextMode};
 pub use components::{Gauge, GaugeStyle};
 #[cfg(feature = "icons")]
 pub use components::{
-    icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
+    icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
 #[cfg(feature = "image")]

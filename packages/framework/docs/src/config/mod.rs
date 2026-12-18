@@ -76,8 +76,7 @@ impl DocsNavSection {
     /// Scope the left sidebar to the top-level folder matching `slug` whenever this section is
     /// active, and hide that folder from unscoped documentation sections.
     pub fn with_sidebar_root(mut self, slug: impl Into<String>) -> Self {
-        let s = slug.into();
-        self.sidebar_root_slug = (!s.trim().is_empty()).then_some(s);
+        self.sidebar_root_slug = crate::non_blank(slug);
         self
     }
 
@@ -244,8 +243,7 @@ impl DocsSiteConfig {
 
     /// Sets the Cargo package of the site's native app for the workbench run commands.
     pub fn with_native_package(mut self, package: impl Into<String>) -> Self {
-        let s = package.into();
-        self.native_package = (!s.trim().is_empty()).then_some(s);
+        self.native_package = crate::non_blank(package);
         self
     }
 
@@ -283,15 +281,13 @@ impl DocsSiteConfig {
 
     /// Sets the optional GitHub repository URL shown in the navbar.
     pub fn with_github_repo(mut self, url: impl Into<String>) -> Self {
-        let s = url.into();
-        self.github_repo_url = (!s.trim().is_empty()).then_some(s);
+        self.github_repo_url = crate::non_blank(url);
         self
     }
 
     /// Sets the optional base URL for "Edit this page" footer links.
     pub fn with_edit_base_url(mut self, url: impl Into<String>) -> Self {
-        let s = url.into();
-        self.edit_base_url = (!s.trim().is_empty()).then_some(s);
+        self.edit_base_url = crate::non_blank(url);
         self
     }
 

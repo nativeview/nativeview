@@ -279,15 +279,7 @@ impl<R: Routable> Navigator<R> {
         slots: Option<&ServiceSlots>,
         on_unmatched: impl FnMut(&UnmatchedDeepLink) -> Option<R>,
     ) -> usize {
-        drain_matching_routes_with_fallback::<R>(
-            config,
-            host,
-            slots,
-            |r| {
-                let _ = self.apply_deep_link(r);
-            },
-            on_unmatched,
-        )
+        drain_deep_links_with_fallback(config, host, slots, |r| self.apply_deep_link(r), on_unmatched)
     }
 
     /// Opens `route` inside the isolated modal overlay stack.
@@ -480,15 +472,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         slots: Option<&ServiceSlots>,
         on_unmatched: impl FnMut(&UnmatchedDeepLink) -> Option<R>,
     ) -> usize {
-        drain_matching_routes_with_fallback::<R>(
-            config,
-            host,
-            slots,
-            |r| {
-                let _ = self.apply_deep_link(r);
-            },
-            on_unmatched,
-        )
+        drain_deep_links_with_fallback(config, host, slots, |r| self.apply_deep_link(r), on_unmatched)
     }
 }
 
@@ -501,6 +485,24 @@ fn drain_deep_links_into<R: Routable, T>(
     drain_matching_routes::<R>(config, host, slots, |route| {
         let _ = apply(route);
     })
+}
+
+fn drain_deep_links_with_fallback<R: Routable, T>(
+    config: &DeepLinkConfig,
+    host: Option<&DirectHostHandle>,
+    slots: Option<&ServiceSlots>,
+    mut apply: impl FnMut(R) -> T,
+    on_unmatched: impl FnMut(&UnmatchedDeepLink) -> Option<R>,
+) -> usize {
+    drain_matching_routes_with_fallback::<R>(
+        config,
+        host,
+        slots,
+        |route| {
+            let _ = apply(route);
+        },
+        on_unmatched,
+    )
 }
 
 /// Returns the [`Navigator<R>`] from the nearest enclosing [`RouterProvider`] or [`Tabs`].

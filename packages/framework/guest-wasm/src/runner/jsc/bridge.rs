@@ -183,13 +183,6 @@ impl GuestMemoryAccess for JscLinearMemView {
         self.len
     }
 
-    fn read_bytes(&self, ptr: u32, len: u32) -> Result<Vec<u8>, NvModStatus> {
-        if len == 0 {
-            return Ok(Vec::new());
-        }
-        self.read_slice(ptr, len).map(<[u8]>::to_vec)
-    }
-
     fn read_slice(&self, ptr: u32, len: u32) -> Result<&[u8], NvModStatus> {
         if len == 0 {
             return Ok(&[]);
