@@ -67,6 +67,7 @@ impl Capability {
 /// Stored per-(origin, capability) authorization decision.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
+#[repr_enum(fallback = Prompt)]
 pub enum PermissionDecision {
     /// No decision recorded yet (host must prompt before granting).
     Prompt = 0,
@@ -74,19 +75,6 @@ pub enum PermissionDecision {
     Granted = 1,
     /// Explicitly denied for this origin.
     Denied = 2,
-}
-
-impl PermissionDecision {
-    const fn to_byte(self) -> u8 {
-        self as u8
-    }
-
-    const fn from_byte(b: u8) -> Self {
-        match Self::try_from_u8(b) {
-            Some(d) => d,
-            None => Self::Prompt,
-        }
-    }
 }
 
 /// Report returned by [`PermissionStore::clear_origin_data`].
@@ -261,7 +249,7 @@ impl PermissionStore {
             self.enqueue_write(KvWriteOp::Put {
                 namespace: NS_PERMISSIONS,
                 key,
-                val: vec![decision.to_byte()],
+                val: vec![decision.as_u8()],
             });
         }
         drop(guard);
@@ -424,7 +412,7 @@ fn load_permission_cache(kv: &mut KvStoreManager) -> PermissionCache {
             let Some(cap) = Capability::from_key(cap_key) else {
                 continue;
             };
-            let decision = PermissionDecision::from_byte(entry.value[0]);
+            let decision = PermissionDecision::from_u8(entry.value[0]);
             if decision != PermissionDecision::Prompt {
                 cache
                     .decisions

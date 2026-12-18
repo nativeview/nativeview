@@ -15,6 +15,7 @@ pub const MAX_LOG_RECORDS: usize = 512;
 /// Severity level emitted by a guest via `nv_host_log(level, ptr, len)`.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
+#[repr_enum(fallback = Debug)]
 pub enum GuestLogLevel {
     /// `NV_HOST_LOG_ERROR` (`0`).
     Error = 0,
@@ -24,18 +25,6 @@ pub enum GuestLogLevel {
     Info = 2,
     /// `NV_HOST_LOG_DEBUG` (`3`).
     Debug = 3,
-}
-
-impl GuestLogLevel {
-    /// Converts a raw `nv_host_log` level discriminant into [`GuestLogLevel`].
-    #[must_use]
-    #[inline]
-    pub const fn from_raw(raw: u32) -> Self {
-        match Self::try_from_u32(raw) {
-            Some(level) => level,
-            None => Self::Debug,
-        }
-    }
 }
 
 /// One bounded UTF-8 console record captured from `nv_host_log`.

@@ -8,19 +8,7 @@ use nativeview_view::{component, AnyView, ChildrenFn, ModifierList, OptProp, Opt
 use super::dialog;
 
 /// Edge of the viewport from which a [`Root`] sheet slides in.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum SheetSide {
-    /// Slides in from the trailing/right edge.
-    #[default]
-    Right = 0,
-    /// Slides in from the leading/left edge.
-    Left = 1,
-    /// Slides in from the top edge.
-    Top = 2,
-    /// Slides in from the bottom edge.
-    Bottom = 3,
-}
+pub use nativeview_tables::tables::Side as SheetSide;
 
 #[derive(Clone, Copy)]
 struct SheetSideContext(SheetSide);
@@ -36,7 +24,7 @@ pub fn use_sheet_side() -> SheetSide {
 pub fn Root(
     #[prop(default)] open: OptProp<bool>,
     #[prop(default = false)] default_open: bool,
-    #[prop(default)] side: SheetSide,
+    #[prop(default = SheetSide::Right)] side: SheetSide,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = true)] close_on_backdrop: Prop<bool>,

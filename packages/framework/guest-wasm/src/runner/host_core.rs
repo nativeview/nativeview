@@ -406,7 +406,7 @@ pub(crate) fn handle_nv_host_log(
     core.logs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(GuestLogLevel::from_raw(level), monotonic_ms, slice);
+        .push(GuestLogLevel::from_u32(level), monotonic_ms, slice);
 }
 
 /// Writes a synchronous reply into guest linear memory, stashing overflow replies for

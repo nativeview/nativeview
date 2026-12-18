@@ -103,7 +103,7 @@ pub mod symbols;
 pub mod view;
 
 pub use ast::{
-    AccentKind, DiagnosticSeverity, LimitsMode, MathDiagnostic, MathDisplayMode, MathFontStyle,
+    AccentKind, MathDiagnosticSeverity, LimitsMode, MathDiagnostic, MathDisplayMode, MathFontStyle,
     MathNode, MathSpace, MatrixEnv, ParseResult, MAX_INPUT_BYTES, MAX_MATH_DEPTH, MAX_MATRIX_COLS,
     MAX_MATRIX_ROWS, MAX_TOKENS,
 };

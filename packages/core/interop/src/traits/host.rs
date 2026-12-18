@@ -68,9 +68,9 @@ mod tests {
     fn toolkit_values_are_the_abi_constants() {
         for (i, tk) in HostToolkit::ALL.into_iter().enumerate() {
             assert_eq!(tk as u8 as usize, i);
-            assert_eq!(HostToolkit::from_raw(i as u32), Some(tk));
+            assert_eq!(HostToolkit::try_from_u8(i as u8), Some(tk));
         }
-        assert_eq!(HostToolkit::from_raw(HostToolkit::ALL.len() as u32), None);
-        assert_eq!(HostToolkit::from_raw(u32::MAX), None);
+        assert_eq!(HostToolkit::try_from_u8(HostToolkit::ALL.len() as u8), None);
+        assert_eq!(HostToolkit::try_from_u8(u8::MAX), None);
     }
 }

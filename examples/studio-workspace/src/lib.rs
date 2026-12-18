@@ -89,7 +89,7 @@ pub use ui::islands::{
     TOPIC_WORKSPACE_SYNC,
 };
 pub use ui::palette::{
-    CommandPaletteAction, CommandPaletteItem, CommandPaletteState, PaletteHostEffect,
+    StudioPaletteAction, CommandPaletteItem, CommandPaletteState, PaletteHostEffect,
     build_palette_items, filter_palette_items, fuzzy_score,
 };
 pub use virtual_list::{

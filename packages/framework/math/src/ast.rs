@@ -159,7 +159,7 @@ impl MathSpace {
 
 /// Severity of a non-fatal parse diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DiagnosticSeverity {
+pub enum MathDiagnosticSeverity {
     /// Recoverable issue where parsing continued with a fallback node.
     Warning,
     /// Structural syntax or safety-limit error recovered gracefully.
@@ -172,7 +172,7 @@ pub struct MathDiagnostic {
     /// Byte offset in the input TeX string.
     pub offset: usize,
     /// Severity level.
-    pub severity: DiagnosticSeverity,
+    pub severity: MathDiagnosticSeverity,
     /// Human-readable description of the syntax or limit issue.
     pub message: String,
 }

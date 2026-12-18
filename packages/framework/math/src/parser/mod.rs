@@ -3,7 +3,7 @@
 mod commands;
 
 use crate::ast::{
-    DiagnosticSeverity, LimitsMode, MathDiagnostic, MathNode, MathSpace, ParseResult,
+    MathDiagnosticSeverity, LimitsMode, MathDiagnostic, MathNode, MathSpace, ParseResult,
     MAX_INPUT_BYTES, MAX_MATH_DEPTH,
 };
 use crate::lexer::{tokenize, Token, TokenKind};
@@ -41,7 +41,7 @@ fn truncate_input<'a>(input: &'a str, diagnostics: &mut Vec<MathDiagnostic>) -> 
     }
     diagnostics.push(MathDiagnostic {
         offset: MAX_INPUT_BYTES,
-        severity: DiagnosticSeverity::Error,
+        severity: MathDiagnosticSeverity::Error,
         message: format!(
             "input exceeded maximum length of {MAX_INPUT_BYTES} bytes and was truncated"
         ),
@@ -134,7 +134,7 @@ impl<'a> Parser<'a> {
     pub(super) fn warn(&mut self, offset: usize, message: impl Into<String>) {
         self.diagnostics.push(MathDiagnostic {
             offset,
-            severity: DiagnosticSeverity::Warning,
+            severity: MathDiagnosticSeverity::Warning,
             message: message.into(),
         });
     }
@@ -142,7 +142,7 @@ impl<'a> Parser<'a> {
     pub(super) fn err(&mut self, offset: usize, message: impl Into<String>) {
         self.diagnostics.push(MathDiagnostic {
             offset,
-            severity: DiagnosticSeverity::Error,
+            severity: MathDiagnosticSeverity::Error,
             message: message.into(),
         });
     }

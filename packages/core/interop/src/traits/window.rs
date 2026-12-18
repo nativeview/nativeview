@@ -48,7 +48,7 @@ pub fn decode_safe_area_insets_payload(payload: &[u8]) -> Option<SafeAreaInsets>
 /// is unknown).
 pub fn decode_host_environment_payload(payload: &[u8]) -> Option<(HostToolkit, RealizedTables)> {
     let env = HostEnvironmentRef::parse(payload)?;
-    let toolkit = HostToolkit::from_raw(env.host_toolkit)?;
+    let toolkit = u8::try_from(env.host_toolkit).ok().and_then(HostToolkit::try_from_u8)?;
     Some((toolkit, RealizedTables::from_keys(env.table_keys())))
 }
 

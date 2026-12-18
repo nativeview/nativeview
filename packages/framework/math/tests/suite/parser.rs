@@ -2,7 +2,7 @@
 
 use nativeview_math::{
     apply_unicode_math_alphabet, parse_color_rgba, parse_math, validate_color, AccentKind,
-    DiagnosticSeverity, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace,
+    MathDiagnosticSeverity, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace,
     MatrixEnv, MAX_INPUT_BYTES, MAX_MATH_DEPTH,
 };
 
@@ -261,7 +261,7 @@ fn gracefully_recovers_from_malformed_and_adversarial_inputs() {
         deep_res
             .diagnostics
             .iter()
-            .any(|d| d.severity == DiagnosticSeverity::Error),
+            .any(|d| d.severity == MathDiagnosticSeverity::Error),
         "expected depth limit error diagnostic"
     );
 
@@ -272,7 +272,7 @@ fn gracefully_recovers_from_malformed_and_adversarial_inputs() {
         huge_res
             .diagnostics
             .iter()
-            .any(|d| d.severity == DiagnosticSeverity::Error),
+            .any(|d| d.severity == MathDiagnosticSeverity::Error),
         "expected size/token limit error diagnostic"
     );
 }
@@ -299,7 +299,7 @@ fn depth_limit_guards_text_textcolor_color_frac_sqrt_and_braces() {
         assert!(
             res.diagnostics
                 .iter()
-                .any(|d| d.severity == DiagnosticSeverity::Error && d.message.contains("depth")),
+                .any(|d| d.severity == MathDiagnosticSeverity::Error && d.message.contains("depth")),
             "case {idx} must emit depth error diagnostic, got: {:?}",
             res.diagnostics
         );
@@ -313,7 +313,7 @@ fn raw_brace_arg_cannot_bypass_max_input_bytes() {
     assert!(
         res.diagnostics
             .iter()
-            .any(|d| d.severity == DiagnosticSeverity::Error),
+            .any(|d| d.severity == MathDiagnosticSeverity::Error),
         "expected truncation error diagnostic"
     );
     match res.ast {

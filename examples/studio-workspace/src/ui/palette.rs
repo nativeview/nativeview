@@ -43,7 +43,7 @@ pub enum PaletteHostEffect {
 
 /// Executable action represented by one Command Palette row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommandPaletteAction {
+pub enum StudioPaletteAction {
     SelectView(ActiveView),
     CycleTask(u32),
     SetAccent(AccentTheme),
@@ -62,7 +62,7 @@ pub struct CommandPaletteItem {
     pub category: &'static str,
     pub label: String,
     pub subtitle: String,
-    pub action: CommandPaletteAction,
+    pub action: StudioPaletteAction,
 }
 
 /// Re-export canonical zero-allocation [`nativeview_ui::fuzzy_score`].
@@ -115,7 +115,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
             category: "VIEW",
             label: label.into(),
             subtitle: sub.into(),
-            action: CommandPaletteAction::SelectView(view),
+            action: StudioPaletteAction::SelectView(view),
         });
     }
 
@@ -125,7 +125,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
             category: "TASK",
             label: format!("{} {}", task.key, task.title),
             subtitle: format!("{} | {} | {}", task.status.label(), task.assignee, task.tag),
-            action: CommandPaletteAction::CycleTask(task.id),
+            action: StudioPaletteAction::CycleTask(task.id),
         });
     }
 
@@ -140,7 +140,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
             category: "ACCENT",
             label: format!("Accent: {}", accent.label()),
             subtitle: format!("Switch the Studio accent to {}", accent.label()),
-            action: CommandPaletteAction::SetAccent(accent),
+            action: StudioPaletteAction::SetAccent(accent),
         });
     }
 
@@ -150,7 +150,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
             category: "LAYOUT",
             label: format!("Layout Engine: {}", engine.label()),
             subtitle: engine.readout_label().into(),
-            action: CommandPaletteAction::SetLayoutEngine(engine),
+            action: StudioPaletteAction::SetLayoutEngine(engine),
         });
     }
 
@@ -166,7 +166,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
                 snap.active_view.title(),
                 snap.studio.accent.label()
             ),
-            action: CommandPaletteAction::ScrubSnapshot(idx),
+            action: StudioPaletteAction::ScrubSnapshot(idx),
         });
     }
 
@@ -175,7 +175,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
         category: "LINK",
         label: "Open NV Docs".into(),
         subtitle: "Open native-view-engine documentation in external browser".into(),
-        action: CommandPaletteAction::OpenExternalUrl(STUDIO_EXTERNAL_DOCS_URL),
+        action: StudioPaletteAction::OpenExternalUrl(STUDIO_EXTERNAL_DOCS_URL),
     });
     #[cfg(feature = "filesystem")]
     {
@@ -183,13 +183,13 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
             category: "FILE",
             label: "Import .md".into(),
             subtitle: "Import a local Markdown file into Docs".into(),
-            action: CommandPaletteAction::ImportMarkdown,
+            action: StudioPaletteAction::ImportMarkdown,
         });
         items.push(CommandPaletteItem {
             category: "FILE",
             label: "Save .md".into(),
             subtitle: "Save active document as a Markdown file".into(),
-            action: CommandPaletteAction::SaveMarkdown,
+            action: StudioPaletteAction::SaveMarkdown,
         });
     }
 
@@ -222,45 +222,45 @@ pub fn filter_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
     scored.into_iter().map(|(_, _, item)| item).collect()
 }
 
-/// Applies one chosen [`CommandPaletteAction`] to [`WorkspaceState`] and closes the palette,
+/// Applies one chosen [`StudioPaletteAction`] to [`WorkspaceState`] and closes the palette,
 /// returning any host-side [`PaletteHostEffect`] for the caller to run via `use_direct_host()`.
 pub fn execute_palette_action(
     state: &mut WorkspaceState,
-    action: CommandPaletteAction,
+    action: StudioPaletteAction,
 ) -> Option<PaletteHostEffect> {
     state.palette.open = false;
     state.palette.query.clear();
     state.palette.selected = 0;
 
     match action {
-        CommandPaletteAction::SelectView(view) => {
+        StudioPaletteAction::SelectView(view) => {
             state.select_view(view);
             None
         }
-        CommandPaletteAction::CycleTask(task_id) => {
+        StudioPaletteAction::CycleTask(task_id) => {
             if state.current.active_view != ActiveView::Board {
                 state.select_view(ActiveView::Board);
             }
             state.cycle_task_status(task_id);
             None
         }
-        CommandPaletteAction::SetAccent(accent) => {
+        StudioPaletteAction::SetAccent(accent) => {
             state.set_accent(accent);
             None
         }
-        CommandPaletteAction::SetLayoutEngine(mode) => {
+        StudioPaletteAction::SetLayoutEngine(mode) => {
             state.set_layout_engine(mode);
             None
         }
-        CommandPaletteAction::ScrubSnapshot(idx) => {
+        StudioPaletteAction::ScrubSnapshot(idx) => {
             state.scrub_to(idx);
             None
         }
-        CommandPaletteAction::OpenExternalUrl(url) => Some(PaletteHostEffect::OpenExternalUrl(url)),
+        StudioPaletteAction::OpenExternalUrl(url) => Some(PaletteHostEffect::OpenExternalUrl(url)),
         #[cfg(feature = "filesystem")]
-        CommandPaletteAction::ImportMarkdown => Some(PaletteHostEffect::ImportMarkdown),
+        StudioPaletteAction::ImportMarkdown => Some(PaletteHostEffect::ImportMarkdown),
         #[cfg(feature = "filesystem")]
-        CommandPaletteAction::SaveMarkdown => Some(PaletteHostEffect::SaveMarkdown),
+        StudioPaletteAction::SaveMarkdown => Some(PaletteHostEffect::SaveMarkdown),
     }
 }
 

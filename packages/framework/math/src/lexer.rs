@@ -1,6 +1,6 @@
 //! Bounded LaTeX math tokenizer.
 
-use crate::ast::{DiagnosticSeverity, MathDiagnostic, MAX_INPUT_BYTES, MAX_TOKENS};
+use crate::ast::{MathDiagnosticSeverity, MathDiagnostic, MAX_INPUT_BYTES, MAX_TOKENS};
 
 /// Token emitted by the LaTeX math lexer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub(crate) fn tokenize<'a>(
     let slice = if input.len() > MAX_INPUT_BYTES {
         diagnostics.push(MathDiagnostic {
             offset: MAX_INPUT_BYTES,
-            severity: DiagnosticSeverity::Error,
+            severity: MathDiagnosticSeverity::Error,
             message: format!(
                 "input exceeded maximum length of {MAX_INPUT_BYTES} bytes and was truncated"
             ),
@@ -69,7 +69,7 @@ pub(crate) fn tokenize<'a>(
         if tokens.len() >= MAX_TOKENS {
             diagnostics.push(MathDiagnostic {
                 offset: i,
-                severity: DiagnosticSeverity::Error,
+                severity: MathDiagnosticSeverity::Error,
                 message: format!("input exceeded maximum token limit of {MAX_TOKENS}"),
             });
             break;
@@ -127,7 +127,7 @@ pub(crate) fn tokenize<'a>(
                 if i >= bytes.len() {
                     diagnostics.push(MathDiagnostic {
                         offset: start,
-                        severity: DiagnosticSeverity::Warning,
+                        severity: MathDiagnosticSeverity::Warning,
                         message: "trailing backslash at end of input".to_owned(),
                     });
                     break;

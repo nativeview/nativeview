@@ -19,7 +19,7 @@ const CURVE_WINDOW_S: f32 = 1.1;
 
 /// Built-in [`SpringSpec`] presets offered in the stage's segmented selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpringPreset {
+pub(crate) enum SpringPreset {
     Snappy,
     Gentle,
     Bouncy,

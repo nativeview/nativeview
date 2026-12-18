@@ -50,61 +50,52 @@ pub enum DeviceFormFactor {
 
 /// Native rendering or embedding host toolkit backing the surface.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum HostToolkit {
     /// Native View Engine GPU Skia renderer.
-    Skia = NV_HOST_TOOLKIT_SKIA as u8,
+    Skia = 0,
     /// macOS AppKit host.
-    AppKit = NV_HOST_TOOLKIT_APPKIT as u8,
+    AppKit = 1,
     /// iOS / tvOS UIKit host.
-    UiKit = NV_HOST_TOOLKIT_UIKIT as u8,
+    UiKit = 2,
     /// Windows Win32 host.
-    Win32 = NV_HOST_TOOLKIT_WIN32 as u8,
+    Win32 = 3,
     /// Windows WinUI / Fabric host.
-    WinUiFabric = NV_HOST_TOOLKIT_WINUI_FABRIC as u8,
+    WinUiFabric = 4,
     /// Android Jetpack Compose host.
-    AndroidCompose = NV_HOST_TOOLKIT_ANDROID_COMPOSE as u8,
+    AndroidCompose = 5,
     /// Android classic View system host.
-    AndroidViews = NV_HOST_TOOLKIT_ANDROID_VIEWS as u8,
+    AndroidViews = 6,
     /// Qt Widgets / Quick host.
-    Qt = NV_HOST_TOOLKIT_QT as u8,
+    Qt = 7,
     /// GTK4 Linux host.
-    Gtk = NV_HOST_TOOLKIT_GTK as u8,
+    Gtk = 8,
     /// Apple SwiftUI host.
-    SwiftUi = NV_HOST_TOOLKIT_SWIFTUI as u8,
+    SwiftUi = 9,
     /// Flutter engine host.
-    Flutter = NV_HOST_TOOLKIT_FLUTTER as u8,
+    Flutter = 10,
     /// Browser DOM host.
-    WebDom = NV_HOST_TOOLKIT_WEB_DOM as u8,
+    WebDom = 11,
     /// Headless / offscreen test host.
     #[default]
-    Headless = NV_HOST_TOOLKIT_HEADLESS as u8,
+    Headless = 12,
 }
 
-impl HostToolkit {
-    /// Every toolkit, in `NV_HOST_TOOLKIT_*` order.
-    pub const ALL: [Self; 13] = [
-        Self::Skia,
-        Self::AppKit,
-        Self::UiKit,
-        Self::Win32,
-        Self::WinUiFabric,
-        Self::AndroidCompose,
-        Self::AndroidViews,
-        Self::Qt,
-        Self::Gtk,
-        Self::SwiftUi,
-        Self::Flutter,
-        Self::WebDom,
-        Self::Headless,
-    ];
-
-    /// The toolkit for an `NV_HOST_TOOLKIT_*` value (`None` for unknown values).
-    #[inline]
-    pub const fn from_raw(raw: u32) -> Option<Self> {
-        if raw < Self::ALL.len() as u32 { Some(Self::ALL[raw as usize]) } else { None }
-    }
-}
+const _: () = {
+    assert!(HostToolkit::Skia as u32 == NV_HOST_TOOLKIT_SKIA);
+    assert!(HostToolkit::AppKit as u32 == NV_HOST_TOOLKIT_APPKIT);
+    assert!(HostToolkit::UiKit as u32 == NV_HOST_TOOLKIT_UIKIT);
+    assert!(HostToolkit::Win32 as u32 == NV_HOST_TOOLKIT_WIN32);
+    assert!(HostToolkit::WinUiFabric as u32 == NV_HOST_TOOLKIT_WINUI_FABRIC);
+    assert!(HostToolkit::AndroidCompose as u32 == NV_HOST_TOOLKIT_ANDROID_COMPOSE);
+    assert!(HostToolkit::AndroidViews as u32 == NV_HOST_TOOLKIT_ANDROID_VIEWS);
+    assert!(HostToolkit::Qt as u32 == NV_HOST_TOOLKIT_QT);
+    assert!(HostToolkit::Gtk as u32 == NV_HOST_TOOLKIT_GTK);
+    assert!(HostToolkit::SwiftUi as u32 == NV_HOST_TOOLKIT_SWIFTUI);
+    assert!(HostToolkit::Flutter as u32 == NV_HOST_TOOLKIT_FLUTTER);
+    assert!(HostToolkit::WebDom as u32 == NV_HOST_TOOLKIT_WEB_DOM);
+    assert!(HostToolkit::Headless as u32 == NV_HOST_TOOLKIT_HEADLESS);
+};
 
 
 /// Responsive layout breakpoint class (horizontal or vertical).
