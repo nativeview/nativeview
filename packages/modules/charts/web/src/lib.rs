@@ -234,7 +234,7 @@ impl WebTableSystem for ChartWebSystem {
         }
     }
 
-    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
+    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) -> bool {
         Self::render_svg(store, node, out)
     }
 

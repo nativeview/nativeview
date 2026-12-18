@@ -334,7 +334,7 @@ impl WebStoreRenderer {
                 && self
                     .registry
                     .find_map_in_mask(inner_mask, |sys| {
-                        sys.write_ssr_inner(store, node, out).then_some(())
+                        sys.write_ssr_inner(store, node, id_scope, out).then_some(())
                     })
                     .is_some()
         };

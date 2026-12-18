@@ -47,7 +47,7 @@ fn ssr_plugin_inner_html_emits_xxh64_hash_and_skips_redundant_writes() {
         fn slot(&self) -> TableSlot {
             DebugId::slot()
         }
-        fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
+        fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) -> bool {
             let Some(row) = store.try_row::<DebugId>(node) else {
                 return false;
             };

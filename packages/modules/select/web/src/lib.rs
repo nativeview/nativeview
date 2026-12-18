@@ -292,7 +292,7 @@ impl WebTableSystem for SelectWebSystem {
         }
     }
 
-    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
+    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) -> bool {
         if has_visual_children(store, node) {
             return false;
         }

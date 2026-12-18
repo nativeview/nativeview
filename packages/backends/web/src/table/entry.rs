@@ -20,7 +20,7 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     #[cfg(feature = "ssr")]
     fn write_ssr_attrs_for_tag(&self, store: &NodeStore, node: NodeId, tag: &str, id_scope: Option<&str>, out: &mut String);
     #[cfg(any(feature = "ssr", all(feature = "hydrate", target_arch = "wasm32")))]
-    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool;
+    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) -> bool;
     #[cfg(feature = "ssr")]
     fn write_ssr_text(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool;
     fn tracked_events_word(&self) -> Option<u8>;
@@ -72,7 +72,7 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[cfg(feature = "ssr")]
     #[inline] fn write_ssr_attrs_for_tag(&self, store: &NodeStore, node: NodeId, tag: &str, id_scope: Option<&str>, out: &mut String) { <S as WebTableSystem>::write_ssr_attrs_for_tag(self, store, node, tag, id_scope, out) }
     #[cfg(any(feature = "ssr", all(feature = "hydrate", target_arch = "wasm32")))]
-    #[inline] fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool { <S as WebTableSystem>::write_ssr_inner(self, store, node, out) }
+    #[inline] fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) -> bool { <S as WebTableSystem>::write_ssr_inner(self, store, node, id_scope, out) }
     #[cfg(feature = "ssr")]
     #[inline] fn write_ssr_text(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool { <S as WebTableSystem>::write_ssr_text(self, store, node, out) }
     #[inline] fn tracked_events_word(&self) -> Option<u8> { <S as WebTableSystem>::tracked_events_word(self) }

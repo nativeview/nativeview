@@ -236,7 +236,7 @@ impl WebTableSystem for GaugeWebSystem {
         }
     }
 
-    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
+    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) -> bool {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return false;
         };

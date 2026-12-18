@@ -242,6 +242,7 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
     root: T::El,
     store: &NodeStore,
     registry: &WebTableRegistry,
+    id_scope: Option<&str>,
     report: &mut HydrationReport,
 ) -> HydrationPairing<T::El> {
     let mut out = HydrationPairing { adopted: Vec::new(), stale: Vec::new(), pass: HydrationPass::default() };
@@ -270,7 +271,7 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         let inner_mask = registry.active_mask(store, node) & registry.ssr_inner_mask();
         let owns_inner = !void_tag && inner_mask != 0 && registry.find_map_in_mask(inner_mask, |sys| {
             inner_probe.clear();
-            sys.write_ssr_inner(store, node, &mut inner_probe).then_some(())
+            sys.write_ssr_inner(store, node, id_scope, &mut inner_probe).then_some(())
         }).is_some();
         if void_tag || registry.owns_children(store, node) || owns_inner {
             out.adopted.push((node, el));

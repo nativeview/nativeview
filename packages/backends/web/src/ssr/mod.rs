@@ -456,7 +456,7 @@ impl WebBackend {
         if !void_tag && inner_mask != 0 {
             suppressed_children = registry
                 .find_map_in_mask(inner_mask, |sys| {
-                    sys.write_ssr_inner(store, id, &mut plugin_inner).then_some(())
+                    sys.write_ssr_inner(store, id, id_scope, &mut plugin_inner).then_some(())
                 })
                 .is_some();
             if suppressed_children {

@@ -185,7 +185,7 @@ impl WebTableSystem for NativeComponentWebSystem {
         }
     }
 
-    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
+    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) -> bool {
         let Some((_, label)) = self.unregistered(store, node) else {
             return false;
         };

@@ -150,6 +150,7 @@ impl WebBackend {
             root,
             store,
             self.renderer.registry(),
+            self.id_scope.as_deref(),
             &mut self.hydration_report,
         );
         let dom = self.native_dom.as_mut()?;

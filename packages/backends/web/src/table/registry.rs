@@ -136,8 +136,9 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// reconcile them. Such nodes must have no store children.
     fn owns_children(&self) -> bool { false }
 
-    /// Emits SSR inner HTML into `out`. Returning `true` suppresses normal child traversal.
-    fn write_ssr_inner(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool { false }
+    /// Emits SSR inner HTML into `out`. Use the same `id_scope` as the live commit
+    /// for generated IDs and local references. Returning `true` suppresses child traversal.
+    fn write_ssr_inner(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut String) -> bool { false }
 
     /// Emits escaped SSR inner text into `out` (without `data-nv-html-hash`), e.g. for form
     /// controls like `<textarea>`. Returning `true` suppresses normal child traversal.

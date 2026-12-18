@@ -135,17 +135,22 @@ pub(super) fn scoped_defs() -> Probe {
         fill_rule: FillRule::NonZero,
         children: vec![SvgItem::Shape(VectorShape::filled(path, Paint::CURRENT_COLOR))].into(),
     }]);
-    let ids = mount_nodes(&mut live, 2, |tx, id, _| {
-        tx.edit::<Svg>(id).picture(Some(&picture));
-    })?;
-    let mut previous = String::new();
-    for id in ids {
-        let svg = live.el(id)?;
-        let clip = svg.query_selector("defs clipPath").ok().flatten().ok_or("missing clipPath")?;
-        let group = svg.query_selector("g").ok().flatten().ok_or("missing clipped group")?;
-        check(!clip.id().is_empty() && clip.id() != previous, || "clipPath id reused".into())?;
-        previous = clip.id();
-        check(group.get_attribute("clip-path") == Some(format!("url(#{previous})")), || "clip reference not local".into())?;
+    let mut other = Live::mount()?;
+    other.web.register_table_system(nativeview_svg_web::SvgWebSystem);
+    let mut seen = std::collections::HashSet::new();
+    for (surface, scope) in [(&mut live, "first"), (&mut other, "second")] {
+        surface.web.set_id_scope(Some(scope.into()));
+        let ids = mount_nodes(surface, 2, |tx, id, _| {
+            tx.edit::<Svg>(id).picture(Some(&picture));
+        })?;
+        for id in ids {
+            let svg = surface.el(id)?;
+            let clip = svg.query_selector("defs clipPath").ok().flatten().ok_or("missing clipPath")?;
+            let group = svg.query_selector("g").ok().flatten().ok_or("missing clipped group")?;
+            let name = clip.id();
+            check(name.starts_with(scope) && seen.insert(name.clone()), || format!("unscoped or reused clipPath {name}"))?;
+            check(group.get_attribute("clip-path") == Some(format!("url(#{name})")), || "clip reference not local".into())?;
+        }
     }
     Ok(())
 }

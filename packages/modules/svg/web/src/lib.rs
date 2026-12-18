@@ -2,7 +2,7 @@
 //!
 //! [`SvgWebSystem`] renders `nv.svg` nodes as inline `<svg>` elements in SSR and the live `wasm32`
 //! DOM. The markup is generated from the node's validated `SvgPicture` vector data rather than copied
-//! from the source file, `<defs>` ids are scoped per node so two icons never collide on `url(#...)`,
+//! from the source file, `<defs>` IDs include the surface scope and node to distinguish `url(#...)`,
 //! `tint` maps to `currentColor` through `--nv-svg-tint`, and directional icons carry
 //! `data-nv-mirror="directional"` so they flip in right-to-left layouts.
 //!
@@ -16,6 +16,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::document_host::scope::scope_dom_id;
 use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
@@ -95,7 +96,12 @@ impl SvgWebSystem {
         format!("nv-n{:x}g{:x}", node.index(), node.generation())
     }
 
-    fn write_inner_into(store: &NodeStore, node: NodeId, out: &mut String) -> bool {
+    fn write_defs(pic: SvgPictureView<'_>, node: NodeId, id_scope: Option<&str>, out: &mut String) {
+        let prefix = Self::node_defs_prefix(node);
+        pic.write_svg_children_current_color_with_prefix_into(&scope_dom_id(id_scope, &prefix), out);
+    }
+
+    fn write_inner_into(store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) -> bool {
         let Some(row) = store.try_row::<Svg>(node) else {
             return false;
         };
@@ -103,8 +109,7 @@ impl SvgWebSystem {
             return false;
         };
         if pic.has_defs() {
-            let prefix = Self::node_defs_prefix(node);
-            pic.write_svg_children_current_color_with_prefix_into(&prefix, out);
+            Self::write_defs(pic, node, id_scope, out);
         } else {
             let (_, inner) = cached_svg_html(pic);
             out.push_str(&inner);
@@ -165,8 +170,8 @@ impl WebTableSystem for SvgWebSystem {
         }
     }
 
-    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
-        Self::write_inner_into(store, node, out)
+    fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) -> bool {
+        Self::write_inner_into(store, node, id_scope, out)
     }
 
     fn commit_node(
@@ -193,8 +198,7 @@ impl WebTableSystem for SvgWebSystem {
                     let mut vb = String::with_capacity(24);
                     pic.write_view_box_into(&mut vb);
                     let mut inner = String::with_capacity(256);
-                    let prefix = Self::node_defs_prefix(node);
-                    pic.write_svg_children_current_color_with_prefix_into(&prefix, &mut inner);
+                    Self::write_defs(pic, node, ctx.id_scope(), &mut inner);
                     ctx.set_attr(node, "viewBox", &vb);
                     ctx.set_inner_html(node, inner);
                 } else {

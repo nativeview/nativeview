@@ -38,7 +38,7 @@ fn registered_names_realize_as_their_custom_element_and_others_as_placeholders()
     system.write_ssr_attrs(&store, nodes[0], None, &mut attrs);
     assert_eq!(attrs, " data-nv-component=\"Switch\"");
     let mut inner = String::new();
-    assert!(!system.write_ssr_inner(&store, nodes[0], &mut inner), "registered elements render their own content");
+    assert!(!system.write_ssr_inner(&store, nodes[0], None, &mut inner), "registered elements render their own content");
     let mut css = String::new();
     system.write_inline_css(&store, nodes[0], &mut css);
     assert!(css.is_empty());
@@ -53,7 +53,7 @@ fn registered_names_realize_as_their_custom_element_and_others_as_placeholders()
         assert_eq!(css, placeholder_css());
     }
     let mut inner = String::new();
-    assert!(system.write_ssr_inner(&store, nodes[1], &mut inner));
+    assert!(system.write_ssr_inner(&store, nodes[1], None, &mut inner));
     assert_eq!(inner, "Unregistered native component: Missing&lt;b&gt;", "label is escaped");
     assert!(placeholder_css().contains("rgba(217,70,239,0.149)") && placeholder_css().contains("dashed rgba(162,28,175,1.000)"));
 }
