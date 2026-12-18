@@ -66,6 +66,9 @@ impl<K: Eq + Hash + Clone, V> LruMap<K, V> {
             self.pinned.push(key.clone());
             PINNED
         } else {
+            if self.order.len() == self.order.capacity() && self.order.len() > self.unpinned {
+                self.compact_now();
+            }
             let stamp = self.next_stamp;
             self.next_stamp += 1;
             self.order.push_back((key.clone(), stamp));
@@ -137,6 +140,10 @@ impl<K: Eq + Hash + Clone, V> LruMap<K, V> {
         if self.order.len() <= 2 * self.unpinned + 32 {
             return;
         }
+        self.compact_now();
+    }
+
+    fn compact_now(&mut self) {
         let map = &self.map;
         self.order
             .retain(|(key, stamp)| map.get(key).is_some_and(|e| e.stamp == *stamp));

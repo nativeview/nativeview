@@ -8,9 +8,9 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope, untrack,
     with_scope_snapshot, LocalSignal, ScopeId,
 };
-use nativeview_store::NodeId;
+use nativeview_store::{Length, NodeId};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Visibility};
+use nativeview_tables::tables::{Display, Interaction, Layout, PointerEvents, Position, Visibility, Visual};
 
 use super::{KeepAlive, RetainPolicy, RetainSet, RetainSlot, SuspendedHideMode};
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
@@ -197,19 +197,15 @@ where
     };
     in_scope(wrapper_scope, || {
         let wrapper = Node::new()
-            .style(move || {
-                if active.get() {
-                    TypedStyle::new()
-                        .display(Display::Flex)
-                        .flex_col()
-                        .width_pct(100.0)
-                        .flex_grow(1.0)
-                        .min_height_px(0.0)
-                        .visibility(Visibility::Visible)
-                } else {
-                    hide_mode.hidden_style()
-                }
-            })
+            .style(
+                TypedStyle::new()
+                    .display(Display::Flex)
+                    .flex_col()
+                    .width_pct(100.0)
+                    .flex_grow(1.0)
+                    .min_height_px(0.0),
+            )
+            .with(SwitchVisibilityModifier { active, hide_mode })
             .aria(AriaProps::new().hidden(move || !active.get()))
             .child(content);
         wrapper.mount(cx, &mut ChildTarget::region(parent, region));
@@ -220,6 +216,68 @@ where
         region,
         active,
     })
+}
+
+/// Zero-alloc wrapper modifier that toggles `DisplayNone` / `VisibilityHidden` directly in the
+/// `Layout`, `Visual`, and `Interaction` tables without allocating a `TypedStyle` per toggle.
+struct SwitchVisibilityModifier {
+    active: LocalSignal<bool>,
+    hide_mode: SuspendedHideMode,
+}
+
+impl crate::modifier::Modifier for SwitchVisibilityModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let active = self.active;
+        let hide_mode = self.hide_mode;
+        let scope = current_scope_id();
+        let _ = cx;
+        create_effect_with_payload_in_scope(scope, move |payload| {
+            let is_active = active.get();
+            let _ = with_mount_cx(payload, |cx| match hide_mode {
+                SuspendedHideMode::DisplayNone => {
+                    cx.tx
+                        .edit::<Layout>(node)
+                        .display(if is_active { Display::Flex } else { Display::None });
+                    cx.tx
+                        .edit::<Visual>(node)
+                        .visibility(Visibility::Visible);
+                    cx.tx.edit::<Interaction>(node).pointer_events(Some(if is_active {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    }));
+                }
+                SuspendedHideMode::VisibilityHidden => {
+                    let layout = cx.tx.edit::<Layout>(node).display(Display::Flex);
+                    if is_active {
+                        layout
+                            .position(Position::Relative)
+                            .inset_top(Length::AUTO)
+                            .inset_right(Length::AUTO)
+                            .inset_bottom(Length::AUTO)
+                            .inset_left(Length::AUTO);
+                    } else {
+                        layout
+                            .position(Position::Absolute)
+                            .inset_top(Length::points(0.0))
+                            .inset_right(Length::points(0.0))
+                            .inset_bottom(Length::points(0.0))
+                            .inset_left(Length::points(0.0));
+                    }
+                    cx.tx.edit::<Visual>(node).visibility(if is_active {
+                        Visibility::Visible
+                    } else {
+                        Visibility::Hidden
+                    });
+                    cx.tx.edit::<Interaction>(node).pointer_events(Some(if is_active {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    }));
+                }
+            });
+        });
+    }
 }
 
 /// Mounts `render(&key)` inside `scope`, resuming `snapshot` state when present.

@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Shared view retention for `For::retain`, `ForKeyed::retain`, and `KeepAliveSwitch`
+
+- Added `nativeview_view::control::retain` (`RetainSet`, `RetainSlot`, `RetainPolicy`, `MemoryPressurePolicy`, `KeepAlive`, `SuspendedHideMode`, `KeepAliveSwitch`) as the single retention core shared by keyed lists and `nativeview-router`'s `RetainedOutlet` (removing the duplicate router `switch.rs` implementation).
+- Added opt-in `.retain(RetainPolicy)` to `For` and `ForKeyed` (default disposal behavior unchanged). Hidden rows are parked in an inactive `Region::Switch` branch—detaching them from layout, paint, hit testing, focus/tab order, accessibility, find-in-page, and SSR output across every backend—while suspending their reactive scopes (`ScopeActivity::Suspended`), enforcing bounded LRU + OS memory-pressure eviction, and saving `StateSlab` snapshots on eviction.
+- Steady-state hide/re-show on `For::retain`, `ForKeyed::retain`, and `KeepAliveSwitch` is guarded at 0 heap allocations with `CountingAlloc`.
+
 ## System bar appearance follows the app's `color_scheme` scene fact
 
 - `SceneFact::ColorScheme` (`color_scheme`, `NV_COLOR_SCHEME_{NONE,LIGHT,DARK}`) publishes the app's outermost displayed `color-scheme` declaration (`nativeview_layout::outermost_color_scheme`, breadth first, re-derived only when tree structure, `color-scheme`/`display` words, overlays, or cascade rules change). Clean frames republish it with zero allocations.

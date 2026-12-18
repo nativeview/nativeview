@@ -54,6 +54,28 @@ Node::new()
 
 `Signal<T>`, `Memo<T>`, `Effect`, and `StoredValue` are 8-byte `Copy` generational handles. `#[derive(FlatState)]` state lives in a flat `StateSlab`, so a surface dumps it as one binary snapshot (`ReactiveSurface::dump_persisted_state`) and a fresh surface resumes from it (`ReactiveSurface::with_state_snapshot`) — the same path SSR uses to hydrate the browser and hot reload uses to keep state across rebuilds.
 
+## Retaining hidden views (`For::retain`, `KeepAliveSwitch`)
+
+By default, `For` and `ForKeyed` dispose rows whose key leaves the list. Call `.retain(RetainPolicy::new(max_hidden))` to keep removed rows mounted in a bounded LRU instead:
+
+```rust
+use nativeview_reactive::LocalSignal;
+use nativeview_view::{For, Node, RetainPolicy, Text};
+
+let visible = LocalSignal::new(vec![1u32, 2, 3]);
+Node::new().child(
+    For::from_signal(visible, |id| *id, |id| {
+        Node::new().child(Text(move || format!("Item {}", id.get())))
+    })
+    .retain(RetainPolicy::new(256)),
+)
+```
+
+- Hidden list rows are detached from the parent's child list, so they do not participate in layout, paint, hit testing, focus/tab order, accessibility, or find-in-page, and SSR output matches the visible rows.
+- Each hidden row's reactive scope is set to `ScopeActivity::Suspended`, so its effects do no work while hidden. When its key returns, the existing nodes move back into place, the row receives its updated item, and effects that became dirty while hidden run once.
+- When hidden count exceeds `max_hidden`, or on OS memory-pressure notifications (`MemoryPressurePolicy`), the least recently hidden rows are disposed after saving their `StateSlab` snapshot (`max_snapshots`). A key that returns after eviction resumes its persisted `Signal` state from the snapshot.
+- `KeepAliveSwitch::new(active_key, render)` uses the same `RetainPolicy` (plus per-key `KeepAlive::Pin` / `KeepAlive::Unmount` overrides and `SuspendedHideMode::DisplayNone` or `VisibilityHidden`) for switching between keyed views such as tabs or route outlets.
+
 ## Hot reload
 
 `nv dev` diffs saved `view!` sources and patches literal text and `TypedStyle` values in place by `AnchorKey` (Tier 1, no rebuild); any logic edit falls back to a Tier-2 rebuild that keeps `StateSlab` state. See [Hot Reload](/architecture/hot-reload).

@@ -12,6 +12,7 @@ use nativeview_abi::{
 use nativeview_reactive::{FlatStr, LocalSignal, Signal};
 use nativeview_style::{tw, ThemeValues, TypedStyle};
 use nativeview_view::prelude::*;
+use nativeview_view::{MemoryPressurePolicy, RetainPolicy};
 
 fn bench_mount_32_rows_nv02(c: &mut Criterion) {
     let mut buf = Vec::with_capacity(8192);
@@ -382,6 +383,113 @@ fn bench_mount_1000_nodes_4_reactive_fast_lanes(c: &mut Criterion) {
     );
 }
 
+fn bench_for_filter_toggle_retain(c: &mut Criterion) {
+    const TOTAL: u32 = 250;
+    let all: Vec<u32> = (0..TOTAL).collect();
+    let filtered: Vec<u32> = (0..TOTAL).filter(|i| i % 4 == 0).collect();
+
+    let build_card = |id: u32| {
+        Node::new()
+            .style(
+                TypedStyle::col()
+                    .padding(12.0)
+                    .gap(4.0)
+                    .bg(ColorRgba::rgb(0x1e, 0x29, 0x3b)),
+            )
+            .child(Text(format!("Project {id}")))
+            .child(Text("Catalog description"))
+            .child(Node::new().child(Text("tag")))
+    };
+
+    // Without retention: filtering disposes ~190 cards (~760 nodes) and remounts them on 'All'.
+    let sig_plain = Rc::new(RefCell::new(None::<LocalSignal<Vec<u32>>>));
+    let sp = Rc::clone(&sig_plain);
+    let mut plain_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let items = LocalSignal::new((0..TOTAL).collect::<Vec<_>>());
+        *sp.borrow_mut() = Some(items);
+        Node::new().child(ForKeyed::from_signal(items, build_card))
+    });
+    plain_surface.reconcile(FrameId(1));
+    let items_plain = sig_plain.borrow().expect("plain sig");
+    let mut frame_plain = 2u64;
+
+    c.bench_function("for_filter_toggle_250_cards_without_retain", |b| {
+        b.iter(|| {
+            frame_plain += 1;
+            plain_surface.run_in_runtime(|| {
+                items_plain.with_mut(|v| {
+                    v.clear();
+                    v.extend_from_slice(&filtered);
+                });
+            });
+            let c1 = plain_surface.reconcile(FrameId(frame_plain)).effects_union();
+            frame_plain += 1;
+            plain_surface.run_in_runtime(|| {
+                items_plain.with_mut(|v| {
+                    v.clear();
+                    v.extend_from_slice(&all);
+                });
+            });
+            let c2 = plain_surface.reconcile(FrameId(frame_plain)).effects_union();
+            black_box((c1, c2))
+        });
+    });
+
+    // With retention: filtering parks hidden cards in the inactive switch branch and re-shows
+    // them with 0 remounts and 0 heap allocations.
+    let sig_ret = Rc::new(RefCell::new(None::<LocalSignal<Vec<u32>>>));
+    let sr = Rc::clone(&sig_ret);
+    let mut ret_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let items = LocalSignal::new((0..TOTAL).collect::<Vec<_>>());
+        *sr.borrow_mut() = Some(items);
+        Node::new().child(ForKeyed::from_signal(items, build_card).retain(
+            RetainPolicy::new(TOTAL as usize)
+                .max_snapshots(0)
+                .memory_pressure(MemoryPressurePolicy::Ignore),
+        ))
+    });
+    ret_surface.reconcile(FrameId(1));
+    let items_ret = sig_ret.borrow().expect("ret sig");
+    // Warm up one hide+show cycle so scratch buffers reach steady-state capacity.
+    ret_surface.run_in_runtime(|| {
+        items_ret.with_mut(|v| {
+            v.clear();
+            v.extend_from_slice(&filtered);
+        });
+    });
+    ret_surface.reconcile(FrameId(2));
+    ret_surface.run_in_runtime(|| {
+        items_ret.with_mut(|v| {
+            v.clear();
+            v.extend_from_slice(&all);
+        });
+    });
+    ret_surface.reconcile(FrameId(3));
+    let mut frame_ret = 4u64;
+
+    c.bench_function("for_filter_toggle_250_cards_with_retain", |b| {
+        b.iter(|| {
+            frame_ret += 1;
+            ret_surface.run_in_runtime(|| {
+                items_ret.with_mut(|v| {
+                    v.clear();
+                    v.extend_from_slice(&filtered);
+                });
+            });
+            let c1 = ret_surface.reconcile(FrameId(frame_ret)).effects_union();
+            frame_ret += 1;
+            ret_surface.run_in_runtime(|| {
+                items_ret.with_mut(|v| {
+                    v.clear();
+                    v.extend_from_slice(&all);
+                });
+            });
+            let c2 = ret_surface.reconcile(FrameId(frame_ret)).effects_union();
+            black_box((c1, c2))
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_mount_32_rows_nv02,
@@ -389,6 +497,7 @@ criterion_group!(
     bench_keyed_reorder_and_remount_32_rows,
     bench_event_bubble_4_deep,
     bench_semantic_token_flip_1000_nodes,
-    bench_mount_1000_nodes_4_reactive_fast_lanes
+    bench_mount_1000_nodes_4_reactive_fast_lanes,
+    bench_for_filter_toggle_retain
 );
 criterion_main!(benches);

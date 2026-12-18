@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use nativeview_abi::SurfaceId;
-use nativeview_backend_web::StreamingError;
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_web::{StreamingError, WebBackend};
 use nativeview_http_hyper::HttpBody;
 use nativeview_reactive::{
     spawn, try_use_context, FlatStr, LocalSignal, Signal, SuspenseContext, SNAPSHOT_HEADER_BYTES,
@@ -22,7 +22,7 @@ use nativeview_ssr::{
     extract_state_snapshot, push_state_snapshot_tag, render_reactive_stream, SsrError,
     SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan, StreamingSuspense,
 };
-use nativeview_view::{Node, ReactiveSurface, Show, SuspenseBoundary, Text};
+use nativeview_view::{For, Node, ReactiveSurface, RetainPolicy, Show, SuspenseBoundary, Text};
 use tokio::sync::Notify;
 
 use super::support::{collect_all_html, read_next_chunk, web_backend};
@@ -507,4 +507,87 @@ async fn reactive_ssr_nested_streaming_suspense_bubbles_to_outer_slot_and_stream
     assert!(rest.contains("slot=\"nv-slot-outer\""), "{rest}");
     assert!(rest.contains("Outer Wrapper"), "{rest}");
     assert!(rest.contains("INNER_RESOLVED"), "{rest}");
+}
+
+#[test]
+fn for_retain_ssr_and_hydration_match_unretained_visible_rows() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // 1. Initial SSR of a retained list [0, 2] must be byte-for-byte identical to an unretained list.
+    let mut retained_init = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let items = LocalSignal::new(vec![0u32, 2]);
+        Node::new().child(
+            For::from_signal(items, |id| *id, |id| {
+                Node::new().child(Text(move || format!("Row {}", id.get())))
+            })
+            .retain(RetainPolicy::new(8)),
+        )
+    });
+    retained_init.reconcile(FrameId(1));
+
+    let backend = web_backend();
+    let retained_init_ssr = backend.render_ssr(retained_init.store());
+
+    let mut plain = ReactiveSurface::new(SurfaceId::ROOT, || {
+        Node::new().child(For::new(
+            vec![0u32, 2],
+            |id| *id,
+            |id| Node::new().child(Text(move || format!("Row {}", id.get()))),
+        ))
+    });
+    plain.reconcile(FrameId(1));
+    let plain_ssr = backend.render_ssr(plain.store());
+
+    assert_eq!(
+        retained_init_ssr.html, plain_ssr.html,
+        "initial SSR HTML of retained list must be byte-for-byte identical to unretained list"
+    );
+
+    // 2. Retained list starts with [0, 1, 2, 3], then filters to [0, 2] so rows 1 & 3 are hidden.
+    let sig_slot = Rc::new(RefCell::new(None::<LocalSignal<Vec<u32>>>));
+    let sc = Rc::clone(&sig_slot);
+    let mut retained = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let items = LocalSignal::new(vec![0u32, 1, 2, 3]);
+        *sc.borrow_mut() = Some(items);
+        Node::new().child(
+            For::from_signal(items, |id| *id, |id| {
+                Node::new().child(Text(move || format!("Row {}", id.get())))
+            })
+            .retain(RetainPolicy::new(8)),
+        )
+    });
+    retained.reconcile(FrameId(1));
+    let items = sig_slot.borrow().expect("items signal");
+    retained.run_in_runtime(|| items.set(vec![0, 2]));
+    retained.reconcile(FrameId(2));
+
+    let retained_ssr = backend.render_ssr(retained.store());
+    assert!(retained_ssr.html.contains("Row 0"));
+    assert!(retained_ssr.html.contains("Row 2"));
+    assert!(
+        !retained_ssr.html.contains("Row 1") && !retained_ssr.html.contains("Row 3"),
+        "hidden retained rows must not appear in SSR HTML: {}",
+        retained_ssr.html
+    );
+
+    // 3. Hydrate a fresh client retained list from the SSR output and confirm 0 mismatches.
+    let mut client = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let items = LocalSignal::new(vec![0u32, 2]);
+        Node::new().child(
+            For::from_signal(items, |id| *id, |id| {
+                Node::new().child(Text(move || format!("Row {}", id.get())))
+            })
+            .retain(RetainPolicy::new(8)),
+        )
+    });
+    let mut hydrate_backend = WebBackend::hydrate_from_ssr(&retained_init_ssr);
+    client
+        .commit_to(FrameId(1), &mut hydrate_backend)
+        .expect("hydrate commit");
+    let report = hydrate_backend.hydration_report();
+    assert!(
+        report.mismatches.is_empty(),
+        "retained list hydration must produce 0 mismatches: {report:?}"
+    );
 }

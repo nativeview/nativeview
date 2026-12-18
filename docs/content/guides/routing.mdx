@@ -90,6 +90,10 @@ RouterProvider::new(AppRoute::Home, render)
 
 A notification shown with `NotificationRequest::new("msg-7", "New message").url("myapp://app/issues/42")` opens `AppRoute::IssueDetail { id: 42 }` when tapped. Dismissals, notifications without a `url`, and URLs `config` rejects never navigate. The router consumes the notifications event queue (`poll_events()`); call `.notification_deep_links(false)` if your app polls it itself.
 
+## Route retention
+
+`RouterProvider::retention(RetentionPolicy)` controls whether routes you navigate away from stay mounted (`KeepStack`, `KeepTabs`, `KeepAlive(RetainPolicy)`) or dispose immediately (`Unmount`). Retained routes share `nativeview-view`'s `RetainSet` and `RetainPolicy`: inactive routes suspend their reactive scopes, hide their wrapper nodes (`display: none` or `visibility: hidden` + `aria-hidden`), trim under OS memory pressure, and save `StateSlab` snapshots on eviction. Override retention per route via `Routable::keep_alive(&self) -> KeepAlive`.
+
 ## Interactive Router Sandbox
 
 Experiment with stack pushes, pops, modal sheets, guarded redirects, and deep-link URI resolution live:
