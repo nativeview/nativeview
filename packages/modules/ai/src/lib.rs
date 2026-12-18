@@ -7,9 +7,9 @@
 //! - **Native OS bridge** ([`NativeOsAiProvider`]): bridges to the Direct-FFI [`AiSpec`] host
 //!   service implemented per platform (Apple `FoundationModels`, Android `TextClassificationManager`
 //!   smart replies, Browser Chrome Prompt API `LanguageModel`, C++ desktop callbacks, Dart).
-//! - **Cloud & local HTTP LLMs** ([`GenAiProvider`], `genai` feature on non-wasm32 targets):
-//!   wraps `genai::Client` for OpenAI, Anthropic, Gemini, Ollama, and custom OpenAI-compatible
-//!   endpoints (LM Studio, vLLM, OpenRouter).
+//! - **Cloud & local HTTP LLMs**: the separate `nativeview-ai-genai` crate's `GenAiProvider`
+//!   implements [`AiProvider`] for OpenAI, Anthropic, Gemini, Ollama, and OpenAI-compatible
+//!   endpoints (LM Studio, vLLM, OpenRouter), so this module keeps no HTTP/JSON client stack.
 //! - **Offline on-device models** ([`OfflineModelProvider`], [`OfflineModelRuntime`]): runtime-agnostic
 //!   abstraction for local `.pte`/weights models with an optional `executorch` feature hook.
 //! - **Heuristic smart replies** ([`HeuristicSmartReplyProvider`]): instant, zero-dependency
@@ -30,17 +30,12 @@ pub mod native;
 pub mod heuristic;
 /// Offline on-device model specification, runtime trait, and optional ExecuTorch wiring.
 pub mod offline;
-/// Cloud and local HTTP LLM provider powered by `genai` (non-wasm32 targets).
-#[cfg(all(feature = "genai", not(target_arch = "wasm32")))]
-pub mod genai_provider;
 
 use std::fmt;
 
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_AI};
 
-#[cfg(all(feature = "genai", not(target_arch = "wasm32")))]
-pub use genai_provider::{GenAiConfig, GenAiProvider};
 pub use heuristic::HeuristicSmartReplyProvider;
 pub use native::{MemoryAiBackend, NativeOsAiProvider};
 pub use offline::{OfflineModelProvider, OfflineModelRuntime, OfflineModelSpec};

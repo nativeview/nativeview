@@ -339,6 +339,15 @@
     ],
     "framework": [
       {
+        "id": "ai-genai",
+        "level": "L1",
+        "disposition": "keep",
+        "summary": "GenAiProvider: nativeview-ai AiProvider over the genai crate for OpenAI, Anthropic, Gemini, DeepSeek, Groq, xAI, local Ollama, and OpenAI-compatible servers, with loopback locality classification (AiLocality routing), request mapping tests, a zero-alloc CountingAlloc guard, and Criterion benches.",
+        "gaps": [
+          "No end-to-end test against a running Ollama or cloud endpoint."
+        ]
+      },
+      {
         "id": "companion",
         "level": "L1",
         "disposition": "keep-and-harden",

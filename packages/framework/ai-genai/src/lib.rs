@@ -1,15 +1,63 @@
-//! Cloud and local HTTP LLM provider backed by the `genai` crate (non-wasm32 targets).
+//! Cloud and local HTTP LLM [`AiProvider`](nativeview_ai::AiProvider) for [`nativeview_ai`], backed by the
+//! [`genai`](https://crates.io/crates/genai) crate (non-`wasm32` targets).
+//!
+//! [`GenAiProvider`] plugs OpenAI, Anthropic, Gemini, DeepSeek, Groq, xAI, a local Ollama server,
+//! or any OpenAI-compatible endpoint (LM Studio, vLLM, OpenRouter) into an
+//! [`nativeview_ai::AiRouter`] fallback chain next to the on-device providers of `nativeview-ai`.
+//! It lives in its own crate because the HTTP/JSON client stack it pulls in (`reqwest`, `serde_json`)
+//! has no place in the capability module itself; apps that only use on-device engines never build it.
+//!
+//! ## Providers and locality
+//!
+//! - **Cloud models ([`GenAiProvider::new`])** resolve the provider from the model name and read
+//!   its standard API key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, ...).
+//!   They report `on_device = false` and `supports_remote = true`.
+//! - **Local Ollama ([`GenAiProvider::ollama`])** targets [`DEFAULT_OLLAMA_ENDPOINT`] and reports
+//!   `on_device = true` and `supports_remote = false`.
+//! - **OpenAI-compatible servers ([`GenAiProvider::openai_compatible`])**: loopback URLs report
+//!   `on_device = true`; remote gateways report `supports_remote = true`, so
+//!   [`nativeview_ai::AiLocality`] policies route them correctly.
+//!
+//! ```rust
+//! use nativeview_ai::{AiGenerationRequest, AiProvider, AiRouter, FallbackPolicy};
+//! use nativeview_ai_genai::GenAiProvider;
+//!
+//! let ollama = GenAiProvider::ollama("llama3.2");
+//! assert!(ollama.capabilities().on_device);
+//! assert!(!ollama.capabilities().supports_remote);
+//!
+//! let lm_studio = GenAiProvider::openai_compatible(
+//!     "http://127.0.0.1:1234/v1",
+//!     "lm-studio",
+//!     "qwen2.5-7b-instruct",
+//! );
+//! assert!(lm_studio.capabilities().on_device);
+//!
+//! let router = AiRouter::new()
+//!     .with_fallback_policy(FallbackPolicy::OnAnyBackendError)
+//!     .with_native_os()
+//!     .with_provider(ollama)
+//!     .with_provider(GenAiProvider::new("gpt-4o-mini"))
+//!     .with_heuristic_fallback();
+//!
+//! let request = AiGenerationRequest::prompt("Summarize the release notes in two bullets.")
+//!     .with_system_prompt("Be concise.")
+//!     .with_max_tokens(120);
+//! # let _ = (router, request);
+//! ```
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![warn(missing_docs)]
+#![cfg(not(target_arch = "wasm32"))]
 
 use genai::adapter::AdapterKind;
 use genai::chat::{ChatMessage, ChatOptions, ChatRequest};
 use genai::resolver::{AuthData, Endpoint, ServiceTargetResolver};
 use genai::{Client, ModelIden, ServiceTarget};
-
-use crate::provider::{AiProvider, BoxFuture};
-use crate::spec::{
-    AiAvailability, AiCapabilities, AiGenerationRequest, AiGenerationResponse, AiMessageRole,
+use nativeview_ai::{
+    AiAvailability, AiCapabilities, AiError, AiGenerationRequest, AiGenerationResponse,
+    AiMessageRole, AiProvider, BoxFuture,
 };
-use crate::AiError;
 
 /// Default localhost endpoint for Ollama's OpenAI-compatible/native API.
 pub const DEFAULT_OLLAMA_ENDPOINT: &str = "http://localhost:11434/v1/";
@@ -192,28 +240,7 @@ impl AiProvider for GenAiProvider {
                 .as_ref()
                 .map_err(|err| AiError::Backend(err.clone()))?;
 
-            let mut chat_messages = Vec::with_capacity(req.messages.len());
-            for msg in &req.messages {
-                let mapped = match msg.role {
-                    AiMessageRole::System => ChatMessage::system(msg.content.clone()),
-                    AiMessageRole::User => ChatMessage::user(msg.content.clone()),
-                    AiMessageRole::Assistant => ChatMessage::assistant(msg.content.clone()),
-                };
-                chat_messages.push(mapped);
-            }
-
-            let mut chat_req = ChatRequest::new(chat_messages);
-            if let Some(system_prompt) = req.system_prompt {
-                chat_req = chat_req.with_system(system_prompt);
-            }
-
-            let mut options = ChatOptions::default();
-            if let Some(max_tokens) = req.max_tokens {
-                options = options.with_max_tokens(max_tokens);
-            }
-            if let Some(temperature) = req.temperature {
-                options = options.with_temperature(f64::from(temperature));
-            }
+            let (chat_req, options) = to_chat_request(req);
 
             let resp = client
                 .exec_chat(&self.config.model, chat_req, Some(&options))
@@ -233,6 +260,33 @@ impl AiProvider for GenAiProvider {
     }
 }
 
+/// Maps an [`AiGenerationRequest`] onto the `genai` chat request and sampling options
+/// [`GenAiProvider`] sends.
+#[must_use]
+pub fn to_chat_request(req: AiGenerationRequest) -> (ChatRequest, ChatOptions) {
+    let messages = req
+        .messages
+        .into_iter()
+        .map(|msg| match msg.role {
+            AiMessageRole::System => ChatMessage::system(msg.content),
+            AiMessageRole::User => ChatMessage::user(msg.content),
+            AiMessageRole::Assistant => ChatMessage::assistant(msg.content),
+        })
+        .collect::<Vec<_>>();
+    let mut chat_req = ChatRequest::new(messages);
+    if let Some(system_prompt) = req.system_prompt {
+        chat_req = chat_req.with_system(system_prompt);
+    }
+    let mut options = ChatOptions::default();
+    if let Some(max_tokens) = req.max_tokens {
+        options = options.with_max_tokens(max_tokens);
+    }
+    if let Some(temperature) = req.temperature {
+        options = options.with_temperature(f64::from(temperature));
+    }
+    (chat_req, options)
+}
+
 fn ensure_trailing_slash(mut url: String) -> String {
     if !url.ends_with('/') {
         url.push('/');
@@ -247,7 +301,10 @@ fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
-fn is_loopback_url(url: &str) -> bool {
+/// Returns whether `url` targets this machine (`localhost`, `127.0.0.1`, or `[::1]`), which is
+/// how [`GenAiProvider`] classifies an endpoint as on-device.
+#[must_use]
+pub fn is_loopback_url(url: &str) -> bool {
     let Some((_, after_scheme)) = url.split_once("://") else {
         return false;
     };

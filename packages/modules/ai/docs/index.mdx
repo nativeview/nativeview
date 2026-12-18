@@ -60,7 +60,7 @@ fn main() {
 | **Web** | Browser Prompt API (`LanguageModel`) | `nativeview-ai-web` | On-device text generation and smart replies (`supports_remote = false`). Returns `Unavailable` when the browser API is absent and rejects `RemoteOnly`. |
 | **Windows, Linux, macOS (C++)** | Pluggable `nv::ai::CallbackAiHost` | `packages/modules/ai/cxx` | Embedder-supplied callbacks for availability, capabilities, generation, smart replies, and cancellation. |
 | **Dart / Flutter** | `DartAiHost` + `AiPlatformAdapter` | `nativeview_ai_dart` | Direct-FFI host wrapper with `UnsupportedAiAdapter` and `InMemoryAiAdapter` for testing. |
-| **Non-wasm32 HTTP LLMs** | `GenAiProvider` (`genai` feature) | `nativeview-ai` | OpenAI, Anthropic, Gemini, Groq, DeepSeek, local Ollama, and OpenAI-compatible servers (LM Studio, vLLM, OpenRouter). |
+| **Non-wasm32 HTTP LLMs** | `GenAiProvider` | `nativeview-ai-genai` | OpenAI, Anthropic, Gemini, Groq, DeepSeek, local Ollama, and OpenAI-compatible servers (LM Studio, vLLM, OpenRouter). |
 | **Offline Local Models** | `OfflineModelProvider` + `OfflineModelRuntime` | `nativeview-ai` | Runtime-agnostic `.pte`/weights descriptor (`OfflineModelSpec`) with optional `executorch` feature wiring. |
 
 ## Guides
@@ -74,6 +74,6 @@ fn main() {
   <Card
     title="Providers & Locality"
     href="/modules/ai/providers-and-locality"
-    description="Configure AiLocality policies, Apple FoundationModels Private Cloud Compute, GenAiProvider endpoints, and OfflineModelProvider."
+    description="Configure AiLocality policies, Apple FoundationModels Private Cloud Compute, nativeview-ai-genai HTTP providers, and OfflineModelProvider."
   />
 </Cards>

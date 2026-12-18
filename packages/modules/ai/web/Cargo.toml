@@ -8,14 +8,19 @@ publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-ai = { workspace = true, default-features = false, features = ["spec"] }
+nativeview-ai = { workspace = true }
 nativeview-host-services = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nativeview-hybrid-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "direct"
+harness = false
 
 [lints]
 workspace = true

@@ -3,7 +3,7 @@ name = "nativeview-ai"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Universal pluggable AI capability module with on-device OS bridges, cloud/local LLM providers, offline model runtime, and smart reply routing"
+description = "Universal pluggable AI capability module with on-device OS bridges, offline model runtime, provider routing, and smart replies"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
@@ -12,14 +12,12 @@ categories = ["gui", "api-bindings"]
 include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**"]
 
 [package.metadata.docs.rs]
-features = ["spec", "genai"]
+features = ["spec"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["spec", "genai"]
+default = ["spec"]
 spec = []
-# Cloud and local HTTP LLM backends via the `genai` crate (non-wasm32 targets only).
-genai = ["dep:genai"]
 # Optional ExecuTorch on-device runtime wiring (non-wasm32 targets only; requires libexecutorch).
 executorch = ["dep:executorch"]
 
@@ -29,11 +27,15 @@ nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-genai = { version = "0.7", optional = true }
 executorch = { version = "0.14", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "smart_reply"
+harness = false
 
 [lints]
 workspace = true

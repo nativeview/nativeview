@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Cloud and local HTTP LLMs move to `nativeview-ai-genai`
+
+- `GenAiProvider` (OpenAI, Anthropic, Gemini, DeepSeek, Groq, xAI, Ollama, OpenAI-compatible servers) now lives in its own crate, `packages/framework/ai-genai` (`nativeview-ai-genai`), instead of the `genai` feature of `nativeview-ai`. The `genai` client stack (`reqwest`, `serde_json`, `h2`) no longer enters the capability module, `nativeview-ui`'s `ai` feature, or any app that only uses on-device providers. Add `nativeview-ai-genai` and pass `GenAiProvider::ollama("llama3.2")` (or `new` / `openai_compatible`) to `AiRouter::with_provider` as before.
+- `nativeview_ai_genai::to_chat_request` and `is_loopback_url` are public; tests cover locality classification edge cases (userinfo, IPv6, look-alike hosts), keyless remote endpoints, request mapping, and router locality filtering, plus a zero-allocation guard and Criterion benches.
+- Untrusted WASM guests (`nativeview-guest-wasm` `ORIGIN_POLICY_TABLE`) get the `ai` Direct-FFI module (`0x0024`) auto-granted, as browsers expose the Prompt API to every page. The `ai` Android leaf is registered in `gradle/test-settings.gradle.kts`.
+
 ## Hover cards stay reachable: one hover-intent implementation
 
 - `nativeview_primitives::hover_intent` is the one hover-intent implementation for every hover-triggered overlay: `HoverIntent` (open delay, warm-group skip, close grace, and the safe-polygon `HoverCorridor` from the exit point to the content) and `use_hover_intent`, which binds a trigger and a content node (`bind_trigger` / `bind_content`), runs the delays on `nativeview_timer`, and feeds root pointer moves into the corridor while open. Moving diagonally across the gap keeps the content open; moving away closes it at once; pausing in the gap closes it after the grace. Touch contacts never open or close by hover; keyboard focus opens at once; `Escape` closes.

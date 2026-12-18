@@ -1,6 +1,6 @@
 ---
 title: "Providers & Locality"
-description: "Control on-device versus remote execution with AiLocality, Apple FoundationModels Private Cloud Compute, GenAiProvider endpoints, and OfflineModelProvider."
+description: "Control on-device versus remote execution with AiLocality, Apple FoundationModels Private Cloud Compute, nativeview-ai-genai HTTP providers, and OfflineModelProvider."
 order: 2
 ---
 
@@ -63,37 +63,19 @@ On Apple platforms (`NativeViewAiApple`), `AppleAiHost` bridges `FoundationModel
 
 ## Cloud & Local HTTP LLMs (`GenAiProvider`)
 
-On non-`wasm32` targets with the `genai` feature enabled, `GenAiProvider` wraps `genai::Client`:
+Cloud and local HTTP models come from the separate `nativeview-ai-genai` crate (non-`wasm32` targets), so apps that only use on-device engines never build an HTTP/JSON client. Its `GenAiProvider` implements `AiProvider` over `genai::Client`:
 
 - **Cloud models (`GenAiProvider::new`)**: resolves OpenAI, Anthropic, Gemini, DeepSeek, Groq, and xAI models via standard API key environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, etc.). Reports `on_device = false`, `supports_remote = true`.
 - **Local Ollama (`GenAiProvider::ollama`)**: targets `http://localhost:11434/v1/` and detects loopback URLs, reporting `on_device = true`, `supports_remote = false`.
 - **OpenAI-compatible servers (`GenAiProvider::openai_compatible`)**: works with local servers (LM Studio, local vLLM) as well as remote gateways (OpenRouter, Together). Loopback URLs report `on_device = true, supports_remote = false`; remote URLs report `on_device = false, supports_remote = true`.
 
-```rust
-#[cfg(all(feature = "genai", not(target_arch = "wasm32")))]
-fn main() {
-    use nativeview_ai::{AiProvider, GenAiProvider};
-
-    let ollama = GenAiProvider::ollama("llama3.2");
-    assert!(ollama.capabilities().on_device);
-    assert!(!ollama.capabilities().supports_remote);
-
-    let cloud = GenAiProvider::new("gpt-4o-mini");
-    assert!(!cloud.capabilities().on_device);
-    assert!(cloud.capabilities().supports_remote);
-
-    let lm_studio = GenAiProvider::openai_compatible(
-        "http://127.0.0.1:1234/v1",
-        "lm-studio",
-        "qwen2.5-7b-instruct",
-    );
-    assert!(lm_studio.capabilities().on_device);
-    assert!(!lm_studio.capabilities().supports_remote);
-}
-
-#[cfg(not(all(feature = "genai", not(target_arch = "wasm32"))))]
-fn main() {}
+```toml
+[dependencies]
+nativeview-ai = "0.1"
+nativeview-ai-genai = "0.1"
 ```
+
+Add a `GenAiProvider` to an `AiRouter` with `.with_provider(GenAiProvider::ollama("llama3.2"))`; `AiLocality` policies then skip or select it like any other provider.
 
 ## Offline On-Device Models (`OfflineModelProvider`)
 

@@ -21,8 +21,8 @@ const MAX_SUGGESTION_CHARS: usize = 80;
 
 /// Universal object-safe AI provider trait (`Arc<dyn AiProvider>`).
 ///
-/// Every AI engine — native OS bridges, `genai` cloud/local HTTP models, offline ExecuTorch
-/// runtimes, custom closures, and [`crate::AiRouter`] itself — implements this trait.
+/// Every AI engine — native OS bridges, cloud/local HTTP models (`nativeview-ai-genai`), offline
+/// ExecuTorch runtimes, custom closures, and [`crate::AiRouter`] itself — implements this trait.
 pub trait AiProvider: Send + Sync {
     /// Stable identifier for this provider instance (e.g. `"native-os"`, `"genai:gpt-4o-mini"`).
     fn id(&self) -> &str;

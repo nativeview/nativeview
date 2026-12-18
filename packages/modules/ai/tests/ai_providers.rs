@@ -421,38 +421,3 @@ fn router_locality_enforces_local_only_remote_only_and_prefer_local() {
     .expect_err("RemoteOnly blocks local-only providers");
     assert!(matches!(err, AiError::Unavailable(_)));
 }
-
-#[cfg(all(feature = "genai", not(target_arch = "wasm32")))]
-#[test]
-fn genai_provider_config_builders() {
-    use nativeview_ai::GenAiProvider;
-
-    let cloud = GenAiProvider::new("gpt-4o-mini");
-    assert_eq!(cloud.id(), "genai:gpt-4o-mini");
-    assert_eq!(cloud.config().model, "gpt-4o-mini");
-    assert!(!cloud.config().is_local);
-    assert!(!cloud.capabilities().on_device);
-    assert!(cloud.capabilities().supports_remote);
-
-    let ollama = GenAiProvider::ollama("llama3.2");
-    assert_eq!(ollama.id(), "genai:ollama:llama3.2");
-    assert!(ollama.config().is_local);
-    assert!(ollama.capabilities().on_device);
-    assert!(!ollama.capabilities().supports_remote);
-    assert_eq!(block_on(ollama.availability()), AiAvailability::Available);
-
-    let lm_studio = GenAiProvider::openai_compatible("http://127.0.0.1:1234/v1", "lm-studio", "qwen2.5");
-    assert!(lm_studio.config().is_local);
-    assert!(lm_studio.config().has_explicit_api_key);
-    assert!(lm_studio.capabilities().on_device);
-    assert!(!lm_studio.capabilities().supports_remote);
-    assert_eq!(lm_studio.config().base_url.as_deref(), Some("http://127.0.0.1:1234/v1/"));
-    assert_eq!(block_on(lm_studio.availability()), AiAvailability::Available);
-
-    let remote = GenAiProvider::openai_compatible("https://openrouter.ai/api/v1", "sk-test", "openai/gpt-4o-mini");
-    assert!(!remote.config().is_local);
-    assert!(remote.config().has_explicit_api_key);
-    assert!(!remote.capabilities().on_device);
-    assert!(remote.capabilities().supports_remote);
-    assert_eq!(block_on(remote.availability()), AiAvailability::Available);
-}

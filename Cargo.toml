@@ -52,6 +52,7 @@ members = [
     "packages/framework/ssr",
     "packages/framework/web-delivery",
     "packages/framework/http-hyper",
+    "packages/framework/ai-genai",
     "packages/framework/http-web",
     "packages/framework/http-wasip2",
     "packages/framework/query",
@@ -359,6 +360,7 @@ nativeview-server = { version = "=0.1.0", path = "packages/framework/server" }
 nativeview-ssr = { version = "=0.1.0", path = "packages/framework/ssr" }
 nativeview-web-delivery = { version = "=0.1.0", path = "packages/framework/web-delivery" }
 nativeview-http-hyper = { version = "=0.1.0", path = "packages/framework/http-hyper" }
+nativeview-ai-genai = { version = "=0.1.0", path = "packages/framework/ai-genai" }
 nativeview-http-web = { version = "=0.1.0", path = "packages/framework/http-web" }
 nativeview-http-wasip2 = { version = "=0.1.0", path = "packages/framework/http-wasip2" }
 nativeview-query = { version = "=0.1.0", path = "packages/framework/query" }
@@ -372,7 +374,7 @@ nativeview-math = { version = "=0.1.0", path = "packages/framework/math" }
 nativeview-mdx = { version = "=0.1.0", path = "packages/framework/mdx" }
 nativeview-markdown = { version = "=0.1.0", path = "packages/framework/markdown" }
 nativeview-docs = { version = "=0.1.0", path = "packages/framework/docs" }
-nativeview-guest-wasm = { version = "=0.1.0", path = "packages/framework/guest-wasm", default-features = false }
+nativeview-guest-wasm = { path = "packages/framework/guest-wasm", default-features = false }
 nativeview-companion = { path = "packages/framework/companion" }
 nativeview-companion-android = { path = "packages/framework/companion/android" }
 nativeview-companion-runtime = { path = "packages/framework/companion/runtime" }
@@ -650,6 +652,7 @@ wasip2 = "2.0.1"
 js-sys = "0.3.107"
 web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "CssStyleDeclaration", "Window", "Text", "Node", "MouseEvent", "EventTarget", "Event", "WebSocket", "MessageEvent", "console"] }
 criterion = "0.8.2"
+genai = "0.7"
 trybuild = "1.0"
 
 # Fast incremental builds: keep workspace crates and cold third-party deps unoptimized (`opt-level = 0`)

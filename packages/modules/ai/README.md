@@ -19,9 +19,9 @@ on-device model runtimes, and zero-dependency heuristic fallbacks behind one obj
 - **Native OS bridge** ([`NativeOsAiProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=NativeOsAiProvider)): bridges to the Direct-FFI [`AiSpec`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=AiSpec) host
   service implemented per platform (Apple `FoundationModels`, Android `TextClassificationManager`
   smart replies, Browser Chrome Prompt API `LanguageModel`, C++ desktop callbacks, Dart).
-- **Cloud & local HTTP LLMs** ([`GenAiProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=GenAiProvider), `genai` feature on non-wasm32 targets):
-  wraps `genai::Client` for OpenAI, Anthropic, Gemini, Ollama, and custom OpenAI-compatible
-  endpoints (LM Studio, vLLM, OpenRouter).
+- **Cloud & local HTTP LLMs**: the separate `nativeview-ai-genai` crate's `GenAiProvider`
+  implements [`AiProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=AiProvider) for OpenAI, Anthropic, Gemini, Ollama, and OpenAI-compatible
+  endpoints (LM Studio, vLLM, OpenRouter), so this module keeps no HTTP/JSON client stack.
 - **Offline on-device models** ([`OfflineModelProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=OfflineModelProvider), [`OfflineModelRuntime`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=OfflineModelRuntime)): runtime-agnostic
   abstraction for local `.pte`/weights models with an optional `executorch` feature hook.
 - **Heuristic smart replies** ([`HeuristicSmartReplyProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=HeuristicSmartReplyProvider)): instant, zero-dependency

@@ -43,7 +43,8 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "simplest-path"
 deny = [
-    # `h2` (hyper `http2`, needed by `nativeview-http-hyper` `server-auto`), `logos-codegen`
+    # `h2` (hyper `http2`, needed by `nativeview-http-hyper` `server-auto`, and `genai -> reqwest`
+    # `http2` in `nativeview-ai-genai`), `logos-codegen`
     # (proc-macro build dep of `wesl 0.6` -> `wgsl-parse` -> `logos` in `nativeview-shader-compiler`),
     # and `gimli` (`cranelift-codegen` / `wasmtime-environ` unwind writer in `wasmtime 51.0.1`
     # for `nativeview-guest-wasm`) hard-depend on `fnv`; any other path to `fnv` still fails. See docs/UPSTREAM.md.

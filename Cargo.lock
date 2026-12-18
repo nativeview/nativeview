@@ -4420,8 +4420,8 @@ dependencies = [
 name = "nativeview-ai"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "executorch",
- "genai",
  "nativeview-abi",
  "nativeview-host-services",
  "nativeview-hybrid-macros",
@@ -4429,9 +4429,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-ai-genai"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "genai",
+ "nativeview-ai",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-ai-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-ai",
  "nativeview-host-services",
@@ -4696,7 +4708,6 @@ dependencies = [
  "nativeview-resources",
  "nativeview-store",
  "nativeview-style",
- "nativeview-style-syntax",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
@@ -6886,6 +6897,8 @@ dependencies = [
 name = "nativeview-macos-dmg-installer"
 version = "0.1.0"
 dependencies = [
+ "criterion",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
@@ -9130,8 +9143,10 @@ dependencies = [
 name = "nativeview-web-delivery"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-codec",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "serde",
  "serde_json",

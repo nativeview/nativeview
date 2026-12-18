@@ -8,18 +8,18 @@ order: 1
 
 ## Installation
 
-Add `nativeview-ai` to your `Cargo.toml`. By default, the `spec` and `genai` features are enabled (with `genai` active on non-`wasm32` targets).
+Add `nativeview-ai` to your `Cargo.toml`. The default `spec` feature provides the Direct-FFI types, `AiProvider`, `AiRouter`, and the on-device, offline, and heuristic providers.
 
 ```toml
 [dependencies]
 nativeview-ai = "0.1"
 ```
 
-To omit the HTTP client stack on native targets, disable default features and enable only `spec`:
+For cloud or local HTTP LLMs (OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible servers) on native targets, also add `nativeview-ai-genai`, which provides `GenAiProvider`:
 
 ```toml
 [dependencies]
-nativeview-ai = { version = "0.1", default-features = false, features = ["spec"] }
+nativeview-ai-genai = "0.1"
 ```
 
 ## Text Generation Requests

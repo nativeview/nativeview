@@ -436,6 +436,8 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 
 /// Narrow allowlist of crates permitted to inherit an unavoidable upstream `fnv` edge:
 /// - Optional HTTP/2 server transport crates (`hyperium/h2 -> fnv`, tracked in `docs/UPSTREAM.md`).
+/// - `packages/framework/ai-genai`, the HTTP LLM client adapter (`genai -> reqwest` always enables
+///   `http2`, so `reqwest -> h2 -> fnv`); it is the only crate that links `genai`.
 /// - `packages/modules/shader/compiler`, `packages/modules/shader/macros`, `packages/tools/cli`,
 ///   and `packages/tools/xtask` (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
 ///   compile-time proc-macro only, zero runtime or wasm linkage; tracked in `docs/UPSTREAM.md`).
@@ -447,6 +449,7 @@ fn allowed_upstream_fnv_wrappers(dir: &str) -> &'static [&'static str] {
         dir,
         "packages/nativeview"
             | "packages/framework/http-hyper"
+            | "packages/framework/ai-genai"
             | "packages/framework/sync-server"
             | "packages/framework/ssr"
     ) || (dir.starts_with("examples/") && dir.ends_with("/server"))

@@ -1,0 +1,33 @@
+[package]
+name = "nativeview-ai-genai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cloud and local HTTP LLM provider (OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible) for nativeview-ai, backed by the genai crate."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "ai", "llm", "ollama", "openai"]
+categories = ["api-bindings", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-ai = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+genai = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "perf"
+harness = false
+
+[lints]
+workspace = true
