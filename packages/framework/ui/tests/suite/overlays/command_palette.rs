@@ -170,10 +170,10 @@ fn command_palette_state_filters_skips_disabled_and_handles_keys() {
     state.filter_items(&items, "file save");
     assert!(state.filtered_indices().contains(&2));
 
-    // Escape closes.
+    // Escape is left to the dialog's close request (`close_on_escape` + `on_close`).
     assert_eq!(
         state.handle_key(&items, "Escape", false),
-        CommandPaletteAction::Close
+        CommandPaletteAction::None
     );
 }
 

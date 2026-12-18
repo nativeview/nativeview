@@ -267,7 +267,7 @@ pub struct CodeEditorConfig {
     pub auto_indent: bool,
     /// When `true`, editing commands are ignored while cursor/selection navigation stays enabled.
     pub read_only: bool,
-    /// When `true`, `Tab`/`Shift+Tab` indents/outdents unless `Escape` or `Ctrl+M` enables focus
+    /// When `true`, `Tab`/`Shift+Tab` indents/outdents unless `Ctrl+M` enables focus
     /// movement (WCAG 2.1.2 keyboard escape). When `false`, `Tab` always moves focus out.
     pub tab_inserts_indent: bool,
     /// Number of lines stepped by `PageUp` / `PageDown` (default `20`).
@@ -298,6 +298,6 @@ pub enum CodeEditorAction {
     SelectionChanged,
     /// Document text was edited (or undone/redone).
     ContentChanged,
-    /// `Escape` or `Ctrl+M` toggled Tab focus-escape mode (WCAG 2.1.2).
+    /// `Ctrl+M` toggled Tab focus-escape mode (WCAG 2.1.2).
     TabFocusModeToggled,
 }

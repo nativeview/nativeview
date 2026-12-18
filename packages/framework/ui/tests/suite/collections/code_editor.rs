@@ -468,10 +468,12 @@ fn code_editor_crlf_fidelity_coalescing_transactions_caret_undo_and_edge_cases()
     assert_eq!(kb.handle_key("Tab", false, true, false, false), CodeEditorAction::None);
     assert_eq!(kb.handle_key("Tab", false, false, true, false), CodeEditorAction::None);
     assert_eq!(kb.handle_key("Enter", false, true, false, false), CodeEditorAction::None);
-    assert_eq!(kb.handle_key("Escape", false, false, false, false), CodeEditorAction::TabFocusModeToggled);
+    // `Escape` is never the editor's: it bubbles to the runtime close request.
+    assert_eq!(kb.handle_key("Escape", false, false, false, false), CodeEditorAction::None);
+    assert!(!kb.tab_moves_focus());
+    assert_eq!(kb.handle_key("m", false, true, false, false), CodeEditorAction::TabFocusModeToggled);
     assert!(kb.tab_moves_focus());
     assert_eq!(kb.handle_key("Tab", false, false, false, false), CodeEditorAction::None);
-    assert_eq!(kb.handle_key("Escape", false, false, false, false), CodeEditorAction::None); // bubbles
     assert_eq!(kb.handle_key("m", false, true, false, false), CodeEditorAction::TabFocusModeToggled);
     assert!(!kb.tab_moves_focus());
     assert_eq!(kb.handle_key("{", false, false, true, false), CodeEditorAction::ContentChanged); // macOS Option+{

@@ -100,8 +100,6 @@ pub enum CommandPaletteAction {
     SelectionChanged(usize),
     /// User executed the command at the given original index within the `items` slice.
     Execute(usize),
-    /// User requested closing the palette (`Escape`).
-    Close,
 }
 
 /// Pure, testable state machine driving `CommandPalette` filtering and keyboard
@@ -171,7 +169,8 @@ impl CommandPaletteState {
     }
 
     /// Handles keyboard navigation (`ArrowDown`, `ArrowUp`, `Home`, `End`, `PageDown`, `PageUp`,
-    /// `Enter`, `Escape`) while respecting IME composition (`is_composing`).
+    /// `Enter`) while respecting IME composition (`is_composing`). `Escape` closes the palette
+    /// through its dialog's close request.
     pub fn handle_key(
         &mut self,
         items: &[CommandItem],
@@ -182,7 +181,6 @@ impl CommandPaletteState {
             return CommandPaletteAction::None;
         }
         match key {
-            "Escape" => CommandPaletteAction::Close,
             "ArrowDown" => self.step_enabled(items, 1),
             "ArrowUp" => self.step_enabled(items, -1),
             "PageDown" => self.step_enabled(items, COMMAND_PALETTE_PAGE_STEP as isize),

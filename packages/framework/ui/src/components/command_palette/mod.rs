@@ -162,7 +162,8 @@ pub fn CommandPalette(
     });
 
     // Guarded close latch: fires `on_open_change(false)` and `on_close()` at most once per open
-    // cycle even when both Escape key handling and Web native `<dialog>` `close` fire together.
+    // cycle even when the dialog reports the close twice (its close request and the Web native
+    // `<dialog>` `close` event).
     let close_palette = Callback::new(move |()| {
         if !untrack(|| open_copy.get()) {
             return;
@@ -264,10 +265,6 @@ pub fn CommandPalette(
                     CommandPaletteAction::Execute(orig_idx) => {
                         cx.stop_propagation();
                         let _ = execute_orig_index.try_call(orig_idx);
-                    }
-                    CommandPaletteAction::Close => {
-                        cx.stop_propagation();
-                        let _ = close_palette.try_call(());
                     }
                 }
             });

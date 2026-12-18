@@ -569,17 +569,11 @@ impl CodeEditorState {
         if primary && !alt && matches!(key, "a" | "A") {
             return if self.select_all() { CodeEditorAction::SelectionChanged } else { CodeEditorAction::None };
         }
-        // WCAG 2.1.2 keyboard focus escape: Ctrl+M toggles Tab focus movement; Escape arms it.
+        // WCAG 2.1.2 keyboard focus escape: Ctrl+M toggles Tab focus movement. `Escape` stays
+        // unhandled so it reaches the runtime close request (an editor inside a dialog closes it).
         if ctrl && !alt && !meta && !shift && matches!(key, "m" | "M") {
             self.tab_moves_focus = !self.tab_moves_focus;
             return CodeEditorAction::TabFocusModeToggled;
-        }
-        if key == "Escape" && !ctrl && !alt && !meta {
-            if self.config.tab_inserts_indent && !self.tab_moves_focus {
-                self.tab_moves_focus = true;
-                return CodeEditorAction::TabFocusModeToggled;
-            }
-            return CodeEditorAction::None;
         }
         let nav = |changed: bool, ext: bool| {
             if !changed { CodeEditorAction::None } else if ext { CodeEditorAction::SelectionChanged } else { CodeEditorAction::CursorMoved }

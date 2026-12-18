@@ -571,7 +571,6 @@ impl DataGridState {
             "Home" => Some(CellCoord::new(cur.row, 0)),
             "End" => Some(CellCoord::new(cur.row, max_c)),
             "Enter" | "F2" => return Some(DataGridAction::EditRequested(cur)),
-            "Escape" => return self.select_cell(cur, false).map(DataGridAction::Selected),
             _ => None,
         }?;
 
