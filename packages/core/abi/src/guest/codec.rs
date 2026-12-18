@@ -213,7 +213,7 @@ impl GuestResourceOverride<'_> {
     /// The payload words, decoded from little-endian bytes.
     #[inline]
     pub fn words(&self) -> impl Iterator<Item = u32> + '_ {
-        self.bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        self.bytes.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes)
     }
 }
 

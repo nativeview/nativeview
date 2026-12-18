@@ -28,7 +28,7 @@ fn main() -> Result<(), String> {
             .map_err(|e| format!("failed to read {}: {e}", src_path.display()))?;
         let minified = minify_script(&src_path, &source)?;
         assert!(
-            !minified.to_ascii_lowercase().contains("</script"),
+            !minified.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"</script")),
             "{src_rel} minified output contains raw `</script` breakout sequence"
         );
         let out_path = Path::new(&out_dir).join(out_name);

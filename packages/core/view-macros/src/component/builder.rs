@@ -78,13 +78,13 @@ pub(super) fn generate_typestate_builder(
     let mut builder_init_fields: Vec<TokenStream> = Vec::new();
     let mut build_fields: Vec<TokenStream> = Vec::new();
     let mut req_slot = 0usize;
-    for prop in all_props {
+    for (prop_idx, prop) in all_props.iter().enumerate() {
         let doc_attrs = &prop.doc_attrs;
         let ident = &prop.field_ident;
         if prop.is_optional {
             let ty = &prop.ty;
             let init = prop.default_init_expr(view);
-            let set_fn = format_ident!("__nv_set_{}", ident);
+            let set_fn = opt_setter_ident(prop_idx);
             opt_fields.push(quote! { #(#doc_attrs)* #ident: #ty });
             opt_init_fields.push(quote! { #ident: #init });
             opt_helper_methods.push(quote! {
@@ -225,10 +225,10 @@ pub(super) fn generate_typestate_builder(
 
     let opt_setter_methods: Vec<TokenStream> = optional_props
         .iter()
-        .map(|(_, prop)| {
+        .map(|&(prop_idx, prop)| {
             let doc_attrs = &prop.doc_attrs;
             let ident = &prop.field_ident;
-            let set_fn = format_ident!("__nv_set_{}", ident);
+            let set_fn = opt_setter_ident(prop_idx);
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, view);
@@ -307,4 +307,10 @@ pub(super) fn generate_typestate_builder(
             }
         }
     }
+}
+
+/// Hidden setter of the optional prop at `prop_idx`, named by position so any prop name (including
+/// `_marker`-style ones) yields a snake-case identifier.
+fn opt_setter_ident(prop_idx: usize) -> Ident {
+    format_ident!("__nv_set_{}", prop_idx)
 }

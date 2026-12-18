@@ -209,7 +209,7 @@ impl<'a> HostEnvironmentRef<'a> {
 
     /// The realized table keys in payload order.
     pub fn table_keys(&self) -> impl ExactSizeIterator<Item = u64> + 'a {
-        self.keys.chunks_exact(8).map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+        self.keys.as_chunks::<8>().0.iter().copied().map(u64::from_le_bytes)
     }
 }
 

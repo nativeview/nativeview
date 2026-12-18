@@ -54,7 +54,19 @@ struct Table {
 
 pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
     let t = parse(tokens)?;
-    Ok(emit::emit(&t) + &value::emit_value(&t))
+    Ok(emit::emit(&t) + &value::emit_value(&t) + &emit_schema_reads(&t))
+}
+
+/// An `NvTable` struct is a column schema: rows live in the `NodeStore` and are read through the
+/// generated `Ref`/`Mut` accessors, so Rust never reads the struct's own fields. This hidden
+/// reader marks every declared column as read (an `allow(dead_code)` item is a live root of
+/// rustc's dead-code pass), so a private table never reports "field is never read".
+fn emit_schema_reads(t: &Table) -> String {
+    let reads: String = t.fields.iter().map(|f| format!("&self.{},", f.name)).collect();
+    format!(
+        "impl {id} {{ #[doc(hidden)] #[allow(dead_code)] fn __nv_schema_columns(&self) {{ let _ = ({reads}); }} }}",
+        id = t.ident
+    )
 }
 
 fn effect_bit(name: &str) -> Result<u8, String> {

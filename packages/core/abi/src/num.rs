@@ -143,6 +143,14 @@ pub fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
+/// The value paired with the first name in `table` equal to `key` ignoring ASCII case, without
+/// allocating (keyword parsing for CLI flags, config values and log levels).
+#[must_use]
+#[inline]
+pub fn lookup_ignore_ascii_case<T: Copy>(table: &[(&str, T)], key: &str) -> Option<T> {
+    table.iter().find(|(name, _)| key.eq_ignore_ascii_case(name)).map(|&(_, value)| value)
+}
+
 /// Allocates the next non-zero `u32` identifier from an atomic counter (skipping wrap-around `0`).
 #[must_use]
 #[inline]
