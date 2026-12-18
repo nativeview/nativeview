@@ -28,14 +28,86 @@ enum ClipboardValidationProbe {
   final String label;
 }
 
-/// Testable [ChangeNotifier] driving the Flutter clipboard showcase over
-/// [FlutterClipboardAdapter] at runtime and [InMemoryClipboardAdapter] in tests.
+/// Bridges any [ClipboardPlatformAdapter] (including [FlutterClipboardAdapter] and
+/// [InMemoryClipboardAdapter]) to the web-safe [ClipboardInProcessHost] consumed by [ClipboardClient].
+final class _AdapterInProcessHost implements ClipboardInProcessHost {
+  _AdapterInProcessHost(this._adapter);
+  final ClipboardPlatformAdapter _adapter;
+
+  @override
+  String? readText() => _adapter.readTextSync();
+  @override
+  void writeText(String text) {
+    validateClipboardText(text);
+    _adapter.writeTextSync(text);
+  }
+  @override
+  bool hasText() => _adapter.hasTextSync();
+  @override
+  void clear() => _adapter.clearSync();
+  @override
+  Future<String?> readTextAsync() => _adapter.readTextAsync();
+  @override
+  Future<void> writeTextAsync(String text) {
+    validateClipboardText(text);
+    return _adapter.writeTextAsync(text);
+  }
+  @override
+  RichClipboardPayload? readRich() => _adapter.readRichSync();
+  @override
+  void writeRich(RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    _adapter.writeRichSync(payload);
+  }
+  @override
+  bool hasFormat(ClipboardFormat format) => _adapter.hasFormatSync(format);
+  @override
+  Future<RichClipboardPayload?> readRichAsync() => _adapter.readRichAsync();
+  @override
+  Future<void> writeRichAsync(RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    return _adapter.writeRichAsync(payload);
+  }
+  @override
+  Uint8List? readImagePng() => _adapter.readImagePngSync();
+  @override
+  void writeImagePng(Uint8List png) {
+    validateClipboardPng(png);
+    _adapter.writeImagePngSync(png);
+  }
+  @override
+  Future<Uint8List?> readImagePngAsync() => _adapter.readImagePngAsync();
+  @override
+  Future<void> writeImagePngAsync(Uint8List png) {
+    validateClipboardPng(png);
+    return _adapter.writeImagePngAsync(png);
+  }
+  @override
+  List<String>? readFiles() => _adapter.readFilesSync();
+  @override
+  void writeFiles(List<String> paths) {
+    validateClipboardFiles(paths);
+    _adapter.writeFilesSync(paths);
+  }
+  @override
+  Future<List<String>?> readFilesAsync() => _adapter.readFilesAsync();
+  @override
+  Future<void> writeFilesAsync(List<String> paths) {
+    validateClipboardFiles(paths);
+    return _adapter.writeFilesAsync(paths);
+  }
+}
+
+/// Testable [ChangeNotifier] driving the Flutter clipboard showcase over [ClipboardClient].
 final class ClipboardShowcaseController extends ChangeNotifier {
   ClipboardShowcaseController({
     ClipboardPlatformAdapter? adapter,
-  }) : _adapter = adapter ?? FlutterClipboardAdapter();
+  }) : _adapter = adapter ?? FlutterClipboardAdapter() {
+    _client = ClipboardClient.inProcess(_AdapterInProcessHost(_adapter));
+  }
 
   final ClipboardPlatformAdapter _adapter;
+  late final ClipboardClient _client;
 
   final Map<ClipboardFormat, bool> _formats = <ClipboardFormat, bool>{
     for (final fmt in ClipboardFormat.values) fmt: false,
@@ -127,8 +199,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Writes plain text after validating against [validateClipboardText].
   Future<void> writeText(String text) async {
     try {
-      validateClipboardText(text);
-      await _adapter.writeTextAsync(text);
+      await _client.writeTextAsync(text);
       if (_disposed) return;
       _lastPlainText = text;
       _lastRich = null;
@@ -150,7 +221,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Reads plain text from the active adapter.
   Future<void> readText() async {
     try {
-      final text = await _adapter.readTextAsync();
+      final text = await _client.readTextAsync();
       if (_disposed) return;
       _lastPlainText = text;
       _lastOperation = text == null ? 'Read Plain Text (empty)' : 'Read Plain Text';
@@ -169,8 +240,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Writes a multi-format [RichClipboardPayload] after [validateRichClipboardPayload].
   Future<void> writeRich(RichClipboardPayload payload) async {
     try {
-      validateRichClipboardPayload(payload);
-      await _adapter.writeRichAsync(payload);
+      await _client.writeRichAsync(payload);
       if (_disposed) return;
       _lastRich = payload;
       _lastPlainText = payload.plainText;
@@ -192,7 +262,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Reads a multi-format [RichClipboardPayload] from the active adapter.
   Future<void> readRich() async {
     try {
-      final payload = await _adapter.readRichAsync();
+      final payload = await _client.readRichAsync();
       if (_disposed) return;
       _lastRich = payload;
       _lastPlainText = payload?.plainText;
@@ -215,8 +285,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Writes raw PNG bytes validated against [validateClipboardPng].
   Future<void> writePng(Uint8List png) async {
     try {
-      validateClipboardPng(png);
-      await _adapter.writeImagePngAsync(png);
+      await _client.writeImagePngAsync(png);
       if (_disposed) return;
       _lastPng = Uint8List.fromList(png);
       _lastPlainText = null;
@@ -238,7 +307,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Reads raw PNG bytes from the active adapter.
   Future<void> readPng() async {
     try {
-      final png = await _adapter.readImagePngAsync();
+      final png = await _client.readImagePngAsync();
       if (_disposed) return;
       _lastPng = png;
       _lastOperation = png == null ? 'Read PNG (empty)' : 'Read PNG (${png.length} B)';
@@ -257,8 +326,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Writes a list of file paths validated against [validateClipboardFiles].
   Future<void> writeFiles(List<String> paths) async {
     try {
-      validateClipboardFiles(paths);
-      await _adapter.writeFilesAsync(paths);
+      await _client.writeFilesAsync(paths);
       if (_disposed) return;
       _lastFiles = List<String>.of(paths);
       _lastPlainText = null;
@@ -280,7 +348,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
   /// Reads copied file paths from the active adapter.
   Future<void> readFiles() async {
     try {
-      final files = await _adapter.readFilesAsync();
+      final files = await _client.readFilesAsync();
       if (_disposed) return;
       _lastFiles = files;
       _lastOperation = files == null ? 'Read Files (empty)' : 'Read ${files.length} File Path(s)';
@@ -303,7 +371,7 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       if (adapter is FlutterClipboardAdapter) {
         await adapter.clearAsync();
       } else {
-        adapter.clearSync();
+        _client.clear();
       }
       if (_disposed) return;
       _lastPlainText = null;

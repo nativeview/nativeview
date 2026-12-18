@@ -3,8 +3,8 @@ package io.github.nativeview.host;
 /**
  * Byte-level service transport targeted by generated Kotlin caller clients.
  *
- * <p>Implemented by {@link JniNvTransport} (Android + JVM 11+ via JNI) and (on JDK 22+ desktop)
- * optional FFM transports, as well as in-memory test transports.
+ * <p>Implemented by {@link JniNvTransport} (Android + JVM 11+ via JNI) as well as in-memory test
+ * transports.
  */
 public interface NvTransport {
     /** Single-shot completion callback for an asynchronous service call. */

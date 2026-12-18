@@ -437,7 +437,4 @@ public final class NativeRuntime {
     /** Installs ({@code null} clears and drains) a host-side event observer callback. */
     public static native int setHostEventCallback(long handle, HostEventListener listener);
 
-    /** Raw {@code const NvRuntimeApi*} pointer for JDK 22+ FFM transports ({@code 0L} on mismatch). */
-    public static native long runtimeApiPtr();
-
 }

@@ -515,10 +515,6 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setHostEvent
   return static_cast<jint>(st);
 }
 
-JNIEXPORT jlong JNICALL Java_io_github_nativeview_host_NativeRuntime_runtimeApiPtr(JNIEnv*, jclass) {
-  return reinterpret_cast<jlong>(linked_runtime_api());
-}
-
 }  // extern "C"
 
 }  // namespace nv::android

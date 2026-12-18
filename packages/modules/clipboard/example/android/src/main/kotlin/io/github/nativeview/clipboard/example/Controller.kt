@@ -1,6 +1,7 @@
 package io.github.nativeview.clipboard.example
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.ClipboardClient
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
 import io.github.nativeview.hybrid.NvClipboardPolicy
@@ -10,6 +11,7 @@ class ShowcaseController(
     private val host: HybridClipboardHost,
     private val surfaceToken: Long = DEFAULT_SURFACE_TOKEN,
 ) {
+    private val client = ClipboardClient(host, surfaceToken)
     var hasText: Boolean = false
         private set
 
@@ -51,7 +53,7 @@ class ShowcaseController(
 
     fun writePlainText(text: String) {
         try {
-            host.writeText(surfaceToken, text)
+            client.writeText(text)
             clearError()
             lastPlainText = text
             lastRich = null
@@ -70,7 +72,7 @@ class ShowcaseController(
 
     fun readPlainText() {
         try {
-            val text = host.readText(surfaceToken)
+            val text = client.readText()
             lastPlainText = text
             clearError()
             operationCount += 1
@@ -100,7 +102,7 @@ class ShowcaseController(
 
     fun writeRichPayload(payload: RichClipboardPayload) {
         try {
-            host.writeRich(surfaceToken, payload)
+            client.writeRich(payload)
             clearError()
             lastRich = payload
             lastPlainText = payload.plainText
@@ -119,7 +121,7 @@ class ShowcaseController(
 
     fun readRich() {
         try {
-            val rich = host.readRich(surfaceToken)
+            val rich = client.readRich()
             lastRich = rich
             lastPlainText = rich?.plainText
             clearError()
@@ -145,7 +147,7 @@ class ShowcaseController(
 
     fun writePng(bytes: ByteArray) {
         try {
-            host.writeImagePng(surfaceToken, bytes)
+            client.writeImagePng(bytes)
             clearError()
             lastPngBytes = bytes.copyOf()
             lastPlainText = null
@@ -164,7 +166,7 @@ class ShowcaseController(
 
     fun readPng() {
         try {
-            val bytes = host.readImagePng(surfaceToken)
+            val bytes = client.readImagePng()
             lastPngBytes = bytes
             clearError()
             operationCount += 1
@@ -181,7 +183,7 @@ class ShowcaseController(
 
     fun writeFiles(entries: List<String>) {
         try {
-            host.writeFiles(surfaceToken, entries)
+            client.writeFiles(entries)
             clearError()
             lastFiles = entries.toList()
             lastPlainText = null
@@ -200,7 +202,7 @@ class ShowcaseController(
 
     fun readFiles() {
         try {
-            val files = host.readFiles(surfaceToken)
+            val files = client.readFiles()
             lastFiles = files
             clearError()
             operationCount += 1
@@ -217,7 +219,7 @@ class ShowcaseController(
 
     fun clearClipboard() {
         try {
-            host.clear(surfaceToken)
+            client.clear()
             lastPlainText = null
             lastRich = null
             lastPngBytes = null
@@ -303,9 +305,9 @@ class ShowcaseController(
     }
 
     private fun probeFormatsInternal() {
-        hasText = host.hasText(surfaceToken)
+        hasText = client.hasText()
         formatPresence = ClipboardFormat.entries.associateWith { fmt ->
-            host.hasFormat(surfaceToken, fmt)
+            client.hasFormat(fmt)
         }
     }
 
