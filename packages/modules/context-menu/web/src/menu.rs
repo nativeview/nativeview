@@ -5,7 +5,7 @@ use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_context_menu::policy::clamp_menu_origin;
 use nativeview_context_menu::{
     ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, ContextMenuSpecView,
-    MAX_CONTEXT_MENU_DEPTH, MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
+    CONTEXT_MENU_MAX_DEPTH, MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
 };
 
 /// Owned snapshot of one menu element cached per mounted context-menu node.
@@ -89,7 +89,7 @@ fn collect_items(
     visited_deferred: &mut Vec<u32>,
     depth: usize,
 ) -> Vec<CachedMenuItem> {
-    if depth > MAX_CONTEXT_MENU_DEPTH {
+    if depth > CONTEXT_MENU_MAX_DEPTH {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(view.len());

@@ -3,7 +3,7 @@
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_context_menu::{
     ContextMenu, ContextMenuDeferredView, ContextMenuElementRef, ContextMenuEventBufExt,
-    ContextMenuItemsView, MAX_CONTEXT_MENU_DEPTH, MenuActionAttributes, MenuItemState,
+    ContextMenuItemsView, CONTEXT_MENU_MAX_DEPTH, MenuActionAttributes, MenuItemState,
     MenuSubmenuOptions, read_context_menu_deferred, read_context_menu_spec,
 };
 use nativeview_store::{NodeId, NodeStore};
@@ -449,7 +449,7 @@ fn collect_tui_items(
     visited_deferred: &mut Vec<u32>,
     depth: usize,
 ) -> Vec<TuiMenuItem> {
-    if depth > MAX_CONTEXT_MENU_DEPTH {
+    if depth > CONTEXT_MENU_MAX_DEPTH {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(view.len());

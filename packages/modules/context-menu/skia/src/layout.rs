@@ -1,7 +1,7 @@
 //! Menu tree representation and vertical row flattening for `nativeview-context-menu-skia`.
 
 use nativeview_context_menu::{
-    ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, MAX_CONTEXT_MENU_DEPTH,
+    ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, CONTEXT_MENU_MAX_DEPTH,
     MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
 };
 
@@ -269,7 +269,7 @@ pub(crate) fn build_items(
     visited_deferred: &mut Vec<u32>,
     depth: usize,
 ) -> Vec<SkiaMenuItem> {
-    if depth > MAX_CONTEXT_MENU_DEPTH {
+    if depth > CONTEXT_MENU_MAX_DEPTH {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(view.len());

@@ -1,14 +1,14 @@
 //! Zero-copy borrowed view and `FlatResource` codec for [`ContextMenuDeferred`]
 //! (`nv.res.context_menu_deferred`).
 //!
-//! Nested `ELEMENT_KIND_DEFERRED` placeholders are explicitly rejected inside deferred
+//! Nested `CONTEXT_MENU_ELEMENT_DEFERRED` placeholders are explicitly rejected inside deferred
 //! resolution payloads to guarantee acyclic termination across all host decoders.
 
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::codec::{ContextMenuItemsView, skip_element, validate_elements, write_elements};
-use crate::types::{CONTEXT_MENU_WIRE_VERSION, ContextMenuDeferred, MAX_DEFERRED_ENTRIES};
+use crate::types::{CONTEXT_MENU_WIRE_VERSION, ContextMenuDeferred, CONTEXT_MENU_MAX_DEFERRED_ENTRIES};
 
 /// Zero-copy borrowed view over a validated [`ContextMenuDeferred`] word buffer.
 #[derive(Debug, Clone, Copy)]
@@ -59,7 +59,7 @@ impl FlatResource for ContextMenuDeferred {
     type View<'a> = ContextMenuDeferredView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.entries.len() > MAX_DEFERRED_ENTRIES {
+        if self.entries.len() > CONTEXT_MENU_MAX_DEFERRED_ENTRIES {
             return false;
         }
         let start = out.len();
@@ -83,7 +83,7 @@ impl FlatResource for ContextMenuDeferred {
             return false;
         }
         let entry_count = words[2] as usize;
-        if entry_count > MAX_DEFERRED_ENTRIES {
+        if entry_count > CONTEXT_MENU_MAX_DEFERRED_ENTRIES {
             return false;
         }
         let mut pos = 3usize;

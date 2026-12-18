@@ -25,10 +25,29 @@ public struct NvMenuSubmenuOptions: OptionSet, Hashable, Sendable {
 }
 
 /// Tri-state checkmark state (`UIMenuElementState` / `NSControlStateValue`).
-public enum NvMenuItemState: UInt8, Hashable, Sendable {
-    case off = 0
-    case on = 1
-    case mixed = 2
+public enum NvMenuItemState: Hashable, Sendable {
+    case off
+    case on
+    case mixed
+
+    /// Decodes the `CONTEXT_MENU_ITEM_STATE_*` state word, or `nil` when out of range.
+    public init?(wire: UInt32) {
+        switch Int(wire) {
+        case NvContextMenuWirePolicy.contextMenuItemStateOff: self = .off
+        case NvContextMenuWirePolicy.contextMenuItemStateOn: self = .on
+        case NvContextMenuWirePolicy.contextMenuItemStateMixed: self = .mixed
+        default: return nil
+        }
+    }
+
+    /// The `CONTEXT_MENU_ITEM_STATE_*` state word.
+    public var wire: UInt32 {
+        switch self {
+        case .off: UInt32(NvContextMenuWirePolicy.contextMenuItemStateOff)
+        case .on: UInt32(NvContextMenuWirePolicy.contextMenuItemStateOn)
+        case .mixed: UInt32(NvContextMenuWirePolicy.contextMenuItemStateMixed)
+        }
+    }
 }
 
 /// Preview commit animation style (`UIContextMenuInteractionCommitStyle`).
@@ -118,14 +137,18 @@ public struct NvContextMenuDeferred: Hashable, Sendable {
 public enum NvContextMenuCodec {
     public static let specResourceKind: Key64 = NvContextMenuTables.ContextMenu.specResourceKind
     public static let deferredResourceKind: Key64 = NvContextMenuTables.ContextMenu.deferredResolutionResourceKind
-    public static let wireVersion: UInt32 = 1
-    public static let maxItems = 512
-    public static let maxDepth = 8
-    public static let maxStrBytes = 1024
-    public static let maxDeferredEntries = 64
-    public static let specHeaderWords = 8
-    public static let specFlagHasPreview: UInt32 = 1 << 0
-    public static let specFlagHasAuxPreview: UInt32 = 1 << 1
+    public static let wireVersion = UInt32(NvContextMenuWirePolicy.contextMenuWireVersion)
+    public static let maxItems = NvContextMenuWirePolicy.contextMenuMaxItems
+    public static let maxDepth = NvContextMenuWirePolicy.contextMenuMaxDepth
+    public static let maxStrBytes = NvContextMenuWirePolicy.contextMenuMaxStrBytes
+    public static let maxDeferredEntries = NvContextMenuWirePolicy.contextMenuMaxDeferredEntries
+    public static let specHeaderWords = NvContextMenuWirePolicy.contextMenuSpecHeaderWords
+    public static let specFlagHasPreview = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasPreview)
+    public static let specFlagHasAuxPreview = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasAuxPreview)
+    static let elementAction = UInt32(NvContextMenuWirePolicy.contextMenuElementAction)
+    static let elementSubmenu = UInt32(NvContextMenuWirePolicy.contextMenuElementSubmenu)
+    static let elementSeparator = UInt32(NvContextMenuWirePolicy.contextMenuElementSeparator)
+    static let elementDeferred = UInt32(NvContextMenuWirePolicy.contextMenuElementDeferred)
 
     public static func decodeSpec(bytes: [UInt8]) -> NvContextMenuSpec? {
         guard bytes.count >= (specHeaderWords + 2) * 4, bytes.count % 4 == 0 else { return nil }
@@ -276,14 +299,13 @@ public enum NvContextMenuCodec {
             let kind = readU32(bytes, pos)
             pos += 1
             switch kind {
-            case 0:
+            case elementAction:
                 guard pos + 3 <= wc else { return nil }
                 let id = readU32(bytes, pos)
                 let attrsRaw = readU32(bytes, pos + 1)
                 let stateRaw = readU32(bytes, pos + 2)
                 guard (attrsRaw & ~NvMenuActionAttributes.allBits) == 0,
-                      stateRaw <= 2,
-                      let st = NvMenuItemState(rawValue: UInt8(stateRaw))
+                      let st = NvMenuItemState(wire: stateRaw)
                 else { return nil }
                 pos += 3
                 guard let title = readStr(bytes, wc, &pos),
@@ -298,7 +320,7 @@ public enum NvContextMenuCodec {
                     attributes: NvMenuActionAttributes(rawValue: attrsRaw),
                     state: st
                 ))
-            case 1:
+            case elementSubmenu:
                 guard pos + 3 <= wc, depth + 1 <= maxDepth else { return nil }
                 let id = readU32(bytes, pos)
                 let optsRaw = readU32(bytes, pos + 1)
@@ -318,9 +340,9 @@ public enum NvContextMenuCodec {
                     options: NvMenuSubmenuOptions(rawValue: optsRaw),
                     children: kids
                 ))
-            case 2:
+            case elementSeparator:
                 out.append(.separator)
-            case 3:
+            case elementDeferred:
                 guard allowDeferred, pos < wc else { return nil }
                 let defId = readU32(bytes, pos)
                 pos += 1
@@ -345,23 +367,23 @@ public enum NvContextMenuCodec {
             switch item {
             case let .action(id, title, sub, icon, attrs, state):
                 guard (attrs.rawValue & ~NvMenuActionAttributes.allBits) == 0 else { return false }
-                pushU32(&out, 0)
+                pushU32(&out, elementAction)
                 pushU32(&out, id)
                 pushU32(&out, attrs.rawValue)
-                pushU32(&out, UInt32(state.rawValue))
+                pushU32(&out, state.wire)
                 guard pushStr(&out, title), pushStr(&out, sub ?? ""), pushStr(&out, icon ?? "") else { return false }
             case let .submenu(id, title, sub, icon, opts, kids):
                 guard (opts.rawValue & ~NvMenuSubmenuOptions.allBits) == 0, depth + 1 <= maxDepth else { return false }
-                pushU32(&out, 1)
+                pushU32(&out, elementSubmenu)
                 pushU32(&out, id)
                 pushU32(&out, opts.rawValue)
                 pushU32(&out, UInt32(kids.count))
                 guard pushStr(&out, title), pushStr(&out, sub ?? ""), pushStr(&out, icon ?? "") else { return false }
                 guard encodeItems(kids, depth: depth + 1, total: &total, out: &out) else { return false }
             case .separator:
-                pushU32(&out, 2)
+                pushU32(&out, elementSeparator)
             case let .deferred(deferredId):
-                pushU32(&out, 3)
+                pushU32(&out, elementDeferred)
                 pushU32(&out, deferredId)
             }
         }

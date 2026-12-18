@@ -3,43 +3,73 @@
 
 use core::ops::{BitOr, BitOrAssign};
 
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nativeview_abi::{EventEnum, NodeId, NvAbi, ReprEnum};
 
 pub use crate::preview::{PreviewCommitStyle, PreviewConfig};
 
-/// Wire format version for [`ContextMenuSpec`] and [`ContextMenuDeferred`].
-pub const CONTEXT_MENU_WIRE_VERSION: u32 = 1;
+nativeview_abi::nv_policy! {
+    /// Flat-word wire layout of `nv.res.context_menu_spec` / `nv.res.context_menu_deferred`: the
+    /// version, bounds, header size, header flags and element discriminants every hand-written
+    /// host codec (C++, Swift, Java, Dart) decodes against.
+    pub policy CONTEXT_MENU_WIRE_POLICY = "context-menu-wire" in PolicyHome::Module("context-menu"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/context-menu/cxx/include/nv/context_menu/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/context-menu/apple/Sources/NativeViewContextMenuApple/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/context-menu/android/src/main/java/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/context-menu/dart/lib/",
+        },
+    ];
+    /// Wire format version for [`ContextMenuSpec`] and [`ContextMenuDeferred`].
+    pub const CONTEXT_MENU_WIRE_VERSION: u32 = 1;
+    /// Maximum total elements (actions, submenus, separators, deferred placeholders) in one resource.
+    pub const CONTEXT_MENU_MAX_ITEMS: usize = 512;
+    /// Maximum submenu nesting depth permitted in a context menu tree.
+    pub const CONTEXT_MENU_MAX_DEPTH: usize = 8;
+    /// Maximum UTF-8 byte length permitted for any menu title, subtitle, or icon name.
+    pub const CONTEXT_MENU_MAX_STR_BYTES: usize = 1024;
+    /// Maximum deferred resolution entries in one [`ContextMenuDeferred`] resource.
+    pub const CONTEXT_MENU_MAX_DEFERRED_ENTRIES: usize = 64;
+    /// Number of fixed header `u32` words preceding the title string in [`ContextMenuSpec`].
+    pub const CONTEXT_MENU_SPEC_HEADER_WORDS: usize = 8;
+    /// Spec header flag bit 0: [`PreviewConfig`] is present.
+    pub const CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW: u32 = 1 << 0;
+    /// Spec header flag bit 1: `auxiliary_preview_node_id` is set.
+    pub const CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW: u32 = 1 << 1;
+    /// Encoded element kind discriminant: leaf action.
+    pub const CONTEXT_MENU_ELEMENT_ACTION: u32 = 0;
+    /// Encoded element kind discriminant: nested submenu.
+    pub const CONTEXT_MENU_ELEMENT_SUBMENU: u32 = 1;
+    /// Encoded element kind discriminant: visual separator.
+    pub const CONTEXT_MENU_ELEMENT_SEPARATOR: u32 = 2;
+    /// Encoded element kind discriminant: async deferred placeholder.
+    pub const CONTEXT_MENU_ELEMENT_DEFERRED: u32 = 3;
+    /// Encoded action state word: [`MenuItemState::Off`].
+    pub const CONTEXT_MENU_ITEM_STATE_OFF: u32 = 0;
+    /// Encoded action state word: [`MenuItemState::On`].
+    pub const CONTEXT_MENU_ITEM_STATE_ON: u32 = 1;
+    /// Encoded action state word: [`MenuItemState::Mixed`] (the largest valid state).
+    pub const CONTEXT_MENU_ITEM_STATE_MIXED: u32 = 2;
+}
 
-/// Maximum total elements (actions, submenus, separators, deferred placeholders) in one resource.
-pub const MAX_CONTEXT_MENU_ITEMS: usize = 512;
+const _: () = {
+    assert!(CONTEXT_MENU_ITEM_STATE_OFF == MenuItemState::Off as u32);
+    assert!(CONTEXT_MENU_ITEM_STATE_ON == MenuItemState::On as u32);
+    assert!(CONTEXT_MENU_ITEM_STATE_MIXED == MenuItemState::Mixed as u32);
+};
 
-/// Maximum submenu nesting depth permitted in a context menu tree.
-pub const MAX_CONTEXT_MENU_DEPTH: usize = 8;
-
-/// Maximum UTF-8 byte length permitted for any menu title, subtitle, or icon name.
-pub const MAX_CONTEXT_MENU_STR_BYTES: usize = 1024;
-
-/// Maximum deferred resolution entries in one [`ContextMenuDeferred`] resource.
-pub const MAX_DEFERRED_ENTRIES: usize = 64;
-
-/// Spec header flag bit 0: [`PreviewConfig`] is present.
-pub const SPEC_FLAG_HAS_PREVIEW: u32 = 1 << 0;
-/// Spec header flag bit 1: `auxiliary_preview_node_id` is set.
-pub const SPEC_FLAG_HAS_AUXILIARY_PREVIEW: u32 = 1 << 1;
 /// Mask of all valid spec header flag bits.
-pub(crate) const SPEC_FLAGS_ALL: u32 = SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_AUXILIARY_PREVIEW;
-
-/// Number of fixed header `u32` words preceding the title string in [`ContextMenuSpec`].
-pub const SPEC_HEADER_WORDS: usize = 8;
-
-/// Encoded element kind discriminant: leaf action.
-pub const ELEMENT_KIND_ACTION: u32 = 0;
-/// Encoded element kind discriminant: nested submenu.
-pub const ELEMENT_KIND_SUBMENU: u32 = 1;
-/// Encoded element kind discriminant: visual separator.
-pub const ELEMENT_KIND_SEPARATOR: u32 = 2;
-/// Encoded element kind discriminant: async deferred placeholder.
-pub const ELEMENT_KIND_DEFERRED: u32 = 3;
+pub(crate) const SPEC_FLAGS_ALL: u32 = CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW | CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
 
 /// Events emitted by the [`crate::ContextMenu`] table (`nv.context_menu`).
 ///

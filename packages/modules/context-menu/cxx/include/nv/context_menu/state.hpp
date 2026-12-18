@@ -5,6 +5,7 @@
 
 #include <nv/context_menu/nv_context_menu_policy.generated.h>
 #include <nv/context_menu/nv_context_menu_tables.generated.h>
+#include <nv/context_menu/nv_context_menu_wire_policy.generated.h>
 #include <nv/context_menu/policy.hpp>
 
 #include <nv/host/component_registry.hpp>
@@ -33,21 +34,21 @@ inline constexpr host::Key64 kDeferredResourceKind{NV_TABLE_CONTEXT_MENU_DEFERRE
 static_assert(kSpecResourceKind.value == host::Key64::of("nv.res.context_menu_spec").value);
 static_assert(kDeferredResourceKind.value == host::Key64::of("nv.res.context_menu_deferred").value);
 
-inline constexpr uint32_t kWireVersion = 1u;
-inline constexpr size_t kMaxItems = 512u;
-inline constexpr size_t kMaxDepth = 8u;
-inline constexpr size_t kMaxStrBytes = 1024u;
-inline constexpr size_t kMaxDeferredEntries = 64u;
-inline constexpr size_t kSpecHeaderWords = 8u;
+inline constexpr uint32_t kWireVersion = NV_CONTEXT_MENU_WIRE_VERSION;
+inline constexpr size_t kMaxItems = NV_CONTEXT_MENU_MAX_ITEMS;
+inline constexpr size_t kMaxDepth = NV_CONTEXT_MENU_MAX_DEPTH;
+inline constexpr size_t kMaxStrBytes = NV_CONTEXT_MENU_MAX_STR_BYTES;
+inline constexpr size_t kMaxDeferredEntries = NV_CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
+inline constexpr size_t kSpecHeaderWords = NV_CONTEXT_MENU_SPEC_HEADER_WORDS;
 
-inline constexpr uint32_t kSpecFlagHasPreview = 1u << 0u;
-inline constexpr uint32_t kSpecFlagHasAuxPreview = 1u << 1u;
+inline constexpr uint32_t kSpecFlagHasPreview = NV_CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
+inline constexpr uint32_t kSpecFlagHasAuxPreview = NV_CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
 inline constexpr uint32_t kSpecFlagsAll = kSpecFlagHasPreview | kSpecFlagHasAuxPreview;
 
-inline constexpr uint32_t kElementAction = 0u;
-inline constexpr uint32_t kElementSubmenu = 1u;
-inline constexpr uint32_t kElementSeparator = 2u;
-inline constexpr uint32_t kElementDeferred = 3u;
+inline constexpr uint32_t kElementAction = NV_CONTEXT_MENU_ELEMENT_ACTION;
+inline constexpr uint32_t kElementSubmenu = NV_CONTEXT_MENU_ELEMENT_SUBMENU;
+inline constexpr uint32_t kElementSeparator = NV_CONTEXT_MENU_ELEMENT_SEPARATOR;
+inline constexpr uint32_t kElementDeferred = NV_CONTEXT_MENU_ELEMENT_DEFERRED;
 
 inline constexpr uint32_t kActionAttrDestructive = 1u << 0u;
 inline constexpr uint32_t kActionAttrDisabled = 1u << 1u;
@@ -62,7 +63,11 @@ inline constexpr uint32_t kSubmenuOptSingleSelection = 1u << 2u;
 inline constexpr uint32_t kSubmenuOptAll =
     kSubmenuOptDisplayInline | kSubmenuOptDestructive | kSubmenuOptSingleSelection;
 
-enum class MenuItemState : uint8_t { Off = 0, On = 1, Mixed = 2 };
+enum class MenuItemState : uint8_t {
+  Off = NV_CONTEXT_MENU_ITEM_STATE_OFF,
+  On = NV_CONTEXT_MENU_ITEM_STATE_ON,
+  Mixed = NV_CONTEXT_MENU_ITEM_STATE_MIXED,
+};
 enum class PreviewCommitStyle : uint8_t { Dismiss = 0, Pop = 1 };
 
 struct PreviewConfig {
@@ -179,7 +184,7 @@ inline bool push_str(std::vector<uint8_t>& out, std::string_view s) {
       item.id = nv_load_u32_le(bytes.data() + pos * 4u);
       item.flags = nv_load_u32_le(bytes.data() + (pos + 1u) * 4u);
       const uint32_t state = nv_load_u32_le(bytes.data() + (pos + 2u) * 4u);
-      if ((item.flags & ~kActionAttrAll) != 0u || state > 2u) return false;
+      if ((item.flags & ~kActionAttrAll) != 0u || state > NV_CONTEXT_MENU_ITEM_STATE_MIXED) return false;
       item.state = static_cast<MenuItemState>(state);
       pos += 3u;
       if (!read_str(bytes, pos, total_words, item.title) || !read_str(bytes, pos, total_words, item.subtitle) ||

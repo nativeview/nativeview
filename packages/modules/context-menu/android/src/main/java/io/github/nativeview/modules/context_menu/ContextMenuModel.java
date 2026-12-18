@@ -4,6 +4,7 @@ import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuPolicy;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables;
+import io.github.nativeview.modules.context_menu.generated.NvContextMenuWirePolicy;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -22,20 +23,20 @@ import java.util.Map;
  * {@link NvContextMenuPolicy}.
  */
 public final class ContextMenuModel {
-    public static final int WIRE_VERSION = 1;
-    public static final int MAX_ITEMS = 512;
-    public static final int MAX_DEPTH = 8;
-    public static final int MAX_STR_BYTES = 1024;
-    public static final int MAX_DEFERRED_ENTRIES = 64;
-    public static final int SPEC_HEADER_WORDS = 8;
+    public static final int WIRE_VERSION = NvContextMenuWirePolicy.CONTEXT_MENU_WIRE_VERSION;
+    public static final int MAX_ITEMS = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_ITEMS;
+    public static final int MAX_DEPTH = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_DEPTH;
+    public static final int MAX_STR_BYTES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_STR_BYTES;
+    public static final int MAX_DEFERRED_ENTRIES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
+    public static final int SPEC_HEADER_WORDS = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_HEADER_WORDS;
 
-    public static final int SPEC_FLAG_HAS_PREVIEW = 1 << 0;
-    public static final int SPEC_FLAG_HAS_AUX_PREVIEW = 1 << 1;
+    public static final int SPEC_FLAG_HAS_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
+    public static final int SPEC_FLAG_HAS_AUX_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
 
-    public static final int KIND_ACTION = 0;
-    public static final int KIND_SUBMENU = 1;
-    public static final int KIND_SEPARATOR = 2;
-    public static final int KIND_DEFERRED = 3;
+    public static final int KIND_ACTION = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_ACTION;
+    public static final int KIND_SUBMENU = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SUBMENU;
+    public static final int KIND_SEPARATOR = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SEPARATOR;
+    public static final int KIND_DEFERRED = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_DEFERRED;
 
     public static final int ATTR_DESTRUCTIVE = 1 << 0;
     public static final int ATTR_DISABLED = 1 << 1;
@@ -48,9 +49,9 @@ public final class ContextMenuModel {
     public static final int SUB_OPT_SINGLE_SELECTION = 1 << 2;
     public static final int SUB_OPT_ALL = 0b111;
 
-    public static final int STATE_OFF = 0;
-    public static final int STATE_ON = 1;
-    public static final int STATE_MIXED = 2;
+    public static final int STATE_OFF = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_OFF;
+    public static final int STATE_ON = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_ON;
+    public static final int STATE_MIXED = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_MIXED;
 
     public static final class MenuItem {
         public final int kind;
@@ -247,7 +248,7 @@ public final class ContextMenuModel {
                 final int id = buf.getInt(pos[0] * 4);
                 final int attrs = buf.getInt((pos[0] + 1) * 4);
                 final int state = buf.getInt((pos[0] + 2) * 4);
-                if ((attrs & ~ATTR_ALL) != 0 || state < 0 || state > 2) return null;
+                if ((attrs & ~ATTR_ALL) != 0 || state < 0 || state > STATE_MIXED) return null;
                 pos[0] += 3;
                 final String title = readStr(buf, totalWords, pos);
                 final String sub = readStr(buf, totalWords, pos);

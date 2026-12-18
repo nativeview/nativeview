@@ -11,11 +11,11 @@ use nativeview_store::{
 };
 
 use crate::types::{
-    CONTEXT_MENU_WIRE_VERSION, ContextMenuItem, ContextMenuSpec, ELEMENT_KIND_ACTION,
-    ELEMENT_KIND_DEFERRED, ELEMENT_KIND_SEPARATOR, ELEMENT_KIND_SUBMENU, MAX_CONTEXT_MENU_DEPTH,
-    MAX_CONTEXT_MENU_ITEMS, MAX_CONTEXT_MENU_STR_BYTES, MenuActionAttributes, MenuItemState,
-    MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig, SPEC_FLAG_HAS_AUXILIARY_PREVIEW,
-    SPEC_FLAG_HAS_PREVIEW, SPEC_FLAGS_ALL, SPEC_HEADER_WORDS,
+    CONTEXT_MENU_WIRE_VERSION, ContextMenuItem, ContextMenuSpec, CONTEXT_MENU_ELEMENT_ACTION,
+    CONTEXT_MENU_ELEMENT_DEFERRED, CONTEXT_MENU_ELEMENT_SEPARATOR, CONTEXT_MENU_ELEMENT_SUBMENU, CONTEXT_MENU_MAX_DEPTH,
+    CONTEXT_MENU_MAX_ITEMS, CONTEXT_MENU_MAX_STR_BYTES, MenuActionAttributes, MenuItemState,
+    MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig, CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW,
+    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW, SPEC_FLAGS_ALL, CONTEXT_MENU_SPEC_HEADER_WORDS,
 };
 
 pub use deferred::ContextMenuDeferredView;
@@ -128,14 +128,14 @@ pub(crate) fn skip_element(words: &[u32], pos: &mut usize) -> Option<()> {
     let kind = *words.get(*pos)?;
     *pos = pos.checked_add(1)?;
     match kind {
-        ELEMENT_KIND_ACTION => {
+        CONTEXT_MENU_ELEMENT_ACTION => {
             *pos = pos.checked_add(3)?;
             skip_str_words(words, pos)?;
             skip_str_words(words, pos)?;
             skip_str_words(words, pos)?;
             Some(())
         }
-        ELEMENT_KIND_SUBMENU => {
+        CONTEXT_MENU_ELEMENT_SUBMENU => {
             *pos = pos.checked_add(2)?;
             let child_count = *words.get(*pos)? as usize;
             *pos = pos.checked_add(1)?;
@@ -147,8 +147,8 @@ pub(crate) fn skip_element(words: &[u32], pos: &mut usize) -> Option<()> {
             }
             Some(())
         }
-        ELEMENT_KIND_SEPARATOR => Some(()),
-        ELEMENT_KIND_DEFERRED => {
+        CONTEXT_MENU_ELEMENT_SEPARATOR => Some(()),
+        CONTEXT_MENU_ELEMENT_DEFERRED => {
             *pos = pos.checked_add(1)?;
             Some(())
         }
@@ -167,7 +167,7 @@ impl<'a> Iterator for ContextMenuItemsIter<'a> {
         self.pos += 1;
         self.remaining -= 1;
         match kind {
-            ELEMENT_KIND_ACTION => {
+            CONTEXT_MENU_ELEMENT_ACTION => {
                 let id = *self.words.get(self.pos)?;
                 let attrs = MenuActionAttributes(*self.words.get(self.pos + 1)?);
                 let state = MenuItemState::try_from_u8(*self.words.get(self.pos + 2)? as u8)?;
@@ -188,7 +188,7 @@ impl<'a> Iterator for ContextMenuItemsIter<'a> {
                     state,
                 })
             }
-            ELEMENT_KIND_SUBMENU => {
+            CONTEXT_MENU_ELEMENT_SUBMENU => {
                 let id = *self.words.get(self.pos)?;
                 let options = MenuSubmenuOptions(*self.words.get(self.pos + 1)?);
                 let child_count = *self.words.get(self.pos + 2)? as usize;
@@ -216,8 +216,8 @@ impl<'a> Iterator for ContextMenuItemsIter<'a> {
                     },
                 })
             }
-            ELEMENT_KIND_SEPARATOR => Some(ContextMenuElementRef::Separator),
-            ELEMENT_KIND_DEFERRED => {
+            CONTEXT_MENU_ELEMENT_SEPARATOR => Some(ContextMenuElementRef::Separator),
+            CONTEXT_MENU_ELEMENT_DEFERRED => {
                 let deferred_id = *self.words.get(self.pos)?;
                 self.pos += 1;
                 Some(ContextMenuElementRef::Deferred { deferred_id })
@@ -255,7 +255,7 @@ impl<'a> ContextMenuSpecView<'a> {
     /// Top-level menu header title (empty when untitled).
     #[inline]
     pub fn title(&self) -> &'a str {
-        let mut pos = SPEC_HEADER_WORDS;
+        let mut pos = CONTEXT_MENU_SPEC_HEADER_WORDS;
         // SAFETY: `ContextMenuSpecView` is constructed exclusively from `ValidatedWords`.
         unsafe { read_str_words_unchecked(self.words, &mut pos) }.unwrap_or("")
     }
@@ -264,7 +264,7 @@ impl<'a> ContextMenuSpecView<'a> {
     #[inline]
     pub fn preview(&self) -> Option<PreviewConfig> {
         let flags = *self.words.get(1)?;
-        if (flags & SPEC_FLAG_HAS_PREVIEW) == 0 {
+        if (flags & CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW) == 0 {
             return None;
         }
         let raw_node = *self.words.get(3)?;
@@ -285,7 +285,7 @@ impl<'a> ContextMenuSpecView<'a> {
     #[inline]
     pub fn auxiliary_preview_node_id(&self) -> Option<NodeId> {
         let flags = *self.words.get(1)?;
-        if (flags & SPEC_FLAG_HAS_AUXILIARY_PREVIEW) == 0 {
+        if (flags & CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW) == 0 {
             return None;
         }
         NodeId::from_raw(*self.words.get(2)?)
@@ -294,7 +294,7 @@ impl<'a> ContextMenuSpecView<'a> {
     /// Zero-copy view over top-level menu items.
     #[inline]
     pub fn items(&self) -> ContextMenuItemsView<'a> {
-        let mut pos = SPEC_HEADER_WORDS;
+        let mut pos = CONTEXT_MENU_SPEC_HEADER_WORDS;
         if skip_str_words(self.words, &mut pos).is_none() {
             return ContextMenuItemsView {
                 words: self.words,
@@ -318,12 +318,12 @@ pub(crate) fn write_elements(
     allow_deferred: bool,
     out: &mut Vec<u32>,
 ) -> bool {
-    if depth > MAX_CONTEXT_MENU_DEPTH {
+    if depth > CONTEXT_MENU_MAX_DEPTH {
         return false;
     }
     for item in items {
         *total += 1;
-        if *total > MAX_CONTEXT_MENU_ITEMS {
+        if *total > CONTEXT_MENU_MAX_ITEMS {
             return false;
         }
         match item {
@@ -331,34 +331,34 @@ pub(crate) fn write_elements(
                 if (act.attributes.0 & !MenuActionAttributes::ALL_BITS) != 0 {
                     return false;
                 }
-                out.push(ELEMENT_KIND_ACTION);
+                out.push(CONTEXT_MENU_ELEMENT_ACTION);
                 out.push(act.id);
                 out.push(act.attributes.0);
                 out.push(act.state as u32);
                 let sub = act.subtitle.as_deref().unwrap_or("");
                 let icon = act.icon.as_deref().unwrap_or("");
-                if !write_str_words(out, &act.title, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !write_str_words(out, sub, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !write_str_words(out, icon, MAX_CONTEXT_MENU_STR_BYTES)
+                if !write_str_words(out, &act.title, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !write_str_words(out, sub, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !write_str_words(out, icon, CONTEXT_MENU_MAX_STR_BYTES)
                 {
                     return false;
                 }
             }
             ContextMenuItem::Submenu(sub) => {
                 if (sub.options.0 & !MenuSubmenuOptions::ALL_BITS) != 0
-                    || depth + 1 > MAX_CONTEXT_MENU_DEPTH
+                    || depth + 1 > CONTEXT_MENU_MAX_DEPTH
                 {
                     return false;
                 }
-                out.push(ELEMENT_KIND_SUBMENU);
+                out.push(CONTEXT_MENU_ELEMENT_SUBMENU);
                 out.push(sub.id);
                 out.push(sub.options.0);
                 out.push(sub.items.len() as u32);
                 let subtitle = sub.subtitle.as_deref().unwrap_or("");
                 let icon = sub.icon.as_deref().unwrap_or("");
-                if !write_str_words(out, &sub.title, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !write_str_words(out, subtitle, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !write_str_words(out, icon, MAX_CONTEXT_MENU_STR_BYTES)
+                if !write_str_words(out, &sub.title, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !write_str_words(out, subtitle, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !write_str_words(out, icon, CONTEXT_MENU_MAX_STR_BYTES)
                 {
                     return false;
                 }
@@ -367,13 +367,13 @@ pub(crate) fn write_elements(
                 }
             }
             ContextMenuItem::Separator => {
-                out.push(ELEMENT_KIND_SEPARATOR);
+                out.push(CONTEXT_MENU_ELEMENT_SEPARATOR);
             }
             ContextMenuItem::Deferred { deferred_id } => {
                 if !allow_deferred {
                     return false;
                 }
-                out.push(ELEMENT_KIND_DEFERRED);
+                out.push(CONTEXT_MENU_ELEMENT_DEFERRED);
                 out.push(*deferred_id);
             }
         }
@@ -389,12 +389,12 @@ pub(crate) fn validate_elements(
     total: &mut usize,
     allow_deferred: bool,
 ) -> bool {
-    if depth > MAX_CONTEXT_MENU_DEPTH {
+    if depth > CONTEXT_MENU_MAX_DEPTH {
         return false;
     }
     for _ in 0..count {
         *total += 1;
-        if *total > MAX_CONTEXT_MENU_ITEMS {
+        if *total > CONTEXT_MENU_MAX_ITEMS {
             return false;
         }
         let Some(&kind) = words.get(*pos) else {
@@ -402,7 +402,7 @@ pub(crate) fn validate_elements(
         };
         *pos += 1;
         match kind {
-            ELEMENT_KIND_ACTION => {
+            CONTEXT_MENU_ELEMENT_ACTION => {
                 let (Some(&_id), Some(&attrs), Some(&state)) =
                     (words.get(*pos), words.get(*pos + 1), words.get(*pos + 2))
                 else {
@@ -414,28 +414,28 @@ pub(crate) fn validate_elements(
                     return false;
                 }
                 *pos += 3;
-                if !validate_str_words(words, pos, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !validate_str_words(words, pos, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !validate_str_words(words, pos, MAX_CONTEXT_MENU_STR_BYTES)
+                if !validate_str_words(words, pos, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !validate_str_words(words, pos, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !validate_str_words(words, pos, CONTEXT_MENU_MAX_STR_BYTES)
                 {
                     return false;
                 }
             }
-            ELEMENT_KIND_SUBMENU => {
+            CONTEXT_MENU_ELEMENT_SUBMENU => {
                 let (Some(&_id), Some(&opts), Some(&child_count)) =
                     (words.get(*pos), words.get(*pos + 1), words.get(*pos + 2))
                 else {
                     return false;
                 };
                 if (opts & !MenuSubmenuOptions::ALL_BITS) != 0
-                    || depth + 1 > MAX_CONTEXT_MENU_DEPTH
+                    || depth + 1 > CONTEXT_MENU_MAX_DEPTH
                 {
                     return false;
                 }
                 *pos += 3;
-                if !validate_str_words(words, pos, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !validate_str_words(words, pos, MAX_CONTEXT_MENU_STR_BYTES)
-                    || !validate_str_words(words, pos, MAX_CONTEXT_MENU_STR_BYTES)
+                if !validate_str_words(words, pos, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !validate_str_words(words, pos, CONTEXT_MENU_MAX_STR_BYTES)
+                    || !validate_str_words(words, pos, CONTEXT_MENU_MAX_STR_BYTES)
                 {
                     return false;
                 }
@@ -450,8 +450,8 @@ pub(crate) fn validate_elements(
                     return false;
                 }
             }
-            ELEMENT_KIND_SEPARATOR => {}
-            ELEMENT_KIND_DEFERRED => {
+            CONTEXT_MENU_ELEMENT_SEPARATOR => {}
+            CONTEXT_MENU_ELEMENT_DEFERRED => {
                 if !allow_deferred || words.get(*pos).is_none() {
                     return false;
                 }
@@ -481,14 +481,14 @@ impl FlatResource for ContextMenuSpec {
                 {
                     return false;
                 }
-                flags |= SPEC_FLAG_HAS_PREVIEW;
+                flags |= CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
                 p
             }
             None => PreviewConfig::default(),
         };
         let aux_raw = match self.auxiliary_preview_node_id {
             Some(id) => {
-                flags |= SPEC_FLAG_HAS_AUXILIARY_PREVIEW;
+                flags |= CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
                 id.raw()
             }
             None => 0,
@@ -502,7 +502,7 @@ impl FlatResource for ContextMenuSpec {
         out.push(preview.border_radius.to_bits());
         out.push(preview.commit_style as u32);
 
-        if !write_str_words(out, &self.title, MAX_CONTEXT_MENU_STR_BYTES) {
+        if !write_str_words(out, &self.title, CONTEXT_MENU_MAX_STR_BYTES) {
             out.truncate(start);
             return false;
         }
@@ -516,14 +516,14 @@ impl FlatResource for ContextMenuSpec {
     }
 
     fn validate(words: &[u32]) -> bool {
-        if words.len() < SPEC_HEADER_WORDS + 2 || words[0] != CONTEXT_MENU_WIRE_VERSION {
+        if words.len() < CONTEXT_MENU_SPEC_HEADER_WORDS + 2 || words[0] != CONTEXT_MENU_WIRE_VERSION {
             return false;
         }
         let flags = words[1];
         if (flags & !SPEC_FLAGS_ALL) != 0 {
             return false;
         }
-        if (flags & SPEC_FLAG_HAS_AUXILIARY_PREVIEW) == 0 && words[2] != 0 {
+        if (flags & CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW) == 0 && words[2] != 0 {
             return false;
         }
         let width = f32::from_bits(words[4]);
@@ -538,8 +538,8 @@ impl FlatResource for ContextMenuSpec {
         {
             return false;
         }
-        let mut pos = SPEC_HEADER_WORDS;
-        if !validate_str_words(words, &mut pos, MAX_CONTEXT_MENU_STR_BYTES) {
+        let mut pos = CONTEXT_MENU_SPEC_HEADER_WORDS;
+        if !validate_str_words(words, &mut pos, CONTEXT_MENU_MAX_STR_BYTES) {
             return false;
         }
         let Some(&item_count) = words.get(pos) else {

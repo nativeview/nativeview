@@ -8,21 +8,22 @@ import 'dart:typed_data';
 import 'package:nativeview_host/nativeview_host.dart' show Key64;
 
 import 'nv_context_menu_tables.generated.dart';
+import 'nv_context_menu_wire_policy.generated.dart';
 
-const int nvContextMenuWireVersion = 1;
-const int nvContextMenuMaxItems = 512;
-const int nvContextMenuMaxDepth = 8;
-const int nvContextMenuMaxStrBytes = 1024;
-const int nvContextMenuMaxDeferredEntries = 64;
-const int nvContextMenuSpecHeaderWords = 8;
+const int nvContextMenuWireVersion = NvContextMenuWirePolicy.contextMenuWireVersion;
+const int nvContextMenuMaxItems = NvContextMenuWirePolicy.contextMenuMaxItems;
+const int nvContextMenuMaxDepth = NvContextMenuWirePolicy.contextMenuMaxDepth;
+const int nvContextMenuMaxStrBytes = NvContextMenuWirePolicy.contextMenuMaxStrBytes;
+const int nvContextMenuMaxDeferredEntries = NvContextMenuWirePolicy.contextMenuMaxDeferredEntries;
+const int nvContextMenuSpecHeaderWords = NvContextMenuWirePolicy.contextMenuSpecHeaderWords;
 
-const int nvSpecFlagHasPreview = 1 << 0;
-const int nvSpecFlagHasAuxPreview = 1 << 1;
+const int nvSpecFlagHasPreview = NvContextMenuWirePolicy.contextMenuSpecFlagHasPreview;
+const int nvSpecFlagHasAuxPreview = NvContextMenuWirePolicy.contextMenuSpecFlagHasAuxPreview;
 
-const int nvMenuElementAction = 0;
-const int nvMenuElementSubmenu = 1;
-const int nvMenuElementSeparator = 2;
-const int nvMenuElementDeferred = 3;
+const int nvMenuElementAction = NvContextMenuWirePolicy.contextMenuElementAction;
+const int nvMenuElementSubmenu = NvContextMenuWirePolicy.contextMenuElementSubmenu;
+const int nvMenuElementSeparator = NvContextMenuWirePolicy.contextMenuElementSeparator;
+const int nvMenuElementDeferred = NvContextMenuWirePolicy.contextMenuElementDeferred;
 
 const int nvActionAttrDestructive = 1 << 0;
 const int nvActionAttrDisabled = 1 << 1;
@@ -35,7 +36,25 @@ const int nvSubmenuOptDestructive = 1 << 1;
 const int nvSubmenuOptSingleSelection = 1 << 2;
 const int nvSubmenuOptAll = 0x7;
 
-enum NvMenuItemState { off, on, mixed }
+/// Tri-state checkmark state, mapped to its `CONTEXT_MENU_ITEM_STATE_*` wire word.
+enum NvMenuItemState {
+  off(NvContextMenuWirePolicy.contextMenuItemStateOff),
+  on(NvContextMenuWirePolicy.contextMenuItemStateOn),
+  mixed(NvContextMenuWirePolicy.contextMenuItemStateMixed);
+
+  const NvMenuItemState(this.wire);
+
+  /// The encoded state word.
+  final int wire;
+
+  /// Decodes a state word, or `null` when out of range.
+  static NvMenuItemState? fromWire(int wire) {
+    for (final s in values) {
+      if (s.wire == wire) return s;
+    }
+    return null;
+  }
+}
 
 enum NvPreviewCommitStyle { dismiss, pop }
 
@@ -348,7 +367,7 @@ abstract final class NvContextMenuCodec {
           if ((it.flags & ~nvActionAttrAll) != 0) return false;
           pushU32(it.id);
           pushU32(it.flags);
-          pushU32(it.state.index);
+          pushU32(it.state.wire);
           if (!pushStr(it.title) || !pushStr(it.subtitle) || !pushStr(it.icon)) return false;
         } else if (it.kind == nvMenuElementSubmenu) {
           if ((it.flags & ~nvSubmenuOptAll) != 0 || depth + 1 > nvContextMenuMaxDepth) return false;
@@ -414,8 +433,8 @@ abstract final class NvContextMenuCodec {
         if (pos[0] + 3 > totalWords) return null;
         final id = bd.getUint32(pos[0] * 4, Endian.little);
         final attrs = bd.getUint32((pos[0] + 1) * 4, Endian.little);
-        final stRaw = bd.getUint32((pos[0] + 2) * 4, Endian.little);
-        if ((attrs & ~nvActionAttrAll) != 0 || stRaw > 2) return null;
+        final state = NvMenuItemState.fromWire(bd.getUint32((pos[0] + 2) * 4, Endian.little));
+        if ((attrs & ~nvActionAttrAll) != 0 || state == null) return null;
         pos[0] += 3;
         final title = _readStr(bytes, bd, totalWords, pos);
         final sub = _readStr(bytes, bd, totalWords, pos);
@@ -427,7 +446,7 @@ abstract final class NvContextMenuCodec {
           subtitle: sub,
           icon: icon,
           attributes: attrs,
-          state: NvMenuItemState.values[stRaw],
+          state: state,
         ));
       } else if (kind == nvMenuElementSubmenu) {
         if (pos[0] + 3 > totalWords || depth + 1 > nvContextMenuMaxDepth) return null;

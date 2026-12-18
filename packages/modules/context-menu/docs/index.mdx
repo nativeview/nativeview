@@ -73,7 +73,7 @@ fn main() {
 
 ## Capabilities
 
-- **Declarative menu trees (`ContextMenuSpec`)**: Encode up to `MAX_CONTEXT_MENU_ITEMS` (512) elements nested up to `MAX_CONTEXT_MENU_DEPTH` (8) levels deep, with titles, subtitles, and icon names up to `MAX_CONTEXT_MENU_STR_BYTES` (1,024 UTF-8 bytes) each, read with zero heap allocations via `ContextMenuSpecView`.
+- **Declarative menu trees (`ContextMenuSpec`)**: Encode up to `CONTEXT_MENU_MAX_ITEMS` (512) elements nested up to `CONTEXT_MENU_MAX_DEPTH` (8) levels deep, with titles, subtitles, and icon names up to `CONTEXT_MENU_MAX_STR_BYTES` (1,024 UTF-8 bytes) each, read with zero heap allocations via `ContextMenuSpecView`.
 - **Rich action semantics (`MenuAction`, `MenuActionAttributes`, `MenuItemState`)**: Configure `DESTRUCTIVE`, `DISABLED`, `HIDDEN`, and `KEEPS_MENU_PRESENTED` bitflags alongside tri-state checkmarks (`MenuItemState::Off`, `On`, `Mixed`).
 - **Submenus & inline sections (`MenuSubmenu`, `MenuSubmenuOptions`)**: Nest pull-out submenus or inline sections (`DISPLAY_INLINE`), single-selection radio groups (`SINGLE_SELECTION`), and destructive submenu triggers (`DESTRUCTIVE`).
 - **Previews & auxiliary overlays (`PreviewConfig`, `PreviewCommitStyle`)**: Configure custom preview scene nodes (`custom_node_id`), preferred dimensions, corner radius, commit animation (`Dismiss` or `Pop`), and an optional `auxiliary_preview_node_id` (such as a reaction bar).

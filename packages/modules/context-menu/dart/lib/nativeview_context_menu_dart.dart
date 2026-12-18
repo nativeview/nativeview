@@ -3,6 +3,7 @@
 library;
 
 export 'src/nv_context_menu_policy.generated.dart';
+export 'src/nv_context_menu_wire_policy.generated.dart';
 export 'src/nv_context_menu_tables.generated.dart';
 export 'src/spec.dart';
 export 'src/style.dart';

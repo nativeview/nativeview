@@ -93,12 +93,14 @@ pub use codec::{
     ContextMenuSpecView,
 };
 pub use types::{
-    CONTEXT_MENU_WIRE_VERSION, ContextMenuDeferred, ContextMenuEvent, ContextMenuEventData,
-    ContextMenuItem, ContextMenuSpec, DeferredResolution, ELEMENT_KIND_ACTION,
-    ELEMENT_KIND_DEFERRED, ELEMENT_KIND_SEPARATOR, ELEMENT_KIND_SUBMENU, MAX_CONTEXT_MENU_DEPTH,
-    MAX_CONTEXT_MENU_ITEMS, MAX_CONTEXT_MENU_STR_BYTES, MAX_DEFERRED_ENTRIES, MenuAction,
-    MenuActionAttributes, MenuItemState, MenuSubmenu, MenuSubmenuOptions, PreviewCommitStyle,
-    PreviewConfig, SPEC_FLAG_HAS_AUXILIARY_PREVIEW, SPEC_FLAG_HAS_PREVIEW, SPEC_HEADER_WORDS,
+    ContextMenuDeferred, ContextMenuEvent, ContextMenuEventData, ContextMenuItem, ContextMenuSpec,
+    DeferredResolution, MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu,
+    MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig, CONTEXT_MENU_ELEMENT_ACTION,
+    CONTEXT_MENU_ELEMENT_DEFERRED, CONTEXT_MENU_ELEMENT_SEPARATOR, CONTEXT_MENU_ELEMENT_SUBMENU,
+    CONTEXT_MENU_MAX_DEFERRED_ENTRIES, CONTEXT_MENU_MAX_DEPTH, CONTEXT_MENU_MAX_ITEMS,
+    CONTEXT_MENU_MAX_STR_BYTES, CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW,
+    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW, CONTEXT_MENU_SPEC_HEADER_WORDS, CONTEXT_MENU_WIRE_POLICY,
+    CONTEXT_MENU_WIRE_VERSION,
 };
 
 /// Declarative native context menu attachment table (`nv.context_menu`).
@@ -609,7 +611,7 @@ mod tests {
 
         // Excessive nesting depth rejected cleanly on write.
         let mut deep = ContextMenuItem::Action(MenuAction::new(1, "Leaf"));
-        for i in 0..=MAX_CONTEXT_MENU_DEPTH {
+        for i in 0..=CONTEXT_MENU_MAX_DEPTH {
             deep = ContextMenuItem::Submenu(MenuSubmenu::new(100 + i as u32, "Sub", vec![deep]));
         }
         let too_deep = ContextMenuSpec::new(vec![deep]);
@@ -628,7 +630,7 @@ mod tests {
             1, // entry_count
             77, // deferred_id
             1, // item_count
-            ELEMENT_KIND_DEFERRED,
+            CONTEXT_MENU_ELEMENT_DEFERRED,
             77, // nested deferred_id
         ];
         assert!(!ContextMenuDeferred::validate(&raw_cyclic_words));
