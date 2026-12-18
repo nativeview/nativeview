@@ -42,7 +42,8 @@ final class AppleStorageHostTests: XCTestCase {
         let suite = makeIsolatedSuite()
         let host = try AppleStorageHost(suiteName: suite)
 
-        XCTAssertEqual(nvModStorageSwiftAbiServiceId(), 0x0018)
+        XCTAssertEqual(nvModStorageSwiftAbiServiceId(), StorageDirectConstants.serviceId)
+        XCTAssertGreaterThanOrEqual(StorageDirectConstants.serviceId, 0x1000_0000)
 
         // Regression guard for P0-1: StorageHybridAbi must never export weak nv_mod_storage_* stubs.
         let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)

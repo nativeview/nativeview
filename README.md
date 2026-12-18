@@ -184,19 +184,19 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 
 | Module | Lvl | ABI / FFI | Web | Skia | TUI | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [`app-scene`](packages/modules/app-scene) | L2 | Direct `0x001A` | ✓ | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | — |
-| [`camera`](packages/modules/camera) | L2 | Direct `0x0019` | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
-| [`clipboard`](packages/modules/clipboard) | L2 | Direct `0x0010` | ✓ | — | ✓ | ✓ | ✓ | ◐ | — | ✓ | ✓ | ✓ |
-| [`desktop-menu`](packages/modules/desktop-menu) | L2 | Direct `0x0017` | ✓ | — | — | ✓ | — | ◐ | ◐ | ✓ | ✓ | — |
-| [`filesystem`](packages/modules/filesystem) | L2 | Direct `0x0011` | — | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
-| [`haptics`](packages/modules/haptics) | L3 | Direct `0x0016` | ✓ | — | — | ✓ | ✓ | — | — | — | — | ✓ |
-| [`linking`](packages/modules/linking) | L2 | Direct `0x0013` | ✓ | — | — | ✓ | ◐ | ◐ | ◐ | — | ✓ | ✓ |
-| [`secure-store`](packages/modules/secure-store) | L2 | Direct `0x0012` | — | — | — | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
-| [`storage`](packages/modules/storage) | L3 | Direct `0x0018` | ✓ | — | — | ✓ | ✓ | ◐ | ◐ | — | — | — |
-| [`system-env`](packages/modules/system-env) | L2 | Direct `0x0014` | ✓ | — | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
+| [`app-scene`](packages/modules/app-scene) | L2 | Direct | ✓ | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | — |
+| [`camera`](packages/modules/camera) | L2 | Direct | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
+| [`clipboard`](packages/modules/clipboard) | L2 | Direct | ✓ | — | ✓ | ✓ | ✓ | ◐ | — | ✓ | ✓ | ✓ |
+| [`desktop-menu`](packages/modules/desktop-menu) | L2 | Direct | ✓ | — | — | ✓ | — | ◐ | ◐ | ✓ | ✓ | — |
+| [`filesystem`](packages/modules/filesystem) | L2 | Direct | — | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
+| [`haptics`](packages/modules/haptics) | L3 | Direct | ✓ | — | — | ✓ | ✓ | — | — | — | — | ✓ |
+| [`linking`](packages/modules/linking) | L2 | Direct | ✓ | — | — | ✓ | ◐ | ◐ | ◐ | — | ✓ | ✓ |
+| [`secure-store`](packages/modules/secure-store) | L2 | Direct | — | — | — | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
+| [`storage`](packages/modules/storage) | L3 | Direct | ✓ | — | — | ✓ | ✓ | ◐ | ◐ | — | — | — |
+| [`system-env`](packages/modules/system-env) | L2 | Direct | ✓ | — | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
 | [`tv`](packages/modules/tv) | L2 | Table / Input | ✓ | — | — | — | ✓ | — | — | — | — | — |
-| [`video`](packages/modules/video) | L2 | Direct `0x001C` | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
-| [`webview`](packages/modules/webview) | L2 | Direct `0x001B` | ✓ | — | — | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
+| [`video`](packages/modules/video) | L2 | Direct | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
+| [`webview`](packages/modules/webview) | L2 | Direct | ✓ | — | — | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
 
 ### Rendering, UI & DevTools Primitives (13 Modules)
 
@@ -214,7 +214,7 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | [`progress`](packages/modules/progress) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`svg`](packages/modules/svg) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
 | [`toggle`](packages/modules/toggle) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`widgets`](packages/modules/widgets) | L2 | Direct `0x001D` | ✓ | — | — | ✓ | ✓ | ✓ | — | — | — | — |
+| [`widgets`](packages/modules/widgets) | L2 | Direct | ✓ | — | — | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### Web & Interop Extensions (3 Modules)
 

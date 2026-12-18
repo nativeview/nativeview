@@ -1,7 +1,7 @@
 //! Validation for `docs/progress.json` against [`RepoInventory`] and internal validity checks
 //! for `docs/progress-history.jsonl`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::inventory::RepoInventory;
 use crate::model::{
@@ -63,17 +63,6 @@ pub fn is_valid_iso_date(s: &str) -> bool {
         _ => return false,
     };
     (1..=max_day).contains(&day)
-}
-
-/// Returns `true` iff `s` is a canonical 16-bit Direct-FFI hex id (`0x0000`..=`0xFFFF`, uppercase).
-fn is_canonical_interface_id(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 6
-        && b[0] == b'0'
-        && b[1] == b'x'
-        && b[2..6]
-            .iter()
-            .all(|&c| c.is_ascii_digit() || matches!(c, b'A'..=b'F'))
 }
 
 /// Validates a parsed [`ProgressDoc`] against the live [`RepoInventory`].
@@ -220,7 +209,6 @@ fn validate_module_entries(
     let p = PROGRESS_JSON_PATH;
     let mut prev: Option<&str> = None;
     let mut doc_ids = BTreeSet::new();
-    let mut seen_interface_ids: BTreeMap<&str, &str> = BTreeMap::new();
 
     for m in modules {
         if let Some(prev_id) = prev
@@ -253,56 +241,6 @@ fn validate_module_entries(
                 0,
                 format!("modules/{}", m.id),
                 format!("`areas.modules.{}.gaps` must not contain empty strings", m.id),
-            ));
-        }
-
-        if m.direct_spec {
-            match m.interface_id.as_deref() {
-                None => out.push(ValidationIssue::new(
-                    p,
-                    0,
-                    format!("modules/{}", m.id),
-                    format!(
-                        "`modules.{}.interface_id` is required when `direct_spec` is true",
-                        m.id
-                    ),
-                )),
-                Some(iface) => {
-                    if !is_canonical_interface_id(iface) {
-                        out.push(ValidationIssue::new(
-                            p,
-                            0,
-                            format!("modules/{}", m.id),
-                            format!(
-                                "`modules.{}.interface_id` `{iface}` must use canonical 4-digit uppercase hex (`0xXXXX`)",
-                                m.id
-                            ),
-                        ));
-                    }
-                    if let Some(&prev_mod) = seen_interface_ids.get(iface) {
-                        out.push(ValidationIssue::new(
-                            p,
-                            0,
-                            format!("modules/{}", m.id),
-                            format!(
-                                "Duplicate `interface_id` `{iface}` shared by `modules.{prev_mod}` and `modules.{}`",
-                                m.id
-                            ),
-                        ));
-                    } else {
-                        seen_interface_ids.insert(iface, m.id.as_str());
-                    }
-                }
-            }
-        } else if m.interface_id.is_some() {
-            out.push(ValidationIssue::new(
-                p,
-                0,
-                format!("modules/{}", m.id),
-                format!(
-                    "`modules.{}.interface_id` must be omitted when `direct_spec` is false",
-                    m.id
-                ),
             ));
         }
 
@@ -383,17 +321,6 @@ fn validate_module_entries(
                     format!(
                         "`modules.{}.direct_spec` is {} but `packages/modules/{}/src/spec.rs` presence is {}",
                         m.id, m.direct_spec, m.id, info.direct_spec
-                    ),
-                ));
-            }
-            if m.direct_spec && m.interface_id != info.interface_id {
-                out.push(ValidationIssue::new(
-                    p,
-                    0,
-                    format!("modules/{}", m.id),
-                    format!(
-                        "`modules.{}.interface_id` is {:?} but `src/spec.rs` declares {:?}",
-                        m.id, m.interface_id, info.interface_id
                     ),
                 ));
             }

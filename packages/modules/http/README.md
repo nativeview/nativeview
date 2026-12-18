@@ -10,7 +10,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs/modules/http) · [API Reference](https://docs.rs/nativeview-http) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/http)
 
-Standalone Direct-FFI outbound HTTP capability module (`interface_id = 0x0023`, `impl = "rust"`).
+Standalone Direct-FFI outbound HTTP capability module (`impl = "rust"`).
 
 `nativeview-http` provides a unified SSRF-hardened HTTP/1.1 + `rustls` client shared across
 `DirectHttpEngine`, `nativeview-image` (`StdHttpTransport`), and `nativeview-rpc` (via the

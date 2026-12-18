@@ -265,11 +265,6 @@ HybridFileSpec {
             doc: Some(
                 "Camera.\nSecond line.",
             ),
-            explicit_interface_id: Some(
-                InterfaceId(
-                    4097,
-                ),
-            ),
             c_name: Some(
                 "NvCameraApi",
             ),
@@ -412,11 +407,6 @@ HybridFileSpec {
                 },
             ],
             doc: None,
-            explicit_interface_id: Some(
-                InterfaceId(
-                    4098,
-                ),
-            ),
             symbol: None,
         },
     ],

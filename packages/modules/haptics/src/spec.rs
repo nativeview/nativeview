@@ -74,8 +74,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "Haptics",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0016
+        impl = "host"
     )]
     #[batchable]
     pub trait HapticsSpec {

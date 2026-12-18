@@ -63,7 +63,6 @@ pub mod ffi {
         name = "Splash",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0021,
         contract = "crate::SplashRules"
     )]
     pub trait SplashSpec {

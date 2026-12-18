@@ -3,7 +3,7 @@ name = "nativeview-share"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV native OS share sheet capability module (NV_MOD_SHARE_SERVICE_ID = 0x001E)"
+description = "Standalone opt-in NV native OS share sheet capability module"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"

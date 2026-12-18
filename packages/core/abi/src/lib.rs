@@ -360,7 +360,8 @@ pub use value::{
 };
 
 pub use id::{
-    ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId, FrameId, InterfaceId,
-    NodeId, NodeIndex, PrimarySlot, ShortLen, SurfaceId, TimestampMs, TimestampUs,
-    ZIndex, ROOT_NODE_ID,
+    compute_hybrid_interface_id, hybrid_module_interface_id, ArenaOffset, ByteLen, DurationMs,
+    DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, NodeIndex, PrimarySlot,
+    ShortLen, SurfaceId, TimestampMs, TimestampUs, ZIndex, NV_HYBRID_INTERFACE_ID_BASE,
+    NV_HYBRID_INTERFACE_ID_MASK, ROOT_NODE_ID,
 };

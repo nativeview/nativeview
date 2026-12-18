@@ -223,3 +223,22 @@ fn xxh64_words_matches_le_bytes_const_and_runtime() {
         );
     }
 }
+
+const CLIPBOARD_MOD_ID: u32 = hybrid_interface_id_raw("module", "Clipboard");
+const CLIPBOARD_VIEW_ID: u32 = hybrid_interface_id_raw("view", "Clipboard");
+
+#[test]
+fn hybrid_interface_id_raw_is_const_deterministic_and_above_core_range() {
+    assert!(CLIPBOARD_MOD_ID >= NV_HYBRID_INTERFACE_ID_BASE);
+    assert!(CLIPBOARD_VIEW_ID >= NV_HYBRID_INTERFACE_ID_BASE);
+    assert_eq!(CLIPBOARD_MOD_ID, hybrid_interface_id_raw("module", "Clipboard"));
+    assert_ne!(CLIPBOARD_MOD_ID, CLIPBOARD_VIEW_ID);
+    assert_ne!(CLIPBOARD_MOD_ID, hybrid_interface_id_raw("module", "Storage"));
+    let expected = {
+        let h = xxh64(b"nv.hybrid.iface.v1:module:Clipboard", 0);
+        let lo = h as u32;
+        let hi = (h >> 32) as u32;
+        NV_HYBRID_INTERFACE_ID_BASE | ((lo ^ hi) & NV_HYBRID_INTERFACE_ID_MASK)
+    };
+    assert_eq!(CLIPBOARD_MOD_ID, expected);
+}

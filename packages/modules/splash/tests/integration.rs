@@ -17,7 +17,11 @@ use nativeview_splash::{
 
 #[test]
 fn service_id_slot_and_policy_constants() {
-    assert_eq!(NV_MOD_SPLASH_SERVICE_ID.0, 0x0021);
+    assert_eq!(
+        NV_MOD_SPLASH_SERVICE_ID.raw(),
+        nativeview_abi::hybrid_module_interface_id("Splash").raw()
+    );
+    assert!(NV_MOD_SPLASH_SERVICE_ID.raw() >= nativeview_abi::NV_HYBRID_INTERFACE_ID_BASE);
     assert_eq!(SLOT_SPLASH.raw(), 14);
     assert_eq!(DEFAULT_IMAGE_WIDTH_DP, 120);
     assert_eq!(MIN_IMAGE_WIDTH_DP, 24);

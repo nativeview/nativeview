@@ -2,12 +2,11 @@
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "{{snake}}")]
 pub mod ffi {
-    /// {{summary}} (`interface_id = {{iid}}`).
+    /// {{summary}}.
     #[nv_hybrid_module(
         name = "{{pascal}}",
         binding = "direct",
-        impl = "host",
-        interface_id = {{iid}}
+        impl = "host"
     )]
     pub trait {{pascal}}Spec {
         /// Returns whether the host platform supports this capability.

@@ -498,7 +498,6 @@ pub mod ffi {
         name = "Notifications",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0015,
         contract = "crate::NotificationsRules"
     )]
     pub trait NotificationsSpec {

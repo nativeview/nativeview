@@ -464,7 +464,7 @@ void test_windows_widgets_host_direct_ffi_and_live_activity_unsupported() {
   WindowsWidgetsHost host(make_provider_widgets_host_ops(provider, "C:\\Users\\Test\\AppData\\Local\\nativeview-widgets"));
   nv::hybrid::WidgetsHostHostRegistration reg(host);
   const NvModWidgetsHostHostOps* ops = reg.ops();
-  CHECK(ops != nullptr && ops->interface_id == 0x001Du);
+  CHECK(ops != nullptr && ops->interface_id == NV_MOD_WIDGETS_HOST_SERVICE_ID);
 
   const NvSurfaceToken surface{1u, 1u};
   // reload_timelines triggers active refresh.

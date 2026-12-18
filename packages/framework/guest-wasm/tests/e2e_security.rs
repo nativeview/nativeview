@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::{
     DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, EventBatchBuf, EventFlags,
-    TickDemand, GuestTickResult, InteractionEvent, InterfaceId, NodeId, NvAsyncBytesDone,
+    GuestTickResult, InteractionEvent, InterfaceId, NodeId, NvAsyncBytesDone,
     NvHostCallbacks, NvMapEntry, NvModStatus, NvPropsRef, NvStrSlice, NvSurfaceToken, NvValue,
     PointerEventInput, SurfaceId, TimestampUs, METHOD_WINDOW_SET_INSPECTOR, NV_DIRECT_ABI_VERSION,
     NV_POINTER_TYPE_MOUSE, SERVICE_WINDOW,
 };
-use nativeview_engine::{RuntimeApp, Viewport};
+use nativeview_engine::{RuntimeApp, TickDemand, Viewport};
+use nativeview_guest_wasm::policy::SVC_HAPTICS;
 use nativeview_guest_wasm::{GuestEngineKind, PermissionStore, WasmGuestApp, WasmGuestConfig};
 use nv_runtime::SurfaceRuntime;
 
@@ -334,7 +335,7 @@ fn run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(engine: Gu
     // WASM `start` section attempts `nv_host_call(0x0016, ...)` (auto-granted haptics!) BEFORE
     // `nv_guest_abi_info` runs. If `rc != PermissionDenied (-2)`, it executes `unreachable`!
     let mut start_body = vec![0x00]; // 0 locals
-    emit_host_call(&mut start_body, 0x0016, 0, 1, 0, 0, 0, 0, 0, 0);
+    emit_host_call(&mut start_body, SVC_HAPTICS, 0, 1, 0, 0, 0, 0, 0, 0);
     start_body.push(0x41);
     leb_i64(NvModStatus::PermissionDenied.as_i32() as i64, &mut start_body);
     start_body.extend_from_slice(&[0x47, 0x04, 0x40, 0x00, 0x0B, 0x0B]); // i32.ne -> if { unreachable } end
@@ -503,8 +504,8 @@ fn run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(engine: Gu
         .get_or_init(|| Mutex::new(()))
         .lock()
         .expect("lock p0_3");
-    // Register an async mock bridge on `0x0016` (haptics, auto-granted).
-    let iid = InterfaceId(0x0016);
+    // Register an async mock bridge on haptics (auto-granted).
+    let iid = InterfaceId(SVC_HAPTICS);
     let schema = 0xCAFE_BABE_0016u64;
     let ops: &'static AsyncMockOps = Box::leak(Box::new(AsyncMockOps {
         hdr: DirectOpsHeader {
@@ -529,9 +530,9 @@ fn run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(engine: Gu
 
     // Guest submits TWO concurrent async calls reusing the EXACT SAME guest `async_req_id = 42`!
     let mut body = vec![0x00];
-    emit_host_call(&mut body, 0x0016, 0, 1, 0, 0, 0, 0, 0, 42);
+    emit_host_call(&mut body, SVC_HAPTICS, 0, 1, 0, 0, 0, 0, 0, 42);
     body.push(0x1A); // drop
-    emit_host_call(&mut body, 0x0016, 0, 1, 0, 0, 0, 0, 0, 42);
+    emit_host_call(&mut body, SVC_HAPTICS, 0, 1, 0, 0, 0, 0, 0, 42);
     body.push(0x1A); // drop
     body.extend_from_slice(&[0x41, 0x00, 0x0B]);
 

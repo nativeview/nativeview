@@ -12,7 +12,7 @@ pub use types::{DefaultLiteral, HybridDefaultValue, HybridType};
 use std::collections::BTreeSet;
 use std::fmt;
 
-use nativeview_hash::{Key64, Xxh64Hasher};
+use nativeview_hash::Xxh64Hasher;
 
 use crate::error::SpecError;
 use crate::naming::{to_pascal_case, to_snake_case};
@@ -20,7 +20,7 @@ pub(crate) use file::hash_str;
 use file::{hash_method, hash_transitive_types};
 pub(crate) use validate::validate_namespace;
 
-/// Modular C ABI interface identifier (`>= 0x1000_0000` for generated hybrid modules, or explicit low IDs).
+/// Modular C ABI interface identifier (`>= 0x1000_0000`, derived deterministically via XXH64).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct InterfaceId(pub u32);
@@ -45,12 +45,7 @@ impl fmt::UpperHex for InterfaceId {
     }
 }
 
-/// Base interface ID for generated hybrid vtables (`>= 0x1000_0000`), keeping the low range
-/// (`1..=10`) permanently reserved for core NV interfaces (`NV_IFACE_LAYOUT..NV_IFACE_TICK_HOOKS`).
-pub const NV_HYBRID_INTERFACE_ID_BASE: u32 = 0x1000_0000;
-
-/// Bitmask for the 28-bit deterministic hash payload inside a hybrid `interface_id`.
-pub const NV_HYBRID_INTERFACE_ID_MASK: u32 = 0x0FFF_FFFF;
+pub use nativeview_hash::{NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK};
 
 /// Current Hybrid FFI vtable ABI version stamped into every generated vtable (compile-time locked
 /// against `nativeview_abi::hybrid::NV_HYBRID_ABI_VERSION` in `nativeview-codegen`).
@@ -90,15 +85,8 @@ pub const fn reserved_batch_protocol_status_name(code: i32) -> Option<&'static s
 /// assert!(id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
 /// assert_eq!(id, compute_hybrid_interface_id("module", "Clipboard"));
 /// ```
-pub fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
-    let mut h = Xxh64Hasher::new(0);
-    h.update(b"nv.hybrid.iface.v1:");
-    h.update(kind.as_bytes());
-    h.update(b":");
-    h.update(name.as_bytes());
-    let k = Key64(h.digest());
-    let folded = (k.lo() ^ k.hi()) & NV_HYBRID_INTERFACE_ID_MASK;
-    InterfaceId(NV_HYBRID_INTERFACE_ID_BASE | folded)
+pub const fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
+    InterfaceId(nativeview_hash::hybrid_interface_id_raw(kind, name))
 }
 
 /// Foreign target languages emitted by the Hybrid FFI code generator.
@@ -506,10 +494,6 @@ pub struct HybridModuleSpec {
     pub events: Vec<HybridEventSpec>,
     /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
-    /// Optional explicit fixed interface ID override (e.g. `interface_id = 1` for core engine
-    /// interfaces `NV_IFACE_SURFACE..NV_IFACE_DEV`). When `None`, defaults to deterministic
-    /// XXH64 ID `>= 0x1000_0000`.
-    pub explicit_interface_id: Option<InterfaceId>,
     /// Optional explicit C vtable struct name (e.g. `"NvSurfaceApi"`, `binding = "vtable"` only).
     pub c_name: Option<String>,
 }
@@ -529,18 +513,15 @@ impl Default for HybridModuleSpec {
             methods: Vec::new(),
             events: Vec::new(),
             doc: None,
-            explicit_interface_id: None,
             c_name: None,
         }
     }
 }
 
 impl HybridModuleSpec {
-    /// Interface ID: returns `explicit_interface_id` when set, otherwise a deterministic ID
-    /// in the reserved hybrid range (`>= 0x1000_0000`).
+    /// Deterministic XXH64 interface ID in the hybrid range (`>= 0x1000_0000`).
     pub fn interface_id(&self) -> InterfaceId {
-        self.explicit_interface_id
-            .unwrap_or_else(|| compute_hybrid_interface_id("module", &self.name))
+        compute_hybrid_interface_id("module", &self.name)
     }
 
     /// True iff at least one method on this module is `#[batchable]`.
@@ -568,10 +549,6 @@ impl HybridModuleSpec {
         h.update(&[u8::from(self.stateless)]);
         if self.surface_scoped {
             hash_str(&mut h, "surface_scoped");
-        }
-        if let Some(id) = self.explicit_interface_id {
-            hash_str(&mut h, "iface_id");
-            h.update(&id.raw().to_le_bytes());
         }
         let mut ref_structs = BTreeSet::new();
         let mut ref_enums = BTreeSet::new();
@@ -613,9 +590,6 @@ pub struct HybridViewSpec {
     pub methods: Vec<HybridMethodSpec>,
     /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
-    /// Optional explicit fixed interface ID override. Defaults to deterministic XXH64 ID
-    /// `>= 0x1000_0000` when `None`.
-    pub explicit_interface_id: Option<InterfaceId>,
     /// Optional explicit C entry-point symbol (`#[nv_hybrid_view(symbol = "...")]`).
     /// Defaults to `"nv_get_interface"` for single-view specs or `"nv_get_interface_<snake>"`
     /// when a spec file exports multiple views.

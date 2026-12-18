@@ -20,7 +20,6 @@ pub mod ffi {
         name = "Linking",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0013,
         contract = "crate::LinkingRules"
     )]
     pub trait LinkingSpec {

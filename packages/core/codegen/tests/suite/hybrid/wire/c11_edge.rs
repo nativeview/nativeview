@@ -503,8 +503,7 @@ pub mod edge_case {
     #[nv_hybrid_module(
         name = "EdgeCase",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0055
+        impl = "host"
     )]
     pub trait EdgeCaseSpec {
         fn sync_str_err(&self, items: Vec<InnerItem>) -> Result<String, String>;

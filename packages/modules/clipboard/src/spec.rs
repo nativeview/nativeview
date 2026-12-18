@@ -36,7 +36,6 @@ pub mod ffi {
         name = "Clipboard",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0010,
         contract = "crate::ClipboardRules"
     )]
     pub trait ClipboardSpec {

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use nativeview_progress_schema::{
     LeafStatus, Level, ModuleCategory, ModuleEntry, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH,
-    ProgressDisposition, ProgressDoc, extract_interface_id, format_history_jsonl, is_ident_byte,
+    ProgressDisposition, ProgressDoc, format_history_jsonl, is_ident_byte,
     parse_history_jsonl, parse_progress_json,
 };
 
@@ -30,25 +30,6 @@ pub fn workspace_version(root_manifest: &str) -> Result<String, ScaffoldError> {
         .find_map(|l| l.trim().strip_prefix("version = \"")?.strip_suffix('"'))
         .map(str::to_string)
         .ok_or_else(|| ScaffoldError("root Cargo.toml has no [workspace.package] version".into()))
-}
-
-/// One past the highest `interface_id = 0x…` declared by any `packages/modules/*/src/spec.rs`.
-pub fn next_interface_id(repo_root: &Path) -> Result<u16, ScaffoldError> {
-    let modules = repo_root.join(MODULES_PREFIX);
-    let mut max = 0u16;
-    for module in fs::read_dir(&modules)
-        .map_err(|e| ScaffoldError(format!("read {MODULES_PREFIX}: {e}")))?
-        .flatten()
-    {
-        let Ok(text) = fs::read_to_string(module.path().join("src/spec.rs")) else {
-            continue;
-        };
-        if let Some(id) = extract_interface_id(&text) {
-            max = max.max(id);
-        }
-    }
-    max.checked_add(1)
-        .ok_or_else(|| ScaffoldError("Direct-FFI interface ids are exhausted".into()))
 }
 
 /// Inserts `line` among the lines of `lines[scope]` that `key` maps to `Some`, keeping them sorted
@@ -485,7 +466,6 @@ pub fn edit_progress_json(
     repo_root: &Path,
     name: &CapName,
     req: &ModuleRequest,
-    interface_id: Option<u16>,
 ) -> Result<(PlannedFile, ProgressDoc), ScaffoldError> {
     let text = read(repo_root, PROGRESS_JSON_PATH)?;
     let mut doc = parse_progress_json(&text).map_err(|e| ScaffoldError(e.0))?;
@@ -510,7 +490,6 @@ pub fn edit_progress_json(
         },
         level: Level::L0,
         direct_spec: req.direct_spec,
-        interface_id: interface_id.map(|id| format!("0x{id:04X}")),
         leaves: expanded_leaf_dirs(&req.leaves),
         example_platforms: Vec::new(),
         disposition: ProgressDisposition::Implement,

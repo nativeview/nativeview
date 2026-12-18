@@ -8,8 +8,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "Storage",
         binding = "direct",
-        impl = "rust",
-        interface_id = 0x0018
+        impl = "rust"
     )]
     #[batchable]
     pub trait StorageSpec {

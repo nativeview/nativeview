@@ -34,14 +34,21 @@ pub fn check_origin_proxy_covers_all_direct_modules(idx: &RepoIndex) -> Vec<Viol
         }
     };
 
-    // Extract `(cap_dir, interface_id)` from each discovered spec using `idx` (overlay-aware).
+    // Extract `(cap_dir, expected_id)` from each discovered spec using `idx` (overlay-aware).
     let mut expected_modules: BTreeMap<String, (String, u32)> = BTreeMap::new();
     for spec in &discovered {
         let Some(src) = idx.read_text(&spec.spec_rel) else {
             continue;
         };
-        if let Some(id) = extract_direct_interface_id(&src) {
-            expected_modules.insert(spec.cap_dir.clone(), (spec.spec_rel.clone(), id));
+        let parsed = match nativeview_codegen::parse_hybrid_rust_spec_file(&idx.fs_root.join(&spec.spec_rel)) {
+            Ok(p) => p,
+            Err(_) => match nativeview_codegen::parse_hybrid_rust_spec(&src) {
+                Ok(p) => p,
+                Err(_) => continue,
+            },
+        };
+        if let Some(m) = parsed.modules.iter().find(|m| m.binding == nativeview_codegen::HybridBinding::Direct) {
+            expected_modules.insert(spec.cap_dir.clone(), (spec.spec_rel.clone(), m.interface_id().raw()));
         }
     }
     assert!(
@@ -70,18 +77,26 @@ pub fn check_origin_proxy_covers_all_direct_modules(idx: &RepoIndex) -> Vec<Viol
         return violations;
     }
 
-    let mut by_dir: BTreeMap<String, u32> = BTreeMap::new();
-    let mut seen_ids: BTreeSet<u32> = BTreeSet::new();
-    for (line, id, dir) in entries {
-        if !seen_ids.insert(id) {
+    let mut by_dir: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_exprs: BTreeSet<String> = BTreeSet::new();
+    for (line, id_expr, is_literal, dir) in entries {
+        if is_literal {
             violations.push(Violation::new(
                 POLICY_TABLE_FILE,
                 line,
-                format!("interface_id: 0x{id:04X}"),
-                "duplicate `interface_id` in ORIGIN_POLICY_TABLE ([INV:origin-proxy-covers-all-direct-modules])",
+                format!("interface_id: {id_expr}"),
+                "ORIGIN_POLICY_TABLE must reference generated `NV_MOD_*_SERVICE_ID` / `SVC_*` constants, never integer literals ([INV:origin-proxy-covers-all-direct-modules])",
             ));
         }
-        if by_dir.insert(dir.clone(), id).is_some() {
+        if !seen_exprs.insert(id_expr.clone()) {
+            violations.push(Violation::new(
+                POLICY_TABLE_FILE,
+                line,
+                format!("interface_id: {id_expr}"),
+                "duplicate `interface_id` constant in ORIGIN_POLICY_TABLE ([INV:origin-proxy-covers-all-direct-modules])",
+            ));
+        }
+        if by_dir.insert(dir.clone(), id_expr).is_some() {
             violations.push(Violation::new(
                 POLICY_TABLE_FILE,
                 line,
@@ -91,26 +106,17 @@ pub fn check_origin_proxy_covers_all_direct_modules(idx: &RepoIndex) -> Vec<Viol
         }
     }
 
-    // 3. Verify every discovered Direct-FFI module is explicitly classified with matching ID.
+    // 3. Verify every discovered Direct-FFI module is explicitly classified.
     for (cap_dir, (spec_rel, expected_id)) in &expected_modules {
-        match by_dir.get(cap_dir) {
-            None => violations.push(Violation::new(
+        if !by_dir.contains_key(cap_dir) {
+            violations.push(Violation::new(
                 POLICY_TABLE_FILE,
                 1,
-                format!("{cap_dir} (0x{expected_id:04X})"),
+                format!("{cap_dir} (0x{expected_id:08X})"),
                 format!(
-                    "Direct-FFI module `{cap_dir}` ({spec_rel}, interface_id=0x{expected_id:04X}) is missing from ORIGIN_POLICY_TABLE ([INV:origin-proxy-covers-all-direct-modules])"
+                    "Direct-FFI module `{cap_dir}` ({spec_rel}, interface_id=0x{expected_id:08X}) is missing from ORIGIN_POLICY_TABLE ([INV:origin-proxy-covers-all-direct-modules])"
                 ),
-            )),
-            Some(&actual_id) if actual_id != *expected_id => violations.push(Violation::new(
-                POLICY_TABLE_FILE,
-                1,
-                format!("{cap_dir}: 0x{actual_id:04X} != 0x{expected_id:04X}"),
-                format!(
-                    "ORIGIN_POLICY_TABLE interface_id mismatch for `{cap_dir}`: table has 0x{actual_id:04X}, spec declares 0x{expected_id:04X} ([INV:origin-proxy-covers-all-direct-modules])"
-                ),
-            )),
-            Some(_) => {}
+            ));
         }
     }
 
@@ -137,41 +143,7 @@ pub fn check_origin_proxy_covers_all_direct_modules(idx: &RepoIndex) -> Vec<Viol
     violations
 }
 
-fn extract_direct_interface_id(src: &str) -> Option<u32> {
-    let ast = syn::parse_file(src).ok()?;
-    struct Scan(Option<u32>);
-    impl<'ast> Visit<'ast> for Scan {
-        fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
-            if self.0.is_some() || !attr.path().is_ident("nv_hybrid_module") {
-                return;
-            }
-            let mut is_direct = false;
-            let mut iface_id = None;
-            let _ = attr.parse_nested_meta(|meta| {
-                if meta.path.is_ident("binding") {
-                    let val: syn::LitStr = meta.value()?.parse()?;
-                    if val.value() == "direct" {
-                        is_direct = true;
-                    }
-                } else if meta.path.is_ident("interface_id") {
-                    let val: syn::LitInt = meta.value()?.parse()?;
-                    iface_id = val.base10_parse::<u32>().ok();
-                } else if meta.input.peek(syn::Token![=]) {
-                    let _ = meta.value()?.parse::<syn::Expr>()?;
-                }
-                Ok(())
-            });
-            if is_direct && let Some(id) = iface_id {
-                self.0 = Some(id);
-            }
-        }
-    }
-    let mut scan = Scan(None);
-    scan.visit_file(&ast);
-    scan.0
-}
-
-fn extract_origin_policy_entries(src: &str) -> Vec<(usize, u32, String)> {
+fn extract_origin_policy_entries(src: &str) -> Vec<(usize, String, bool, String)> {
     let Ok(ast) = syn::parse_file(src) else {
         return Vec::new();
     };
@@ -196,20 +168,23 @@ fn extract_origin_policy_entries(src: &str) -> Vec<(usize, u32, String)> {
             let syn::Expr::Struct(st) = elem else {
                 continue;
             };
-            let mut id: Option<u32> = None;
+            let mut id_expr: Option<(String, bool)> = None;
             let mut dir: Option<String> = None;
             let line = st.path.segments.first().map_or(1, |s| s.ident.span().start().line);
             for field in &st.fields {
                 let syn::Member::Named(name) = &field.member else {
                     continue;
                 };
-                if name == "interface_id"
-                    && let syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Int(li),
-                        ..
-                    }) = &field.expr
-                {
-                    id = li.base10_parse::<u32>().ok();
+                if name == "interface_id" {
+                    let is_lit = matches!(
+                        &field.expr,
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Int(_),
+                            ..
+                        })
+                    );
+                    let rendered = quote::ToTokens::to_token_stream(&field.expr).to_string();
+                    id_expr = Some((rendered, is_lit));
                 } else if name == "module_dir"
                     && let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(ls),
@@ -219,8 +194,8 @@ fn extract_origin_policy_entries(src: &str) -> Vec<(usize, u32, String)> {
                     dir = Some(ls.value());
                 }
             }
-            if let (Some(id), Some(dir)) = (id, dir) {
-                out.push((line, id, dir));
+            if let (Some((id_expr, is_lit)), Some(dir)) = (id_expr, dir) {
+                out.push((line, id_expr, is_lit, dir));
             }
         }
     }

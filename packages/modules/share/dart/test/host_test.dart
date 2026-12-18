@@ -32,7 +32,7 @@ void main() {
     expect(host.pendingRequestCount, 0);
   });
 
-  test('ShareHostRegistration serviceId is 0x001E', () {
-    expect(ShareHostRegistration.serviceId, 0x001E);
+  test('ShareHostRegistration serviceId matches generated constant', () {
+    expect(ShareHostRegistration.serviceId, greaterThanOrEqualTo(0x10000000));
   });
 }

@@ -147,7 +147,8 @@ pub use targets::nitro_ui::emit_nitro_json_with_module_name;
 pub use embedded_templates::{TemplateDrift, verify_embedded_templates};
 pub use error::CodegenError;
 pub use frontend::{
-    parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_rn_spec, parse_rn_spec_file,
+    parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_hybrid_rust_spec_file_with_includes,
+    parse_rn_spec, parse_rn_spec_file,
 };
 pub use schema::api::{GeneratedApi, GeneratedApiItem, GeneratedApiKind, hybrid_target_slug};
 pub use schema::export::{

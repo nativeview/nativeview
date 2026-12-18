@@ -160,7 +160,7 @@ pub fn DesktopMenuShowcaseApp() -> impl View {
                 }
 
                 Text(
-                    "Pure-spec Direct-FFI desktop menu bar, popup context menu, system tray, and portable accelerator matcher (NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017).",
+                    "Pure-spec Direct-FFI desktop menu bar, popup context menu, system tray, and portable accelerator matcher.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()

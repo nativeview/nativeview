@@ -171,9 +171,8 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
             "the `{host}` leaf implements the generated Direct-FFI host interface: add --spec direct"
         )));
     }
-    let interface_id = if request.direct_spec { Some(workspace::next_interface_id(repo_root)?) } else { None };
     let version = workspace::workspace_version(&workspace::read(repo_root, "Cargo.toml")?)?;
-    let mut files = templates::render_module(&name, request, interface_id, &version)?;
+    let mut files = templates::render_module(&name, request, &version)?;
     files.push(workspace::edit_root_manifest(repo_root, &name, request, &version)?);
     if request.has_table() {
         files.push(workspace::edit_cli_manifest(repo_root, &name)?);
@@ -181,8 +180,7 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     if request.leaves.contains(&Leaf::Android) {
         files.push(workspace::edit_gradle_test_settings(repo_root, &name)?);
     }
-    let (progress_file, updated_doc) =
-        workspace::edit_progress_json(repo_root, &name, request, interface_id)?;
+    let (progress_file, updated_doc) = workspace::edit_progress_json(repo_root, &name, request)?;
     files.push(progress_file);
     if let Some(history_file) = workspace::edit_progress_history_jsonl(repo_root, &updated_doc)? {
         files.push(history_file);

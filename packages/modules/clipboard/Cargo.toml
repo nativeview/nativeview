@@ -3,7 +3,7 @@ name = "nativeview-clipboard"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV clipboard capability module (NV_MOD_CLIPBOARD_SERVICE_ID = 0x0010)"
+description = "Standalone opt-in NV clipboard capability module"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"

@@ -734,7 +734,7 @@ fn kotlin_jni_signed_opindex_bad_utf8_and_empty_err_regression() {
     const HOSTILE_SPEC: &str = r#"
 #[nativeview_hybrid_spec(namespace = "hostile_kv")]
 pub mod ffi {
-    #[nv_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust", interface_id = 0x7713)]
+    #[nv_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust")]
     #[batchable]
     pub trait HostileKv {
         fn op(&mut self, mode: u32) -> Result<(), String>;

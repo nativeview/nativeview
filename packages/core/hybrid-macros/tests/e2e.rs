@@ -53,8 +53,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "VaultHost",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x2501
+        impl = "host"
     )]
     pub trait VaultHostSpec {
         #[batchable]
@@ -76,8 +75,7 @@ pub mod ffi {
         name = "MathService",
         binding = "direct",
         impl = "rust",
-        stateless = true,
-        interface_id = 0x2502
+        stateless = true
     )]
     pub trait MathServiceSpec {
         #[batchable]
@@ -426,8 +424,7 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
     #[nv_hybrid_module(
         name = "VaultHost",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x2501
+        impl = "host"
     )]
     pub trait VaultHostSpec {
         #[batchable]
@@ -449,8 +446,7 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
         name = "MathService",
         binding = "direct",
         impl = "rust",
-        stateless = true,
-        interface_id = 0x2502
+        stateless = true
     )]
     pub trait MathServiceSpec {
         #[batchable]

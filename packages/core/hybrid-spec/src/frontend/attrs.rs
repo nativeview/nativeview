@@ -5,7 +5,7 @@ use proc_macro2::Span;
 use syn::spanned::Spanned;
 use syn::{AttrStyle, Attribute, Expr, Lit, LitInt, Meta};
 
-use super::types::{error_at, reject_expr_attrs, unsigned, unsigned_u32};
+use super::types::{error_at, reject_expr_attrs, unsigned};
 use crate::error::SpecError;
 
 /// Standard Rust attributes safe to accept and forward onto a `#[nativeview_hybrid_spec]` module.
@@ -47,10 +47,9 @@ pub(super) mod keys {
         "surface_scoped",
         "web_config",
         "contract",
-        "interface_id",
         "c_name",
     ];
-    pub const VIEW: &[&str] = &["name", "binding", "interface_id", "symbol"];
+    pub const VIEW: &[&str] = &["name", "binding", "symbol"];
     pub const PROP: &[&str] = &["default"];
     pub const NONE: &[&str] = &[];
 }
@@ -450,10 +449,6 @@ impl Args {
                 format!("expected a bool (`true` or `false`) for `{key}`"),
             )),
         }
-    }
-
-    pub(super) fn u32(&self, key: &str) -> Result<Option<u32>, SpecError> {
-        self.expr(key).map(|v| unsigned_u32(v, key)).transpose()
     }
 
     pub(super) fn usize(&self, key: &str) -> Result<Option<usize>, SpecError> {

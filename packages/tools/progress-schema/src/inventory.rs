@@ -10,7 +10,6 @@ use crate::{EXAMPLE_PLATFORM_ALLOWLIST, LEAF_ALLOWLIST};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrackedModuleInfo {
     pub direct_spec: bool,
-    pub interface_id: Option<String>,
     pub leaves: BTreeSet<String>,
     pub example_platforms: BTreeSet<String>,
 }
@@ -35,14 +34,12 @@ impl RepoInventory {
     /// from tracked relative paths, ignoring any `*.generated.*` path.
     pub fn from_tracked_paths<'a>(
         paths: impl IntoIterator<Item = &'a str>,
-        read_text: impl Fn(&str) -> Option<String>,
+        _read_text: impl Fn(&str) -> Option<String>,
     ) -> Self {
         let mut inv = Self::default();
         for kind in AreaKind::ALL {
             inv.areas.insert(kind, BTreeSet::new());
         }
-
-        let mut spec_modules = BTreeSet::new();
 
         for raw in paths {
             let rel: Cow<'_, str> = if raw.contains('\\') {
@@ -89,7 +86,6 @@ impl RepoInventory {
                             && parts.next().is_none()
                         {
                             info.direct_spec = true;
-                            insert_str(&mut spec_modules, p2);
                         } else if p3 == "example"
                             && let Some(p4) = parts.next()
                             && EXAMPLE_PLATFORM_ALLOWLIST.contains(&p4)
@@ -110,15 +106,6 @@ impl RepoInventory {
                     }
                 }
                 _ => {}
-            }
-        }
-
-        for id in spec_modules {
-            let spec_rel = format!("packages/modules/{id}/src/spec.rs");
-            if let Some(src) = read_text(&spec_rel)
-                && let Some(info) = inv.modules.get_mut(&id)
-            {
-                info.interface_id = extract_interface_id(&src).map(|val| format!("0x{val:04X}"));
             }
         }
 
@@ -144,92 +131,3 @@ impl RepoInventory {
 }
 
 pub use nativeview_codec::is_ident_byte;
-
-/// Extracts the first `interface_id = 0x…` integer literal from a Rust `spec.rs` source string,
-/// ignoring line comments (`//`), nested block comments (`/* … */`), and string literals (`"…"`),
-/// while allowing arbitrary ASCII whitespace around `=` and `_` digit separators.
-pub fn extract_interface_id(src: &str) -> Option<u16> {
-    const KEY: &[u8] = b"interface_id";
-    let b = src.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        // Line comment `// ... \n`
-        if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        // Nested block comment `/* ... */`
-        if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-            i += 2;
-            let mut depth = 1usize;
-            while i < b.len() && depth > 0 {
-                if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-                    depth += 1;
-                    i += 2;
-                } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        // String literal `"..."` (skip escaped quotes/backslashes)
-        if b[i] == b'"' {
-            i += 1;
-            while i < b.len() {
-                if b[i] == b'\\' {
-                    i += 2;
-                } else if b[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        if b[i..].starts_with(KEY)
-            && (i == 0 || !is_ident_byte(b[i - 1]))
-            && b.get(i + KEY.len()).is_none_or(|&next| !is_ident_byte(next))
-        {
-            let mut j = i + KEY.len();
-            while j < b.len() && b[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if b.get(j) == Some(&b'=') {
-                j += 1;
-                while j < b.len() && b[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                if b.get(j) == Some(&b'0') && matches!(b.get(j + 1), Some(b'x' | b'X')) {
-                    j += 2;
-                    let mut hex = String::new();
-                    while j < b.len() {
-                        if b[j].is_ascii_hexdigit() {
-                            hex.push(b[j] as char);
-                            j += 1;
-                        } else if b[j] == b'_' {
-                            j += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if !hex.is_empty()
-                        && let Ok(val) = u16::from_str_radix(&hex, 16)
-                    {
-                        return Some(val);
-                    }
-                }
-            }
-            i += KEY.len();
-            continue;
-        }
-        i += 1;
-    }
-    None
-}

@@ -1,4 +1,4 @@
-//! Direct-FFI hybrid specification for the `Ai` host capability module (`interface_id = 0x0024`).
+//! Direct-FFI hybrid specification for the `Ai` host capability module.
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "ai")]
 pub mod ffi {
@@ -137,12 +137,11 @@ pub mod ffi {
         pub confidence: Option<f32>,
     }
 
-    /// Native OS and browser AI host service (`interface_id = 0x0024`).
+    /// Native OS and browser AI host service.
     #[nv_hybrid_module(
         name = "Ai",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0024
+        impl = "host"
     )]
     pub trait AiSpec {
         /// Queries whether the platform AI host is currently available.

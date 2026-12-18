@@ -10,7 +10,7 @@ const TEARDOWN_FORWARD: &str = "fn on_surface_teardown(&self, surface: nativevie
 const SPEC_PLAIN: &str = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
-    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501)]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host")]
     pub trait Probe {
         fn ping(&self, x: u32) -> Result<u32, NvModStatus>;
         async fn fetch(&self, key: &str) -> Result<String, NvModStatus>;
@@ -21,7 +21,7 @@ pub mod probe {
 const SPEC_EXPLICIT_FALSE: &str = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
-    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = false)]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = false)]
     pub trait Probe {
         fn ping(&self, x: u32) -> Result<u32, NvModStatus>;
         async fn fetch(&self, key: &str) -> Result<String, NvModStatus>;
@@ -32,7 +32,7 @@ pub mod probe {
 const SPEC_SURFACE_SCOPED: &str = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
-    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = true)]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = true)]
     pub trait Probe {
         fn ping(&self, x: u32) -> Result<u32, NvModStatus>;
         async fn fetch(&self, key: &str) -> Result<String, NvModStatus>;
@@ -189,7 +189,7 @@ fn surface_scoped_true_supports_batchable_modules_across_all_targets() {
     let spec_src = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod batch_scoped {
-    #[nv_hybrid_module(name = "BatchScoped", binding = "direct", impl = "host", interface_id = 0x5502, surface_scoped = true)]
+    #[nv_hybrid_module(name = "BatchScoped", binding = "direct", impl = "host", surface_scoped = true)]
     #[batchable]
     pub trait BatchScoped {
         fn set_flag(&self, id: u32, on: bool) -> Result<(), NvModStatus>;
@@ -240,7 +240,7 @@ fn surface_scoped_true_supports_async_only_modules_across_all_targets() {
     let spec_src = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod async_scoped {
-    #[nv_hybrid_module(name = "AsyncScoped", binding = "direct", impl = "host", interface_id = 0x5503, surface_scoped = true)]
+    #[nv_hybrid_module(name = "AsyncScoped", binding = "direct", impl = "host", surface_scoped = true)]
     pub trait AsyncScoped {
         async fn open(&self, name: &str) -> Result<u32, NvModStatus>;
     }

@@ -55,11 +55,20 @@ pub fn parse_hybrid_mod_in(
 /// [`HybridFileSpec`]. Requires a single `#[nativeview_hybrid_spec(...)] pub mod <name> { ... }` module.
 pub fn parse_hybrid_rust_spec(source: &str) -> Result<HybridFileSpec, SpecError> {
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
-    stack::parse_on_stack(body, |tokens| parse_tokens(tokens, body, None))
+    stack::parse_on_stack(body, |tokens| parse_tokens(tokens, body, None)).map(|(spec, _)| spec)
 }
 
 /// Reads and parses a `.rs` hybrid specification file on disk.
 pub fn parse_hybrid_rust_spec_file(path: &Path) -> Result<HybridFileSpec, SpecError> {
+    parse_hybrid_rust_spec_file_with_includes(path).map(|(spec, _)| spec)
+}
+
+/// Reads and parses a `.rs` hybrid specification file on disk, returning the validated
+/// [`HybridFileSpec`] alongside the relative paths of every `include!(...)` file resolved relative
+/// to `path`'s parent directory (for `cargo:rerun-if-changed` tracking in `build.rs`).
+pub fn parse_hybrid_rust_spec_file_with_includes(
+    path: &Path,
+) -> Result<(HybridFileSpec, Vec<String>), SpecError> {
     let source = std::fs::read_to_string(path)
         .map_err(|e| SpecError::io(path.display().to_string(), e))?;
     let body = source.strip_prefix('\u{feff}').unwrap_or(&source);
@@ -187,7 +196,7 @@ fn parse_tokens(
     tokens: TokenStream,
     body: &str,
     base_dir: Option<&Path>,
-) -> Result<HybridFileSpec, SpecError> {
+) -> Result<(HybridFileSpec, Vec<String>), SpecError> {
     let ast: syn::File = syn::parse2(tokens).map_err(|e| syn_error(&e, body))?;
 
     let spec_mods: Vec<&ItemMod> = ast
@@ -242,7 +251,7 @@ fn parse_tokens(
         }
     }
     let attr_tokens = extract_spec_attr_tokens(spec_mod)?;
-    parse_hybrid_mod_inner(attr_tokens, spec_mod, true, base_dir).map(|(spec, _)| spec)
+    parse_hybrid_mod_inner(attr_tokens, spec_mod, true, base_dir)
 }
 
 fn extract_spec_attr_tokens(item_mod: &ItemMod) -> Result<TokenStream, SpecError> {

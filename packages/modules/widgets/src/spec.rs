@@ -205,8 +205,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "WidgetsHost",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x001D
+        impl = "host"
     )]
     pub trait WidgetsHostSpec {
         /// Requests the OS to reload timelines for one widget `kind`, or all kinds when `None`.

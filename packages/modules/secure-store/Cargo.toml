@@ -3,7 +3,7 @@ name = "nativeview-secure-store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV secure credential store capability module (NV_MOD_SECURE_STORE_SERVICE_ID = 0x0012)"
+description = "Standalone opt-in NV secure credential store capability module"
 publish = false
 
 [features]

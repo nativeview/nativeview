@@ -185,8 +185,7 @@ mod tests {
                 #[nv_hybrid_module(
                     name = "PodOptProbe",
                     binding = "direct",
-                    impl = "host",
-                    interface_id = 0x00F1
+                    impl = "host"
                 )]
                 pub trait PodOptProbeSpec {
                     async fn fetch_async(&self) -> Result<Option<u32>, NvModStatus>;
@@ -224,8 +223,7 @@ mod tests {
                 #[nv_hybrid_module(
                     name = "PodOptHost",
                     binding = "direct",
-                    impl = "host",
-                    interface_id = 0x00F2
+                    impl = "host"
                 )]
                 pub trait PodOptHostSpec {
                     async fn read_opt(&self) -> Result<Option<u32>, NvModStatus>;

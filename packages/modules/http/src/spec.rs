@@ -59,12 +59,11 @@ pub mod ffi {
         pub final_url: String,
     }
 
-    /// Outbound HTTP client service (`impl = "rust"`, Direct-FFI `interface_id = 0x0023`).
+    /// Outbound HTTP client service.
     #[nv_hybrid_module(
         name = "Http",
         binding = "direct",
-        impl = "rust",
-        interface_id = 0x0023
+        impl = "rust"
     )]
     pub trait HttpSpec {
         /// Sends an HTTP request asynchronously off the UI thread with SSRF protection,

@@ -1,6 +1,6 @@
 # `nativeview-camera-web`
 
-Browser leaf of `nativeview-camera` (`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `nv.camera.preview`).
+Browser leaf of `nativeview-camera` (`nv.camera.preview`).
 
 ## Role & API
 

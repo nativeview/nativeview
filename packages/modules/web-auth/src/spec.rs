@@ -38,7 +38,6 @@ pub mod ffi {
         name = "WebAuth",
         binding = "direct",
         impl = "host",
-        interface_id = 0x001F,
         contract = "crate::WebAuthRules"
     )]
     pub trait WebAuthSpec {

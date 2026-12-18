@@ -188,16 +188,7 @@ impl HybridFileSpec {
                 )));
             }
             let iface_id = m.interface_id();
-            if let Some(explicit) = m.explicit_interface_id {
-                if explicit.raw() == 0 {
-                    return Err(SpecError::validation(format!(
-                        "module '{}' explicit interface_id cannot be 0",
-                        m.name
-                    )));
-                }
-            } else {
-                assert!(iface_id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
-            }
+            assert!(iface_id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
             if let Some(prev) = iface_ids.insert(iface_id, format!("module '{}'", m.name)) {
                 return Err(SpecError::validation(format!(
                     "hybrid interface_id collision 0x{iface_id:08X} between {prev} and module '{}'",
@@ -344,16 +335,7 @@ impl HybridFileSpec {
                 )));
             }
             let iface_id = v.interface_id();
-            if let Some(explicit) = v.explicit_interface_id {
-                if explicit.raw() == 0 {
-                    return Err(SpecError::validation(format!(
-                        "view '{}' explicit interface_id cannot be 0",
-                        v.name
-                    )));
-                }
-            } else {
-                assert!(iface_id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
-            }
+            assert!(iface_id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
             if let Some(prev) = iface_ids.insert(iface_id, format!("view '{}'", v.name)) {
                 return Err(SpecError::validation(format!(
                     "hybrid interface_id collision 0x{iface_id:08X} between {prev} and view '{}'",

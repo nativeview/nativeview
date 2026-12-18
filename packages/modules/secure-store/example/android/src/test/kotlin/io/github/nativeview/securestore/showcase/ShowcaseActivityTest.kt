@@ -234,7 +234,7 @@ class ShowcaseActivityTest {
         assertTrue(activity.model.logs.isEmpty())
         assertEquals("(log empty)", activity.logView.text.toString())
 
-        assertEquals(0x0012, SecureStoreDirectConstants.SERVICE_ID)
+        assertTrue(SecureStoreDirectConstants.SERVICE_ID >= 0x10000000)
         assertEquals(1, SecureStoreDirectConstants.METHOD_GET)
         assertEquals(2, SecureStoreDirectConstants.METHOD_SET)
         assertEquals(3, SecureStoreDirectConstants.METHOD_DELETE)

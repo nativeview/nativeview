@@ -589,7 +589,6 @@
         "category": "os-service",
         "level": "L1",
         "direct_spec": true,
-        "interface_id": "0x0024",
         "leaves": {
           "android": "cross-verified",
           "apple": "cross-verified",
@@ -608,7 +607,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x001A",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -701,7 +699,6 @@
         "category": "media",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0019",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -806,7 +803,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0010",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -933,7 +929,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0017",
         "leaves": {
           "apple": "verified",
           "cxx": "verified",
@@ -972,7 +967,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0011",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1046,7 +1040,6 @@
         "category": "graphics",
         "level": "L3",
         "direct_spec": true,
-        "interface_id": "0x0020",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1082,7 +1075,6 @@
         "category": "os-service",
         "level": "L3",
         "direct_spec": true,
-        "interface_id": "0x0016",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1106,7 +1098,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0023",
         "leaves": {
           "web": "verified"
         },
@@ -1202,7 +1193,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0013",
         "leaves": {
           "android": "cross-verified",
           "apple": "verified",
@@ -1250,7 +1240,6 @@
         "category": "os-service",
         "level": "L0",
         "direct_spec": true,
-        "interface_id": "0x0022",
         "leaves": {
           "android": "stub",
           "apple": "stub",
@@ -1313,7 +1302,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0015",
         "leaves": {
           "android": "cross-verified",
           "apple": "verified",
@@ -1395,7 +1383,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0012",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1496,7 +1483,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x001E",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1557,7 +1543,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0021",
         "leaves": {
           "android": "cross-verified",
           "apple": "verified",
@@ -1608,7 +1593,6 @@
         "category": "storage",
         "level": "L3",
         "direct_spec": true,
-        "interface_id": "0x0018",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1656,7 +1640,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x0014",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1775,7 +1758,6 @@
         "category": "media",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x001C",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1807,7 +1789,6 @@
         "category": "os-service",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x001F",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1860,7 +1841,6 @@
         "category": "media",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x001B",
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -1889,7 +1869,6 @@
         "category": "ui-primitive",
         "level": "L2",
         "direct_spec": true,
-        "interface_id": "0x001D",
         "leaves": {
           "android": "verified",
           "apple": "verified",

@@ -452,11 +452,11 @@ pub fn generate_android_direct_jni_cmake(
 mod tests {
     use super::*;
 
-    fn minimal_spec(ns: &str, pascal: &str, id: u16) -> String {
+    fn minimal_spec(ns: &str, pascal: &str) -> String {
         format!(
             "#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"{ns}\")]\n\
              pub mod ffi {{\n\
-                 #[nv_hybrid_module(name = \"{pascal}\", binding = \"direct\", impl = \"host\", interface_id = 0x{id:04X})]\n\
+                 #[nv_hybrid_module(name = \"{pascal}\", binding = \"direct\", impl = \"host\")]\n\
                  pub trait {pascal}Spec {{\n\
                      fn ping(&self) -> Result<bool, NvModStatus>;\n\
                  }}\n\
@@ -483,9 +483,9 @@ mod tests {
 
     #[test]
     fn discovers_sorted_specs_with_their_swift_target() {
-        let ss = minimal_spec("secure_store", "SecureStore", 0x2001);
-        let alpha = minimal_spec("alpha", "Alpha", 0x2002);
-        let beta = minimal_spec("beta", "Beta", 0x2003);
+        let ss = minimal_spec("secure_store", "SecureStore");
+        let alpha = minimal_spec("alpha", "Alpha");
+        let beta = minimal_spec("beta", "Beta");
         let plain = "// plain spec.rs mentioning nativeview_hybrid_spec only in a comment\npub const X: u32 = 1;\n";
         let root = fixture(
             "ok",
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_spec_without_valid_metadata_fails_naming_it() {
-        let haptics = minimal_spec("haptics", "Haptics", 0x2004);
+        let haptics = minimal_spec("haptics", "Haptics");
         let error = |name: &str, manifest: &str| {
             let root = fixture(name, &[("haptics", Some(&haptics), manifest)]);
             let err = discover_direct_specs(&root).expect_err(name).to_string();
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn duplicate_spec_stems_fail_naming_both() {
-        let shared = minimal_spec("shared", "Shared", 0x2005);
+        let shared = minimal_spec("shared", "Shared");
         let root = fixture(
             "dup",
             &[
@@ -555,9 +555,9 @@ mod tests {
 
     #[test]
     fn android_direct_jni_cmake_emits_discovered_sources_includes_and_kotlin_specs() {
-        let ss = minimal_spec("secure_store", "SecureStore", 0x2001);
-        let alpha = minimal_spec("alpha", "Alpha", 0x2002);
-        let rust_impl = minimal_spec("kv_store", "KvStore", 0x2003).replace("impl = \"host\"", "impl = \"rust\"");
+        let ss = minimal_spec("secure_store", "SecureStore");
+        let alpha = minimal_spec("alpha", "Alpha");
+        let rust_impl = minimal_spec("kv_store", "KvStore").replace("impl = \"host\"", "impl = \"rust\"");
         let root = fixture(
             "android_cmake",
             &[

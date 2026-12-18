@@ -2,7 +2,7 @@ use super::*;
 use super::compilers::write_offline_dart_package_config;
 
 #[test]
-fn explicit_interface_id_and_fixed_layout_static_asserts_work_in_hybrid_pipeline() {
+fn automatic_interface_id_and_fixed_layout_static_asserts_work_in_hybrid_pipeline() {
     let spec_src = r#"
 #[nativeview_hybrid_spec]
 pub mod ffi {
@@ -19,7 +19,7 @@ pub mod ffi {
         pub h: f32,
     }
 
-    #[nv_hybrid_module(name = "FixedSurface", binding = "vtable", interface_id = 1)]
+    #[nv_hybrid_module(name = "FixedSurface", binding = "vtable")]
     pub trait FixedSurfaceSpec {
         fn bounds(&self) -> AlignedRect;
     }
@@ -31,50 +31,41 @@ pub mod ffi {
 }
 "#;
 
-    let spec = parse_hybrid_rust_spec(spec_src).expect("parse fixed interface_id + layout spec");
-    assert_eq!(spec.modules[0].interface_id(), nativeview_codegen::schema::hybrid::InterfaceId(1));
+    let spec = parse_hybrid_rust_spec(spec_src).expect("parse automatic interface_id + layout spec");
+    let expected_surface_id = nativeview_codegen::compute_hybrid_interface_id("module", "FixedSurface");
+    assert_eq!(spec.modules[0].interface_id(), expected_surface_id);
+    assert!(spec.modules[0].interface_id().raw() >= NV_HYBRID_INTERFACE_ID_BASE);
     assert!(spec.modules[1].interface_id().raw() >= NV_HYBRID_INTERFACE_ID_BASE);
+    assert_ne!(spec.modules[0].interface_id(), spec.modules[1].interface_id());
     assert_eq!(spec.structs[0].align, Some(16));
     assert_eq!(spec.structs[0].expected_size, Some(16));
     assert_eq!(spec.structs[0].fields[3].offset, Some(12));
 
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).unwrap();
     let abi_h = &cpp_out.files[0].content;
-    assert!(abi_h.contains("#define NV_HYBRID_FIXED_SURFACE_INTERFACE_ID UINT32_C(0x00000001)"));
+    assert!(abi_h.contains(&format!(
+        "#define NV_HYBRID_FIXED_SURFACE_INTERFACE_ID UINT32_C(0x{:08X})",
+        expected_surface_id.raw()
+    )));
     assert!(abi_h.contains("NV_STATIC_ASSERT(sizeof(NvHybridAlignedRect) == 16u"));
     assert!(abi_h.contains("NV_STATIC_ASSERT(offsetof(NvHybridAlignedRect, h) == 12u"));
 
-    // Explicit interface_id = 0 must be rejected.
-    let zero_id = parse_hybrid_rust_spec(
+    // Explicit `interface_id = ...` attribute is permanently rejected (IDs are automatic XXH64).
+    let explicit_id = parse_hybrid_rust_spec(
         r#"
 #[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nv_hybrid_module(name = "InvalidZero", interface_id = 0)]
-    pub trait InvalidZeroSpec {
+    #[nv_hybrid_module(name = "InvalidExplicit", interface_id = 0x0010)]
+    pub trait InvalidExplicitSpec {
         fn ping(&self) -> u32;
     }
 }
 "#,
     );
-    assert!(matches!(zero_id, Err(CodegenError::Validation(_))));
-
-    // Duplicate explicit interface_id must be rejected.
-    let dup_id = parse_hybrid_rust_spec(
-        r#"
-#[nativeview_hybrid_spec]
-pub mod ffi {
-    #[nv_hybrid_module(name = "ModA", interface_id = 7)]
-    pub trait ModASpec {
-        fn a(&self) -> u32;
-    }
-    #[nv_hybrid_module(name = "ModB", interface_id = 7)]
-    pub trait ModBSpec {
-        fn b(&self) -> u32;
-    }
-}
-"#,
-    );
-    assert!(matches!(dup_id, Err(CodegenError::Validation(_))));
+    let err = explicit_id
+        .expect_err("explicit interface_id must be rejected")
+        .to_string();
+    assert!(err.contains("interface_id"), "{err}");
 }
 
 #[test]

@@ -74,7 +74,7 @@ class AndroidWebAuthHostTest {
 
     @Test
     fun serviceIdAndCustomTabsIntentExtras() {
-        assertEquals(0x001F, WebAuthDirectConstants.SERVICE_ID)
+        assertTrue(WebAuthDirectConstants.SERVICE_ID >= 0x10000000)
         // Non-browser package advertising CustomTabsService must NOT be selected over a real browser.
         registerCustomTabsServiceOnly("com.fake.nonbrowser")
 

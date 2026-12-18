@@ -224,6 +224,39 @@ pub const fn const_id(name: &str) -> u64 {
     xxh64(name.as_bytes(), 0)
 }
 
+/// Base interface ID for automatically derived hybrid specs (`>= 0x1000_0000`), keeping the low
+/// range (`0x0000_0000..=0x0FFF_FFFF`, including core `NV_IFACE_*` and `SERVICE_CHANNEL` /
+/// `SERVICE_WINDOW`) permanently reserved.
+pub const NV_HYBRID_INTERFACE_ID_BASE: u32 = 0x1000_0000;
+
+/// Bitmask for the 28-bit deterministic hash payload inside a hybrid `interface_id`.
+pub const NV_HYBRID_INTERFACE_ID_MASK: u32 = 0x0FFF_FFFF;
+
+/// Computes the canonical deterministic raw `u32` interface ID (`>= 0x1000_0000`) for a hybrid
+/// module or view from `(kind, name)` via `const fn` XXH64.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hash::{hybrid_interface_id_raw, NV_HYBRID_INTERFACE_ID_BASE};
+///
+/// const CLIPBOARD_ID: u32 = hybrid_interface_id_raw("module", "Clipboard");
+/// assert!(CLIPBOARD_ID >= NV_HYBRID_INTERFACE_ID_BASE);
+/// assert_eq!(CLIPBOARD_ID, hybrid_interface_id_raw("module", "Clipboard"));
+/// assert_ne!(CLIPBOARD_ID, hybrid_interface_id_raw("module", "Storage"));
+/// ```
+#[inline]
+pub const fn hybrid_interface_id_raw(kind: &str, name: &str) -> u32 {
+    let mut h = Xxh64Hasher::new(0);
+    h.update(b"nv.hybrid.iface.v1:");
+    h.update(kind.as_bytes());
+    h.update(b":");
+    h.update(name.as_bytes());
+    let k = Key64(h.digest());
+    let folded = (k.lo() ^ k.hi()) & NV_HYBRID_INTERFACE_ID_MASK;
+    NV_HYBRID_INTERFACE_ID_BASE | folded
+}
+
 /// 64-bit compile-time identity key (table keys, schema hashes, interface ids, static keys).
 ///
 /// Crosses every ABI as two `u32` halves so 53-bit JavaScript / Dart-web integers stay exact.

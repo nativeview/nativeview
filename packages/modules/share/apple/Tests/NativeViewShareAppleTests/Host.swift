@@ -8,7 +8,7 @@ final class AppleShareHostTests: XCTestCase {
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
 
     func testServiceIdMatchesGeneratedConstants() {
-        XCTAssertEqual(ShareDirectConstants.serviceId, 0x001E)
+        XCTAssertGreaterThanOrEqual(ShareDirectConstants.serviceId, 0x1000_0000)
     }
 
     func testHeadlessCanShareDoesNotCrash() throws {

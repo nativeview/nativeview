@@ -274,3 +274,37 @@ fn origin_proxy_guard_rejects_missing_module_and_missing_wildcard_deny() {
         "decoy wildcard arm outside evaluate_call must still fail guard: {decoy_violations:#?}"
     );
 }
+
+/// Enforces [INV:no-literal-service-ids]: zero hand-written/copied literal service IDs and
+/// collision-free automatic XXH64 IDs strictly outside reserved core ranges across all specs.
+#[test]
+fn no_literal_service_ids_and_collision_free_automatic_ids() {
+    let idx = repo_index();
+    let violations = nativeview_arch_invariants::native::service_ids::check_no_literal_service_ids(idx);
+    assert_no_violations(
+        "Zero hand-copied literal service IDs and collision-free automatic XXH64 IDs outside reserved core ranges",
+        &violations,
+    );
+
+    // Negative checks: literal service ID definitions and assertions must be caught.
+    assert!(nativeview_arch_invariants::native::service_ids::detect_literal_service_id(
+        "pub const SVC_CLIPBOARD: u32 = 0x0010;"
+    )
+    .is_some());
+    assert!(nativeview_arch_invariants::native::service_ids::detect_literal_service_id(
+        "#define NV_MOD_CLIPBOARD_SERVICE_ID 0x0010u"
+    )
+    .is_some());
+    assert!(nativeview_arch_invariants::native::service_ids::detect_literal_service_id(
+        "assertEquals(0x0018, StorageDirectConstants.SERVICE_ID)"
+    )
+    .is_some());
+    assert!(nativeview_arch_invariants::native::service_ids::detect_literal_service_id(
+        "pub const SVC_CLIPBOARD: u32 = nativeview_clipboard::NV_MOD_CLIPBOARD_SERVICE_ID.raw();"
+    )
+    .is_none());
+    assert!(nativeview_arch_invariants::native::service_ids::detect_literal_service_id(
+        "assertTrue(StorageDirectConstants.SERVICE_ID >= 0x10000000)"
+    )
+    .is_none());
+}

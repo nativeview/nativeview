@@ -8,7 +8,7 @@ use nativeview_progress_schema::{
     ArchTrap, AreaEntry, AreaKind, Areas, DeferredModule, HistoryEntry, LeafStatus, Level,
     ModuleCategory, ModuleEntry, ProgressDisposition, ProgressDoc, RepoInventory, RubricEntry,
     TrapPosition, UiItem, UiMaturity, UiSection, UiStatus, UiTier, build_history_entry,
-    extract_interface_id, format_history_jsonl, is_valid_iso_date, parse_history_jsonl,
+    format_history_jsonl, is_valid_iso_date, parse_history_jsonl,
     parse_progress_json, upsert_history_entry, validate_doc_history_sync,
     validate_history_entries, validate_history_jsonl, validate_progress_doc, SCHEMA_VERSION,
 };
@@ -46,7 +46,7 @@ fn sample_doc_and_inv() -> (ProgressDoc, RepoInventory) {
     ];
     let inv = RepoInventory::from_tracked_paths(paths, |rel| {
         (rel == "packages/modules/camera/src/spec.rs")
-            .then(|| "#[nativeview_hybrid_spec(interface_id = 0x0019)] mod camera {}".to_owned())
+            .then(|| "#[nativeview_hybrid_spec] mod camera {}".to_owned())
     });
 
     let mut leaves = BTreeMap::new();
@@ -84,7 +84,6 @@ fn sample_doc_and_inv() -> (ProgressDoc, RepoInventory) {
                 category: ModuleCategory::Media,
                 level: Level::L2,
                 direct_spec: true,
-                interface_id: Some("0x0019".to_owned()),
                 leaves,
                 example_platforms: vec!["web".to_owned()],
                 disposition: ProgressDisposition::KeepAndHarden,
@@ -216,8 +215,8 @@ fn valid_doc_roundtrips_canonically_and_computes_rollups() {
 #[test]
 fn validation_catches_drift_and_generated_paths_are_ignored() {
     let (mut doc, inv) = sample_doc_and_inv();
-    // Mutate module leaves, interface_id, and add a phantom core entry
-    doc.areas.modules[0].interface_id = Some("0x9999".to_owned());
+    // Mutate module leaves, direct_spec, and add a phantom core entry
+    doc.areas.modules[0].direct_spec = false;
     doc.areas.modules[0].leaves.remove("web");
     doc.areas.modules[0].example_platforms.push("ios".to_owned());
     doc.areas.core.push(AreaEntry {
@@ -230,7 +229,7 @@ fn validation_catches_drift_and_generated_paths_are_ignored() {
 
     let issues = validate_progress_doc(&doc, &inv);
     let reasons: Vec<&str> = issues.iter().map(|i| i.reason.as_str()).collect();
-    assert!(reasons.iter().any(|r| r.contains("interface_id")), "{reasons:#?}");
+    assert!(reasons.iter().any(|r| r.contains("direct_spec")), "{reasons:#?}");
     assert!(reasons.iter().any(|r| r.contains("missing from `modules.camera.leaves`")), "{reasons:#?}");
     assert!(reasons.iter().any(|r| r.contains("example platform `ios`")), "{reasons:#?}");
     assert!(reasons.iter().any(|r| r.contains("stale entry `core/phantom`")), "{reasons:#?}");
@@ -363,24 +362,11 @@ fn negative_schema_inventory_and_validation_edge_cases() {
     assert!(!direct_file_inv.area_dirs(AreaKind::Modules).contains("README.md"));
     assert!(direct_file_inv.area_dirs(AreaKind::Core).contains("abi"));
 
-    // 4. Hardened `extract_interface_id` skips comments/strings and parses whitespace + underscores.
-    let spec_src = r#"
-        // interface_id = 0x9999
-        /* outer /* nested interface_id = 0x8888 */ interface_id = 0x7777 */
-        const DOC: &str = "interface_id = 0x6666";
-        const my_interface_id: u16 = 0x5555;
-        #[nativeview_hybrid_spec(interface_id  =  0x00_1E)]
-        mod demo {}
-    "#;
-    assert_eq!(extract_interface_id(spec_src), Some(0x001E));
-    assert_eq!(extract_interface_id("// interface_id = 0x0010"), None);
-
-    // 5. Validation catches missing `interface_id` when `direct_spec: true`, duplicate `interface_id`,
-    //    empty strings in `gaps`, empty `deferred_modules.reason`, and duplicate `section.id`.
+    // 4. Validation catches empty strings in `gaps`, empty `deferred_modules.reason`,
+    //    and duplicate `section.id`.
     let mut bad = doc.clone();
     bad.areas.core[0].gaps.push("   ".to_owned());
     bad.areas.modules[0].gaps.push(String::new());
-    bad.areas.modules[0].interface_id = None;
     bad.deferred_modules[0].reason = "  ".to_owned();
     bad.ui_maturity.tiers[1].sections[0].id = "text".to_owned(); // duplicates tier 1's `text`
 
@@ -388,20 +374,8 @@ fn negative_schema_inventory_and_validation_edge_cases() {
     let reasons: Vec<&str> = issues.iter().map(|i| i.reason.as_str()).collect();
     assert!(reasons.iter().any(|r| r.contains("core.abi.gaps")), "{reasons:#?}");
     assert!(reasons.iter().any(|r| r.contains("modules.camera.gaps")), "{reasons:#?}");
-    assert!(reasons.iter().any(|r| r.contains("interface_id` is required")), "{reasons:#?}");
     assert!(reasons.iter().any(|r| r.contains("deferred_modules.audio")), "{reasons:#?}");
     assert!(reasons.iter().any(|r| r.contains("section id `text`")), "{reasons:#?}");
-
-    // Duplicate `interface_id` across two Direct-FFI modules.
-    let mut dup = doc.clone();
-    let mut clone_mod = dup.areas.modules[0].clone();
-    clone_mod.id = "camera2".to_owned();
-    dup.areas.modules.push(clone_mod);
-    let dup_issues = validate_progress_doc(&dup, &inv);
-    assert!(
-        dup_issues.iter().any(|i| i.reason.contains("Duplicate `interface_id` `0x0019`")),
-        "{dup_issues:#?}"
-    );
 
     // 6. `validate_history_entries` and corrupted `progress-history.jsonl` (unknown field / bad JSON).
     assert!(!validate_history_entries(&[]).is_empty());
@@ -509,16 +483,7 @@ fn freshness_and_level_leaf_consistency_invariants() {
         "{l3_stub_issues:#?}"
     );
 
-    // 7. Non-canonical lowercase `interface_id` is rejected.
-    let mut bad_hex = doc.clone();
-    bad_hex.areas.modules[0].interface_id = Some("0x001a".to_owned());
-    let hex_issues = validate_progress_doc(&bad_hex, &inv);
-    assert!(
-        hex_issues.iter().any(|i| i.reason.contains("canonical 4-digit uppercase hex")),
-        "{hex_issues:#?}"
-    );
-
-    // 8. Cross-file `docs/progress.json` `updated` vs `docs/progress-history.jsonl` date sync.
+    // 7. Cross-file `docs/progress.json` `updated` vs `docs/progress-history.jsonl` date sync.
     let hist_same = vec![build_history_entry(
         "2026-12-03".into(),
         None,

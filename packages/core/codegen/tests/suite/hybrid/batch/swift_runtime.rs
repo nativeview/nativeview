@@ -725,7 +725,7 @@ fn swift6_client_protocol_status_with_detail_is_not_op_failed() {
     const STR_ERR_SPEC: &str = r#"
 #[nativeview_hybrid_spec(namespace = "str_err_batch")]
 pub mod ffi {
-    #[nv_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust", interface_id = 0x7712)]
+    #[nv_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust")]
     #[batchable]
     pub trait StrErrBatch {
         fn ping(&mut self, msg: String) -> Result<(), String>;

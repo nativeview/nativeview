@@ -144,11 +144,9 @@ fn rust_leaf_code(leaf: Leaf, pascal: &str) -> (&'static str, String) {
 pub fn render_module(
     name: &CapName,
     req: &ModuleRequest,
-    interface_id: Option<u16>,
     version: &str,
 ) -> Result<Vec<PlannedFile>, ScaffoldError> {
     let module = format!("packages/modules/{}", name.kebab);
-    let iid = interface_id.map(|id| format!("0x{id:04X}")).unwrap_or_default();
     let leaf_list = if req.leaves.is_empty() {
         "None yet: `nv codegen abi` generates the host bindings of the spec.".to_string()
     } else {
@@ -163,7 +161,6 @@ pub fn render_module(
         ("upper", name.upper.as_str()),
         ("flat", name.flat.as_str()),
         ("summary", req.summary.as_str()),
-        ("iid", iid.as_str()),
         ("leaf_list", leaf_list.as_str()),
         ("version", version),
     ];

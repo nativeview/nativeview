@@ -61,8 +61,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "Filesystem",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0011
+        impl = "host"
     )]
     pub trait FilesystemSpec {
         /// Returns the absolute path of the given standard directory as a string, e.g.

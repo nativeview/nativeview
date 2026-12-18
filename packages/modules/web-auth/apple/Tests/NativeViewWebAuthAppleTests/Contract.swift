@@ -10,7 +10,7 @@ final class ContractTests: XCTestCase {
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
 
     func testServiceIdMatchesSpec() {
-        XCTAssertEqual(WebAuthDirectConstants.serviceId, 0x001F)
+        XCTAssertGreaterThanOrEqual(WebAuthDirectConstants.serviceId, 0x1000_0000)
     }
 
     func testCanAuthenticateAndIdleCancel() throws {

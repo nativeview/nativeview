@@ -36,7 +36,7 @@ class NvCameraBackendTest {
     @Test
     fun generatedDirectConstantsAndEnumsMatchSpec() {
         assertEquals(NvAbi.DIRECT_ABI_VERSION, CameraDirectConstants.ABI_VERSION)
-        assertEquals(0x0019, CameraDirectConstants.SERVICE_ID)
+        assertTrue(CameraDirectConstants.SERVICE_ID >= 0x10000000)
         assertEquals(1, CameraHybridSchema.ABI_VERSION)
         assertEquals(CameraPermissionState.Granted, CameraPermissionState.fromRaw(1))
         assertEquals(CameraPixelFormatKind.Bgra8, CameraPixelFormatKind.fromRaw(0))

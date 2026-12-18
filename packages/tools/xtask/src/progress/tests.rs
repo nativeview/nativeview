@@ -67,7 +67,7 @@ impl TempRepo {
         self.write("packages/modules/camera/Cargo.toml", "[package]\nname = \"cam\"\n");
         self.write(
             "packages/modules/camera/src/spec.rs",
-            "#[nativeview_hybrid_spec(interface_id = 0x0019)] mod camera {}\n",
+            "#[nativeview_hybrid_spec] mod camera {}\n",
         );
         self.write("packages/modules/camera/web/Cargo.toml", "[package]\nname = \"cam-web\"\n");
         self.write("packages/tools/cli/Cargo.toml", "[package]\nname = \"cli\"\n");
@@ -120,7 +120,6 @@ impl TempRepo {
                     category: ModuleCategory::Media,
                     level: Level::L1,
                     direct_spec: true,
-                    interface_id: Some("0x0019".to_owned()),
                     leaves,
                     example_platforms: vec![],
                     disposition: ProgressDisposition::KeepAndWire,

@@ -231,7 +231,12 @@ impl NvApp for E2eGuestApp {
                 // Attempt gesture-gated clipboard write during Press activation.
                 let mut cw = ByteWriter::new();
                 let _ = cw.put_str("pressed");
-                let res = transport.call_sync(0x0010, 2, cw.as_slice(), &mut |_| {});
+                let res = transport.call_sync(
+                    nativeview_abi::hybrid_module_interface_id("Clipboard").raw(),
+                    2,
+                    cw.as_slice(),
+                    &mut |_| {},
+                );
                 transport.log(NV_HOST_LOG_INFO, &format!("clip_press:{res:?}"));
                 changed = true;
             } else if matches!(
@@ -244,7 +249,12 @@ impl NvApp for E2eGuestApp {
                 // Attempt gesture-gated clipboard write during passive event (MUST be denied!).
                 let mut cw = ByteWriter::new();
                 let _ = cw.put_str("spoofed");
-                let res = transport.call_sync(0x0010, 2, cw.as_slice(), &mut |_| {});
+                let res = transport.call_sync(
+                    nativeview_abi::hybrid_module_interface_id("Clipboard").raw(),
+                    2,
+                    cw.as_slice(),
+                    &mut |_| {},
+                );
                 transport.log(NV_HOST_LOG_INFO, &format!("clip_passive:{res:?}"));
             }
         }
@@ -281,13 +291,22 @@ impl NvApp for E2eGuestApp {
             let _ = put_w.put_str("e2e");
             let _ = put_w.put_bytes(b"k");
             let _ = put_w.put_bytes(val.as_bytes());
-            let _ = transport.call_sync(0x0018, 2, put_w.as_slice(), &mut |_| {});
+            let _ = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("Storage").raw(),
+                2,
+                put_w.as_slice(),
+                &mut |_| {},
+            );
 
             let mut get_w = ByteWriter::new();
             let _ = get_w.put_str("e2e");
             let _ = get_w.put_bytes(b"k");
             let mut got = String::new();
-            let _ = transport.call_sync(0x0018, 1, get_w.as_slice(), &mut |reply| {
+            let _ = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("Storage").raw(),
+                1,
+                get_w.as_slice(),
+                &mut |reply| {
                 let mut r = ByteReader::new(reply);
                 if r.read_bool().unwrap_or(false)
                     && let Ok(b) = r.read_bytes(DEFAULT_MAX_BYTES)
@@ -306,14 +325,23 @@ impl NvApp for E2eGuestApp {
             let _ = put_w.put_str("e2e");
             let _ = put_w.put_bytes(b"big");
             let _ = put_w.put_bytes(&big);
-            let _ = transport.call_sync(0x0018, 2, put_w.as_slice(), &mut |_| {});
+            let _ = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("Storage").raw(),
+                2,
+                put_w.as_slice(),
+                &mut |_| {},
+            );
 
             let mut get_w = ByteWriter::new();
             let _ = get_w.put_str("e2e");
             let _ = get_w.put_bytes(b"big");
             let mut got_len = 0usize;
             let mut all_z = false;
-            let _ = transport.call_sync(0x0018, 1, get_w.as_slice(), &mut |reply| {
+            let _ = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("Storage").raw(),
+                1,
+                get_w.as_slice(),
+                &mut |reply| {
                 let mut r = ByteReader::new(reply);
                 if r.read_bool().unwrap_or(false)
                     && let Ok(b) = r.read_bytes(DEFAULT_MAX_BYTES)
@@ -325,15 +353,20 @@ impl NvApp for E2eGuestApp {
             transport.log(NV_HOST_LOG_INFO, &format!("big_reply:{got_len}:{all_z}"));
         }
         if props.get("direct_forward_test").and_then(|v| v.as_bool()) == Some(true) {
-            // 1. secure-store::set (0x0012 method 2) -> must NOT double-prefix service!
+            // 1. secure-store::set (method 2) -> must NOT double-prefix service!
             let mut ss = ByteWriter::new();
             let _ = ss.put_str("e2e_svc");
             let _ = ss.put_str("alice");
             let _ = ss.put_bytes(b"tok123");
-            let ss_res = transport.call_sync(0x0012, 2, ss.as_slice(), &mut |_| {});
+            let ss_res = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("SecureStore").raw(),
+                2,
+                ss.as_slice(),
+                &mut |_| {},
+            );
             transport.log(NV_HOST_LOG_INFO, &format!("ss_set:{ss_res:?}"));
 
-            // 2. video::create_session (0x001C method 2) + close_session (method 3)
+            // 2. video::create_session (method 2) + close_session (method 3)
             let mut vc = ByteWriter::new();
             let _ = vc.put_str("https://nativeview.org/clip.mp4");
             let _ = vc.put_bool(false);
@@ -344,13 +377,23 @@ impl NvApp for E2eGuestApp {
             let _ = vc.put_f32(1.0);
             let _ = vc.put_u32(250);
             let mut sid = 0u32;
-            let create_res = transport.call_sync(0x001C, 2, vc.as_slice(), &mut |reply| {
-                let mut r = ByteReader::new(reply);
-                sid = r.read_u32().unwrap_or(0);
-            });
+            let create_res = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("Video").raw(),
+                2,
+                vc.as_slice(),
+                &mut |reply| {
+                    let mut r = ByteReader::new(reply);
+                    sid = r.read_u32().unwrap_or(0);
+                },
+            );
             let mut close_w = ByteWriter::new();
             let _ = close_w.put_u32(sid);
-            let close_res = transport.call_sync(0x001C, 3, close_w.as_slice(), &mut |_| {});
+            let close_res = transport.call_sync(
+                nativeview_abi::hybrid_module_interface_id("Video").raw(),
+                3,
+                close_w.as_slice(),
+                &mut |_| {},
+            );
             transport.log(
                 NV_HOST_LOG_INFO,
                 &format!("video:{create_res:?}:{sid}:{close_res:?}"),

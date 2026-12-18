@@ -10,7 +10,7 @@ use crate::error::SpecError;
 use crate::schema::{
     HybridBinding, HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec, HybridImpl,
     HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridPropSpec, HybridStructSpec,
-    HybridType, HybridViewSpec, InterfaceId,
+    HybridType, HybridViewSpec,
 };
 
 /// Rejects `<T>` parameters and `where` clauses: the IR has no generics.
@@ -224,7 +224,6 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
     let name = args
         .string("name")?
         .unwrap_or_else(|| strip_spec_suffix(&trait_name));
-    let explicit_interface_id = args.u32("interface_id")?.map(InterfaceId);
     let binding = match args.string("binding")?.as_deref() {
         None | Some("direct") => HybridBinding::Direct,
         Some("vtable") => HybridBinding::Vtable,
@@ -455,7 +454,6 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
                 methods,
                 events,
                 doc,
-                explicit_interface_id,
                 c_name,
             })
         }
@@ -469,7 +467,6 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
                 events,
                 methods,
                 doc,
-                explicit_interface_id,
                 symbol,
             })
         }

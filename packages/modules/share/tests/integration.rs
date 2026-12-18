@@ -14,7 +14,11 @@ use nativeview_share::{
 
 #[test]
 fn service_id_and_slot_constants() {
-    assert_eq!(NV_MOD_SHARE_SERVICE_ID.0, 0x001E);
+    assert_eq!(
+        NV_MOD_SHARE_SERVICE_ID.raw(),
+        nativeview_abi::hybrid_module_interface_id("Share").raw()
+    );
+    assert!(NV_MOD_SHARE_SERVICE_ID.raw() >= nativeview_abi::NV_HYBRID_INTERFACE_ID_BASE);
     assert_eq!(SLOT_SHARE.raw(), 13);
 }
 

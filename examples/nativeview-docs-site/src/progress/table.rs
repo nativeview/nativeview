@@ -285,10 +285,10 @@ pub fn ModuleMatrixSection() -> impl View {
                     } else {
                         BadgeVariant::Neutral
                     };
-                    let ffi_label = match (m.direct_spec, m.interface_id) {
-                        (true, Some(id)) => id.to_string(),
-                        (true, None) => "Yes".to_string(),
-                        (false, _) => "Table".to_string(),
+                    let ffi_label = if m.direct_spec {
+                        "Direct".to_string()
+                    } else {
+                        "Table".to_string()
                     };
                     let direct_spec = m.direct_spec;
                     let ex_label = if m.example_platforms.is_empty() {

@@ -29,7 +29,7 @@ class AndroidStorageHostTest {
         val prefsName = "nv_storage_test_${UUID.randomUUID()}"
         val host = AndroidStorageHost(context, prefsName = prefsName)
         try {
-            assertEquals(0x0018, StorageDirectConstants.SERVICE_ID)
+            assertTrue(StorageDirectConstants.SERVICE_ID >= 0x10000000)
             assertEquals(1, StorageDirectConstants.METHOD_GET)
             assertEquals(2, StorageDirectConstants.METHOD_PUT)
             assertEquals(3, StorageDirectConstants.METHOD_DELETE)

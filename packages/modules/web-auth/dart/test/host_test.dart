@@ -8,7 +8,7 @@ void main() {
     final host = DartWebAuthHost(adapter: mem);
     final client = WebAuthClient(host);
 
-    expect(WebAuthHostRegistration.serviceId, 0x001F);
+    expect(WebAuthHostRegistration.serviceId, greaterThanOrEqualTo(0x10000000));
     expect(client.canAuthenticate(), isTrue);
 
     final req = WebAuthRequest(

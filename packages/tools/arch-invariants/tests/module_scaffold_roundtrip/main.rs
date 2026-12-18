@@ -178,7 +178,6 @@ fn scaffolded_modules_pass_every_repository_guard() {
             .expect("[INV:module-scaffold-roundtrip] no docs/progress.json entry");
         assert_eq!(entry.level, nativeview_progress_schema::Level::L0);
         assert_eq!(entry.direct_spec, plan.request.direct_spec);
-        assert_eq!(entry.interface_id.is_some(), plan.request.direct_spec);
 
         let module_toml: toml::Table = plan.files.iter().find(|f| f.rel == format!("packages/modules/{}/Cargo.toml", plan.name.kebab)).expect("root crate").content.parse().expect("toml");
         let nv_meta = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nativeview"));

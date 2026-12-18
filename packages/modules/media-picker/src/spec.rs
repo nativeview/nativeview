@@ -167,7 +167,6 @@ pub mod ffi {
         name = "MediaPicker",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0022,
         surface_scoped = true,
         contract = "crate::MediaPickerRules"
     )]

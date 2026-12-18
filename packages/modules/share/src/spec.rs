@@ -41,7 +41,6 @@ pub mod ffi {
         name = "Share",
         binding = "direct",
         impl = "host",
-        interface_id = 0x001E,
         contract = "crate::ShareRules"
     )]
     pub trait ShareSpec {

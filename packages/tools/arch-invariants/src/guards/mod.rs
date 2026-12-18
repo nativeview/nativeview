@@ -108,6 +108,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::core_controls::check_tooltip_focusable_describedby,
     idx guards::core_controls::check_controls_form_draft_safe,
     idx native::direct_ffi::check_no_legacy_os_service_ids,
+    idx native::service_ids::check_no_literal_service_ids,
     idx native::direct_ffi::check_no_oversized_retry_cache,
     idx native::direct_ffi::check_direct_ffi_specs_discovered,
     idx native::origin_proxy::check_origin_proxy_covers_all_direct_modules,

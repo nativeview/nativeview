@@ -324,7 +324,6 @@ fn emit_progress_modules(doc: &ProgressDoc, module_locs: &BTreeMap<&str, u32>, o
              pub category: &'static str,\n\
              pub level: &'static str,\n\
              pub direct_spec: bool,\n\
-             pub interface_id: Option<&'static str>,\n\
              pub leaves: &'static [(&'static str, &'static str)],\n\
              pub example_platforms: &'static [&'static str],\n\
              pub disposition: &'static str,\n\
@@ -337,13 +336,9 @@ fn emit_progress_modules(doc: &ProgressDoc, module_locs: &BTreeMap<&str, u32>, o
     for m in &doc.areas.modules {
         let loc = module_locs.get(m.id.as_str()).copied().unwrap_or(0);
         let cat = module_category_str(m.category);
-        let iface = match &m.interface_id {
-            Some(v) => format!("Some({v:?})"),
-            None => "None".to_owned(),
-        };
         let _ = write!(
             out,
-            "    EmbeddedModuleEntry {{ id: {:?}, category: {cat:?}, level: {:?}, direct_spec: {}, interface_id: {iface}, leaves: &[",
+            "    EmbeddedModuleEntry {{ id: {:?}, category: {cat:?}, level: {:?}, direct_spec: {}, leaves: &[",
             m.id,
             m.level.as_str(),
             m.direct_spec

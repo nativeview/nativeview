@@ -113,7 +113,7 @@ void test_generated_table_and_direct_ffi_constants() {
   static_assert(NV_CAMERA_ORIENTATION_LOCK_AUTO == 0u);
   static_assert(NV_CAMERA_ORIENTATION_LOCK_PORTRAIT_UPSIDE_DOWN == 4u);
 
-  static_assert(NV_MOD_CAMERA_SERVICE_ID == 0x0019u, "Camera service interface_id = 0x0019");
+  static_assert(NV_MOD_CAMERA_SERVICE_ID >= 0x10000000u, "Camera service ID is in automatic hybrid range");
   static_assert(sizeof(NvHybridCameraCapabilities) == 8u, "8-byte POD CameraCapabilities");
 
   NvHybridCameraCapabilities caps{};

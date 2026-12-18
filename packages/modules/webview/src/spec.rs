@@ -84,7 +84,6 @@ pub mod ffi {
         name = "WebView",
         binding = "direct",
         impl = "host",
-        interface_id = 0x001B,
         surface_scoped = true
     )]
     pub trait WebViewSpec {

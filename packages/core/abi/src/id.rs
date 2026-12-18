@@ -535,6 +535,20 @@ impl InterfaceId {
     }
 }
 
+pub use nativeview_hash::{NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK};
+
+/// Computes the deterministic hybrid [`InterfaceId`] (`>= 0x1000_0000`) for a spec `(kind, name)`.
+#[inline]
+pub const fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
+    InterfaceId(nativeview_hash::hybrid_interface_id_raw(kind, name))
+}
+
+/// Computes the deterministic hybrid module [`InterfaceId`] (`>= 0x1000_0000`) for `name`.
+#[inline]
+pub const fn hybrid_module_interface_id(name: &str) -> InterfaceId {
+    compute_hybrid_interface_id("module", name)
+}
+
 impl fmt::Display for InterfaceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)

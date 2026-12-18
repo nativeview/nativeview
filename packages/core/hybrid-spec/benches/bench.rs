@@ -40,7 +40,7 @@ mod native {
             pub note: Option<String>,
         }
 
-        #[nv_hybrid_module(name = "Vault", binding = "direct", impl = "host", interface_id = 0x2601)]
+        #[nv_hybrid_module(name = "Vault", binding = "direct", impl = "host")]
         pub trait VaultSpec {
             #[batchable]
             fn put(&self, entry: Entry) -> Result<(), NvModStatus>;
@@ -81,7 +81,7 @@ mod native {
             pub note: Option<String>,
         }
 
-        #[nv_hybrid_module(name = "Vault", binding = "direct", impl = "host", interface_id = 0x2601)]
+        #[nv_hybrid_module(name = "Vault", binding = "direct", impl = "host")]
         pub trait VaultSpec {
             #[batchable]
             fn put(&self, entry: Entry) -> Result<(), NvModStatus>;

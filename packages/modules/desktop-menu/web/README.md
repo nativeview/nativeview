@@ -1,6 +1,6 @@
 # `nativeview-desktop-menu-web`
 
-Pure-WASM browser leaf for `nativeview-desktop-menu` (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`).
+Pure-WASM browser leaf for `nativeview-desktop-menu`.
 
 ## Behavior
 

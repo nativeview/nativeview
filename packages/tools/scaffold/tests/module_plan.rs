@@ -132,18 +132,13 @@ fn file_sets_follow_the_leaves_and_spec() {
 }
 
 #[test]
-fn interface_id_is_one_past_the_highest_spec() {
+fn scaffolded_direct_spec_omits_explicit_interface_id() {
     let direct = plan("probe-cap", &[], true).expect("plan");
     let spec = &direct.files.iter().find(|f| f.rel.ends_with("/src/spec.rs")).expect("spec").content;
-    let id = spec.split("interface_id = 0x").nth(2).and_then(|s| u16::from_str_radix(&s[..4], 16).ok()).expect("interface id");
-    let mut highest = 0;
-    for module in fs::read_dir(repo().join("packages/modules")).expect("modules").flatten() {
-        let Ok(text) = fs::read_to_string(module.path().join("src/spec.rs")) else { continue };
-        for s in text.split("interface_id = 0x").skip(1) {
-            highest = highest.max(u16::from_str_radix(&s[..4], 16).expect("hex id"));
-        }
-    }
-    assert_eq!(id, highest + 1);
+    assert!(
+        !spec.contains("interface_id"),
+        "scaffolded direct spec must use automatic XXH64 interface IDs:\n{spec}"
+    );
 }
 
 #[test]
@@ -161,7 +156,7 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     assert!(progress.areas.modules.windows(2).all(|w| w[0].id < w[1].id));
     let entry = progress.areas.modules.iter().find(|m| m.id == "probe-cap").expect("probe-cap entry");
     assert_eq!(entry.level, nativeview_progress_schema::Level::L0);
-    assert!(!entry.direct_spec && entry.interface_id.is_none());
+    assert!(!entry.direct_spec);
     assert_eq!(entry.leaves.keys().map(String::as_str).collect::<Vec<_>>(), ["web"]);
     assert!(entry.summary.starts_with("Probe capability. Scaffolded by `nv new module`"));
 
@@ -171,7 +166,7 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     )
     .expect("valid direct progress.json");
     let direct_entry = direct_progress.areas.modules.iter().find(|m| m.id == "probe-direct").expect("probe-direct entry");
-    assert!(direct_entry.direct_spec && direct_entry.interface_id.is_some());
+    assert!(direct_entry.direct_spec);
     assert_eq!(
         direct_entry.leaves.keys().map(String::as_str).collect::<Vec<_>>(),
         ["android", "apple", "cxx", "dart", "linux", "skia", "tui", "web", "windows"]

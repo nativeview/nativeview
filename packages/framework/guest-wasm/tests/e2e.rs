@@ -16,6 +16,7 @@ use nativeview_abi::{
 };
 use nativeview_codec::{ByteReader, DEFAULT_MAX_BYTES};
 use nativeview_engine::{RuntimeApp, Viewport};
+use nativeview_guest_wasm::policy::{SVC_SECURE_STORE, SVC_VIDEO};
 use nativeview_guest_wasm::{
     GuestEngineKind, GuestLoadError, GuestTrapKind, PermissionStore, WasmGuestApp, WasmGuestConfig,
     validate_guest_artifact, WasmGuestLimits, DEFAULT_MAX_TABLE_ELEMENTS,
@@ -418,8 +419,8 @@ fn register_mock_service(
 fn run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(
     engine: GuestEngineKind,
 ) {
-    register_mock_service(0x0012, mock_secure_store_bridge);
-    register_mock_service(0x001C, mock_video_bridge);
+    register_mock_service(SVC_SECURE_STORE, mock_secure_store_bridge);
+    register_mock_service(SVC_VIDEO, mock_video_bridge);
 
     let wasm = compile_real_guest_wasm();
     let perms = Arc::new(PermissionStore::in_memory());

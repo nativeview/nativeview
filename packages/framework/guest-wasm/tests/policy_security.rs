@@ -6,7 +6,9 @@ use std::sync::Arc;
 use nativeview_abi::{HostServiceId, InterfaceId, NvModStatus, SurfaceId, NV_DIRECT_METHOD_SUBMIT_BATCH};
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 use nativeview_guest_wasm::policy::{
-    Capability, OriginPolicyConfig, OriginPolicyProxy, PermissionStore, PostReplyAction, ProxyAction,
+    Capability, OriginPolicyConfig, OriginPolicyProxy, PermissionStore, PostReplyAction,
+    ProxyAction, SVC_APP_SCENE, SVC_CAMERA, SVC_GPU_CANVAS, SVC_HTTP, SVC_NOTIFICATIONS,
+    SVC_SECURE_STORE, SVC_STORAGE, SVC_VIDEO, SVC_WEBVIEW,
 };
 use nativeview_http::HttpRequest;
 use nativeview_storage::spec::{StorageBatch, NV_MOD_STORAGE_METHOD_PUT};
@@ -70,33 +72,33 @@ fn p0_1_gpu_canvas_denies_raw_gpu_handles_and_scopes_surface_id() {
 
     // Method 2 (publish_gpu_frame) is unconditionally denied.
     assert!(matches!(
-        proxy.evaluate_call(0x0020, 2, &[0u8; 48]),
+        proxy.evaluate_call(SVC_GPU_CANVAS, 2, &[0u8; 48]),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 
     // Method 3 (publish_cpu_frame) allows own SurfaceId, denies foreign/zero.
     let mut cpu_own = vec![0u8; 36];
     cpu_own[0..4].copy_from_slice(&own.raw().to_le_bytes());
-    assert!(matches!(proxy.evaluate_call(0x0020, 3, &cpu_own), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_GPU_CANVAS, 3, &cpu_own), ProxyAction::Forward { .. }));
 
     let mut cpu_foreign = vec![0u8; 36];
     cpu_foreign[0..4].copy_from_slice(&foreign.raw().to_le_bytes());
     assert!(matches!(
-        proxy.evaluate_call(0x0020, 3, &cpu_foreign),
+        proxy.evaluate_call(SVC_GPU_CANVAS, 3, &cpu_foreign),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 
     // Method 4 (remove_surface) allows own SurfaceId, denies foreign/zero.
     assert!(matches!(
-        proxy.evaluate_call(0x0020, 4, &own.raw().to_le_bytes()),
+        proxy.evaluate_call(SVC_GPU_CANVAS, 4, &own.raw().to_le_bytes()),
         ProxyAction::Forward { .. }
     ));
     assert!(matches!(
-        proxy.evaluate_call(0x0020, 4, &foreign.raw().to_le_bytes()),
+        proxy.evaluate_call(SVC_GPU_CANVAS, 4, &foreign.raw().to_le_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     assert!(matches!(
-        proxy.evaluate_call(0x0020, 4, &0u32.to_le_bytes()),
+        proxy.evaluate_call(SVC_GPU_CANVAS, 4, &0u32.to_le_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 }
@@ -112,15 +114,15 @@ fn p0_2_direct_call_policy_admit_is_pure_and_non_mutating() {
     ss.put_str("acct").unwrap();
     ss.put_bytes(b"val").unwrap();
     let req = ss.into_bytes();
-    assert!(proxy.admit(InterfaceId(0x0012), 2, &req).is_ok());
+    assert!(proxy.admit(InterfaceId(SVC_SECURE_STORE), 2, &req).is_ok());
     assert!(perms.tracked_secure_keys(proxy.origin_id()).is_empty());
 
     // Calling admit on video::close_session must NOT remove owned session IDs.
     let _ = proxy.apply_post_reply(&PostReplyAction::RecordVideoSession, 0, &5u32.to_le_bytes());
-    assert!(proxy.admit(InterfaceId(0x001C), 3, &5u32.to_le_bytes()).is_ok());
+    assert!(proxy.admit(InterfaceId(SVC_VIDEO), 3, &5u32.to_le_bytes()).is_ok());
     // Session 5 is still owned when evaluate_call actually runs close_session.
     assert!(matches!(
-        proxy.evaluate_call(0x001C, 3, &5u32.to_le_bytes()),
+        proxy.evaluate_call(SVC_VIDEO, 3, &5u32.to_le_bytes()),
         ProxyAction::Forward { .. }
     ));
 }
@@ -147,7 +149,7 @@ fn p0_4_notifications_poll_events_is_per_origin_local_and_filter_fails_closed() 
     notif.put_u32(0).unwrap();
     notif.put_u32(0).unwrap();
     notif.put_u32(0).unwrap();
-    let os_id = match proxy.evaluate_call(0x0015, 4, &notif.into_bytes()) {
+    let os_id = match proxy.evaluate_call(SVC_NOTIFICATIONS, 4, &notif.into_bytes()) {
         ProxyAction::Forward { req, .. } => {
             let mut r = ByteReader::new(&req);
             let id = r.read_str(DEFAULT_MAX_BYTES).unwrap().to_owned();
@@ -164,14 +166,14 @@ fn p0_4_notifications_poll_events_is_per_origin_local_and_filter_fails_closed() 
     // Deliver foreign dismissed event (dropped) and own dismissed event (queued for poll_events).
     let mut foreign_ev = ByteWriter::new();
     foreign_ev.put_str("nvg-foreign-99").unwrap();
-    assert!(proxy.filter_event(HostServiceId(0x0015), 2, 0, &foreign_ev.into_bytes()).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_NOTIFICATIONS), 2, 0, &foreign_ev.into_bytes()).is_none());
 
     let mut own_ev = ByteWriter::new();
     own_ev.put_str(&os_id).unwrap();
-    assert!(proxy.filter_event(HostServiceId(0x0015), 2, 0, &own_ev.into_bytes()).is_some());
+    assert!(proxy.filter_event(HostServiceId(SVC_NOTIFICATIONS), 2, 0, &own_ev.into_bytes()).is_some());
 
     // Method 16 (poll_events) MUST return LocalReply (never Forward!) with only our event.
-    match proxy.evaluate_call(0x0015, 16, &[]) {
+    match proxy.evaluate_call(SVC_NOTIFICATIONS, 16, &[]) {
         ProxyAction::LocalReply { status: NvModStatus::Ok, payload } => {
             let mut r = ByteReader::new(&payload);
             assert_eq!(r.read_u32().unwrap(), 1);
@@ -181,7 +183,7 @@ fn p0_4_notifications_poll_events_is_per_origin_local_and_filter_fails_closed() 
         _ => panic!("poll_events must return LocalReply"),
     }
     // Second poll_events drains empty.
-    match proxy.evaluate_call(0x0015, 16, &[]) {
+    match proxy.evaluate_call(SVC_NOTIFICATIONS, 16, &[]) {
         ProxyAction::LocalReply { status: NvModStatus::Ok, payload } => {
             assert_eq!(payload, vec![0, 0, 0, 0]);
         }
@@ -224,24 +226,24 @@ fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
         std::os::unix::fs::symlink(&secret_file, &escape_link).unwrap();
         let escape_uri = format!("file://{}", escape_link.display());
         assert!(matches!(
-            proxy.evaluate_call(0x001C, 2, &encode_video_player_config(&escape_uri)),
+            proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config(&escape_uri)),
             ProxyAction::Deny(NvModStatus::PermissionDenied)
         ));
     }
 
     // video::create_session (method 2) blocks file:///etc/passwd and %2e%2e traversal, allows tmp file & https.
     assert!(matches!(
-        proxy.evaluate_call(0x001C, 2, &encode_video_player_config("file:///etc/passwd")),
+        proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config("file:///etc/passwd")),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     let trav_uri = format!("file://{}/%2e%2e/storage/secret.wal", origin_tmp.display());
     assert!(matches!(
-        proxy.evaluate_call(0x001C, 2, &encode_video_player_config(&trav_uri)),
+        proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config(&trav_uri)),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     let ok_uri = format!("file://{}", ok_file.display());
     assert!(matches!(
-        proxy.evaluate_call(0x001C, 2, &encode_video_player_config(&ok_uri)),
+        proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config(&ok_uri)),
         ProxyAction::Forward { .. }
     ));
 
@@ -250,7 +252,7 @@ fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
     bg_bad.put_u32(11).unwrap();
     bg_bad.put_str("file:///etc/passwd").unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 28, &bg_bad.into_bytes()),
+        proxy.evaluate_call(SVC_CAMERA, 28, &bg_bad.into_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     // Trailing garbage rejected with Codec.
@@ -259,7 +261,7 @@ fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
     bg_trailing.put_str("https://nativeview.org/bg.jpg").unwrap();
     bg_trailing.put_u8(0xAA).unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 28, &bg_trailing.into_bytes()),
+        proxy.evaluate_call(SVC_CAMERA, 28, &bg_trailing.into_bytes()),
         ProxyAction::Deny(NvModStatus::Codec)
     ));
     // Empty string restores OS default and is allowed.
@@ -267,7 +269,7 @@ fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
     bg_empty.put_u32(11).unwrap();
     bg_empty.put_str("").unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 28, &bg_empty.into_bytes()),
+        proxy.evaluate_call(SVC_CAMERA, 28, &bg_empty.into_bytes()),
         ProxyAction::Forward { .. }
     ));
 
@@ -290,7 +292,7 @@ fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
     notif.put_u8(0).unwrap();
     Option::<String>::None.encode(&mut notif).unwrap();
     notif.put_u32(0).unwrap(); // 0 data
-    match proxy.evaluate_call(0x0015, 4, &notif.into_bytes()) {
+    match proxy.evaluate_call(SVC_NOTIFICATIONS, 4, &notif.into_bytes()) {
         ProxyAction::Forward { req, .. } => {
             let expected = b"https://nativeview.org/assets/icons/bell.png";
             assert!(req.windows(expected.len()).any(|w| w == expected));
@@ -309,7 +311,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     // P0 #6: http forces follow_redirects = false.
     let mut req = HttpRequest::get("https://nativeview.org/data");
     req.follow_redirects = true;
-    match proxy.evaluate_call(0x0023, 1, &req.encode_to_vec().unwrap()) {
+    match proxy.evaluate_call(SVC_HTTP, 1, &req.encode_to_vec().unwrap()) {
         ProxyAction::Forward { req: rewritten, .. } => {
             let decoded = HttpRequest::decode_exact(&rewritten).unwrap();
             assert!(!decoded.follow_redirects, "follow_redirects must be forced false");
@@ -322,7 +324,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     bad_title.put_u32(SurfaceId::new(99, 0).raw()).unwrap();
     bad_title.put_str("Hijack").unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x001A, 9, &bad_title.into_bytes()),
+        proxy.evaluate_call(SVC_APP_SCENE, 9, &bad_title.into_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 
@@ -336,31 +338,31 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     Option::<String>::None.encode(&mut wv_ssrf).unwrap();
     wv_ssrf.put_bool(false).unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x001B, 2, &wv_ssrf.into_bytes()),
+        proxy.evaluate_call(SVC_WEBVIEW, 2, &wv_ssrf.into_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 
     // P1 #6: camera check_permission/open_session/configure_session mic checks + thermal event 4.
     perms.grant(proxy.origin_id(), Capability::Camera);
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 2, &[]),
+        proxy.evaluate_call(SVC_CAMERA, 2, &[]),
         ProxyAction::Deny(NvModStatus::Codec)
     ));
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 6, &encode_camera_session_config(true)),
+        proxy.evaluate_call(SVC_CAMERA, 6, &encode_camera_session_config(true)),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 6, &encode_camera_session_config(false)),
+        proxy.evaluate_call(SVC_CAMERA, 6, &encode_camera_session_config(false)),
         ProxyAction::Forward { .. }
     ));
     perms.grant(proxy.origin_id(), Capability::Microphone);
     assert!(matches!(
-        proxy.evaluate_call(0x0019, 6, &encode_camera_session_config(true)),
+        proxy.evaluate_call(SVC_CAMERA, 6, &encode_camera_session_config(true)),
         ProxyAction::Forward { .. }
     ));
-    assert!(proxy.filter_event(HostServiceId(0x0019), 4, 0, &[2u8]).is_some());
-    assert!(proxy.filter_event(HostServiceId(0x0019), 4, 0, &[2u8, 3u8]).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_CAMERA), 4, 0, &[2u8]).is_some());
+    assert!(proxy.filter_event(HostServiceId(SVC_CAMERA), 4, 0, &[2u8, 3u8]).is_none());
 
     // P1 #6: notifications upsert_channel forces show_badge = false & scopes group_id.
     perms.grant(proxy.origin_id(), Capability::Notifications);
@@ -373,7 +375,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     ch.put_bool(true).unwrap();
     ch.put_bool(true).unwrap(); // guest requests show_badge = true
     Some("grp1".to_owned()).encode(&mut ch).unwrap();
-    match proxy.evaluate_call(0x0015, 9, &ch.into_bytes()) {
+    match proxy.evaluate_call(SVC_NOTIFICATIONS, 9, &ch.into_bytes()) {
         ProxyAction::Forward { req: rewritten, .. } => {
             let mut r = ByteReader::new(&rewritten);
             assert!(r.read_str(DEFAULT_MAX_BYTES).unwrap().starts_with("nvc-"));
@@ -398,7 +400,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     Option::<String>::None.encode(&mut snap).unwrap();
     snap.put_u8(0).unwrap();
     assert!(matches!(
-        mem_proxy.evaluate_call(0x0019, 20, &snap.into_bytes()),
+        mem_proxy.evaluate_call(SVC_CAMERA, 20, &snap.into_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 
@@ -408,7 +410,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     put.put_bytes(b"k1").unwrap();
     put.put_bytes(&[0xABu8; 40]).unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x0018, NV_MOD_STORAGE_METHOD_PUT, &put.into_bytes()),
+        proxy.evaluate_call(SVC_STORAGE, NV_MOD_STORAGE_METHOD_PUT, &put.into_bytes()),
         ProxyAction::LocalReply { status: NvModStatus::Ok, .. }
     ));
     let mut batch = StorageBatch::new();
@@ -416,7 +418,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     let _ = batch.delete("app", b"k1"); // delete frees k1
     let batch_wire = batch.batch_bytes().unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x0018, NV_DIRECT_METHOD_SUBMIT_BATCH, batch_wire),
+        proxy.evaluate_call(SVC_STORAGE, NV_DIRECT_METHOD_SUBMIT_BATCH, batch_wire),
         ProxyAction::LocalReply { status: NvModStatus::Ok, .. }
     ));
     assert_eq!(proxy.storage_bytes_used(), 0);

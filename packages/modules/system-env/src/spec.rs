@@ -85,8 +85,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "SystemEnv",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0014
+        impl = "host"
     )]
     pub trait SystemEnvSpec {
         /// Reads the current system theme. Returns the snapshot, or an error status if the host

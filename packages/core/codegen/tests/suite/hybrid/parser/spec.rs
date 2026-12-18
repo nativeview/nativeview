@@ -1,7 +1,6 @@
 //! The `syn`-based hybrid `.rs` spec frontend: every declaration form it accepts (pinned by a
 //! golden snapshot), every Rust form it rejects (each with its location), and its nesting bound.
 
-use nativeview_codegen::schema::hybrid::InterfaceId;
 use nativeview_codegen::{CodegenError, HybridDefaultValue, HybridType, parse_hybrid_rust_spec};
 
 const EVERY_FORM: &str = r#"
@@ -53,7 +52,7 @@ pub extern "C" fn nv_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packet
 
 /// Camera.
 /// Second line.
-#[nv_hybrid_module(name = "Camera", binding = "vtable", interface_id = 4097, c_name = "NvCameraApi")]
+#[nv_hybrid_module(name = "Camera", binding = "vtable", c_name = "NvCameraApi")]
 pub trait CameraSpec {
     /// Opens.
     fn open(&mut self, handle: CameraHandle) -> Result<Packet, String>;
@@ -64,7 +63,7 @@ pub trait CameraSpec {
     fn nothing(&self) -> ();
 }
 
-#[nv_hybrid_view(interface_id = 4098)]
+#[nv_hybrid_view]
 pub trait PreviewSpec {
     #[prop(default = Mode::Auto)] fn mode(&self) -> Mode;
     #[prop(default = -1.5)] fn bias(&self) -> f64;
@@ -158,10 +157,14 @@ fn parses_every_declaration_form() {
     assert_eq!(
         (
             camera.name.as_str(),
-            camera.explicit_interface_id,
+            camera.interface_id(),
             camera.c_name.as_deref()
         ),
-        ("Camera", Some(InterfaceId(4097)), Some("NvCameraApi"))
+        (
+            "Camera",
+            nativeview_codegen::compute_hybrid_interface_id("module", "Camera"),
+            Some("NvCameraApi")
+        )
     );
     assert_eq!(camera.doc.as_deref(), Some("Camera.\nSecond line."));
     let [open_m, torch, data, dynamic, nothing] = camera.methods.as_slice() else {
@@ -185,8 +188,11 @@ fn parses_every_declaration_form() {
 
     let preview = &spec.views[0];
     assert_eq!(
-        (preview.name.as_str(), preview.explicit_interface_id),
-        ("Preview", Some(InterfaceId(4098))),
+        (preview.name.as_str(), preview.interface_id()),
+        (
+            "Preview",
+            nativeview_codegen::compute_hybrid_interface_id("view", "Preview")
+        ),
         "name defaults to the trait minus `Spec`"
     );
     let defaults: Vec<_> = preview
@@ -306,7 +312,7 @@ extern "C" {
 #[nv_hybrid_c_fn]
 pub unsafe extern "C" fn nv_free_fn(e: *mut Aligned);
 
-#[nv::nv_hybrid_module(name = "Path", interface_id = 4294967295)]
+#[nv::nv_hybrid_module(name = "Path")]
 pub trait PathSpec {
     fn ping(&self);
 }
@@ -338,7 +344,10 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
         HybridType::Enum("Edge".into())
     );
     assert_eq!(spec.c_functions[0].doc.as_deref(), Some("In a block."));
-    assert_eq!(spec.modules[0].explicit_interface_id, Some(InterfaceId(u32::MAX)));
+    assert_eq!(
+        spec.modules[0].interface_id(),
+        nativeview_codegen::compute_hybrid_interface_id("module", "Path")
+    );
 
     let dir = std::env::temp_dir().join(format!("nv_hybrid_spec_file_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -486,12 +495,8 @@ fn unsupported_forms_are_located_errors() {
             "given twice",
         ),
         (
-            "#[nv_hybrid_module(interface_id)]\npub trait T {}".into(),
-            "`interface_id` needs a value",
-        ),
-        (
-            "#[nv_hybrid_module(interface_id = 4294967296)]\npub trait T {}".into(),
-            "exceeds u32::MAX",
+            "#[nv_hybrid_module(interface_id = 4097)]\npub trait T {}".into(),
+            "unknown key `interface_id`",
         ),
         (
             "#[nv_hybrid_module(name = 5)]\npub trait T {}".into(),
@@ -748,7 +753,7 @@ fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
                 pub history: Vec<LocaleCfg>,
             }
 
-            #[nv_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
+            #[nv_hybrid_module(name = "Sample", binding = "direct", impl = "host")]
             pub trait SampleSpec {
                 fn get_locale(&self) -> Result<LocaleCfg, NvModStatus>;
                 fn get_filter(&self) -> Result<FilterCfg, NvModStatus>;

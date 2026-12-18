@@ -144,7 +144,6 @@ pub mod ffi {
         name = "GpuSurface",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0020,
         surface_scoped = true
     )]
     pub trait GpuSurfaceSpec {

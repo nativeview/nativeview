@@ -129,7 +129,11 @@ pub const EVENT_DISPLAYS_CHANGED: u32 = spec::NV_MOD_APP_SCENE_EVENT_DISPLAYS_CH
 pub const EVENT_PRESENCE_CHANGED: u32 = spec::NV_MOD_APP_SCENE_EVENT_PRESENCE_CHANGED;
 
 const _: () = {
-    assert!(NV_MOD_APP_SCENE_SERVICE_ID.raw() == 0x001A);
+    assert!(
+        NV_MOD_APP_SCENE_SERVICE_ID.raw()
+            == nativeview_abi::hybrid_module_interface_id("AppScene").raw()
+    );
+    assert!(NV_MOD_APP_SCENE_SERVICE_ID.raw() >= nativeview_abi::NV_HYBRID_INTERFACE_ID_BASE);
     assert!(SLOT_APP_SCENE.raw() == 9);
 };
 

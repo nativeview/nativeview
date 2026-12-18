@@ -273,8 +273,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "DesktopMenu",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0017
+        impl = "host"
     )]
     pub trait DesktopMenuSpec {
         /// Returns which menu and tray features this host supports.

@@ -250,7 +250,7 @@ pub fn system_env_showcase_with_memory(memory: Option<Arc<MemorySystemEnv>>) -> 
                 }
 
                 Text(
-                    "Live system appearance, accessibility, scale, and locale telemetry via DirectSystemEnvClient (NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014).",
+                    "Live system appearance, accessibility, scale, and locale telemetry via DirectSystemEnvClient.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()

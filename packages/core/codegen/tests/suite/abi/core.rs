@@ -336,7 +336,7 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     let spec_src = "\
         #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"linking\")]\n\
         pub mod ffi {\n\
-            #[nv_hybrid_module(name = \"Linking\", binding = \"direct\", impl = \"host\", interface_id = 0x2010)]\n\
+            #[nv_hybrid_module(name = \"Linking\", binding = \"direct\", impl = \"host\")]\n\
             pub trait LinkingSpec {\n\
                 fn ping(&self) -> Result<bool, NvModStatus>;\n\
             }\n\

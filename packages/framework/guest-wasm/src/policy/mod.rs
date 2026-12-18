@@ -26,34 +26,54 @@ use crate::sanitize::normalize_asset_base;
 pub use store::{Capability, ClearOriginReport, PermissionDecision, PermissionStore};
 pub use types::{OriginId, OriginPolicyConfig, PostReplyAction, ProxyAction};
 
-/// Default per-origin `storage` (`0x0018`) disk/memory quota (32 MiB).
+/// Default per-origin `storage` disk/memory quota (32 MiB).
 pub const DEFAULT_ORIGIN_STORAGE_QUOTA_BYTES: usize = 32 * 1024 * 1024;
 
 /// Maximum per-origin polled notification events buffered for `notifications::poll_events`.
 const MAX_POLLED_NOTIFICATION_EVENTS: usize = 128;
 
-// Direct-FFI module interface IDs (`0x0010..=0x0024`).
-pub(crate) const SVC_CLIPBOARD: u32 = 0x0010;
-pub(crate) const SVC_FILESYSTEM: u32 = 0x0011;
-pub(crate) const SVC_SECURE_STORE: u32 = 0x0012;
-pub(crate) const SVC_LINKING: u32 = 0x0013;
-pub(crate) const SVC_SYSTEM_ENV: u32 = 0x0014;
-pub(crate) const SVC_NOTIFICATIONS: u32 = 0x0015;
-pub(crate) const SVC_HAPTICS: u32 = 0x0016;
-pub(crate) const SVC_DESKTOP_MENU: u32 = 0x0017;
-pub(crate) const SVC_STORAGE: u32 = 0x0018;
-pub(crate) const SVC_CAMERA: u32 = 0x0019;
-pub(crate) const SVC_APP_SCENE: u32 = 0x001A;
-pub(crate) const SVC_WEBVIEW: u32 = 0x001B;
-pub(crate) const SVC_VIDEO: u32 = 0x001C;
-pub(crate) const SVC_WIDGETS: u32 = 0x001D;
-pub(crate) const SVC_SHARE: u32 = 0x001E;
-pub(crate) const SVC_WEB_AUTH: u32 = 0x001F;
-pub(crate) const SVC_GPU_CANVAS: u32 = 0x0020;
-pub(crate) const SVC_SPLASH: u32 = 0x0021;
-pub(crate) const SVC_MEDIA_PICKER: u32 = 0x0022;
-pub(crate) const SVC_HTTP: u32 = 0x0023;
-pub(crate) const SVC_AI: u32 = 0x0024;
+/// Generated Direct-FFI module interface ID for `clipboard`.
+pub const SVC_CLIPBOARD: u32 = nativeview_clipboard::NV_MOD_CLIPBOARD_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `filesystem`.
+pub const SVC_FILESYSTEM: u32 = nativeview_filesystem::NV_MOD_FILESYSTEM_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `secure-store`.
+pub const SVC_SECURE_STORE: u32 = nativeview_secure_store::NV_MOD_SECURE_STORE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `linking`.
+pub const SVC_LINKING: u32 = nativeview_linking::NV_MOD_LINKING_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `system-env`.
+pub const SVC_SYSTEM_ENV: u32 = nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `notifications`.
+pub const SVC_NOTIFICATIONS: u32 = nativeview_notifications::NV_MOD_NOTIFICATIONS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `haptics`.
+pub const SVC_HAPTICS: u32 = nativeview_haptics::NV_MOD_HAPTICS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `desktop-menu`.
+pub const SVC_DESKTOP_MENU: u32 = nativeview_desktop_menu::NV_MOD_DESKTOP_MENU_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `storage`.
+pub const SVC_STORAGE: u32 = nativeview_storage::NV_MOD_STORAGE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `camera`.
+pub const SVC_CAMERA: u32 = nativeview_camera::NV_MOD_CAMERA_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `app-scene`.
+pub const SVC_APP_SCENE: u32 = nativeview_app_scene::NV_MOD_APP_SCENE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `webview`.
+pub const SVC_WEBVIEW: u32 = nativeview_webview::NV_MOD_WEB_VIEW_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `video`.
+pub const SVC_VIDEO: u32 = nativeview_video::NV_MOD_VIDEO_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `widgets`.
+pub const SVC_WIDGETS: u32 = nativeview_widgets::NV_MOD_WIDGETS_HOST_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `share`.
+pub const SVC_SHARE: u32 = nativeview_share::NV_MOD_SHARE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `web-auth`.
+pub const SVC_WEB_AUTH: u32 = nativeview_web_auth::NV_MOD_WEB_AUTH_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `gpu-canvas`.
+pub const SVC_GPU_CANVAS: u32 = nativeview_gpu_canvas::NV_MOD_GPU_SURFACE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `splash`.
+pub const SVC_SPLASH: u32 = nativeview_splash::NV_MOD_SPLASH_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `media-picker`.
+pub const SVC_MEDIA_PICKER: u32 = nativeview_media_picker::NV_MOD_MEDIA_PICKER_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `http`.
+pub const SVC_HTTP: u32 = nativeview_http::NV_MOD_HTTP_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `ai`.
+pub const SVC_AI: u32 = nativeview_ai::NV_MOD_AI_SERVICE_ID.raw();
 
 /// High-level sandbox policy tier assigned to each Direct-FFI capability module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +110,7 @@ pub enum PolicyTier {
 /// `[INV:origin-proxy-covers-all-direct-modules]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModulePolicyEntry {
-    /// Direct-FFI `interface_id` (`0x0010..=0x0024`).
+    /// Generated Direct-FFI `interface_id` (automatic deterministic XXH64 `>= 0x1000_0000`).
     pub interface_id: u32,
     /// Directory name under `packages/modules/<module_dir>`.
     pub module_dir: &'static str,
@@ -103,28 +123,28 @@ pub struct ModulePolicyEntry {
 /// Any `interface_id` absent from this table is denied by default. Checked mechanically by
 /// `[INV:origin-proxy-covers-all-direct-modules]` in `packages/tools/arch-invariants`.
 pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
-    ModulePolicyEntry { interface_id: 0x0010, module_dir: "clipboard", tier: PolicyTier::GestureAndPrompt },
-    ModulePolicyEntry { interface_id: 0x0011, module_dir: "filesystem", tier: PolicyTier::Unsupported },
-    ModulePolicyEntry { interface_id: 0x0012, module_dir: "secure-store", tier: PolicyTier::AutoIsolated },
-    ModulePolicyEntry { interface_id: 0x0013, module_dir: "linking", tier: PolicyTier::Filtered },
-    ModulePolicyEntry { interface_id: 0x0014, module_dir: "system-env", tier: PolicyTier::AutoGranted },
-    ModulePolicyEntry { interface_id: 0x0015, module_dir: "notifications", tier: PolicyTier::PromptIsolated },
-    ModulePolicyEntry { interface_id: 0x0016, module_dir: "haptics", tier: PolicyTier::AutoGranted },
-    ModulePolicyEntry { interface_id: 0x0017, module_dir: "desktop-menu", tier: PolicyTier::Denied },
-    ModulePolicyEntry { interface_id: 0x0018, module_dir: "storage", tier: PolicyTier::AutoIsolated },
-    ModulePolicyEntry { interface_id: 0x0019, module_dir: "camera", tier: PolicyTier::PromptScoped },
-    ModulePolicyEntry { interface_id: 0x001A, module_dir: "app-scene", tier: PolicyTier::Restricted },
-    ModulePolicyEntry { interface_id: 0x001B, module_dir: "webview", tier: PolicyTier::PromptIsolated },
-    ModulePolicyEntry { interface_id: 0x001C, module_dir: "video", tier: PolicyTier::AutoUrlFiltered },
-    ModulePolicyEntry { interface_id: 0x001D, module_dir: "widgets", tier: PolicyTier::Denied },
-    ModulePolicyEntry { interface_id: 0x001E, module_dir: "share", tier: PolicyTier::GestureGated },
-    ModulePolicyEntry { interface_id: 0x001F, module_dir: "web-auth", tier: PolicyTier::ForegroundEphemeral },
-    ModulePolicyEntry { interface_id: 0x0020, module_dir: "gpu-canvas", tier: PolicyTier::Restricted },
-    ModulePolicyEntry { interface_id: 0x0021, module_dir: "splash", tier: PolicyTier::AutoGranted },
-    ModulePolicyEntry { interface_id: 0x0022, module_dir: "media-picker", tier: PolicyTier::GestureGated },
-    ModulePolicyEntry { interface_id: 0x0023, module_dir: "http", tier: PolicyTier::HttpOriginFiltered },
+    ModulePolicyEntry { interface_id: SVC_CLIPBOARD, module_dir: "clipboard", tier: PolicyTier::GestureAndPrompt },
+    ModulePolicyEntry { interface_id: SVC_FILESYSTEM, module_dir: "filesystem", tier: PolicyTier::Unsupported },
+    ModulePolicyEntry { interface_id: SVC_SECURE_STORE, module_dir: "secure-store", tier: PolicyTier::AutoIsolated },
+    ModulePolicyEntry { interface_id: SVC_LINKING, module_dir: "linking", tier: PolicyTier::Filtered },
+    ModulePolicyEntry { interface_id: SVC_SYSTEM_ENV, module_dir: "system-env", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_NOTIFICATIONS, module_dir: "notifications", tier: PolicyTier::PromptIsolated },
+    ModulePolicyEntry { interface_id: SVC_HAPTICS, module_dir: "haptics", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_DESKTOP_MENU, module_dir: "desktop-menu", tier: PolicyTier::Denied },
+    ModulePolicyEntry { interface_id: SVC_STORAGE, module_dir: "storage", tier: PolicyTier::AutoIsolated },
+    ModulePolicyEntry { interface_id: SVC_CAMERA, module_dir: "camera", tier: PolicyTier::PromptScoped },
+    ModulePolicyEntry { interface_id: SVC_APP_SCENE, module_dir: "app-scene", tier: PolicyTier::Restricted },
+    ModulePolicyEntry { interface_id: SVC_WEBVIEW, module_dir: "webview", tier: PolicyTier::PromptIsolated },
+    ModulePolicyEntry { interface_id: SVC_VIDEO, module_dir: "video", tier: PolicyTier::AutoUrlFiltered },
+    ModulePolicyEntry { interface_id: SVC_WIDGETS, module_dir: "widgets", tier: PolicyTier::Denied },
+    ModulePolicyEntry { interface_id: SVC_SHARE, module_dir: "share", tier: PolicyTier::GestureGated },
+    ModulePolicyEntry { interface_id: SVC_WEB_AUTH, module_dir: "web-auth", tier: PolicyTier::ForegroundEphemeral },
+    ModulePolicyEntry { interface_id: SVC_GPU_CANVAS, module_dir: "gpu-canvas", tier: PolicyTier::Restricted },
+    ModulePolicyEntry { interface_id: SVC_SPLASH, module_dir: "splash", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_MEDIA_PICKER, module_dir: "media-picker", tier: PolicyTier::GestureGated },
+    ModulePolicyEntry { interface_id: SVC_HTTP, module_dir: "http", tier: PolicyTier::HttpOriginFiltered },
     // Auto-granted like the browser Prompt API (`LanguageModel`), which any page may call.
-    ModulePolicyEntry { interface_id: 0x0024, module_dir: "ai", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_AI, module_dir: "ai", tier: PolicyTier::AutoGranted },
 ];
 
 /// Looks up the explicit [`ModulePolicyEntry`] for `interface_id` (`None` => deny-by-default).

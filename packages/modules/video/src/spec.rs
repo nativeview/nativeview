@@ -122,7 +122,6 @@ pub mod ffi {
         name = "Video",
         binding = "direct",
         impl = "host",
-        interface_id = 0x001C,
         surface_scoped = true
     )]
     pub trait VideoSpec {

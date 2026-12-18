@@ -3,7 +3,7 @@ name = "nativeview-linking"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV deep linking & external URL capability module (NV_MOD_LINKING_SERVICE_ID = 0x0013)"
+description = "Standalone opt-in NV deep linking & external URL capability module"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"

@@ -1,11 +1,10 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "clipboard")]
 pub mod ffi {
-    /// OS clipboard host capability (`interface_id = 0x0010`).
+    /// OS clipboard host capability.
     #[nv_hybrid_module(
         name = "Clipboard",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x0010
+        impl = "host"
     )]
     pub trait ClipboardSpec {
         /// Reads the current UTF-8 text from the system clipboard (`Ok(None)` when empty).

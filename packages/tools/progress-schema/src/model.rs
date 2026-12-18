@@ -267,8 +267,6 @@ pub struct ModuleEntry {
     pub category: ModuleCategory,
     pub level: Level,
     pub direct_spec: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interface_id: Option<String>,
     #[serde(default)]
     pub leaves: BTreeMap<String, LeafStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

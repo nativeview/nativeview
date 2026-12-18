@@ -41,8 +41,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "DesktopMenu",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x2101
+        impl = "host"
     )]
     #[batchable]
     pub trait DesktopMenuSpec {
@@ -59,8 +58,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "NoteVault",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x2102
+        impl = "host"
     )]
     pub trait NoteVaultSpec {
         #[batchable]
@@ -81,8 +79,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "BatchKv",
         binding = "direct",
-        impl = "rust",
-        interface_id = 0x2103
+        impl = "rust"
     )]
     pub trait BatchKvSpec {
         #[batchable]

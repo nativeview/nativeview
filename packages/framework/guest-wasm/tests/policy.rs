@@ -1,5 +1,5 @@
-//! Exhaustive tests for `OriginId`, `PermissionStore`, `OriginPolicyProxy` across ALL 20
-//! Direct-FFI modules (`0x0010`..=`0x0024`), deny-by-default unknown services, and
+//! Exhaustive tests for `OriginId`, `PermissionStore`, `OriginPolicyProxy` across ALL 21
+//! Direct-FFI modules, deny-by-default unknown services, and
 //! `DirectEventHub` event isolation (`filter_event`).
 
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,10 @@ use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEF
 use nativeview_guest_wasm::policy::{
     lookup_module_policy, Capability, OriginId, OriginPolicyConfig, OriginPolicyProxy,
     PermissionDecision, PermissionStore, PolicyTier, PostReplyAction, ProxyAction,
-    ORIGIN_POLICY_TABLE,
+    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_SCENE, SVC_CAMERA, SVC_CLIPBOARD, SVC_DESKTOP_MENU,
+    SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_HAPTICS, SVC_HTTP, SVC_LINKING, SVC_MEDIA_PICKER,
+    SVC_NOTIFICATIONS, SVC_SECURE_STORE, SVC_SHARE, SVC_SPLASH, SVC_STORAGE, SVC_SYSTEM_ENV,
+    SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 use nativeview_http::HttpRequest;
 use nativeview_storage::spec::{
@@ -39,10 +42,24 @@ fn origin_id_is_128_bit_sha256_hex_and_collision_resistant() {
 #[test]
 fn policy_table_covers_all_21_direct_modules_and_denies_unknown() {
     assert_eq!(ORIGIN_POLICY_TABLE.len(), 21);
-    for id in 0x0010u32..=0x0024u32 {
+    let mut unique = std::collections::BTreeSet::new();
+    for entry in ORIGIN_POLICY_TABLE {
         assert!(
-            lookup_module_policy(id).is_some(),
-            "missing policy entry for 0x{id:04X}"
+            entry.interface_id >= nativeview_abi::NV_HYBRID_INTERFACE_ID_BASE,
+            "service `{}` ID 0x{:08X} overlaps reserved core range",
+            entry.module_dir,
+            entry.interface_id
+        );
+        assert!(
+            unique.insert(entry.interface_id),
+            "duplicate interface_id 0x{:08X} in ORIGIN_POLICY_TABLE",
+            entry.interface_id
+        );
+        assert!(
+            lookup_module_policy(entry.interface_id).is_some(),
+            "missing policy entry for `{}` (0x{:08X})",
+            entry.module_dir,
+            entry.interface_id
         );
     }
     assert!(lookup_module_policy(0x0025).is_none());
@@ -56,7 +73,7 @@ fn policy_table_covers_all_21_direct_modules_and_denies_unknown() {
     ));
     // On-device AI is auto-granted and forwarded untouched, like the browser Prompt API.
     assert!(matches!(
-        proxy.evaluate_call(0x0024, 1, &[]),
+        proxy.evaluate_call(SVC_AI, 1, &[]),
         ProxyAction::Forward { .. }
     ));
 }
@@ -111,30 +128,30 @@ fn auto_granted_unsupported_and_denied_modules() {
     let perms = Arc::new(PermissionStore::in_memory());
     let proxy = make_proxy("https://nativeview.org", perms);
 
-    for id in [0x0014u32, 0x0016, 0x0021] {
+    for id in [SVC_SYSTEM_ENV, SVC_HAPTICS, SVC_SPLASH] {
         assert_eq!(lookup_module_policy(id).unwrap().tier, PolicyTier::AutoGranted);
         assert!(matches!(
             proxy.evaluate_call(id, 1, &[]),
             ProxyAction::Forward { .. }
         ));
     }
-    assert_eq!(lookup_module_policy(0x0020).unwrap().tier, PolicyTier::Restricted);
+    assert_eq!(lookup_module_policy(SVC_GPU_CANVAS).unwrap().tier, PolicyTier::Restricted);
     assert!(matches!(
-        proxy.evaluate_call(0x0020, 1, &[]),
+        proxy.evaluate_call(SVC_GPU_CANVAS, 1, &[]),
         ProxyAction::Forward { .. }
     ));
     // filesystem -> Unsupported in v1
     assert!(matches!(
-        proxy.evaluate_call(0x0011, 1, &[]),
+        proxy.evaluate_call(SVC_FILESYSTEM, 1, &[]),
         ProxyAction::Deny(NvModStatus::Unsupported)
     ));
     // desktop-menu, widgets -> Denied
     assert!(matches!(
-        proxy.evaluate_call(0x0017, 1, &[]),
+        proxy.evaluate_call(SVC_DESKTOP_MENU, 1, &[]),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     assert!(matches!(
-        proxy.evaluate_call(0x001D, 1, &[]),
+        proxy.evaluate_call(SVC_WIDGETS, 1, &[]),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 }
@@ -164,13 +181,13 @@ fn storage_origin_isolation_and_quota_enforcement() {
     // Put inside quota succeeds.
     let put_req = encode_put("app", b"k1", &[7u8; 30]);
     assert!(matches!(
-        proxy_a.evaluate_call(0x0018, NV_MOD_STORAGE_METHOD_PUT, &put_req),
+        proxy_a.evaluate_call(SVC_STORAGE, NV_MOD_STORAGE_METHOD_PUT, &put_req),
         ProxyAction::LocalReply { status: NvModStatus::Ok, .. }
     ));
 
     // Origin B cannot see Origin A's key.
     let get_req = encode_key("app", b"k1");
-    match proxy_b.evaluate_call(0x0018, NV_MOD_STORAGE_METHOD_GET, &get_req) {
+    match proxy_b.evaluate_call(SVC_STORAGE, NV_MOD_STORAGE_METHOD_GET, &get_req) {
         ProxyAction::LocalReply { status: NvModStatus::Ok, payload } => {
             assert_eq!(payload, vec![0u8]); // Option::None
         }
@@ -180,17 +197,17 @@ fn storage_origin_isolation_and_quota_enforcement() {
     // Exceeding quota fails with IoError.
     let over_req = encode_put("app", b"k2", &[9u8; 40]);
     assert!(matches!(
-        proxy_a.evaluate_call(0x0018, NV_MOD_STORAGE_METHOD_PUT, &over_req),
+        proxy_a.evaluate_call(SVC_STORAGE, NV_MOD_STORAGE_METHOD_PUT, &over_req),
         ProxyAction::Deny(NvModStatus::IoError)
     ));
 
     // Deleting k1 frees quota so k2 now fits.
     assert!(matches!(
-        proxy_a.evaluate_call(0x0018, NV_MOD_STORAGE_METHOD_DELETE, &get_req),
+        proxy_a.evaluate_call(SVC_STORAGE, NV_MOD_STORAGE_METHOD_DELETE, &get_req),
         ProxyAction::LocalReply { status: NvModStatus::Ok, .. }
     ));
     assert!(matches!(
-        proxy_a.evaluate_call(0x0018, NV_MOD_STORAGE_METHOD_PUT, &over_req),
+        proxy_a.evaluate_call(SVC_STORAGE, NV_MOD_STORAGE_METHOD_PUT, &over_req),
         ProxyAction::LocalReply { status: NvModStatus::Ok, .. }
     ));
 }
@@ -206,7 +223,7 @@ fn secure_store_prefixes_service_and_leaves_account_intact() {
     w.put_bytes(b"s3cr3t").unwrap();
     let req = w.into_bytes();
 
-    match proxy.evaluate_call(0x0012, 2, &req) {
+    match proxy.evaluate_call(SVC_SECURE_STORE, 2, &req) {
         ProxyAction::Forward { req: rewritten, .. } => {
             let mut r = ByteReader::new(&rewritten);
             let svc = r.read_str(DEFAULT_MAX_BYTES).unwrap();
@@ -234,15 +251,15 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
     };
 
     // Linking: allow https/mailto/tel; block nv://, file://, custom://
-    assert!(matches!(proxy.evaluate_call(0x0013, 1, &enc_str("https://rust-lang.org")), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(0x0013, 1, &enc_str("mailto:hi@example.com")), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(0x0013, 1, &enc_str("nv://pair?host=127.0.0.1")), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x0013, 1, &enc_str("file:///etc/passwd")), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x0013, 1, &enc_str("myapp://hijack")), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_LINKING, 1, &enc_str("https://rust-lang.org")), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_LINKING, 1, &enc_str("mailto:hi@example.com")), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_LINKING, 1, &enc_str("nv://pair?host=127.0.0.1")), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_LINKING, 1, &enc_str("file:///etc/passwd")), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_LINKING, 1, &enc_str("myapp://hijack")), ProxyAction::Deny(NvModStatus::PermissionDenied)));
 
     // Linking pending queue isolated per origin.
     proxy.push_pending_url("https://nativeview.org/docs/camera");
-    match proxy.evaluate_call(0x0013, 3, &[]) {
+    match proxy.evaluate_call(SVC_LINKING, 3, &[]) {
         ProxyAction::LocalReply { status: NvModStatus::Ok, payload } => {
             let mut r = ByteReader::new(&payload);
             assert!(r.read_bool().unwrap());
@@ -252,14 +269,14 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
     }
 
     // Clipboard: read_files/write_files always denied; read requires gesture + ClipboardRead.
-    assert!(matches!(proxy.evaluate_call(0x0010, 16, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x0010, 17, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x0010, 1, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_CLIPBOARD, 16, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_CLIPBOARD, 17, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_CLIPBOARD, 1, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     proxy.set_user_gesture(true);
-    assert!(matches!(proxy.evaluate_call(0x0010, 2, &enc_str("hi")), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(0x0010, 1, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_CLIPBOARD, 2, &enc_str("hi")), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_CLIPBOARD, 1, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     perms.grant(proxy.origin_id(), Capability::ClipboardRead);
-    assert!(matches!(proxy.evaluate_call(0x0010, 1, &[]), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_CLIPBOARD, 1, &[]), ProxyAction::Forward { .. }));
 
     // Share: blocks /etc/passwd, allows file inside origin sandbox.
     let mut bad_share = ByteWriter::new();
@@ -269,7 +286,7 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
     vec!["/etc/passwd".to_owned()].encode(&mut bad_share).unwrap();
     Option::<String>::None.encode(&mut bad_share).unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x001E, 2, &bad_share.into_bytes()),
+        proxy.evaluate_call(SVC_SHARE, 2, &bad_share.into_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
 
@@ -286,7 +303,7 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
     vec![safe_path].encode(&mut ok_share).unwrap();
     Option::<String>::None.encode(&mut ok_share).unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x001E, 2, &ok_share.into_bytes()),
+        proxy.evaluate_call(SVC_SHARE, 2, &ok_share.into_bytes()),
         ProxyAction::Forward { .. }
     ));
 
@@ -295,7 +312,7 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
     wa.put_str("https://idp.example/auth").unwrap();
     wa.put_str("evil-scheme").unwrap();
     wa.put_bool(false).unwrap();
-    match proxy.evaluate_call(0x001F, 2, &wa.into_bytes()) {
+    match proxy.evaluate_call(SVC_WEB_AUTH, 2, &wa.into_bytes()) {
         ProxyAction::Forward { req: rewritten, .. } => {
             let mut r = ByteReader::new(&rewritten);
             assert_eq!(r.read_str(DEFAULT_MAX_BYTES).unwrap(), "https://idp.example/auth");
@@ -309,10 +326,10 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
     let mut title_req = ByteWriter::new();
     title_req.put_u32(SurfaceId::new(1, 0).raw()).unwrap();
     title_req.put_str("Docs").unwrap();
-    assert!(matches!(proxy.evaluate_call(0x001A, 9, &title_req.into_bytes()), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(0x001A, 14, &[]), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(0x001A, 2, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x001A, 4, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 9, &title_req.into_bytes()), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 14, &[]), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 2, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 4, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
 }
 
 #[test]
@@ -323,8 +340,8 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
 
     // --- Notifications ---
     // Push & badge methods are always denied.
-    assert!(matches!(proxy.evaluate_call(0x0015, 11, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x0015, 13, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_NOTIFICATIONS, 11, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_NOTIFICATIONS, 13, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     perms.grant(proxy.origin_id(), Capability::Notifications);
     let mut notif = ByteWriter::new();
     notif.put_str("reminder-1").unwrap();
@@ -341,7 +358,7 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     notif.put_u32(0).unwrap(); // 0 actions
     notif.put_u32(0).unwrap(); // 0 attachments
     notif.put_u32(0).unwrap(); // 0 data
-    let os_id = match proxy.evaluate_call(0x0015, 4, &notif.into_bytes()) {
+    let os_id = match proxy.evaluate_call(SVC_NOTIFICATIONS, 4, &notif.into_bytes()) {
         ProxyAction::Forward { req: rewritten, .. } => {
             let mut r = ByteReader::new(&rewritten);
             let id = r.read_str(DEFAULT_MAX_BYTES).unwrap().to_owned();
@@ -355,19 +372,19 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     ev_own.put_str(&os_id).unwrap();
     let ev_own_bytes = ev_own.into_bytes();
     let translated = proxy
-        .filter_event(HostServiceId(0x0015), 2, 0, &ev_own_bytes)
+        .filter_event(HostServiceId(SVC_NOTIFICATIONS), 2, 0, &ev_own_bytes)
         .expect("own notification event passes");
     let mut r = ByteReader::new(&translated);
     assert_eq!(r.read_str(DEFAULT_MAX_BYTES).unwrap(), "reminder-1");
 
     let mut ev_foreign = ByteWriter::new();
     ev_foreign.put_str("nvg-otherorigin-1").unwrap();
-    assert!(proxy.filter_event(HostServiceId(0x0015), 2, 0, &ev_foreign.into_bytes()).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_NOTIFICATIONS), 2, 0, &ev_foreign.into_bytes()).is_none());
     // Push token / push received events always dropped.
-    assert!(proxy.filter_event(HostServiceId(0x0015), 3, 0, &[]).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_NOTIFICATIONS), 3, 0, &[]).is_none());
 
     // cancel_all yields only this origin's tracked IDs.
-    match proxy.evaluate_call(0x0015, 6, &[]) {
+    match proxy.evaluate_call(SVC_NOTIFICATIONS, 6, &[]) {
         ProxyAction::CancelNotifications { os_ids } => assert_eq!(os_ids, vec![os_id]),
         _ => panic!("expected CancelNotifications"),
     }
@@ -381,7 +398,7 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     Option::<String>::None.encode(&mut wv).unwrap();
     Some("spoofed-partition".to_owned()).encode(&mut wv).unwrap();
     wv.put_bool(false).unwrap();
-    let post = match proxy.evaluate_call(0x001B, 2, &wv.into_bytes()) {
+    let post = match proxy.evaluate_call(SVC_WEBVIEW, 2, &wv.into_bytes()) {
         ProxyAction::Forward { req: rewritten, post_reply } => {
             let mut r = ByteReader::new(&rewritten);
             let _ = r.read_str(DEFAULT_MAX_BYTES).unwrap();
@@ -400,13 +417,13 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     eval_req.put_u32(7).unwrap();
     eval_req.put_str("1+1").unwrap();
     assert!(matches!(
-        proxy.evaluate_call(0x001B, 14, &eval_req.into_bytes()),
+        proxy.evaluate_call(SVC_WEBVIEW, 14, &eval_req.into_bytes()),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
     let mut bad_nav = ByteWriter::new();
     bad_nav.put_u32(7).unwrap();
     bad_nav.put_str("file:///etc/passwd").unwrap();
-    assert!(matches!(proxy.evaluate_call(0x001B, 4, &bad_nav.into_bytes()), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_WEBVIEW, 4, &bad_nav.into_bytes()), ProxyAction::Deny(NvModStatus::PermissionDenied)));
 
     // --- Camera ---
     perms.grant(proxy.origin_id(), Capability::Camera);
@@ -420,7 +437,7 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     Some("/etc/evil.jpg".to_owned()).encode(&mut photo_req).unwrap();
     photo_req.put_u8(0).unwrap();
     photo_req.put_bool(false).unwrap();
-    match proxy.evaluate_call(0x0019, 19, &photo_req.into_bytes()) {
+    match proxy.evaluate_call(SVC_CAMERA, 19, &photo_req.into_bytes()) {
         ProxyAction::Forward { req: rewritten, .. } => {
             let mut r = ByteReader::new(&rewritten);
             assert_eq!(r.read_u32().unwrap(), 42);
@@ -432,43 +449,43 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
         _ => panic!("expected sandboxed photo path"),
     }
     // Foreign camera session event dropped.
-    assert!(proxy.filter_event(HostServiceId(0x0019), 2, 0, &99u32.to_le_bytes()).is_none());
-    assert!(proxy.filter_event(HostServiceId(0x0019), 2, 0, &42u32.to_le_bytes()).is_some());
+    assert!(proxy.filter_event(HostServiceId(SVC_CAMERA), 2, 0, &99u32.to_le_bytes()).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_CAMERA), 2, 0, &42u32.to_le_bytes()).is_some());
 
     // --- Video & Media Picker ---
     let _ = proxy.apply_post_reply(&PostReplyAction::RecordVideoSession, 0, &3u32.to_le_bytes());
     let mut bad_vid = ByteWriter::new();
     bad_vid.put_u32(3).unwrap();
     bad_vid.put_str("file:///etc/passwd").unwrap();
-    assert!(matches!(proxy.evaluate_call(0x001C, 4, &bad_vid.into_bytes()), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_VIDEO, 4, &bad_vid.into_bytes()), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     let mut ok_vid = ByteWriter::new();
     ok_vid.put_u32(3).unwrap();
     ok_vid.put_str("https://nativeview.org/clip.mp4").unwrap();
-    assert!(matches!(proxy.evaluate_call(0x001C, 4, &ok_vid.into_bytes()), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_VIDEO, 4, &ok_vid.into_bytes()), ProxyAction::Forward { .. }));
 
     proxy.set_user_gesture(false);
-    assert!(matches!(proxy.evaluate_call(0x0022, 2, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_MEDIA_PICKER, 2, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     proxy.set_user_gesture(true);
-    assert!(matches!(proxy.evaluate_call(0x0022, 2, &[]), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_MEDIA_PICKER, 2, &[]), ProxyAction::Forward { .. }));
 
     // --- HTTP ---
     let same = HttpRequest::get("https://nativeview.org/api/v1").encode_to_vec().unwrap();
     let allowlisted = HttpRequest::get("https://api.partner.example/data").encode_to_vec().unwrap();
     let cross = HttpRequest::get("https://evil.example/exfil").encode_to_vec().unwrap();
     let ssrf = HttpRequest::get("https://169.254.169.254/latest/meta-data").encode_to_vec().unwrap();
-    assert!(matches!(proxy.evaluate_call(0x0023, 1, &same), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_HTTP, 1, &same), ProxyAction::Forward { .. }));
     // Cross-origin allowlisted URL requires explicit Capability::HttpCrossOrigin grant.
-    assert!(matches!(proxy.evaluate_call(0x0023, 1, &allowlisted), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_HTTP, 1, &allowlisted), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     perms.grant(proxy.origin_id(), Capability::HttpCrossOrigin);
-    assert!(matches!(proxy.evaluate_call(0x0023, 1, &allowlisted), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(0x0023, 1, &cross), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(0x0023, 1, &ssrf), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_HTTP, 1, &allowlisted), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_HTTP, 1, &cross), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    assert!(matches!(proxy.evaluate_call(SVC_HTTP, 1, &ssrf), ProxyAction::Deny(NvModStatus::PermissionDenied)));
 
     // --- DirectEventHub broadcast / retained isolation ---
-    assert!(proxy.filter_event(HostServiceId(0x0013), 1, 0, &[]).is_none());
-    assert!(proxy.filter_event(HostServiceId(0x0017), 1, 0, &[]).is_none());
-    assert!(proxy.filter_event(HostServiceId(0x001A), 1, 0, &[]).is_none());
-    assert!(proxy.filter_event(HostServiceId(0x001D), 1, 0, &[]).is_none());
-    assert!(proxy.filter_event(HostServiceId(0x0014), 1, NV_DIRECT_EVENT_FLAG_RETAINED, &[]).is_some());
-    assert!(proxy.filter_event(HostServiceId(0x001B), 1, NV_DIRECT_EVENT_FLAG_RETAINED, &7u32.to_le_bytes()).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_LINKING), 1, 0, &[]).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_DESKTOP_MENU), 1, 0, &[]).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_APP_SCENE), 1, 0, &[]).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_WIDGETS), 1, 0, &[]).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_SYSTEM_ENV), 1, NV_DIRECT_EVENT_FLAG_RETAINED, &[]).is_some());
+    assert!(proxy.filter_event(HostServiceId(SVC_WEBVIEW), 1, NV_DIRECT_EVENT_FLAG_RETAINED, &7u32.to_le_bytes()).is_none());
 }

@@ -92,7 +92,7 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
             pub struct WrappedLocale { pub inner: CustomLocale, pub seq: u32 }
             #[nv_hybrid_struct]
             pub struct OptionalLocale { pub maybe: Option<CustomLocale>, pub list: Vec<CustomLocale> }
-            #[nv_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host", interface_id = 0x0088)]
+            #[nv_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host")]
             pub trait NoDefCheckSpec {
                 fn current(&self) -> Result<WrappedLocale, NvModStatus>;
                 fn optional(&self) -> Result<OptionalLocale, NvModStatus>;

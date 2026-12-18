@@ -311,11 +311,9 @@ fn hash_struct(h: &mut Xxh64Hasher, s: &HybridStructSpec) {
 }
 
 impl HybridViewSpec {
-    /// Interface ID: returns `explicit_interface_id` when set, otherwise a deterministic ID
-    /// in the reserved hybrid range (`>= 0x1000_0000`).
+    /// Deterministic XXH64 interface ID in the hybrid range (`>= 0x1000_0000`).
     pub fn interface_id(&self) -> InterfaceId {
-        self.explicit_interface_id
-            .unwrap_or_else(|| compute_hybrid_interface_id("view", &self.name))
+        compute_hybrid_interface_id("view", &self.name)
     }
 
     /// Deterministic, collision-free C vtable entry-point symbol for exporting this view.
@@ -378,10 +376,6 @@ impl HybridViewSpec {
         hash_str(&mut h, "nv.hybrid.view.v2");
         hash_str(&mut h, &self.name);
         hash_str(&mut h, self.binding.as_str());
-        if let Some(id) = self.explicit_interface_id {
-            hash_str(&mut h, "iface_id");
-            h.update(&id.raw().to_le_bytes());
-        }
         if let Some(sym) = &self.symbol {
             hash_str(&mut h, "symbol");
             hash_str(&mut h, sym);

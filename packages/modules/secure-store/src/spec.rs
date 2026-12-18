@@ -5,7 +5,6 @@ pub mod ffi {
         name = "SecureStore",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0012,
         contract = "crate::SecureStoreRules"
     )]
     pub trait SecureStoreSpec {

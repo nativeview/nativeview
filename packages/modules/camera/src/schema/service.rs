@@ -9,7 +9,6 @@
     name = "Camera",
     binding = "direct",
     impl = "host",
-    interface_id = 0x0019,
     surface_scoped = true,
     web_config = "CameraWebConfig",
     contract = "crate::CameraRules"

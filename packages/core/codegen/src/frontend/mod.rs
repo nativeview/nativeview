@@ -20,7 +20,18 @@ pub mod hybrid_spec {
     pub fn parse_hybrid_rust_spec_file(path: &Path) -> Result<HybridFileSpec, CodegenError> {
         nativeview_hybrid_spec::parse_hybrid_rust_spec_file(path).map_err(CodegenError::from)
     }
+
+    /// Reads and parses a `.rs` hybrid specification file on disk alongside its resolved `include!`
+    /// relative paths (for `cargo:rerun-if-changed` tracking in `build.rs`).
+    pub fn parse_hybrid_rust_spec_file_with_includes(
+        path: &Path,
+    ) -> Result<(HybridFileSpec, Vec<String>), CodegenError> {
+        nativeview_hybrid_spec::parse_hybrid_rust_spec_file_with_includes(path)
+            .map_err(CodegenError::from)
+    }
 }
 
-pub use hybrid_spec::{parse_hybrid_rust_spec, parse_hybrid_rust_spec_file};
+pub use hybrid_spec::{
+    parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_hybrid_rust_spec_file_with_includes,
+};
 pub use rn_spec::{parse_rn_spec, parse_rn_spec_file};

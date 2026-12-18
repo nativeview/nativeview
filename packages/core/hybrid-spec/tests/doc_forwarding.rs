@@ -13,7 +13,6 @@ pub mod ffi {
         name = "Demo",
         binding = "direct",
         impl = "host",
-        interface_id = 0x5599,
         surface_scoped = true
     )]
     pub trait DemoSpec {
@@ -131,8 +130,7 @@ pub mod ffi {
     #[nv_hybrid_module(
         name = "Clip",
         binding = "direct",
-        impl = "host",
-        interface_id = 0x559A
+        impl = "host"
     )]
     pub trait ClipSpec {
         /// Reads plain UTF-8 text from the clipboard.
