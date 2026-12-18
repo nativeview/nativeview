@@ -24,6 +24,7 @@ pub mod stylesheet;
 pub(crate) mod text;
 pub(crate) mod tokens;
 mod values;
+pub mod view_transition;
 #[cfg(test)] mod tokens_tests;
 #[cfg(test)] mod values_tests;
 
@@ -44,6 +45,9 @@ pub use text::{
 pub use values::{
     write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,
     write_transform_decls, Keyword, WriteCss,
+};
+pub use view_transition::{
+    derive_view_transition_name, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
 };
 
 /// Compact CSS reset injected once into `<style data-nv-base>`.

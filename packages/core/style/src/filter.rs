@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::Rgba;
-use nativeview_tables::filter::{BlurMaterial, Filter, FilterList};
+use nativeview_tables::filter::{Filter, FilterList};
 
+use crate::material::BlurMaterial;
 use crate::pending_patch::PendingStylePatch;
 use crate::TypedStyle;
 

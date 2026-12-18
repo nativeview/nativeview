@@ -117,7 +117,7 @@ pub use gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
 };
 pub use hero::{
-    derive_view_transition_name, FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
+    FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
     HeroTransitionMode, SharedTransitionRole, SpringSpec,
 };
 pub use drain::{
@@ -172,7 +172,7 @@ pub mod prelude {
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
     pub use crate::hero::{
-        derive_view_transition_name, FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
+        FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
         HeroTransitionMode, SharedTransitionRole, SpringSpec,
     };
     pub use crate::drain::{

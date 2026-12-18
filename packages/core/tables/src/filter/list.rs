@@ -2,7 +2,7 @@
 
 use nativeview_store::Rgba;
 
-use super::{BlurMaterial, ColorMatrix};
+use super::ColorMatrix;
 
 /// One filter function. Lengths are logical pixels; `blur` and the drop-shadow `blur` are a
 /// Gaussian standard deviation (CSS `blur(<length>)`, `drop-shadow(x y <deviation> color)`).
@@ -226,12 +226,12 @@ impl Filter {
 }
 
 /// An ordered list of up to [`FilterList::CAPACITY`] [`Filter`]s stored inline (`Copy`, no
-/// heap), with an optional native [`BlurMaterial`] hint for `backdrop-filter` presets. The empty
-/// list is `filter: none`.
+/// heap), with an optional generic native material hint byte (`NV_BLUR_MATERIAL_*`, `0` = none)
+/// for `backdrop-filter` presets. The empty list is `filter: none`.
 #[derive(Clone, Copy, PartialEq)]
 pub struct FilterList {
     len: u8,
-    material_hint: Option<BlurMaterial>,
+    material_hint: u8,
     items: [Filter; Self::CAPACITY],
 }
 
@@ -253,26 +253,18 @@ impl FilterList {
     pub const CAPACITY: usize = nativeview_abi::NV_FILTER_MAX_STAGES as usize;
 
     /// The empty list (`none`).
-    pub const NONE: Self = Self { len: 0, material_hint: None, items: [Filter::Blur(0.0); Self::CAPACITY] };
+    pub const NONE: Self = Self { len: 0, material_hint: 0, items: [Filter::Blur(0.0); Self::CAPACITY] };
 
-    /// Creates a `backdrop-filter` preset list for `material` at `intensity` (`0.0..=1.0`),
-    /// carrying `material` as its native material hint.
+    /// Raw native material hint byte (`0` = `NV_BLUR_MATERIAL_NONE`, `1..=NV_BLUR_MATERIAL_MAX`).
     #[inline]
-    #[must_use]
-    pub fn material(material: BlurMaterial, intensity: f32) -> Self {
-        material.backdrop_filter(intensity)
-    }
-
-    /// Optional native [`BlurMaterial`] hint attached to this backdrop filter preset.
-    #[inline]
-    pub const fn material_hint(&self) -> Option<BlurMaterial> {
+    pub const fn material_hint(&self) -> u8 {
         self.material_hint
     }
 
-    /// Returns `self` tagged with native [`BlurMaterial`] `hint`.
+    /// Returns `self` tagged with raw native material hint byte `hint` (`0` = none).
     #[inline]
     #[must_use]
-    pub const fn with_material_hint(mut self, hint: Option<BlurMaterial>) -> Self {
+    pub const fn with_material_hint(mut self, hint: u8) -> Self {
         self.material_hint = hint;
         self
     }

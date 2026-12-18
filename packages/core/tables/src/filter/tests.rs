@@ -383,15 +383,16 @@ fn resource_round_trip_and_validation() {
     assert!(w.len() <= FilterListRes::MAX_WORDS);
     assert!(FilterListRes::validate(&w));
 
-    // BlurMaterial preset round-trips both its filter stages and native material hint.
-    let mat_list = FilterList::material(super::BlurMaterial::Thick, 0.5);
-    assert_eq!(mat_list.material_hint(), Some(super::BlurMaterial::Thick));
+    // Raw material hint byte round-trips alongside filter stages.
+    let mat_list = FilterList::from_slice(&[Filter::Blur(12.0), Filter::Saturate(1.275)])
+        .with_material_hint(nativeview_abi::NV_BLUR_MATERIAL_THICK as u8);
+    assert_eq!(mat_list.material_hint(), nativeview_abi::NV_BLUR_MATERIAL_THICK as u8);
     assert_eq!(mat_list.as_slice()[0], Filter::Blur(12.0));
     let mut mw = Vec::new();
     FilterListRes::encode(&mat_list, &mut mw);
     assert!(FilterListRes::validate(&mw));
     let mv = FilterListView::new(&mw).unwrap();
-    assert_eq!(mv.material_hint(), Some(super::BlurMaterial::Thick));
+    assert_eq!(mv.material_hint(), nativeview_abi::NV_BLUR_MATERIAL_THICK as u8);
     assert_eq!(mv.functions(), mat_list);
     assert_eq!(mv.stages().len(), 2);
 }

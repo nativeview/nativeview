@@ -350,8 +350,9 @@ impl WebBackend {
         use nativeview_store::NvTable;
         use nativeview_tables::tables::{
             is_node_display_none, Layout, Overlay, SharedTransition, HeroTransitionMode,
-            SharedTransitionRole, ViewTransitionNameScope,
+            SharedTransitionRole,
         };
+        use crate::css::ViewTransitionNameScope;
         let has_rows = store
             .table_storage(SharedTransition::slot())
             .is_some_and(|s| !s.owners.is_empty());

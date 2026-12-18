@@ -59,8 +59,7 @@ pub use scroll::{
 };
 pub use shared_transition::{
     HeroTransitionMode, SharedTransition, SharedTransitionMut, SharedTransitionRef,
-    SharedTransitionRole, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
-    derive_view_transition_name,
+    SharedTransitionRole,
 };
 pub use list_marker::{GeneratedText, ListStylePosition, ListStyleType, MarkerPart};
 pub use text::{

@@ -9599,6 +9599,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-widgets",
  "nativeview-workspace-hack",

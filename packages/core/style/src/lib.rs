@@ -85,6 +85,7 @@ mod filter;
 mod layout;
 mod layout_ext;
 mod mask;
+pub mod material;
 mod merge;
 #[cfg(feature = "physics")]
 mod transition;
@@ -163,7 +164,8 @@ pub use nativeview_tables::shape::{
     ShapeCmd, pct, px,
 };
 pub use nativeview_tables::tables::Side;
-pub use nativeview_tables::filter::{BlurMaterial, ColorMatrix, Filter, FilterList};
+pub use material::{sanitize_blur_intensity, BlurMaterial};
+pub use nativeview_tables::filter::{ColorMatrix, Filter, FilterList};
 
 use std::sync::Arc;
 

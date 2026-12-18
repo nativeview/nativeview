@@ -10,8 +10,9 @@ use nativeview_tables::tables::Direction;
 #[cfg(feature = "ssr")]
 use nativeview_tables::tables::{
     is_node_display_none, DebugId, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode,
-    Scroll, TextContent, Transform, Typography, ViewTransitionNameScope, Visibility, Visual,
+    Scroll, TextContent, Transform, Typography, Visibility, Visual,
 };
+use crate::css::ViewTransitionNameScope;
 
 #[cfg(feature = "ssr")]
 use super::WebStoreRenderer;

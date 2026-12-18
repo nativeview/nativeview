@@ -7,12 +7,13 @@
 //! `NV_FILTER_STAGE_WORDS` words (`[kind, f0..f19, rgba]`).
 
 use nativeview_abi::{
-    Key64, NV_FILTER_HEADER_WORDS, NV_FILTER_STAGE_BLUR, NV_FILTER_STAGE_DIRECTIONAL_BLUR, NV_FILTER_STAGE_DROP_SHADOW,
-    NV_FILTER_STAGE_MATRIX, NV_FILTER_STAGE_MORPHOLOGY, NV_FILTER_STAGE_WORDS,
+    Key64, NV_BLUR_MATERIAL_MAX, NV_FILTER_HEADER_WORDS, NV_FILTER_STAGE_BLUR,
+    NV_FILTER_STAGE_DIRECTIONAL_BLUR, NV_FILTER_STAGE_DROP_SHADOW, NV_FILTER_STAGE_MATRIX,
+    NV_FILTER_STAGE_MORPHOLOGY, NV_FILTER_STAGE_WORDS,
 };
 use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
-use super::{BlurMaterial, ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages};
+use super::{ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages};
 
 const HEADER: usize = NV_FILTER_HEADER_WORDS as usize;
 const STAGE: usize = NV_FILTER_STAGE_WORDS as usize;
@@ -45,7 +46,7 @@ impl FilterListRes {
             list.len() as u32,
             stages.len() as u32,
             0,
-            BlurMaterial::to_hint_word(list.material_hint()),
+            u32::from(list.material_hint()),
         ]);
         for f in list.as_slice() {
             out.push(f.kind().as_u32());
@@ -133,7 +134,7 @@ impl FlatResource for FilterListRes {
 
     fn validate(words: &[u32]) -> bool {
         let [count, stages, offset, hint, ..] = *words else { return false };
-        if !BlurMaterial::is_valid_hint_word(hint) {
+        if hint > NV_BLUR_MATERIAL_MAX {
             return false;
         }
         let (count, stages, offset) = (count as usize, stages as usize, offset as usize);
@@ -178,13 +179,10 @@ impl<'a> FilterListView<'a> {
         self.0
     }
 
-    /// Optional native [`BlurMaterial`] hint stored in header word 3.
+    /// Raw native material hint byte stored in header word 3 (`0` = none).
     #[inline]
-    pub const fn material_hint(self) -> Option<BlurMaterial> {
-        match BlurMaterial::from_hint_word(self.0[3]) {
-            Ok(hint) => hint,
-            Err(()) => None,
-        }
+    pub const fn material_hint(self) -> u8 {
+        self.0[3] as u8
     }
 
     /// The typed functions (preserving [`Self::material_hint`]).

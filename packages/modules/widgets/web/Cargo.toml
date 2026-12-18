@@ -10,6 +10,7 @@ publish = false
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-engine = { version = "=0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
+nativeview-style = { version = "=0.1.0", path = "../../../core/style", default-features = false }
 nativeview-tables = { workspace = true }
 nativeview-widgets = { workspace = true }
 

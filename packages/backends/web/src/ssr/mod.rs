@@ -12,8 +12,9 @@ use core::fmt::Write as _;
 use nativeview_abi::document_head::DOCUMENT_HEAD_META;
 use nativeview_tables::tables::{
     is_node_display_none, SharedTransition, HeroTransitionMode, SharedTransitionRole,
-    TextContent, ViewTransitionNameScope,
+    TextContent,
 };
+use crate::css::ViewTransitionNameScope;
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::{write_compositor_css, NV_BASE_RESET_CSS};

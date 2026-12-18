@@ -4,7 +4,8 @@
 
 use nativeview_abi::hash::HashSet;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{is_subtree_display_none, ViewTransitionNameScope};
+use nativeview_tables::tables::is_subtree_display_none;
+use crate::css::ViewTransitionNameScope;
 
 use crate::css::{CssClassNaming, NV_BASE_RESET_CSS};
 use crate::html::FOSTER_PARENT_TRAP_TAGS;

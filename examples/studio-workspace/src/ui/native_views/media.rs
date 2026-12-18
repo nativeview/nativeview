@@ -383,7 +383,7 @@ mod tests {
                 .raw_words(res_id)
                 .expect("backdrop_filter words");
             let view = FilterListView::new(&words).expect("valid FilterListView");
-            (view.material_hint(), view.functions())
+            (BlurMaterial::from_hint(view.material_hint()), view.functions())
         };
         let (init_mat, init_fns) = read_material(&app);
         assert_eq!(init_mat, Some(BlurMaterial::Regular));
