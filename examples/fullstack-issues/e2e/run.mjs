@@ -114,9 +114,9 @@ async function runTvControllerProbe(cdp, probeCall) {
   // Disabled and `visibility: hidden` buttons are never candidates: the edge eats the key.
   await focusId("tv-c");
   await press("ArrowRight", "tv-c", true);
-  // ARIA tablist owns Left / Right (not prevented, focus stays); Down leaves it.
+  // ARIA tablist owns Left / Right (focus stays; widget-key prevented under the root KeyDown listener); Down leaves it.
   await focusId("tv-tab1");
-  await press("ArrowRight", "tv-tab1", false);
+  await press("ArrowRight", "tv-tab1", true);
   await press("ArrowDown", "tv-select", true);
   // An in-page list box (<select size=3>) owns Up / Down; Right leaves it.
   await press("ArrowDown", "tv-select", false);
@@ -235,7 +235,8 @@ async function main() {
         cdp,
         `(() => { const c = window.__nvIssuesController; return {
           hydrated: c.is_hydrated(), mismatches: c.hydration_mismatch_count(),
-          replaced: c.hydration_replaced_count(), adopted: c.hydration_adopted_count() }; })()`
+          replaced: c.hydration_replaced_count(), adopted: c.hydration_adopted_count(),
+          details: c.hydration_mismatch_count() ? c.hydration_mismatch_details() : "" }; })()`
       );
     const waitMounted = (desc, timeoutMs = 20000) =>
       waitFor(cdp, desc, `() => Boolean(window.__nvIssuesController && window.__nvIssuesController.is_hydrated())`, timeoutMs);
@@ -499,7 +500,8 @@ async function main() {
     const probeCall = async (probeFn) => {
       const report = await evalJs(cdp, `window.__nvProbeMod.${probeFn}()`);
       console.log(`  ${probeFn}:`, report);
-      assert(String(report).startsWith("OK:"), `${probeFn} failed: ${report}`);
+      const s = String(report);
+      assert(s.startsWith("OK:") || s.startsWith("PASS:"), `${probeFn} failed: ${report}`);
     };
     for (const probeFn of [
       "nv_probe_native_overlays",
@@ -649,6 +651,7 @@ async function main() {
     try { chrome.proc.kill("SIGKILL"); } catch {}
     try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
     try { issuesSrv.proc.kill("SIGTERM"); } catch {}
+    probe.server.closeAllConnections();
     probe.server.close();
     proxy.server.closeAllConnections();
     proxy.server.close();

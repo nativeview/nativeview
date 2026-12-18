@@ -261,7 +261,7 @@ mod live {
 
     use wasm_bindgen::prelude::*;
 
-    use crate::document_host::{publish_caps, shared_caps};
+    use crate::document_host::{clear_shared_caps, publish_caps, shared_caps};
 
     use super::{ProbeTarget, WebCapProbe, WebCaps};
 
@@ -340,10 +340,20 @@ export function nv_touch_points() {
         CACHE.with(|c| c.set(Some(caps)));
         caps
     }
+
+    /// Clears the cached [`WebCaps`] (thread-local cell and `document.__nvHost.caps`) so the next
+    /// [`web_caps`] call re-probes the live browser environment. Intended for browser probes that
+    /// temporarily mutate DOM prototypes to emulate older browsers.
+    pub fn reset_web_caps_cache() {
+        CACHE.with(|c| c.set(None));
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            clear_shared_caps(&doc);
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use live::web_caps;
+pub use live::{reset_web_caps_cache, web_caps};
 
 #[cfg(test)]
 mod tests {

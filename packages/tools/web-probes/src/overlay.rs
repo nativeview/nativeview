@@ -91,6 +91,7 @@ pub fn nv_probe_dialog_mount() -> String {
 }
 
 fn mount() -> Result<String, String> {
+    nativeview_backend_web::reset_web_caps_cache();
     let doc = web_sys::window()
         .and_then(|w| w.document())
         .ok_or("missing document")?;
@@ -218,4 +219,5 @@ pub fn nv_probe_dialog_unmount() {
     if let Some(probe) = PROBE.with(|p| p.borrow_mut().take()) {
         probe.host.remove();
     }
+    nativeview_backend_web::reset_web_caps_cache();
 }

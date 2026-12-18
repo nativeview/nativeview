@@ -231,7 +231,7 @@ pub use table_system::{
 };
 pub use caps::{ProbeTarget, WebCap, WebCapProbe, WebCaps};
 #[cfg(target_arch = "wasm32")]
-pub use caps::web_caps;
+pub use caps::{reset_web_caps_cache, web_caps};
 
 /// Unified Web DOM / WASM / SSR / Hydration [`nativeview_engine::StoreBackend`].
 pub struct WebBackend {

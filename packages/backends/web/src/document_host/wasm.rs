@@ -127,6 +127,15 @@ pub(crate) fn publish_caps<'a>(doc: &web_sys::Document, names: impl Iterator<Ite
     document_host(doc).set_caps(&list);
 }
 
+/// Clears `__nvHost.caps` so the next capability probe re-reads the live browser environment.
+pub(crate) fn clear_shared_caps(doc: &web_sys::Document) {
+    let host = document_host(doc);
+    let _ = js_sys::Reflect::delete_property(
+        host.unchecked_ref::<js_sys::Object>(),
+        &JsValue::from_str("caps"),
+    );
+}
+
 /// Drops `mount_id`'s pre-hydration replay drain (an island unmounted before it hydrated): its
 /// capture listeners detach and its queue is discarded.
 pub fn discard_replay(doc: &web_sys::Document, mount_id: &str) {

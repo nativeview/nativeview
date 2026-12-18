@@ -81,6 +81,21 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
       const hasAck = streamEnd || docDone || Boolean(el.nextSibling) ||
         Boolean(doc.querySelector('template[data-nv-q-ack="' + String(seqNum) + '"]'));
       if (!hasAck) continue;
+      // A slot-bound query payload (`data-nv-slot-for="<id>"`) must stay inert until its
+      // matching `<template data-nv-slot-ack="<id>">` sibling has arrived (or DSD promotion
+      // adopted the slot and stripped `data-nv-slot-for`), so data and markup never diverge
+      // across mid-slot splits or truncated streams.
+      const slotFor = el.getAttribute("data-nv-slot-for");
+      if (slotFor) {
+        let slotAcked = false;
+        for (let sib = el.nextElementSibling; sib; sib = sib.nextElementSibling) {
+          if (sib.getAttribute("data-nv-slot-ack") === slotFor) {
+            slotAcked = true;
+            break;
+          }
+        }
+        if (!slotAcked) continue;
+      }
       ready.push([seqNum, el]);
     }
     ready.sort((a, b) => a[0] - b[0]);

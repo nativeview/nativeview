@@ -99,7 +99,7 @@ pub use cascade::create_style_element;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use keys::{register_key_surface, KeySurfaceRegistration};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm::{publish_caps, shared_caps};
+pub(crate) use wasm::{clear_shared_caps, publish_caps, shared_caps};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use palette::PaletteSheet;
 #[cfg(target_arch = "wasm32")]
