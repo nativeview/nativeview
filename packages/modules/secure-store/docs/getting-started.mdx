@@ -1,40 +1,83 @@
 ---
 title: "Getting Started"
-description: "Install nativeview-secure-store, configure platform build requirements, wire NativeSecureStore or DirectSecureStoreClient, and handle errors."
+description: "Install nativeview-secure-store across Rust, C++, Swift, Kotlin, Dart, and TypeScript, store and read OS keychain secrets, and handle errors."
 order: 1
 ---
 
 # Getting Started
 
-This guide covers adding `nativeview-secure-store` to a workspace app, enabling the OS-native cores in host binaries, and performing basic CRUD and error handling.
+This guide covers installing `nativeview-secure-store`, storing and retrieving binary secrets in the OS keychain/keystore, and handling errors.
 
 ## 1. Add the Dependency
 
-`nativeview-secure-store` exposes two Cargo features:
-
-- `spec` (enabled by default): includes the `SecureStoreBackend` trait, `SecureStoreService`, `DirectSecureStoreClient`, `MemorySecureStore`, and `validate_key`, without linking any OS keychain libraries.
-- `native`: compiles and links the platform C/Objective-C cores (`Security.framework` on Apple, `advapi32`/`kernel32` on Windows, `gio-2.0` on Linux) and enables `NativeSecureStore`.
-
-<Steps>
-  <Step title="Pure-spec app crates and dynamically loaded dylibs">
-    Leave `native` disabled in shared UI crates and hot-reloaded app libraries so only the host process links the OS keychain core:
-
+<LangTabs>
+  <LangTab lang="rust">
 ```toml
 [dependencies]
 nativeview-secure-store = { workspace = true }
 ```
-  </Step>
-  <Step title="Host binaries that call OS vaults directly from Rust">
-    Enable the `native` feature in the desktop or mobile host binary that owns the OS capability:
-
-```toml
-[dependencies]
-nativeview-secure-store = { workspace = true, features = ["native"] }
+  </LangTab>
+  <LangTab lang="cpp">
+```cmake
+add_subdirectory(packages/modules/secure-store)
+target_link_libraries(my_app PRIVATE nativeview_secure_store_cxx)
 ```
-  </Step>
-</Steps>
+  </LangTab>
+  <LangTab lang="swift">
+```swift
+dependencies: [
+    .package(path: "packages/modules/secure-store"),
+]
+```
+  </LangTab>
+  <LangTab lang="kotlin">
+```kotlin
+dependencies {
+    implementation("io.github.nativeview:nativeview-secure-store-android:0.1.0")
+}
+```
+  </LangTab>
+  <LangTab lang="dart">
+```yaml
+dependencies:
+  nativeview_secure_store_dart:
+    path: packages/modules/secure-store/dart
+```
+  </LangTab>
+  <LangTab lang="typescript">
+```json
+{
+  "dependencies": {
+    "@nativeview/secure-store": "workspace:*"
+  }
+}
+```
+  </LangTab>
+</LangTabs>
 
-## 2. Platform Setup & Build Requirements
+## 2. Quickstart
+
+<LangTabs>
+  <LangTab lang="rust">
+```rust
+use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
+
+let store = MemorySecureStore::new();
+store.set("com.example.myapp", "api-token", b"sk_demo")?;
+let secret = store.get("com.example.myapp", "api-token")?;
+assert_eq!(secret, Some(b"sk_demo".to_vec()));
+assert!(store.delete("com.example.myapp", "api-token")?);
+# Ok::<(), nativeview_abi::NvModStatus>(())
+```
+  </LangTab>
+  <LangTab lang="cpp" file="../examples/cpp/main.cpp" region="quickstart" />
+  <LangTab lang="swift" file="../examples/swift/Sources/SecureStoreSwiftExample/main.swift" region="quickstart" />
+  <LangTab lang="kotlin" file="../examples/kotlin/Main.kt" region="quickstart" />
+  <LangTab lang="dart" file="../examples/dart/main.dart" region="quickstart" />
+  <LangTab lang="typescript" file="../examples/typescript/main.ts" region="quickstart" />
+</LangTabs>
+
+## 3. Platform Setup & Build Requirements
 
 <Tabs default="Apple">
   <Tab label="Apple">
@@ -53,60 +96,27 @@ nativeview-secure-store = { workspace = true, features = ["native"] }
     - Credentials are written to the current user's Windows Credential Manager (`CRED_PERSIST_LOCAL_MACHINE`).
   </Tab>
   <Tab label="Linux">
-    - **Build dependency**: Install GLib/GIO development headers (`libglib2.0-dev` on Debian/Ubuntu, `glib2-devel` on Fedora) so `pkg-config` finds `gio-2.0`. Without `gio-2.0`, the crate still compiles but `NativeSecureStore` returns `NvModStatus::Unsupported`.
+    - **Build dependency**: Install GLib/GIO development headers (`libglib2.0-dev` on Debian/Ubuntu, `glib2-devel` on Fedora) so `pkg-config` finds `gio-2.0`. Without `gio-2.0`, the crate still compiles but `NativeSecureStore` returns `Unsupported`.
     - **Runtime dependency**: A session D-Bus daemon and a Freedesktop Secret Service provider (such as `gnome-keyring-daemon` or KWallet with Secret Service enabled).
   </Tab>
 </Tabs>
 
-## 3. Wire the Backend
+## 4. Store, Read, Update, and Delete
 
-### Single-binary apps (`ServiceSlots`)
+- **`set(service, account, secret)`**: Inserts a new entry or overwrites an existing one. Accepts arbitrary bytes, including empty payloads.
+- **`get(service, account)`**: Returns the stored byte sequence if present, or null/absent if not found.
+- **`delete(service, account)`**: Returns `true` if an entry was removed, or `false` if no entry existed (idempotent).
 
-Register either `NativeSecureStore` (in production desktop builds) or `MemorySecureStore` (in headless/unsupported targets) in `ServiceSlotsBuilder`:
+<LangOnly lang="rust">
 
-```rust,no_run
-use std::sync::Arc;
+### Cargo Feature Flags
 
-use nativeview_host_services::ServiceSlotsBuilder;
-use nativeview_secure_store::{
-    MemorySecureStore, SecureStoreBackend, SecureStoreService,
-};
+`nativeview-secure-store` exposes two Cargo features:
 
-fn build_service() -> Arc<SecureStoreService> {
-    #[cfg(all(
-        feature = "native",
-        any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-    ))]
-    {
-        Arc::new(SecureStoreService::new(Arc::new(
-            nativeview_secure_store::NativeSecureStore::new(),
-        )))
-    }
-    #[cfg(not(all(
-        feature = "native",
-        any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-    )))]
-    {
-        Arc::new(SecureStoreService::new(Arc::new(MemorySecureStore::new())))
-    }
-}
+- `spec` (enabled by default): includes the `SecureStoreBackend` trait, `SecureStoreService`, `DirectSecureStoreClient`, `MemorySecureStore`, and `validate_key`, without linking any OS keychain libraries.
+- `native`: compiles and links the platform C/Objective-C cores (`Security.framework` on Apple, `advapi32`/`kernel32` on Windows, `gio-2.0` on Linux) and enables `NativeSecureStore`.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let slots = ServiceSlotsBuilder::new()
-        .set::<SecureStoreService>(build_service())
-        .build();
-
-    let store = slots
-        .get::<SecureStoreService>()
-        .expect("SecureStoreService registered");
-    store.set("com.example.myapp", "api_key", b"sk_live_123")?;
-    Ok(())
-}
-```
-
-### Cross-language hosts (`DirectSecureStoreClient`)
-
-When a Swift (`AppleSecureStoreHost`), Kotlin (`AndroidSecureStoreHost`), C++ (`WinSecureStoreHost` / `LinuxSecureStoreHost`), or Dart (`DartSecureStoreHost`) host provides the capability, register host ops on the host side and call `DirectSecureStoreClient` on the Rust side:
+### Wire the Backend (`ServiceSlots` and `DirectSecureStoreClient`)
 
 ```rust
 use std::sync::Arc;
@@ -126,37 +136,6 @@ assert_eq!(
     client.get("com.example.myapp", "session")?,
     Some(vec![0x01, 0x02, 0x03])
 );
-# Ok::<(), nativeview_abi::NvModStatus>(())
-```
-
-## 4. Store, Read, Update, and Delete
-
-- **`set(service, account, secret)`**: Inserts a new entry or overwrites an existing one. Accepts arbitrary bytes, including empty slices (`b""`).
-- **`get(service, account)`**: Returns `Ok(Some(Vec<u8>))` if present, or `Ok(None)` if absent.
-- **`delete(service, account)`**: Returns `Ok(true)` if an entry was removed, or `Ok(false)` if no entry existed (idempotent).
-
-```rust
-use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
-
-let store = MemorySecureStore::new();
-let service = "com.example.myapp";
-let account = "oauth.access_token";
-
-// Missing key returns Ok(None), not Err(NotFound).
-assert_eq!(store.get(service, account)?, None);
-
-// Insert and overwrite with raw binary data.
-store.set(service, account, b"v1-token")?;
-store.set(service, account, &[0x00, 0xFF, 0x42])?;
-assert_eq!(store.get(service, account)?, Some(vec![0x00, 0xFF, 0x42]));
-
-// Empty payloads are valid and distinct from a missing key.
-store.set(service, account, b"")?;
-assert_eq!(store.get(service, account)?, Some(Vec::new()));
-
-// Delete is idempotent.
-assert!(store.delete(service, account)?);
-assert!(!store.delete(service, account)?);
 # Ok::<(), nativeview_abi::NvModStatus>(())
 ```
 
@@ -191,3 +170,5 @@ let store = MemorySecureStore::new();
 assert_eq!(load_token(&store, "primary").unwrap(), None);
 assert!(load_token(&store, "").is_err());
 ```
+
+</LangOnly>

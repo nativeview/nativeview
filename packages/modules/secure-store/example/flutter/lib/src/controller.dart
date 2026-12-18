@@ -61,9 +61,9 @@ class VaultShowcaseController extends ChangeNotifier {
   int get memoryEntryCount => _memoryBackend.entryCount;
   List<AuditRecord> get logs => List<AuditRecord>.unmodifiable(_logs);
 
-  SecureStoreBackend get _activeBackend => switch (_mode) {
-        ShowcaseBackendMode.inMemory => _memoryBackend,
-        ShowcaseBackendMode.unsupported => _unsupportedBackend,
+  SecureStoreClient get _activeClient => switch (_mode) {
+        ShowcaseBackendMode.inMemory => _memoryBackend.toClient(),
+        ShowcaseBackendMode.unsupported => _unsupportedBackend.toClient(),
       };
 
   String get formattedReadValue {
@@ -139,8 +139,7 @@ class VaultShowcaseController extends ChangeNotifier {
 
   void _storeBytes(Uint8List bytes, String label) {
     try {
-      validateSecureStoreKey(_service, _account);
-      _activeBackend.set(_service, _account, bytes);
+      _activeClient.setValue(_service, _account, bytes);
       _lastError = null;
       _statusMessage = 'Stored $label under ($_service, $_account)';
       _appendLog('SET [${_mode.label}] $_service/$_account -> $label', isError: false);
@@ -152,8 +151,7 @@ class VaultShowcaseController extends ChangeNotifier {
 
   void readSecret() {
     try {
-      validateSecureStoreKey(_service, _account);
-      _lastReadBytes = _activeBackend.get(_service, _account);
+      _lastReadBytes = _activeClient.getValue(_service, _account);
       _lastError = null;
       if (_lastReadBytes case final bytes?) {
         _statusMessage = 'Read ${bytes.length} bytes for ($_service, $_account)';
@@ -173,8 +171,7 @@ class VaultShowcaseController extends ChangeNotifier {
 
   void deleteSecret() {
     try {
-      validateSecureStoreKey(_service, _account);
-      final deleted = _activeBackend.delete(_service, _account);
+      final deleted = _activeClient.delete(_service, _account);
       if (deleted) {
         _lastReadBytes = null;
       }
@@ -215,7 +212,7 @@ class VaultShowcaseController extends ChangeNotifier {
 
   void _runValidationProbe(String label, String svc, String acct) {
     try {
-      validateSecureStoreKey(svc, acct);
+      _activeClient.getValue(svc, acct);
       _recordError('Validation probe ($label) unexpectedly succeeded');
     } on DirectException catch (err) {
       final detail = _describeDirect(err);

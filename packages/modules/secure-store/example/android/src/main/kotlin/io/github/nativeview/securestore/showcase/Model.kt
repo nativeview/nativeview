@@ -2,6 +2,7 @@ package io.github.nativeview.securestore.showcase
 
 import android.content.Context
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.SecureStoreClient
 import io.github.nativeview.securestore.AndroidKeyStoreProvider
 import io.github.nativeview.securestore.AndroidSecureStoreHost
 import io.github.nativeview.securestore.SecureStoreKeyProvider
@@ -68,6 +69,9 @@ class ShowcaseModel(
         storeDir = ephemeralDir,
     )
 
+    val keystoreClient: SecureStoreClient = SecureStoreClient(keystoreHost, SURFACE_TOKEN)
+    val ephemeralClient: SecureStoreClient = SecureStoreClient(ephemeralHost, SURFACE_TOKEN)
+
     private val logEntries = BoundedLog<ResultLogEntry>(MAX_LOG_ENTRIES)
 
     var driverMode: DriverMode = initialMode
@@ -93,6 +97,12 @@ class ShowcaseModel(
         get() = when (driverMode) {
             DriverMode.ANDROID_KEYSTORE -> keystoreHost
             DriverMode.EPHEMERAL_AES_GCM -> ephemeralHost
+        }
+
+    val activeClient: SecureStoreClient
+        get() = when (driverMode) {
+            DriverMode.ANDROID_KEYSTORE -> keystoreClient
+            DriverMode.EPHEMERAL_AES_GCM -> ephemeralClient
         }
 
     val activeStoreDir: File
@@ -158,7 +168,7 @@ class ShowcaseModel(
     fun setSecretBytes(service: String, account: String, secret: ByteArray): Boolean {
         return try {
             validateShowcaseLimits(service, account, secret)
-            activeHost.set(SURFACE_TOKEN, service, account, secret)
+            activeClient.set(service, account, secret)
             lastExistsResult = true
             clearError()
             statusText = "Stored ${secret.size} B for ($service, $account)"
@@ -173,7 +183,7 @@ class ShowcaseModel(
     fun getSecret(service: String, account: String): ByteArray? {
         return try {
             validateControlChars(service, account)
-            val result = activeHost.get(SURFACE_TOKEN, service, account)
+            val result = activeClient.get(service, account)
             clearLastReadBytes()
             lastReadBytes = result
             lastExistsResult = result != null
@@ -195,7 +205,7 @@ class ShowcaseModel(
     fun checkExists(service: String, account: String): Boolean? {
         return try {
             validateControlChars(service, account)
-            val bytes = activeHost.get(SURFACE_TOKEN, service, account)
+            val bytes = activeClient.get(service, account)
             val exists = try {
                 bytes != null
             } finally {
@@ -215,7 +225,7 @@ class ShowcaseModel(
     fun deleteSecret(service: String, account: String): Boolean? {
         return try {
             validateControlChars(service, account)
-            val deleted = activeHost.delete(SURFACE_TOKEN, service, account)
+            val deleted = activeClient.delete(service, account)
             if (deleted) {
                 clearSensitiveBuffers()
             }
@@ -239,7 +249,7 @@ class ShowcaseModel(
      * [WireCodec.ModStatus.INVALID_ARG].
      *
      * - Host key probes (`EMPTY_SERVICE`, `EMPTY_ACCOUNT`, `NUL_SERVICE`, `NUL_ACCOUNT`) invoke
-     *   [activeHost] directly so `AndroidSecureStoreHost.validateKey` itself is verified.
+     *   [activeClient] directly so `AndroidSecureStoreHost.validateKey` itself is verified.
      * - Showcase UI input-bound probes (`CONTROL_CHAR_KEY`, `OVERSIZED_SECRET`) verify the
      *   showcase's stricter UI input guards (`validateControlChars`, `validateShowcaseLimits`).
      */
@@ -247,21 +257,21 @@ class ShowcaseModel(
         val caught = try {
             when (probe) {
                 ValidationProbe.EMPTY_SERVICE ->
-                    activeHost.set(SURFACE_TOKEN, "", "probe-acct", byteArrayOf(1))
+                    activeClient.set("", "probe-acct", byteArrayOf(1))
                 ValidationProbe.EMPTY_ACCOUNT ->
-                    activeHost.set(SURFACE_TOKEN, PROBE_SERVICE, "", byteArrayOf(1))
+                    activeClient.set(PROBE_SERVICE, "", byteArrayOf(1))
                 ValidationProbe.NUL_SERVICE ->
-                    activeHost.get(SURFACE_TOKEN, "bad\u0000svc", "probe-acct")
+                    activeClient.get("bad\u0000svc", "probe-acct")
                 ValidationProbe.NUL_ACCOUNT ->
-                    activeHost.get(SURFACE_TOKEN, PROBE_SERVICE, "bad\u0000acct")
+                    activeClient.get(PROBE_SERVICE, "bad\u0000acct")
                 ValidationProbe.CONTROL_CHAR_KEY -> {
                     validateControlChars("bad\u0007svc", "probe-acct")
-                    activeHost.get(SURFACE_TOKEN, "bad\u0007svc", "probe-acct")
+                    activeClient.get("bad\u0007svc", "probe-acct")
                 }
                 ValidationProbe.OVERSIZED_SECRET -> {
                     val oversized = ByteArray(MAX_SECRET_BYTES + 1) { 0x41 }
                     validateShowcaseLimits(PROBE_SERVICE, "oversized", oversized)
-                    activeHost.set(SURFACE_TOKEN, PROBE_SERVICE, "oversized", oversized)
+                    activeClient.set(PROBE_SERVICE, "oversized", oversized)
                 }
             }
             throw IllegalStateException("Validation probe ${probe.label} unexpectedly succeeded")

@@ -21,21 +21,23 @@ public protocol VaultDriver: Sendable {
 }
 
 public final class KeychainVaultDriver: VaultDriver, @unchecked Sendable {
-    private let host = AppleSecureStoreHost()
-    private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
+    private let client = SecureStoreClient(
+        provider: AppleSecureStoreHost(),
+        surface: NvSurfaceToken(surface_id: 1, reload_gen: 1)
+    )
 
     public init() {}
 
     public func get(service: String, account: String) throws -> [UInt8]? {
-        try host.get(surface: surface, service: service, account: account)
+        try client.get(service: service, account: account)
     }
 
     public func set(service: String, account: String, secret: [UInt8]) throws {
-        try host.set(surface: surface, service: service, account: account, secret: secret)
+        try client.set(service: service, account: account, secret: secret)
     }
 
     public func delete(service: String, account: String) throws -> Bool {
-        try host.delete(surface: surface, service: service, account: account)
+        try client.delete(service: service, account: account)
     }
 }
 

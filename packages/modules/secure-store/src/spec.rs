@@ -8,7 +8,7 @@ pub mod ffi {
         contract = "crate::SecureStoreRules"
     )]
     pub trait SecureStoreSpec {
-        /// Retrieves a stored secret for `(service, account)` (`Ok(None)` when absent).
+        /// Retrieves a stored secret for `(service, account)`, or null/absent when not found.
         fn get(&self, service: String, account: String) -> Result<Option<Vec<u8>>, NvModStatus>;
         /// Stores or overwrites a secret for `(service, account)`.
         fn set(&self, service: String, account: String, secret: Vec<u8>) -> Result<(), NvModStatus>;

@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'secure_store_hybrid_types.generated.dart';
+
 /// Validates non-empty `(service, account)` identifiers with zero embedded NUL code units.
 void validateSecureStoreKey(String service, String account) {
   if (service.isEmpty || account.isEmpty) {
@@ -75,4 +77,39 @@ final class InMemorySecureStoreBackend implements SecureStoreBackend {
 
   @override
   bool delete(String service, String account) => _entries.remove((service, account)) != null;
+}
+
+final class _BackendLocalProvider implements SecureStoreLocalProvider {
+  _BackendLocalProvider(this._backend);
+  final SecureStoreBackend _backend;
+
+  @override
+  Uint8List? getValue(String service, String account) {
+    validateSecureStoreKey(service, account);
+    final raw = _backend.get(service, account);
+    return raw == null ? null : Uint8List.fromList(raw);
+  }
+
+  @override
+  void setValue(String service, String account, Uint8List secret) {
+    validateSecureStoreKey(service, account);
+    _backend.set(service, account, Uint8List.fromList(secret));
+  }
+
+  @override
+  bool delete(String service, String account) {
+    validateSecureStoreKey(service, account);
+    return _backend.delete(service, account);
+  }
+}
+
+/// Adapts any pure-Dart/Flutter [SecureStoreBackend] into a zero-FFI [SecureStoreClient].
+extension SecureStoreBackendClientExt on SecureStoreBackend {
+  /// Returns an in-process [SecureStoreClient] backed by this backend (web-safe, zero FFI hop).
+  SecureStoreClient toClient() => SecureStoreClient.inProcess(_BackendLocalProvider(this));
+
+  /// Registers this backend as the default in-process provider for `SecureStoreClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(SecureStoreDirectConstants.serviceId, _BackendLocalProvider(this));
+  }
 }

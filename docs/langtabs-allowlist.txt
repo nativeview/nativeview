@@ -18,7 +18,6 @@ gpu-canvas
 http
 media-picker
 notifications
-secure-store
 storage
 system-env
 video
