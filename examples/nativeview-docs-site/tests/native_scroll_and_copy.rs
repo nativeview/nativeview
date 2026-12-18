@@ -45,6 +45,14 @@ impl SkiaDocsHarness {
             frame: 0,
         };
         h.commit_and_dispatch_layout();
+        // Drain ProgressiveMount frame ticks as a real native host loop does so long articles
+        // mount every ToC heading and emit their LayoutEvent::Layout rows.
+        for _ in 0..32 {
+            if !h.module.tick(h.frame * 16) {
+                break;
+            }
+            h.commit_and_dispatch_layout();
+        }
         h
     }
 

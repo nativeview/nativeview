@@ -103,6 +103,14 @@ impl NvApp for DocsSiteModule {
         self.app.poll_work(waker)
     }
 
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.app.tick(now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
+        self.app.tick_demand(now_ms)
+    }
+
     fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
         let _ =
             nativeview_motion::install_tick_hooks(hooks, nativeview_motion::MotionValues::global());

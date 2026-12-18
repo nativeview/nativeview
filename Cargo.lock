@@ -5748,6 +5748,7 @@ dependencies = [
  "nativeview-clipboard-web",
  "nativeview-color-picker-skia",
  "nativeview-color-picker-web",
+ "nativeview-context-menu-web",
  "nativeview-crdt",
  "nativeview-date-picker-skia",
  "nativeview-date-picker-web",

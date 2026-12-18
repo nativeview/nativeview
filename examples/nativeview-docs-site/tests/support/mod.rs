@@ -13,7 +13,9 @@ use nativeview_canvas::{Canvas, DrawList};
 use nativeview_charts::{Chart, ChartEventBufExt, ChartSelection, ChartSpec, chart_selection_of};
 use nativeview_docs::DocsViewport;
 use nativeview_docs_site::{create_nv_docs_surface, register_web_systems};
-use nativeview_tables::TestIdExt;
+use nativeview_interop::traits::PlatformOs;
+use nativeview_interop::traits::reactive::provide_root_host_traits;
+use nativeview_tables::tables::{DebugId, Display, Layout};
 use nativeview_test_support::text::{TextScope, subtree_text};
 
 pub struct InteractiveHarness {
@@ -24,6 +26,8 @@ pub struct InteractiveHarness {
 
 impl InteractiveHarness {
     pub fn mount(route: &str) -> Self {
+        let mut backend = WebBackend::new();
+        register_web_systems(backend.table_registry_mut());
         let mut surface = create_nv_docs_surface(route, "", DocsViewport::desktop_default());
         {
             let _enter = surface.runtime().enter();
@@ -31,9 +35,8 @@ impl InteractiveHarness {
                 nativeview_reactive::ScopeId::ROOT,
                 nativeview_view::MountBudget::EAGER,
             );
+            provide_root_host_traits(PlatformOs::Web, &backend.host_environment_batch());
         }
-        let mut backend = WebBackend::new();
-        register_web_systems(backend.table_registry_mut());
         surface
             .commit_to(FrameId(1), &mut backend)
             .expect("initial commit_to");
@@ -51,7 +54,28 @@ impl InteractiveHarness {
     }
 
     pub fn maybe_find(&self, test_id: &str) -> Option<NodeId> {
-        self.surface.store().find_by_test_id(test_id)
+        let store = self.surface.store();
+        let mut stack = vec![NodeId::ROOT];
+        while let Some(id) = stack.pop() {
+            if let Some(dbg) = store.try_row::<DebugId>(id)
+                && dbg.test_id() == test_id
+            {
+                return Some(id);
+            }
+            // Skip descending into Display::None subtrees (e.g. inactive KeepAliveSwitch routes);
+            // matching nodes whose own Display is None (like filtered directory rows) are still
+            // found above before pruning their descendants.
+            if store
+                .try_row::<Layout>(id)
+                .is_some_and(|l| l.display() == Display::None)
+            {
+                continue;
+            }
+            for &child in store.children(id).iter().rev() {
+                stack.push(child);
+            }
+        }
+        None
     }
 
     pub fn collect_text(&self, root: NodeId) -> String {
