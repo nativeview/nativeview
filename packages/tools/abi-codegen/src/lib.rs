@@ -18,6 +18,41 @@ use std::path::{Path, PathBuf};
 /// Marks the root of an NV source checkout.
 pub const CODEGEN_TEMPLATES_REL: &str = "packages/core/codegen/templates";
 
+/// Workspace-relative roots whose `*.generated.*` and `**/generated/*.java` files are owned
+/// exclusively by `nv codegen abi` (excluding [`OWNED_ROOT_SKIP_DIRS`]). Other generators (`nv codegen
+/// export`, `nv codegen hybrid`, `nv codegen import-rn`) write outside these trees or inside
+/// example/build directories and are never touched.
+pub const OWNED_GENERATED_ROOTS: &[&str] = &[
+    "packages/core/host-cxx",
+    "packages/core/host-swift",
+    "packages/core/host-java",
+    "packages/core/host-dart",
+    "packages/core/host-ts",
+    "packages/modules",
+    "cxx/cmake",
+];
+
+/// Subdirectory names skipped when recursively scanning [`OWNED_GENERATED_ROOTS`]:
+/// build/tool caches, VCS metadata, and example/fixture trees that other generators may use.
+pub const OWNED_ROOT_SKIP_DIRS: &[&str] = &[
+    ".build",
+    ".dart_tool",
+    ".git",
+    ".gradle",
+    ".pub-cache",
+    ".swiftpm",
+    "DerivedData",
+    "Pods",
+    "build",
+    "dist",
+    "example",
+    "examples",
+    "fixtures",
+    "node_modules",
+    "pkg",
+    "target",
+];
+
 fn write_or_check_generated(
     files: &[nativeview_codegen::GeneratedFile],
     out_root: &Path,
@@ -77,8 +112,10 @@ fn write_or_check_generated(
     Ok(touched)
 }
 
-/// Generated files (the `.gitignore` patterns `*.generated.*` and `**/generated/*.java`) in the
-/// directories `files` write into that none of `files` is: leftovers of a renamed or moved output.
+/// Generated files (the `.gitignore` patterns `*.generated.*` and `**/generated/*.java`) under
+/// [`OWNED_GENERATED_ROOTS`] or any directory `files` writes into that none of `files` is:
+/// leftovers of a renamed, moved, or removed output (including directories codegen no longer
+/// writes to at all, such as legacy `packages/core/host-dart/lib/nve_*.generated.dart` layouts).
 /// The core header mirror of `nativeview-module-build` is generated as a whole, so every other
 /// file below it counts too (`module_build::stale_mirror_files`).
 fn stale_generated_files(
@@ -87,22 +124,76 @@ fn stale_generated_files(
 ) -> Vec<PathBuf> {
     let expected: BTreeSet<PathBuf> =
         files.iter().map(|f| out_root.join(&f.relative_path)).collect();
-    let dirs: BTreeSet<&Path> = expected.iter().filter_map(|p| p.parent()).collect();
     let mut stale = BTreeSet::new();
+    for root in OWNED_GENERATED_ROOTS {
+        collect_stale_under(&out_root.join(root), &expected, &mut stale);
+    }
+    let dirs: BTreeSet<&Path> = expected.iter().filter_map(|p| p.parent()).collect();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
-        let java_package_dir = dir.file_name().is_some_and(|n| n == "generated");
-        for path in entries.flatten().map(|e| e.path()) {
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-            let generated =
-                name.contains(".generated.") || (java_package_dir && name.ends_with(".java"));
-            if generated && path.is_file() && !expected.contains(&path) {
-                stale.insert(path);
-            }
-        }
+        collect_stale_in_dir(dir, &expected, &mut stale);
     }
     stale.extend(module_build::stale_mirror_files(&expected, out_root));
     stale.into_iter().collect()
+}
+
+fn is_generated_filename(name: &str, java_package_dir: bool) -> bool {
+    name.contains(".generated.") || (java_package_dir && name.ends_with(".java"))
+}
+
+fn collect_stale_in_dir(
+    dir: &Path,
+    expected: &BTreeSet<PathBuf>,
+    stale: &mut BTreeSet<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let java_package_dir = dir.file_name().is_some_and(|n| n == "generated");
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if is_generated_filename(name, java_package_dir) && !expected.contains(&path) {
+            stale.insert(path);
+        }
+    }
+}
+
+fn collect_stale_under(
+    dir: &Path,
+    expected: &BTreeSet<PathBuf>,
+    stale: &mut BTreeSet<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let java_package_dir = dir.file_name().is_some_and(|n| n == "generated");
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if ft.is_dir() {
+            if !OWNED_ROOT_SKIP_DIRS.contains(&name) {
+                collect_stale_under(&path, expected, stale);
+            }
+        } else if ft.is_file()
+            && is_generated_filename(name, java_package_dir)
+            && !expected.contains(&path)
+        {
+            stale.insert(path);
+        }
+    }
 }
 
 /// Overlay root list for source-parsed discovery (`--out` Cargo workspace overlaid on checkout).
@@ -228,4 +319,92 @@ pub fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, Str
         check,
         "cargo xtask codegen abi",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_codegen::GeneratedFile;
+
+    use super::write_or_check_generated;
+
+    #[test]
+    fn owned_root_cleanup_removes_stale_in_abandoned_dirs_and_preserves_other_generators() {
+        let root = std::env::temp_dir().join(format!(
+            "nv_abi_codegen_stale_owned_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let write_file = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+
+        let files = [GeneratedFile {
+            relative_path: "packages/core/host-dart/lib/src/generated/nv_abi.generated.dart".into(),
+            content: "// fresh\n".into(),
+        }];
+        write_or_check_generated(&files, &root, false, "regen").unwrap();
+
+        let stale = [
+            "packages/core/host-dart/lib/nve_legacy.generated.dart",
+            "packages/core/host-dart/lib/src/generated/nv_removed.generated.dart",
+            "packages/modules/demo/dart/lib/old.generated.dart",
+            "packages/modules/demo/android/src/main/java/io/github/nativeview/demo/generated/Old.java",
+            "cxx/cmake/Old.generated.cmake",
+        ];
+        for rel in stale {
+            write_file(rel, "// stale\n");
+        }
+
+        let preserved = [
+            "packages/core/host-dart/lib/nativeview_host.dart",
+            "packages/core/host-dart/build/temp.generated.dart",
+            "packages/modules/demo/example/foo.generated.dart",
+            "packages/modules/demo/examples/bar.generated.dart",
+            "packages/backends/flutter/test/generated/export.generated.dart",
+            "generated/export/flutter/widget.generated.dart",
+            "generated/hybrid/dart/mod_hybrid.generated.dart",
+        ];
+        for rel in preserved {
+            write_file(rel, "// preserved\n");
+        }
+
+        #[cfg(unix)]
+        {
+            write_file("outside/secret.generated.dart", "// outside\n");
+            std::os::unix::fs::symlink(
+                root.join("outside"),
+                root.join("packages/core/host-dart/lib/linked_outside"),
+            )
+            .unwrap();
+        }
+
+        let err = write_or_check_generated(&files, &root, true, "regen")
+            .expect_err("stale files must fail --check");
+        for rel in stale {
+            assert!(err.contains(&format!("{rel} (stale")), "{rel} missing in: {err}");
+            assert!(root.join(rel).is_file(), "--check must not delete {rel}");
+        }
+        for rel in preserved {
+            assert!(!err.contains(rel), "must not flag {rel}: {err}");
+        }
+        #[cfg(unix)]
+        assert!(!err.contains("secret.generated.dart"), "must not traverse symlinks: {err}");
+
+        write_or_check_generated(&files, &root, false, "regen")
+            .expect("write removes stale files");
+        for rel in stale {
+            assert!(!root.join(rel).exists(), "{rel} must be deleted");
+        }
+        for rel in preserved {
+            assert!(root.join(rel).is_file(), "{rel} must stay");
+        }
+        #[cfg(unix)]
+        assert!(root.join("outside/secret.generated.dart").is_file(), "symlink target untouched");
+        assert!(root.join(&files[0].relative_path).is_file());
+        write_or_check_generated(&files, &root, true, "regen").expect("clean after write");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

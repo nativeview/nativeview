@@ -10,7 +10,7 @@ use nativeview_codegen::{ExportTarget, HybridTarget};
 #[cfg(test)]
 pub(crate) use nativeview_abi_codegen::{
     abi_generated_files, discovered_module_layouts, discovered_specs, find_nv_checkout,
-    nv_checkout, CODEGEN_TEMPLATES_REL,
+    nv_checkout, CODEGEN_TEMPLATES_REL, OWNED_GENERATED_ROOTS, OWNED_ROOT_SKIP_DIRS,
 };
 pub(crate) use nativeview_abi_codegen::run_codegen_abi;
 #[cfg(test)]

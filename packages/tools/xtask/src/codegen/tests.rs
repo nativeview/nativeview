@@ -163,28 +163,75 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     let drift_err = run_codegen_abi(&tmp, true).unwrap_err();
     assert!(drift_err.contains("packages/core/host-ts/src/generated/nv_abi.generated.ts"));
 
-    // Leftovers of moved / renamed outputs in a directory codegen owns are drift under `--check`
-    // and removed on write; hand-written and non-generated files beside them stay.
+    // Every registered output lies under an owned root (never inside a skipped dir) or the
+    // `nativeview-module-build` header mirror, so renames/moves cannot escape stale cleanup.
+    for f in &registry {
+        let rel = f.relative_path.as_str();
+        let in_mirror = rel.starts_with("packages/tools/module-build/include/")
+            || rel.starts_with("packages/tools/module-build/apple/");
+        if !in_mirror {
+            let owner = OWNED_GENERATED_ROOTS
+                .iter()
+                .find(|root| rel.starts_with(&format!("{root}/")));
+            assert!(owner.is_some(), "{rel} is outside OWNED_GENERATED_ROOTS");
+            let tail = &rel[owner.unwrap().len() + 1..];
+            for comp in tail.split('/').take(tail.split('/').count().saturating_sub(1)) {
+                assert!(
+                    !OWNED_ROOT_SKIP_DIRS.contains(&comp),
+                    "{rel} lives under skipped dir `{comp}`"
+                );
+            }
+        }
+    }
+
+    // Leftovers of moved / renamed outputs anywhere under an owned root (including directories
+    // codegen no longer writes to at all, like legacy `packages/core/host-dart/lib/nve_*.generated.dart`)
+    // are drift under `--check` and removed on write; hand-written files and outputs of other
+    // generators (`nv codegen export` / `hybrid`, examples, build caches) stay untouched.
     let stale = [
         "packages/core/host-ts/src/generated/nv_renamed_draw_list.generated.ts",
         "packages/core/host-cxx/include/nv/generated/nv_draw_list.generated.hpp",
         "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvDrawList.java",
+        "packages/core/host-dart/lib/nve_legacy.generated.dart",
+        "packages/core/host-dart/lib/nv_draw_list.generated.dart",
+        "packages/modules/clipboard/dart/lib/old_layout.generated.dart",
+        "packages/modules/clipboard/android/src/main/java/io/github/nativeview/old/generated/NvOldTable.java",
+        "cxx/cmake/NvOldCatalog.generated.cmake",
     ];
     for rel in stale {
-        std::fs::write(tmp.join(rel), "// stale\n").unwrap();
+        let p = tmp.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "// stale\n").unwrap();
     }
-    let kept = tmp.join("packages/core/host-ts/src/generated/notes.ts");
-    std::fs::write(&kept, "// hand-written\n").unwrap();
+    let kept = [
+        "packages/core/host-ts/src/generated/notes.ts",
+        "packages/core/host-dart/lib/nativeview_host.dart",
+        "generated/export/flutter/nv_counter_card.generated.dart",
+        "generated/hybrid/dart/greeter_hybrid.generated.dart",
+        "packages/backends/flutter/test/generated/nv_counter_card.generated.dart",
+        "packages/modules/clipboard/example/generated/user_export.generated.dart",
+        "packages/core/host-dart/build/cache.generated.dart",
+    ];
+    for rel in kept {
+        let p = tmp.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "// kept\n").unwrap();
+    }
     let stale_err = run_codegen_abi(&tmp, true).unwrap_err();
     for rel in stale {
         assert!(stale_err.contains(&format!("{rel} (stale")), "{rel} not reported: {stale_err}");
         assert!(tmp.join(rel).is_file(), "--check never removes {rel}");
     }
+    for rel in kept {
+        assert!(!stale_err.contains(rel), "must not flag {rel} as stale: {stale_err}");
+    }
     run_codegen_abi(&tmp, false).expect("regenerate and remove stale files");
     for rel in stale {
         assert!(!tmp.join(rel).exists(), "{rel} must be removed");
     }
-    assert!(kept.is_file(), "non-generated files stay");
+    for rel in kept {
+        assert!(tmp.join(rel).is_file(), "{rel} must stay untouched");
+    }
     assert!(run_codegen_abi(&tmp, true).is_ok());
 
     // `codegen export` from `#[nativeview_hybrid_spec]` `.rs`: exports all 6 targets and refuses specs with no views.
