@@ -27,7 +27,7 @@ struct GtkSplashOverlay::SharedState {
   GtkWidget* container = nullptr;
   GtkWidget* icon_widget = nullptr;
   GtkCssProvider* css_provider = nullptr;
-  GtkSplashConfig config{};
+  OverlayConfig config{};
   guint tick_id = 0u;
   bool attached = false;
   bool dark_mode = false;
@@ -127,19 +127,14 @@ void destroy_idle_payload(gpointer data) {
 }  // namespace
 
 GtkSplashOverlay::GtkSplashOverlay(
-    NvSplashLinuxHost* core, GtkOverlay* overlay, const GtkSplashConfig& config)
+    NvSplashLinuxHost* core, GtkOverlay* overlay, const OverlayConfig& config)
     : state_(std::make_shared<SharedState>()) {
   state_->core = core;
   state_->overlay = overlay;
   state_->config = config;
   if (core == nullptr || overlay == nullptr) return;
 
-  (void)nv_splash_linux_configure(
-      core,
-      config.background_rgba,
-      config.dark_background_rgba,
-      config.image_width_dp,
-      config.hold_manual ? 1u : 0u);
+  linux_host::configure_core(core, config);
 
   if (GtkSettings* settings = gtk_settings_get_default(); settings != nullptr) {
     gboolean enabled = TRUE;
@@ -192,7 +187,7 @@ GtkSplashOverlay::GtkSplashOverlay(
       new IdleStatePayload{state_},
       &destroy_idle_payload);
 
-  NvSplashLinuxPresenter presenter{};
+  NvSplashPresenter presenter{};
   presenter.user_data = this;
   presenter.on_hide_start = &GtkSplashOverlay::on_hide_start_cb;
   presenter.on_hide_complete = &GtkSplashOverlay::on_hide_complete_cb;

@@ -125,7 +125,7 @@ static void test_teardown_barrier_under_asan(void) {
     assert(target != NULL);
     atomic_store_explicit(&target->magic, 0x51A5CAFEu, memory_order_release);
 
-    NvSplashLinuxPresenter presenter = {
+    NvSplashPresenter presenter = {
         target, stress_on_hide_start, stress_on_hide_complete, NULL};
     nv_splash_linux_set_presenter(host, &presenter);
 
@@ -172,7 +172,7 @@ int main(void) {
   pctx.live_metrics.viewport_width = 1000.0f;
   pctx.live_metrics.viewport_height = 600.0f;
 
-  NvSplashLinuxPresenter presenter = {
+  NvSplashPresenter presenter = {
       &pctx, presenter_on_hide_start, presenter_on_hide_complete, presenter_on_query_metrics};
   nv_splash_linux_set_presenter(host, &presenter);
 

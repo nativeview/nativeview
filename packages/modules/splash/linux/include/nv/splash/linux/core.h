@@ -3,6 +3,7 @@
 #ifndef NV_SPLASH_LINUX_CORE_H
 #define NV_SPLASH_LINUX_CORE_H
 
+#include <nv/splash/presenter.h>
 #include <nv/splash/state_machine.h>
 
 #include <stdint.h>
@@ -35,21 +36,6 @@ typedef struct NvSplashLinuxHost NvSplashLinuxHost;
 
 typedef uint64_t (*NvSplashLinuxClockFn)(void* ctx);
 
-/* Optional UI presenter callbacks implemented by GTK4, Qt 6, or test harnesses.
- * Always invoked OUTSIDE the internal mutex under an active-callback barrier:
- * calling `nv_splash_linux_set_presenter(host, NULL)` blocks until every in-flight
- * callback returns (guaranteeing zero UAF on presenter destruction).
- * UI toolkit adapters MUST marshal UI work onto the toolkit main thread inside these
- * callbacks and push geometry via `nv_splash_linux_set_geometry` instead of calling
- * toolkit APIs off-thread in `on_query_metrics`. */
-typedef struct NvSplashLinuxPresenter {
-  void* user_data;
-  void (*on_hide_start)(void* user_data, uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000);
-  void (*on_hide_complete)(void* user_data);
-  /* Optional same-thread/headless hook; UI toolkits leave this NULL and push cached geometry. */
-  int (*on_query_metrics)(void* user_data, NvSplashMetricsData* out_metrics);
-} NvSplashLinuxPresenter;
-
 /* Returns 1 when `splash` is supported on this Linux host, else 0. */
 uint8_t nv_splash_linux_is_supported(void);
 
@@ -59,7 +45,7 @@ void nv_splash_linux_destroy(NvSplashLinuxHost* host);
 /* Replaces or clears the presenter. Blocks until any in-flight callback referencing the
  * previous presenter finishes (safe from re-entrant callbacks on the same thread). */
 void nv_splash_linux_set_presenter(
-    NvSplashLinuxHost* host, const NvSplashLinuxPresenter* presenter);
+    NvSplashLinuxHost* host, const NvSplashPresenter* presenter);
 void nv_splash_linux_set_clock(
     NvSplashLinuxHost* host, NvSplashLinuxClockFn clock_fn, void* clock_ctx);
 

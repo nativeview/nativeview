@@ -199,16 +199,11 @@ class QtSplashOverlay::SurfaceWidget final : public QWidget {
 };
 
 QtSplashOverlay::QtSplashOverlay(
-    NvSplashLinuxHost* core, QWidget* parent, const QtSplashConfig& config)
+    NvSplashLinuxHost* core, QWidget* parent, const OverlayConfig& config)
     : core_(core), parent_(parent), config_(config) {
   if (core_ == nullptr || parent_ == nullptr) return;
 
-  (void)nv_splash_linux_configure(
-      core_,
-      config_.background_rgba,
-      config_.dark_background_rgba,
-      config_.image_width_dp,
-      config_.hold_manual ? 1u : 0u);
+  linux_host::configure_core(core_, config_);
 
   const bool dark = is_dark_color_scheme();
   const QColor bg = rgba_to_qcolor(dark ? config_.dark_background_rgba : config_.background_rgba);
@@ -222,7 +217,7 @@ QtSplashOverlay::QtSplashOverlay(
   overlay_widget_ = new SurfaceWidget(
       core_, parent_, bg, std::move(pixmap), static_cast<double>(config_.image_width_dp));
 
-  NvSplashLinuxPresenter presenter{};
+  NvSplashPresenter presenter{};
   presenter.user_data = this;
   presenter.on_hide_start = &QtSplashOverlay::on_hide_start_cb;
   presenter.on_hide_complete = &QtSplashOverlay::on_hide_complete_cb;

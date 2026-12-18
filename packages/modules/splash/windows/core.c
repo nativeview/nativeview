@@ -28,10 +28,8 @@ struct NvSplashWinHost {
   pthread_mutex_t lock;
   pthread_cond_t presenter_idle_cv;
 #endif
-  uint32_t presenter_in_flight;
-  uint8_t presenter_detaching;
   NvSplashStateMachine sm;
-  NvSplashWinPresenter presenter;
+  NvSplashPresenterSlot slot;
   NvSplashWinClockFn clock_fn;
   void* clock_ctx;
 };
@@ -117,28 +115,9 @@ static uint8_t nv_splash_win_query_os_reduced_motion(void) {
 #endif
 }
 
-static int nv_splash_win_acquire_presenter_locked(
-    NvSplashWinHost* host, NvSplashWinPresenter* out_presenter) {
-  if (host->presenter_detaching != 0u) {
-    memset(out_presenter, 0, sizeof(*out_presenter));
-    return 0;
-  }
-  if (host->presenter.on_hide_start == NULL && host->presenter.on_hide_complete == NULL &&
-      host->presenter.on_query_metrics == NULL) {
-    memset(out_presenter, 0, sizeof(*out_presenter));
-    return 0;
-  }
-  *out_presenter = host->presenter;
-  host->presenter_in_flight += 1u;
-  return 1;
-}
-
 static void nv_splash_win_release_presenter_cb(NvSplashWinHost* host) {
   nv_splash_win_lock(host);
-  if (host->presenter_in_flight > 0u) {
-    host->presenter_in_flight -= 1u;
-  }
-  if (host->presenter_in_flight == 0u) {
+  if (nv_splash_presenter_release_locked(&host->slot)) {
     nv_splash_win_wake_idle_locked(host);
   }
   nv_splash_win_unlock(host);
@@ -146,7 +125,7 @@ static void nv_splash_win_release_presenter_cb(NvSplashWinHost* host) {
 
 static void nv_splash_win_invoke_hide_start(
     NvSplashWinHost* host,
-    const NvSplashWinPresenter* presenter,
+    const NvSplashPresenter* presenter,
     uint8_t kind,
     uint32_t duration_ms,
     uint32_t scale_x1000) {
@@ -163,7 +142,7 @@ static void nv_splash_win_invoke_hide_start(
 }
 
 static void nv_splash_win_invoke_hide_complete(
-    NvSplashWinHost* host, const NvSplashWinPresenter* presenter) {
+    NvSplashWinHost* host, const NvSplashPresenter* presenter) {
   if (presenter->on_hide_complete != NULL) {
     NvSplashWinHost* prev_host = tls_win_cb_host;
     uint32_t prev_depth = tls_win_cb_depth;
@@ -217,19 +196,19 @@ void nv_splash_win_destroy(NvSplashWinHost* host) {
   free(host);
 }
 
-void nv_splash_win_set_presenter(NvSplashWinHost* host, const NvSplashWinPresenter* presenter) {
+void nv_splash_win_set_presenter(NvSplashWinHost* host, const NvSplashPresenter* presenter) {
   if (host == NULL) return;
   const uint32_t own_depth = (tls_win_cb_host == host) ? tls_win_cb_depth : 0u;
   nv_splash_win_lock(host);
-  host->presenter_detaching = 1u;
-  memset(&host->presenter, 0, sizeof(host->presenter));
-  while (host->presenter_in_flight > own_depth) {
+  host->slot.detaching = 1u;
+  memset(&host->slot.presenter, 0, sizeof(host->slot.presenter));
+  while (host->slot.in_flight > own_depth) {
     nv_splash_win_wait_idle_locked(host);
   }
   if (presenter != NULL) {
-    host->presenter = *presenter;
+    host->slot.presenter = *presenter;
   }
-  host->presenter_detaching = 0u;
+  host->slot.detaching = 0u;
   nv_splash_win_unlock(host);
 }
 
@@ -318,13 +297,13 @@ int32_t nv_splash_win_set_geometry(
 
 uint8_t nv_splash_win_on_first_frame(NvSplashWinHost* host) {
   if (host == NULL) return 0u;
-  NvSplashWinPresenter presenter;
+  NvSplashPresenter presenter;
   int pinned = 0;
 
   nv_splash_win_lock(host);
   const uint8_t hid = nv_splash_sm_on_first_frame(&host->sm);
   if (hid != 0u) {
-    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   nv_splash_win_unlock(host);
 
@@ -346,7 +325,7 @@ int32_t nv_splash_win_hide(
     NvSplashWinHost* host, uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000) {
   if (host == NULL) return NV_SPLASH_INVALID_ARG;
 
-  NvSplashWinPresenter presenter;
+  NvSplashPresenter presenter;
   uint8_t needs_anim = 0u;
   uint8_t immediate_hidden = 0u;
   uint8_t effective_kind = kind;
@@ -360,7 +339,7 @@ int32_t nv_splash_win_hide(
   if (rc == NV_SPLASH_OK && (needs_anim != 0u || immediate_hidden != 0u)) {
     effective_kind = host->sm.exit_kind;
     effective_scale_x1000 = host->sm.exit_scale_x1000;
-    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   nv_splash_win_unlock(host);
 
@@ -382,7 +361,7 @@ int32_t nv_splash_win_hide(
 int32_t nv_splash_win_tick(NvSplashWinHost* host, NvSplashExitSample* out_sample) {
   if (host == NULL || out_sample == NULL) return NV_SPLASH_INVALID_ARG;
 
-  NvSplashWinPresenter presenter;
+  NvSplashPresenter presenter;
   uint8_t just_completed = 0u;
   int pinned = 0;
 
@@ -390,7 +369,7 @@ int32_t nv_splash_win_tick(NvSplashWinHost* host, NvSplashExitSample* out_sample
   const uint64_t now_ms = nv_splash_win_now_ms_locked(host);
   *out_sample = nv_splash_sm_advance(&host->sm, now_ms, &just_completed);
   if (just_completed != 0u) {
-    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   nv_splash_win_unlock(host);
 
@@ -403,13 +382,13 @@ int32_t nv_splash_win_tick(NvSplashWinHost* host, NvSplashExitSample* out_sample
 uint8_t nv_splash_win_complete_hide(NvSplashWinHost* host) {
   if (host == NULL) return 0u;
 
-  NvSplashWinPresenter presenter;
+  NvSplashPresenter presenter;
   int pinned = 0;
 
   nv_splash_win_lock(host);
   const uint8_t completed = nv_splash_sm_complete_hide(&host->sm);
   if (completed != 0u) {
-    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   nv_splash_win_unlock(host);
 
@@ -422,7 +401,7 @@ uint8_t nv_splash_win_complete_hide(NvSplashWinHost* host) {
 int32_t nv_splash_win_state(NvSplashWinHost* host, uint8_t* out_state) {
   if (host == NULL || out_state == NULL) return NV_SPLASH_INVALID_ARG;
 
-  NvSplashWinPresenter presenter;
+  NvSplashPresenter presenter;
   uint8_t just_completed = 0u;
   int pinned = 0;
 
@@ -433,7 +412,7 @@ int32_t nv_splash_win_state(NvSplashWinHost* host, uint8_t* out_state) {
   }
   *out_state = host->sm.state;
   if (just_completed != 0u) {
-    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   nv_splash_win_unlock(host);
 
@@ -446,7 +425,7 @@ int32_t nv_splash_win_state(NvSplashWinHost* host, uint8_t* out_state) {
 int32_t nv_splash_win_metrics(NvSplashWinHost* host, NvSplashMetricsData* out_metrics) {
   if (host == NULL || out_metrics == NULL) return NV_SPLASH_INVALID_ARG;
 
-  NvSplashWinPresenter presenter = {0};
+  NvSplashPresenter presenter = {0};
   uint8_t just_completed = 0u;
   uint8_t state_snapshot = NV_SPLASH_STATE_HIDDEN;
   NvSplashMetricsData fallback;
@@ -460,8 +439,8 @@ int32_t nv_splash_win_metrics(NvSplashWinHost* host, NvSplashMetricsData* out_me
   }
   state_snapshot = host->sm.state;
   const int32_t fallback_rc = nv_splash_sm_metrics(&host->sm, &fallback);
-  if (just_completed != 0u || host->presenter.on_query_metrics != NULL) {
-    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  if (just_completed != 0u || host->slot.presenter.on_query_metrics != NULL) {
+    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   nv_splash_win_unlock(host);
 

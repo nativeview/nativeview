@@ -307,7 +307,7 @@ NvWinSplashOverlay* nv_win_splash_overlay_create(
   }
   overlay->push_geometry_on_ui();
 
-  NvSplashWinPresenter presenter{};
+  NvSplashPresenter presenter{};
   presenter.user_data = overlay;
   presenter.on_hide_start = &NvWinSplashOverlay::on_hide_start_cb;
   presenter.on_hide_complete = &NvWinSplashOverlay::on_hide_complete_cb;

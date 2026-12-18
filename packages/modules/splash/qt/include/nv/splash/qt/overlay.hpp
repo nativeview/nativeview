@@ -3,7 +3,7 @@
 // guarded by `QPointer`, and pushes layout geometry into the C core so `metrics()` never calls Qt off-thread.
 #pragma once
 
-#include <nv/splash/linux/core.h>
+#include <nv/splash/linux/overlay.hpp>
 
 #include <cstdint>
 #include <string>
@@ -25,14 +25,7 @@
 
 namespace nv::splash::qt_host {
 
-struct QtSplashConfig {
-  uint32_t background_rgba = 0xFFFFFFFFu;
-  uint32_t dark_background_rgba = 0x000000FFu;
-  uint32_t image_width_dp = NV_DEFAULT_IMAGE_WIDTH_DP;
-  bool hold_manual = false;
-  std::string image_path;
-  std::string dark_image_path;
-};
+using linux_host::OverlayConfig;
 
 #if NV_HAVE_QT6
 
@@ -40,7 +33,7 @@ struct QtSplashConfig {
 /// (opacity) and `QVariantAnimation` (scale) driven through `NvSplashLinuxHost` on the GUI thread.
 class QtSplashOverlay final {
  public:
-  QtSplashOverlay(NvSplashLinuxHost* core, QWidget* parent, const QtSplashConfig& config);
+  QtSplashOverlay(NvSplashLinuxHost* core, QWidget* parent, const OverlayConfig& config);
   ~QtSplashOverlay();
 
   QtSplashOverlay(const QtSplashOverlay&) = delete;
@@ -60,37 +53,16 @@ class QtSplashOverlay final {
   NvSplashLinuxHost* core_ = nullptr;
   QPointer<QWidget> parent_;
   QPointer<SurfaceWidget> overlay_widget_;
-  QtSplashConfig config_{};
+  OverlayConfig config_{};
 };
 
 #else
 
-/// Stub declaration when Qt 6 headers are unavailable at compile time.
-class QtSplashOverlay final {
+/// Headless stand-in when Qt 6 headers are unavailable at compile time.
+class QtSplashOverlay final : public linux_host::HeadlessOverlay {
  public:
-  QtSplashOverlay(NvSplashLinuxHost* core, void* /*parent*/, const QtSplashConfig& config)
-      : core_(core) {
-    if (core_ != nullptr) {
-      (void)nv_splash_linux_configure(
-          core_,
-          config.background_rgba,
-          config.dark_background_rgba,
-          config.image_width_dp,
-          config.hold_manual ? 1u : 0u);
-    }
-  }
-  ~QtSplashOverlay() = default;
-
-  void sync_geometry() noexcept {}
-  void dismiss_immediately() noexcept {
-    if (core_ != nullptr) {
-      (void)nv_splash_linux_complete_hide(core_);
-    }
-  }
-  [[nodiscard]] bool is_attached() const noexcept { return false; }
-
- private:
-  NvSplashLinuxHost* core_ = nullptr;
+  QtSplashOverlay(NvSplashLinuxHost* core, void* /*parent*/, const OverlayConfig& config)
+      : HeadlessOverlay(core, config) {}
 };
 
 #endif

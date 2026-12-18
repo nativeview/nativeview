@@ -22,16 +22,6 @@ static_assert(NV_SPLASH_EXIT_FADE == NV_HYBRID_SPLASH_EXIT_KIND_FADE,
 static_assert(NV_SPLASH_EXIT_SCALE_FADE == NV_HYBRID_SPLASH_EXIT_KIND_SCALE_FADE,
               "Linux splash ScaleFade exit mismatch");
 
-namespace {
-
-void throw_if_error(int32_t rc, const char* msg) {
-  if (rc < 0) {
-    throw nv::host::DirectError(rc, msg);
-  }
-}
-
-}  // namespace
-
 LinuxSplashHost::LinuxSplashHost() : raw_(nv_splash_linux_create()) {}
 
 LinuxSplashHost::~LinuxSplashHost() {
@@ -45,7 +35,7 @@ void LinuxSplashHost::preventAutoHide(NvSurfaceToken /*surface*/) {
   if (raw_ == nullptr) {
     throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "Linux splash host uninitialized");
   }
-  throw_if_error(nv_splash_linux_prevent_auto_hide(raw_), "Linux splash preventAutoHide failed");
+  nv::host::throw_if_status_error(nv_splash_linux_prevent_auto_hide(raw_), "Linux splash preventAutoHide failed");
 }
 
 void LinuxSplashHost::hide(NvSurfaceToken /*surface*/, const nv::hybrid::SplashExit& exit) {
@@ -54,7 +44,7 @@ void LinuxSplashHost::hide(NvSurfaceToken /*surface*/, const nv::hybrid::SplashE
   }
   const int32_t rc = nv_splash_linux_hide(
       raw_, static_cast<uint8_t>(exit.kind), exit.durationMs, exit.scaleX1000);
-  throw_if_error(rc, "invalid splash exit parameters");
+  nv::host::throw_if_status_error(rc, "invalid splash exit parameters");
 }
 
 nv::hybrid::SplashState LinuxSplashHost::state(NvSurfaceToken /*surface*/) {
@@ -62,7 +52,7 @@ nv::hybrid::SplashState LinuxSplashHost::state(NvSurfaceToken /*surface*/) {
     throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "Linux splash host uninitialized");
   }
   uint8_t raw_state = NV_SPLASH_STATE_HIDDEN;
-  throw_if_error(nv_splash_linux_state(raw_, &raw_state), "Linux splash state failed");
+  nv::host::throw_if_status_error(nv_splash_linux_state(raw_, &raw_state), "Linux splash state failed");
   return nv::hybrid::decode_SplashState(raw_state);
 }
 
@@ -71,7 +61,7 @@ nv::hybrid::SplashMetrics LinuxSplashHost::metrics(NvSurfaceToken /*surface*/) {
     throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "Linux splash host uninitialized");
   }
   NvSplashMetricsData raw_metrics{};
-  throw_if_error(nv_splash_linux_metrics(raw_, &raw_metrics), "Linux splash metrics failed");
+  nv::host::throw_if_status_error(nv_splash_linux_metrics(raw_, &raw_metrics), "Linux splash metrics failed");
 
   nv::hybrid::SplashMetrics out{};
   out.visible = raw_metrics.visible != 0u;

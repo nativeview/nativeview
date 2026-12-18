@@ -122,7 +122,7 @@ static void test_win_teardown_barrier_under_asan(void) {
     assert(target != NULL);
     atomic_store_explicit(&target->magic, 0x51A54B00u, memory_order_release);
 
-    NvSplashWinPresenter presenter = {
+    NvSplashPresenter presenter = {
         target, win_stress_on_hide_start, win_stress_on_hide_complete, NULL};
     nv_splash_win_set_presenter(host, &presenter);
 
@@ -174,7 +174,7 @@ int main(void) {
   pctx.live_metrics.viewport_width = 800.0f;
   pctx.live_metrics.viewport_height = 560.0f;
 
-  NvSplashWinPresenter presenter = {&pctx, on_hide_start, on_hide_complete, on_query_metrics};
+  NvSplashPresenter presenter = {&pctx, on_hide_start, on_hide_complete, on_query_metrics};
   nv_splash_win_set_presenter(host, &presenter);
 
   uint8_t st = 0u;
