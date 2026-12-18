@@ -168,7 +168,7 @@ impl ColorMatrix {
     /// Whether `self` maps every color in the unit RGBA cube into the cube, so a following
     /// primitive needs no clamp in between and the two can be folded into one matrix exactly.
     pub fn preserves_unit_cube(&self) -> bool {
-        self.0.chunks_exact(5).all(|row| {
+        self.0.as_chunks::<5>().0.iter().all(|row| {
             let (lo, hi) = row[..4].iter().fold((row[4], row[4]), |(lo, hi), &c| {
                 if c < 0.0 { (lo + c, hi) } else { (lo, hi + c) }
             });

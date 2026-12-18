@@ -120,8 +120,7 @@ pub(crate) fn apply_hot_patch_inner<'a>(
                 index.targets.dedup();
             }
         }
-        for i in 0..index.targets.len() {
-            let nid = index.targets[i];
+        for &nid in &index.targets {
             if tx.store().is_live(nid) {
                 tx.apply_row_patch(nid, view);
                 changed = true;

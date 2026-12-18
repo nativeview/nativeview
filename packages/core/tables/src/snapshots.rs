@@ -192,10 +192,10 @@ fn apply_layout_words(l_words: &[Word], l_mask: &[u32], layout: &mut LayoutSnaps
         layout.flex_direction = Layout::FLEX_DIRECTION.get(l_words);
     }
     if prop_written(l_mask, Layout::JUSTIFY_CONTENT) {
-        layout.justify_content = Layout::JUSTIFY_CONTENT.get(l_words).into();
+        layout.justify_content = Layout::JUSTIFY_CONTENT.get(l_words);
     }
     if prop_written(l_mask, Layout::ALIGN_ITEMS) {
-        layout.align_items = Layout::ALIGN_ITEMS.get(l_words).into();
+        layout.align_items = Layout::ALIGN_ITEMS.get(l_words);
     }
     if prop_written(l_mask, Layout::ALIGN_SELF) {
         layout.align_self = Layout::ALIGN_SELF.get(l_words);

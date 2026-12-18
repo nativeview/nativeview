@@ -110,9 +110,9 @@ impl SubtreeMirror {
             if remote == NodeId::ROOT {
                 continue;
             }
-            if !self.remote_to_local.contains_key(&remote) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.remote_to_local.entry(remote) {
                 let local = host_tx.create();
-                self.remote_to_local.insert(remote, local);
+                slot.insert(local);
                 self.local_to_remote.insert(local, remote);
                 any_change = true;
             }

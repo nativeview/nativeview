@@ -16,9 +16,9 @@ use crate::snapshots::{
 };
 use crate::style_layers::dim_to_length;
 use crate::tables::{
-    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction,
+    AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction,
     Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
-    JustifyContent, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     HitOutset, PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextOverflow, TextTransform,
     TouchAction, Transform, Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
 };
@@ -69,9 +69,9 @@ pub trait StylePatchExt: Sized {
         /// Sets `Layout::flex_wrap`.
         flex_wrap(wrap: FlexWrap) => Layout::FLEX_WRAP, wrap;
         /// Sets `Layout::justify_content`.
-        justify_content(j: FlexJustify) => Layout::JUSTIFY_CONTENT, JustifyContent::from(j);
+        justify_content(j: FlexJustify) => Layout::JUSTIFY_CONTENT, j;
         /// Sets `Layout::align_items`.
-        align_items(a: FlexAlign) => Layout::ALIGN_ITEMS, AlignItems::from(a);
+        align_items(a: FlexAlign) => Layout::ALIGN_ITEMS, a;
         /// Sets `Layout::align_self`.
         align_self(align: AlignSelf) => Layout::ALIGN_SELF, align;
         /// Sets `Layout::flex_grow` (clamped `>= 0.0`).

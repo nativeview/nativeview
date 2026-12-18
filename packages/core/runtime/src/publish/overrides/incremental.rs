@@ -15,7 +15,7 @@ use crate::publish::cascade::{
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
 use crate::publish::shadow::{
-    advance_epoch, empty_table_view, find_table_idx, sort_and_dedup_tail, DenseShadowMode,
+    empty_table_view, find_table_idx, sort_and_dedup_tail, DenseShadowMode,
 };
 
 #[derive(Clone, Copy)]
@@ -58,7 +58,7 @@ impl PublishOverrideBuffers {
 
         // 2. Collect deduplicated live dirty nodes (O(|changes| + |motion|)).
         self.dirty_nodes.clear();
-        let epoch = advance_epoch(&mut self.override_stamp, &mut self.override_epoch, cap);
+        let epoch = self.override_stamp.advance(cap);
         let push_live = |id: NodeId, stamp: &mut [u32], out: &mut Vec<NodeId>| {
             let idx = id.index();
             if idx < cap && stamp[idx] != epoch && store.is_live(id) {
@@ -234,7 +234,7 @@ impl PublishOverrideBuffers {
                 }
             }
             let motion_epoch =
-                advance_epoch(&mut self.override_stamp, &mut self.override_epoch, cap);
+                self.override_stamp.advance(cap);
             for entry in &overrides.entries {
                 if !entry.has_visual() || !store.is_live(entry.node) || entry.node.index() >= cap {
                     continue;
@@ -352,7 +352,7 @@ impl PublishOverrideBuffers {
 
         if shadow.is_cached_for::<T>(store) {
             let motion_epoch =
-                advance_epoch(&mut self.override_stamp, &mut self.override_epoch, cap);
+                self.override_stamp.advance(cap);
             for i in 0..self.dirty_nodes.len() {
                 let id = self.dirty_nodes[i];
                 shadow.restore_row_from_store::<T>(store, id);

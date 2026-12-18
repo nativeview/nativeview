@@ -26,7 +26,9 @@ use nativeview_tables::tables::{
 
 use super::cascade::{MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL};
 use super::rect_shadow::RectShadow;
-use super::shadow::{sort_and_dedup_tail, ChannelActiveMap, DenseVisualShadow, SparseTableShadow};
+use super::shadow::{
+    sort_and_dedup_tail, ChannelActiveMap, DenseVisualShadow, EpochStamp, SparseTableShadow,
+};
 use crate::delta::SceneDelta;
 
 #[derive(Clone, Copy)]
@@ -93,8 +95,7 @@ pub(crate) struct PublishOverrideBuffers {
     pub(super) typography: SparseTableShadow,
     rects: RectShadow,
     dirty_buf: Vec<NodeId>,
-    pub(super) override_stamp: Vec<u32>,
-    pub(super) override_epoch: u32,
+    pub(super) override_stamp: EpochStamp,
     pub(super) visual_active: ChannelActiveMap,
     pub(super) transform_active: ChannelActiveMap,
     pub(super) typography_active: ChannelActiveMap,
@@ -395,7 +396,6 @@ impl PublishOverrideBuffers {
             delta,
             any_rect,
             &mut self.override_stamp,
-            &mut self.override_epoch,
             &mut self.active_scratch,
             &mut self.cur_scratch,
             &mut self.changed_scratch,

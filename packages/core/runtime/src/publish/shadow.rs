@@ -65,15 +65,14 @@ impl ChannelActiveMap {
         store: &NodeStore,
         cur: &[(NodeId, u64)],
         external_settled: &[NodeId],
-        stamp: &mut Vec<u32>,
-        epoch: &mut u32,
+        stamp: &mut EpochStamp,
         changed_out: &mut Vec<NodeId>,
         settled_out: &mut Vec<NodeId>,
     ) {
         changed_out.clear();
         settled_out.clear();
         let cap = store.capacity();
-        let tag = advance_epoch(stamp, epoch, cap);
+        let tag = stamp.advance(cap);
 
         for &(id, new_hash) in cur {
             let idx = id.index();
@@ -499,18 +498,45 @@ pub(super) fn sort_and_dedup_tail(buf: &mut Vec<NodeId>, start: usize) -> usize 
     write
 }
 
-/// Ensures `stamp` covers `cap` slots and advances `epoch` to a fresh non-zero generation.
-#[inline]
-pub(super) fn advance_epoch(stamp: &mut Vec<u32>, epoch: &mut u32, cap: usize) -> u32 {
-    if stamp.len() < cap {
-        stamp.resize(cap, 0);
+/// Generation-stamped visited set over `NodeId::index()` slots: [`Self::advance`] opens a fresh
+/// generation in O(1) (O(cap) only when the `u32` generation wraps), and a slot is visited in the
+/// current generation when `stamp[idx] == generation`. Derefs to the slot words.
+#[derive(Default)]
+pub(super) struct EpochStamp {
+    stamp: Vec<u32>,
+    epoch: u32,
+}
+
+impl EpochStamp {
+    /// Covers `cap` slots and returns a fresh non-zero generation no slot carries yet.
+    #[inline]
+    pub(super) fn advance(&mut self, cap: usize) -> u32 {
+        if self.stamp.len() < cap {
+            self.stamp.resize(cap, 0);
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.stamp.fill(0);
+            self.epoch = 1;
+        }
+        self.epoch
     }
-    *epoch = epoch.wrapping_add(1);
-    if *epoch == 0 {
-        stamp.fill(0);
-        *epoch = 1;
+}
+
+impl core::ops::Deref for EpochStamp {
+    type Target = [u32];
+
+    #[inline]
+    fn deref(&self) -> &[u32] {
+        &self.stamp
     }
-    *epoch
+}
+
+impl core::ops::DerefMut for EpochStamp {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [u32] {
+        &mut self.stamp
+    }
 }
 
 /// Diffs `cur` (active overridden `(NodeId, row_hash)` pairs for this frame) against `prev`

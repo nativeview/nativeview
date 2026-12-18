@@ -23,6 +23,8 @@ use crate::view::{AnyView, ChildrenFn, View};
 
 type LazyViewFuture = Pin<Box<dyn Future<Output = Result<AnyView, String>> + 'static>>;
 type LazyChildrenFuture = Pin<Box<dyn Future<Output = Result<ChildrenFn, String>> + 'static>>;
+type FallbackFn = Box<dyn Fn() -> AnyView>;
+type ErrorFallbackFn = Box<dyn Fn(&str) -> AnyView>;
 
 enum LazySource {
     Sync(Box<dyn FnOnce() -> AnyView>),
@@ -133,11 +135,11 @@ impl LazyCache {
     fn subscribe_and_start(&self, owner_scope: ScopeId, trigger: Trigger) -> Option<Result<ChildrenFn, String>> {
         let mut inner = self.inner.borrow_mut();
         match &mut inner.state {
-            CacheState::Loaded(children) => return Some(Ok(children.clone())),
-            CacheState::Failed(msg) => return Some(Err(msg.clone())),
+            CacheState::Loaded(children) => Some(Ok(children.clone())),
+            CacheState::Failed(msg) => Some(Err(msg.clone())),
             CacheState::Loading(waiters) => {
                 waiters.push(Rc::new(RefCell::new(Some(trigger))));
-                return None;
+                None
             }
             CacheState::Unloaded => {
                 let Some(loader) = inner.loader.take() else {
@@ -193,8 +195,8 @@ impl LazyCache {
 /// [`LazyView::sync`] resolve synchronously on Frame 0 with zero async overhead.
 pub struct LazyView {
     source: LazySource,
-    fallback: Option<Box<dyn Fn() -> AnyView>>,
-    error_fallback: Option<Box<dyn Fn(&str) -> AnyView>>,
+    fallback: Option<FallbackFn>,
+    error_fallback: Option<ErrorFallbackFn>,
     suspend_enclosing: Option<bool>,
 }
 
@@ -387,8 +389,8 @@ fn acquire_suspend_guard(
 
 fn mount_oneshot_async(
     loader: Box<dyn FnOnce() -> LazyViewFuture>,
-    fallback: Option<Box<dyn Fn() -> AnyView>>,
-    error_fallback: Option<Box<dyn Fn(&str) -> AnyView>>,
+    fallback: Option<FallbackFn>,
+    error_fallback: Option<ErrorFallbackFn>,
     suspend_enclosing: Option<bool>,
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
@@ -486,8 +488,8 @@ fn mount_oneshot_async(
 
 fn mount_cached_async(
     cache: LazyCache,
-    fallback: Option<Box<dyn Fn() -> AnyView>>,
-    error_fallback: Option<Box<dyn Fn(&str) -> AnyView>>,
+    fallback: Option<FallbackFn>,
+    error_fallback: Option<ErrorFallbackFn>,
     suspend_enclosing: Option<bool>,
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,

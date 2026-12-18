@@ -135,7 +135,7 @@ impl FlatResource for FilterListRes {
         if functions_end(words, count) != Some(offset) || words.len() != offset + stages * STAGE {
             return false;
         }
-        words[offset..].chunks_exact(STAGE).all(|rec| {
+        words[offset..].as_chunks::<STAGE>().0.iter().all(|rec| {
             let finite = |r: core::ops::Range<usize>| rec[r].iter().all(|w| f32::from_bits(*w).is_finite());
             match rec[0] {
                 NV_FILTER_STAGE_BLUR => finite(1..2),
@@ -214,7 +214,7 @@ impl<'a> FilterListView<'a> {
     pub fn stages(self) -> FilterStages {
         let w = self.0;
         let mut out = FilterStages::EMPTY;
-        for rec in w[w[2] as usize..].chunks_exact(STAGE).take(w[1] as usize) {
+        for rec in w[w[2] as usize..].as_chunks::<STAGE>().0.iter().take(w[1] as usize) {
             let f = |i: usize| f32::from_bits(rec[i]);
             out.push(match rec[0] {
                 NV_FILTER_STAGE_BLUR => FilterStage::Blur { sigma: f(1) },

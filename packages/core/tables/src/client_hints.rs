@@ -335,12 +335,11 @@ impl ClientHintsSnapshot {
                 if let Some(rtt) = parse_hint_u32(raw_value, MAX_RTT_MS) {
                     snap.rtt_ms = Some(rtt);
                 }
-            } else if name.eq_ignore_ascii_case("device-memory")
-                || name.eq_ignore_ascii_case("sec-ch-device-memory")
+            } else if (name.eq_ignore_ascii_case("device-memory")
+                || name.eq_ignore_ascii_case("sec-ch-device-memory"))
+                && let Some(mem) = parse_positive_hint_f32(raw_value, MAX_DEVICE_MEMORY_GB)
             {
-                if let Some(mem) = parse_positive_hint_f32(raw_value, MAX_DEVICE_MEMORY_GB) {
-                    snap.device_memory_gb = Some(mem);
-                }
+                snap.device_memory_gb = Some(mem);
             }
         }
 

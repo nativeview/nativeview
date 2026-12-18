@@ -90,7 +90,7 @@ impl WaveQueue {
             return;
         }
         self.compact_head();
-        self.items.extend(next_wave.drain(..));
+        self.items.append(next_wave);
         if self.mode == Mode::Heap {
             self.build_heap();
         } else {

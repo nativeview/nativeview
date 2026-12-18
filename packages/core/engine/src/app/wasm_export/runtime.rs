@@ -400,7 +400,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             demand = demand.merge(TickDemand::NextFrame);
         }
         GuestTickResult {
-            demand: demand.into(),
+            demand,
             dirty,
             has_overrides: self.hooks_have_publish_overrides(),
         }

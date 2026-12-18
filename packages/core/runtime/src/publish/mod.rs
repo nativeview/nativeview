@@ -13,7 +13,7 @@ mod top_layer;
 pub(crate) use hit::PublishHitOverrides;
 pub(crate) use override_resources::OverrideResources;
 pub(crate) use overrides::PublishOverrideBuffers;
-pub(crate) use scroll_containers::ScrollContainerIndex;
+pub(crate) use scroll_containers::{LayoutEpochs, ScrollContainerIndex};
 pub(crate) use top_layer::TopLayerShadow;
 
 use nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN;
@@ -25,6 +25,21 @@ use nativeview_store::{ChangeSet, NodeStore, TableSlot};
 
 use crate::builder::Timer;
 use crate::state::{PublishedResources, SurfaceState};
+
+/// One frame's publish inputs: the changes it committed and how its layout went.
+#[derive(Clone, Copy)]
+pub(crate) struct PublishFrame<'a> {
+    /// Every change committed since the last publish.
+    pub(crate) changes: &'a ChangeSet,
+    /// Whether any layout pass ran for this frame.
+    pub(crate) laid_out: bool,
+    /// Whether the frame's last layout pass ran (Pass 0's carried sets cover the earlier ones).
+    pub(crate) latest_layout_ran: bool,
+    /// `NV_LAYOUT_FLAG_*` bits reported to layout tick hooks.
+    pub(crate) layout_flags: u32,
+    /// Host frame time; `None` reads the host clock.
+    pub(crate) now_ms: Option<u64>,
+}
 
 /// Returns `true` when `(ptr, count)` is either empty (`count == 0 && ptr.is_null()`) or lies
 /// strictly within `slice` (aligned to `T`).
@@ -293,21 +308,13 @@ impl SurfaceState {
             self.scroll_containers.reset();
             return;
         };
-        let (rects_epoch, box_kinds_epoch, layout_presence_epoch) = (
-            self.delta.rects_epoch,
-            self.delta.box_kinds_epoch,
-            self.delta.layout_presence_epoch,
-        );
+        let epochs = LayoutEpochs {
+            rects: self.delta.rects_epoch,
+            box_kinds: self.delta.box_kinds_epoch,
+            layout_presence: self.delta.layout_presence_epoch,
+        };
         let (_, layout_box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
-        self.scroll_containers.refresh(
-            store,
-            scene,
-            layout_box_kinds,
-            rects_epoch,
-            box_kinds_epoch,
-            layout_presence_epoch,
-            changes,
-        );
+        self.scroll_containers.refresh(store, scene, layout_box_kinds, epochs, changes);
     }
 
     /// Synchronizes the published rects, the exact disjoint dirty / moved / removed sets
@@ -323,27 +330,17 @@ impl SurfaceState {
         now_ms: Option<u64>,
     ) {
         self.pass0_delta_carry.clear();
-        self.publish_scene_with_carry(
-            store,
-            resources,
-            changes,
-            laid_out,
-            laid_out,
-            layout_flags,
-            now_ms,
-        );
+        let frame = PublishFrame { changes, laid_out, latest_layout_ran: laid_out, layout_flags, now_ms };
+        self.publish_scene_with_carry(store, resources, frame);
     }
 
     pub(crate) fn publish_scene_with_carry(
         &mut self,
         store: &NodeStore,
         resources: PublishedResources,
-        changes: &ChangeSet,
-        laid_out: bool,
-        latest_layout_ran: bool,
-        layout_flags: u32,
-        now_ms: Option<u64>,
+        frame: PublishFrame<'_>,
     ) {
+        let PublishFrame { changes, laid_out, latest_layout_ran, layout_flags, now_ms } = frame;
         if self.scene.is_none() {
             self.pass0_delta_carry.clear();
             self.needs_publish = false;

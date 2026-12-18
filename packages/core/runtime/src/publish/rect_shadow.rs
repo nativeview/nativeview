@@ -8,7 +8,7 @@ use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{Position, Responsive};
 
-use super::shadow::{advance_epoch, diff_channel};
+use super::shadow::{diff_channel, EpochStamp};
 use crate::delta::SceneDelta;
 
 /// Reusable grow-only shadow storage for `NvSceneView::rects` with O(prev_active) restore.
@@ -126,8 +126,7 @@ impl RectShadow {
         overrides: &ScenePublishOverrides,
         delta: &mut SceneDelta,
         any_active: bool,
-        override_stamp: &mut Vec<u32>,
-        override_epoch: &mut u32,
+        override_stamp: &mut EpochStamp,
         active_scratch: &mut Vec<NodeId>,
         cur_scratch: &mut Vec<(NodeId, u64)>,
         changed_scratch: &mut Vec<NodeId>,
@@ -147,7 +146,7 @@ impl RectShadow {
         self.cur_stationary.clear();
         if any_active {
             self.prepare(store, delta);
-            let epoch = advance_epoch(override_stamp, override_epoch, cap);
+            let epoch = override_stamp.advance(cap);
             active_scratch.clear();
 
             for entry in &overrides.entries {

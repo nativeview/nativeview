@@ -88,11 +88,8 @@ impl DamageRegion {
         if self.len == 0 {
             return None;
         }
-        let mut acc = self.rects[0];
-        for i in 1..(self.len as usize) {
-            acc = union_rects(acc, self.rects[i]);
-        }
-        Some(acc)
+        let live = &self.rects[..self.len as usize];
+        Some(live[1..].iter().fold(live[0], |acc, &r| union_rects(acc, r)))
     }
 
     /// Collapses this region to full-viewport damage.
@@ -145,8 +142,8 @@ impl DamageRegion {
             self.mark_full(viewport);
             return;
         }
-        for i in 0..(other.len as usize) {
-            self.add_rect_exact(other.rects[i], viewport);
+        for &rect in &other.rects[..other.len as usize] {
+            self.add_rect_exact(rect, viewport);
             if self.full {
                 return;
             }
@@ -203,12 +200,7 @@ impl DamageRegion {
         for a in 0..MAX_DAMAGE_RECTS {
             let ra = self.rects[a];
             let area_a = rect_area(ra);
-            for b in (a + 1)..=MAX_DAMAGE_RECTS {
-                let rb = if b == MAX_DAMAGE_RECTS {
-                    r
-                } else {
-                    self.rects[b]
-                };
+            for (b, &rb) in self.rects.iter().chain([&r]).enumerate().skip(a + 1) {
                 let waste = rect_area(union_rects(ra, rb)) - area_a - rect_area(rb);
                 if waste < best_waste {
                     best_waste = waste;

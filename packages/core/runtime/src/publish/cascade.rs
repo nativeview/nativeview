@@ -14,7 +14,7 @@ use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{prop_written, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{Interaction, Responsive, Transform, Typography, Visual};
 
-use super::shadow::{advance_epoch, patch_row_prop};
+use super::shadow::{patch_row_prop, EpochStamp};
 
 pub(super) const MASK_VISUAL: u8 = 1 << 0;
 pub(super) const MASK_TRANSFORM: u8 = 1 << 1;
@@ -68,8 +68,7 @@ pub(super) fn collect_cascade_nodes(
     scene: &LaidOutScene<DynLayoutEngine>,
     resp_owners: &[NodeId],
     inter_owners: &[NodeId],
-    stamp: &mut Vec<u32>,
-    epoch: &mut u32,
+    stamp: &mut EpochStamp,
     candidates: &mut Vec<NodeId>,
     cascade_nodes: &mut Vec<(NodeId, u8)>,
 ) -> u8 {
@@ -81,7 +80,7 @@ pub(super) fn collect_cascade_nodes(
     }
 
     let cap = store.capacity();
-    let cur_epoch = advance_epoch(stamp, epoch, cap);
+    let cur_epoch = stamp.advance(cap);
 
     if has_tokens {
         for (id, bindings) in store.tokens().iter_bindings() {

@@ -68,6 +68,10 @@ pub struct SceneSyncStats {
     pub scroll_fast_paths: u64,
 }
 
+/// One pending node of the scene-sync tree walk: `(node, parent chunk, inherited hidden,
+/// inherited RTL, inherited dark mode, ancestor changed, parent text)`.
+pub(crate) type WalkFrame = (NodeId, ChunkIdx, bool, bool, bool, bool, Option<ResolvedChunkText>);
+
 /// Renderer-agnostic local-space retained compositor scene.
 #[derive(Debug, Clone)]
 pub struct CompositorScene {
@@ -94,7 +98,7 @@ pub struct CompositorScene {
     pub(crate) last_responsive_epoch: u64,
     pub(crate) last_top_layer_gen: u64,
     pub(crate) stats: SceneSyncStats,
-    pub(crate) walk_scratch: Vec<(NodeId, ChunkIdx, bool, bool, bool, bool, Option<ResolvedChunkText>)>,
+    pub(crate) walk_scratch: Vec<WalkFrame>,
     pub(crate) dirty_nodes_scratch: Vec<NodeId>,
     pub(crate) resort_scopes_scratch: Vec<ScopeIdx>,
     pub(crate) live_epoch_marks: Vec<u64>,

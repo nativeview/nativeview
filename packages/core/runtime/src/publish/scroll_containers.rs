@@ -14,7 +14,7 @@ use nativeview_store::{ChangeSet, NodeSlotTable, NodeStore, NvTable, RowPatchVie
 use nativeview_tables::interaction::conditional_patches;
 use nativeview_tables::tables::{Interaction, Layout, Overflow, Overlay, Responsive, Scroll, Visual};
 
-use super::shadow::advance_epoch;
+use super::shadow::EpochStamp;
 
 const VISUAL_OVERFLOW_MASK: u32 =
     (1u32 << Visual::OVERFLOW_X.word()) | (1u32 << Visual::OVERFLOW_Y.word());
@@ -23,12 +23,21 @@ const LAYOUT_SCROLL_MASK: u32 =
     (1u32 << Layout::DISPLAY.word()) | (1u32 << Layout::DIRECTION.word());
 const INTERACTION_STATE_RULES_MASK: u32 = 1u32 << Interaction::STATE_RULES.word();
 
+/// The published layout epochs ([`crate::delta::SceneDelta`]) a scroll-container refresh keys on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LayoutEpochs {
+    /// Published rects epoch.
+    pub(crate) rects: u64,
+    /// Published box-kind epoch.
+    pub(crate) box_kinds: u64,
+    /// Layout-presence (nodes entering or leaving layout) epoch.
+    pub(crate) layout_presence: u64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ScrollRefreshKey {
     store_id: u64,
-    rects_epoch: u64,
-    box_kinds_epoch: u64,
-    layout_presence_epoch: u64,
+    layout: LayoutEpochs,
     structure_epoch: u64,
     scroll_epoch: u64,
     visual_scroll_epoch: u64,
@@ -43,18 +52,10 @@ struct ScrollRefreshKey {
 
 impl ScrollRefreshKey {
     #[inline]
-    fn of(
-        store: &NodeStore,
-        scene: &LaidOutScene<DynLayoutEngine>,
-        rects_epoch: u64,
-        box_kinds_epoch: u64,
-        layout_presence_epoch: u64,
-    ) -> Self {
+    fn of(store: &NodeStore, scene: &LaidOutScene<DynLayoutEngine>, layout: LayoutEpochs) -> Self {
         Self {
             store_id: store.instance_id(),
-            rects_epoch,
-            box_kinds_epoch,
-            layout_presence_epoch,
+            layout,
             structure_epoch: store.structure_epoch(),
             scroll_epoch: store.table_epoch(Scroll::slot()),
             visual_scroll_epoch: store.table_words_epoch(Visual::slot(), VISUAL_SCROLL_MASK),
@@ -101,8 +102,7 @@ pub(crate) struct ScrollContainerIndex {
     candidates: NodeSlotTable<()>,
     hydrated_store: u64,
     key: Option<ScrollRefreshKey>,
-    stamp: Vec<u32>,
-    stamp_epoch: u32,
+    stamp: EpochStamp,
 }
 
 impl ScrollContainerIndex {
@@ -148,18 +148,10 @@ impl ScrollContainerIndex {
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
         box_kinds: &[u8],
-        rects_epoch: u64,
-        box_kinds_epoch: u64,
-        layout_presence_epoch: u64,
+        epochs: LayoutEpochs,
         changes: Option<&ChangeSet>,
     ) {
-        let key = ScrollRefreshKey::of(
-            store,
-            scene,
-            rects_epoch,
-            box_kinds_epoch,
-            layout_presence_epoch,
-        );
+        let key = ScrollRefreshKey::of(store, scene, epochs);
         if self.hydrated_store == key.store_id && key.store_id != 0 && self.key == Some(key) {
             return;
         }
@@ -227,7 +219,7 @@ impl ScrollContainerIndex {
 
         self.containers.clear();
         let cap = store.capacity();
-        let epoch = advance_epoch(&mut self.stamp, &mut self.stamp_epoch, cap);
+        let epoch = self.stamp.advance(cap);
         let scroll_owners = store.row_owners::<Scroll>();
         for id in scroll_owners
             .iter()

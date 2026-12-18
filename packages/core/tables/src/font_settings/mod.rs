@@ -542,7 +542,7 @@ impl<K: FontSettingKind> FlatResource for FontSettings<K> {
             return false;
         }
         let mut prev: Option<FontTag> = None;
-        for pair in words[1..].chunks_exact(2) {
+        for pair in words[1..].as_chunks::<2>().0 {
             let Some(tag) = FontTag::from_be_u32(pair[0]) else {
                 return false;
             };

@@ -603,6 +603,9 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
 
 /// Direct C ABI export for advertising host compositor animation offload capabilities
 /// (`NvCompositorAnimCaps` bitmask, default `0`).
+///
+/// # Safety
+/// `handle` is null or a live handle returned by `rt_create` that has not been destroyed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_runtime_set_compositor_anim_caps(
     handle: NvRuntimeHandle,

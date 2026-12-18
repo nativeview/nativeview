@@ -44,9 +44,12 @@ pub fn set_scope_activity(scope: ScopeId, activity: ScopeActivity) {
     });
 }
 
+/// A scope's activity hook, collected under the core borrow and run after it is released.
+type ScopeHook = (ScopeId, Rc<RefCell<dyn FnMut()>>);
+
 fn suspend_scope_inner(rt: &Rc<crate::runtime::RuntimeInner>, root: ScopeId) {
     let mut signals: InlineVec<Signal<bool>, 8> = InlineVec::new();
-    let mut hooks: InlineVec<(ScopeId, Rc<RefCell<dyn FnMut()>>), 16> = InlineVec::new();
+    let mut hooks: InlineVec<ScopeHook, 16> = InlineVec::new();
 
     {
         let mut core = rt.core.borrow_mut();
@@ -119,7 +122,7 @@ fn suspend_scope_inner(rt: &Rc<crate::runtime::RuntimeInner>, root: ScopeId) {
 
 fn activate_scope_inner(rt: &Rc<crate::runtime::RuntimeInner>, root: ScopeId) {
     let mut signals: InlineVec<Signal<bool>, 8> = InlineVec::new();
-    let mut hooks: InlineVec<(ScopeId, Rc<RefCell<dyn FnMut()>>), 16> = InlineVec::new();
+    let mut hooks: InlineVec<ScopeHook, 16> = InlineVec::new();
 
     {
         let mut core = rt.core.borrow_mut();

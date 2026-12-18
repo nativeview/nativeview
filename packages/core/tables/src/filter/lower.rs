@@ -142,7 +142,7 @@ impl FilterList {
                 Filter::Dilate { x, y } | Filter::Erode { x, y } if x == 0.0 && y == 0.0 => continue,
                 Filter::Dilate { x, y } => FilterStage::Morphology { erode: false, rx: x, ry: y },
                 Filter::Erode { x, y } => FilterStage::Morphology { erode: true, rx: x, ry: y },
-                Filter::DirectionalBlur { blur, .. } if blur == 0.0 => continue,
+                Filter::DirectionalBlur { blur: 0.0, .. } => continue,
                 Filter::DirectionalBlur { angle, blur } => FilterStage::DirectionalBlur { sigma: blur, angle_deg: angle },
                 _ => {
                     let Some(m) = f.color_matrix().filter(|m| !m.is_identity()) else { continue };

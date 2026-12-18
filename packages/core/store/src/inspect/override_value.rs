@@ -152,13 +152,16 @@ impl OverrideValue {
 }
 
 fn parse_bool(field: &'static str, s: &str) -> Result<OverrideValue, InspectError> {
-    match s.to_ascii_lowercase().as_str() {
-        "true" | "1" | "yes" | "on" => Ok(OverrideValue::Bool(true)),
-        "false" | "0" | "no" | "off" => Ok(OverrideValue::Bool(false)),
-        _ => Err(InspectError::ParseError {
+    let is = |words: [&str; 4]| words.iter().any(|w| s.eq_ignore_ascii_case(w));
+    if is(["true", "1", "yes", "on"]) {
+        Ok(OverrideValue::Bool(true))
+    } else if is(["false", "0", "no", "off"]) {
+        Ok(OverrideValue::Bool(false))
+    } else {
+        Err(InspectError::ParseError {
             field,
             detail: format!("expected bool, got `{s}`"),
-        }),
+        })
     }
 }
 

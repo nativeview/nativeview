@@ -7,6 +7,7 @@
 
 use nativeview_abi::{SurfaceId, NV_LAYOUT_FLAG_SCROLL_ONLY};
 
+use super::PublishFrame;
 use crate::builder::{RuntimeError, Timer};
 use crate::state::{changes_affect_layout, RuntimeInner, MAX_LAYOUT_FEEDBACK_PASSES};
 
@@ -154,11 +155,13 @@ impl RuntimeInner {
             state.publish_scene_with_carry(
                 store,
                 resources,
-                &accumulated_changes,
-                laid_out,
-                latest_layout_ran,
-                layout_flags,
-                Some(now_ms),
+                PublishFrame {
+                    changes: &accumulated_changes,
+                    laid_out,
+                    latest_layout_ran,
+                    layout_flags,
+                    now_ms: Some(now_ms),
+                },
             );
         }
 

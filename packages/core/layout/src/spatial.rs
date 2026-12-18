@@ -5,6 +5,12 @@
 //! [`SpatialGrid2D::rebuild_from_slice`] reuse internal scratch capacities for **0 steady-state
 //! heap allocations**.
 
+/// Axis-aligned bounds `(min_x, min_y, max_x, max_y)`.
+type Aabb = (f32, f32, f32, f32);
+
+/// One grid item: its [`Aabb`] and the value queries yield.
+type SpatialItem<T> = (Aabb, T);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct CellKey(i32, i32);
 
@@ -31,7 +37,7 @@ pub struct SpatialGrid2D<T: Copy> {
     /// grid memory O(N).
     overflow: Vec<T>,
     /// Reusable scratch buffer for single-pass [`Self::rebuild_from_iter`].
-    scratch_items: Vec<((f32, f32, f32, f32), T)>,
+    scratch_items: Vec<SpatialItem<T>>,
     /// Reusable scratch buffer for `(CellKey, T)` sorting during rebuild.
     scratch_pairs: Vec<(CellKey, T)>,
 }
@@ -105,7 +111,7 @@ impl<T: Copy> SpatialGrid2D<T> {
     /// `((min_x, min_y, max_x, max_y), value)` items, reusing internal scratch capacities.
     pub fn rebuild_from_iter<I>(&mut self, items: I)
     where
-        I: IntoIterator<Item = ((f32, f32, f32, f32), T)>,
+        I: IntoIterator<Item = SpatialItem<T>>,
     {
         self.clear();
         let mut scratch = core::mem::take(&mut self.scratch_items);
@@ -117,12 +123,12 @@ impl<T: Copy> SpatialGrid2D<T> {
 
     /// Rebuilds the spatial grid in one deterministic `O(N log N)` pass from a slice of
     /// `((min_x, min_y, max_x, max_y), value)` items, reusing internal scratch capacities.
-    pub fn rebuild_from_slice(&mut self, items: &[((f32, f32, f32, f32), T)]) {
+    pub fn rebuild_from_slice(&mut self, items: &[SpatialItem<T>]) {
         self.clear();
         self.build_from_slice_inner(items);
     }
 
-    fn build_from_slice_inner(&mut self, items: &[((f32, f32, f32, f32), T)]) {
+    fn build_from_slice_inner(&mut self, items: &[SpatialItem<T>]) {
         if items.is_empty() {
             return;
         }

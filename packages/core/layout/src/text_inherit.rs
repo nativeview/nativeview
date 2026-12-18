@@ -123,12 +123,12 @@ pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl Typograp
     if let Some(mode) = src.prop(Typography::TEXT_OVERFLOW) {
         style.text_overflow.mode = mode;
     }
-    if let Some(va) = src.prop(Typography::VERTICAL_ALIGN) {
-        if va.is_script() {
-            style.baseline_shift += va.baseline_shift(parent_font_size);
-            if font_size.is_none() {
-                style.font_size = parent_font_size * VerticalAlign::SCRIPT_FONT_SCALE;
-            }
+    if let Some(va) = src.prop(Typography::VERTICAL_ALIGN)
+        && va.is_script()
+    {
+        style.baseline_shift += va.baseline_shift(parent_font_size);
+        if font_size.is_none() {
+            style.font_size = parent_font_size * VerticalAlign::SCRIPT_FONT_SCALE;
         }
     }
     if let Some(fv) = src.res(Typography::FONT_VARIATIONS) {

@@ -16,7 +16,7 @@ use crate::publish::cascade::{
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
 use crate::publish::shadow::{
-    advance_epoch, empty_table_view, find_table_idx, DenseShadowMode,
+    empty_table_view, find_table_idx, DenseShadowMode,
 };
 
 impl PublishOverrideBuffers {
@@ -44,7 +44,6 @@ impl PublishOverrideBuffers {
             resp_owners,
             inter_owners,
             &mut self.override_stamp,
-            &mut self.override_epoch,
             &mut self.candidates,
             &mut self.cascade_nodes,
         );
@@ -169,7 +168,7 @@ impl PublishOverrideBuffers {
 
         if any_active {
             self.visual.seed_from_store(store);
-            let epoch = advance_epoch(&mut self.override_stamp, &mut self.override_epoch, cap);
+            let epoch = self.override_stamp.advance(cap);
             self.active_scratch.clear();
             let cascade = scene.style_cascade();
 
@@ -227,7 +226,6 @@ impl PublishOverrideBuffers {
             &self.cur_scratch,
             &overrides.settled_visual,
             &mut self.override_stamp,
-            &mut self.override_epoch,
             &mut self.changed_scratch,
             &mut self.settled_scratch,
         );
@@ -287,7 +285,7 @@ impl PublishOverrideBuffers {
                 Channel::Typography => self.typography.seed_from_store::<T>(store),
                 Channel::Visual => unreachable!(),
             }
-            let epoch = advance_epoch(&mut self.override_stamp, &mut self.override_epoch, cap);
+            let epoch = self.override_stamp.advance(cap);
             self.active_scratch.clear();
             let cascade = scene.style_cascade();
 
@@ -371,7 +369,6 @@ impl PublishOverrideBuffers {
             &self.cur_scratch,
             ext_settled,
             &mut self.override_stamp,
-            &mut self.override_epoch,
             &mut self.changed_scratch,
             &mut self.settled_scratch,
         );
