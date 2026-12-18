@@ -21,7 +21,7 @@ const HTTP_WASM =
   process.env.NV_HTTP_WASM ||
   path.join(
     REPO_ROOT,
-    'packages/modules/http/cxx/ffi/target/wasm32-unknown-unknown/debug/nv_http_ffi.wasm',
+    'target/wasm32-unknown-unknown/debug/nativeview_http.wasm',
   );
 
 function resolveTsFile(baseDir, reqRel) {

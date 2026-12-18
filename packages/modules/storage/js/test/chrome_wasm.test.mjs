@@ -21,7 +21,7 @@ const STORAGE_WASM =
   process.env.NV_STORAGE_WASM ||
   path.join(
     REPO_ROOT,
-    'packages/modules/storage/example/cxx/ffi/target/wasm32-unknown-unknown/debug/nv_storage_cxx_example.wasm',
+    'target/wasm32-unknown-unknown/debug/nativeview_storage.wasm',
   );
 
 function resolveTsFile(baseDir, reqRel) {

@@ -44,9 +44,14 @@ pub fn configure_rust_module_cdylib(lib_stem: &str) {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            // OUT_DIR = <target_dir>[/<triple>]/<profile>/build/<pkg>-<hash>/out
+            // Walk up from `OUT_DIR` past the `build` directory to `<target_dir>[/<triple>]/<profile>/`
+            // (handles both classic `build/<pkg>-<hash>/out` and Cargo's `build/<pkg>/<hash>/out`).
             let out_dir = PathBuf::from(env::var_os("OUT_DIR")?);
-            out_dir.ancestors().nth(3).map(PathBuf::from)
+            out_dir
+                .ancestors()
+                .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("build"))
+                .and_then(|p| p.parent())
+                .map(PathBuf::from)
         });
 
     if let Some(dir) = runtime_dir {

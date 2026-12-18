@@ -1,6 +1,5 @@
-// Verifies `nv::hybrid::StorageClient` over `nv::host::RuntimeRouterTransport` backed by live
-// `libnv_runtime` with the real Rust `DirectStorageEngine` WAL registered via
-// `nv_storage_runtime_service_register`.
+// Verifies `nv::hybrid::StorageClient` over `nv::host::RuntimeRouterTransport` backed by the
+// shared `libnv_runtime` and dynamically linked `libnativeview_storage` (auto-registered on load).
 
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/service_transport.hpp>
@@ -8,7 +7,6 @@
 
 #include <cassert>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -16,90 +14,22 @@
 #include <string_view>
 #include <vector>
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
-
 extern "C" {
-int32_t nv_runtime_register_host_ops(uint32_t interface_id, uint64_t schema_hash,
-                                     const void* ops, size_t ops_size);
-uint32_t nv_runtime_unregister_host_ops(uint32_t interface_id, uint64_t schema_hash,
-                                        const void* ops);
-int32_t nv_runtime_register_wire_bridge(uint32_t interface_id, uint64_t schema_hash,
-                                        NvDirectWireBridgeFn bridge_fn);
+int32_t nv_mod_storage_set_data_dir(const uint8_t* ptr, size_t len);
+int32_t nv_mod_storage_reregister_runtime();
+void nv_mod_storage_unregister_runtime();
 }
 
 namespace {
-
-using RegisterStorageFn = void* (*)(void*, void*, const uint8_t*, size_t);
-using UnregisterStorageFn = void (*)(void*, void*);
 
 std::vector<uint8_t> to_bytes(std::string_view s) {
   return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(s.data()),
                               reinterpret_cast<const uint8_t*>(s.data()) + s.size());
 }
 
-std::filesystem::path resolve_storage_dylib() {
-  if (const char* env = std::getenv("NV_STORAGE_DYLIB"); env != nullptr && env[0] != '\0') {
-    return std::filesystem::path(env);
-  }
-  auto cur = std::filesystem::path(__FILE__).parent_path();
-  while (!cur.empty() && cur != cur.parent_path()) {
-    if (std::filesystem::exists(cur / "Cargo.lock")) {
-#if defined(__APPLE__)
-      const char* name = "libnv_storage_cxx_example.dylib";
-#elif defined(_WIN32)
-      const char* name = "nv_storage_cxx_example.dll";
-#else
-      const char* name = "libnv_storage_cxx_example.so";
-#endif
-      return cur / "packages/modules/storage/example/cxx/ffi/target/debug" / name;
-    }
-    cur = cur.parent_path();
-  }
-  return {};
-}
-
 }  // namespace
 
 int main() {
-  const auto lib_path = resolve_storage_dylib();
-  assert(!lib_path.empty() && std::filesystem::exists(lib_path));
-
-#if defined(_WIN32)
-  HMODULE lib = LoadLibraryW(lib_path.c_str());
-  assert(lib != nullptr);
-  auto reg_fn = reinterpret_cast<RegisterStorageFn>(
-      GetProcAddress(lib, "nv_storage_runtime_service_register"));
-  auto unreg_fn = reinterpret_cast<UnregisterStorageFn>(
-      GetProcAddress(lib, "nv_storage_runtime_service_unregister"));
-#else
-  void* lib = dlopen(lib_path.c_str(), RTLD_NOW | RTLD_LOCAL);
-  assert(lib != nullptr);
-  auto reg_fn = reinterpret_cast<RegisterStorageFn>(
-      dlsym(lib, "nv_storage_runtime_service_register"));
-  auto unreg_fn = reinterpret_cast<UnregisterStorageFn>(
-      dlsym(lib, "nv_storage_runtime_service_unregister"));
-#endif
-  assert(reg_fn != nullptr && unreg_fn != nullptr);
-
-  const auto wal_dir =
-      std::filesystem::temp_directory_path() / "nv_cpp_storage_router_test";
-  std::error_code ec;
-  std::filesystem::remove_all(wal_dir, ec);
-  std::filesystem::create_directories(wal_dir, ec);
-  assert(!ec);
-
-  const std::string wal_dir_str = wal_dir.string();
-  void* svc = reg_fn(
-      reinterpret_cast<void*>(&nv_runtime_register_host_ops),
-      reinterpret_cast<void*>(&nv_runtime_register_wire_bridge),
-      reinterpret_cast<const uint8_t*>(wal_dir_str.data()),
-      wal_dir_str.size());
-  assert(svc != nullptr);
-
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   assert(api != nullptr);
   auto session = nv::host::RuntimeSession::create(
@@ -108,6 +38,25 @@ int main() {
 
   auto router = std::make_shared<nv::host::RuntimeRouterTransport>(*session);
   nv::hybrid::StorageClient client(router);
+
+  // 1. Verify load-time auto-registration works immediately with zero manual register calls.
+  const auto auto_key = to_bytes("autoload_key");
+  const auto auto_val = to_bytes("autoload_ok");
+  assert(client.put("autoload_ns", auto_key, auto_val).has_value());
+  auto auto_got = client.get("autoload_ns", auto_key);
+  assert(auto_got.has_value() && auto_got.value().has_value() && auto_got.value().value() == auto_val);
+
+  // 2. Point the auto-registered module at a fresh WAL directory and verify persistence across reopen.
+  const auto wal_dir =
+      std::filesystem::temp_directory_path() / "nv_cpp_storage_router_test";
+  std::error_code ec;
+  std::filesystem::remove_all(wal_dir, ec);
+  std::filesystem::create_directories(wal_dir, ec);
+  assert(!ec);
+
+  const std::string wal_dir_str = wal_dir.string();
+  assert(nv_mod_storage_set_data_dir(
+             reinterpret_cast<const uint8_t*>(wal_dir_str.data()), wal_dir_str.size()) == 0);
 
   const auto key = to_bytes("cpp_router_key");
   const std::vector<uint8_t> val{0x00u, 0xDEu, 0xADu, 0xBEu, 0xEFu, 0x55u};
@@ -125,13 +74,7 @@ int main() {
   assert(bad.error().code() == NV_MOD_INVALID_ARG);
 
   // Reopen fresh DirectStorageEngine on same WAL directory to verify durability through libnv_runtime.
-  unreg_fn(reinterpret_cast<void*>(&nv_runtime_unregister_host_ops), svc);
-  svc = reg_fn(
-      reinterpret_cast<void*>(&nv_runtime_register_host_ops),
-      reinterpret_cast<void*>(&nv_runtime_register_wire_bridge),
-      reinterpret_cast<const uint8_t*>(wal_dir_str.data()),
-      wal_dir_str.size());
-  assert(svc != nullptr);
+  assert(nv_mod_storage_reregister_runtime() == 0);
 
   auto reopened = client.get("cpp_ns", key);
   assert(reopened.has_value() && reopened.value().has_value() && reopened.value().value() == val);
@@ -144,7 +87,7 @@ int main() {
   assert(after_del.has_value() && !after_del.value().has_value());
 
   router->shutdown();
-  unreg_fn(reinterpret_cast<void*>(&nv_runtime_unregister_host_ops), svc);
+  nv_mod_storage_unregister_runtime();
   std::filesystem::remove_all(wal_dir, ec);
 
   std::cout << "storage C++ StorageClient live libnv_runtime tests passed\n";

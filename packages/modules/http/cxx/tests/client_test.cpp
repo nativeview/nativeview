@@ -1,6 +1,6 @@
-// Verifies `nv::hybrid::HttpClient` over `nv::host::RuntimeRouterTransport` backed by live
-// `libnv_runtime` with the real Rust `DirectHttpEngine` registered via
-// `nv_http_runtime_service_register`, executing live HTTP GET/POST against a local TCP server.
+// Verifies `nv::hybrid::HttpClient` over `nv::host::RuntimeRouterTransport` backed by the shared
+// `libnv_runtime` and dynamically linked `libnativeview_http` (auto-registered at library load),
+// executing live HTTP GET/POST against a local TCP server.
 
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/service_transport.hpp>
@@ -13,8 +13,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
-#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -28,37 +26,11 @@
 #include <vector>
 
 extern "C" {
-int32_t nv_runtime_register_host_ops(uint32_t interface_id, uint64_t schema_hash,
-                                     const void* ops, size_t ops_size);
-uint32_t nv_runtime_unregister_host_ops(uint32_t interface_id, uint64_t schema_hash,
-                                        const void* ops);
-int32_t nv_runtime_register_wire_bridge(uint32_t interface_id, uint64_t schema_hash,
-                                        NvDirectWireBridgeFn bridge_fn);
+int32_t nv_mod_http_set_allow_loopback(uint8_t allow);
+void nv_mod_http_unregister_runtime();
 }
 
 namespace {
-
-using RegisterHttpFn = void* (*)(void*, void*, uint8_t);
-using UnregisterHttpFn = void (*)(void*, void*);
-
-std::filesystem::path resolve_http_dylib() {
-  if (const char* env = std::getenv("NV_HTTP_DYLIB"); env != nullptr && env[0] != '\0') {
-    return std::filesystem::path(env);
-  }
-  auto cur = std::filesystem::path(__FILE__).parent_path();
-  while (!cur.empty() && cur != cur.parent_path()) {
-    if (std::filesystem::exists(cur / "Cargo.lock")) {
-#if defined(__APPLE__)
-      const char* name = "libnv_http_ffi.dylib";
-#else
-      const char* name = "libnv_http_ffi.so";
-#endif
-      return cur / "packages/modules/http/cxx/ffi/target/debug" / name;
-    }
-    cur = cur.parent_path();
-  }
-  return {};
-}
 
 class LocalHttpServer {
  public:
@@ -165,21 +137,11 @@ nv::host::Expected<nv::hybrid::HttpResponse, nv::host::DirectError> send_blockin
 }  // namespace
 
 int main() {
-  const auto lib_path = resolve_http_dylib();
-  assert(!lib_path.empty() && std::filesystem::exists(lib_path));
-  void* lib = ::dlopen(lib_path.c_str(), RTLD_NOW | RTLD_LOCAL);
-  assert(lib != nullptr);
-  auto reg_fn = reinterpret_cast<RegisterHttpFn>(::dlsym(lib, "nv_http_runtime_service_register"));
-  auto unreg_fn = reinterpret_cast<UnregisterHttpFn>(::dlsym(lib, "nv_http_runtime_service_unregister"));
-  assert(reg_fn != nullptr && unreg_fn != nullptr);
-
   LocalHttpServer server;
 
-  void* svc = reg_fn(
-      reinterpret_cast<void*>(&nv_runtime_register_host_ops),
-      reinterpret_cast<void*>(&nv_runtime_register_wire_bridge),
-      1u);
-  assert(svc != nullptr);
+  // `libnativeview_http` auto-registered at load time against the shared `libnv_runtime`;
+  // enable loopback HTTP for the local test server.
+  assert(nv_mod_http_set_allow_loopback(1u) == 0);
 
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   assert(api != nullptr);
@@ -228,7 +190,7 @@ int main() {
   assert(!bad_res.has_value());
 
   router->shutdown();
-  unreg_fn(reinterpret_cast<void*>(&nv_runtime_unregister_host_ops), svc);
+  nv_mod_http_unregister_runtime();
 
   std::cout << "http C++ HttpClient live libnv_runtime tests passed\n";
   return 0;

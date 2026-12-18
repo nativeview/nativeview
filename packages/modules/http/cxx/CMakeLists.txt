@@ -18,7 +18,13 @@ target_link_libraries(nv_http_cxx INTERFACE nv::host_cxx)
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
-  include("${NV_REPO_ROOT}/cxx/cmake/NvRuntime.cmake")
+  include("${NV_REPO_ROOT}/cxx/cmake/NvRustModule.cmake")
+  nv_add_rust_module(
+    TARGET nv_http_lib
+    ALIAS nv::http_lib
+    PACKAGE nativeview-http
+    LIB_STEM nativeview_http
+  )
 
   add_executable(nv_http_client_test tests/client_test.cpp)
   if(MSVC)
@@ -26,7 +32,7 @@ if(PROJECT_IS_TOP_LEVEL)
   else()
     target_compile_options(nv_http_client_test PRIVATE -Wall -Wextra -Werror)
   endif()
-  target_link_libraries(nv_http_client_test PRIVATE nv_http_cxx nv::runtime)
+  target_link_libraries(nv_http_client_test PRIVATE nv_http_cxx nv::http_lib nv::runtime_shared)
   if(UNIX AND NOT APPLE)
     target_link_libraries(nv_http_client_test PRIVATE dl pthread)
   endif()

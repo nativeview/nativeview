@@ -362,7 +362,7 @@ function(nv_ensure_runtime_shared)
     return()
   endif()
 
-  get_filename_component(_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   set(NV_RUNTIME_SHARED_PREBUILT_LIB "" CACHE FILEPATH "Optional prebuilt libnv_runtime shared library path")
   set(NV_RUNTIME_SHARED_PREBUILT_IMPLIB "" CACHE FILEPATH "Optional prebuilt nv_runtime import library path (Windows)")
 

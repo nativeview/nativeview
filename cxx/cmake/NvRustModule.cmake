@@ -29,7 +29,7 @@ function(nv_add_rust_module)
     return()
   endif()
 
-  get_filename_component(_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   nv_ensure_runtime_shared()
 
   if(WIN32)
@@ -125,7 +125,7 @@ function(nv_add_rust_module)
         list(APPEND _byproducts "${_implib_path}")
       endif()
       add_custom_target("${ARG_TARGET}_cargo_build"
-        COMMAND "${CMAKE_COMMAND}" -E env ${_cargo_env} "${_cargo_bin}" ${_cargo_args}
+        COMMAND "${CMAKE_COMMAND}" -E env ${_cargo_env} "NV_RUNTIME_LIB_DIR=${_target_prefix}/${_profile}" "${_cargo_bin}" ${_cargo_args}
         WORKING_DIRECTORY "${_repo_root}"
         BYPRODUCTS ${_byproducts}
         COMMENT "Building ${ARG_PACKAGE} shared module (${_lib_name}, ${_profile})"

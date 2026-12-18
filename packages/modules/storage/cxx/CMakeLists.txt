@@ -18,7 +18,13 @@ target_link_libraries(nv_storage_cxx INTERFACE nv::host_cxx)
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
-  include("${NV_REPO_ROOT}/cxx/cmake/NvRuntime.cmake")
+  include("${NV_REPO_ROOT}/cxx/cmake/NvRustModule.cmake")
+  nv_add_rust_module(
+    TARGET nv_storage_lib
+    ALIAS nv::storage_lib
+    PACKAGE nativeview-storage
+    LIB_STEM nativeview_storage
+  )
 
   add_executable(nv_storage_client_test tests/client_test.cpp)
   if(MSVC)
@@ -26,7 +32,7 @@ if(PROJECT_IS_TOP_LEVEL)
   else()
     target_compile_options(nv_storage_client_test PRIVATE -Wall -Wextra -Werror)
   endif()
-  target_link_libraries(nv_storage_client_test PRIVATE nv_storage_cxx nv::runtime)
+  target_link_libraries(nv_storage_client_test PRIVATE nv_storage_cxx nv::storage_lib nv::runtime_shared)
   if(UNIX AND NOT APPLE)
     target_link_libraries(nv_storage_client_test PRIVATE dl)
   endif()

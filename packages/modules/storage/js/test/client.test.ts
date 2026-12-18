@@ -6,12 +6,7 @@ import { dirname, resolve } from 'node:path';
 
 import * as _nv from '@nativeview/host';
 import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
-import {
-  StorageBatch,
-  StorageClient,
-  StorageMethods,
-  type StorageDirectWasmExports,
-} from '../index.ts';
+import { StorageBatch, StorageClient, StorageMethods, loadStorageWasm } from '../index.ts';
 
 class MemoryStorageTransport implements NvServiceTransport {
   private readonly namespaces = new Map<string, Map<string, Uint8Array>>();
@@ -93,27 +88,23 @@ test('StorageClient.fromTransport over mock transport round-trips binary payload
   assert.ok(tx.calls >= 6);
 });
 
-test('StorageClient.fromWasm executes live Rust DirectStorageEngine + StorageBatch in wasm32', async (t) => {
+test('StorageClient.fromWasm + WasmServiceRouter execute live Rust DirectStorageEngine + StorageBatch in wasm32', async (t) => {
   const here = dirname(fileURLToPath(import.meta.url));
   const wasmPath =
     process.env.NV_STORAGE_WASM ||
     resolve(
       here,
-      '../../example/cxx/ffi/target/wasm32-unknown-unknown/debug/nv_storage_cxx_example.wasm',
+      '../../../../../target/wasm32-unknown-unknown/debug/nativeview_storage.wasm',
     );
   if (!existsSync(wasmPath)) {
-    t.skip(`WASM module not built (${wasmPath}); run cargo build --manifest-path packages/modules/storage/example/cxx/ffi/Cargo.toml --target wasm32-unknown-unknown`);
+    t.skip(`WASM module not built (${wasmPath}); run cargo xtask module build storage --target wasm32-unknown-unknown`);
     return;
   }
 
-  const host = new _nv.DirectWasmHost();
-  const wasmBytes = readFileSync(wasmPath);
-  const wasmMod = await WebAssembly.compile(wasmBytes);
-  const instance = await WebAssembly.instantiate(wasmMod, host.imports());
-  const client = StorageClient.fromWasm(
-    instance.exports as unknown as StorageDirectWasmExports,
-    host,
-  );
+  const router = new _nv.WasmServiceRouter();
+  const loaded = await loadStorageWasm(readFileSync(wasmPath), router);
+  const client = loaded.client;
+  const routedClient = StorageClient.fromTransport(router);
 
   try {
     const key = utf8('wasm_key');
@@ -122,6 +113,8 @@ test('StorageClient.fromWasm executes live Rust DirectStorageEngine + StorageBat
     assert.equal(client.get('prefs', key), null);
     client.put('prefs', key, binary);
     assert.deepEqual(client.get('prefs', key), binary);
+    // Shared WasmServiceRouter sees the exact same loaded Rust WASM storage instance.
+    assert.deepEqual(routedClient.get('prefs', key), binary);
     assert.equal(client.get('other_ns', key), null);
 
     // Coalesced multi-op StorageBatch with read-your-own-writes and delete.
@@ -138,7 +131,7 @@ test('StorageClient.fromWasm executes live Rust DirectStorageEngine + StorageBat
     assert.deepEqual(replies.read(tokReadA), utf8('first'));
     assert.equal(replies.read(tokDelA), true);
     assert.equal(replies.read(tokReadAfter), null);
-    assert.deepEqual(client.get('batch_ns', kB), utf8('second'));
+    assert.deepEqual(routedClient.get('batch_ns', kB), utf8('second'));
 
     // Validation error from Rust WAL engine propagates InvalidArg.
     assert.throws(
@@ -146,10 +139,10 @@ test('StorageClient.fromWasm executes live Rust DirectStorageEngine + StorageBat
       (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
     );
 
-    assert.equal(client.delete('prefs', key), true);
+    assert.equal(routedClient.delete('prefs', key), true);
     assert.equal(client.delete('prefs', key), false);
     assert.equal(client.get('prefs', key), null);
   } finally {
-    client.dispose();
+    loaded.dispose();
   }
 });

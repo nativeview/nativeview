@@ -13,7 +13,7 @@ import {
   HttpMethods,
   decodeHttpRequestWire,
   encodeHttpResponseWire,
-  type HttpDirectWasmExports,
+  loadHttpWasm,
   type HttpHeader,
   type HttpResponse,
 } from '../index.ts';
@@ -26,10 +26,6 @@ const METHOD_NAMES: Record<number, string> = {
   [HttpMethod.Delete]: 'DELETE',
   [HttpMethod.Head]: 'HEAD',
 };
-
-interface HttpWasmExportsWithComplete extends HttpDirectWasmExports {
-  nv_http_wasm_complete(requestId: bigint, status: number, respPtr: number, respLen: number): void;
-}
 
 async function startLocalServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   const server = createServer((req, res) => {
@@ -156,83 +152,25 @@ test('HttpClient.fromTransport executes live GET/POST/404 against local HTTP ser
   }
 });
 
-test('HttpClient.fromWasm executes live Rust wasm32 HttpHybrid + fetch() + AbortSignal against local server', async (t) => {
+test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybrid + fetch() + AbortSignal against local server', async (t) => {
   const here = dirname(fileURLToPath(import.meta.url));
   const wasmPath =
     process.env.NV_HTTP_WASM ||
-    resolve(here, '../../cxx/ffi/target/wasm32-unknown-unknown/debug/nv_http_ffi.wasm');
+    resolve(here, '../../../../../target/wasm32-unknown-unknown/debug/nativeview_http.wasm');
   if (!existsSync(wasmPath)) {
-    t.skip(`WASM module not built (${wasmPath}); run cargo build --manifest-path packages/modules/http/cxx/ffi/Cargo.toml --target wasm32-unknown-unknown`);
+    t.skip(`WASM module not built (${wasmPath}); run cargo xtask module build http --target wasm32-unknown-unknown`);
     return;
   }
 
   const srv = await startLocalServer();
   try {
-    const host = new _nv.DirectWasmHost();
-    let wasmExports!: HttpWasmExportsWithComplete;
-    const controllers = new Map<bigint, AbortController>();
-
-    const wasmBytes = readFileSync(wasmPath);
-    const wasmMod = await WebAssembly.compile(wasmBytes);
-    const instance = await WebAssembly.instantiate(wasmMod, {
-      ...host.imports(),
-      nv_http_fetch: {
-        start_fetch(requestId: bigint, reqPtr: number, reqLen: number): number {
-          const slice = new Uint8Array(wasmExports.memory.buffer, reqPtr, reqLen).slice();
-          const r = new _nv.WireReader(slice);
-          const req = decodeHttpRequestWire(r);
-          r.requireEnd();
-          const ac = new AbortController();
-          controllers.set(requestId, ac);
-          void (async () => {
-            try {
-              const res = await fetch(req.url, {
-                method: METHOD_NAMES[req.method] ?? 'GET',
-                headers: req.headers.map((h) => [h.name, h.value] as [string, string]),
-                body:
-                  req.method === HttpMethod.Get || req.method === HttpMethod.Head || req.body.length === 0
-                    ? undefined
-                    : req.body.slice(),
-                signal: ac.signal,
-              });
-              const respHeaders: HttpHeader[] = [];
-              res.headers.forEach((value, name) => respHeaders.push({ name, value }));
-              const body = new Uint8Array(await res.arrayBuffer());
-              const w = new _nv.WireWriter();
-              encodeHttpResponseWire(w, {
-                status: res.status,
-                headers: respHeaders,
-                body,
-                finalUrl: res.url || req.url,
-              });
-              const out = w.toBytes();
-              const ptr = wasmExports.nv_hybrid_alloc(out.byteLength);
-              try {
-                new Uint8Array(wasmExports.memory.buffer, ptr, out.byteLength).set(out);
-                wasmExports.nv_http_wasm_complete(requestId, 0, ptr, out.byteLength);
-              } finally {
-                wasmExports.nv_hybrid_free(ptr, out.byteLength);
-              }
-            } catch {
-              const code = ac.signal.aborted ? _nv.ModStatus.Cancelled : _nv.ModStatus.IoError;
-              wasmExports.nv_http_wasm_complete(requestId, code, 0, 0);
-            } finally {
-              controllers.delete(requestId);
-            }
-          })();
-          return 0;
-        },
-        cancel_fetch(requestId: bigint): void {
-          controllers.get(requestId)?.abort();
-          controllers.delete(requestId);
-        },
-      },
-    });
-    wasmExports = instance.exports as unknown as HttpWasmExportsWithComplete;
-    const client = HttpClient.fromWasm(wasmExports, host);
+    const router = new _nv.WasmServiceRouter();
+    const loaded = await loadHttpWasm(readFileSync(wasmPath), router);
+    const client = loaded.client;
+    const routedClient = HttpClient.fromTransport(router);
 
     try {
-      // 1. Live GET
+      // 1. Live GET via direct WASM client
       const getResp = await client.send({
         method: HttpMethod.Get,
         url: `${srv.baseUrl}/hello`,
@@ -245,8 +183,8 @@ test('HttpClient.fromWasm executes live Rust wasm32 HttpHybrid + fetch() + Abort
       assert.equal(getResp.status, 200);
       assert.equal(_nv.decodeUtf8Strict(getResp.body), 'hello-from-node-http-server');
 
-      // 2. Live POST
-      const postResp = await client.send({
+      // 2. Live POST via shared WasmServiceRouter (`HttpClient.fromTransport(router)`)
+      const postResp = await routedClient.send({
         method: HttpMethod.Post,
         url: `${srv.baseUrl}/echo`,
         headers: [{ name: 'Content-Type', value: 'text/plain' }],
@@ -275,7 +213,7 @@ test('HttpClient.fromWasm executes live Rust wasm32 HttpHybrid + fetch() + Abort
 
       // 4. AbortSignal cancels in-flight fetch via `nv_mod_http_send_cancel`
       const ac = new AbortController();
-      const pending = client.send(
+      const pending = routedClient.send(
         {
           method: HttpMethod.Get,
           url: `${srv.baseUrl}/slow`,
@@ -293,7 +231,7 @@ test('HttpClient.fromWasm executes live Rust wasm32 HttpHybrid + fetch() + Abort
         (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.Cancelled,
       );
     } finally {
-      client.dispose();
+      loaded.dispose();
     }
   } finally {
     await srv.close();
