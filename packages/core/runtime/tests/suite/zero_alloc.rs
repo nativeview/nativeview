@@ -854,3 +854,188 @@ fn touch_scroll_and_long_press_tick_ex_are_zero_alloc() {
     });
     assert_eq!(lp_allocs, 0, "steady-state long-press arm/fire tick_ex must perform 0 heap allocations");
 }
+
+#[test]
+fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use nativeview_abi::{
+        HostRequestId, NvHostStatus, NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW,
+    };
+    use nativeview_host_services::{
+        CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ResponseBuf,
+        ServiceError,
+    };
+
+    const SVC: u32 = 0x5200;
+    struct Echo;
+    impl HostServiceHandler for Echo {
+        fn service_id(&self) -> u32 {
+            SVC
+        }
+        fn handle(
+            &self,
+            method_id: u32,
+            _request_id: u64,
+            request: &[u8],
+            _sink: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            match method_id {
+                1 => Ok(HandlerReply::ready(ResponseBuf::from_slice_or_vec(request))),
+                2 => Ok(HandlerReply::Pending),
+                _ => Err(ServiceError::Unsupported),
+            }
+        }
+    }
+
+    unsafe extern "C" fn on_done(
+        ctx: *mut c_void,
+        _req_id: HostRequestId,
+        _status: i32,
+        _payload: NvBufferSlice,
+    ) {
+        let count = unsafe { &*(ctx.cast::<AtomicUsize>()) };
+        count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    unsafe extern "C" fn on_event(
+        ctx: *mut c_void,
+        _svc: HostServiceId,
+        _ev: u32,
+        _flags: u32,
+        _payload: NvBufferSlice,
+    ) {
+        let count = unsafe { &*(ctx.cast::<AtomicUsize>()) };
+        count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    let (_, probe) = count_allocs(|| black_box(Vec::<u8>::with_capacity(64)));
+    assert!(probe >= 1, "CountingAlloc positive probe must observe >= 1 allocation");
+
+    let mut rt = RuntimeBuilder::new().headless(true).build();
+    let reg = Arc::new(HostServiceRegistry::new().with_handler(Echo));
+    rt.set_host_provider(Some(reg)).expect("set provider");
+
+    let done_count = AtomicUsize::new(0);
+    let done_ptr = (&done_count as *const AtomicUsize).cast_mut().cast::<c_void>();
+    let ev_count = AtomicUsize::new(0);
+    let ev_ptr = (&ev_count as *const AtomicUsize).cast_mut().cast::<c_void>();
+    rt.set_host_event_callback(Some(on_event), ev_ptr)
+        .expect("set event cb");
+
+    let req = b"zero-alloc-msg";
+    let mut out = [0u8; 64];
+    let mut out_len = 0usize;
+    let mut req_id = HostRequestId(0);
+    let kb_payload = [0u8; 8];
+
+    // Warm once so locks/TLS are primed.
+    let rc = unsafe {
+        rt.invoke_host_service(
+            1,
+            HostServiceId(SVC),
+            1,
+            NvBufferSlice::from_slice(req),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Ok.as_i32());
+    rt.push_host_event(
+        HostServiceId(SERVICE_WINDOW),
+        NV_EVENT_WINDOW_KEYBOARD_INSETS,
+        &kb_payload,
+    )
+    .expect("warm push");
+
+    // 1. Steady-state sync invoke: 0 allocations.
+    let (_, sync_allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            let rc = unsafe {
+                rt.invoke_host_service(
+                    1,
+                    HostServiceId(SVC),
+                    1,
+                    NvBufferSlice::from_slice(req),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(rc, NvHostStatus::Ok.as_i32());
+            assert_eq!(out_len, req.len());
+        }
+    });
+    assert_eq!(sync_allocs, 0, "steady-state host_invoke sync must perform 0 heap allocations");
+
+    // 2. Steady-state async invoke + completion + cancel: 0 allocations.
+    let (_, async_allocs) = count_allocs(|| {
+        for _ in 0..32 {
+            let rc = unsafe {
+                rt.invoke_host_service(
+                    7,
+                    HostServiceId(SVC),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(on_done),
+                    done_ptr,
+                )
+            };
+            assert_eq!(rc, NvHostStatus::Pending.as_i32());
+            assert!(rt
+                .complete_host_request(req_id, NvHostStatus::Ok, req)
+                .expect("complete"));
+
+            let rc = unsafe {
+                rt.invoke_host_service(
+                    7,
+                    HostServiceId(SVC),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(on_done),
+                    done_ptr,
+                )
+            };
+            assert_eq!(rc, NvHostStatus::Pending.as_i32());
+            assert_eq!(rt.cancel_host_request(7, req_id), 1);
+        }
+    });
+    assert_eq!(
+        async_allocs, 0,
+        "steady-state host_invoke async complete/cancel must perform 0 heap allocations"
+    );
+    assert_eq!(done_count.load(Ordering::Relaxed), 64);
+
+    // 3. Steady-state event observer dispatch on latched event: 0 allocations.
+    let before = ev_count.load(Ordering::Relaxed);
+    let (_, ev_allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            rt.push_host_event(
+                HostServiceId(SERVICE_WINDOW),
+                NV_EVENT_WINDOW_KEYBOARD_INSETS,
+                &kb_payload,
+            )
+            .expect("push");
+        }
+    });
+    assert_eq!(ev_allocs, 0, "steady-state host event observer must perform 0 heap allocations");
+    assert_eq!(ev_count.load(Ordering::Relaxed) - before, 64);
+
+    rt.set_host_event_callback(None, std::ptr::null_mut())
+        .expect("clear event cb");
+}

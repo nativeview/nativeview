@@ -58,6 +58,13 @@ struct JavaHostBridge {
   void release(JNIEnv* env) noexcept;
 };
 
+/// A Java `NativeRuntime.HostEventListener` held as a `GlobalRef` with resolved method.
+struct JavaHostEventListener {
+  jobject target = nullptr;
+  jmethodID on_event_method = nullptr;
+  void release(JNIEnv* env) noexcept;
+};
+
 struct AndroidSurface;
 
 /// A per-table Java `NativeRuntime.LeafMeasurer` held as a `GlobalRef` with resolved method.
@@ -94,6 +101,7 @@ struct AndroidSurface {
   JavaCallback wake;
   JavaCallback intrinsic_size_invalidated;
   JavaHostBridge host_bridge;
+  JavaHostEventListener host_event_listener;
   std::string last_error;
 };
 

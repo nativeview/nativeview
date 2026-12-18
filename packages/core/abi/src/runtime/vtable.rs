@@ -7,10 +7,11 @@ use core::ffi::c_void;
 use nativeview_abi_macros::NvAbi;
 
 use super::{
-    NvGestureSettings, NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle,
-    NvRuntimeHitTestParagraphFn, NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureLeafFn,
-    NvRuntimeMeasureParagraphFn, NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure,
-    NvTickHookVtable, NvTickOutcome,
+    NvGestureSettings, NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvModuleHandle,
+    NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
+    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn,
+    NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickHookVtable,
+    NvTickOutcome,
 };
 use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
@@ -388,6 +389,42 @@ pub struct NvRuntimeApi {
     /// keeping CPU publish overrides unchanged until a host opts in) to every registered
     /// `FrameTickHook`.
     pub set_compositor_anim_caps: unsafe extern "C" fn(handle: NvRuntimeHandle, caps: u32) -> i32,
+    /// Any thread; invokes a host/runtime service `(service_id, method_id, request)` from the host
+    /// side through `RuntimeHostRouter` (falling back to registered `DirectHostRegistry` wire
+    /// bridges when no router backend handles `service_id`). Returns an `NvHostStatus` code:
+    /// `NV_HOST_OK` (synchronous reply in `out_buf`/`*out_len`), `NV_HOST_BUFFER_TOO_SMALL`
+    /// (required bytes in `*out_len`), `NV_HOST_PENDING` (`*out_request_id` set and `on_complete`
+    /// fires at most once on completion or cancellation), or a negative `NvHostStatus`. `owner_tag`
+    /// isolates caller generations for cancellation.
+    pub invoke_host_service: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        owner_tag: u64,
+        service_id: HostServiceId,
+        method_id: u32,
+        request: NvBufferSlice,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
+        out_request_id: *mut HostRequestId,
+        on_complete: Option<NvHostInvokeCompleteFn>,
+        complete_ctx: *mut c_void,
+    ) -> i32,
+    /// Any thread; cancels an in-flight host-side request (`request_id != 0`, matching `owner_tag`
+    /// when `owner_tag != 0`) or every in-flight host-side request belonging to `owner_tag`
+    /// (`request_id == 0`, `owner_tag != 0`), firing each cancelled slot's `on_complete` with
+    /// `NV_HOST_CANCELLED` outside internal locks. Returns the number of cancelled requests.
+    pub cancel_host_request: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        owner_tag: u64,
+        request_id: HostRequestId,
+    ) -> u32,
+    /// Any thread; installs (NULL clears and drains cross-thread calls) a host-side event observer
+    /// callback receiving push events from `push_host_event` and `DirectEventHub`.
+    pub set_host_event_callback: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        cb: Option<NvHostEventCallbackFn>,
+        ctx: *mut c_void,
+    ) -> i32,
 }
 
 impl NvRuntimeApi {

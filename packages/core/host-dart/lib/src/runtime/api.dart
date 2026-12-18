@@ -134,6 +134,9 @@ final class RuntimeApi {
         addTickHook = vtable.ref.addTickHook.asFunction(),
         removeTickHook = vtable.ref.removeTickHook.asFunction(),
         setLeafMeasurer = vtable.ref.setLeafMeasurer.asFunction(),
+        invokeHostService = vtable.ref.invokeHostService.asFunction(),
+        cancelHostRequest = vtable.ref.cancelHostRequest.asFunction(),
+        setHostEventCallback = vtable.ref.setHostEventCallback.asFunction(),
         boxShapeResolve = library.lookupFunction<NvBoxShapeResolveNative, NvBoxShapeResolveDart>(
           'nv_box_shape_resolve',
         ),
@@ -242,6 +245,9 @@ final class RuntimeApi {
   final NvRuntimeAddTickHookDart addTickHook;
   final NvRuntimeRemoveTickHookDart removeTickHook;
   final NvRuntimeSetLeafMeasurerDart setLeafMeasurer;
+  final NvRuntimeInvokeHostServiceDart invokeHostService;
+  final NvRuntimeCancelHostRequestDart cancelHostRequest;
+  final NvRuntimeSetHostEventCallbackDart setHostEventCallback;
   final NvBoxShapeResolveDart boxShapeResolve;
   final NvBoxShapeContainsPointDart boxShapeContainsPoint;
 

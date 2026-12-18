@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
 
-use nativeview_abi::NvHostCallbacks;
+use nativeview_abi::{NvHostCallbacks, NvHostEventCallbackFn};
 
 use super::HostRouterShared;
 
@@ -226,20 +226,20 @@ fn current_thread_slot_count(addr: usize) -> usize {
 }
 
 /// Ref-counted host C-callback slot supporting lock-free hot entry, same-thread re-entrant
-/// `set_callbacks` replacement without self-deadlock, and synchronous cross-thread drain on
-/// `set_callbacks(None)` / `destroy` so hosts can safely free `callbacks.host_ctx`.
-pub(super) struct CallbacksSlot {
-    callbacks: NvHostCallbacks,
+/// replacement without self-deadlock, and synchronous cross-thread drain on clear/destroy so hosts
+/// can safely free callback context pointers.
+pub(super) struct DrainingSlot<T: Copy> {
+    value: T,
     in_flight: AtomicUsize,
     waiters: AtomicUsize,
     drain_mu: Mutex<()>,
     drain_cv: Condvar,
 }
 
-impl CallbacksSlot {
-    pub(super) fn new(callbacks: NvHostCallbacks) -> Arc<Self> {
+impl<T: Copy> DrainingSlot<T> {
+    pub(super) fn new(value: T) -> Arc<Self> {
         Arc::new(Self {
-            callbacks,
+            value,
             in_flight: AtomicUsize::new(0),
             waiters: AtomicUsize::new(0),
             drain_mu: Mutex::new(()),
@@ -247,15 +247,15 @@ impl CallbacksSlot {
         })
     }
 
-    /// Registers an active call on this slot BEFORE releasing `backend.read()`.
+    /// Registers an active call on this slot BEFORE releasing the owning `RwLock` read guard.
     #[inline]
-    pub(super) fn enter(self: &Arc<Self>) -> SlotCallGuard {
+    pub(super) fn enter(self: &Arc<Self>) -> DrainingSlotGuard<T> {
         self.in_flight.fetch_add(1, Ordering::SeqCst);
         let addr = Arc::as_ptr(self) as usize;
         let tls_tracked = ACTIVE_CB_SLOTS
             .try_with(|cell| cell.borrow_mut().inc(addr))
             .is_ok();
-        SlotCallGuard {
+        DrainingSlotGuard {
             slot: Arc::clone(self),
             addr,
             tls_tracked,
@@ -279,20 +279,20 @@ impl CallbacksSlot {
     }
 }
 
-pub(super) struct SlotCallGuard {
-    slot: Arc<CallbacksSlot>,
+pub(super) struct DrainingSlotGuard<T: Copy> {
+    slot: Arc<DrainingSlot<T>>,
     addr: usize,
     tls_tracked: bool,
 }
 
-impl SlotCallGuard {
+impl<T: Copy> DrainingSlotGuard<T> {
     #[inline]
-    pub(super) fn callbacks(&self) -> NvHostCallbacks {
-        self.slot.callbacks
+    pub(super) fn value(&self) -> T {
+        self.slot.value
     }
 }
 
-impl Drop for SlotCallGuard {
+impl<T: Copy> Drop for DrainingSlotGuard<T> {
     fn drop(&mut self) {
         if self.tls_tracked {
             let _ = ACTIVE_CB_SLOTS.try_with(|cell| cell.borrow_mut().dec(self.addr));
@@ -304,4 +304,28 @@ impl Drop for SlotCallGuard {
         }
     }
 }
+
+pub(super) type CallbacksSlot = DrainingSlot<NvHostCallbacks>;
+pub(super) type SlotCallGuard = DrainingSlotGuard<NvHostCallbacks>;
+
+impl SlotCallGuard {
+    #[inline]
+    pub(super) fn callbacks(&self) -> NvHostCallbacks {
+        self.value()
+    }
+}
+
+/// Host-side event observer callback + opaque context stored in a [`DrainingSlot`].
+#[derive(Clone, Copy)]
+pub(super) struct HostEventObserver {
+    pub(super) cb: NvHostEventCallbackFn,
+    pub(super) ctx: *mut c_void,
+}
+
+// SAFETY: Host contract guarantees `cb(ctx, ...)` is thread-safe and valid until cleared & drained.
+unsafe impl Send for HostEventObserver {}
+// SAFETY: Host contract guarantees `cb(ctx, ...)` is thread-safe and valid until cleared & drained.
+unsafe impl Sync for HostEventObserver {}
+
+pub(super) type EventObserverSlot = DrainingSlot<HostEventObserver>;
 

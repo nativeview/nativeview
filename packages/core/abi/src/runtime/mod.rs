@@ -23,6 +23,8 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nativeview_abi_macros::{NvAbi, ReprEnum};
 
+use crate::ffi::NvBufferSlice;
+use crate::host::{HostRequestId, HostServiceId};
 use crate::id::NodeId;
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiAliasDescriptor,
@@ -110,7 +112,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 22;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 23;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -268,6 +270,27 @@ nativeview_abi_macros::abi_callbacks! {
     /// Intrinsic-size-invalidated callback; owner thread, invoked outside internal locks after
     /// layout-affecting commits.
     pub type NvRuntimeIntrinsicSizeInvalidatedFn = unsafe extern "C" fn(ctx: *mut c_void);
+
+    /// Asynchronous completion callback for host-side `invoke_host_service` calls; may fire on
+    /// any thread (including inline before `invoke_host_service` returns) at most once.
+    /// `payload` is borrowed only for the duration of this callback.
+    pub type NvHostInvokeCompleteFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        request_id: HostRequestId,
+        status: i32,
+        payload: NvBufferSlice,
+    );
+
+    /// Host-side event observer callback installed via `set_host_event_callback`; may fire on
+    /// any thread for `push_host_event` and `DirectEventHub` events. `payload` is borrowed only
+    /// for the duration of this callback.
+    pub type NvHostEventCallbackFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: NvBufferSlice,
+    );
 }
 
 

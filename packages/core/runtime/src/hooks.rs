@@ -398,6 +398,75 @@ impl SurfaceRuntime {
         Ok(())
     }
 
+    /// Invokes a host/runtime service from the host side through this surface's
+    /// [`RuntimeHostRouter`] (or a registered Direct-FFI wire bridge when no router backend handles
+    /// `service_id`).
+    ///
+    /// # Safety
+    /// `request`, `out_buf`, `out_len`, `out_request_id`, and `(on_complete, complete_ctx)` must
+    /// satisfy the `NvRuntimeApi::invoke_host_service` C ABI contract.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn invoke_host_service(
+        &self,
+        owner_tag: u64,
+        service_id: HostServiceId,
+        method_id: u32,
+        request: nativeview_abi::NvBufferSlice,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
+        out_request_id: *mut HostRequestId,
+        on_complete: Option<nativeview_abi::NvHostInvokeCompleteFn>,
+        complete_ctx: *mut std::ffi::c_void,
+    ) -> i32 {
+        if self.check_not_poisoned().is_err() {
+            return NvHostStatus::Cancelled.as_i32();
+        }
+        let surface_token = self
+            .direct_surface_token()
+            .unwrap_or(nativeview_abi::SurfaceToken::NULL);
+        // SAFETY: Forwarded caller contract.
+        unsafe {
+            self.core.host_router.invoke_from_host(
+                owner_tag,
+                service_id,
+                method_id,
+                request,
+                out_buf,
+                out_cap,
+                out_len,
+                out_request_id,
+                on_complete,
+                complete_ctx,
+                surface_token,
+            )
+        }
+    }
+
+    /// Cancels a single host-side request (`request_id != 0`, matching `owner_tag`) or every
+    /// host-side request for `owner_tag` (`request_id == 0`, `owner_tag != 0`).
+    pub fn cancel_host_request(&self, owner_tag: u64, request_id: HostRequestId) -> u32 {
+        if self.check_not_poisoned().is_err() {
+            return 0;
+        }
+        self.core
+            .host_router
+            .cancel_host_request(owner_tag, request_id)
+    }
+
+    /// Installs or clears the host-side event observer callback on this surface's router.
+    pub fn set_host_event_callback(
+        &self,
+        cb: Option<nativeview_abi::NvHostEventCallbackFn>,
+        ctx: *mut std::ffi::c_void,
+    ) -> Result<(), RuntimeError> {
+        self.check_not_poisoned()?;
+        self.core
+            .host_router
+            .set_event_observer(Some(self.core.surface_id), cb, ctx);
+        Ok(())
+    }
+
     /// Forwards one Tier-1 hot patch to the app. `Ok(true)` when the app needs a re-render.
     pub fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, RuntimeError> {
         self.apply_hot_patch_shared(patch)

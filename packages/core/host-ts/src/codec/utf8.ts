@@ -8,6 +8,19 @@ import { BinCodecError } from './bin.ts';
 /** Strict like Rust `str::from_utf8`; `ignoreBOM` keeps a leading U+FEFF instead of stripping it. */
 export const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+const UTF8_ENCODER = new TextEncoder();
+
+/** Encodes a well-formed JS string to UTF-8 bytes, rejecting lone surrogates. */
+export function encodeUtf8Strict(s: string): Uint8Array {
+  requireWellFormed(s);
+  return UTF8_ENCODER.encode(s);
+}
+
+/** Decodes strict UTF-8 bytes to a JS string while preserving any leading U+FEFF BOM. */
+export function decodeUtf8Strict(b: Uint8Array): string {
+  return UTF8_DECODER.decode(b);
+}
+
 /** Strict validation of `b[start .. end)` without decoding. */
 export function isValidUtf8(b: Uint8Array, start = 0, end = b.length): boolean {
   if (!(Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= b.length)) {

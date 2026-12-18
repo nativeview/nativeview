@@ -6,6 +6,7 @@
 export * from './codecs.ts';
 export * from './runtime/direct_hybrid.ts';
 export * from './runtime/direct_wasm.ts';
+export * from './runtime/service_transport.ts';
 export * from './runtime/event_batch.ts';
 export * from './generated/nv_abi.generated.ts';
 export * from './generated/nv_tables.generated.ts';

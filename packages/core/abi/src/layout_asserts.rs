@@ -439,6 +439,6 @@ const _: () = {
     assert!(align_of::<NvVideoFrame>() == 8);
     assert!(size_of::<crate::runtime::NvLeafMeasureInput>() == 96);
     assert!(align_of::<crate::runtime::NvLeafMeasureInput>() == 8);
-    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 60 * 8);
+    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 63 * 8);
     assert!(align_of::<crate::runtime::NvRuntimeApi>() == 8);
 };

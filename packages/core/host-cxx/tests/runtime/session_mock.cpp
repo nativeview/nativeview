@@ -266,6 +266,17 @@ void test_scene_reader_and_session_mock() {
     return NV_RUNTIME_OK;
   };
   mock_api.set_compositor_anim_caps = [](NvRuntimeHandle, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
+  mock_api.invoke_host_service = [](NvRuntimeHandle, uint64_t, uint32_t, uint32_t, NvBufferSlice,
+                                    uint8_t*, size_t, size_t* out_len, uint64_t* out_req_id,
+                                    NvHostInvokeCompleteFn, void*) -> int32_t {
+    if (out_len != nullptr) *out_len = 0u;
+    if (out_req_id != nullptr) *out_req_id = 0u;
+    return NV_HOST_OK;
+  };
+  mock_api.cancel_host_request = [](NvRuntimeHandle, uint64_t, uint64_t) -> uint32_t { return 0u; };
+  mock_api.set_host_event_callback = [](NvRuntimeHandle, NvHostEventCallbackFn, void*) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);

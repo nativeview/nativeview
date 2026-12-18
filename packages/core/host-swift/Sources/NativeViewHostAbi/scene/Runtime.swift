@@ -182,6 +182,13 @@ public final class SceneRuntime: @unchecked Sendable {
         a.add_tick_hook = { _, _, _, outId in outId?.pointee = 1; return 0 }
         a.remove_tick_hook = { _, _ in 0 }
         a.set_leaf_measurer = { _, _, _, _ in 0 }
+        a.invoke_host_service = { _, _, _, _, _, _, _, outLen, outReqId, _, _ in
+            outLen?.pointee = 0
+            outReqId?.pointee = 0
+            return 0
+        }
+        a.cancel_host_request = { _, _, _ in 0 }
+        a.set_host_event_callback = { _, _, _ in 0 }
         a.notify_memory_pressure = { _, _, outReport in
             outReport?.pointee = NvMemoryTrimReport()
             return 0

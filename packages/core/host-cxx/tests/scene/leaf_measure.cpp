@@ -325,6 +325,12 @@ NvRuntimeApi make_binder_mock_api() {
     return NV_RUNTIME_OK;
   };
   api.set_compositor_anim_caps = [](NvRuntimeHandle, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
+  api.invoke_host_service = [](NvRuntimeHandle, uint64_t, uint32_t, uint32_t, NvBufferSlice, uint8_t*, size_t, size_t*,
+                               uint64_t*, NvHostInvokeCompleteFn, void*) -> int32_t {
+    return NV_HOST_UNSUPPORTED;
+  };
+  api.cancel_host_request = [](NvRuntimeHandle, uint64_t, uint64_t) -> uint32_t { return 0u; };
+  api.set_host_event_callback = [](NvRuntimeHandle, NvHostEventCallbackFn, void*) -> int32_t { return NV_RUNTIME_OK; };
   return api;
 }
 

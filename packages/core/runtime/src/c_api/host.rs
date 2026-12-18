@@ -6,12 +6,12 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostStatus,
-    NvRuntimeHandle, NvRuntimeIntrinsicSizeInvalidatedFn, NvSizeConstraints, NvSurfaceMeasure,
-    SurfaceToken,
+    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostEventCallbackFn,
+    NvHostInvokeCompleteFn, NvHostStatus, NvRuntimeHandle, NvRuntimeIntrinsicSizeInvalidatedFn,
+    NvSizeConstraints, NvSurfaceMeasure, SurfaceToken,
 };
 
-use super::{host_bytes, required, with_runtime, SendPtr};
+use super::{borrow_runtime, host_bytes, required, runtime_catch_unwind, with_runtime, SendPtr};
 use crate::builder::RuntimeError;
 
 pub(super) unsafe extern "C" fn rt_measure_surface(
@@ -132,5 +132,72 @@ pub(super) unsafe extern "C" fn rt_direct_surface_token(
         // SAFETY: `out` is a non-null aligned caller out slot.
         unsafe { out.write(token) };
         Ok(())
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe extern "C" fn rt_invoke_host_service(
+    handle: NvRuntimeHandle,
+    owner_tag: u64,
+    service_id: HostServiceId,
+    method_id: u32,
+    request: NvBufferSlice,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+    out_request_id: *mut HostRequestId,
+    on_complete: Option<NvHostInvokeCompleteFn>,
+    complete_ctx: *mut c_void,
+) -> i32 {
+    runtime_catch_unwind(
+        "nv_runtime::invoke_host_service",
+        NvHostStatus::InternalError.as_i32(),
+        || {
+            // SAFETY: Caller passes a live `rt_create` handle or null (rejected here).
+            let Some(rt) = (unsafe { borrow_runtime(handle) }) else {
+                if !out_len.is_null() {
+                    // SAFETY: Caller supplied a writable `out_len` pointer.
+                    unsafe { *out_len = 0 };
+                }
+                return NvHostStatus::InvalidArg.as_i32();
+            };
+            // SAFETY: Forwarded caller contract for `request`, out pointers, and completion target.
+            unsafe {
+                rt.invoke_host_service(
+                    owner_tag,
+                    service_id,
+                    method_id,
+                    request,
+                    out_buf,
+                    out_cap,
+                    out_len,
+                    out_request_id,
+                    on_complete,
+                    complete_ctx,
+                )
+            }
+        },
+    )
+}
+
+pub(super) unsafe extern "C" fn rt_cancel_host_request(
+    handle: NvRuntimeHandle,
+    owner_tag: u64,
+    request_id: HostRequestId,
+) -> u32 {
+    runtime_catch_unwind("nv_runtime::cancel_host_request", 0, || {
+        // SAFETY: Caller passes a live `rt_create` handle or null.
+        unsafe { borrow_runtime(handle) }
+            .map_or(0, |rt| rt.cancel_host_request(owner_tag, request_id))
+    })
+}
+
+pub(super) unsafe extern "C" fn rt_set_host_event_callback(
+    handle: NvRuntimeHandle,
+    cb: Option<NvHostEventCallbackFn>,
+    ctx: *mut c_void,
+) -> i32 {
+    with_runtime("nv_runtime::set_host_event_callback", handle, |rt| {
+        rt.set_host_event_callback(cb, ctx)
     })
 }

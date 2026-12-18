@@ -90,7 +90,7 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 101);
+    assert_eq!(core.consts.len(), 121);
     assert!(core
         .consts
         .iter()
@@ -228,7 +228,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 178);
+    assert_eq!(rt.consts.len(), 181);
     assert!(rt
         .consts
         .iter()
@@ -242,9 +242,9 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         alias_names,
         ["NvRuntimeHandle", "NvModuleHandle", "NvOverlayFlags", "NvOverlayLayer"]
     );
-    assert_eq!(rt.callbacks.len(), 27);
+    assert_eq!(rt.callbacks.len(), 29);
     assert_eq!(rt.enums.len(), 2);
-    assert_eq!(rt.records.len(), 27);
+    assert_eq!(rt.records.len(), 29);
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 128
@@ -282,13 +282,16 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 60);
+    assert_eq!(rt.vtables[0].methods.len(), 63);
     assert_eq!(rt.vtables[0].methods[54].name, "set_gesture_settings");
     assert_eq!(rt.vtables[0].methods[55].name, "set_reduced_motion");
     assert_eq!(rt.vtables[0].methods[56].name, "add_tick_hook");
     assert_eq!(rt.vtables[0].methods[57].name, "remove_tick_hook");
     assert_eq!(rt.vtables[0].methods[58].name, "set_leaf_measurer");
     assert_eq!(rt.vtables[0].methods[59].name, "set_compositor_anim_caps");
+    assert_eq!(rt.vtables[0].methods[60].name, "invoke_host_service");
+    assert_eq!(rt.vtables[0].methods[61].name, "cancel_host_request");
+    assert_eq!(rt.vtables[0].methods[62].name, "set_host_event_callback");
 
     assert_eq!(
         <NodeId as NvSchema>::ITEM,

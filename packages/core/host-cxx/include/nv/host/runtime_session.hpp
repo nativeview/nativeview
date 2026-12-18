@@ -492,6 +492,37 @@ class RuntimeSession {
         api_->publish_host_channel(handle_, channel_id, flags, buffer_slice(payload)));
   }
 
+  /// Invokes a host/runtime service from the host side through `RuntimeHostRouter` (or registered
+  /// Direct-FFI wire bridges when no router backend handles `service_id`). Returns an `NvHostStatus`.
+  [[nodiscard]] int32_t invoke_host_service(
+      uint64_t owner_tag, uint32_t service_id, uint32_t method_id,
+      std::span<const uint8_t> request, std::span<uint8_t> out_buf, size_t* out_len,
+      uint64_t* out_request_id = nullptr, NvHostInvokeCompleteFn on_complete = nullptr,
+      void* complete_ctx = nullptr) const noexcept {
+    if (!valid()) return NV_HOST_INVALID_ARG;
+    return api_->invoke_host_service(
+        handle_, owner_tag, service_id, method_id, buffer_slice(request),
+        out_buf.empty() ? nullptr : out_buf.data(), out_buf.size(), out_len, out_request_id,
+        on_complete, complete_ctx);
+  }
+
+  /// Cancels a single host-side request (`request_id != 0`, matching `owner_tag`) or every
+  /// in-flight host-side request for `owner_tag` (`request_id == 0`, `owner_tag != 0`).
+  [[nodiscard]] uint32_t cancel_host_request(uint64_t owner_tag, uint64_t request_id) const noexcept {
+    if (!valid()) return 0u;
+    return api_->cancel_host_request(handle_, owner_tag, request_id);
+  }
+
+  /// Installs or clears (`nullptr`) a host-side event observer callback receiving push events.
+  [[nodiscard]] NvRuntimeStatus set_host_event_callback(NvHostEventCallbackFn cb, void* ctx) const noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(api_->set_host_event_callback(handle_, cb, ctx));
+  }
+
+  [[nodiscard]] NvRuntimeStatus clear_host_event_callback() const noexcept {
+    return set_host_event_callback(nullptr, nullptr);
+  }
+
   /// Registers a `NvMod<Name>HostOps` table in the non-reloaded global direct host registry.
   [[nodiscard]] int32_t register_host_ops(NvInterfaceId interface_id, uint64_t schema_hash,
                                           const void* ops, size_t ops_size) const noexcept {

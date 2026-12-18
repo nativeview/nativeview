@@ -1,0 +1,472 @@
+//! Phase 1 contract tests for host-side `invoke_host_service`, `cancel_host_request`, and
+//! `set_host_event_callback` (`NvRuntimeApi` ABI v23).
+
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::{
+    DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, HostRequestId, HostServiceId,
+    InterfaceId, NvAsyncBytesDone, NvBufferSlice, NvHostStatus, NvModStatus, NvRuntimeConfig,
+    SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+};
+use nativeview_host_services::{
+    CompletionSink, HandlerReply, HostServiceHandler, MemoryHostServices, ResponseBuf,
+    ServiceError,
+};
+use nv_runtime::{DirectEventHub, RuntimeBuilder};
+
+use super::get_api;
+
+const SVC_ECHO: u32 = 0x3101;
+const SVC_DIRECT: u32 = 0x3102;
+
+struct EchoHandler;
+
+impl HostServiceHandler for EchoHandler {
+    fn service_id(&self) -> u32 {
+        SVC_ECHO
+    }
+
+    fn handle(
+        &self,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+        _sink: &CompletionSink,
+    ) -> Result<HandlerReply, ServiceError> {
+        match method_id {
+            1 => Ok(HandlerReply::ready(ResponseBuf::from_slice_or_vec(request))),
+            2 => Ok(HandlerReply::Pending),
+            3 => Err(ServiceError::PermissionDenied),
+            4 => Ok(HandlerReply::ready(vec![0xAB; 512])),
+            _ => Err(ServiceError::Unsupported),
+        }
+    }
+}
+
+#[derive(Default)]
+struct CompletionLog {
+    entries: Mutex<Vec<(u64, i32, Vec<u8>)>>,
+}
+
+unsafe extern "C" fn log_completion(
+    ctx: *mut c_void,
+    req_id: HostRequestId,
+    status: i32,
+    payload: NvBufferSlice,
+) {
+    let log = unsafe { &*(ctx.cast::<CompletionLog>()) };
+    let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    log.entries
+        .lock()
+        .expect("log lock")
+        .push((req_id.raw(), status, bytes));
+}
+
+#[derive(Default)]
+struct EventLog {
+    entries: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+}
+
+unsafe extern "C" fn log_event(
+    ctx: *mut c_void,
+    service_id: HostServiceId,
+    event_id: u32,
+    flags: u32,
+    payload: NvBufferSlice,
+) {
+    let log = unsafe { &*(ctx.cast::<EventLog>()) };
+    let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    log.entries
+        .lock()
+        .expect("event log lock")
+        .push((service_id.raw(), event_id, flags, bytes));
+}
+
+#[test]
+fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
+    let api = get_api();
+    let cfg = NvRuntimeConfig {
+        surface_id: 1,
+        width: 320.0,
+        height: 240.0,
+        scale_factor: 1.0,
+        flags: 0,
+        _reserved: 0,
+    };
+    let mut rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(1)).build();
+    let mem = Arc::new(MemoryHostServices::new().with_handler(EchoHandler));
+    rt.set_host_provider(Some(mem)).expect("set provider");
+
+    // 1. Sync echo through `HostServiceRegistry` / `MemoryHostServices`
+    let mut out = [0u8; 64];
+    let mut out_len = 0usize;
+    let mut req_id = HostRequestId(0);
+    let rc = unsafe {
+        rt.invoke_host_service(
+            10,
+            HostServiceId(SVC_ECHO),
+            1,
+            NvBufferSlice::from_slice(b"hello-host"),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Ok.as_i32());
+    assert_eq!(&out[..out_len], b"hello-host");
+    assert_eq!(req_id.raw(), 0);
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 0);
+
+    // 2. BufferTooSmall returns required length, then succeeds with larger buffer
+    let mut tiny = [0u8; 8];
+    let rc = unsafe {
+        rt.invoke_host_service(
+            10,
+            HostServiceId(SVC_ECHO),
+            4,
+            NvBufferSlice::EMPTY,
+            tiny.as_mut_ptr(),
+            tiny.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::BufferTooSmall.as_i32());
+    assert_eq!(out_len, 512);
+    let mut big = vec![0u8; out_len];
+    let rc = unsafe {
+        rt.invoke_host_service(
+            10,
+            HostServiceId(SVC_ECHO),
+            4,
+            NvBufferSlice::EMPTY,
+            big.as_mut_ptr(),
+            big.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Ok.as_i32());
+    assert_eq!(out_len, 512);
+    assert!(big.iter().all(|&b| b == 0xAB));
+
+    // 3. Error propagation (`PermissionDenied`)
+    let rc = unsafe {
+        rt.invoke_host_service(
+            10,
+            HostServiceId(SVC_ECHO),
+            3,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::PermissionDenied.as_i32());
+
+    // 4. Async `Pending` + cross-thread completion + owner_tag isolation
+    let log = Box::new(CompletionLog::default());
+    let log_ptr = (&*log as *const CompletionLog).cast_mut().cast::<c_void>();
+    let mut id_owner1_a = HostRequestId(0);
+    let mut id_owner1_b = HostRequestId(0);
+    let mut id_owner2 = HostRequestId(0);
+
+    for (owner, slot) in [
+        (100u64, &mut id_owner1_a),
+        (100u64, &mut id_owner1_b),
+        (200u64, &mut id_owner2),
+    ] {
+        let rc = unsafe {
+            rt.invoke_host_service(
+                owner,
+                HostServiceId(SVC_ECHO),
+                2,
+                NvBufferSlice::EMPTY,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+                slot,
+                Some(log_completion),
+                log_ptr,
+            )
+        };
+        assert_eq!(rc, NvHostStatus::Pending.as_i32());
+        assert_ne!(slot.raw(), 0);
+    }
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 3);
+
+    // Owner 200 cannot cancel owner 100's request; unscoped 0 cannot cancel owner 100's request;
+    // (0, 0) cancels nothing.
+    assert_eq!(rt.cancel_host_request(200, id_owner1_a), 0);
+    assert_eq!(rt.cancel_host_request(0, id_owner1_a), 0);
+    assert_eq!(rt.cancel_host_request(0, HostRequestId(0)), 0);
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 3);
+
+    // Complete owner 200's request from another thread!
+    let router = rt.host_router();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            assert!(router.complete_request(id_owner2, NvHostStatus::Ok, b"async-reply-200"));
+            // Duplicate completion is safely ignored (exactly-once invariant).
+            assert!(!router.complete_request(id_owner2, NvHostStatus::Ok, b"dup"));
+        });
+    });
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 2);
+
+    // Bulk cancel owner 100 (`request_id == 0`) cancels both owner 100 requests with Cancelled!
+    assert_eq!(rt.cancel_host_request(100, HostRequestId(0)), 2);
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 0);
+
+    // Late completion after cancel is safely dropped.
+    assert!(!rt
+        .complete_host_request(id_owner1_a, NvHostStatus::Ok, b"late")
+        .expect("complete"));
+
+    let entries = log.entries.lock().expect("entries").clone();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0], (id_owner2.raw(), NvHostStatus::Ok.as_i32(), b"async-reply-200".to_vec()));
+    assert!(entries[1..].iter().all(|(_, st, p)| *st == NvHostStatus::Cancelled.as_i32() && p.is_empty()));
+
+    // 5. C ABI entry points null-handle safety + shutdown cancels in-flight
+    let h = unsafe { (api.create)(&cfg) };
+    assert!(!h.is_null());
+    assert_eq!(
+        unsafe {
+            (api.invoke_host_service)(
+                std::ptr::null_mut(),
+                0,
+                HostServiceId(SVC_ECHO),
+                1,
+                NvBufferSlice::EMPTY,
+                std::ptr::null_mut(),
+                0,
+                &mut out_len,
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
+        },
+        NvHostStatus::InvalidArg.as_i32()
+    );
+    assert_eq!(unsafe { (api.cancel_host_request)(std::ptr::null_mut(), 1, HostRequestId(1)) }, 0);
+    unsafe { (api.destroy)(h) };
+}
+
+#[test]
+fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
+    const SCHEMA: u64 = 0xCAFE_BABE_1234_5678;
+    static OPS: DirectOpsHeader = DirectOpsHeader {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<DirectOpsHeader>() as u32,
+        interface_id: InterfaceId(SVC_DIRECT),
+        reserved: 0,
+        schema_hash: SCHEMA,
+    };
+    static CANCELLED_IDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    static PENDING_DONE: Mutex<Option<(u64, NvAsyncBytesDone, usize)>> = Mutex::new(None);
+
+    unsafe extern "C" fn test_wire_bridge(
+        _ops: *const c_void,
+        _surface: SurfaceToken,
+        request_id: u64,
+        method_id: u32,
+        req_ptr: *const u8,
+        req_len: usize,
+        on_done: NvAsyncBytesDone,
+        done_ctx: *mut c_void,
+    ) -> i32 {
+        let req = if req_len == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        match method_id {
+            0 => {
+                if req.len() == 8 {
+                    let cid = u64::from_le_bytes(req.try_into().unwrap());
+                    CANCELLED_IDS.lock().unwrap().push(cid);
+                }
+                NvModStatus::Ok.as_i32()
+            }
+            1 => {
+                // Synchronous inline reply
+                unsafe {
+                    on_done(
+                        done_ctx,
+                        request_id,
+                        NvModStatus::Ok.as_i32(),
+                        req.as_ptr(),
+                        req.len(),
+                    );
+                }
+                NvModStatus::Ok.as_i32()
+            }
+            2 => {
+                // Async pending: stash callback to complete later
+                *PENDING_DONE.lock().unwrap() = Some((request_id, on_done, done_ctx as usize));
+                NvModStatus::Ok.as_i32()
+            }
+            _ => NvModStatus::Unsupported.as_i32(),
+        }
+    }
+
+    let iface = InterfaceId(SVC_DIRECT);
+    unsafe {
+        assert_eq!(
+            DirectHostRegistry::global().register(
+                iface,
+                SCHEMA,
+                (&raw const OPS).cast(),
+                std::mem::size_of::<DirectOpsHeader>(),
+            ),
+            NvModStatus::Ok
+        );
+        DirectWireBridgeRegistry::global().register_wire_bridge(iface, SCHEMA, test_wire_bridge);
+    }
+
+    let rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(7)).build();
+    let mut out = [0u8; 64];
+    let mut out_len = 0usize;
+
+    // Sync call falls back to DirectWireBridgeRegistry when router has no backend
+    let rc = unsafe {
+        rt.invoke_host_service(
+            5,
+            HostServiceId(SVC_DIRECT),
+            1,
+            NvBufferSlice::from_slice(b"direct-sync"),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Ok.as_i32());
+    assert_eq!(&out[..out_len], b"direct-sync");
+
+    // Async call + completion through bridge
+    let log = Box::new(CompletionLog::default());
+    let log_ptr = (&*log as *const CompletionLog).cast_mut().cast::<c_void>();
+    let mut req_id = HostRequestId(0);
+    let rc = unsafe {
+        rt.invoke_host_service(
+            5,
+            HostServiceId(SVC_DIRECT),
+            2,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            Some(log_completion),
+            log_ptr,
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Pending.as_i32());
+    let (bridged_id, done_fn, done_ctx) = PENDING_DONE.lock().unwrap().take().expect("pending");
+    assert_eq!(bridged_id, req_id.raw());
+    unsafe {
+        let reply = b"direct-async-ok";
+        done_fn(
+            std::ptr::without_provenance_mut(done_ctx),
+            bridged_id,
+            NvModStatus::Ok.as_i32(),
+            reply.as_ptr(),
+            reply.len(),
+        );
+    }
+    let entries = log.entries.lock().unwrap().clone();
+    assert_eq!(entries, vec![(req_id.raw(), NvHostStatus::Ok.as_i32(), b"direct-async-ok".to_vec())]);
+
+    // Async call + cancel invokes bridge cancel sentinel (method_id == 0)
+    CANCELLED_IDS.lock().unwrap().clear();
+    let mut req_id2 = HostRequestId(0);
+    let rc = unsafe {
+        rt.invoke_host_service(
+            5,
+            HostServiceId(SVC_DIRECT),
+            2,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id2,
+            Some(log_completion),
+            log_ptr,
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Pending.as_i32());
+    assert_eq!(rt.cancel_host_request(5, req_id2), 1);
+    assert_eq!(*CANCELLED_IDS.lock().unwrap(), vec![req_id2.raw()]);
+    let _ = PENDING_DONE.lock().unwrap().take();
+
+    assert!(DirectHostRegistry::global().unregister_and_wait(iface, SCHEMA, (&raw const OPS).cast()));
+}
+
+#[test]
+fn host_event_observer_receives_push_and_direct_events_and_drains_on_clear() {
+    let rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(11)).build();
+    let log = Box::new(EventLog::default());
+    let log_ptr = (&*log as *const EventLog).cast_mut().cast::<c_void>();
+
+    rt.set_host_event_callback(Some(log_event), log_ptr)
+        .expect("install event callback");
+
+    // 1. `push_host_event` delivers directly to observer
+    rt.push_host_event(HostServiceId(0x4100), 3, b"push-one")
+        .expect("push");
+
+    // 2. `DirectEventHub::global().emit` (broadcast + matching surface) delivers to observer,
+    //    while another surface's targeted event is filtered out.
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::NULL,
+        HostServiceId(0x4101),
+        7,
+        0,
+        b"direct-broadcast",
+    );
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::new(SurfaceId::from_raw_or_null(11), 1),
+        HostServiceId(0x4101),
+        8,
+        0,
+        b"direct-mine",
+    );
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::new(SurfaceId::from_raw_or_null(99), 1),
+        HostServiceId(0x4101),
+        9,
+        0,
+        b"direct-other",
+    );
+
+    rt.set_host_event_callback(None, std::ptr::null_mut())
+        .expect("clear event callback");
+
+    // Events after clear are not observed
+    rt.push_host_event(HostServiceId(0x4100), 4, b"after-clear")
+        .expect("push after clear");
+
+    let events = log.entries.lock().unwrap().clone();
+    assert_eq!(
+        events,
+        vec![
+            (0x4100, 3, 0, b"push-one".to_vec()),
+            (0x4101, 7, 0, b"direct-broadcast".to_vec()),
+            (0x4101, 8, 0, b"direct-mine".to_vec()),
+        ]
+    );
+}

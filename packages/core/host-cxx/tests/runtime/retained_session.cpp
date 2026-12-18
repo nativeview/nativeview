@@ -520,6 +520,111 @@ void test_frame_clock_and_tick_ex_outcome() {
   g_pacing = nullptr;
 }
 
+void test_host_side_invoke_async_cancel_and_events() {
+  const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  CHECK(api != nullptr);
+  if (api == nullptr) return;
+  auto sess = RuntimeSession::create(api, RuntimeSession::default_config());
+  CHECK(sess.has_value());
+  if (!sess) return;
+
+  struct BridgeState {
+    uint64_t last_pending_id = 0u;
+    int completions = 0;
+    int32_t last_status = 0;
+    std::string last_payload;
+    int events = 0;
+    uint32_t last_event_svc = 0u;
+    uint32_t last_event_id = 0u;
+    std::string last_event_payload;
+  };
+  BridgeState st{};
+
+  NvHostCallbacks hcb{};
+  hcb.host_ctx = &st;
+  hcb.invoke = [](void* ctx, uint32_t /*service_id*/, uint32_t method_id, uint64_t request_id,
+                  NvBufferSlice req, uint8_t* out_buf, size_t out_cap, size_t* out_len) -> int32_t {
+    auto* s = static_cast<BridgeState*>(ctx);
+    if (method_id == 1u) {
+      if (out_len != nullptr) *out_len = req.len;
+      if (req.len > out_cap) return NV_HOST_BUFFER_TOO_SMALL;
+      if (req.len > 0u && out_buf != nullptr && req.ptr != nullptr) {
+        std::memcpy(out_buf, req.ptr, req.len);
+      }
+      return NV_HOST_OK;
+    }
+    if (method_id == 2u) {
+      s->last_pending_id = request_id;
+      if (out_len != nullptr) *out_len = 0u;
+      return NV_HOST_PENDING;
+    }
+    return NV_HOST_UNSUPPORTED;
+  };
+  CHECK(sess->set_host_callbacks(&hcb) == NV_RUNTIME_OK);
+
+  // 1. Sync echo & BufferTooSmall
+  const std::string_view req_sv = "cxx-host-invoke";
+  const std::span<const uint8_t> req_bytes(reinterpret_cast<const uint8_t*>(req_sv.data()), req_sv.size());
+  std::array<uint8_t, 4> tiny{};
+  size_t out_len = 0u;
+  CHECK(sess->invoke_host_service(10u, 0x0010u, 1u, req_bytes, tiny, &out_len) == NV_HOST_BUFFER_TOO_SMALL);
+  CHECK(out_len == req_sv.size());
+
+  std::array<uint8_t, 64> out_buf{};
+  CHECK(sess->invoke_host_service(10u, 0x0010u, 1u, req_bytes, out_buf, &out_len) == NV_HOST_OK);
+  CHECK(out_len == req_sv.size());
+  CHECK(std::string_view(reinterpret_cast<const char*>(out_buf.data()), out_len) == req_sv);
+
+  // 2. Async Pending + complete_host_request
+  auto on_done = [](void* ctx, NvHostRequestId /*req_id*/, int32_t status, NvBufferSlice payload) {
+    auto* s = static_cast<BridgeState*>(ctx);
+    ++s->completions;
+    s->last_status = status;
+    s->last_payload.assign(reinterpret_cast<const char*>(payload.ptr), payload.len);
+  };
+  uint64_t req_id = 0u;
+  CHECK(sess->invoke_host_service(10u, 0x0010u, 2u, {}, out_buf, &out_len, &req_id, on_done, &st) ==
+        NV_HOST_PENDING);
+  CHECK(req_id != 0u && req_id == st.last_pending_id);
+
+  // Wrong owner_tag cannot cancel owner 10's request
+  CHECK(sess->cancel_host_request(99u, req_id) == 0u);
+  CHECK(st.completions == 0);
+
+  const std::string_view async_reply = "cxx-async-ok";
+  CHECK(sess->complete_host_request(
+            req_id, NV_HOST_OK,
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(async_reply.data()), async_reply.size())) ==
+        NV_RUNTIME_OK);
+  CHECK(st.completions == 1 && st.last_status == NV_HOST_OK && st.last_payload == async_reply);
+
+  // 3. Async Pending + owner_tag bulk cancel
+  uint64_t req_id2 = 0u;
+  CHECK(sess->invoke_host_service(20u, 0x0010u, 2u, {}, out_buf, &out_len, &req_id2, on_done, &st) ==
+        NV_HOST_PENDING);
+  CHECK(sess->cancel_host_request(20u, 0u) == 1u);
+  CHECK(st.completions == 2 && st.last_status == NV_HOST_CANCELLED && st.last_payload.empty());
+
+  // 4. Event observer receives push_host_event
+  auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t /*flags*/, NvBufferSlice payload) {
+    auto* s = static_cast<BridgeState*>(ctx);
+    ++s->events;
+    s->last_event_svc = svc;
+    s->last_event_id = ev;
+    s->last_event_payload.assign(reinterpret_cast<const char*>(payload.ptr), payload.len);
+  };
+  CHECK(sess->set_host_event_callback(on_event, &st) == NV_RUNTIME_OK);
+  const std::string_view ev_msg = "ev-ping";
+  CHECK(sess->push_host_event(
+            0x0010u, 3u,
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(ev_msg.data()), ev_msg.size())) ==
+        NV_RUNTIME_OK);
+  CHECK(st.events == 1 && st.last_event_svc == 0x0010u && st.last_event_id == 3u &&
+        st.last_event_payload == ev_msg);
+  CHECK(sess->clear_host_event_callback() == NV_RUNTIME_OK);
+  CHECK(sess->clear_host_callbacks() == NV_RUNTIME_OK);
+}
+
 }  // namespace
 
 int main() {
@@ -532,6 +637,7 @@ int main() {
   test_state_paths();
   test_v6_measure_frame0_and_host_services();
   test_frame_clock_and_tick_ex_outcome();
+  test_host_side_invoke_async_cancel_and_events();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_session_test: %d failure(s)\n", g_failures);
     return 1;

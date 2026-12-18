@@ -1,0 +1,318 @@
+//! Criterion latency + `CountingAlloc` allocation benchmarks for Phase 1 host-side service
+//! invocation (`RuntimeHostRouter::invoke_from_host`, async completion, cancellation, and
+//! host-side event observation).
+
+use std::ffi::c_void;
+use std::hint::black_box;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use criterion::{criterion_group, criterion_main, Criterion};
+use nativeview_abi::{
+    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostStatus,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW,
+};
+use nativeview_host_services::{
+    CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ResponseBuf,
+    ServiceError,
+};
+use nativeview_test_support::{count_allocs, CountingAlloc};
+use nv_runtime::RuntimeBuilder;
+
+#[global_allocator]
+static ALLOC: CountingAlloc = CountingAlloc;
+
+const SVC_BENCH: u32 = 0x5100;
+
+struct BenchEchoHandler;
+
+impl HostServiceHandler for BenchEchoHandler {
+    fn service_id(&self) -> u32 {
+        SVC_BENCH
+    }
+
+    fn handle(
+        &self,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+        _sink: &CompletionSink,
+    ) -> Result<HandlerReply, ServiceError> {
+        match method_id {
+            1 => Ok(HandlerReply::ready(ResponseBuf::from_slice_or_vec(request))),
+            2 => Ok(HandlerReply::Pending),
+            _ => Err(ServiceError::Unsupported),
+        }
+    }
+}
+
+unsafe extern "C" fn cb_echo_invoke(
+    _ctx: *mut c_void,
+    _service_id: u32,
+    method_id: u32,
+    _req_id: u64,
+    request: NvBufferSlice,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if method_id == 2 {
+        if !out_len.is_null() {
+            unsafe { *out_len = 0 };
+        }
+        return NvHostStatus::Pending.as_i32();
+    }
+    let slice = unsafe { request.try_as_slice() }.unwrap_or(&[]);
+    if !out_len.is_null() {
+        unsafe { *out_len = slice.len() };
+    }
+    if slice.len() > out_cap {
+        return NvHostStatus::BufferTooSmall.as_i32();
+    }
+    if !slice.is_empty() && !out_buf.is_null() {
+        unsafe { std::ptr::copy_nonoverlapping(slice.as_ptr(), out_buf, slice.len()) };
+    }
+    NvHostStatus::Ok.as_i32()
+}
+
+unsafe extern "C" fn noop_complete(
+    ctx: *mut c_void,
+    _req_id: HostRequestId,
+    _status: i32,
+    _payload: NvBufferSlice,
+) {
+    let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn noop_event(
+    ctx: *mut c_void,
+    _service_id: HostServiceId,
+    _event_id: u32,
+    _flags: u32,
+    _payload: NvBufferSlice,
+) {
+    let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+fn bench_host_invoke(c: &mut Criterion) {
+    let mut group = c.benchmark_group("host_invoke");
+    let req = b"clipboard-hello";
+    let mut out = [0u8; 64];
+    let mut out_len = 0usize;
+
+    // 1. C-callback sync path
+    let mut rt_cb = RuntimeBuilder::new().headless(true).build();
+    rt_cb
+        .set_host_callbacks(Some(NvHostCallbacks {
+            host_ctx: std::ptr::null_mut(),
+            invoke: Some(cb_echo_invoke),
+            channel_publish: None,
+        }))
+        .expect("set callbacks");
+
+    // Warm & verify 0 allocs
+    for _ in 0..16 {
+        let rc = unsafe {
+            rt_cb.invoke_host_service(
+                1,
+                HostServiceId(SVC_BENCH),
+                1,
+                NvBufferSlice::from_slice(req),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, 0);
+    }
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let rc = unsafe {
+                rt_cb.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    1,
+                    NvBufferSlice::from_slice(req),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            black_box(rc);
+        }
+    });
+    assert_eq!(allocs, 0, "sync callback invoke must allocate 0 bytes");
+
+    group.bench_function("sync_callbacks_15b", |b| {
+        b.iter(|| {
+            let rc = unsafe {
+                rt_cb.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    1,
+                    NvBufferSlice::from_slice(black_box(req)),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            black_box((rc, out_len))
+        });
+    });
+
+    // 2. HostServiceRegistry provider sync path
+    let mut rt_reg = RuntimeBuilder::new().headless(true).build();
+    let reg = Arc::new(HostServiceRegistry::new().with_handler(BenchEchoHandler));
+    rt_reg.set_host_provider(Some(reg)).expect("set provider");
+
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let rc = unsafe {
+                rt_reg.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    1,
+                    NvBufferSlice::from_slice(req),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            black_box(rc);
+        }
+    });
+    assert_eq!(allocs, 0, "sync provider invoke must allocate 0 bytes");
+
+    group.bench_function("sync_registry_15b", |b| {
+        b.iter(|| {
+            let rc = unsafe {
+                rt_reg.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    1,
+                    NvBufferSlice::from_slice(black_box(req)),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            black_box((rc, out_len))
+        });
+    });
+
+    // 3. Async Pending + complete_host_request round-trip (inline slot table)
+    let done_count = AtomicUsize::new(0);
+    let done_ptr = (&done_count as *const AtomicUsize).cast_mut().cast::<c_void>();
+    let mut req_id = HostRequestId(0);
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let rc = unsafe {
+                rt_cb.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(noop_complete),
+                    done_ptr,
+                )
+            };
+            debug_assert_eq!(rc, NvHostStatus::Pending.as_i32());
+            let resolved = rt_cb
+                .complete_host_request(req_id, NvHostStatus::Ok, req)
+                .expect("complete");
+            black_box(resolved);
+        }
+    });
+    assert_eq!(allocs, 0, "async invoke+complete must allocate 0 bytes");
+
+    group.bench_function("async_pending_and_complete_15b", |b| {
+        b.iter(|| {
+            let rc = unsafe {
+                rt_cb.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(noop_complete),
+                    done_ptr,
+                )
+            };
+            let resolved = rt_cb
+                .complete_host_request(req_id, NvHostStatus::Ok, black_box(req))
+                .expect("complete");
+            black_box((rc, resolved))
+        });
+    });
+
+    // 4. Event observer dispatch on latched window event
+    let ev_count = AtomicUsize::new(0);
+    let ev_ptr = (&ev_count as *const AtomicUsize).cast_mut().cast::<c_void>();
+    rt_cb
+        .set_host_event_callback(Some(noop_event), ev_ptr)
+        .expect("set event cb");
+    let kb_payload = [0u8; 8];
+    rt_cb
+        .push_host_event(
+            HostServiceId(SERVICE_WINDOW),
+            NV_EVENT_WINDOW_KEYBOARD_INSETS,
+            &kb_payload,
+        )
+        .expect("warm event");
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            rt_cb
+                .push_host_event(
+                    HostServiceId(SERVICE_WINDOW),
+                    NV_EVENT_WINDOW_KEYBOARD_INSETS,
+                    &kb_payload,
+                )
+                .expect("push event");
+        }
+    });
+    assert_eq!(allocs, 0, "event observer dispatch must allocate 0 bytes");
+
+    group.bench_function("event_observer_dispatch_8b", |b| {
+        b.iter(|| {
+            rt_cb
+                .push_host_event(
+                    HostServiceId(SERVICE_WINDOW),
+                    NV_EVENT_WINDOW_KEYBOARD_INSETS,
+                    black_box(&kb_payload),
+                )
+                .expect("push");
+        });
+    });
+
+    rt_cb
+        .set_host_event_callback(None, std::ptr::null_mut())
+        .expect("clear event cb");
+    group.finish();
+}
+
+criterion_group!(benches, bench_host_invoke);
+criterion_main!(benches);

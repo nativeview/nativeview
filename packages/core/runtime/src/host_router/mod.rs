@@ -5,16 +5,19 @@
 //! WakeBridge`, cross-thread host completion / push / channel ingress, and zero-allocation idle
 //! steady-state batch draining inside `SurfaceRuntime::tick`.
 
+mod host_events;
+mod host_invoke;
 mod slots;
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use nativeview_abi::{
     HostRequestId, HostServiceId, LatchIntercept, NvBufferSlice, NvHostCallbacks,
-    NvHostEventBatchBuilder, NvHostStatus, WindowStateLatch, METHOD_WINDOW_REQUEST_FRAME,
+    NvHostEventBatchBuilder, NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvHostStatus,
+    SurfaceId, SurfaceToken, WindowStateLatch, METHOD_WINDOW_REQUEST_FRAME,
     NV_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
 };
 use nativeview_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
@@ -22,8 +25,10 @@ use nativeview_host_services::{CompletionSink, HostServiceProvider, InvokeResult
 use crate::app::RuntimeApp;
 use crate::wake::WakeBridge;
 
+use host_events::{register_router_token, unregister_router_token, HostEventObserverState};
+use host_invoke::{HostCallerSlots, HOST_CALLER_ID_BIT};
 pub(crate) use slots::OwnerBindingHandle;
-use slots::{lookup_owner_binding, CallbacksSlot, SlotCallGuard};
+use slots::{lookup_owner_binding, CallbacksSlot, HostEventObserver, SlotCallGuard};
 
 enum HostBackend {
     None,
@@ -77,6 +82,9 @@ pub(crate) struct HostRouterShared {
     has_queued: Arc<AtomicBool>,
     sink_has_queued: Arc<AtomicBool>,
     next_owner_tag: AtomicU64,
+    host_caller_slots: HostCallerSlots,
+    event_observer: HostEventObserverState,
+    router_token: AtomicUsize,
 }
 
 impl HostRouterShared {
@@ -105,7 +113,15 @@ impl HostRouterShared {
             has_queued,
             sink_has_queued,
             next_owner_tag: AtomicU64::new(1),
+            host_caller_slots: HostCallerSlots::new(),
+            event_observer: HostEventObserverState::new(),
+            router_token: AtomicUsize::new(0),
         }
+    }
+
+    #[inline]
+    pub(super) fn router_token(&self) -> usize {
+        self.router_token.load(Ordering::Acquire)
     }
 
     fn alloc_owner_tag(&self) -> u64 {
@@ -144,9 +160,10 @@ pub struct RuntimeHostRouter {
 
 impl RuntimeHostRouter {
     pub(crate) fn new(wake: Arc<WakeBridge>) -> Self {
-        Self {
-            shared: Arc::new(HostRouterShared::new(wake)),
-        }
+        let shared = Arc::new(HostRouterShared::new(wake));
+        let tok = register_router_token(&shared);
+        shared.router_token.store(tok, Ordering::Release);
+        Self { shared }
     }
 
     /// Allocates a fresh generational [`OwnerBindingHandle`] with a unique monotonic `owner_tag`.
@@ -181,8 +198,12 @@ impl RuntimeHostRouter {
         self.set_callbacks(None);
     }
 
-    /// Clears `on_ready`, callbacks, latched insets, and pending sink state on drop.
+    /// Clears `on_ready`, callbacks, event observer, latched insets, and pending sink state on drop.
     pub(crate) fn shutdown(&self) {
+        let tok = self.shared.router_token.swap(0, Ordering::AcqRel);
+        unregister_router_token(tok);
+        self.shared.event_observer.clear();
+        let _ = self.shared.host_caller_slots.cancel_all();
         self.shared.sink.set_on_ready(None);
         self.set_callbacks(None);
         self.shared.sink.discard_all_pending();
@@ -216,9 +237,87 @@ impl RuntimeHostRouter {
         status: NvHostStatus,
         payload: &[u8],
     ) -> bool {
+        if (request_id.raw() & HOST_CALLER_ID_BIT) != 0 {
+            return self
+                .shared
+                .host_caller_slots
+                .complete(request_id.raw(), status, payload);
+        }
         self.shared
             .sink
             .complete(request_id.raw(), status, payload.to_vec())
+    }
+
+    /// Invokes a host/runtime service from the host side through this router (falling back to
+    /// registered `DirectHostRegistry` wire bridges when the router backend is absent or returns
+    /// `Unsupported`).
+    ///
+    /// # Safety
+    /// `request`, `out_buf`, `out_len`, `out_request_id`, and `(on_complete, complete_ctx)` must
+    /// satisfy the `NvRuntimeApi::invoke_host_service` C ABI contract.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn invoke_from_host(
+        &self,
+        owner_tag: u64,
+        service_id: HostServiceId,
+        method_id: u32,
+        request: NvBufferSlice,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
+        out_request_id: *mut HostRequestId,
+        on_complete: Option<NvHostInvokeCompleteFn>,
+        complete_ctx: *mut c_void,
+        surface_token: SurfaceToken,
+    ) -> i32 {
+        // SAFETY: Forwarded caller contract.
+        unsafe {
+            host_invoke::invoke_from_host(
+                &self.shared,
+                owner_tag,
+                service_id,
+                method_id,
+                request,
+                out_buf,
+                out_cap,
+                out_len,
+                out_request_id,
+                on_complete,
+                complete_ctx,
+                surface_token,
+            )
+        }
+    }
+
+    /// Cancels a single in-flight host-side request (`request_id != 0`, matching `owner_tag`) or
+    /// every in-flight host-side request belonging to `owner_tag` (`request_id == 0`,
+    /// `owner_tag != 0`), firing each cancelled slot's `on_complete` with `NvHostStatus::Cancelled`
+    /// outside internal locks. Returns the number of cancelled requests.
+    pub fn cancel_host_request(&self, owner_tag: u64, request_id: HostRequestId) -> u32 {
+        self.shared
+            .host_caller_slots
+            .cancel(owner_tag, request_id.raw())
+    }
+
+    /// Installs or clears the host-side event observer callback (draining cross-thread calls when
+    /// replacing or clearing). When installed, receives events from both `push_event` and
+    /// `DirectEventHub` (filtered to `surface_filter` plus broadcasts).
+    pub fn set_event_observer(
+        &self,
+        surface_filter: Option<SurfaceId>,
+        cb: Option<NvHostEventCallbackFn>,
+        ctx: *mut c_void,
+    ) {
+        let obs = cb.map(|cb| HostEventObserver { cb, ctx });
+        self.shared
+            .event_observer
+            .set(&self.shared, surface_filter, obs);
+    }
+
+    /// Number of currently in-flight host-side async requests tracked by this router.
+    #[inline]
+    pub fn host_caller_in_flight_count(&self) -> usize {
+        self.shared.host_caller_slots.in_flight_count()
     }
 
     /// Enqueues an unsolicited host push event from ANY thread and triggers [`WakeBridge`].
@@ -227,6 +326,9 @@ impl RuntimeHostRouter {
     /// `NV_EVENT_WINDOW_SAFE_AREA_INSETS`) are intercepted before `CompletionSink` into an inline
     /// coalescing latch with zero heap allocations and bit-identical deduplication.
     pub fn push_event(&self, service_id: HostServiceId, event_id: u32, payload: &[u8]) {
+        self.shared
+            .event_observer
+            .emit(service_id, event_id, 0, payload);
         match self
             .shared
             .window_state

@@ -8,5 +8,6 @@ export 'src/generated/nv_runtime_abi.generated.dart' hide NvLeafMeasureInput;
 export 'src/ffi/hybrid.dart' hide checkedNativeBytes;
 export 'src/ffi/native_heap.dart';
 export 'src/runtime/api.dart';
+export 'src/runtime/runtime_router_transport.dart';
 export 'src/runtime/session.dart';
 export 'src/ffi/value_tree.dart';

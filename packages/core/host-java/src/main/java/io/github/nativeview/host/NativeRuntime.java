@@ -89,6 +89,18 @@ public final class NativeRuntime {
         int publishChannel(int channelId, int flags, byte[] payload);
     }
 
+    /** Asynchronous completion callback for {@link #invokeHostServiceAsync}. */
+    @FunctionalInterface
+    public interface HostInvokeCompletion {
+        void onComplete(long requestId, int hostStatus, byte[] payload);
+    }
+
+    /** Observer callback for {@link #setHostEventCallback}. */
+    @FunctionalInterface
+    public interface HostEventListener {
+        void onEvent(int serviceId, int eventId, int flags, byte[] payload);
+    }
+
     /**
      * Host intrinsic leaf-measurement callback installed per table key with {@link #setLeafMeasurer}.
      * Called synchronously on the owner thread during runtime Taffy layout; writes content-box
@@ -378,5 +390,54 @@ public final class NativeRuntime {
      * or {@code 0L} when detached / invalid.
      */
     public static native long directSurfaceTokenPacked(long handle);
+
+    /**
+     * Synchronously invokes a host/runtime service from the host side through
+     * {@code NvRuntimeApi::invoke_host_service}. Returns an {@link HybridRuntime.HostStatus} code;
+     * on {@code OK}, {@code outReply[0]} receives the reply bytes.
+     */
+    public static native int invokeHostService(
+            long handle, long ownerTag, int serviceId, int methodId, byte[] request, byte[][] outReply);
+
+    /**
+     * Zero-copy direct-buffer variant of {@link #invokeHostService}. Writes required/actual byte
+     * count into {@code outLen[0]} and returns the raw {@code NvHostStatus}.
+     */
+    public static native int invokeHostServiceDirect(
+            long handle,
+            long ownerTag,
+            int serviceId,
+            int methodId,
+            ByteBuffer request,
+            int reqLen,
+            ByteBuffer outBuf,
+            int outCap,
+            int[] outLen);
+
+    /**
+     * Invokes a host/runtime service asynchronously; on {@code PENDING}, writes the live request
+     * ID into {@code outRequestId[0]} and invokes {@code completion} once on completion or cancel.
+     */
+    public static native int invokeHostServiceAsync(
+            long handle,
+            long ownerTag,
+            int serviceId,
+            int methodId,
+            byte[] request,
+            byte[][] outReply,
+            long[] outRequestId,
+            HostInvokeCompletion completion);
+
+    /**
+     * Cancels a single host-side request ({@code requestId != 0}, matching {@code ownerTag}) or
+     * every in-flight request for {@code ownerTag} ({@code requestId == 0, ownerTag != 0}).
+     */
+    public static native int cancelHostRequest(long handle, long ownerTag, long requestId);
+
+    /** Installs ({@code null} clears and drains) a host-side event observer callback. */
+    public static native int setHostEventCallback(long handle, HostEventListener listener);
+
+    /** Raw {@code const NvRuntimeApi*} pointer for JDK 22+ FFM transports ({@code 0L} on mismatch). */
+    public static native long runtimeApiPtr();
 
 }

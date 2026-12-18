@@ -14,6 +14,7 @@ export 'src/scene/filter_stages.dart';
 export 'src/scene/font_settings.dart';
 export 'src/scene/resources.dart';
 export 'src/runtime/direct_hybrid.dart';
+export 'src/runtime/service_transport.dart';
 export 'src/runtime/event_batch.dart';
 export 'src/runtime/environment.dart';
 export 'src/generated/nv_abi_const.generated.dart';
