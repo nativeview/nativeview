@@ -110,7 +110,6 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
     }
 
     let mut index = ApiIndex::default();
-    let mut total_members = 0usize;
 
     for pkg in &selected {
         let (lib_name, published) = read_manifest_lib_and_publish(&pkg.manifest_path, &pkg.name);
@@ -137,7 +136,6 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
         )?;
         let item_count = extracted.items.len();
         let member_count: usize = extracted.items.iter().map(|i| i.members.len()).sum();
-        total_members += member_count;
         println!(
             "  + {} ({} items, {} members)",
             extracted.krate.name, item_count, member_count
@@ -151,6 +149,31 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
         let (_, published) = read_manifest_lib_and_publish(&pkg.manifest_path, &pkg.name);
         pkg_meta.insert(pkg.name.clone(), (pkg.version.clone(), published));
     }
+
+    let codegen_inputs: Vec<(&str, &str, bool, &Path)> = selected
+        .iter()
+        .map(|pkg| {
+            let published = pkg_meta.get(&pkg.name).map(|(_, p)| *p).unwrap_or(true);
+            (
+                pkg.name.as_str(),
+                pkg.version.as_str(),
+                published,
+                pkg.manifest_path.as_path(),
+            )
+        })
+        .collect();
+    let codegen_summary = generated::extract_codegen_apis_for_packages(
+        &meta.workspace_root,
+        &codegen_inputs,
+        &mut index,
+    )?;
+    if codegen_summary.files > 0 {
+        println!(
+            "  + codegen APIs from {} spec(s): {} crate-language(s), {} item(s)",
+            codegen_summary.files, codegen_summary.crates, codegen_summary.items,
+        );
+    }
+
     let gen_dir = opts
         .generated_dir
         .clone()
@@ -166,6 +189,8 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
             gen_summary.items,
         );
     }
+
+    let total_members: usize = index.items.iter().map(|i| i.members.len()).sum();
 
     let out_path = opts
         .out
