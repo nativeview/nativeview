@@ -67,23 +67,40 @@ pub(crate) fn emit_swift_unified_client(
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    private let _transport: _Transport");
+    if !model.events.is_empty() {
+        writeln!(out, "    private let _eventTransport: (any NvServiceTransport)?");
+    }
     if model.has_in_process_host && model.methods.iter().any(|m| m.is_async) {
         writeln!(out, "    private let _nextReqId = NvLockedState<UInt64>(1)");
     }
     writeln!(out);
 
     if model.has_in_process_host {
-        let sig = format!(
-            "public init(inProcess host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
-        );
+        let has_events = !model.events.is_empty();
+        let sig = if has_events {
+            format!(
+                "public init(inProcess host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0), events: (any NvServiceTransport)? = nil)"
+            )
+        } else {
+            format!(
+                "public init(inProcess host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
+            )
+        };
         writeln!(out, "    /// Calls `host` directly in process with zero FFI overhead.");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        self._transport = .inProcess(host, surface)");
+        if has_events {
+            writeln!(out, "        self._eventTransport = events");
+        }
         writeln!(out, "    }}");
         writeln!(out);
         api.push_member(
             client,
-            "init(inProcess:surface:)",
+            if has_events {
+                "init(inProcess:surface:events:)"
+            } else {
+                "init(inProcess:surface:)"
+            },
             GeneratedApiKind::Method,
             sig,
             Some("Calls a same-language host implementation directly in process with zero FFI hop."),
@@ -96,6 +113,9 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "    /// Connects directly to the linked Rust C-ABI module.");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        self._transport = .directC(try {pascal}DirectClient())");
+        if !model.events.is_empty() {
+            writeln!(out, "        self._eventTransport = nil");
+        }
         writeln!(out, "    }}");
         writeln!(out, "#endif");
         writeln!(out);
@@ -112,6 +132,9 @@ pub(crate) fn emit_swift_unified_client(
     writeln!(out, "    /// Routes calls through `transport` (e.g. `NvRuntimeRouterTransport`).");
     writeln!(out, "    {transport_sig} {{");
     writeln!(out, "        self._transport = .router(transport)");
+    if !model.events.is_empty() {
+        writeln!(out, "        self._eventTransport = transport");
+    }
     writeln!(out, "    }}");
     writeln!(out);
     api.push_member(
@@ -378,7 +401,7 @@ fn emit_swift_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
-    writeln!(out, "        guard case .router(let _router) = _transport else {{");
+    writeln!(out, "        guard let _router = _eventTransport else {{");
     writeln!(out, "            return AsyncStream {{ $0.finish() }}");
     writeln!(out, "        }}");
     writeln!(out, "        let _raw = _router.events(serviceId: {pascal}DirectConstants.serviceId)");

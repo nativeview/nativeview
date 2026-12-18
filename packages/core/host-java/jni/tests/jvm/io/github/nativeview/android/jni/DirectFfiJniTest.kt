@@ -2,7 +2,9 @@ package io.github.nativeview.android.jni
 
 import io.github.nativeview.host.BinReader
 import io.github.nativeview.host.EventRingReader
+import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.WireCodec
@@ -62,10 +64,13 @@ import io.github.nativeview.hybrid.SnapshotOptions
 import io.github.nativeview.hybrid.StandardPathKind
 import io.github.nativeview.hybrid.SurfaceLifecycleKind
 import io.github.nativeview.hybrid.SurfaceOpenSpec
+import io.github.nativeview.hybrid.SystemEnvClient
 import io.github.nativeview.hybrid.SystemEnvHostBridge
 import io.github.nativeview.hybrid.TextDirection
 import io.github.nativeview.linking.LinkingNative
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private fun require(cond: Boolean, msg: String) {
     if (!cond) throw AssertionError("DirectFfiJniTest FAILED: $msg")
@@ -506,6 +511,60 @@ fun main(args: Array<String>) {
             }
             surface.render()
             require(lastLabel.contains("url=nv://stress/127"), "stress tail missing: $lastLabel")
+
+            // 4. Live `JniNvTransport` + `SystemEnvClient`: sync invoke through DirectWireBridge,
+            //    retained replay for multi-subscribers, re-entrant unsubscribe (no deadlock), and
+            //    4-thread concurrent subscribe/unsubscribe + emit stress under `-Xcheck:jni`.
+            JniNvTransport(surface.handle()).use { jniTx ->
+                val sysClient = SystemEnvClient(jniTx)
+                require(sysClient.getTheme().accentRgba == 0xAABBCCFF.toInt(), "JniNvTransport getTheme failed")
+                require(sysClient.getLocale().tag == "en-US", "JniNvTransport getLocale failed")
+
+                val seenA = AtomicInteger(0)
+                val seenB = AtomicInteger(0)
+                val subA = sysClient.themeChangedEvents().subscribe { seenA.incrementAndGet() }
+                val subB = sysClient.themeChangedEvents().subscribe { seenB.incrementAndGet() }
+                require(seenA.get() >= 1 && seenB.get() >= 1, "JniNvTransport retained replay missing: A=${seenA.get()} B=${seenB.get()}")
+                require(SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme) >= 0, "live emit failed")
+                subA.close()
+                val aAfter = seenA.get()
+                require(SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme) >= 0, "live emit 2 failed")
+                require(seenA.get() == aAfter && seenB.get() > aAfter, "JniNvTransport unsubscribe isolation failed")
+                subB.close()
+
+                // Re-entrant unsubscribe during retained replay must not deadlock.
+                val selfRef = AtomicReference<NvTransport.EventSubscription?>(null)
+                val selfHits = AtomicInteger(0)
+                val selfSub = sysClient.themeChangedEvents().subscribe {
+                    selfHits.incrementAndGet()
+                    selfRef.get()?.close()
+                }
+                selfRef.set(selfSub)
+                selfSub.close()
+                require(selfHits.get() >= 1, "re-entrant JNI retained replay did not fire")
+
+                // Multi-threaded subscribe/unsubscribe + emit race stress under `-Xcheck:jni`.
+                val stopStress = AtomicBoolean(false)
+                val stressHits = AtomicInteger(0)
+                val workers = List(4) {
+                    Thread {
+                        repeat(60) {
+                            val s = sysClient.themeChangedEvents().subscribe { stressHits.incrementAndGet() }
+                            Thread.yield()
+                            s.close()
+                        }
+                    }.apply { start() }
+                }
+                val emitter = Thread {
+                    while (!stopStress.get()) {
+                        SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme)
+                    }
+                }.apply { start() }
+                workers.forEach { it.join() }
+                stopStress.set(true)
+                emitter.join()
+                require(stressHits.get() > 0, "JNI event stress delivered zero events")
+            }
         }
 
         // Android recreation: every Activity creation starts a fresh runtime and replays its launch

@@ -350,6 +350,7 @@ impl HostServiceProvider for MockProvider {
 }
 
 
+mod event_observer;
 mod host_invoke;
 mod reentrancy_and_batch;
 mod reload_and_lifecycle;

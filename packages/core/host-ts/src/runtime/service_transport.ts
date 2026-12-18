@@ -22,25 +22,49 @@ export interface NvServiceTransport {
   events(serviceId: number, signal?: AbortSignal): AsyncIterable<NvRawHostEvent>;
 }
 
+export interface NvEventChannelOptions {
+  /**
+   * Maximum buffered items when producers outpace consumers (`0` or omitted = unbounded).
+   * When exceeded, the oldest buffered item is dropped and `droppedCount` is incremented.
+   */
+  readonly maxBuffer?: number;
+}
+
 /**
- * Push-to-pull `AsyncIterable<T>` queue supporting `AbortSignal` and `for await` early break
- * cleanup. Used by transports and in-process hosts to expose typed module events.
+ * Push-to-pull `AsyncIterable<T>` queue supporting `AbortSignal`, optional bounded drop-oldest
+ * buffering, and `for await` early-break cleanup. Used by transports and in-process hosts to
+ * expose typed module events.
  */
 export class NvEventChannel<T> implements AsyncIterable<T> {
   private readonly queue: T[] = [];
   private readonly waiters: Array<(res: IteratorResult<T>) => void> = [];
   private closed = false;
+  private dropped = 0;
+  private readonly maxBuffer: number;
   private readonly onDispose: (() => void) | undefined;
+  private readonly signal: AbortSignal | undefined;
+  private readonly onAbort: (() => void) | undefined;
 
-  constructor(onDispose?: () => void, signal?: AbortSignal) {
+  constructor(onDispose?: () => void, signal?: AbortSignal, options?: NvEventChannelOptions) {
     this.onDispose = onDispose;
+    this.signal = signal;
+    this.maxBuffer = Math.max(0, Math.floor(options?.maxBuffer ?? 0));
     if (signal) {
       if (signal.aborted) {
         this.close();
       } else {
-        signal.addEventListener('abort', () => this.close(), { once: true });
+        this.onAbort = () => this.close();
+        signal.addEventListener('abort', this.onAbort, { once: true });
       }
     }
+  }
+
+  get droppedCount(): number {
+    return this.dropped;
+  }
+
+  get bufferedCount(): number {
+    return this.queue.length;
   }
 
   push(item: T): void {
@@ -49,6 +73,10 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
     if (waiter) {
       waiter({ value: item, done: false });
     } else {
+      if (this.maxBuffer > 0 && this.queue.length >= this.maxBuffer) {
+        this.queue.shift();
+        this.dropped += 1;
+      }
       this.queue.push(item);
     }
   }
@@ -56,6 +84,9 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.signal && this.onAbort) {
+      this.signal.removeEventListener('abort', this.onAbort);
+    }
     while (this.waiters.length > 0) {
       const w = this.waiters.shift()!;
       w({ value: undefined as unknown as T, done: true });

@@ -93,24 +93,40 @@ pub(super) fn lookup_router_token(raw: *mut c_void) -> Option<Arc<HostRouterShar
     slot.router.as_ref()?.upgrade()
 }
 
+struct RegisteredObserver {
+    generation: u64,
+    slot: Arc<EventObserverSlot>,
+}
+
+struct ObserverTransitionState {
+    next_gen: u64,
+    direct_hub_observer_id: u64,
+}
+
 /// Host-side event observer holder with fast atomic presence flag, re-entrancy-safe cross-thread
-/// drain, and optional `DirectEventHub` bridge registration.
+/// drain, and serialized `DirectEventHub` bridge registration.
 pub(super) struct HostEventObserverState {
     has_observer: AtomicBool,
-    slot: RwLock<Option<Arc<EventObserverSlot>>>,
-    direct_hub_observer_id: Mutex<u64>,
+    slot: RwLock<Option<RegisteredObserver>>,
+    /// Serializes `slot` + `DirectEventHub` observer transitions strictly outside callback
+    /// dispatch and `drain_other_threads()` so concurrent `set`/`clear` never races and
+    /// re-entrant unsubscribe inside retained replay never deadlocks.
+    transition: Mutex<ObserverTransitionState>,
 }
 
 impl HostEventObserverState {
     pub(super) fn new() -> Self {
         let slot = RwLock::new(None);
         drop(slot.read());
-        let direct_hub_observer_id = Mutex::new(0);
-        drop(direct_hub_observer_id.lock());
+        let transition = Mutex::new(ObserverTransitionState {
+            next_gen: 0,
+            direct_hub_observer_id: 0,
+        });
+        drop(transition.lock());
         Self {
             has_observer: AtomicBool::new(false),
             slot,
-            direct_hub_observer_id,
+            transition,
         }
     }
 
@@ -120,48 +136,128 @@ impl HostEventObserverState {
         surface_filter: Option<SurfaceId>,
         observer: Option<HostEventObserver>,
     ) {
-        let next = observer.map(EventObserverSlot::new);
-        let enable_hub = next.is_some();
-        if !enable_hub {
-            self.unregister_direct_hub();
-        }
-        let prev = {
-            let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
-            self.has_observer.store(enable_hub, Ordering::Release);
-            std::mem::replace(&mut *guard, next)
+        let (prev, pending_replay) = {
+            let mut tr = self.transition.lock().unwrap_or_else(|e| e.into_inner());
+            let old_hub_id = std::mem::replace(&mut tr.direct_hub_observer_id, 0);
+            if old_hub_id != 0 {
+                let _ = DirectEventHub::global().remove_observer(old_hub_id);
+            }
+            match observer {
+                Some(obs) => {
+                    let mut obs_gen = tr.next_gen.wrapping_add(1);
+                    if obs_gen == 0 {
+                        obs_gen = 1;
+                    }
+                    tr.next_gen = obs_gen;
+                    let next = RegisteredObserver {
+                        generation: obs_gen,
+                        slot: EventObserverSlot::new(obs),
+                    };
+                    let prev = {
+                        let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
+                        self.has_observer.store(true, Ordering::Release);
+                        std::mem::replace(&mut *guard, Some(next))
+                    };
+                    let weak = Arc::downgrade(shared);
+                    let (obs_id, pending) =
+                        DirectEventHub::global().add_observer_with_retained_snapshot(Arc::new(
+                            move |target, service_id, event_id, flags, payload| {
+                                if let Some(filter) = surface_filter
+                                    && !target.is_null()
+                                    && target.surface_id != filter
+                                {
+                                    return;
+                                }
+                                if let Some(router) = weak.upgrade() {
+                                    router.event_observer.emit_for_gen(
+                                        obs_gen,
+                                        service_id,
+                                        event_id,
+                                        flags,
+                                        payload,
+                                    );
+                                }
+                            },
+                        ));
+                    tr.direct_hub_observer_id = obs_id;
+                    (prev, Some(pending))
+                }
+                None => {
+                    let prev = {
+                        let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
+                        self.has_observer.store(false, Ordering::Release);
+                        guard.take()
+                    };
+                    (prev, None)
+                }
+            }
         };
-        if let Some(old_slot) = prev {
-            old_slot.drain_other_threads();
+        if let Some(old) = prev {
+            old.slot.drain_other_threads();
         }
-        if enable_hub {
-            self.ensure_direct_hub_registered(shared, surface_filter);
+        if let Some(pending) = pending_replay {
+            pending.replay();
         }
     }
 
     pub(super) fn clear(&self) {
-        self.unregister_direct_hub();
         let prev = {
+            let mut tr = self.transition.lock().unwrap_or_else(|e| e.into_inner());
+            let old_hub_id = std::mem::replace(&mut tr.direct_hub_observer_id, 0);
+            if old_hub_id != 0 {
+                let _ = DirectEventHub::global().remove_observer(old_hub_id);
+            }
             let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
             self.has_observer.store(false, Ordering::Release);
             guard.take()
         };
-        if let Some(old_slot) = prev {
-            old_slot.drain_other_threads();
+        if let Some(old) = prev {
+            old.slot.drain_other_threads();
         }
     }
 
-    fn acquire(&self) -> Option<DrainingSlotGuard<HostEventObserver>> {
+    fn acquire(&self, expected_gen: Option<u64>) -> Option<DrainingSlotGuard<HostEventObserver>> {
         if !self.has_observer.load(Ordering::Acquire) {
             return None;
         }
         let guard = self.slot.read().unwrap_or_else(|e| e.into_inner());
-        guard.as_ref().map(|s| s.enter())
+        let reg = guard.as_ref()?;
+        if let Some(obs_gen) = expected_gen
+            && reg.generation != obs_gen
+        {
+            return None;
+        }
+        Some(reg.slot.enter())
     }
 
     /// Delivers an event to the installed host-side observer with zero heap allocations.
     #[inline]
     pub(super) fn emit(&self, service_id: HostServiceId, event_id: u32, flags: u32, payload: &[u8]) {
-        let Some(guard) = self.acquire() else {
+        self.emit_inner(None, service_id, event_id, flags, payload);
+    }
+
+    #[inline]
+    fn emit_for_gen(
+        &self,
+        expected_gen: u64,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) {
+        self.emit_inner(Some(expected_gen), service_id, event_id, flags, payload);
+    }
+
+    #[inline]
+    fn emit_inner(
+        &self,
+        expected_gen: Option<u64>,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) {
+        let Some(guard) = self.acquire(expected_gen) else {
             return;
         };
         let obs = guard.value();
@@ -171,50 +267,6 @@ impl HostEventObserverState {
             // is borrowed strictly for the duration of this call.
             unsafe { (obs.cb)(obs.ctx, service_id, event_id, flags, slice) };
         }));
-    }
-
-    fn ensure_direct_hub_registered(
-        &self,
-        shared: &Arc<HostRouterShared>,
-        surface_filter: Option<SurfaceId>,
-    ) {
-        let mut id_guard = self
-            .direct_hub_observer_id
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if *id_guard != 0 {
-            return;
-        }
-        let weak = Arc::downgrade(shared);
-        let obs_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
-            move |target, service_id, event_id, flags, payload| {
-                if let Some(filter) = surface_filter
-                    && !target.is_null()
-                    && target.surface_id != filter
-                {
-                    return;
-                }
-                if let Some(router) = weak.upgrade() {
-                    router
-                        .event_observer
-                        .emit(service_id, event_id, flags, payload);
-                }
-            },
-        ));
-        *id_guard = obs_id;
-    }
-
-    fn unregister_direct_hub(&self) {
-        let old_id = {
-            let mut id_guard = self
-                .direct_hub_observer_id
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            std::mem::replace(&mut *id_guard, 0)
-        };
-        if old_id != 0 {
-            let _ = DirectEventHub::global().remove_observer(old_id);
-        }
     }
 }
 

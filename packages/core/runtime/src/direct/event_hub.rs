@@ -77,6 +77,29 @@ impl ObserverSlot {
     }
 }
 
+/// Deferred retained-snapshot replay handle returned by
+/// [`DirectEventHub::add_observer_with_retained_snapshot`] so callers can release their own locks
+/// before invoking user callbacks (avoiding re-entrancy self-deadlocks).
+pub(crate) struct PendingRetainedReplay {
+    slot: Arc<ObserverSlot>,
+    items: Vec<(SurfaceToken, HostServiceId, u32, u64, SmallBytes<64>)>,
+}
+
+impl PendingRetainedReplay {
+    pub(crate) fn replay(self) {
+        for (tok, service_id, event_id, version, payload) in self.items {
+            self.slot.deliver(
+                tok,
+                service_id,
+                event_id,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
+                version,
+                payload.as_slice(),
+            );
+        }
+    }
+}
+
 /// Non-reloaded push-event router & retained-snapshot store shared across all surfaces and host
 /// threads.
 ///
@@ -119,10 +142,13 @@ impl DirectEventHub {
         }
     }
 
-    /// Registers an outbound observer and replays all currently stored retained snapshots in
-    /// monotonic version order (invoked strictly outside hub locks, guarded against overwriting
-    /// newer concurrent live retained emits).
-    pub fn add_observer_and_replay_retained(&self, observer: DirectEventObserver) -> u64 {
+    /// Registers an outbound observer and captures all currently stored retained snapshots in
+    /// monotonic version order without invoking callbacks yet. Call `pending.replay()` strictly
+    /// outside caller locks to avoid re-entrancy deadlocks.
+    pub(crate) fn add_observer_with_retained_snapshot(
+        &self,
+        observer: DirectEventObserver,
+    ) -> (u64, PendingRetainedReplay) {
         let id = loop {
             let candidate = self.next_observer_id.fetch_add(1, Ordering::Relaxed);
             if candidate != 0 {
@@ -134,7 +160,7 @@ impl DirectEventHub {
             callback: observer,
             retained_versions: Mutex::new(Vec::new()),
         });
-        let replay: Vec<(SurfaceToken, HostServiceId, u32, u64, SmallBytes<64>)> = {
+        let items: Vec<(SurfaceToken, HostServiceId, u32, u64, SmallBytes<64>)> = {
             let ret_guard = self.retained.read().unwrap_or_else(|e| e.into_inner());
             let mut obs_guard = self.observers.write().unwrap_or_else(|e| e.into_inner());
             obs_guard.push(Arc::clone(&slot));
@@ -151,16 +177,15 @@ impl DirectEventHub {
                 })
                 .collect()
         };
-        for (tok, service_id, event_id, version, payload) in replay {
-            slot.deliver(
-                tok,
-                service_id,
-                event_id,
-                NV_DIRECT_EVENT_FLAG_RETAINED,
-                version,
-                payload.as_slice(),
-            );
-        }
+        (id, PendingRetainedReplay { slot, items })
+    }
+
+    /// Registers an outbound observer and replays all currently stored retained snapshots in
+    /// monotonic version order (invoked strictly outside hub locks, guarded against overwriting
+    /// newer concurrent live retained emits).
+    pub fn add_observer_and_replay_retained(&self, observer: DirectEventObserver) -> u64 {
+        let (id, pending) = self.add_observer_with_retained_snapshot(observer);
+        pending.replay();
         id
     }
 

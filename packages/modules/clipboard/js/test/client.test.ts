@@ -172,6 +172,20 @@ test('ClipboardClient.fromHost calls same-language web host in process (zero FFI
   assert.equal(client.hasFormat(ClipboardFormat.Html), true);
   assert.deepEqual(client.readRich(), rich);
 
+  // Embedded NUL bytes and invalid PNGs must be rejected on `fromHost` just like Rust `ClipboardContract`.
+  assert.throws(
+    () => client.writeText('bad\0nul'),
+    (e: unknown) => typeof e === 'object' && e !== null && 'code' in e && (e as { code: number }).code === _nv.ModStatus.InvalidArg,
+  );
+  assert.throws(
+    () => client.writeRich({ plainText: null, html: '<b>\0</b>', rtf: null }),
+    (e: unknown) => typeof e === 'object' && e !== null && 'code' in e && (e as { code: number }).code === _nv.ModStatus.InvalidArg,
+  );
+  assert.throws(
+    () => client.writeImagePng(new Uint8Array([1, 2, 3, 4])),
+    (e: unknown) => typeof e === 'object' && e !== null && 'code' in e && (e as { code: number }).code === _nv.ModStatus.InvalidArg,
+  );
+
   const ac = new AbortController();
   ac.abort();
   let aborted = false;

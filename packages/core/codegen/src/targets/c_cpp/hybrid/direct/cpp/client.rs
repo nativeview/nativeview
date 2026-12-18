@@ -67,11 +67,24 @@ pub(crate) fn emit_cpp_unified_client(
     );
 
     if model.has_in_process_host {
-        let sig = format!(
-            "explicit {client}(std::shared_ptr<{host}> host, NvSurfaceToken surface = {{0u, 0u}}) noexcept"
-        );
+        let sig = if model.events.is_empty() {
+            format!(
+                "explicit {client}(std::shared_ptr<{host}> host, NvSurfaceToken surface = {{0u, 0u}}) noexcept"
+            )
+        } else {
+            format!(
+                "explicit {client}(std::shared_ptr<{host}> host, NvSurfaceToken surface = {{0u, 0u}}, std::shared_ptr<nv::host::ServiceTransport> events = nullptr) noexcept"
+            )
+        };
         writeln!(out, "  /// Calls `host` directly in process with zero FFI overhead.");
-        writeln!(out, "  {sig} : host_(std::move(host)), surface_(surface) {{}}");
+        if model.events.is_empty() {
+            writeln!(out, "  {sig} : host_(std::move(host)), surface_(surface) {{}}");
+        } else {
+            writeln!(
+                out,
+                "  {sig} : host_(std::move(host)), surface_(surface), transport_(std::move(events)) {{}}"
+            );
+        }
         writeln!(out);
         api.push_member(
             client,
@@ -415,19 +428,15 @@ fn emit_cpp_client_event(
         ev.spec.doc.as_deref(),
     );
     writeln!(out, "    if (!transport_ || !on_event) return {{}};");
-    let payload_param = if matches!(ev.wire_shape, WirePayloadShape::Empty) {
-        "std::span<const uint8_t> /*_payload*/"
-    } else {
-        "std::span<const uint8_t> _payload"
-    };
     writeln!(
         out,
-        "    return transport_->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, {payload_param}) {{"
+        "    return transport_->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, std::span<const uint8_t> _payload) {{"
     );
     writeln!(out, "      if (_eid != {ev_const}) return;");
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "      (void)_payload; {ev_struct} _v{{}}; cb(_v);");
+            writeln!(out, "      if (!_payload.empty()) return;");
+            writeln!(out, "      {ev_struct} _v{{}}; cb(_v);");
         }
         WirePayloadShape::RawStr => {
             let f = cpp_ident(&ev.spec.params[0].name);

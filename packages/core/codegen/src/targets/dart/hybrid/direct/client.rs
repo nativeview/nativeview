@@ -105,9 +105,14 @@ pub(crate) fn emit_dart_unified_client(
     writeln!(out);
 
     if model.has_in_process_host {
-        let sig = format!("factory {client}.inProcess({in_proc} host)");
+        let sig = if model.events.is_empty() {
+            format!("factory {client}.inProcess({in_proc} host)")
+        } else {
+            format!("factory {client}.inProcess({in_proc} host, {{NvServiceTransport? events}})")
+        };
+        let ev_arg = if model.events.is_empty() { "null" } else { "events" };
         writeln!(out, "  /// Calls [host] directly in process with zero FFI overhead.");
-        writeln!(out, "  {sig} => {client}._(host, null);");
+        writeln!(out, "  {sig} => {client}._(host, {ev_arg});");
         writeln!(out);
         api.push_member(
             client,
@@ -240,10 +245,17 @@ pub(crate) fn emit_dart_host_to_client_adapter(
     writeln!(out);
     writeln!(out, "/// Adapts a native [{host}] into a zero-FFI in-process [{client}].");
     writeln!(out, "extension {pascal}HostClientExt on {host} {{");
-    writeln!(out, "  {client} toClient({{NvSurfaceToken? surface}}) {{");
-    writeln!(out, "    final _tok = surface ?? (ffi.Struct.create<NvSurfaceToken>()..surfaceId = 0..reloadGen = 0);");
-    writeln!(out, "    return {client}.inProcess(_{pascal}HostClientAdapter(this, _tok));");
-    writeln!(out, "  }}");
+    if model.events.is_empty() {
+        writeln!(out, "  {client} toClient({{NvSurfaceToken? surface}}) {{");
+        writeln!(out, "    final _tok = surface ?? (ffi.Struct.create<NvSurfaceToken>()..surfaceId = 0..reloadGen = 0);");
+        writeln!(out, "    return {client}.inProcess(_{pascal}HostClientAdapter(this, _tok));");
+        writeln!(out, "  }}");
+    } else {
+        writeln!(out, "  {client} toClient({{NvSurfaceToken? surface, NvServiceTransport? events}}) {{");
+        writeln!(out, "    final _tok = surface ?? (ffi.Struct.create<NvSurfaceToken>()..surfaceId = 0..reloadGen = 0);");
+        writeln!(out, "    return {client}.inProcess(_{pascal}HostClientAdapter(this, _tok), events: events);");
+        writeln!(out, "  }}");
+    }
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -441,40 +453,16 @@ fn emit_dart_client_event(
     writeln!(out, "    if (_t == null) return const Stream<{ev_struct}>.empty();");
     writeln!(
         out,
-        "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event_{}).map((_e) {{",
+        "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event_{}).expand((_e) {{",
         ev.camel_name
     );
-    match &ev.wire_shape {
-        WirePayloadShape::Empty => {
-            writeln!(out, "      return const {ev_struct}();");
-        }
-        WirePayloadShape::RawStr => {
-            let f = dart_ident(&ev.spec.params[0].name);
-            writeln!(out, "      return {ev_struct}({f}: decodeUtf8PreserveBom(_e.payload));");
-        }
-        WirePayloadShape::RawBytes => {
-            let f = dart_ident(&ev.spec.params[0].name);
-            writeln!(out, "      return {ev_struct}({f}: _e.payload);");
-        }
-        WirePayloadShape::OptRawStr => {
-            let f = dart_ident(&ev.spec.params[0].name);
-            writeln!(out, "      if (_e.payload.length == 1 && _e.payload[0] == 0) return const {ev_struct}({f}: null);");
-            writeln!(out, "      return {ev_struct}({f}: decodeUtf8PreserveBom(Uint8List.sublistView(_e.payload, 1)));");
-        }
-        WirePayloadShape::OptRawBytes => {
-            let f = dart_ident(&ev.spec.params[0].name);
-            writeln!(out, "      if (_e.payload.length == 1 && _e.payload[0] == 0) return const {ev_struct}({f}: null);");
-            writeln!(out, "      return {ev_struct}({f}: Uint8List.fromList(Uint8List.sublistView(_e.payload, 1)));");
-        }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
-            writeln!(out, "      final _r = WireReader(_e.payload);");
-            writeln!(out, "      final _v = {ev_struct}.decodeWire(_r);");
-            writeln!(out, "      _r.requireEnd();");
-            writeln!(out, "      return _v;");
-        }
-    }
+    writeln!(out, "      try {{");
+    writeln!(out, "        return <{ev_struct}>[{ev_struct}.decodeWire(_e.payload)];");
+    writeln!(out, "      }} on WireCodecException {{");
+    writeln!(out, "        return const <{ev_struct}>[];");
+    writeln!(out, "      }} on ArgumentError {{");
+    writeln!(out, "        return const <{ev_struct}>[];");
+    writeln!(out, "      }}");
     writeln!(out, "    }});");
     writeln!(out, "  }}");
     writeln!(out);

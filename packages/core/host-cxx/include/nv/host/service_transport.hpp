@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -241,12 +243,15 @@ class RouterAsyncTable final {
 class RuntimeRouterTransport final : public ServiceTransport {
  public:
   RuntimeRouterTransport(const NvRuntimeApi* api, NvRuntimeHandle handle,
-                         uint64_t owner_tag = next_owner_tag()) noexcept
-      : api_(api), handle_(handle), owner_tag_(owner_tag) {}
+                         uint64_t owner_tag = next_owner_tag())
+      : api_(api),
+        handle_(handle),
+        owner_tag_(owner_tag),
+        ev_state_(std::make_shared<EventState>(api, handle)) {}
 
   explicit RuntimeRouterTransport(const RuntimeSession& session,
-                                  uint64_t owner_tag = next_owner_tag()) noexcept
-      : api_(session.api()), handle_(session.handle()), owner_tag_(owner_tag) {}
+                                  uint64_t owner_tag = next_owner_tag())
+      : RuntimeRouterTransport(session.api(), session.handle(), owner_tag) {}
 
   RuntimeRouterTransport(const RuntimeRouterTransport&) = delete;
   RuntimeRouterTransport& operator=(const RuntimeRouterTransport&) = delete;
@@ -254,16 +259,23 @@ class RuntimeRouterTransport final : public ServiceTransport {
   ~RuntimeRouterTransport() override { shutdown(); }
 
   void shutdown() noexcept {
-    if (api_ != nullptr && handle_ != nullptr) {
-      if (event_cb_installed_.exchange(false, std::memory_order_acq_rel)) {
-        (void)api_->set_host_event_callback(handle_, nullptr, nullptr);
+    if (ev_state_) {
+      {
+        std::unique_lock<std::mutex> lock(ev_state_->ev_mu);
+        ev_state_->shutdown = true;
+        ev_state_->listeners.clear();
+        ev_state_->retained.clear();
+        ++ev_state_->hook_gen;
+        ev_state_->cv.wait(lock, [this]() {
+          return !ev_state_->sync_in_progress ||
+                 ev_state_->sync_thread == std::this_thread::get_id();
+        });
       }
-      if (owner_tag_ != 0u) {
-        (void)api_->cancel_host_request(handle_, owner_tag_, 0u);
-      }
+      sync_event_hook(ev_state_);
     }
-    std::lock_guard<std::mutex> lock(ev_mu_);
-    listeners_.clear();
+    if (api_ != nullptr && handle_ != nullptr && owner_tag_ != 0u) {
+      (void)api_->cancel_host_request(handle_, owner_tag_, 0u);
+    }
   }
 
   [[nodiscard]] uint64_t owner_tag() const noexcept { return owner_tag_; }
@@ -352,35 +364,49 @@ class RuntimeRouterTransport final : public ServiceTransport {
       uint32_t service_id,
       std::function<void(uint32_t event_id, uint32_t flags, std::span<const uint8_t> payload)>
           on_event) override {
-    if (api_ == nullptr || handle_ == nullptr || !on_event) return {};
+    if (!ev_state_ || api_ == nullptr || handle_ == nullptr || !on_event) return {};
     uint64_t sub_id = 0u;
-    bool need_install = false;
+    std::vector<RetainedEvent> to_replay;
+    std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)> replay_cb;
     {
-      std::lock_guard<std::mutex> lock(ev_mu_);
-      sub_id = ++next_sub_id_;
-      listeners_.push_back(ListenerEntry{sub_id, service_id, std::move(on_event)});
-      need_install = !event_cb_installed_.exchange(true, std::memory_order_acq_rel);
+      std::lock_guard<std::mutex> lock(ev_state_->ev_mu);
+      if (ev_state_->shutdown) return {};
+      sub_id = ++ev_state_->next_sub_id;
+      if (ev_state_->cb_installed) {
+        replay_cb = on_event;
+        for (const auto& kv : ev_state_->retained) {
+          if (kv.second.service_id == service_id) to_replay.push_back(kv.second);
+        }
+      } else {
+        ++ev_state_->hook_gen;
+      }
+      ev_state_->listeners.push_back(ListenerEntry{sub_id, service_id, std::move(on_event)});
     }
-    if (need_install) {
-      (void)api_->set_host_event_callback(handle_, &on_event_trampoline, this);
+    sync_event_hook(ev_state_);
+    for (const auto& ev : to_replay) {
+      try {
+        replay_cb(ev.event_id, ev.flags, ev.payload);
+      } catch (...) {
+      }
     }
-    return EventSubscription([this, sub_id]() {
-      bool should_clear = false;
+    std::weak_ptr<EventState> weak_state = ev_state_;
+    return EventSubscription([weak_state = std::move(weak_state), sub_id]() {
+      auto state = weak_state.lock();
+      if (!state) return;
       {
-        std::lock_guard<std::mutex> lock(ev_mu_);
-        for (size_t i = 0u; i < listeners_.size(); ++i) {
-          if (listeners_[i].id == sub_id) {
-            listeners_.erase(listeners_.begin() + static_cast<ptrdiff_t>(i));
+        std::lock_guard<std::mutex> lock(state->ev_mu);
+        for (size_t i = 0u; i < state->listeners.size(); ++i) {
+          if (state->listeners[i].id == sub_id) {
+            state->listeners.erase(state->listeners.begin() + static_cast<ptrdiff_t>(i));
             break;
           }
         }
-        if (listeners_.empty() && event_cb_installed_.exchange(false, std::memory_order_acq_rel)) {
-          should_clear = true;
+        if (state->listeners.empty()) {
+          state->retained.clear();
+          ++state->hook_gen;
         }
       }
-      if (should_clear && api_ != nullptr && handle_ != nullptr) {
-        (void)api_->set_host_event_callback(handle_, nullptr, nullptr);
-      }
+      sync_event_hook(state);
     });
   }
 
@@ -390,6 +416,60 @@ class RuntimeRouterTransport final : public ServiceTransport {
     uint32_t service_id;
     std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)> fn;
   };
+
+  struct RetainedEvent {
+    uint32_t service_id = 0u;
+    uint32_t event_id = 0u;
+    uint32_t flags = 0u;
+    std::vector<uint8_t> payload;
+  };
+
+  struct EventState {
+    EventState(const NvRuntimeApi* a, NvRuntimeHandle h) noexcept : api(a), handle(h) {}
+    const NvRuntimeApi* api = nullptr;
+    NvRuntimeHandle handle = nullptr;
+    std::mutex ev_mu;
+    std::condition_variable cv;
+    bool cb_installed = false;
+    bool sync_in_progress = false;
+    std::thread::id sync_thread{};
+    uint64_t hook_gen = 0u;
+    bool shutdown = false;
+    uint64_t next_sub_id = 0u;
+    std::vector<ListenerEntry> listeners;
+    std::unordered_map<uint64_t, RetainedEvent> retained;
+  };
+
+  static void sync_event_hook(const std::shared_ptr<EventState>& state) noexcept {
+    if (!state || state->api == nullptr || state->handle == nullptr) return;
+    for (;;) {
+      bool want = false;
+      uint64_t target_gen = 0u;
+      {
+        std::lock_guard<std::mutex> lock(state->ev_mu);
+        if (state->sync_in_progress) return;
+        want = !state->shutdown && !state->listeners.empty();
+        if (want == state->cb_installed) return;
+        state->sync_in_progress = true;
+        state->sync_thread = std::this_thread::get_id();
+        target_gen = state->hook_gen;
+      }
+      if (want) {
+        (void)state->api->set_host_event_callback(state->handle, &on_event_trampoline, state.get());
+      } else {
+        (void)state->api->set_host_event_callback(state->handle, nullptr, nullptr);
+      }
+      {
+        std::lock_guard<std::mutex> lock(state->ev_mu);
+        state->cb_installed = want;
+        state->sync_in_progress = false;
+        state->sync_thread = std::thread::id{};
+        state->cv.notify_all();
+        const bool now_want = !state->shutdown && !state->listeners.empty();
+        if (now_want == state->cb_installed && state->hook_gen == target_gen) return;
+      }
+    }
+  }
 
   static uint64_t next_owner_tag() noexcept {
     static std::atomic<uint64_t> counter{1u};
@@ -418,19 +498,24 @@ class RuntimeRouterTransport final : public ServiceTransport {
 
   static void on_event_trampoline(void* ctx, NvHostServiceId service_id, uint32_t event_id,
                                   uint32_t flags, NvBufferSlice payload) noexcept {
-    auto* self = static_cast<RuntimeRouterTransport*>(ctx);
-    if (self == nullptr) return;
-    std::vector<std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)>> matched;
-    {
-      std::lock_guard<std::mutex> lock(self->ev_mu_);
-      for (const auto& l : self->listeners_) {
-        if (l.service_id == service_id) matched.push_back(l.fn);
-      }
-    }
+    auto* state = static_cast<EventState*>(ctx);
+    if (state == nullptr) return;
     const std::span<const uint8_t> bytes =
         (payload.len > 0u && payload.ptr != nullptr)
             ? std::span<const uint8_t>(payload.ptr, payload.len)
             : std::span<const uint8_t>{};
+    std::vector<std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)>> matched;
+    {
+      std::lock_guard<std::mutex> lock(state->ev_mu);
+      if ((flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0u) {
+        const uint64_t key = (static_cast<uint64_t>(service_id) << 32u) | event_id;
+        state->retained[key] = RetainedEvent{
+            service_id, event_id, flags, std::vector<uint8_t>(bytes.begin(), bytes.end())};
+      }
+      for (const auto& l : state->listeners) {
+        if (l.service_id == service_id) matched.push_back(l.fn);
+      }
+    }
     for (const auto& fn : matched) {
       try {
         fn(event_id, flags, bytes);
@@ -442,10 +527,7 @@ class RuntimeRouterTransport final : public ServiceTransport {
   const NvRuntimeApi* api_ = nullptr;
   NvRuntimeHandle handle_ = nullptr;
   uint64_t owner_tag_ = 0u;
-  std::atomic<bool> event_cb_installed_{false};
-  std::mutex ev_mu_;
-  uint64_t next_sub_id_ = 0u;
-  std::vector<ListenerEntry> listeners_;
+  std::shared_ptr<EventState> ev_state_;
 };
 
 }  // namespace nv::host

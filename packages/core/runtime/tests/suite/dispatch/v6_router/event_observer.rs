@@ -1,0 +1,226 @@
+//! Regression & stress tests for `HostEventObserverState` re-entrancy (no deadlock on clear
+//! during retained replay), replacement retained replay, and concurrent set/clear/emit races.
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::{
+    HostServiceId, NvBufferSlice, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
+};
+use nv_runtime::{DirectEventHub, RuntimeBuilder, SurfaceRuntime};
+
+#[derive(Default)]
+struct EventLog {
+    entries: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+}
+
+unsafe extern "C" fn log_event(
+    ctx: *mut c_void,
+    service_id: HostServiceId,
+    event_id: u32,
+    flags: u32,
+    payload: NvBufferSlice,
+) {
+    let log = unsafe { &*(ctx as *const EventLog) };
+    let bytes = if payload.len == 0 || payload.ptr.is_null() {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(payload.ptr, payload.len) }.to_vec()
+    };
+    log.entries
+        .lock()
+        .expect("event log")
+        .push((service_id.0, event_id, flags, bytes));
+}
+
+#[test]
+fn host_event_observer_reentrant_clear_during_retained_replay_does_not_deadlock() {
+    const SVC_REENTRANT: u32 = 0x4190;
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::NULL,
+        HostServiceId(SVC_REENTRANT),
+        1,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
+        b"retained-a",
+    );
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::NULL,
+        HostServiceId(SVC_REENTRANT),
+        2,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
+        b"retained-b",
+    );
+
+    struct ReentrantCtx {
+        rt: *const SurfaceRuntime,
+        seen: AtomicUsize,
+    }
+    unsafe extern "C" fn on_event_clear(
+        ctx: *mut c_void,
+        service_id: HostServiceId,
+        _event_id: u32,
+        _flags: u32,
+        _payload: NvBufferSlice,
+    ) {
+        if service_id.0 != SVC_REENTRANT {
+            return;
+        }
+        let c = unsafe { &*(ctx as *const ReentrantCtx) };
+        c.seen.fetch_add(1, Ordering::SeqCst);
+        let rt = unsafe { &*c.rt };
+        rt.set_host_event_callback(None, std::ptr::null_mut())
+            .expect("re-entrant clear during retained replay");
+    }
+
+    let rt = RuntimeBuilder::new()
+        .surface_id(SurfaceId::from_raw_or_null(12))
+        .build();
+    let ctx = Box::new(ReentrantCtx {
+        rt: &rt as *const _,
+        seen: AtomicUsize::new(0),
+    });
+    let ctx_ptr = (&*ctx as *const ReentrantCtx).cast_mut().cast::<c_void>();
+    rt.set_host_event_callback(Some(on_event_clear), ctx_ptr)
+        .expect("install observer");
+    // Must see exactly the first matching retained event and then stop after re-entrant clear.
+    assert_eq!(ctx.seen.load(Ordering::SeqCst), 1);
+
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::NULL,
+        HostServiceId(SVC_REENTRANT),
+        3,
+        0,
+        b"after-clear",
+    );
+    assert_eq!(ctx.seen.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn host_event_observer_replacement_replays_retained_events() {
+    const SVC_REPLACE: u32 = 0x4191;
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::NULL,
+        HostServiceId(SVC_REPLACE),
+        10,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
+        b"snap-v1",
+    );
+
+    let rt = RuntimeBuilder::new()
+        .surface_id(SurfaceId::from_raw_or_null(13))
+        .build();
+    let log1 = Box::new(EventLog::default());
+    let log2 = Box::new(EventLog::default());
+    let p1 = (&*log1 as *const EventLog).cast_mut().cast::<c_void>();
+    let p2 = (&*log2 as *const EventLog).cast_mut().cast::<c_void>();
+
+    rt.set_host_event_callback(Some(log_event), p1)
+        .expect("install obs1");
+    rt.set_host_event_callback(Some(log_event), p2)
+        .expect("replace with obs2");
+    rt.set_host_event_callback(None, std::ptr::null_mut())
+        .expect("clear obs2");
+
+    let e1: Vec<_> = log1
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.0 == SVC_REPLACE)
+        .cloned()
+        .collect();
+    let e2: Vec<_> = log2
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.0 == SVC_REPLACE)
+        .cloned()
+        .collect();
+    assert_eq!(
+        e1,
+        vec![(SVC_REPLACE, 10, NV_DIRECT_EVENT_FLAG_RETAINED, b"snap-v1".to_vec())]
+    );
+    assert_eq!(
+        e2,
+        vec![(SVC_REPLACE, 10, NV_DIRECT_EVENT_FLAG_RETAINED, b"snap-v1".to_vec())]
+    );
+}
+
+#[test]
+fn host_event_observer_concurrent_set_clear_and_emit_stress() {
+    const SVC_STRESS: u32 = 0x4192;
+    let rt = Arc::new(
+        RuntimeBuilder::new()
+            .surface_id(SurfaceId::from_raw_or_null(14))
+            .build(),
+    );
+    let hits = Arc::new(AtomicUsize::new(0));
+    let done = Arc::new(AtomicBool::new(false));
+
+    unsafe extern "C" fn count_event(
+        ctx: *mut c_void,
+        service_id: HostServiceId,
+        _event_id: u32,
+        _flags: u32,
+        _payload: NvBufferSlice,
+    ) {
+        if service_id.0 == SVC_STRESS {
+            let counter = unsafe { &*(ctx as *const AtomicUsize) };
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let rt_c = Arc::clone(&rt);
+        let hits_c = Arc::clone(&hits);
+        handles.push(std::thread::spawn(move || {
+            let ptr = Arc::as_ptr(&hits_c).cast_mut().cast::<c_void>();
+            for i in 0..150 {
+                if i % 2 == 0 {
+                    let _ = rt_c.set_host_event_callback(Some(count_event), ptr);
+                } else {
+                    let _ = rt_c.set_host_event_callback(None, std::ptr::null_mut());
+                }
+            }
+        }));
+    }
+    for t in 0..2u8 {
+        let done_c = Arc::clone(&done);
+        handles.push(std::thread::spawn(move || {
+            let mut n = 0u32;
+            while !done_c.load(Ordering::Relaxed) {
+                let payload = [t, (n & 0xff) as u8];
+                let _ = DirectEventHub::global().emit(
+                    SurfaceToken::NULL,
+                    HostServiceId(SVC_STRESS),
+                    1,
+                    NV_DIRECT_EVENT_FLAG_RETAINED,
+                    &payload,
+                );
+                n = n.wrapping_add(1);
+            }
+        }));
+    }
+    for h in handles.drain(0..4) {
+        h.join().expect("toggler thread");
+    }
+    done.store(true, Ordering::Relaxed);
+    for h in handles {
+        h.join().expect("emitter thread");
+    }
+
+    rt.set_host_event_callback(None, std::ptr::null_mut())
+        .expect("final clear");
+    let before = hits.load(Ordering::SeqCst);
+    let _ = DirectEventHub::global().emit(
+        SurfaceToken::NULL,
+        HostServiceId(SVC_STRESS),
+        2,
+        0,
+        b"after-stress-clear",
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), before);
+}

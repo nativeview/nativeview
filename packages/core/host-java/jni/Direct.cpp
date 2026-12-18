@@ -21,12 +21,31 @@ void JavaHostBridge::release(JNIEnv* env) noexcept {
   byte_array_cls = nullptr;
 }
 
-void JavaHostEventListener::release(JNIEnv* env) noexcept {
-  if (env != nullptr && target != nullptr) {
-    env->DeleteGlobalRef(target);
+JavaHostEventListener::Target::~Target() noexcept {
+  if (global_ref != nullptr && jvm != nullptr) {
+    if (JNIEnv* env = nv::host::jni::thread_env(jvm)) {
+      env->DeleteGlobalRef(global_ref);
+    }
   }
-  target = nullptr;
+  global_ref = nullptr;
   on_event_method = nullptr;
+}
+
+void JavaHostEventListener::release(JNIEnv* env) noexcept {
+  std::shared_ptr<Target> old;
+  {
+    std::unique_lock<std::mutex> lock(mu);
+    destroyed = true;
+    old = std::exchange(current, nullptr);
+    ++gen;
+    cv.wait(lock, [this]() {
+      return !sync_in_progress || sync_thread == std::this_thread::get_id();
+    });
+  }
+  if (old && env != nullptr && old.use_count() == 1 && old->global_ref != nullptr) {
+    env->DeleteGlobalRef(old->global_ref);
+    old->global_ref = nullptr;
+  }
 }
 
 namespace {
@@ -344,7 +363,14 @@ void on_jni_host_invoke_complete(void* raw_ctx, NvHostRequestId req_id, int32_t 
 void on_jni_host_event(void* raw_ctx, NvHostServiceId service_id, uint32_t event_id, uint32_t flags,
                        NvBufferSlice payload) {
   auto* s = static_cast<AndroidSurface*>(raw_ctx);
-  if (s == nullptr || s->jvm == nullptr || s->host_event_listener.target == nullptr) return;
+  if (s == nullptr || s->jvm == nullptr) return;
+  if (payload.len > static_cast<size_t>(std::numeric_limits<jsize>::max())) return;
+  std::shared_ptr<JavaHostEventListener::Target> target;
+  {
+    std::lock_guard<std::mutex> lock(s->host_event_listener.mu);
+    target = s->host_event_listener.current;
+  }
+  if (!target || target->global_ref == nullptr || target->on_event_method == nullptr) return;
   with_env(s->jvm, [&](JNIEnv* env) {
     jbyteArray jpay = env->NewByteArray(static_cast<jsize>(payload.len));
     if (jpay == nullptr || env->ExceptionCheck()) return;
@@ -353,7 +379,7 @@ void on_jni_host_event(void* raw_ctx, NvHostServiceId service_id, uint32_t event
                               reinterpret_cast<const jbyte*>(payload.ptr));
     }
     if (!env->ExceptionCheck()) {
-      env->CallVoidMethod(s->host_event_listener.target, s->host_event_listener.on_event_method,
+      env->CallVoidMethod(target->global_ref, target->on_event_method,
                           static_cast<jint>(service_id), static_cast<jint>(event_id),
                           static_cast<jint>(flags), jpay);
     }
@@ -497,22 +523,57 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setHostEvent
     JNIEnv* env, jclass, jlong handle, jobject listener) {
   AndroidSurface* s = surface_of(handle);
   if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  NvRuntimeStatus st = s->session.clear_host_event_callback();
-  if (st != NV_RUNTIME_OK) return static_cast<jint>(st);
-  s->host_event_listener.release(env);
-  if (listener == nullptr) return NV_RUNTIME_OK;
-  jclass cls = env->GetObjectClass(listener);
-  if (cls == nullptr || clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
-  jmethodID mid = env->GetMethodID(cls, "onEvent", "(III[B)V");
-  env->DeleteLocalRef(cls);
-  if (mid == nullptr || clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
-  jobject gref = env->NewGlobalRef(listener);
-  if (gref == nullptr || clear_exception(env)) return NV_RUNTIME_ERROR;
-  s->host_event_listener.target = gref;
-  s->host_event_listener.on_event_method = mid;
-  st = s->session.set_host_event_callback(&on_jni_host_event, s);
-  if (st != NV_RUNTIME_OK) s->host_event_listener.release(env);
-  return static_cast<jint>(st);
+
+  std::shared_ptr<JavaHostEventListener::Target> next;
+  if (listener != nullptr) {
+    jclass cls = env->GetObjectClass(listener);
+    if (cls == nullptr || clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+    jmethodID mid = env->GetMethodID(cls, "onEvent", "(III[B)V");
+    env->DeleteLocalRef(cls);
+    if (mid == nullptr || clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+    jobject gref = env->NewGlobalRef(listener);
+    if (gref == nullptr || clear_exception(env)) return NV_RUNTIME_ERROR;
+    next = std::make_shared<JavaHostEventListener::Target>();
+    next->jvm = s->jvm;
+    next->global_ref = gref;
+    next->on_event_method = mid;
+  }
+
+  std::shared_ptr<JavaHostEventListener::Target> old;
+  {
+    std::lock_guard<std::mutex> lock(s->host_event_listener.mu);
+    if (s->host_event_listener.destroyed) {
+      return NV_RUNTIME_INVALID_ARG;
+    }
+    old = std::exchange(s->host_event_listener.current, std::move(next));
+    ++s->host_event_listener.gen;
+  }
+
+  NvRuntimeStatus last_status = NV_RUNTIME_OK;
+  for (;;) {
+    bool want = false;
+    uint64_t target_gen = 0u;
+    {
+      std::lock_guard<std::mutex> lock(s->host_event_listener.mu);
+      if (s->host_event_listener.sync_in_progress) break;
+      if (s->host_event_listener.synced_gen == s->host_event_listener.gen) break;
+      s->host_event_listener.sync_in_progress = true;
+      s->host_event_listener.sync_thread = std::this_thread::get_id();
+      target_gen = s->host_event_listener.gen;
+      want = (!s->host_event_listener.destroyed && s->host_event_listener.current != nullptr);
+    }
+    last_status = want ? s->session.set_host_event_callback(&on_jni_host_event, s)
+                       : s->session.clear_host_event_callback();
+    {
+      std::lock_guard<std::mutex> lock(s->host_event_listener.mu);
+      s->host_event_listener.synced_gen = target_gen;
+      s->host_event_listener.sync_in_progress = false;
+      s->host_event_listener.sync_thread = std::thread::id{};
+      s->host_event_listener.cv.notify_all();
+      if (s->host_event_listener.synced_gen == s->host_event_listener.gen) break;
+    }
+  }
+  return static_cast<jint>(last_status);
 }
 
 }  // extern "C"

@@ -3,7 +3,8 @@
  * Browser implementation of the `Clipboard` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_clipboard::export_clipboard_web_host!` wasm-bindgen glue. Type-checked
  * against the generated `CreateClipboardHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
- * Argument validation (NUL bytes) runs in Rust (`ClipboardContract`) before every call.
+ * Embedded-NUL and PNG validation also runs in JS so `ClipboardClient.fromHost` upholds the same
+ * contract as Rust `ClipboardContract`.
  *
  * A shadow buffer mirrors the system clipboard: synchronous reads answer from it (browsers only
  * read the clipboard asynchronously, behind a permission), and DOM `copy` / `cut` / `paste`
@@ -22,6 +23,39 @@ const FMT_HTML = 2;
 const FMT_RTF = 3;
 const FMT_PNG = 4;
 const FMT_FILES = 5;
+
+/**
+ * Reject embedded NUL characters (matches Rust `ClipboardContract::validate_clipboard_text`).
+ * @param {HybridHostRuntime} rt
+ * @param {string | null | undefined} value
+ * @param {string} label
+ */
+function assertNoNul(rt, value, label) {
+  if (typeof value === 'string' && value.includes('\0')) {
+    throw rt.fail(rt.InvalidArg, `${label} must not contain NUL bytes`);
+  }
+}
+
+/**
+ * Validate a rich clipboard payload (non-empty representation set, zero embedded NUL bytes).
+ * @param {HybridHostRuntime} rt
+ * @param {RichClipboardPayload} payload
+ * @returns {RichClipboardPayload}
+ */
+function validateRichPayload(rt, payload) {
+  const normalized = {
+    plainText: payload.plainText ?? null,
+    html: payload.html ?? null,
+    rtf: payload.rtf ?? null,
+  };
+  if (normalized.plainText === null && normalized.html === null && normalized.rtf === null) {
+    throw rt.fail(rt.InvalidArg, 'rich clipboard payload must set at least one representation');
+  }
+  assertNoNul(rt, normalized.plainText, 'clipboard plainText');
+  assertNoNul(rt, normalized.html, 'clipboard html');
+  assertNoNul(rt, normalized.rtf, 'clipboard rtf');
+  return normalized;
+}
 
 /**
  * Verify 8-byte PNG signature and bounded size.
@@ -153,6 +187,7 @@ class WebClipboardHost {
 
   /** @param {string} text */
   writeText(text) {
+    assertNoNul(this.rt, text, 'clipboard text');
     this.shadow = { plainText: text, html: null, rtf: null };
     this.shadowPng = null;
     this.shadowFiles = null;
@@ -194,6 +229,7 @@ class WebClipboardHost {
    * @param {number} _requestId
    */
   async writeTextAsync(text, _requestId) {
+    assertNoNul(this.rt, text, 'clipboard text');
     const api = this.api();
     if (api === null || typeof api.writeText !== 'function') {
       this.shadow = { plainText: text, html: null, rtf: null };
@@ -217,11 +253,8 @@ class WebClipboardHost {
 
   /** @param {RichClipboardPayload} payload */
   writeRich(payload) {
-    this.shadow = {
-      plainText: payload.plainText ?? null,
-      html: payload.html ?? null,
-      rtf: payload.rtf ?? null,
-    };
+    const normalized = validateRichPayload(this.rt, payload);
+    this.shadow = normalized;
     this.shadowPng = null;
     this.shadowFiles = null;
     void this.writeRichToApi(this.shadow).catch(() => {});
@@ -322,11 +355,7 @@ class WebClipboardHost {
    * @param {number} _requestId
    */
   async writeRichAsync(payload, _requestId) {
-    const normalized = {
-      plainText: payload.plainText ?? null,
-      html: payload.html ?? null,
-      rtf: payload.rtf ?? null,
-    };
+    const normalized = validateRichPayload(this.rt, payload);
     const api = this.api();
     if (api === null) {
       this.shadow = normalized;
@@ -350,6 +379,9 @@ class WebClipboardHost {
 
   /** @param {Uint8Array} png */
   writeImagePng(png) {
+    if (!hasPngSignature(png)) {
+      throw this.rt.fail(this.rt.InvalidArg, 'clipboard image/png bytes must carry a valid PNG signature within size bounds');
+    }
     const copy = copyBytes(png);
     this.shadow = null;
     this.shadowFiles = null;
@@ -401,6 +433,9 @@ class WebClipboardHost {
    * @param {number} _requestId
    */
   async writeImagePngAsync(png, _requestId) {
+    if (!hasPngSignature(png)) {
+      throw this.rt.fail(this.rt.InvalidArg, 'clipboard image/png bytes must carry a valid PNG signature within size bounds');
+    }
     const copy = copyBytes(png);
     const api = this.api();
     if (api === null || typeof api.write !== 'function' || typeof ClipboardItem !== 'function' || typeof Blob !== 'function') {

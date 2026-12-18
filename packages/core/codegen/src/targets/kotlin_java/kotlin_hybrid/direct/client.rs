@@ -55,6 +55,7 @@ pub(crate) fn emit_kotlin_unified_client(
         writeln!(out, "    private val directClient: {pascal}DirectClient?,");
     }
     writeln!(out, "    private val transport: NvTransport?,");
+    writeln!(out, "    @Suppress(\"UNUSED_PARAMETER\") _nvInternal: Boolean,");
     writeln!(out, ") : AutoCloseable {{");
     api.push(
         client,
@@ -76,17 +77,26 @@ pub(crate) fn emit_kotlin_unified_client(
     }
 
     if model.has_in_process_host {
-        let sig = format!("constructor(host: {host}, surfaceToken: Long = 0L)");
-        writeln!(out, "    /** Calls `host` directly in process with zero FFI overhead. */");
-        if model.is_rust_impl {
-            writeln!(out, "    {sig} : this(host, surfaceToken, null, null)");
+        let sig = if model.events.is_empty() {
+            format!("constructor(host: {host}, surfaceToken: Long = 0L)")
         } else {
-            writeln!(out, "    {sig} : this(host, surfaceToken, null)");
+            format!("constructor(host: {host}, surfaceToken: Long = 0L, events: NvTransport? = null)")
+        };
+        writeln!(out, "    /** Calls `host` directly in process with zero FFI overhead. */");
+        let ev_arg = if model.events.is_empty() { "null" } else { "events" };
+        if model.is_rust_impl {
+            writeln!(out, "    {sig} : this(host, surfaceToken, null, {ev_arg}, true)");
+        } else {
+            writeln!(out, "    {sig} : this(host, surfaceToken, {ev_arg}, true)");
         }
         writeln!(out);
         api.push_member(
             client,
-            "constructor(host:surfaceToken:)",
+            if model.events.is_empty() {
+                "constructor(host:surfaceToken:)"
+            } else {
+                "constructor(host:surfaceToken:events:)"
+            },
             GeneratedApiKind::Method,
             sig,
             Some("Calls a same-language host implementation directly in process with zero FFI hop."),
@@ -99,10 +109,10 @@ pub(crate) fn emit_kotlin_unified_client(
         "    /** Routes calls through `transport` (e.g. `JniNvTransport`). */"
     );
     match (model.has_in_process_host, model.is_rust_impl) {
-        (true, true) => writeln!(out, "    {transport_sig} : this(null, 0L, null, transport)"),
-        (true, false) => writeln!(out, "    {transport_sig} : this(null, 0L, transport)"),
-        (false, true) => writeln!(out, "    {transport_sig} : this(null, transport)"),
-        (false, false) => writeln!(out, "    {transport_sig} : this(transport)"),
+        (true, true) => writeln!(out, "    {transport_sig} : this(null, 0L, null, transport, true)"),
+        (true, false) => writeln!(out, "    {transport_sig} : this(null, 0L, transport, true)"),
+        (false, true) => writeln!(out, "    {transport_sig} : this(null, transport, true)"),
+        (false, false) => writeln!(out, "    {transport_sig} : this(transport, true)"),
     }
     writeln!(out);
     api.push_member(
@@ -118,9 +128,9 @@ pub(crate) fn emit_kotlin_unified_client(
         let sig = format!("fun create(): {client}");
         writeln!(out, "        /** Connects directly to the linked Rust module over JNI. */");
         if model.has_in_process_host {
-            writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), null)");
+            writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), null, true)");
         } else {
-            writeln!(out, "        {sig} = {client}({pascal}DirectClient.create(), null)");
+            writeln!(out, "        {sig} = {client}({pascal}DirectClient.create(), null, true)");
         }
         writeln!(out, "    }}");
         writeln!(out);
@@ -172,12 +182,22 @@ pub(crate) fn emit_kotlin_unified_client(
 fn emit_kotlin_event_flow_class(out: &mut CodeWriter) {
     writeln!(
         out,
-        "    /** Zero-dependency cold event stream supporting callback subscription and `suspend fun collect`. */"
+        "    /** Zero-dependency cold event stream supporting callback subscription, bounded buffering, and `suspend fun collect`. */"
     );
     writeln!(
         out,
-        "    class EventFlow<T>(private val subscribeFn: ((T) -> Unit) -> NvTransport.EventSubscription) {{"
+        "    class EventFlow<T> private constructor(private val maxBuffer: Int, private val subscribeFn: ((T) -> Unit) -> NvTransport.EventSubscription) {{"
     );
+    writeln!(
+        out,
+        "        constructor(subscribeFn: ((T) -> Unit) -> NvTransport.EventSubscription) : this(0, subscribeFn)"
+    );
+    writeln!(out);
+    writeln!(
+        out,
+        "        fun buffered(capacity: Int): EventFlow<T> = EventFlow(capacity.coerceAtLeast(0), subscribeFn)"
+    );
+    writeln!(out);
     writeln!(
         out,
         "        fun subscribe(listener: (T) -> Unit): NvTransport.EventSubscription = subscribeFn(listener)"
@@ -196,6 +216,9 @@ fn emit_kotlin_event_flow_class(out: &mut CodeWriter) {
     writeln!(out, "            val sub = subscribeFn {{ item ->");
     writeln!(out, "                val cont: kotlin.coroutines.Continuation<Unit>?");
     writeln!(out, "                synchronized(lock) {{");
+    writeln!(out, "                    if (maxBuffer > 0 && queue.size >= maxBuffer) {{");
+    writeln!(out, "                        queue.removeFirst()");
+    writeln!(out, "                    }}");
     writeln!(out, "                    queue.addLast(item)");
     writeln!(out, "                    cont = waiter");
     writeln!(out, "                    waiter = null");
@@ -456,7 +479,7 @@ fn emit_kotlin_client_event(
     let sig = format!("fun {ev_fn}(): EventFlow<{ev_type}>");
 
     write_block_doc(out, "    ", ev.spec.doc.as_deref());
-    writeln!(out, "    {sig} = EventFlow {{ _nvListener ->");
+    writeln!(out, "    {sig} = EventFlow<{ev_type}> {{ _nvListener ->");
     writeln!(
         out,
         "        val _nvTx = transport ?: throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"events require an NvTransport\")"
@@ -469,32 +492,65 @@ fn emit_kotlin_client_event(
         out,
         "            if (_nvEventId == {pascal}DirectConstants.EVENT_{e_upper}) {{"
     );
-    if ev.spec.params.is_empty() {
-        writeln!(out, "                _nvListener({ev_type}())");
-    } else if matches!(ev.wire_shape, WirePayloadShape::RawStr) && ev.spec.params.len() == 1 {
-        let pname = kotlin_ident(&ev.spec.params[0].name);
-        writeln!(
-            out,
-            "                _nvListener({ev_type}({pname} = String(_nvPayload, Charsets.UTF_8)))"
-        );
-    } else if matches!(ev.wire_shape, WirePayloadShape::RawBytes) && ev.spec.params.len() == 1 {
-        let pname = kotlin_ident(&ev.spec.params[0].name);
-        writeln!(
-            out,
-            "                _nvListener({ev_type}({pname} = _nvPayload))"
-        );
-    } else {
-        writeln!(
-            out,
-            "                val _nvR = WireCodec.Reader(_nvPayload)"
-        );
-        writeln!(
-            out,
-            "                val _nvEv = {ev_type}.decodeWire(_nvR)"
-        );
-        writeln!(out, "                _nvR.requireEnd()");
-        writeln!(out, "                _nvListener(_nvEv)");
+    writeln!(out, "                try {{");
+    match &ev.wire_shape {
+        WirePayloadShape::Empty => {
+            writeln!(out, "                    if (_nvPayload.isEmpty()) _nvListener({ev_type}())");
+        }
+        WirePayloadShape::RawStr => {
+            let pname = kotlin_ident(&ev.spec.params[0].name);
+            writeln!(
+                out,
+                "                    _nvListener({ev_type}({pname} = String(_nvPayload, Charsets.UTF_8)))"
+            );
+        }
+        WirePayloadShape::RawBytes => {
+            let pname = kotlin_ident(&ev.spec.params[0].name);
+            writeln!(
+                out,
+                "                    _nvListener({ev_type}({pname} = _nvPayload))"
+            );
+        }
+        WirePayloadShape::OptRawStr => {
+            let pname = kotlin_ident(&ev.spec.params[0].name);
+            writeln!(
+                out,
+                "                    if (_nvPayload.size == 1 && _nvPayload[0].toInt() == 0) _nvListener({ev_type}({pname} = null))"
+            );
+            writeln!(
+                out,
+                "                    else if (_nvPayload.isNotEmpty() && _nvPayload[0].toInt() == 1) _nvListener({ev_type}({pname} = String(_nvPayload, 1, _nvPayload.size - 1, Charsets.UTF_8)))"
+            );
+        }
+        WirePayloadShape::OptRawBytes => {
+            let pname = kotlin_ident(&ev.spec.params[0].name);
+            writeln!(
+                out,
+                "                    if (_nvPayload.size == 1 && _nvPayload[0].toInt() == 0) _nvListener({ev_type}({pname} = null))"
+            );
+            writeln!(
+                out,
+                "                    else if (_nvPayload.isNotEmpty() && _nvPayload[0].toInt() == 1) _nvListener({ev_type}({pname} = _nvPayload.copyOfRange(1, _nvPayload.size)))"
+            );
+        }
+        WirePayloadShape::FixedScalar(_)
+        | WirePayloadShape::FixedStruct { .. }
+        | WirePayloadShape::Positional => {
+            writeln!(
+                out,
+                "                    val _nvR = WireCodec.Reader(_nvPayload)"
+            );
+            writeln!(
+                out,
+                "                    val _nvEv = {ev_type}.decodeWire(_nvR)"
+            );
+            writeln!(out, "                    _nvR.requireEnd()");
+            writeln!(out, "                    _nvListener(_nvEv)");
+        }
     }
+    writeln!(out, "                }} catch (_: WireCodec.DirectException) {{");
+    writeln!(out, "                }} catch (_: IllegalArgumentException) {{");
+    writeln!(out, "                }}");
     writeln!(out, "            }}");
     writeln!(out, "        }}");
     writeln!(out, "    }}");

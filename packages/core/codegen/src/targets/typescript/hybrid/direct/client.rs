@@ -144,17 +144,24 @@ pub(crate) fn emit_ts_unified_client(
     writeln!(out);
 
     if model.has_in_process_host {
-        let sig = if model.module.surface_scoped {
-            format!("static fromHost(host: {host}, surface = 0n): {client}")
-        } else {
-            format!("static fromHost(host: {host}): {client}")
+        let has_events = !model.events.is_empty();
+        let sig = match (model.module.surface_scoped, has_events) {
+            (true, true) => format!(
+                "static fromHost(host: {host}, surface = 0n, events: NvServiceTransport | null = null): {client}"
+            ),
+            (true, false) => format!("static fromHost(host: {host}, surface = 0n): {client}"),
+            (false, true) => format!(
+                "static fromHost(host: {host}, events: NvServiceTransport | null = null): {client}"
+            ),
+            (false, false) => format!("static fromHost(host: {host}): {client}"),
         };
         writeln!(out, "  /** Calls a same-language `{host}` directly in process (zero FFI hop). */");
         writeln!(out, "  {sig} {{");
-        let args = if model.module.surface_scoped {
-            "null, host, surface"
-        } else {
-            "null, host"
+        let args = match (model.module.surface_scoped, has_events) {
+            (true, true) => "events, host, surface",
+            (true, false) => "null, host, surface",
+            (false, true) => "events, host",
+            (false, false) => "null, host",
         };
         writeln!(out, "    return new {client}({args});");
         writeln!(out, "  }}");
@@ -458,11 +465,14 @@ fn emit_ts_client_event(
     writeln!(out, "      if (_item.eventId !== {pascal}Events.{ename}) continue;");
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
+            writeln!(out, "      if (_item.payload.length !== 0) continue;");
             writeln!(out, "      yield {{}};");
         }
         WirePayloadShape::RawStr => {
             let f = ts_param_ident(&ev.spec.params[0].name);
-            writeln!(out, "      yield {{ {f}: _nv.decodeUtf8Strict(_item.payload) }};");
+            writeln!(out, "      let _ev: {ev_struct};");
+            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeUtf8Strict(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      yield _ev;");
         }
         WirePayloadShape::RawBytes => {
             let f = ts_param_ident(&ev.spec.params[0].name);
@@ -471,7 +481,7 @@ fn emit_ts_client_event(
         WirePayloadShape::OptRawStr => {
             let f = ts_param_ident(&ev.spec.params[0].name);
             writeln!(out, "      if (_item.payload.length === 1 && _item.payload[0] === 0) {{ yield {{ {f}: null }}; }}");
-            writeln!(out, "      else if (_item.payload[0] === 1) {{ yield {{ {f}: _nv.decodeUtf8Strict(_item.payload.subarray(1)) }}; }}");
+            writeln!(out, "      else if (_item.payload[0] === 1) {{ let _ev: {ev_struct}; try {{ _ev = {{ {f}: _nv.decodeUtf8Strict(_item.payload.subarray(1)) }}; }} catch {{ continue; }} yield _ev; }}");
         }
         WirePayloadShape::OptRawBytes => {
             let f = ts_param_ident(&ev.spec.params[0].name);
@@ -481,13 +491,15 @@ fn emit_ts_client_event(
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
-            writeln!(out, "      const _r = new _nv.WireReader(_item.payload);");
+            writeln!(out, "      let _ev: {ev_struct};");
+            writeln!(out, "      try {{");
+            writeln!(out, "        const _r = new _nv.WireReader(_item.payload);");
             for (idx, p) in ev.spec.params.iter().enumerate() {
                 let ty = ts_type(&p.ty, imports);
-                writeln!(out, "      let _ef{idx}!: {ty};");
-                emit_ts_wire_read(out, imports, "      ", "_r", &format!("_ef{idx}"), &p.ty, spec);
+                writeln!(out, "        let _ef{idx}!: {ty};");
+                emit_ts_wire_read(out, imports, "        ", "_r", &format!("_ef{idx}"), &p.ty, spec);
             }
-            writeln!(out, "      _r.requireEnd();");
+            writeln!(out, "        _r.requireEnd();");
             let fields: Vec<String> = ev
                 .spec
                 .params
@@ -495,7 +507,9 @@ fn emit_ts_client_event(
                 .enumerate()
                 .map(|(idx, p)| format!("{}: _ef{idx}", ts_param_ident(&p.name)))
                 .collect();
-            writeln!(out, "      yield {{ {} }};", fields.join(", "));
+            writeln!(out, "        _ev = {{ {} }};", fields.join(", "));
+            writeln!(out, "      }} catch {{ continue; }}");
+            writeln!(out, "      yield _ev;");
         }
     }
     writeln!(out, "    }}");

@@ -7,6 +7,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import '../ffi/native_heap.dart';
+import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
 import '../generated/nv_runtime_abi.generated.dart';
 import 'api.dart';
@@ -23,13 +24,15 @@ int _allocDartOwnerTag() {
 }
 
 /// Native [NvServiceTransport] backed by a live [RuntimeApi] + `NvRuntimeHandle`.
+///
+/// Owner-thread affinity matches [RuntimeSession]: uses `NativeCallable.isolateLocal` so borrowed
+/// `NvBufferSlice` payloads are copied synchronously into owned `Uint8List` buffers before Rust
+/// reclaims its stack/temporary slice (zero UAF).
 final class NvRuntimeRouterTransport implements NvServiceTransport {
   NvRuntimeRouterTransport(this._api, this._handle, {int? ownerTag})
       : ownerTag = ownerTag ?? _allocDartOwnerTag() {
-    _completeCallable = ffi.NativeCallable<NvHostInvokeCompleteNative>.listener(_onComplete)
-      ..keepIsolateAlive = false;
-    _eventCallable = ffi.NativeCallable<NvHostEventCallbackNative>.listener(_onEvent)
-      ..keepIsolateAlive = false;
+    _completeCallable = ffi.NativeCallable<NvHostInvokeCompleteNative>.isolateLocal(_onComplete);
+    _eventCallable = ffi.NativeCallable<NvHostEventCallbackNative>.isolateLocal(_onEvent);
   }
 
   final RuntimeApi _api;
@@ -41,6 +44,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
   final Map<int, Completer<Uint8List>> _pending = <int, Completer<Uint8List>>{};
   final Map<int, List<StreamController<NvRawHostEvent>>> _eventStreams =
       <int, List<StreamController<NvRawHostEvent>>>{};
+  final Map<int, Map<int, NvRawHostEvent>> _retained = <int, Map<int, NvRawHostEvent>>{};
   int _nextCtxId = 1;
   bool _eventCallbackInstalled = false;
   bool _closed = false;
@@ -62,12 +66,15 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
   }
 
   void _onEvent(ffi.Pointer<ffi.Void> ctx, int serviceId, int eventId, int flags, NvBufferSlice payload) {
-    final list = _eventStreams[serviceId];
-    if (list == null || list.isEmpty) return;
     final bytes = (payload.len > 0 && payload.ptr != ffi.nullptr)
         ? Uint8List.fromList(payload.ptr.asTypedList(payload.len))
         : Uint8List(0);
     final ev = NvRawHostEvent(serviceId: serviceId, eventId: eventId, flags: flags, payload: bytes);
+    if ((flags & nvDirectEventFlagRetained) != 0) {
+      _retained.putIfAbsent(serviceId, () => <int, NvRawHostEvent>{})[eventId] = ev;
+    }
+    final list = _eventStreams[serviceId];
+    if (list == null || list.isEmpty) return;
     for (final ctrl in List<StreamController<NvRawHostEvent>>.of(list)) {
       if (!ctrl.isClosed) ctrl.add(ev);
     }
@@ -213,6 +220,13 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
         if (!_eventCallbackInstalled) {
           _eventCallbackInstalled = true;
           _api.setHostEventCallback(_handle, _eventCallable.nativeFunction, ffi.nullptr);
+        } else {
+          final cached = _retained[serviceId];
+          if (cached != null) {
+            for (final ev in cached.values) {
+              if (!ctrl.isClosed) ctrl.add(ev);
+            }
+          }
         }
       },
       onCancel: () {
@@ -223,6 +237,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
         }
         if (_eventStreams.isEmpty && _eventCallbackInstalled) {
           _eventCallbackInstalled = false;
+          _retained.clear();
           _api.setHostEventCallback(_handle, ffi.nullptr, ffi.nullptr);
         }
       },
@@ -253,6 +268,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
       }
     }
     _eventStreams.clear();
+    _retained.clear();
     _completeCallable.close();
     _eventCallable.close();
   }

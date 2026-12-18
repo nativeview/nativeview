@@ -21,6 +21,7 @@ import '../scene/leaf_measure.dart';
 import '../scene/paragraph_measure.dart';
 import '../ffi/native_heap.dart';
 import 'api.dart';
+import 'runtime_router_transport.dart';
 import '../scene/reader.dart';
 import '../ffi/scene_view.dart';
 import '../codec/utf8.dart' show utf8EncodedLength;
@@ -610,6 +611,10 @@ final class RuntimeSession {
     return true;
   }
 
+  /// Creates an [NvRuntimeRouterTransport] bound to this session.
+  NvRuntimeRouterTransport routerTransport({int? ownerTag}) =>
+      NvRuntimeRouterTransport(api, _live, ownerTag: ownerTag);
+
   /// Destroys the surface and frees every native block (idempotent). Throws [StateError] inside
   /// [withScene]: the borrowed scene and the view block must outlive the read.
   void dispose() {
@@ -632,6 +637,7 @@ final class RuntimeSession {
     if (_paragraphMeasure != null) {
       api.setParagraphMeasurer(_handle, ffi.nullptr, ffi.nullptr, ffi.nullptr);
     }
+    api.setHostEventCallback(_handle, ffi.nullptr, ffi.nullptr);
     api.setHostCallbacks(_handle, ffi.nullptr);
     api.destroy(_handle);
     _handle = ffi.nullptr;

@@ -17,11 +17,13 @@
 #include <nv/generated/nv_java_contract.generated.hpp>
 
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
-#include <atomic>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -58,10 +60,26 @@ struct JavaHostBridge {
   void release(JNIEnv* env) noexcept;
 };
 
-/// A Java `NativeRuntime.HostEventListener` held as a `GlobalRef` with resolved method.
+/// Thread-safe holder for `NativeRuntime.HostEventListener`.
+/// Uses a ref-counted `Target` so `on_jni_host_event` keeps its `GlobalRef` alive outside the
+/// mutex across `CallVoidMethod`, and reconciles `set_host_event_callback` outside the mutex to
+/// prevent re-entrancy self-deadlock during retained replay.
 struct JavaHostEventListener {
-  jobject target = nullptr;
-  jmethodID on_event_method = nullptr;
+  struct Target {
+    JavaVM* jvm = nullptr;
+    jobject global_ref = nullptr;
+    jmethodID on_event_method = nullptr;
+    ~Target() noexcept;
+  };
+  std::mutex mu;
+  std::condition_variable cv;
+  std::shared_ptr<Target> current;
+  uint64_t gen = 0u;
+  uint64_t synced_gen = 0u;
+  bool sync_in_progress = false;
+  std::thread::id sync_thread{};
+  bool destroyed = false;
+
   void release(JNIEnv* env) noexcept;
 };
 

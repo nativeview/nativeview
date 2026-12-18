@@ -41,9 +41,13 @@ private final class _RouterAsyncRegistry: Sendable {
 private final class _RouterEventHubRegistry: Sendable {
     static let shared = _RouterEventHubRegistry()
 
+    private struct WeakBox: @unchecked Sendable {
+        weak var transport: NvRuntimeRouterTransport?
+    }
+
     private struct State {
         var nextId: UInt = 1
-        var hubs: [UInt: NvRuntimeRouterTransport] = [:]
+        var hubs: [UInt: WeakBox] = [:]
     }
 
     private let state = NvLockedState(State())
@@ -53,7 +57,7 @@ private final class _RouterEventHubRegistry: Sendable {
             var id = s.nextId
             s.nextId &+= 1
             if id == 0 { id = 1; s.nextId = 2 }
-            s.hubs[id] = transport
+            s.hubs[id] = WeakBox(transport: transport)
             return id
         }
     }
@@ -64,7 +68,15 @@ private final class _RouterEventHubRegistry: Sendable {
 
     func lookup(_ raw: UnsafeMutableRawPointer?) -> NvRuntimeRouterTransport? {
         guard let raw else { return nil }
-        return state.withLock { $0.hubs[UInt(bitPattern: raw)] }
+        let id = UInt(bitPattern: raw)
+        return state.withLock { s in
+            guard let box = s.hubs[id] else { return nil }
+            guard let transport = box.transport else {
+                s.hubs.removeValue(forKey: id)
+                return nil
+            }
+            return transport
+        }
     }
 }
 
@@ -120,19 +132,33 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
     private let api: UnsafePointer<NvRuntimeApi>
     private let handle: NvRuntimeHandle
     public let ownerTag: UInt64
+    public let eventBufferingPolicy: AsyncStream<NvRawHostEvent>.Continuation.BufferingPolicy
 
     private struct EventState {
         var hubToken: UInt = 0
+        var cbInstalled: Bool = false
+        var syncInProgress: Bool = false
+        var syncThread: ObjectIdentifier? = nil
+        var hookGen: UInt64 = 0
+        var shutdown: Bool = false
         var nextSubId: UInt64 = 0
         var subscribers: [UInt64: (UInt32, AsyncStream<NvRawHostEvent>.Continuation)] = [:]
+        var retained: [UInt64: NvRawHostEvent] = [:]
     }
 
-    private let evState = NvLockedState(EventState())
+    private let cond = NSCondition()
+    private var evState = EventState()
 
-    public init(api: UnsafePointer<NvRuntimeApi>, handle: NvRuntimeHandle, ownerTag: UInt64? = nil) {
+    public init(
+        api: UnsafePointer<NvRuntimeApi>,
+        handle: NvRuntimeHandle,
+        ownerTag: UInt64? = nil,
+        eventBufferingPolicy: AsyncStream<NvRawHostEvent>.Continuation.BufferingPolicy = .unbounded
+    ) {
         self.api = api
         self.handle = handle
         self.ownerTag = ownerTag ?? _allocSwiftOwnerTag()
+        self.eventBufferingPolicy = eventBufferingPolicy
     }
 
     deinit {
@@ -140,21 +166,76 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
     }
 
     public func shutdown() {
-        let tokenToRemove: UInt = evState.withLock { s in
-            for (_, (_, cont)) in s.subscribers {
-                cont.finish()
-            }
-            s.subscribers.removeAll()
-            let t = s.hubToken
-            s.hubToken = 0
-            return t
+        let subsToFinish: [AsyncStream<NvRawHostEvent>.Continuation]
+        cond.lock()
+        evState.shutdown = true
+        subsToFinish = evState.subscribers.values.map { $0.1 }
+        evState.subscribers.removeAll()
+        evState.retained.removeAll()
+        evState.hookGen &+= 1
+        let me = ObjectIdentifier(Thread.current)
+        while evState.syncInProgress && evState.syncThread != me {
+            cond.wait()
         }
-        if tokenToRemove != 0 {
-            _ = api.pointee.set_host_event_callback(handle, nil, nil)
-            _RouterEventHubRegistry.shared.unregister(tokenToRemove)
+        cond.unlock()
+        syncEventHook()
+        for cont in subsToFinish {
+            cont.finish()
         }
         if ownerTag != 0 {
             _ = api.pointee.cancel_host_request(handle, ownerTag, 0)
+        }
+    }
+
+    private func syncEventHook() {
+        let me = ObjectIdentifier(Thread.current)
+        while true {
+            cond.lock()
+            if evState.syncInProgress {
+                cond.unlock()
+                return
+            }
+            let want = !evState.shutdown && !evState.subscribers.isEmpty
+            if want == evState.cbInstalled {
+                cond.unlock()
+                return
+            }
+            evState.syncInProgress = true
+            evState.syncThread = me
+            let targetGen = evState.hookGen
+            var token: UInt = evState.hubToken
+            if want && token == 0 {
+                token = _RouterEventHubRegistry.shared.register(self)
+                evState.hubToken = token
+            }
+            let clearToken: UInt = (!want && token != 0) ? token : 0
+            if !want {
+                evState.hubToken = 0
+            }
+            cond.unlock()
+
+            if want {
+                _ = api.pointee.set_host_event_callback(
+                    handle, _nvRouterOnEvent, UnsafeMutableRawPointer(bitPattern: token)
+                )
+            } else {
+                _ = api.pointee.set_host_event_callback(handle, nil, nil)
+                if clearToken != 0 {
+                    _RouterEventHubRegistry.shared.unregister(clearToken)
+                }
+            }
+
+            cond.lock()
+            evState.cbInstalled = want
+            evState.syncInProgress = false
+            evState.syncThread = nil
+            cond.broadcast()
+            let nowWant = !evState.shutdown && !evState.subscribers.isEmpty
+            let done = (nowWant == evState.cbInstalled && evState.hookGen == targetGen)
+            cond.unlock()
+            if done {
+                return
+            }
         }
     }
 
@@ -266,49 +347,55 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
     }
 
     public func events(serviceId: UInt32) -> AsyncStream<NvRawHostEvent> {
-        AsyncStream { continuation in
-            let (subId, installToken) = evState.withLock { s -> (UInt64, UInt) in
-                s.nextSubId &+= 1
-                let id = s.nextSubId
-                s.subscribers[id] = (serviceId, continuation)
-                if s.hubToken == 0 {
-                    s.hubToken = _RouterEventHubRegistry.shared.register(self)
-                    return (id, s.hubToken)
-                }
-                return (id, 0)
+        AsyncStream(bufferingPolicy: eventBufferingPolicy) { continuation in
+            cond.lock()
+            if evState.shutdown {
+                cond.unlock()
+                continuation.finish()
+                return
             }
-            if installToken != 0 {
-                _ = api.pointee.set_host_event_callback(
-                    handle, _nvRouterOnEvent, UnsafeMutableRawPointer(bitPattern: installToken)
-                )
+            evState.nextSubId &+= 1
+            let subId = evState.nextSubId
+            let toReplay: [NvRawHostEvent]
+            if evState.cbInstalled {
+                toReplay = evState.retained.values.filter { $0.serviceId == serviceId }
+            } else {
+                toReplay = []
+                evState.hookGen &+= 1
+            }
+            evState.subscribers[subId] = (serviceId, continuation)
+            cond.unlock()
+
+            syncEventHook()
+
+            for ev in toReplay {
+                continuation.yield(ev)
             }
             continuation.onTermination = { [weak self] _ in
                 guard let self else { return }
-                let clearToken = self.evState.withLock { s -> UInt in
-                    s.subscribers.removeValue(forKey: subId)
-                    if s.subscribers.isEmpty && s.hubToken != 0 {
-                        let t = s.hubToken
-                        s.hubToken = 0
-                        return t
-                    }
-                    return 0
+                self.cond.lock()
+                self.evState.subscribers.removeValue(forKey: subId)
+                if self.evState.subscribers.isEmpty {
+                    self.evState.retained.removeAll()
+                    self.evState.hookGen &+= 1
                 }
-                if clearToken != 0 {
-                    _ = self.api.pointee.set_host_event_callback(self.handle, nil, nil)
-                    _RouterEventHubRegistry.shared.unregister(clearToken)
-                }
+                self.cond.unlock()
+                self.syncEventHook()
             }
         }
     }
 
     fileprivate func _deliverEvent(_ event: NvRawHostEvent) {
-        let targets = evState.withLock { s -> [AsyncStream<NvRawHostEvent>.Continuation] in
-            var out: [AsyncStream<NvRawHostEvent>.Continuation] = []
-            for (_, (svc, cont)) in s.subscribers where svc == event.serviceId {
-                out.append(cont)
-            }
-            return out
+        cond.lock()
+        if (event.flags & nvDirectEventFlagRetained) != 0 {
+            let key = (UInt64(event.serviceId) << 32) | UInt64(event.eventId)
+            evState.retained[key] = event
         }
+        var targets: [AsyncStream<NvRawHostEvent>.Continuation] = []
+        for (_, (svc, cont)) in evState.subscribers where svc == event.serviceId {
+            targets.append(cont)
+        }
+        cond.unlock()
         for cont in targets {
             cont.yield(event)
         }
