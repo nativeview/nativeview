@@ -6,7 +6,9 @@
 #include "../helpers.hpp"
 #include "nv_host_modules.generated.h"
 
+#if NV_MOD_TEXT_INPUT
 #include <nv/text_input/gtk/component.hpp>
+#endif
 #include <nv/text_input/state.hpp>
 
 #include <string>

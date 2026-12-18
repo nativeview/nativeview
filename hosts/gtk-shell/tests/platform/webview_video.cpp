@@ -3,11 +3,14 @@
 // rejection, surface-scoped cleanup, and component mount/update/unmount lifecycle.
 #include "../../DirectModules.hpp"
 #include "../helpers.hpp"
+#include "nv_host_modules.generated.h"
 
+#if defined(NV_MOD_WEBVIEW) && NV_MOD_WEBVIEW && defined(NV_MOD_VIDEO) && NV_MOD_VIDEO
 #include <nv/video/nv_video_tables.generated.h>
 #include <nv/video/validation.hpp>
 #include <nv/webview/nv_webview_tables.generated.h>
 #include <nv/webview/validation.hpp>
+#endif
 
 #include <limits>
 #include <string>
@@ -22,11 +25,10 @@ using namespace nv::gtk::test;
 namespace h = nv::host;
 namespace hy = nv::hybrid;
 
-constexpr NvSurfaceToken kSurfA{101u, 1u};
-constexpr NvSurfaceToken kSurfB{102u, 1u};
-
 void test_gtk_webview_and_video_direct_ffi() {
 #if defined(NV_MOD_WEBVIEW) && NV_MOD_WEBVIEW && defined(NV_MOD_VIDEO) && NV_MOD_VIDEO
+  constexpr NvSurfaceToken kSurfA{101u, 1u};
+  constexpr NvSurfaceToken kSurfB{102u, 1u};
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   NV_CHECK(api != nullptr);
 
