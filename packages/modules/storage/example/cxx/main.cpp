@@ -17,7 +17,7 @@ namespace {
 using nv::hybrid::BatchError;
 using nv::hybrid::DirectError;
 using nv::hybrid::StorageBatch;
-using nv::hybrid::StorageDirectClient;
+using nv::hybrid::StorageClient;
 
 std::vector<uint8_t> to_bytes(std::string_view text) {
   return std::vector<uint8_t>(
@@ -75,27 +75,27 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 
   // 1. Direct single-op CRUD + binary embedded-NUL payload + delete idempotence.
   {
-    StorageDirectClient client;
+    StorageClient client;
 
     const auto theme_key = to_bytes("theme_pref");
     const auto theme_val = to_bytes("dark-high-contrast");
-    client.put("showcase", theme_key, theme_val);
+    require(client.put("showcase", theme_key, theme_val).has_value(), "UTF-8 put succeeds");
 
-    const auto read_theme = client.get("showcase", theme_key);
+    const auto read_theme = client.get("showcase", theme_key).value();
     require(read_theme.has_value() && *read_theme == theme_val, "UTF-8 put/get round-trip");
 
     const auto bin_key = to_bytes("binary_counter");
     const std::vector<uint8_t> bin_val = {0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF, 0x2A};
-    client.put("showcase", bin_key, bin_val);
+    require(client.put("showcase", bin_key, bin_val).has_value(), "binary put succeeds");
 
-    const auto read_bin = client.get("showcase", bin_key);
+    const auto read_bin = client.get("showcase", bin_key).value();
     require(read_bin.has_value() && *read_bin == bin_val, "binary payload with 0x00 round-trip");
 
     const auto temp_key = to_bytes("ephemeral");
-    client.put("showcase", temp_key, to_bytes("delete-me"));
-    require(client.delete_("showcase", temp_key), "delete existing key returns true");
-    require(!client.delete_("showcase", temp_key), "delete missing key returns false");
-    require(!client.get("showcase", temp_key).has_value(), "deleted key reads back as nullopt");
+    require(client.put("showcase", temp_key, to_bytes("delete-me")).has_value(), "ephemeral put");
+    require(client.delete_("showcase", temp_key).value(), "delete existing key returns true");
+    require(!client.delete_("showcase", temp_key).value(), "delete missing key returns false");
+    require(!client.get("showcase", temp_key).value().has_value(), "deleted key reads back as nullopt");
 
     // 2. Coalesced multi-op StorageBatch with interleaved read-your-own-writes.
     StorageBatch batch;
@@ -139,18 +139,18 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
   // 4. When backed by an on-disk WAL directory, reopen a fresh client and verify durability.
   if (data_dir.has_value()) {
     {
-      StorageDirectClient reopened;
-      const auto theme = reopened.get("showcase", to_bytes("theme_pref"));
+      StorageClient reopened;
+      const auto theme = reopened.get("showcase", to_bytes("theme_pref")).value();
       require(theme.has_value() && to_string(*theme) == "dark-high-contrast",
-              "WAL durability across StorageDirectClient reopen (theme_pref)");
+              "WAL durability across StorageClient reopen (theme_pref)");
 
-      const auto beta = reopened.get("batch_ns", to_bytes("beta"));
+      const auto beta = reopened.get("batch_ns", to_bytes("beta")).value();
       require(beta.has_value() && to_string(*beta) == "second-value",
-              "WAL durability across StorageDirectClient reopen (batch_ns/beta)");
+              "WAL durability across StorageClient reopen (batch_ns/beta)");
 
-      const auto deleted_alpha = reopened.get("batch_ns", to_bytes("alpha"));
+      const auto deleted_alpha = reopened.get("batch_ns", to_bytes("alpha")).value();
       require(!deleted_alpha.has_value(),
-              "WAL tombstone durability across StorageDirectClient reopen (batch_ns/alpha)");
+              "WAL tombstone durability across StorageClient reopen (batch_ns/alpha)");
     }
 
     std::error_code ec;
@@ -165,7 +165,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 
 int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
   configure_storage_env(data_dir, /*clean_existing=*/false);
-  StorageDirectClient client;
+  StorageClient client;
   std::cout << "NativeView Storage C++20 Host Showcase\n"
             << "Mode: " << (data_dir.has_value() ? data_dir->string() : "in-memory") << "\n"
             << "Commands: put <ns> <key> <value> | get <ns> <key> | del <ns> <key> | demo | quit\n";
@@ -187,7 +187,8 @@ int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
           continue;
         }
         std::getline(iss >> std::ws, val);
-        client.put(ns, to_bytes(key), to_bytes(val));
+        const auto put_res = client.put(ns, to_bytes(key), to_bytes(val));
+        if (!put_res) throw put_res.error();
         std::cout << "ok\n";
       } else if (cmd == "get") {
         std::string ns, key;
@@ -195,9 +196,10 @@ int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
           std::cout << "usage: get <ns> <key>\n";
           continue;
         }
-        const auto val = client.get(ns, to_bytes(key));
-        if (val.has_value()) {
-          std::cout << to_string(*val) << "\n";
+        const auto res = client.get(ns, to_bytes(key));
+        if (!res) throw res.error();
+        if (res->has_value()) {
+          std::cout << to_string(**res) << "\n";
         } else {
           std::cout << "<not found>\n";
         }
@@ -207,7 +209,9 @@ int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
           std::cout << "usage: del <ns> <key>\n";
           continue;
         }
-        std::cout << (client.delete_(ns, to_bytes(key)) ? "deleted\n" : "absent\n");
+        const auto res = client.delete_(ns, to_bytes(key));
+        if (!res) throw res.error();
+        std::cout << (*res ? "deleted\n" : "absent\n");
       } else if (cmd == "demo") {
         StorageBatch batch;
         batch.put("demo", to_bytes("greeting"), to_bytes("hello from C++20 StorageBatch"));

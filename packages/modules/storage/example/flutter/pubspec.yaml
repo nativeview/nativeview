@@ -1,5 +1,5 @@
 name: storage_showcase_flutter
-description: Standalone Flutter showcase exercising nativeview_storage_dart (StorageDirectClient + StorageBatch).
+description: Standalone Flutter showcase exercising nativeview_storage_dart (StorageClient + StorageBatch).
 version: 0.1.0
 publish_to: none
 

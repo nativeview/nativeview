@@ -2,7 +2,7 @@
 
 Dart and Flutter Direct-FFI client package for `nativeview-storage` (crash-safe Rust WAL binary key-value store).
 
-- `package:nativeview_storage_dart/nativeview_storage_dart.dart` (or `ffi.dart`): exports generated `StorageDirectClient`, `StorageBatch`, `HybridStorageSpec`, and `StorageStore`.
+- `package:nativeview_storage_dart/nativeview_storage_dart.dart` (or `ffi.dart`): exports generated `StorageClient`, `StorageBatch`, `HybridStorageSpec`, and `StorageStore`.
 - `package:nativeview_storage_dart/web.dart`: web-safe pure-Dart validation and `InMemoryStorageStore` with zero `dart:ffi` imports.
 
 ## Run Tests

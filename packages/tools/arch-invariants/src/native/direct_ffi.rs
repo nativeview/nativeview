@@ -469,7 +469,7 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
             .map(|f| f.content.as_str())
             .unwrap_or("");
         violations.extend(verify_batch_spec_codegen_parity(rel, &spec, &rust_src, c_hdr_src));
-        // TypeScript batches only `impl = "rust"` modules (`<Pascal>DirectWasmClient.submitBatch`):
+        // TypeScript batches only `impl = "rust"` modules (`<Pascal>Client.submitBatch`):
         // `impl = "host"` modules bind to browser JS through generated wasm-bindgen glue (ADR-018).
         let is_rust_batch = spec.modules.iter().any(|m| {
             m.implementation == nativeview_codegen::HybridImpl::Rust && m.methods.iter().any(|mt| mt.batchable)

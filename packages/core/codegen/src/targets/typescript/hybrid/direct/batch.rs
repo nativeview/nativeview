@@ -1,6 +1,6 @@
 //! TypeScript / WASM32 `#[batchable]` command-buffer emitter:
 //! - `<Pascal>Batch` (erasable TS, 53-bit-safe `Key64`) + private static reply decoders
-//! - `<Pascal>DirectWasmExports` + `<Pascal>DirectWasmClient.submitBatch` (Patch F.3 single linear-memory
+//! - `<Pascal>DirectWasmExports` + `<Pascal>Client.submitBatch` (Patch F.3 single linear-memory
 //!   over `DirectWasmHost` scratch, safe across `memory.grow()`)
 
 use crate::naming::{to_camel_case, to_pascal_case, to_snake_case};
@@ -192,7 +192,8 @@ pub(crate) fn emit_ts_wasm_submit_batch_export(out: &mut CodeWriter, batch: &Dir
     writeln!(out, "  {c_fn}({}): number;", params.join(", "));
 }
 
-/// Emits `submitBatch(batch: <Pascal>Batch)` on `<Pascal>DirectWasmClient`: the commands and the
+/// Emits `submitBatch(batch: <Pascal>Batch)` on `_Nv<Pascal>WasmBackend` (delegated by
+/// `<Pascal>Client.submitBatch`): the commands and the
 /// `out_failed_op` slot live in `DirectWasmHost` scratch, replies arrive through a result frame.
 pub(crate) fn emit_ts_direct_wasm_submit_batch(
     out: &mut CodeWriter,

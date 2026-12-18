@@ -144,6 +144,23 @@ pub(crate) fn emit_kotlin_unified_client(
         emit_kotlin_client_method(out, api, model, cm, spec);
     }
 
+    if model.is_rust_impl && model.batch.is_some() {
+        let batch_ty = format!("{pascal}Batch");
+        let sig = format!("fun submitBatch(batch: {batch_ty}): BatchRuntime.BatchReplyTable");
+        writeln!(out, "    {sig} {{");
+        writeln!(out, "        val _nvDirect = directClient ?: throw BatchRuntime.BatchException(WireCodec.ModStatus.UNSUPPORTED.code, null, \"submitBatch requires direct JNI backend\", false)");
+        writeln!(out, "        return _nvDirect.submitBatch(batch)");
+        writeln!(out, "    }}");
+        writeln!(out);
+        api.push_member(
+            client,
+            "submitBatch",
+            GeneratedApiKind::Method,
+            sig,
+            Some("Submits a coalesced batch directly to the linked Rust module over JNI."),
+        );
+    }
+
     for ev in &model.events {
         emit_kotlin_client_event(out, api, model, ev, spec);
     }

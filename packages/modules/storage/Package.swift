@@ -35,15 +35,18 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewStorageDirect"
+            path: "apple/Sources/NativeViewStorageDirect",
+            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT")]
         ),
         .testTarget(
             name: "NativeViewStorageAppleTests",
             dependencies: [
                 "NativeViewStorageApple",
+                "NativeViewStorageDirect",
                 "StorageHybridAbi",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewStorageAppleTests"
         ),

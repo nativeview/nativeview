@@ -45,7 +45,7 @@ Then serve `packages/modules/storage/example/web/` with any static HTTP server a
 
 ## C++20 Host Showcase (`cxx/`)
 
-Standalone CMake C++20 showcase in `packages/modules/storage/example/cxx/` calling the generated `nv::hybrid::StorageDirectClient` and `nv::hybrid::StorageBatch` (`nv/storage/StorageHybridSpec.generated.hpp`) against a minimal Direct-FFI `cdylib` (`ffi/`) backed by `DirectStorageEngine`.
+Standalone CMake C++20 showcase in `packages/modules/storage/example/cxx/` calling the generated `nv::hybrid::StorageClient` and `nv::hybrid::StorageBatch` (`nv/storage/StorageHybridSpec.generated.hpp`) against a minimal Direct-FFI `cdylib` (`ffi/`) backed by `DirectStorageEngine`.
 
 Run `cargo xtask codegen abi` first on a fresh checkout so `StorageHybridSpec.generated.hpp` exists, then build and test:
 
@@ -87,7 +87,7 @@ cargo xtask codegen abi
 
 ## Flutter Showcase (`flutter/`)
 
-Standalone Flutter showcase in `packages/modules/storage/example/flutter/` wired to `nativeview_storage_dart` (`packages/modules/storage/dart`), exercising `StorageDirectClient` and coalesced atomic `StorageBatch` directly against `libnv_storage_cxx_example` via `dart:ffi` (with `InMemoryStorageStore` fallback when `NV_STORAGE_DYLIB` is unset).
+Standalone Flutter showcase in `packages/modules/storage/example/flutter/` wired to `nativeview_storage_dart` (`packages/modules/storage/dart`), exercising `StorageClient` and coalesced atomic `StorageBatch` directly against `libnv_storage_cxx_example` via `dart:ffi` (with `InMemoryStorageStore` fallback when `NV_STORAGE_DYLIB` is unset).
 
 ```bash
 cargo xtask codegen abi

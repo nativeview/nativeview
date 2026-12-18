@@ -85,7 +85,17 @@ pub(crate) fn emit_cpp_unified_client(
     if model.is_rust_impl {
         let sig = format!("{client}()");
         writeln!(out, "  /// Connects directly to the linked Rust C-ABI module.");
-        writeln!(out, "  {sig} : direct_(std::make_shared<{pascal}DirectClient>()) {{}}");
+        if model.batch.is_some() {
+            writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
+            writeln!(out, "  {sig} {{");
+            writeln!(out, "    auto _d = std::make_shared<DirectT>();");
+            writeln!(out, "    submit_batch_ = [_d](const {pascal}Batch& b) -> OwnedBatchReplies {{ return _d->submitBatch(b); }};");
+            writeln!(out, "    direct_ = std::move(_d);");
+            writeln!(out, "  }}");
+        } else {
+            writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
+            writeln!(out, "  {sig} : direct_(std::make_shared<DirectT>()) {{}}");
+        }
         writeln!(out);
         api.push_member(
             client,
@@ -112,6 +122,23 @@ pub(crate) fn emit_cpp_unified_client(
         emit_cpp_client_method(out, api, model, cm, spec);
     }
 
+    if model.is_rust_impl && model.batch.is_some() {
+        let batch_ty = format!("{pascal}Batch");
+        let sig = format!("[[nodiscard]] OwnedBatchReplies submitBatch(const {batch_ty}& batch) const");
+        writeln!(out, "  {sig} {{");
+        writeln!(out, "    if (!submit_batch_) throw BatchError(NV_MOD_UNSUPPORTED, std::nullopt, \"submitBatch requires direct C-ABI backend\");");
+        writeln!(out, "    return submit_batch_(batch);");
+        writeln!(out, "  }}");
+        writeln!(out);
+        api.push_member(
+            client,
+            "submitBatch",
+            GeneratedApiKind::Method,
+            sig,
+            Some("Submits a coalesced batch directly to the linked Rust module."),
+        );
+    }
+
     for ev in &model.events {
         emit_cpp_client_event(out, api, model, ev);
     }
@@ -125,7 +152,10 @@ pub(crate) fn emit_cpp_unified_client(
         }
     }
     if model.is_rust_impl {
-        writeln!(out, "  std::shared_ptr<{pascal}DirectClient> direct_;");
+        writeln!(out, "  std::shared_ptr<Hybrid{pascal}Spec> direct_;");
+        if model.batch.is_some() {
+            writeln!(out, "  std::function<OwnedBatchReplies(const {pascal}Batch&)> submit_batch_;");
+        }
     }
     writeln!(out, "  std::shared_ptr<nv::host::ServiceTransport> transport_;");
     writeln!(out, "}};");

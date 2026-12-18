@@ -59,7 +59,9 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "        case inProcess(any {host}, NvSurfaceToken)");
     }
     if model.is_rust_impl {
+        writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
         writeln!(out, "        case directC({pascal}DirectClient)");
+        writeln!(out, "#endif");
     }
     writeln!(out, "        case router(any NvServiceTransport)");
     writeln!(out, "    }}");
@@ -90,10 +92,12 @@ pub(crate) fn emit_swift_unified_client(
 
     if model.is_rust_impl {
         let sig = "public init() throws".to_owned();
+        writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
         writeln!(out, "    /// Connects directly to the linked Rust C-ABI module.");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        self._transport = .directC(try {pascal}DirectClient())");
         writeln!(out, "    }}");
+        writeln!(out, "#endif");
         writeln!(out);
         api.push_member(
             client,
@@ -127,6 +131,29 @@ pub(crate) fn emit_swift_unified_client(
 
     for cm in &model.methods {
         emit_swift_client_method(out, api, model, cm, spec);
+    }
+
+    if model.is_rust_impl && model.batch.is_some() {
+        let batch_ty = format!("{pascal}Batch");
+        let sig = format!("public func submitBatch(_ batch: {batch_ty}) throws(BatchError) -> BatchReplyTable");
+        writeln!(out, "    {sig} {{");
+        writeln!(out, "        switch _transport {{");
+        writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
+        writeln!(out, "        case .directC(let _direct):");
+        writeln!(out, "            return try _direct.submitBatch(batch)");
+        writeln!(out, "#endif");
+        writeln!(out, "        case .router(_):");
+        writeln!(out, "            throw .protocolError(opIndex: nil, status: ModStatus.unsupported.rawValue, detail: \"submitBatch requires direct C-ABI backend\")");
+        writeln!(out, "        }}");
+        writeln!(out, "    }}");
+        writeln!(out);
+        api.push_member(
+            client,
+            "submitBatch",
+            GeneratedApiKind::Method,
+            sig,
+            Some("Submits a coalesced batch directly to the linked Rust module."),
+        );
     }
 
     for ev in &model.events {
@@ -193,6 +220,7 @@ fn emit_swift_client_method(
 
     // 2. Direct C ABI branch (`impl = "rust"`)
     if model.is_rust_impl {
+        writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
         writeln!(out, "        case .directC(let _direct):");
         let mut call_args = Vec::new();
         if cm.is_async {
@@ -213,6 +241,7 @@ fn emit_swift_client_method(
         } else {
             writeln!(out, "            return try _direct.{mname}({})", call_args.join(", "));
         }
+        writeln!(out, "#endif");
     }
 
     // 3. Transport router branch (canonical wire format matching `wire_to_direct_<snake>`)

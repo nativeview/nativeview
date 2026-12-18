@@ -9,4 +9,4 @@ Browser side of the NativeView Clipboard module (`0x0010`, `impl = "host"`), gen
   browser host (shadow buffer, DOM `copy` / `cut` / `paste` listeners, `navigator.clipboard`) the Rust
   web leaf ships as a `wasm-bindgen` snippet, reusable by JS embedders.
 
-`impl = "rust"` modules publish `<Pascal>DirectWasmClient` instead (JS calls Rust wasm exports).
+`impl = "rust"` modules publish `<Pascal>Client.fromWasm(...)` (JS calls Rust wasm exports) and `<Pascal>Client.fromTransport(...)` instead.

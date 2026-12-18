@@ -88,7 +88,7 @@ pub(crate) fn emit_dart_unified_client(
         writeln!(out, "  final {in_proc}? _inProcess;");
     }
     if model.is_rust_impl {
-        writeln!(out, "  final Hybrid{pascal}Spec? _directFfi;");
+        writeln!(out, "  final {pascal}DirectClient? _directFfi;");
     }
     writeln!(out, "  final NvServiceTransport? _transport;");
     writeln!(out);
@@ -119,8 +119,20 @@ pub(crate) fn emit_dart_unified_client(
     }
 
     if model.is_rust_impl {
-        let sig = format!("factory {client}.direct(Hybrid{pascal}Spec directClient)");
-        writeln!(out, "  /// Calls a resolved direct `dart:ffi` client (`{pascal}DirectClient`).");
+        let resolve_sig = format!("factory {client}.resolve(ffi.DynamicLibrary library)");
+        writeln!(out, "  /// Resolves the linked Rust module symbols from [library] via `dart:ffi`.");
+        writeln!(out, "  {resolve_sig} => {client}._({pascal}DirectClient.resolve(library), null);");
+        writeln!(out);
+        api.push_member(
+            client,
+            "resolve",
+            GeneratedApiKind::Method,
+            resolve_sig,
+            Some("Resolves the linked Rust module symbols from a dynamic library via dart:ffi."),
+        );
+
+        let sig = format!("factory {client}.direct({pascal}DirectClient directClient)");
+        writeln!(out, "  /// Wraps an already-resolved direct `dart:ffi` client (`{pascal}DirectClient`).");
         writeln!(out, "  {sig} => {client}._(directClient, null);");
         writeln!(out);
         api.push_member(
@@ -128,7 +140,21 @@ pub(crate) fn emit_dart_unified_client(
             "direct",
             GeneratedApiKind::Method,
             sig,
-            Some("Calls a resolved direct dart:ffi Rust module client."),
+            Some("Wraps a resolved direct dart:ffi Rust module client."),
+        );
+
+        let dispose_sig = "void dispose()".to_owned();
+        writeln!(out, "  /// Releases any underlying direct `dart:ffi` module handle.");
+        writeln!(out, "  {dispose_sig} {{");
+        writeln!(out, "    _directFfi?.dispose();");
+        writeln!(out, "  }}");
+        writeln!(out);
+        api.push_member(
+            client,
+            "dispose",
+            GeneratedApiKind::Method,
+            dispose_sig,
+            Some("Releases any underlying direct dart:ffi module handle."),
         );
     }
 
@@ -150,6 +176,24 @@ pub(crate) fn emit_dart_unified_client(
 
     for cm in &model.methods {
         emit_dart_client_method(out, api, model, cm, spec);
+    }
+
+    if model.is_rust_impl && model.batch.is_some() {
+        let batch_ty = format!("{pascal}Batch");
+        let sig = format!("BatchReplyTable submitBatch({batch_ty} batch)");
+        writeln!(out, "  {sig} {{");
+        writeln!(out, "    final _d = _directFfi;");
+        writeln!(out, "    if (_d == null) throw BatchException(ModStatus.unsupported.code, null, 'submitBatch requires direct dart:ffi backend');");
+        writeln!(out, "    return _d.submitBatch(batch);");
+        writeln!(out, "  }}");
+        writeln!(out);
+        api.push_member(
+            client,
+            "submitBatch",
+            GeneratedApiKind::Method,
+            sig,
+            Some("Submits a coalesced batch directly to the linked Rust module."),
+        );
     }
 
     for ev in &model.events {

@@ -1,5 +1,5 @@
 /**
- * Per-instance runtime of generated `<Pascal>DirectWasmClient`s (JS -> Rust `wasm32` exports):
+ * Per-instance runtime of generated `<Pascal>Client.fromWasm(...)` backends (JS -> Rust `wasm32` exports):
  * cached linear-memory views, a stack-disciplined argument scratch region, allocation-free
  * synchronous result frames, and the async completion token table.
  *

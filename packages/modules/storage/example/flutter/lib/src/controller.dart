@@ -11,25 +11,25 @@ enum StorageBackendMode {
   inMemoryFallback,
 }
 
-/// Interactive controller driving either a live Rust WAL [StorageDirectClient] (via `dart:ffi`)
+/// Interactive controller driving either a live Rust WAL [StorageClient] (via `dart:ffi`)
 /// or an [InMemoryStorageStore] fallback for pure-Dart widget testing.
 class StorageShowcaseController extends ChangeNotifier {
   StorageShowcaseController._({
     required this.mode,
-    StorageDirectClient? directClient,
+    StorageClient? directClient,
     InMemoryStorageStore? fallbackStore,
     String initialStatus = 'Ready',
   })  : _directClient = directClient,
         _fallbackStore = fallbackStore,
         _lastStatus = initialStatus;
 
-  /// Opens a live [StorageDirectClient] when [dylibPath] is provided and resolvable, otherwise
+  /// Opens a live [StorageClient] when [dylibPath] is provided and resolvable, otherwise
   /// falls back cleanly to [InMemoryStorageStore] recording any load error in [lastStatus].
   factory StorageShowcaseController.open({String? dylibPath}) {
     if (dylibPath != null && dylibPath.isNotEmpty) {
       try {
         final lib = ffi.DynamicLibrary.open(dylibPath);
-        final client = StorageDirectClient.resolve(lib);
+        final client = StorageClient.resolve(lib);
         return StorageShowcaseController._(
           mode: StorageBackendMode.directFfiWal,
           directClient: client,
@@ -49,7 +49,7 @@ class StorageShowcaseController extends ChangeNotifier {
   }
 
   final StorageBackendMode mode;
-  final StorageDirectClient? _directClient;
+  final StorageClient? _directClient;
   final InMemoryStorageStore? _fallbackStore;
 
   String _namespace = 'prefs';

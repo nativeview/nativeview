@@ -64,14 +64,14 @@ void main() {
     });
   });
 
-  group('StorageDirectClient live Rust WAL FFI', () {
+  group('StorageClient live Rust WAL FFI', () {
     final dylibPath = Platform.environment['NV_STORAGE_DYLIB'];
 
     test(
       'executes put, getValue, delete, and atomic StorageBatch against libnv_storage_cxx_example',
       () {
         final lib = ffi.DynamicLibrary.open(dylibPath!);
-        final client = StorageDirectClient.resolve(lib);
+        final client = StorageClient.resolve(lib);
         try {
           client.put('app', _utf8('greeting'), _utf8('hello-dart-ffi'));
           final single = client.getValue('app', _utf8('greeting'));

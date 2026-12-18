@@ -1,5 +1,5 @@
-//! `<Pascal>DirectWasmClient` emitter (`impl = "rust"`: JS calls Rust `wasm32` exports) over the
-//! `@nativeview/host` `DirectWasmHost` runtime:
+//! Internal `_Nv<Pascal>WasmBackend` emitter (`impl = "rust"`: JS calls Rust `wasm32` exports
+//! behind `<Pascal>Client.fromWasm(...)`) over the `@nativeview/host` `DirectWasmHost` runtime:
 //! - scalars cross as typed wasm values; a fallible scalar's Ok value lands in a scratch slot;
 //! - strings / bytes / wire arguments go into the host's stack scratch (`mark` / `release`),
 //!   bytes already in wasm memory by pointer;

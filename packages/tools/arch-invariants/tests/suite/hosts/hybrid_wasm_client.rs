@@ -1,6 +1,7 @@
-//! `[INV:hybrid-wasm-zero-copy-calls]`: generated `<Pascal>DirectWasmClient`s (JS -> Rust `wasm32`
-//! exports) stage arguments in the `DirectWasmHost` scratch and decode results in place, so their
-//! method bodies hold no per-call copy, buffer, allocation, or closure registration.
+//! `[INV:hybrid-wasm-zero-copy-calls]`: generated `_Nv<Pascal>WasmBackend`s (backing
+//! `<Pascal>Client.fromWasm(...)` for JS -> Rust `wasm32` exports) stage arguments in the
+//! `DirectWasmHost` scratch and decode results in place, so their method bodies hold no per-call
+//! copy, buffer, allocation, or closure registration.
 
 use std::path::{Path, PathBuf};
 
@@ -18,12 +19,12 @@ const BANNED: &[&str] = &[
     "new _nv.WireReader",
 ];
 
-/// `(class, banned token)` for every `DirectWasmClient` body in `ts` holding a banned token.
+/// `(class, banned token)` for every `_Nv<Pascal>WasmBackend` body in `ts` holding a banned token.
 fn copying_wasm_clients(ts: &str) -> Vec<(String, &'static str)> {
     let mut found = Vec::new();
-    for class in ts.split("export class ").skip(1) {
+    for class in ts.split("class ").skip(1) {
         let Some((name, body)) = class.split_once(' ') else { continue };
-        if !name.ends_with("DirectWasmClient") {
+        if !(name.starts_with("_Nv") && name.ends_with("WasmBackend")) {
             continue;
         }
         let body = body.split("\nexport ").next().unwrap_or(body);
@@ -54,8 +55,8 @@ fn rust_impl_specs() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// [INV:hybrid-wasm-zero-copy-calls] every generated `DirectWasmClient` body is free of per-call
-/// copies, buffers, and wasm allocations.
+/// [INV:hybrid-wasm-zero-copy-calls] every generated `_Nv<Pascal>WasmBackend` body is free of
+/// per-call copies, buffers, and wasm allocations.
 #[test]
 fn generated_direct_wasm_clients_have_zero_copy_hot_paths() {
     let specs = rust_impl_specs();
@@ -66,19 +67,19 @@ fn generated_direct_wasm_clients_have_zero_copy_hot_paths() {
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
         let content = &ts.files[0].content;
-        clients += content.matches("DirectWasmClient implements").count();
+        clients += content.matches("WasmBackend implements").count();
         let found = copying_wasm_clients(content);
         assert!(found.is_empty(), "{}: per-call copies in {found:?}", path.display());
     }
-    assert!(clients >= 3, "expected generated DirectWasmClients, found {clients}");
+    assert!(clients >= 3, "expected generated _Nv*WasmBackend classes, found {clients}");
 }
 
-/// [INV:hybrid-wasm-zero-copy-calls] the scanner flags each banned token inside a client body
-/// and ignores the same token outside `DirectWasmClient` classes.
+/// [INV:hybrid-wasm-zero-copy-calls] the scanner flags each banned token inside a backend body
+/// and ignores the same token outside `_Nv*WasmBackend` classes.
 #[test]
 fn copying_wasm_client_scanner_detects_banned_tokens() {
-    let bad = "export class FooDirectWasmClient implements X {\n  f() { return this.buf.slice(0); }\n}\nexport class FooWireClient {\n  g() { return w.toBytes(); }\n}\n";
-    assert_eq!(copying_wasm_clients(bad), vec![("FooDirectWasmClient".to_owned(), ".slice(")]);
-    let good = "export class FooDirectWasmClient implements X {\n  f() { return _h.ok(_f); }\n}\n";
+    let bad = "class _NvFooWasmBackend implements X {\n  f() { return this.buf.slice(0); }\n}\nexport class FooClient {\n  g() { return w.toBytes(); }\n}\n";
+    assert_eq!(copying_wasm_clients(bad), vec![("_NvFooWasmBackend".to_owned(), ".slice(")]);
+    let good = "class _NvFooWasmBackend implements X {\n  f() { return _h.ok(_f); }\n}\n";
     assert!(copying_wasm_clients(good).is_empty());
 }

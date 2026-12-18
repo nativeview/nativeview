@@ -1,4 +1,4 @@
-/// Native `dart:ffi` Storage Direct-FFI bindings (`StorageDirectClient`, `StorageBatch`).
+/// Native `dart:ffi` Storage Direct-FFI bindings (`StorageClient`, `StorageBatch`).
 library;
 
 export 'web.dart';

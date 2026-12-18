@@ -75,14 +75,14 @@ For single-file WAL tests that need to inspect log growth or simulate torn tails
 
 ### Native Host Bindings
 
-Apps hosting NativeView UI from non-Rust languages can use the matching host bindings in `packages/modules/storage/`. Note that the Direct-FFI surface (`StorageDirectClient` / `StorageBatch`) exposes `get`, `put`, and `delete` only — it does not expose `scan_prefix` or `compact`.
+Apps hosting NativeView UI from non-Rust languages can use the matching host bindings in `packages/modules/storage/`. Note that the Direct-FFI surface (`StorageClient` / `StorageBatch`) exposes `get`, `put`, and `delete` only — it does not expose `scan_prefix` or `compact`.
 
 | Host Language | Package / Entry Point | Notes |
 | :--- | :--- | :--- |
-| **Swift (iOS / macOS)** | `NativeViewStorageApple` (`AppleStorageHost`, `AppleFileStorageHost`) and `NativeViewStorageDirect` | `AppleStorageHost` backs `StorageStore` with `UserDefaults(suiteName:)` scoped strictly to its persistent domain; `AppleFileStorageHost` stores atomic SHA-256 hash-keyed `.rec` files under a root directory. `NativeViewStorageDirect` provides the generated Direct-FFI Swift bindings (`HybridStorageSpec`) and conforms both Apple hosts to `HybridStorageSpec`. |
+| **Swift (iOS / macOS)** | `NativeViewStorageApple` (`AppleStorageHost`, `AppleFileStorageHost`) and `NativeViewStorageDirect` | `AppleStorageHost` backs `StorageStore` with `UserDefaults(suiteName:)` scoped strictly to its persistent domain; `AppleFileStorageHost` stores atomic SHA-256 hash-keyed `.rec` files under a root directory. `NativeViewStorageDirect` provides the generated Direct-FFI Swift bindings (`StorageClient`, `HybridStorageSpec`) and conforms both Apple hosts to `HybridStorageSpec`. |
 | **Kotlin (Android)** | `io.github.nativeview.storage` (`AndroidStorageHost`) | Backs `StorageStore` with `SharedPreferences` (`MODE_PRIVATE`), synchronous `commit()`, and `v1:<base64>` binary payloads. |
-| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `nv::hybrid::StorageBatch` (`get`/`put`/`delete`) over the Rust WAL. |
-| **Dart / Flutter** | `package:nativeview_storage_dart/nativeview_storage_dart.dart` and `web.dart` | Direct-FFI client (`StorageDirectClient`, `StorageBatch`, `StorageStore`) on native targets, plus pure-Dart `InMemoryStorageStore` for Web. |
+| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageClient` and `nv::hybrid::StorageBatch` (`get`/`put`/`delete`) over the Rust WAL. |
+| **Dart / Flutter** | `package:nativeview_storage_dart/nativeview_storage_dart.dart` and `web.dart` | Direct-FFI client (`StorageClient`, `StorageBatch`, `StorageStore`) on native targets, plus pure-Dart `InMemoryStorageStore` for Web. |
 
 ## Gotchas and Troubleshooting
 

@@ -150,6 +150,7 @@ fn emit_swift_module_event(
     }
     writeln!(out, "    }}");
     writeln!(out, "}}");
+    writeln!(out, "#endif");
     writeln!(out);
 }
 
@@ -247,6 +248,7 @@ fn emit_swift_direct_rust_client(
     writeln!(out, "}}");
     writeln!(out);
 
+    writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
     writeln!(
         out,
         "public final class {pascal}DirectClient: Hybrid{pascal}Spec, @unchecked Sendable {{"
@@ -277,6 +279,7 @@ fn emit_swift_direct_rust_client(
         emit_swift_direct_client_submit_batch(out, b);
     }
     writeln!(out, "}}");
+    writeln!(out, "#endif");
     writeln!(out);
 }
 

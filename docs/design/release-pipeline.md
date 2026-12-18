@@ -316,8 +316,8 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 `Hybrid<Cap>Events`, `Create<Cap>Host`) plus the module's checked browser host
 `web/js/host.js` (`create<Cap>Host`, export `./host`), the same file the Rust web leaf ships as a
 `wasm-bindgen` snippet, so JS embedders can install it. An `impl = "rust"` module's package ships
-`<Pascal>DirectWasmClient` over `@nativeview/host`'s `DirectWasmHost`. No package ships a
-wire-transport client: that path is deleted.
+`<Pascal>Client` (with `.fromWasm(...)` over `@nativeview/host`'s `DirectWasmHost` and
+`.fromTransport(...)` over `NvServiceTransport`).
 
 ### 6.1 Live Repository Audit Findings (Fixed in W3)
 

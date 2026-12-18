@@ -1,7 +1,7 @@
 //! TypeScript / WASM Direct-First Hybrid emitter (`<stem>_hybrid.generated.ts` additions):
 //! - Erasable TS (`as const`, explicit class fields, 53-bit-safe `Key64`)
-//! - `impl = "rust"`: `Hybrid<Pascal>Spec`, `<Pascal>DirectWasmExports`, `<Pascal>DirectWasmClient`
-//!   over the per-instance `DirectWasmHost` runtime ([`super::wasm_client`])
+//! - `impl = "rust"`: `Hybrid<Pascal>Spec`, `<Pascal>DirectWasmExports`, internal `_Nv<Pascal>WasmBackend`
+//!   backing `<Pascal>Client.fromWasm(...)` over `DirectWasmHost` ([`super::wasm_client`])
 //! - `impl = "host"`: the `Hybrid<Pascal>Host` / `Hybrid<Pascal>Events` / `Create<Pascal>Host`
 //!   types of the web host binding ([`super::host`], ADR-018)
 
