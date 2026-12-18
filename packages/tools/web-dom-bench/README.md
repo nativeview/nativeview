@@ -5,7 +5,7 @@ Browser benchmark and edge-case probe for the web backend's live DOM sync (`WebB
 the CDP plumbing is shared with the web E2E suite in `hosts/web-shell/e2e/cdp.mjs`).
 
 ```bash
-node packages/tools/web-dom-bench/run.mjs --check   # edge cases + 1 verified frame per scenario (dev profile)
+node packages/tools/web-dom-bench/run.mjs --check   # edge cases + 2 measured frames per scenario (dev profile)
 node packages/tools/web-dom-bench/run.mjs           # 1k / 10k rows, `wasm-bench` profile
 node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.json
 node packages/tools/web-dom-bench/run.mjs --styled --sizes 1000 --cpu 20 --frames 30
@@ -27,7 +27,7 @@ node packages/tools/web-dom-bench/run.mjs --icons --sizes 120 --cpu 20 --frames 
   for 64 icons.
 - **Oracle**: after each scenario and for edge cases that project only store state, the mounted tree is compared with
   `WebBackend::render_ssr` of the same store (the single source of core and plugin attributes),
-  parsed into an inert document: per `data-nv-id`, the tag, the full attribute set and values
+  parsed into an inert document: per `data-nv-id`, the namespace, local name, full attribute set and values
   (`class` as a token set, `style` by its CSSOM serialization), own text, child order and
   the full subtree of each plugin that emits inner HTML.
 - **Crossings**: counting runs load an instrumented copy of the wasm-bindgen glue (`counted/`)
@@ -38,7 +38,8 @@ node packages/tools/web-dom-bench/run.mjs --icons --sizes 120 --cpu 20 --frames 
   attribute removal, external mutation, anchor-fallback exit, SSR hydration, `Interaction`
   attribute transitions, compositor fast lane followed by a full sync, plugin-driven retags.
   Direct DOM checks cover custom element callbacks, component-owned classes, large token
-  changes, hydrated roots and stale server markers.
+  changes, scoped SVG references across simultaneous surfaces, hydrated roots,
+  namespace mismatches and server-only plugin content.
 - `--check` runs in `.pi/land.json` (web backend, `modules/*/web`, this crate) and in the
   `web-e2e` suite of `scripts/check-all.sh`.
 

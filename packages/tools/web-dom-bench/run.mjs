@@ -3,7 +3,7 @@
  * Browser benchmark + edge-case check of the web backend's live DOM sync (`commit_live_dom`).
  *
  *   node packages/tools/web-dom-bench/run.mjs                 # edge cases + bench (1k, 10k rows)
- *   node packages/tools/web-dom-bench/run.mjs --check         # edge cases + 1 verified frame per scenario
+ *   node packages/tools/web-dom-bench/run.mjs --check         # edge cases + 2 measured frames per scenario
  *   node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.json
  *
  * Builds `nativeview-web-dom-bench` for wasm32 (`--profile wasm-bench`, `dev` with --check),
