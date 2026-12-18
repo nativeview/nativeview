@@ -191,16 +191,16 @@ pub mod ffi {
         pub radio_group: u16,
     }
 
-    /// Changes label, enabled or checked state of a live menu item; `None` keeps it.
+    /// Changes label, enabled or checked state of a live menu item; omitted fields keep their current value.
     #[nv_hybrid_struct]
     pub struct MenuItemPatch {
         /// Id of the existing item to change, never `0`, e.g. `101`.
         pub item_id: u32,
-        /// New label; `None` keeps the current one.
+        /// New label; omit (null/absent) to keep the current one.
         pub label: Option<String>,
-        /// New enabled state; `None` keeps the current one.
+        /// New enabled state; omit (null/absent) to keep the current one.
         pub enabled: Option<bool>,
-        /// New checked state; `None` keeps the current one.
+        /// New checked state; omit (null/absent) to keep the current one.
         pub checked: Option<bool>,
     }
 
@@ -256,16 +256,16 @@ pub mod ffi {
         pub menu_items: Vec<MenuItemSpec>,
     }
 
-    /// Changes the title, tooltip or visibility of a live tray icon; `None` keeps it.
+    /// Changes the title, tooltip or visibility of a live tray icon; omitted fields keep their current value.
     #[nv_hybrid_struct]
     pub struct TrayIconPatch {
         /// Id of the tray icon to change, e.g. `1`.
         pub tray_id: u32,
-        /// New title text; `None` keeps the current one.
+        /// New title text; omit (null/absent) to keep the current one.
         pub title: Option<String>,
-        /// New tooltip; `None` keeps the current one.
+        /// New tooltip; omit (null/absent) to keep the current one.
         pub tooltip: Option<String>,
-        /// New visibility; `None` keeps the current one.
+        /// New visibility; omit (null/absent) to keep the current one.
         pub visible: Option<bool>,
     }
 

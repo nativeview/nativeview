@@ -90,6 +90,7 @@ val testProjects = linkedMapOf(
     "nativeview-date-text-android" to "packages/modules/date-text/android",
     "nativeview-date-text-compose" to "packages/modules/date-text/compose",
     "nativeview-date-text-example-android" to "packages/modules/date-text/example/android",
+    "nativeview-desktop-menu-android" to "packages/modules/desktop-menu/android",
     "nativeview-filesystem-android" to "packages/modules/filesystem/android",
     "nativeview-filesystem-example-android" to "packages/modules/filesystem/example/android",
     "nativeview-gauge-android" to "packages/modules/gauge/android",

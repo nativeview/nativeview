@@ -1,37 +1,144 @@
 ---
 title: "Getting Started & Menu Trees"
-description: "Add nativeview-desktop-menu, build validated menu trees with MenuBuilder, parse and match portable accelerators, attach app or window menu bars, and handle menu events."
+description: "Install the DesktopMenu SDK across all 6 languages, build menu bars, context menus, and system tray icons via DesktopMenuClient, and handle menu events."
 order: 1
 ---
 
 # Getting Started & Menu Trees
 
-<Steps>
-  <Step title="Add the Dependency">
+This guide covers installing the DesktopMenu SDK, querying host capabilities, configuring application/window menu bars, context menus, and system tray icons, and handling menu activation events.
 
-Add `nativeview-desktop-menu` to your app crate:
+## Installation
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# In your app crate (default `spec` feature only, zero OS framework links):
 [dependencies]
 nativeview-desktop-menu = { workspace = true }
-```
 
-The default `spec` feature provides the menu schema, `MenuBuilder`, `Accelerator`, `validate`, `DirectDesktopMenuClient`, and `MemoryDesktopMenu` without linking any OS frameworks.
-
-The OS implementation (`NativeDesktopMenu`) is behind the opt-in `native` feature and should only be enabled by host binaries (such as a custom desktop shell):
-
-```toml
 # Host binaries only:
-[dependencies]
-nativeview-desktop-menu = { workspace = true, features = ["native"] }
+# nativeview-desktop-menu = { workspace = true, features = ["native"] }
 ```
 
-<Callout kind="warning" title="Hot-reloadable app libraries">
-Build your app crate in its own `cargo build -p <your-app>` invocation. Building an app dylib together with a host binary or `--workspace` unifies Cargo features and links the native OS core into the app library as well.
-</Callout>
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/desktop-menu"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewDesktopMenuApple", package: "desktop-menu"),
+        ]
+    ),
+]
+```
 
-  </Step>
-  <Step title="Obtain a Client">
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/desktop-menu/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-desktop-menu-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_desktop_menu_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+target_link_libraries(my_app PRIVATE nv_host)
+target_include_directories(my_app PRIVATE ${NV_MODULES_DIR}/desktop-menu/cxx/include)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/desktop-menu": "^0.1.0",
+    "@nativeview/host": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quickstart: Menu Bar and Live Item Updates
+
+Always check `capabilities()` before calling `setAppMenu` or `setWindowMenu`: macOS exposes an application-wide menu bar (`hasAppMenuBar`), while Windows and Qt 6 on Windows/Linux expose per-window menu bars (`hasWindowMenuBar`). Once installed, patch item labels, enabled state, or checkmarks in place via `updateItem` instead of rebuilding the menu tree.
+
+<LangTabs>
+
+```rust
+use nativeview_desktop_menu::{
+    DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder, MenuItemPatch,
+};
+
+let backend = MemoryDesktopMenu::new();
+let items = MenuBuilder::new()
+    .submenu(1, "File", |m| {
+        m.action_enabled(10, "Save", "CmdOrCtrl+S", false)
+            .checkbox(11, "Auto-Save", "", false)
+    })
+    .build_items()
+    .expect("valid menu");
+
+let caps = backend.capabilities().expect("capabilities");
+if caps.has_app_menu_bar {
+    backend.set_app_menu(items.clone()).expect("set app menu");
+} else if caps.has_window_menu_bar {
+    let surface_id = 1;
+    backend
+        .set_window_menu(surface_id, items)
+        .expect("set window menu");
+}
+
+// Enable Save and check Auto-Save without rebuilding the menu.
+backend
+    .update_item(MenuItemPatch {
+        item_id: 10,
+        label: Some("Save*".to_owned()),
+        enabled: Some(true),
+        checked: None,
+    })
+    .expect("patch Save");
+backend
+    .update_item(MenuItemPatch {
+        item_id: 11,
+        label: None,
+        enabled: None,
+        checked: Some(true),
+    })
+    .expect("patch Auto-Save");
+
+let menu = backend.app_menu();
+assert!(menu.iter().find(|i| i.id == 10).unwrap().enabled);
+assert!(menu.iter().find(|i| i.id == 11).unwrap().checked);
+```
+
+```swift file=../examples/swift/Sources/DesktopMenuSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+## Obtain a Client in `view!`
 
 Inside a `view!` component, read the host handle with `use_direct_host()` and borrow a `DirectDesktopMenuClient` from it for each action. The client implements `DesktopMenuBackend`; `client` returns `None` when the host does not expose desktop menus:
 
@@ -48,8 +155,7 @@ pub fn remove_tray(host: &DirectHostHandle, tray_id: u32) {
 
 In single-binary Rust setups or tests, you can also wrap any `DesktopMenuBackend` in `DesktopMenuService` inside `ServiceSlots`, or call `box_desktop_menu_host_ops` and `DirectDesktopMenuClient::from_owned_ops`.
 
-  </Step>
-  <Step title="Build a Menu Tree">
+## Build a Menu Tree
 
 `MenuBuilder` constructs a validated, topologically ordered `MenuTree` (parents always precede children) without manual `parent_id` bookkeeping. It supports actions, submenus, separators, checkboxes, mutually exclusive radio groups, and platform `PredefinedMenuRole` entries:
 
@@ -106,62 +212,7 @@ assert_eq!(tree.items()[1].parent_id, 1);
 - `parent_id` must be `0` (root) or refer to an earlier `MenuItemKind::Submenu` item.
 - `label` and `accelerator` strings must not contain interior NUL (`\0`) bytes.
 
-  </Step>
-  <Step title="Attach a Menu Bar and Patch Items">
-
-Always check `capabilities()` before calling `set_app_menu` or `set_window_menu`: macOS exposes an application-wide menu bar (`has_app_menu_bar`), while Windows and Qt 6 on Windows/Linux expose per-window menu bars (`has_window_menu_bar`).
-
-Once installed, update labels, enabled state, or checkmarks in place with `update_item` (`MenuItemPatch`) instead of rebuilding the whole menu tree:
-
-```rust
-use nativeview_desktop_menu::{
-    DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder, MenuItemPatch,
-};
-
-let backend = MemoryDesktopMenu::new();
-let items = MenuBuilder::new()
-    .submenu(1, "File", |m| {
-        m.action_enabled(10, "Save", "CmdOrCtrl+S", false)
-            .checkbox(11, "Auto-Save", "", false)
-    })
-    .build_items()
-    .expect("valid menu");
-
-let caps = backend.capabilities().expect("capabilities");
-if caps.has_app_menu_bar {
-    backend.set_app_menu(items.clone()).expect("set app menu");
-} else if caps.has_window_menu_bar {
-    let surface_id = 1;
-    backend
-        .set_window_menu(surface_id, items)
-        .expect("set window menu");
-}
-
-// Enable Save and check Auto-Save without rebuilding the menu.
-backend
-    .update_item(MenuItemPatch {
-        item_id: 10,
-        label: Some("Save*".to_owned()),
-        enabled: Some(true),
-        checked: None,
-    })
-    .expect("patch Save");
-backend
-    .update_item(MenuItemPatch {
-        item_id: 11,
-        label: None,
-        enabled: None,
-        checked: Some(true),
-    })
-    .expect("patch Auto-Save");
-
-let menu = backend.app_menu();
-assert!(menu.iter().find(|i| i.id == 10).unwrap().enabled);
-assert!(menu.iter().find(|i| i.id == 11).unwrap().checked);
-```
-
-  </Step>
-  <Step title="Handle Menu Activation Events">
+## Handle Menu Activation Events
 
 Menu clicks arrive as `DesktopMenuEvent::MenuAction { source, surface_id, item_id }`. When decoding Direct-FFI push events from a host event sink, call `DesktopMenuEvent::read_direct(event_id, payload)`:
 
@@ -204,9 +255,6 @@ assert_eq!(
     "save"
 );
 ```
-
-  </Step>
-</Steps>
 
 ## Keyboard Accelerators
 
@@ -256,3 +304,5 @@ assert!(Accelerator::matches_str(
     AcceleratorPlatform::Linux,
 ));
 ```
+
+</LangOnly>

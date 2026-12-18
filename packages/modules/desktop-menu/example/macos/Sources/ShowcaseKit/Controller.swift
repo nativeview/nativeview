@@ -60,6 +60,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
 
     public let applyToNSApp: Bool
     public let host: NvDesktopMenuAppleHost
+    public let client: DesktopMenuClient
     private let bridge: EventSinkBridge
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
     private var nextEventId: Int = 1
@@ -74,6 +75,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
             emit_fn: showcaseDirectEmitFn
         )
         self.host = NvDesktopMenuAppleHost(eventSink: sink, applyToNSApp: applyToNSApp)
+        self.client = DesktopMenuClient(provider: self.host, surface: self.surface)
 
         bridge.setHandler { [weak self] eventId, payload in
             let decoded = DesktopMenuEventDecoder.decode(eventId: eventId, payload: payload)
@@ -91,7 +93,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
 
     public func refreshCapabilities() {
         do {
-            capabilities = try host.capabilities(surface: surface)
+            capabilities = try client.capabilities()
             lastError = nil
         } catch {
             lastError = "capabilities failed: \(error)"
@@ -106,7 +108,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
                 dirtySaveLabel: dirtySaveLabel,
                 selectedZoomId: selectedZoomId
             )
-            try host.setAppMenu(surface: surface, items: items)
+            try client.setAppMenu(items)
             appMenuInstalled = true
             lastError = nil
             statusMessage = "Installed native app menu (\(items.count) items)"
@@ -119,7 +121,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         guard ensureAppMenuInstalled() else { return }
         let next = !autoSaveChecked
         do {
-            try host.updateItem(surface: surface, patch: MenuItemPatch(
+            try client.updateItem(MenuItemPatch(
                 itemId: ShowcaseMenuIDs.autoSaveItem,
                 label: nil,
                 enabled: nil,
@@ -137,7 +139,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         guard ensureAppMenuInstalled() else { return }
         let next = !exportEnabled
         do {
-            try host.updateItem(surface: surface, patch: MenuItemPatch(
+            try client.updateItem(MenuItemPatch(
                 itemId: ShowcaseMenuIDs.exportItem,
                 label: nil,
                 enabled: next,
@@ -156,7 +158,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         let next = !dirtySaveLabel
         let label = next ? "Save*" : "Save"
         do {
-            try host.updateItem(surface: surface, patch: MenuItemPatch(
+            try client.updateItem(MenuItemPatch(
                 itemId: ShowcaseMenuIDs.saveItem,
                 label: label,
                 enabled: nil,
@@ -174,7 +176,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         guard ensureAppMenuInstalled() else { return }
         do {
             for candidate in [ShowcaseMenuIDs.zoom100Item, ShowcaseMenuIDs.zoom125Item, ShowcaseMenuIDs.zoom150Item] {
-                try host.updateItem(surface: surface, patch: MenuItemPatch(
+                try client.updateItem(MenuItemPatch(
                     itemId: candidate,
                     label: nil,
                     enabled: nil,
@@ -200,7 +202,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
                 y: y,
                 items: ShowcasePresets.contextMenuItems(pinned: contextPinned)
             )
-            try host.showContextMenu(surface: surface, req: req)
+            try client.showContextMenu(req)
             lastError = nil
             statusMessage = "Requested context menu #\(reqId) at (\(Int(x)), \(Int(y)))"
         } catch {
@@ -222,7 +224,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
                 menuOnLeftClick: useLeftMenu,
                 menuItems: ShowcasePresets.trayMenuItems()
             )
-            try host.setTrayIcon(surface: surface, spec: spec)
+            try client.setTrayIcon(spec)
             trayInstalled = true
             trayVisible = true
             trayMenuOnLeftClick = useLeftMenu
@@ -243,7 +245,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         let nextTitle = "NV \(nextCount)"
         let nextTooltip = "NativeView Showcase (\(nextCount) pings)"
         do {
-            try host.updateTrayIcon(surface: surface, patch: TrayIconPatch(
+            try client.updateTrayIcon(TrayIconPatch(
                 trayId: ShowcaseMenuIDs.trayId,
                 title: nextTitle,
                 tooltip: nextTooltip,
@@ -266,7 +268,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         }
         let nextVisible = !trayVisible
         do {
-            try host.updateTrayIcon(surface: surface, patch: TrayIconPatch(
+            try client.updateTrayIcon(TrayIconPatch(
                 trayId: ShowcaseMenuIDs.trayId,
                 title: nil,
                 tooltip: nil,
@@ -287,7 +289,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
             return
         }
         do {
-            trayAnchor = try host.getTrayAnchorRect(surface: surface, trayId: ShowcaseMenuIDs.trayId)
+            trayAnchor = try client.getTrayAnchorRect(ShowcaseMenuIDs.trayId)
             lastError = nil
         } catch {
             lastError = "getTrayAnchorRect failed: \(error)"
@@ -296,7 +298,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
 
     public func removeTrayIcon() {
         do {
-            try host.removeTrayIcon(surface: surface, trayId: ShowcaseMenuIDs.trayId)
+            try client.removeTrayIcon(ShowcaseMenuIDs.trayId)
             trayInstalled = false
             trayAnchor = nil
             lastError = nil
@@ -309,7 +311,7 @@ public final class DesktopMenuShowcaseController: ObservableObject {
     /// Probes embedded-NUL rejection on menu item labels without mutating existing state.
     public func probeInvalidNulLabel() {
         do {
-            try host.setAppMenu(surface: surface, items: [
+            try client.setAppMenu([
                 MenuItemSpec(id: 999, parentId: 0, kind: .action, label: "Bad\0Label", enabled: true),
             ])
             lastError = "Expected embedded-NUL label to fail, but call succeeded"
