@@ -185,3 +185,83 @@ fn sksl_glass_container_smooth_union_bridges_nearby_pills() {
     );
     assert!(store.try_row::<Glass>(group).is_some());
 }
+
+#[test]
+fn shared_backdrop_pyramid_builds_once_for_many_glass_surfaces_per_frame() {
+    use std::sync::atomic::Ordering;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    tx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(320.0))
+        .height(Length::points(120.0));
+    let bg = tx.create();
+    tx.edit::<Layout>(bg)
+        .position(Position::Absolute)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(320.0))
+        .height(Length::points(120.0));
+    tx.edit::<Visual>(bg).background(Rgba::rgb(220, 60, 140));
+
+    let mut children = vec![bg];
+    for i in 0..4 {
+        let pill = tx.create();
+        tx.edit::<Layout>(pill)
+            .position(Position::Absolute)
+            .inset_left(Length::points(16.0 + i as f32 * 74.0))
+            .inset_top(Length::points(30.0))
+            .width(Length::points(60.0))
+            .height(Length::points(48.0));
+        tx.edit::<Visual>(pill).border_radius(20.0);
+        match i {
+            0 => GlassSpec::clear().apply_to(&mut tx, pill),
+            1 => GlassSpec::regular().apply_to(&mut tx, pill),
+            2 => GlassSpec::tinted(Rgba::new(40, 120, 255, 70)).apply_to(&mut tx, pill),
+            _ => GlassSpec::regular().interactive(true).apply_to(&mut tx, pill),
+        }
+        children.push(pill);
+    }
+    tx.set_children(NodeId::ROOT, &children);
+    let mut cs = ChangeSet::default();
+    tx.commit_into(&mut cs);
+
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(GlassSkiaSystem::new());
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 320.0,
+            height: 120.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &cs).expect("commit");
+    let mut surface = CpuSkiaSurface::new_with_scale(320, 120, 1.0).expect("cpu surface");
+
+    // Warm up surface/effects on frame 1.
+    let (scene, reg) = backend.scene_paint_parts();
+    surface
+        .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+        .expect("frame 1");
+
+    // Frame 2: 4 distinct glass surfaces (Clear, Regular, Tinted, Interactive) must share
+    // ONE O(1) Dual-Kawase backdrop blur pyramid build and incur 0 Rust heap allocations.
+    let before = crate::pyramid::TEST_PYRAMID_BUILDS.load(Ordering::Relaxed);
+    let (scene, reg) = backend.scene_paint_parts();
+    let (_, stats) = measure_allocs(|| {
+        surface
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+            .expect("frame 2");
+    });
+    let builds = crate::pyramid::TEST_PYRAMID_BUILDS.load(Ordering::Relaxed) - before;
+    assert_eq!(
+        builds, 1,
+        "expected O(1) single shared Dual-Kawase pyramid build across 4 glass surfaces, got {builds}"
+    );
+    assert_eq!(
+        stats.allocs, 0,
+        "warm multi-glass frame with shared pyramid must incur 0 Rust heap allocations (got {stats:?})"
+    );
+}

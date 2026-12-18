@@ -1,16 +1,24 @@
 //! Skia `SkiaTableSystem` adapter for `nativeview-glass` (`nv.glass`).
 //!
 //! Renders Liquid Glass directly onto the live Skia canvas in [`SkiaPaintPhase::BeforeBackground`]
-//! via a cached SkSL `RuntimeEffect` chained over `image_filters::blur` inside
-//! `SaveLayerRec::backdrop`:
-//! - Rounded-rect and G2 superellipse SDF with polynomial smooth-union (`smin`) shape merging
-//!   across up to 8 sibling glass nodes sharing a `GlassVariant::Container` or `merge_group`.
-//! - Analytical SDF-gradient lens refraction with subtle RGB chromatic edge dispersion.
-//! - Backdrop saturation boost, luminance lift, variant body wash, and optional explicit tint.
-//! - Dual opposing directional specular rim highlights (key `-π/4` + fill `+3π/4`).
+//! using an **O(1) shared 3-level Dual-Kawase backdrop blur pyramid** (rebuilt at most once per
+//! dirty frame/layer via `Surface::image_snapshot`, 0 Hz at rest, 0 Rust heap allocations on warm
+//! frames):
+//! - Downsamples the live backdrop once into reusable `1/2`, `1/4`, and `1/8` surfaces using a
+//!   5-tap Dual-Kawase SkSL kernel (`DUAL_KAWASE_DOWN_SKSL`).
+//! - Every glass surface in the layer samples the matching pyramid level directly (no per-node
+//!   `save_layer` or full-resolution Gaussian blur) through an analytical rounded-rect / G2
+//!   superellipse SDF with polynomial smooth-union (`smin`) shape merging across up to 8 siblings.
+//! - Applies analytical SDF-gradient lens refraction + RGB chromatic edge dispersion, backdrop
+//!   saturation boost, luminance lift, variant body wash + optional tint, and dual opposing
+//!   directional specular rim highlights (key `-π/4` + fill `+3π/4`).
+//! - Falls back cleanly to `SaveLayerRec::backdrop` when painting into a recording canvas without
+//!   a backing `Surface` (e.g. `PictureRecorder`).
 
 #![warn(missing_docs)]
 
+mod pyramid;
+mod shaders;
 #[cfg(test)]
 mod tests;
 
@@ -26,122 +34,13 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{CornerCurve, Layout, Visual};
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::runtime_effect::RuntimeShaderBuilder;
-use skia_safe::{image_filters, ClipOp, ImageFilter, Paint, Rect, RuntimeEffect, TileMode};
+use skia_safe::{image_filters, BlendMode, ClipOp, ImageFilter, Paint, Rect, RuntimeEffect, TileMode};
+
+use crate::pyramid::BackdropBlurPyramid;
+use crate::shaders::{DUAL_KAWASE_DOWN_SKSL, LIQUID_GLASS_BACKDROP_SKSL, LIQUID_GLASS_PYRAMID_SKSL};
 
 const MAX_CACHED_BLURS: usize = 8;
 const MAX_TRACKED_SHAPES: usize = 32;
-
-/// SkSL Liquid Glass refraction, saturation, tint, smooth-union merging, and specular rim shader.
-///
-/// Evaluated in canvas logical coordinates via `image_filters::runtime_shader` inside
-/// `SaveLayerRec::backdrop`. `uBackdrop` receives the clamped Gaussian-blurred backdrop.
-const LIQUID_GLASS_SKSL: &str = r#"
-uniform shader uBackdrop;
-uniform float4 uRect;      // (x, y, w, h)
-uniform float4 uParams;    // (radius, continuous, refraction_px, specular)
-uniform float4 uOptics;    // (saturation, brightness, base_tint_alpha, chromatic)
-uniform float4 uTint;      // (r, g, b, a) in 0..1
-uniform float4 uMerge;     // (sib_count, merge_k, opacity, interactive)
-uniform float4 uSib0;      // (cx, cy, hw, hh)
-uniform float4 uSib1;
-uniform float4 uSib2;
-uniform float4 uSib3;
-uniform float4 uSib4;
-uniform float4 uSib5;
-uniform float4 uSib6;
-uniform float4 uSib7;
-uniform float4 uSibR0;     // (r0, r1, r2, r3)
-uniform float4 uSibR1;     // (r4, r5, r6, r7)
-
-float sdBox(float2 p, float2 b, float r, float cont) {
-    float cr = clamp(r, 0.0, min(b.x, b.y));
-    float2 q = abs(p) - (b - float2(cr));
-    float2 o = max(q, float2(0.0));
-    float outside = cont > 0.5
-        ? pow(pow(o.x, 3.6) + pow(o.y, 3.6) + 1e-6, 1.0 / 3.6)
-        : length(o);
-    return outside + min(max(q.x, q.y), 0.0) - cr;
-}
-
-float sminPoly(float a, float b, float k) {
-    if (k <= 0.001) return min(a, b);
-    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, h) - k * h * (1.0 - h);
-}
-
-float evalSceneSdf(float2 coord) {
-    float2 halfExt = uRect.zw * 0.5;
-    float2 center = uRect.xy + halfExt;
-    float d = sdBox(coord - center, halfExt, uParams.x, uParams.y);
-    float k = uMerge.y;
-    int count = int(uMerge.x + 0.5);
-    if (count > 0) d = sminPoly(d, sdBox(coord - uSib0.xy, uSib0.zw, uSibR0.x, uParams.y), k);
-    if (count > 1) d = sminPoly(d, sdBox(coord - uSib1.xy, uSib1.zw, uSibR0.y, uParams.y), k);
-    if (count > 2) d = sminPoly(d, sdBox(coord - uSib2.xy, uSib2.zw, uSibR0.z, uParams.y), k);
-    if (count > 3) d = sminPoly(d, sdBox(coord - uSib3.xy, uSib3.zw, uSibR0.w, uParams.y), k);
-    if (count > 4) d = sminPoly(d, sdBox(coord - uSib4.xy, uSib4.zw, uSibR1.x, uParams.y), k);
-    if (count > 5) d = sminPoly(d, sdBox(coord - uSib5.xy, uSib5.zw, uSibR1.y, uParams.y), k);
-    if (count > 6) d = sminPoly(d, sdBox(coord - uSib6.xy, uSib6.zw, uSibR1.z, uParams.y), k);
-    if (count > 7) d = sminPoly(d, sdBox(coord - uSib7.xy, uSib7.zw, uSibR1.w, uParams.y), k);
-    return d;
-}
-
-half4 main(float2 coord) {
-    half4 orig = uBackdrop.eval(coord);
-    float d = evalSceneSdf(coord);
-    float cov = smoothstep(0.75, -0.75, d);
-    if (cov <= 0.001) {
-        return orig;
-    }
-
-    // Analytical SDF outward normal for lens refraction & directional specular rim.
-    float eps = 0.85;
-    float gx = evalSceneSdf(coord + float2(eps, 0.0)) - evalSceneSdf(coord - float2(eps, 0.0));
-    float gy = evalSceneSdf(coord + float2(0.0, eps)) - evalSceneSdf(coord - float2(0.0, eps));
-    float glen = max(length(float2(gx, gy)), 1e-4);
-    float2 normal = float2(gx, gy) / glen;
-
-    float minSide = min(uRect.z, uRect.w);
-    float bevel = clamp(18.0, 2.0, minSide * 0.48);
-    float edgeT = clamp(1.0 - (-d / bevel), 0.0, 1.0);
-    float dome = edgeT * edgeT * (3.0 - 2.0 * edgeT);
-    float dispPx = dome * uParams.z;
-    float2 refractOff = -normal * dispPx;
-
-    // Chromatic RGB dispersion across the curved glass rim.
-    float ca = uOptics.w * dome * 6.0;
-    half4 sampleR = uBackdrop.eval(coord + refractOff * (1.0 + ca * 0.08));
-    half4 sampleG = uBackdrop.eval(coord + refractOff);
-    half4 sampleB = uBackdrop.eval(coord + refractOff * (1.0 - ca * 0.08));
-    float3 rgb = float3(sampleR.r, sampleG.g, sampleB.b);
-
-    // Saturation boost + subtle luminance lift.
-    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    rgb = mix(float3(luma), rgb, uOptics.x) * uOptics.y;
-
-    // Subtle luminous frost wash + explicit tint blend.
-    rgb = mix(rgb, float3(1.0), uOptics.z);
-    if (uTint.a > 0.001) {
-        rgb = mix(rgb, uTint.rgb, uTint.a);
-    }
-
-    // Dual opposing directional specular rim highlights (key -pi/4 top-left, fill +3pi/4 bottom-right).
-    float rimBand = smoothstep(-3.2, -0.4, d) * smoothstep(0.6, -0.35, d);
-    float innerSheen = smoothstep(-9.0, -0.8, d) * 0.14;
-    float2 keyDir = float2(-0.70710678, -0.70710678);
-    float2 fillDir = float2(0.70710678, 0.70710678);
-    float keyAmt = pow(max(dot(normal, keyDir), 0.0), 1.6) * 0.85;
-    float fillAmt = pow(max(dot(normal, fillDir), 0.0), 1.8) * 0.55;
-    float rimLight = (rimBand * (0.20 + keyAmt + fillAmt) + innerSheen * (0.35 + 0.65 * keyAmt)) * uParams.w;
-    if (uMerge.w > 0.5) {
-        rimLight *= 1.15;
-    }
-    rgb = clamp(rgb + float3(rimLight), 0.0, 1.0);
-
-    half4 glass = half4(half3(rgb), 1.0);
-    return mix(orig, glass, half(cov * uMerge.z));
-}
-"#;
 
 #[derive(Clone, Copy, Default)]
 struct TrackedGlassShape {
@@ -154,12 +53,15 @@ struct TrackedGlassShape {
     radius: f32,
 }
 
-/// Fixed-capacity per-presenter cache of the compiled Liquid Glass SkSL [`RuntimeEffect`],
-/// Gaussian backdrop blur filters, and double-buffered merge-group sibling shapes (0 heap allocs
-/// on steady frames).
+/// Fixed-capacity per-presenter cache holding compiled SkSL [`RuntimeEffect`]s, the shared O(1)
+/// [`BackdropBlurPyramid`], fallback Gaussian blur filters, and double-buffered merge-group
+/// sibling shapes (0 Rust heap allocations on warm frames).
 struct GlassSkiaCache {
-    effect: Option<RuntimeEffect>,
-    effect_tried: bool,
+    down_effect: Option<RuntimeEffect>,
+    pyramid_effect: Option<RuntimeEffect>,
+    backdrop_effect: Option<RuntimeEffect>,
+    effects_tried: bool,
+    pyramid: BackdropBlurPyramid,
     blur_keys: [u32; MAX_CACHED_BLURS],
     blurs: [Option<ImageFilter>; MAX_CACHED_BLURS],
     blur_len: usize,
@@ -173,8 +75,11 @@ struct GlassSkiaCache {
 impl Default for GlassSkiaCache {
     fn default() -> Self {
         Self {
-            effect: None,
-            effect_tried: false,
+            down_effect: None,
+            pyramid_effect: None,
+            backdrop_effect: None,
+            effects_tried: false,
+            pyramid: BackdropBlurPyramid::default(),
             blur_keys: [0; MAX_CACHED_BLURS],
             blurs: [const { None }; MAX_CACHED_BLURS],
             blur_len: 0,
@@ -189,12 +94,15 @@ impl Default for GlassSkiaCache {
 
 impl GlassSkiaCache {
     #[inline]
-    fn runtime_effect(&mut self) -> Option<RuntimeEffect> {
-        if !self.effect_tried {
-            self.effect_tried = true;
-            self.effect = RuntimeEffect::make_for_shader(LIQUID_GLASS_SKSL, None).ok();
+    fn ensure_effects(&mut self) {
+        if !self.effects_tried {
+            self.effects_tried = true;
+            self.down_effect = RuntimeEffect::make_for_shader(DUAL_KAWASE_DOWN_SKSL, None).ok();
+            self.pyramid_effect =
+                RuntimeEffect::make_for_shader(LIQUID_GLASS_PYRAMID_SKSL, None).ok();
+            self.backdrop_effect =
+                RuntimeEffect::make_for_shader(LIQUID_GLASS_BACKDROP_SKSL, None).ok();
         }
-        self.effect.clone()
     }
 
     #[inline]
@@ -223,7 +131,6 @@ impl GlassSkiaCache {
         Some(filter)
     }
 
-    /// Rotates current-frame recorded shapes into `prev_shapes` when a node repeats (new frame).
     fn record_shape(&mut self, shape: TrackedGlassShape) {
         if self.curr_shapes[..self.curr_len]
             .iter()
@@ -239,7 +146,6 @@ impl GlassSkiaCache {
         }
     }
 
-    /// Collects up to 8 sibling shapes in `group_key` (excluding `self_node`) into stack arrays.
     fn collect_siblings(
         &self,
         self_node: NodeId,
@@ -277,7 +183,10 @@ impl GlassSkiaCache {
 }
 
 impl DirectPluginCache for GlassSkiaCache {
-    fn evict_gpu(&mut self) {}
+    fn evict_gpu(&mut self) {
+        // Release GPU-backed mip surfaces and snapshots before DirectContext teardown.
+        self.pyramid.clear();
+    }
 
     fn trim_memory(&mut self, level: MemoryPressureLevel) {
         if matches!(
@@ -289,6 +198,7 @@ impl DirectPluginCache for GlassSkiaCache {
     }
 
     fn clear(&mut self) {
+        self.pyramid.clear();
         for i in 0..self.blur_len {
             self.blurs[i] = None;
             self.blur_keys[i] = 0;
@@ -300,11 +210,17 @@ impl DirectPluginCache for GlassSkiaCache {
     }
 }
 
-/// Resolves `(group_key, effective_merge_spacing)` for `node` by checking its explicit
-/// `merge_group` and walking ancestors for an enclosing `GlassVariant::Container`.
-fn resolve_merge_group(store: &NodeStore, node: NodeId, explicit_group: u32, own_spacing: f32) -> (u64, f32) {
+fn resolve_merge_group(
+    store: &NodeStore,
+    node: NodeId,
+    explicit_group: u32,
+    own_spacing: f32,
+) -> (u64, f32) {
     if explicit_group != 0 {
-        return (u64::from(explicit_group) | (1u64 << 32), sanitize_merge_spacing(own_spacing));
+        return (
+            u64::from(explicit_group) | (1u64 << 32),
+            sanitize_merge_spacing(own_spacing),
+        );
     }
     let mut cur = store.parent(node);
     let mut hops = 0u8;
@@ -333,8 +249,35 @@ fn resolve_merge_group(store: &NodeStore, node: NodeId, explicit_group: u32, own
     (0, 0.0)
 }
 
-/// Direct-paint [`SkiaTableSystem`] rendering [`Glass`] (`nv.glass`) via SkSL refraction + blur +
-/// saturation + specular rim + smooth-union sibling merging.
+#[allow(clippy::too_many_arguments)]
+fn set_glass_uniforms(
+    builder: &mut RuntimeShaderBuilder,
+    rect: [f32; 4],
+    params: [f32; 4],
+    optics: [f32; 4],
+    tint: [f32; 4],
+    merge: [f32; 4],
+    sib_rects: &[[f32; 4]; GLASS_MAX_MERGED_SIBLINGS],
+    sib_radii: &[f32; GLASS_MAX_MERGED_SIBLINGS],
+) {
+    let _ = builder.set_uniform_float("uRect", &rect);
+    let _ = builder.set_uniform_float("uParams", &params);
+    let _ = builder.set_uniform_float("uOptics", &optics);
+    let _ = builder.set_uniform_float("uTint", &tint);
+    let _ = builder.set_uniform_float("uMerge", &merge);
+    const SIB_NAMES: [&str; 8] = [
+        "uSib0", "uSib1", "uSib2", "uSib3", "uSib4", "uSib5", "uSib6", "uSib7",
+    ];
+    for i in 0..GLASS_MAX_MERGED_SIBLINGS {
+        let _ = builder.set_uniform_float(SIB_NAMES[i], &sib_rects[i]);
+    }
+    let _ = builder.set_uniform_float("uSibR0", &sib_radii[0..4]);
+    let _ = builder.set_uniform_float("uSibR1", &sib_radii[4..8]);
+}
+
+/// Direct-paint [`SkiaTableSystem`] rendering [`Glass`] (`nv.glass`) via an O(1) shared
+/// Dual-Kawase backdrop blur pyramid + SkSL lens refraction, chromatic dispersion, saturation,
+/// specular rim, and smooth-union sibling merging (0 Hz at rest, 0 Rust heap allocs warm).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GlassSkiaSystem;
 
@@ -398,7 +341,8 @@ impl SkiaTableSystem for GlassSkiaSystem {
         let flags = row.glass_flags();
         let interactive = (flags & GLASS_FLAG_INTERACTIVE) != 0;
         let optics = variant.resolve_optics(row.refraction(), row.specular(), interactive);
-        let radius = resolve_glass_corner_radius(row.corner_radius(), ctx.radius(), rect.width, rect.height);
+        let radius =
+            resolve_glass_corner_radius(row.corner_radius(), ctx.radius(), rect.width, rect.height);
         let visual_cont = store
             .try_row::<Visual>(node)
             .is_some_and(|v| v.corner_curve() == CornerCurve::Continuous);
@@ -420,37 +364,20 @@ impl SkiaTableSystem for GlassSkiaSystem {
         let mut sib_rects = [[0.0f32; 4]; GLASS_MAX_MERGED_SIBLINGS];
         let mut sib_radii = [0.0f32; GLASS_MAX_MERGED_SIBLINGS];
 
-        let (effect_opt, blur_opt, sib_count) = ctx.with_cache(|cache: &mut GlassSkiaCache, _gpu| {
-            cache.record_shape(shape);
-            let n = cache.collect_siblings(node, group_key, &mut sib_rects, &mut sib_radii);
-            (cache.runtime_effect(), cache.blur_filter(optics.blur_sigma), n)
-        });
-
-        let Some(effect) = effect_opt else {
-            return;
-        };
-
-        let mut builder = RuntimeShaderBuilder::new(effect);
-        let _ = builder.set_uniform_float("uRect", &[rect.x, rect.y, rect.width, rect.height]);
-        let _ = builder.set_uniform_float(
-            "uParams",
-            &[
-                radius,
-                if continuous { 1.0 } else { 0.0 },
-                optics.displacement_px,
-                optics.specular,
-            ],
-        );
-        let _ = builder.set_uniform_float(
-            "uOptics",
-            &[
-                optics.saturation,
-                optics.brightness,
-                optics.base_tint_alpha,
-                optics.chromatic_aberration,
-            ],
-        );
-        let tint_arr = match tint {
+        let rect_u = [rect.x, rect.y, rect.width, rect.height];
+        let params_u = [
+            radius,
+            if continuous { 1.0 } else { 0.0 },
+            optics.displacement_px,
+            optics.specular,
+        ];
+        let optics_u = [
+            optics.saturation,
+            optics.brightness,
+            optics.base_tint_alpha,
+            optics.chromatic_aberration,
+        ];
+        let tint_u = match tint {
             Some(c) => [
                 f32::from(c.r()) / 255.0,
                 f32::from(c.g()) / 255.0,
@@ -459,32 +386,72 @@ impl SkiaTableSystem for GlassSkiaSystem {
             ],
             None => [0.0; 4],
         };
-        let _ = builder.set_uniform_float("uTint", &tint_arr);
-        let _ = builder.set_uniform_float(
-            "uMerge",
-            &[
-                sib_count as f32,
-                if sib_count > 0 { merge_k } else { 0.0 },
-                opacity,
-                if interactive { 1.0 } else { 0.0 },
-            ],
-        );
-        const SIB_NAMES: [&str; 8] = [
-            "uSib0", "uSib1", "uSib2", "uSib3", "uSib4", "uSib5", "uSib6", "uSib7",
-        ];
-        for i in 0..GLASS_MAX_MERGED_SIBLINGS {
-            let _ = builder.set_uniform_float(SIB_NAMES[i], &sib_rects[i]);
-        }
-        let _ = builder.set_uniform_float("uSibR0", &sib_radii[0..4]);
-        let _ = builder.set_uniform_float("uSibR1", &sib_radii[4..8]);
 
-        let Some(filter) = image_filters::runtime_shader(&builder, "uBackdrop", blur_opt) else {
-            return;
+        let canvas = ctx.target();
+        let context_tag = ctx.context_tag();
+        let scale_factor = ctx.scale_factor().max(0.5);
+        let local_to_device = canvas.local_to_device_as_3x3();
+
+        // SAFETY: `canvas.surface()` calls `SkSafeRef` via `Surface::from_unshared_ptr`, and the
+        // temporary `Surface` handle is dropped before `draw_direct` returns.
+        let mut live_surface = unsafe { canvas.surface() };
+
+        let (pyramid_filter, fallback_effect, fallback_blur, sib_count) =
+            ctx.with_cache(|cache: &mut GlassSkiaCache, _gpu| {
+                cache.ensure_effects();
+                cache.record_shape(shape);
+                let n = cache.collect_siblings(node, group_key, &mut sib_rects, &mut sib_radii);
+                let merge_u = [
+                    n as f32,
+                    if n > 0 { merge_k } else { 0.0 },
+                    opacity,
+                    if interactive { 1.0 } else { 0.0 },
+                ];
+
+                if let (Some(surf), Some(down_eff), Some(pyr_eff)) = (
+                    live_surface.as_mut(),
+                    cache.down_effect.as_ref(),
+                    cache.pyramid_effect.as_ref(),
+                ) && cache
+                    .pyramid
+                    .sync_from_surface(canvas, surf, down_eff, context_tag)
+                {
+                    let lvl = cache.pyramid.select_level(optics.blur_sigma * scale_factor);
+                    if let Some(mip_filter) =
+                        cache.pyramid.level_image_filter(lvl, &local_to_device)
+                    {
+                        let mut builder = RuntimeShaderBuilder::new(pyr_eff.clone());
+                        set_glass_uniforms(
+                            &mut builder,
+                            rect_u,
+                            params_u,
+                            optics_u,
+                            tint_u,
+                            merge_u,
+                            &sib_rects,
+                            &sib_radii,
+                        );
+                        if let Some(f) =
+                            image_filters::runtime_shader(&builder, "uBackdrop", Some(mip_filter))
+                        {
+                            return (Some(f), None, None, n);
+                        }
+                    }
+                }
+
+                (
+                    None,
+                    cache.backdrop_effect.clone(),
+                    cache.blur_filter(optics.blur_sigma),
+                    n,
+                )
+            });
+
+        let pad = if sib_count > 0 {
+            (merge_k * 0.55).min(32.0)
+        } else {
+            1.0
         };
-
-        // Expand layer bounds slightly when merging with siblings so the smooth-union bridge renders
-        // seamlessly between adjacent pills; pixels outside `evalSceneSdf <= 0` return `orig`.
-        let pad = if sib_count > 0 { (merge_k * 0.55).min(32.0) } else { 1.0 };
         let sk_rect = Rect::from_xywh(
             rect.x - pad,
             rect.y - pad,
@@ -492,7 +459,49 @@ impl SkiaTableSystem for GlassSkiaSystem {
             rect.height + pad * 2.0,
         );
 
-        let canvas = ctx.target();
+        if let Some(filter) = pyramid_filter {
+            let mut paint = Paint::default();
+            paint.set_blend_mode(BlendMode::SrcOver);
+            paint.set_image_filter(filter);
+            canvas.save();
+            canvas.clip_rect(sk_rect, ClipOp::Intersect, false);
+            canvas.draw_rect(sk_rect, &paint);
+            canvas.restore();
+            if let Some(surf) = live_surface.as_mut() {
+                let gen_after = surf.generation_id();
+                ctx.with_cache(|cache: &mut GlassSkiaCache, _gpu| {
+                    cache.pyramid.after_glass_gen = gen_after;
+                });
+            }
+            return;
+        }
+
+        // Recording-canvas fallback (`PictureRecorder`, PDF/SVG) via `SaveLayerRec::backdrop`.
+        let Some(effect) = fallback_effect else {
+            return;
+        };
+        let merge_u = [
+            sib_count as f32,
+            if sib_count > 0 { merge_k } else { 0.0 },
+            opacity,
+            if interactive { 1.0 } else { 0.0 },
+        ];
+        let mut builder = RuntimeShaderBuilder::new(effect);
+        set_glass_uniforms(
+            &mut builder,
+            rect_u,
+            params_u,
+            optics_u,
+            tint_u,
+            merge_u,
+            &sib_rects,
+            &sib_radii,
+        );
+        let Some(filter) = image_filters::runtime_shader(&builder, "uBackdrop", fallback_blur)
+        else {
+            return;
+        };
+
         canvas.save();
         canvas.clip_rect(sk_rect, ClipOp::Intersect, false);
         let paint = Paint::default();

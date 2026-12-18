@@ -35,3 +35,35 @@ host_module = "glass"
 swift_target = "NativeViewGlassApple"
 java_package = "io.github.nativeview.modules.glass"
 tables = ["Glass"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "glass/apple"
+target = "nv::glass_apple"
+raw_targets = ["nv_glass_apple"]
+header = "<nv/glass/apple/surface_view.h>"
+objc = true
+factory = "nv::glass::apple::make_glass_table_plugin"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "glass/gtk"
+target = "nv::glass_gtk"
+raw_targets = ["nv_glass_gtk"]
+header = "<nv/glass/gtk/component.hpp>"
+factory = "nv::glass_gtk::make_glass_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "glass/qt"
+target = "nv::glass_qt"
+raw_targets = ["nv_glass_qt"]
+header = "<nv/glass/qt/component.hpp>"
+factory = "nv::glass_qt::make_glass_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "glass/windows"
+target = "nv::glass_windows"
+raw_targets = ["nv_glass_windows"]
+header = "<nv/glass/windows/paint_component.hpp>"
+factory = "nv::glass_windows::make_glass_paint_component"
