@@ -23,8 +23,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::{
-    NvLayoutRect, NvScrollContainer, NvScrollOffset, NvTickOutcome, NV_TICK_DEMAND_AFTER_MS,
-    NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
+    NvLayoutRect, NvScrollContainer, NvScrollOffset,
 };
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
@@ -53,78 +52,7 @@ pub fn clamp_dt_s(dt_s: f32) -> f32 {
 
 /// Unified per-frame scheduling demand reported by [`FrameTickHook`]s and aggregated by
 /// [`FrameTickRegistry`] / `SurfaceRuntime::tick_ex`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TickDemand {
-    /// No pending work; hosts may sleep at 0% CPU until woken by input or a waker.
-    #[default]
-    Idle,
-    /// Participant needs the next vsync frame.
-    NextFrame,
-    /// Participant needs a tick after at least `ms` milliseconds (`AfterMs(0)` normalizes to
-    /// [`Self::NextFrame`]).
-    AfterMs(u32),
-}
-
-impl TickDemand {
-    /// Normalizes `AfterMs(0)` into [`Self::NextFrame`].
-    #[inline]
-    pub const fn normalize(self) -> Self {
-        match self {
-            Self::AfterMs(0) => Self::NextFrame,
-            other => other,
-        }
-    }
-
-    /// Combines two demands: `NextFrame` dominates everything; `AfterMs(a)` + `AfterMs(b)` keeps
-    /// the earlier `AfterMs(a.min(b))`; `Idle` is the identity.
-    #[inline]
-    pub const fn merge(self, other: Self) -> Self {
-        match (self.normalize(), other.normalize()) {
-            (Self::NextFrame, _) | (_, Self::NextFrame) => Self::NextFrame,
-            (Self::AfterMs(a), Self::AfterMs(b)) => {
-                Self::AfterMs(if a < b { a } else { b })
-            }
-            (Self::AfterMs(ms), Self::Idle) | (Self::Idle, Self::AfterMs(ms)) => {
-                Self::AfterMs(ms)
-            }
-            (Self::Idle, Self::Idle) => Self::Idle,
-        }
-    }
-
-    /// Returns `true` when this demand is [`Self::Idle`].
-    #[inline]
-    pub const fn is_idle(self) -> bool {
-        matches!(self, Self::Idle)
-    }
-
-    /// Encodes this demand into the C ABI `(NV_TICK_DEMAND_*, next_tick_ms)` pair.
-    #[inline]
-    pub const fn to_abi(self) -> (u32, u32) {
-        match self.normalize() {
-            Self::Idle => (NV_TICK_DEMAND_IDLE, 0),
-            Self::NextFrame => (NV_TICK_DEMAND_NEXT_FRAME, 0),
-            Self::AfterMs(ms) => (NV_TICK_DEMAND_AFTER_MS, ms),
-        }
-    }
-
-    /// Decodes a C ABI [`NvTickOutcome`] into a typed [`TickDemand`].
-    #[inline]
-    pub const fn from_outcome(outcome: NvTickOutcome) -> Option<Self> {
-        Self::from_abi(outcome.demand, outcome.next_tick_ms)
-    }
-
-    /// Decodes the C ABI `(NV_TICK_DEMAND_*, next_tick_ms)` pair ([`Self::to_abi`]); `None` for
-    /// an unknown demand code.
-    #[inline]
-    pub const fn from_abi(demand: u32, next_tick_ms: u32) -> Option<Self> {
-        match demand {
-            NV_TICK_DEMAND_IDLE => Some(Self::Idle),
-            NV_TICK_DEMAND_NEXT_FRAME => Some(Self::NextFrame),
-            NV_TICK_DEMAND_AFTER_MS => Some(Self::AfterMs(next_tick_ms).normalize()),
-            _ => None,
-        }
-    }
-}
+pub use nativeview_abi::GuestTickDemand as TickDemand;
 
 /// Dispatch priority band for [`FrameTickHook`]s (lower values run earlier; ties break by
 /// registration order / [`TickHookId`] ascending).

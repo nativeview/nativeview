@@ -96,7 +96,7 @@ impl FlexDirection {
 
 /// Main-axis item distribution in Flexbox containers (CSS `justify-content`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum FlexJustify {
     /// Pack items toward the main-axis start edge.
@@ -114,9 +114,64 @@ pub enum FlexJustify {
     SpaceEvenly = 5,
 }
 
+impl FlexJustify {
+    /// Total number of [`FlexJustify`] variants.
+    pub const COUNT: usize = 6;
+    /// Minimum bit width required to pack a [`FlexJustify`] discriminant.
+    pub const BITS: u8 = 3;
+    /// Slice of all [`FlexJustify`] variants in discriminant order.
+    pub const ALL: &'static [Self] = &[
+        Self::FlexStart,
+        Self::Center,
+        Self::FlexEnd,
+        Self::SpaceBetween,
+        Self::SpaceAround,
+        Self::SpaceEvenly,
+    ];
+    /// Named variants mirrored to hosts as `NV_JUSTIFY_CONTENT_<VARIANT>`.
+    pub const VALUE_SET: ValueSetDesc = ValueSetDesc {
+        name: "JustifyContent",
+        flags: false,
+        values: &[
+            ("FlexStart", 0),
+            ("Center", 1),
+            ("FlexEnd", 2),
+            ("SpaceBetween", 3),
+            ("SpaceAround", 4),
+            ("SpaceEvenly", 5),
+        ],
+    };
+
+    /// Encodes this variant into its `u32` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self as u32
+    }
+
+    /// Decodes a `u32` word back into a [`FlexJustify`], returning `None` if out of range.
+    #[inline(always)]
+    pub const fn try_from_word(bits: u32) -> Option<Self> {
+        let idx = bits as usize;
+        if idx < Self::ALL.len() {
+            Some(Self::ALL[idx])
+        } else {
+            None
+        }
+    }
+
+    /// Encodes an optional [`FlexJustify`] into a 1-based `u32` word (`0` = `None`).
+    #[inline(always)]
+    pub const fn opt_to_word(v: Option<Self>) -> u32 {
+        match v {
+            None => 0,
+            Some(x) => (x as u32) + 1,
+        }
+    }
+}
+
 /// Cross-axis item alignment in Flexbox containers (CSS `align-items`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum FlexAlign {
     /// Stretch items to fill the cross axis.
@@ -130,6 +185,59 @@ pub enum FlexAlign {
     FlexEnd = 3,
     /// Align items along their text baseline.
     Baseline = 4,
+}
+
+impl FlexAlign {
+    /// Total number of [`FlexAlign`] variants.
+    pub const COUNT: usize = 5;
+    /// Minimum bit width required to pack a [`FlexAlign`] discriminant.
+    pub const BITS: u8 = 3;
+    /// Slice of all [`FlexAlign`] variants in discriminant order.
+    pub const ALL: &'static [Self] = &[
+        Self::Stretch,
+        Self::FlexStart,
+        Self::Center,
+        Self::FlexEnd,
+        Self::Baseline,
+    ];
+    /// Named variants mirrored to hosts as `NV_ALIGN_ITEMS_<VARIANT>`.
+    pub const VALUE_SET: ValueSetDesc = ValueSetDesc {
+        name: "AlignItems",
+        flags: false,
+        values: &[
+            ("Stretch", 0),
+            ("FlexStart", 1),
+            ("Center", 2),
+            ("FlexEnd", 3),
+            ("Baseline", 4),
+        ],
+    };
+
+    /// Encodes this variant into its `u32` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self as u32
+    }
+
+    /// Decodes a `u32` word back into a [`FlexAlign`], returning `None` if out of range.
+    #[inline(always)]
+    pub const fn try_from_word(bits: u32) -> Option<Self> {
+        let idx = bits as usize;
+        if idx < Self::ALL.len() {
+            Some(Self::ALL[idx])
+        } else {
+            None
+        }
+    }
+
+    /// Encodes an optional [`FlexAlign`] into a 1-based `u32` word (`0` = `None`).
+    #[inline(always)]
+    pub const fn opt_to_word(v: Option<Self>) -> u32 {
+        match v {
+            None => 0,
+            Some(x) => (x as u32) + 1,
+        }
+    }
 }
 
 /// Four-sided scalar edge insets in logical pixels (`top`, `right`, `bottom`, `left`).

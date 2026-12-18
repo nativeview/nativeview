@@ -309,6 +309,8 @@ macro_rules! impl_abi_word_enum {
 }
 
 impl_abi_word_enum!(nativeview_abi::FlexDirection, opt_bits = 3);
+impl_abi_word_enum!(nativeview_abi::FlexJustify, opt_bits = 3);
+impl_abi_word_enum!(nativeview_abi::FlexAlign, opt_bits = 3);
 
 impl<E: nativeview_abi::EventEnum> WordValue for nativeview_abi::EventSet<E> {
     const BITS: u8 = 32;

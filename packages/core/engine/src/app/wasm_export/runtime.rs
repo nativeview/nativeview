@@ -11,7 +11,7 @@ use nativeview_abi::{
     encode_pointer_captures, encode_publish_overrides, next_registered_guest_timer_delay_ms,
     poll_registered_guest_timers, set_runtime_color_scheme, set_runtime_dpr,
     set_runtime_platform_kind_raw, set_runtime_platform_os_raw, BinValueView, ColorScheme,
-    DirectHostRegistry, DispatchResult, EventBatchBuf, FrameId, GuestTickDemand, GuestTickResult,
+    DirectHostRegistry, DispatchResult, EventBatchBuf, FrameId, GuestTickResult,
     HostServiceId, InterfaceId, NodeId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks,
     NvHostEventBatchRef, NvPointerCaptureRequest, NvPropsRef, NvPublishOverride,
     NvTickHookRegistrar, NvValueTag, NvValueTree, SurfaceId, SurfaceToken, TimestampMs,
@@ -27,28 +27,6 @@ use crate::app::tick_hooks::TickHookRegistrar;
 use crate::ext::frame::{FrameClock, TickDemand};
 use crate::tracker::MAX_ACTIVE_POINTERS;
 use crate::{AppWake, NvApp};
-
-impl From<TickDemand> for GuestTickDemand {
-    #[inline]
-    fn from(d: TickDemand) -> Self {
-        match d.normalize() {
-            TickDemand::Idle => Self::Idle,
-            TickDemand::NextFrame => Self::NextFrame,
-            TickDemand::AfterMs(ms) => Self::AfterMs(ms),
-        }
-    }
-}
-
-impl From<GuestTickDemand> for TickDemand {
-    #[inline]
-    fn from(d: GuestTickDemand) -> Self {
-        match d.normalize() {
-            GuestTickDemand::Idle => Self::Idle,
-            GuestTickDemand::NextFrame => Self::NextFrame,
-            GuestTickDemand::AfterMs(ms) => Self::AfterMs(ms),
-        }
-    }
-}
 
 unsafe extern "C" fn wasm_host_invoke_trampoline(
     host_ctx: *mut c_void,

@@ -218,6 +218,13 @@ impl GuestTickDemand {
         }
     }
 
+    /// Returns `true` when this demand is [`Self::Idle`].
+    #[must_use]
+    #[inline]
+    pub const fn is_idle(self) -> bool {
+        matches!(self, Self::Idle)
+    }
+
     /// Encodes into the core `(NV_TICK_DEMAND_*, next_tick_ms)` pair.
     #[must_use]
     #[inline]
@@ -227,6 +234,13 @@ impl GuestTickDemand {
             Self::NextFrame => (NV_TICK_DEMAND_NEXT_FRAME, 0),
             Self::AfterMs(ms) => (NV_TICK_DEMAND_AFTER_MS, ms),
         }
+    }
+
+    /// Decodes a C ABI [`crate::NvTickOutcome`] into a typed demand.
+    #[must_use]
+    #[inline]
+    pub const fn from_outcome(outcome: crate::NvTickOutcome) -> Option<Self> {
+        Self::from_abi(outcome.demand, outcome.next_tick_ms)
     }
 
     /// Decodes from the core `(NV_TICK_DEMAND_*, next_tick_ms)` pair.

@@ -2,46 +2,10 @@
 
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, Res, WordEnum};
 
-pub use nativeview_abi::FlexDirection;
+pub use nativeview_abi::{FlexAlign as AlignItems, FlexDirection, FlexJustify as JustifyContent};
 pub use nativeview_store::GridLine;
 
 use super::resources::GridTracks;
-
-/// Main-axis item distribution in Flexbox and Grid containers (CSS `justify-content`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
-pub enum JustifyContent {
-    /// Pack items toward the main-axis start edge.
-    #[default]
-    FlexStart = 0,
-    /// Center items along the main axis.
-    Center = 1,
-    /// Pack items toward the main-axis end edge.
-    FlexEnd = 2,
-    /// Distribute items evenly with the first at start and last at end.
-    SpaceBetween = 3,
-    /// Distribute items with equal half-size space on outer edges.
-    SpaceAround = 4,
-    /// Distribute items with equal space between every pair and outer edges.
-    SpaceEvenly = 5,
-}
-
-/// Default cross-axis alignment for children of a Flex/Grid container (CSS `align-items`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
-pub enum AlignItems {
-    /// Stretch items to fill the cross axis.
-    #[default]
-    Stretch = 0,
-    /// Align items to the cross-axis start edge.
-    FlexStart = 1,
-    /// Center items along the cross axis.
-    Center = 2,
-    /// Align items to the cross-axis end edge.
-    FlexEnd = 3,
-    /// Align items along their text baseline.
-    Baseline = 4,
-}
 
 /// Per-item cross-axis alignment override (CSS `align-self`); `Auto` defers to the parent's `align-items`.
 #[repr(u8)]
@@ -347,45 +311,6 @@ pub struct GridItem {
     /// Ending grid row line (`grid-row-end`).
     #[effect(layout)]
     pub row_end: GridLine,
-}
-
-/// Single source of truth for bidirectional conversions and compile-time discriminant parity
-/// between `nativeview_tables::tables` flex enums and their `nativeview_abi` counterparts.
-macro_rules! abi_layout_enum_bridge {
-    ($($table:ident <-> $abi:path { $($variant:ident),+ $(,)? })+) => {
-        $(
-            const _: () = {
-                $(assert!($table::$variant as u8 == <$abi>::$variant as u8);)+
-            };
-
-            impl From<$abi> for $table {
-                #[inline(always)]
-                fn from(v: $abi) -> Self {
-                    match v {
-                        $(<$abi>::$variant => Self::$variant),+
-                    }
-                }
-            }
-
-            impl From<$table> for $abi {
-                #[inline(always)]
-                fn from(v: $table) -> Self {
-                    match v {
-                        $($table::$variant => Self::$variant),+
-                    }
-                }
-            }
-        )+
-    };
-}
-
-abi_layout_enum_bridge! {
-    JustifyContent <-> nativeview_abi::FlexJustify {
-        FlexStart, Center, FlexEnd, SpaceBetween, SpaceAround, SpaceEvenly,
-    }
-    AlignItems <-> nativeview_abi::FlexAlign {
-        Stretch, FlexStart, Center, FlexEnd, Baseline,
-    }
 }
 
 /// Returns `true` if `node` has at least one direct child that is not hidden with `Display::None`.
