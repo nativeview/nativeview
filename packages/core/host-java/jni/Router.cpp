@@ -75,8 +75,16 @@ struct JniAsyncGuard {
   ~JniAsyncGuard() noexcept { release(); }
 };
 
+struct OwnedBufGuard {
+  NvOwnedBuf buf;
+  ~OwnedBufGuard() noexcept {
+    if (buf.release != nullptr) buf.release(buf.release_ctx);
+  }
+};
+
 void on_jni_host_invoke_complete(void* raw_ctx, NvHostRequestId req_id, int32_t status,
-                                 NvBufferSlice payload) {
+                                 NvOwnedBuf payload) {
+  OwnedBufGuard buf_guard{payload};
   JniAsyncEntry entry{};
   if (!JniAsyncTable::global().take(raw_ctx, entry)) return;
   if (entry.jvm == nullptr || entry.completion_ref == nullptr || entry.on_complete_mid == nullptr) {
@@ -95,15 +103,27 @@ void on_jni_host_invoke_complete(void* raw_ctx, NvHostRequestId req_id, int32_t 
         env->CallVoidMethod(entry.completion_ref, entry.on_complete_mid,
                             static_cast<jlong>(req_id), static_cast<jint>(final_status), jpay);
         clear_exception(env);
+      } else {
+        env->CallVoidMethod(entry.completion_ref, entry.on_complete_mid,
+                            static_cast<jlong>(req_id), static_cast<jint>(NV_HOST_INTERNAL_ERROR),
+                            nullptr);
+        clear_exception(env);
       }
       env->DeleteLocalRef(jpay);
+    } else {
+      clear_exception(env);
+      env->CallVoidMethod(entry.completion_ref, entry.on_complete_mid,
+                          static_cast<jlong>(req_id), static_cast<jint>(NV_HOST_INTERNAL_ERROR),
+                          nullptr);
+      clear_exception(env);
     }
     env->DeleteGlobalRef(entry.completion_ref);
   });
 }
 
 void on_jni_host_event(void* raw_ctx, NvHostServiceId service_id, uint32_t event_id, uint32_t flags,
-                       NvBufferSlice payload) {
+                       NvOwnedBuf payload) {
+  OwnedBufGuard buf_guard{payload};
   auto* s = static_cast<AndroidSurface*>(raw_ctx);
   if (s == nullptr || s->jvm == nullptr) return;
   if (payload.len > static_cast<size_t>(std::numeric_limits<jsize>::max())) return;

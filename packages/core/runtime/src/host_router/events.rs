@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 
 use nativeview_abi::{
-    sink_bytes, HostServiceId, NvBufferSlice, NvHostStatus, NvModStatus, SurfaceId,
+    sink_bytes, HostServiceId, NvHostStatus, NvModStatus, NvOwnedBuf, SurfaceId,
 };
 
 use super::slots::{DrainingSlotGuard, EventObserverSlot, HostEventObserver};
@@ -112,10 +112,11 @@ pub(super) struct HostEventObserverState {
     /// dispatch and `drain_other_threads()` so concurrent `set`/`clear` never races and
     /// re-entrant unsubscribe inside retained replay never deadlocks.
     transition: Mutex<ObserverTransitionState>,
+    hub: Arc<DirectEventHub>,
 }
 
 impl HostEventObserverState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(hub: Arc<DirectEventHub>) -> Self {
         let slot = RwLock::new(None);
         drop(slot.read());
         let transition = Mutex::new(ObserverTransitionState {
@@ -127,7 +128,13 @@ impl HostEventObserverState {
             has_observer: AtomicBool::new(false),
             slot,
             transition,
+            hub,
         }
+    }
+
+    #[inline]
+    pub(super) fn hub(&self) -> &Arc<DirectEventHub> {
+        &self.hub
     }
 
     pub(super) fn set(
@@ -140,7 +147,7 @@ impl HostEventObserverState {
             let mut tr = self.transition.lock().unwrap_or_else(|e| e.into_inner());
             let old_hub_id = std::mem::replace(&mut tr.direct_hub_observer_id, 0);
             if old_hub_id != 0 {
-                let _ = DirectEventHub::global().remove_observer(old_hub_id);
+                let _ = self.hub.remove_observer(old_hub_id);
             }
             match observer {
                 Some(obs) => {
@@ -160,12 +167,14 @@ impl HostEventObserverState {
                     };
                     let weak = Arc::downgrade(shared);
                     let (obs_id, pending) =
-                        DirectEventHub::global().add_observer_with_retained_snapshot(Arc::new(
+                        self.hub.add_observer_with_retained_snapshot(Arc::new(
                             move |target, service_id, event_id, flags, payload| {
                                 if let Some(filter) = surface_filter
                                     && !target.is_null()
                                     && target.surface_id != filter
                                 {
+                                    // SAFETY: Filtered out — release owned event payload.
+                                    unsafe { payload.release_now() };
                                     return;
                                 }
                                 if let Some(router) = weak.upgrade() {
@@ -176,6 +185,9 @@ impl HostEventObserverState {
                                         flags,
                                         payload,
                                     );
+                                } else {
+                                    // SAFETY: Router dropped; release owned event payload.
+                                    unsafe { payload.release_now() };
                                 }
                             },
                         ));
@@ -205,7 +217,7 @@ impl HostEventObserverState {
             let mut tr = self.transition.lock().unwrap_or_else(|e| e.into_inner());
             let old_hub_id = std::mem::replace(&mut tr.direct_hub_observer_id, 0);
             if old_hub_id != 0 {
-                let _ = DirectEventHub::global().remove_observer(old_hub_id);
+                let _ = self.hub.remove_observer(old_hub_id);
             }
             let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
             self.has_observer.store(false, Ordering::Release);
@@ -230,9 +242,21 @@ impl HostEventObserverState {
         Some(reg.slot.enter())
     }
 
-    /// Delivers an event to the installed host-side observer with zero heap allocations.
+    /// Delivers a borrowed event payload to the installed host-side observer with 0 allocations.
     #[inline]
     pub(super) fn emit(&self, service_id: HostServiceId, event_id: u32, flags: u32, payload: &[u8]) {
+        self.emit_inner(None, service_id, event_id, flags, NvOwnedBuf::borrowed(payload));
+    }
+
+    /// Delivers an owned-or-borrowed [`NvOwnedBuf`] event payload with 0 allocations and 0 copies.
+    #[inline]
+    pub(super) fn emit_owned(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: NvOwnedBuf,
+    ) {
         self.emit_inner(None, service_id, event_id, flags, payload);
     }
 
@@ -243,7 +267,7 @@ impl HostEventObserverState {
         service_id: HostServiceId,
         event_id: u32,
         flags: u32,
-        payload: &[u8],
+        payload: NvOwnedBuf,
     ) {
         self.emit_inner(Some(expected_gen), service_id, event_id, flags, payload);
     }
@@ -255,17 +279,18 @@ impl HostEventObserverState {
         service_id: HostServiceId,
         event_id: u32,
         flags: u32,
-        payload: &[u8],
+        payload: NvOwnedBuf,
     ) {
         let Some(guard) = self.acquire(expected_gen) else {
+            // SAFETY: No observer installed or generation mismatch; release owned payload.
+            unsafe { payload.release_now() };
             return;
         };
         let obs = guard.value();
-        let slice = NvBufferSlice::from_slice(payload);
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `guard` drains cross-thread clear/replace until this call returns; `slice`
-            // is borrowed strictly for the duration of this call.
-            unsafe { (obs.cb)(obs.ctx, service_id, event_id, flags, slice) };
+            // SAFETY: `guard` drains cross-thread clear/replace until this call returns;
+            // ownership transfers to `obs.cb` when `payload.release.is_some()`.
+            unsafe { (obs.cb)(obs.ctx, service_id, event_id, flags, payload) };
         }));
     }
 }

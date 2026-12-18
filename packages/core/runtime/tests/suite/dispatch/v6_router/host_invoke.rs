@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
     DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, HostRequestId, HostServiceId,
-    InterfaceId, NvAsyncBytesDone, NvBufferSlice, NvHostStatus, NvModStatus, NvRuntimeConfig,
-    SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+    InterfaceId, NvAsyncBytesDone, NvBufferSlice, NvHostStatus, NvModStatus, NvOwnedBuf,
+    NvRuntimeConfig, NvSharedBytes, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
 };
 use nativeview_host_services::{
     CompletionSink, HandlerReply, HostServiceHandler, MemoryHostServices, ResponseBuf,
@@ -53,10 +53,11 @@ unsafe extern "C" fn log_completion(
     ctx: *mut c_void,
     req_id: HostRequestId,
     status: i32,
-    payload: NvBufferSlice,
+    payload: NvOwnedBuf,
 ) {
     let log = unsafe { &*(ctx.cast::<CompletionLog>()) };
     let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    unsafe { payload.release_now() };
     log.entries
         .lock()
         .expect("log lock")
@@ -73,10 +74,11 @@ unsafe extern "C" fn log_event(
     service_id: HostServiceId,
     event_id: u32,
     flags: u32,
-    payload: NvBufferSlice,
+    payload: NvOwnedBuf,
 ) {
     let log = unsafe { &*(ctx.cast::<EventLog>()) };
     let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    unsafe { payload.release_now() };
     log.entries
         .lock()
         .expect("event log lock")
@@ -418,7 +420,11 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
 
 #[test]
 fn host_event_observer_receives_push_and_direct_events_and_drains_on_clear() {
-    let rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(11)).build();
+    let hub = Arc::new(DirectEventHub::new());
+    let rt = RuntimeBuilder::new()
+        .surface_id(SurfaceId::from_raw_or_null(11))
+        .direct_event_hub(Arc::clone(&hub))
+        .build();
     let log = Box::new(EventLog::default());
     let log_ptr = (&*log as *const EventLog).cast_mut().cast::<c_void>();
 
@@ -429,23 +435,23 @@ fn host_event_observer_receives_push_and_direct_events_and_drains_on_clear() {
     rt.push_host_event(HostServiceId(0x4100), 3, b"push-one")
         .expect("push");
 
-    // 2. `DirectEventHub::global().emit` (broadcast + matching surface) delivers to observer,
+    // 2. `DirectEventHub::emit` (broadcast + matching surface) delivers to observer,
     //    while another surface's targeted event is filtered out.
-    let _ = DirectEventHub::global().emit(
+    let _ = hub.emit(
         SurfaceToken::NULL,
         HostServiceId(0x4101),
         7,
         0,
         b"direct-broadcast",
     );
-    let _ = DirectEventHub::global().emit(
+    let _ = hub.emit(
         SurfaceToken::new(SurfaceId::from_raw_or_null(11), 1),
         HostServiceId(0x4101),
         8,
         0,
         b"direct-mine",
     );
-    let _ = DirectEventHub::global().emit(
+    let _ = hub.emit(
         SurfaceToken::new(SurfaceId::from_raw_or_null(99), 1),
         HostServiceId(0x4101),
         9,
@@ -599,7 +605,8 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
         }
         NvHostStatus::Ok.as_i32()
     }
-    unsafe extern "C" fn must_not_fire(_: *mut c_void, _: HostRequestId, _: i32, _: NvBufferSlice) {
+    unsafe extern "C" fn must_not_fire(_: *mut c_void, _: HostRequestId, _: i32, payload: NvOwnedBuf) {
+        unsafe { payload.release_now() };
         CALLBACK_FIRED.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -760,5 +767,263 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
         iface,
         SCHEMA_FAIL,
         (&raw const FAIL_OPS).cast(),
+    ));
+}
+
+#[test]
+fn owned_buf_transfer_preserves_pointer_identity_without_copying() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const SVC_OWNED: u32 = 0x5210;
+    struct PendingOnly;
+    impl HostServiceHandler for PendingOnly {
+        fn service_id(&self) -> u32 {
+            SVC_OWNED
+        }
+        fn handle(
+            &self,
+            _method_id: u32,
+            _request_id: u64,
+            _request: &[u8],
+            _sink: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            Ok(HandlerReply::Pending)
+        }
+    }
+
+    struct CapturePtr {
+        ptr: AtomicUsize,
+        len: AtomicUsize,
+        owned: AtomicUsize,
+    }
+    unsafe extern "C" fn capture_complete(
+        ctx: *mut c_void,
+        _req_id: HostRequestId,
+        _status: i32,
+        payload: NvOwnedBuf,
+    ) {
+        let cap = unsafe { &*(ctx.cast::<CapturePtr>()) };
+        cap.ptr.store(payload.ptr as usize, Ordering::SeqCst);
+        cap.len.store(payload.len, Ordering::SeqCst);
+        cap.owned.store(usize::from(payload.is_owned()), Ordering::SeqCst);
+        unsafe { payload.release_now() };
+    }
+    unsafe extern "C" fn capture_event(
+        ctx: *mut c_void,
+        svc: HostServiceId,
+        _ev: u32,
+        _flags: u32,
+        payload: NvOwnedBuf,
+    ) {
+        if svc.0 != SVC_OWNED {
+            unsafe { payload.release_now() };
+            return;
+        }
+        let cap = unsafe { &*(ctx.cast::<CapturePtr>()) };
+        cap.ptr.store(payload.ptr as usize, Ordering::SeqCst);
+        cap.len.store(payload.len, Ordering::SeqCst);
+        cap.owned.store(usize::from(payload.is_owned()), Ordering::SeqCst);
+        unsafe { payload.release_now() };
+    }
+
+    let hub = Arc::new(DirectEventHub::new());
+    let mut rt = RuntimeBuilder::new()
+        .surface_id(SurfaceId::from_raw_or_null(25))
+        .direct_event_hub(Arc::clone(&hub))
+        .build();
+    let reg = Arc::new(MemoryHostServices::new().with_handler(PendingOnly));
+    rt.set_host_provider(Some(reg)).expect("set provider");
+
+    let cap_done = Box::new(CapturePtr {
+        ptr: AtomicUsize::new(0),
+        len: AtomicUsize::new(0),
+        owned: AtomicUsize::new(0),
+    });
+    let cap_ev = Box::new(CapturePtr {
+        ptr: AtomicUsize::new(0),
+        len: AtomicUsize::new(0),
+        owned: AtomicUsize::new(0),
+    });
+    rt.set_host_event_callback(Some(capture_event), (&*cap_ev as *const CapturePtr).cast_mut().cast())
+        .expect("set ev");
+
+    // 1. Completion ownership transfer preserves exact NvSharedBytes data pointer.
+    let shared = NvSharedBytes::from_slice(&[0x5Au8; 256]);
+    let expected_ptr = shared.as_slice().as_ptr() as usize;
+    let mut out = [0u8; 16];
+    let mut out_len = 0usize;
+    let mut req_id = HostRequestId(0);
+    let rc = unsafe {
+        rt.invoke_host_service(
+            1,
+            HostServiceId(SVC_OWNED),
+            1,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            Some(capture_complete),
+            (&*cap_done as *const CapturePtr).cast_mut().cast(),
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Pending.as_i32());
+    assert!(rt
+        .complete_host_request_owned(req_id, NvHostStatus::Ok, shared.into_owned_buf())
+        .expect("complete owned"));
+    assert_eq!(cap_done.ptr.load(Ordering::SeqCst), expected_ptr);
+    assert_eq!(cap_done.len.load(Ordering::SeqCst), 256);
+    assert_eq!(cap_done.owned.load(Ordering::SeqCst), 1);
+
+    // 2. DirectEventHub::emit_shared ownership transfer preserves exact data pointer.
+    let shared_ev = NvSharedBytes::from_slice(&[0x3Cu8; 192]);
+    let expected_ev_ptr = shared_ev.as_slice().as_ptr() as usize;
+    let _ = hub.emit_shared(
+        SurfaceToken::NULL,
+        HostServiceId(SVC_OWNED),
+        7,
+        0,
+        shared_ev,
+    );
+    assert_eq!(cap_ev.ptr.load(Ordering::SeqCst), expected_ev_ptr);
+    assert_eq!(cap_ev.len.load(Ordering::SeqCst), 192);
+    assert_eq!(cap_ev.owned.load(Ordering::SeqCst), 1);
+
+    rt.set_host_event_callback(None, std::ptr::null_mut()).expect("clear");
+}
+
+#[test]
+fn set_provider_none_cancels_in_flight_host_caller_and_direct_bridge_large_inline_runs_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use nativeview_host_services::HostServiceRegistry;
+
+    // 1. Clearing provider cancels in-flight host-caller requests instead of hanging.
+    const SVC_HANG: u32 = 0x5211;
+    struct PendingProvider;
+    impl HostServiceHandler for PendingProvider {
+        fn service_id(&self) -> u32 {
+            SVC_HANG
+        }
+        fn handle(
+            &self,
+            _method_id: u32,
+            _request_id: u64,
+            _request: &[u8],
+            _sink: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            Ok(HandlerReply::Pending)
+        }
+    }
+    let reg = Arc::new(HostServiceRegistry::new());
+    reg.register(PendingProvider);
+    let mut rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(26)).build();
+    rt.set_host_provider(Some(reg.clone())).expect("set provider");
+
+    let log = Box::new(CompletionLog::default());
+    let log_ptr = (&*log as *const CompletionLog).cast_mut().cast::<c_void>();
+    let mut out = [0u8; 32];
+    let mut out_len = 0usize;
+    let mut req_id = HostRequestId(0);
+    let rc = unsafe {
+        rt.invoke_host_service(
+            1,
+            HostServiceId(SVC_HANG),
+            1,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            Some(log_completion),
+            log_ptr,
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Pending.as_i32());
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 1);
+    rt.set_host_provider(None).expect("clear provider");
+    assert_eq!(rt.host_router().host_caller_in_flight_count(), 0);
+    assert_eq!(
+        *log.entries.lock().unwrap(),
+        vec![(req_id.raw(), NvHostStatus::Cancelled.as_i32(), Vec::new())]
+    );
+    // Late completion on old provider sink must NOT enqueue into app sink.
+    assert!(!reg.completion_sink().complete_ok(req_id.raw(), b"late".to_vec()));
+
+    // 2. Async DirectWireBridge inline reply > out_cap delivers once via on_complete (no re-invoke).
+    const SVC_BIG_INLINE: u32 = 0x5212;
+    const SCHEMA_BIG: u64 = 0x5212_0000_0001;
+    static BIG_OPS: DirectOpsHeader = DirectOpsHeader {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<DirectOpsHeader>() as u32,
+        interface_id: InterfaceId(SVC_BIG_INLINE),
+        reserved: 0,
+        schema_hash: SCHEMA_BIG,
+    };
+    static EXEC_COUNT: AtomicUsize = AtomicUsize::new(0);
+    EXEC_COUNT.store(0, Ordering::SeqCst);
+    unsafe extern "C" fn big_inline_bridge(
+        _: *const c_void,
+        _: SurfaceToken,
+        request_id: u64,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        on_done: NvAsyncBytesDone,
+        done_ctx: *mut c_void,
+    ) -> i32 {
+        EXEC_COUNT.fetch_add(1, Ordering::SeqCst);
+        let big = [0x7Eu8; 5000];
+        unsafe {
+            on_done(
+                done_ctx,
+                request_id,
+                NvModStatus::Ok.as_i32(),
+                big.as_ptr(),
+                big.len(),
+            );
+        }
+        NvModStatus::Ok.as_i32()
+    }
+    let iface = InterfaceId(SVC_BIG_INLINE);
+    unsafe {
+        assert_eq!(
+            DirectHostRegistry::global().register(
+                iface,
+                SCHEMA_BIG,
+                (&raw const BIG_OPS).cast(),
+                std::mem::size_of::<DirectOpsHeader>(),
+            ),
+            NvModStatus::Ok
+        );
+        DirectWireBridgeRegistry::global().register_wire_bridge(iface, SCHEMA_BIG, big_inline_bridge);
+    }
+    log.entries.lock().unwrap().clear();
+    let mut big_req_id = HostRequestId(0);
+    let rc_big = unsafe {
+        rt.invoke_host_service(
+            2,
+            HostServiceId(SVC_BIG_INLINE),
+            1,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut big_req_id,
+            Some(log_completion),
+            log_ptr,
+        )
+    };
+    assert_eq!(rc_big, NvHostStatus::Pending.as_i32());
+    assert_eq!(EXEC_COUNT.load(Ordering::SeqCst), 1, "side effect must run exactly once");
+    let entries = log.entries.lock().unwrap().clone();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].0, big_req_id.raw());
+    assert_eq!(entries[0].1, NvHostStatus::Ok.as_i32());
+    assert_eq!(entries[0].2.len(), 5000);
+    assert!(entries[0].2.iter().all(|&b| b == 0x7E));
+    assert!(DirectHostRegistry::global().unregister_and_wait(
+        iface,
+        SCHEMA_BIG,
+        (&raw const BIG_OPS).cast(),
     ));
 }

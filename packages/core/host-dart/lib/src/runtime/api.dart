@@ -64,8 +64,8 @@ typedef NvBoxShapeContainsPointDart = int Function(
   double height,
 );
 
-typedef NvFreeOwnedBytesNative = ffi.Void Function(ffi.Pointer<ffi.Uint8> ptr, ffi.Size len);
-typedef NvFreeOwnedBytesDart = void Function(ffi.Pointer<ffi.Uint8> ptr, int len);
+typedef NvReleaseBufNative = ffi.Void Function(NvOwnedBuf buf);
+typedef NvReleaseBufDart = void Function(NvOwnedBuf buf);
 
 /// Trampoline context matching Rust `NvOwnedCompleteCtx` / `NvOwnedEventCtx`.
 final class NvOwnedCallbackCtx extends ffi.Struct {
@@ -152,8 +152,8 @@ final class RuntimeApi {
         ownedEventTrampoline = library.lookup<ffi.NativeFunction<NvHostEventCallbackNative>>(
           'nv_runtime_owned_event_trampoline',
         ),
-        freeOwnedBytes = library.lookupFunction<NvFreeOwnedBytesNative, NvFreeOwnedBytesDart>(
-          'nv_runtime_free_owned_bytes',
+        releaseBuf = library.lookupFunction<NvReleaseBufNative, NvReleaseBufDart>(
+          'nv_runtime_release_buf',
         ),
         boxShapeResolve = library.lookupFunction<NvBoxShapeResolveNative, NvBoxShapeResolveDart>(
           'nv_box_shape_resolve',
@@ -268,7 +268,7 @@ final class RuntimeApi {
   final NvRuntimeSetHostEventCallbackDart setHostEventCallback;
   final ffi.Pointer<ffi.NativeFunction<NvHostInvokeCompleteNative>> ownedCompleteTrampoline;
   final ffi.Pointer<ffi.NativeFunction<NvHostEventCallbackNative>> ownedEventTrampoline;
-  final NvFreeOwnedBytesDart freeOwnedBytes;
+  final NvReleaseBufDart releaseBuf;
   final NvBoxShapeResolveDart boxShapeResolve;
   final NvBoxShapeContainsPointDart boxShapeContainsPoint;
 

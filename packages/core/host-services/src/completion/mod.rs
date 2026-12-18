@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
     host_batch_padded_record_len, NvHostBatchError, NvHostEventBatchBuilder, NvHostEventKind,
-    NvHostStatus, NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD,
+    NvHostStatus, NvOwnedBuf, NvSharedBytes, NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD,
     NV_HOST_RECORD_FLAG_RETAIN, SERVICE_CHANNEL,
 };
 
@@ -230,55 +230,57 @@ impl CompletionSink {
             } else {
                 (status, payload)
             };
-            let first = st.first_completer.as_ref().map(|(_, cb)| Arc::clone(cb));
-            let extras: Vec<DirectCompleteFn> = if st.extra_completers.is_empty() {
-                Vec::new()
+            let (first, extras) = if (request_id & (1u64 << 62)) != 0 {
+                st.extract_direct_completers()
             } else {
-                st.extra_completers
-                    .iter()
-                    .map(|(_, cb)| Arc::clone(cb))
-                    .collect()
+                (None, Vec::new())
             };
             if first.is_none() && extras.is_empty() {
-                st.push_record_bounded(QueuedRecord::response(
-                    request_id,
-                    meta,
-                    final_status,
-                    final_payload,
-                ));
+                st.push_record_bounded(QueuedRecord::response(request_id, meta, final_status, final_payload));
                 let wake = st.on_ready.clone();
                 drop(st);
-                if let Some(cb) = wake {
-                    cb();
-                }
+                if let Some(cb) = wake { cb(); }
                 return true;
             }
             (meta, final_status, final_payload, first, extras)
         };
-        if let Some(cb) = first
-            && cb(request_id, final_status, final_payload.as_slice())
-        {
-            return true;
-        }
-        for cb in extras {
-            if cb(request_id, final_status, final_payload.as_slice()) {
-                return true;
-            }
-        }
-        let wake = {
+        CompletionSinkState::deliver_direct_or_queue(
+            &self.inner, request_id, meta, final_status, NvOwnedBuf::from_vec(final_payload), first, extras,
+        )
+    }
+
+    /// Resolves `request_id` with a refcounted [`NvSharedBytes`], transferring ownership with 0 copies.
+    #[inline]
+    pub fn complete_shared(&self, request_id: u64, status: NvHostStatus, payload: NvSharedBytes) -> bool {
+        self.complete_owned(request_id, status, payload.into_owned_buf())
+    }
+
+    /// Resolves `request_id` with an owned [`NvOwnedBuf`], transferring ownership with 0 copies.
+    pub fn complete_owned(&self, request_id: u64, status: NvHostStatus, payload: NvOwnedBuf) -> bool {
+        let (meta, final_status, owned, first, extras) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            st.push_record_bounded(QueuedRecord::response(
-                request_id,
-                meta,
-                final_status,
-                final_payload,
-            ));
-            st.on_ready.clone()
+            let Some(meta) = st.remove_in_flight(request_id) else {
+                // SAFETY: Unclaimed owned payload must be released when request_id is unknown.
+                unsafe { payload.release_now() };
+                return false;
+            };
+            let (final_status, owned) = if payload.len > NV_HOST_BATCH_MAX_PAYLOAD {
+                st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
+                unsafe { payload.release_now() };
+                (NvHostStatus::InternalError, NvOwnedBuf::EMPTY)
+            } else {
+                (status, payload)
+            };
+            let (first, extras) = if (request_id & (1u64 << 62)) != 0 {
+                st.extract_direct_completers()
+            } else {
+                (None, Vec::new())
+            };
+            (meta, final_status, owned, first, extras)
         };
-        if let Some(cb) = wake {
-            cb();
-        }
-        true
+        CompletionSinkState::deliver_direct_or_queue(
+            &self.inner, request_id, meta, final_status, owned, first, extras,
+        )
     }
 
     /// Resolves an in-flight `request_id` with `NvHostStatus::Ok` and `payload`.

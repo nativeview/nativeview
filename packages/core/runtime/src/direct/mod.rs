@@ -58,6 +58,7 @@ struct DirectEnvState {
     token: SurfaceToken,
     queue: Arc<DirectSurfaceQueue>,
     wake: Arc<WakeBridge>,
+    event_hub: Arc<DirectEventHub>,
     active: AtomicBool,
     /// Refcounted leases pinning every `NvMod<Name>HostOps` table resolved by this app via
     /// `get_host_ops`, released strictly after `old_app` has been destroyed.
@@ -78,16 +79,25 @@ impl DirectSurfaceBinding {
     /// Creates a new binding, registers `token` in `DirectAsyncSlab`, and atomically registers +
     /// seeds retained snapshots in `DirectEventHub`. Returns `(binding, seeded_retained_count)`.
     pub fn new(token: SurfaceToken, wake: Arc<WakeBridge>) -> (Self, usize) {
+        Self::new_with_hub(token, wake, Arc::clone(DirectEventHub::global_arc()))
+    }
+
+    /// Creates a new binding registered against an explicit [`DirectEventHub`].
+    pub fn new_with_hub(
+        token: SurfaceToken,
+        wake: Arc<WakeBridge>,
+        event_hub: Arc<DirectEventHub>,
+    ) -> (Self, usize) {
         let token = token.canonicalize();
         let queue = Arc::new(DirectSurfaceQueue::new(Arc::clone(&wake)));
         let _ = DirectAsyncSlab::global().register_surface(token);
-        let seeded =
-            DirectEventHub::global().register_surface_and_seed_retained(token, Arc::clone(&queue));
+        let seeded = event_hub.register_surface_and_seed_retained(token, Arc::clone(&queue));
         let binding = Self {
             state: Box::new(DirectEnvState {
                 token,
                 queue,
                 wake,
+                event_hub,
                 active: AtomicBool::new(true),
                 leases: Mutex::new(Vec::new()),
             }),
@@ -135,7 +145,7 @@ impl DirectSurfaceBinding {
     pub fn deactivate_and_invalidate(&self) {
         if self.state.active.swap(false, Ordering::AcqRel) {
             let token = self.state.token;
-            let _ = DirectEventHub::global().unregister_surface(token);
+            let _ = self.state.event_hub.unregister_surface(token);
             let _ = DirectAsyncSlab::global().invalidate_surface(token);
             DirectHostRegistry::global().notify_surface_teardown(token);
             self.state.queue.clear();

@@ -139,6 +139,7 @@ pub struct RuntimeBuilder {
     input_interceptors: RuntimeInterceptorChain,
     default_actions: RuntimeDefaultActionChain,
     memory_pressure_hub: Option<Arc<MemoryPressureHub>>,
+    direct_event_hub: Option<Arc<crate::direct::DirectEventHub>>,
     measure_hooks: Vec<(TableSlot, Arc<dyn LeafMeasureHook>)>,
     drag_contributors: Vec<(TableSlot, Arc<dyn DragPayloadContributor>)>,
     hit_test_hooks: Vec<(TableSlot, Arc<dyn LeafHitTestHook>)>,
@@ -169,6 +170,7 @@ impl RuntimeBuilder {
             input_interceptors: RuntimeInterceptorChain::new(),
             default_actions: RuntimeDefaultActionChain::new(),
             memory_pressure_hub: None,
+            direct_event_hub: None,
             measure_hooks: Vec::new(),
             drag_contributors: Vec::new(),
             hit_test_hooks: Vec::new(),
@@ -312,6 +314,13 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Injects an isolated [`crate::DirectEventHub`] instead of the process-global hub (useful
+    /// for parallel tests and isolated multi-tenant runtimes).
+    pub fn direct_event_hub(mut self, hub: Arc<crate::direct::DirectEventHub>) -> Self {
+        self.direct_event_hub = Some(hub);
+        self
+    }
+
     /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot`.
     pub fn register_measure_hook(
         mut self,
@@ -383,7 +392,10 @@ impl RuntimeBuilder {
         replica_store.set_realization_order(realization_order.clone());
 
         let wake = Arc::new(WakeBridge::new());
-        let host_router = RuntimeHostRouter::new(Arc::clone(&wake));
+        let direct_event_hub = self
+            .direct_event_hub
+            .unwrap_or_else(|| Arc::clone(crate::direct::DirectEventHub::global_arc()));
+        let host_router = RuntimeHostRouter::new(Arc::clone(&wake), Arc::clone(&direct_event_hub));
         // Unwind guard ensures `app` is unbound and dropped BEFORE `host_binding` if either
         // `bind_host` or `install_wake_bridge` panics during `build()`.
         let mut init_guard = crate::direct::AttachAppGuard {
@@ -401,7 +413,11 @@ impl RuntimeBuilder {
             init_guard.host_binding = Some(binding);
             direct_reload_gen = crate::direct::next_global_reload_gen();
             let token = SurfaceToken::new(self.surface_id, direct_reload_gen);
-            let (direct, seeded) = DirectSurfaceBinding::new(token, Arc::clone(&wake));
+            let (direct, seeded) = DirectSurfaceBinding::new_with_hub(
+                token,
+                Arc::clone(&wake),
+                Arc::clone(&direct_event_hub),
+            );
             let direct_env = direct.env();
             init_guard.direct_binding = Some(direct);
             a.bind_host(Some(callbacks));

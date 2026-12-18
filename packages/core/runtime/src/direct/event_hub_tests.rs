@@ -88,7 +88,9 @@ fn observer_replays_retained_snapshots_and_receives_live_events_until_removed() 
     let obs_id = hub.add_observer_and_replay_retained(Arc::new(move |_t, s, ev, _f, p| {
         assert_eq!(s, svc);
         assert!(ev == 1 || ev == 2);
-        assert!(!p.is_empty());
+        let bytes = unsafe { p.try_as_slice() }.unwrap_or(&[]);
+        assert!(!bytes.is_empty());
+        unsafe { p.release_now() };
         seen_cb.fetch_add(1, Ordering::Relaxed);
     }));
     assert_eq!(seen.load(Ordering::Relaxed), 1);
@@ -146,7 +148,9 @@ fn observer_replay_never_overwrites_newer_concurrent_retained_emit() {
                 let h_cb = Arc::clone(&history);
                 let id = hub_r.add_observer_and_replay_retained(Arc::new(
                     move |_t, _s, _ev, _f, p| {
-                        let val = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                        let bytes = unsafe { p.try_as_slice() }.unwrap_or(&[]);
+                        let val = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                        unsafe { p.release_now() };
                         let mut g = h_cb.lock().unwrap();
                         if let Some(&prev) = g.last() {
                             assert!(

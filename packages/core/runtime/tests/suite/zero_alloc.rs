@@ -860,7 +860,8 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use nativeview_abi::{
-        HostRequestId, NvHostStatus, NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW,
+        HostRequestId, NvHostStatus, NvOwnedBuf, NvSharedBytes, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+        SERVICE_WINDOW,
     };
     use nativeview_host_services::{
         CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ResponseBuf,
@@ -892,8 +893,9 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         ctx: *mut c_void,
         _req_id: HostRequestId,
         _status: i32,
-        _payload: NvBufferSlice,
+        payload: NvOwnedBuf,
     ) {
+        unsafe { payload.release_now() };
         let count = unsafe { &*(ctx.cast::<AtomicUsize>()) };
         count.fetch_add(1, Ordering::Relaxed);
     }
@@ -903,8 +905,9 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         _svc: HostServiceId,
         _ev: u32,
         _flags: u32,
-        _payload: NvBufferSlice,
+        payload: NvOwnedBuf,
     ) {
+        unsafe { payload.release_now() };
         let count = unsafe { &*(ctx.cast::<AtomicUsize>()) };
         count.fetch_add(1, Ordering::Relaxed);
     }
@@ -912,9 +915,14 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     let (_, probe) = count_allocs(|| black_box(Vec::<u8>::with_capacity(64)));
     assert!(probe >= 1, "CountingAlloc positive probe must observe >= 1 allocation");
 
-    let mut rt = RuntimeBuilder::new().headless(true).build();
-    let reg = Arc::new(HostServiceRegistry::new().with_handler(Echo));
-    rt.set_host_provider(Some(reg)).expect("set provider");
+    let event_hub = Arc::new(nv_runtime::DirectEventHub::new());
+    let mut rt = RuntimeBuilder::new()
+        .headless(true)
+        .direct_event_hub(Arc::clone(&event_hub))
+        .build();
+    let reg: Arc<dyn nativeview_host_services::HostServiceProvider> =
+        Arc::new(HostServiceRegistry::new().with_handler(Echo));
+    rt.set_host_provider(Some(Arc::clone(&reg))).expect("set provider");
 
     let done_count = AtomicUsize::new(0);
     let done_ptr = (&done_count as *const AtomicUsize).cast_mut().cast::<c_void>();
@@ -1127,6 +1135,66 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         SCHEMA_ZA,
         (&raw const ZA_OPS).cast(),
     ));
+
+    // 5. Steady-state zero-alloc ownership transfer (NvSharedBytes -> NvOwnedBuf) across
+    //    complete_host_request_owned, DirectEventHub::emit_shared, and owned trampolines.
+    rt.set_host_provider(Some(reg)).expect("restore provider");
+    let shared_reply = NvSharedBytes::from_slice(&[0xABu8; 256]);
+    let shared_ev = NvSharedBytes::from_slice(&[0xCDu8; 256]);
+    let mut owned_done_ctx = nv_runtime::c_api::NvOwnedCompleteCtx {
+        inner_cb: Some(on_done),
+        inner_ctx: done_ptr,
+    };
+    let mut owned_ev_ctx = nv_runtime::c_api::NvOwnedEventCtx {
+        inner_cb: Some(on_event),
+        inner_ctx: ev_ptr,
+    };
+    rt.set_host_event_callback(
+        Some(nv_runtime::c_api::nv_runtime_owned_event_trampoline),
+        (&mut owned_ev_ctx as *mut nv_runtime::c_api::NvOwnedEventCtx).cast(),
+    )
+    .expect("set owned event cb");
+    // Warm DirectEventHub once.
+    let _ = event_hub.emit_shared(
+        nativeview_abi::SurfaceToken::NULL,
+        HostServiceId(0x6199),
+        1,
+        0,
+        shared_ev.clone(),
+    );
+    let (_, owned_xfer_allocs) = count_allocs(|| {
+        for _ in 0..32 {
+            let rc = unsafe {
+                rt.invoke_host_service(
+                    7,
+                    HostServiceId(SVC),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(nv_runtime::c_api::nv_runtime_owned_complete_trampoline),
+                    (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast(),
+                )
+            };
+            assert_eq!(rc, NvHostStatus::Pending.as_i32());
+            assert!(rt
+                .complete_host_request_owned(req_id, NvHostStatus::Ok, shared_reply.to_owned_buf())
+                .expect("complete owned"));
+            let _ = event_hub.emit_shared(
+                nativeview_abi::SurfaceToken::NULL,
+                HostServiceId(0x6199),
+                1,
+                0,
+                shared_ev.clone(),
+            );
+        }
+    });
+    assert_eq!(
+        owned_xfer_allocs, 0,
+        "owned-buffer transfer through completion + DirectEventHub + owned trampolines must allocate 0 bytes"
+    );
 
     rt.set_host_event_callback(None, std::ptr::null_mut())
         .expect("clear event cb");

@@ -25,8 +25,8 @@ use crate::ffi::{
     FFI_ABI_CONSTS,
 };
 use crate::host::{
-    HostRequestId, HostServiceId, NvHostApi, NvHostCallbacks, NvHostStatus, HOST_ABI_CALLBACKS,
-    HOST_ABI_CONSTS,
+    HostRequestId, HostServiceId, NvHostApi, NvHostCallbacks, NvHostStatus, NvOwnedBuf,
+    HOST_ABI_CALLBACKS, HOST_ABI_CONSTS, OWNED_BUF_ABI_CALLBACKS,
 };
 use crate::id::{
     ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
@@ -392,6 +392,7 @@ concat_abi_slices!(CORE_ALIASES: [AbiAliasDescriptor] = [
 ]);
 
 concat_abi_slices!(CORE_CALLBACKS: [AbiCallbackDescriptor] = [
+    OWNED_BUF_ABI_CALLBACKS,
     HOST_ABI_CALLBACKS,
     SINK_ABI_CALLBACKS,
     FFI_ABI_CALLBACKS,
@@ -421,6 +422,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvBufferSlice as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvOwnedBuf as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvStrSlice as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvValueArray as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvValueMap as NvStructSchema>::SCHEMA),

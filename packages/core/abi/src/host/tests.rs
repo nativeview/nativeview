@@ -144,3 +144,52 @@ fn host_event_batch_stack_single_push_and_malformed_fuzz_rejection() {
         }
     }
 }
+
+#[test]
+fn owned_buf_and_shared_bytes_zero_copy_transfer() {
+    use super::{NvOwnedBuf, NvSharedBytes, OwnedBufGuard};
+
+    // 1. NvSharedBytes -> NvOwnedBuf preserves exact data pointer and refcount across clones.
+    let shared = NvSharedBytes::from_slice(b"zero-copy-payload-128");
+    let orig_ptr = shared.as_slice().as_ptr();
+    let cloned = shared.clone();
+    assert_eq!(cloned.as_slice().as_ptr(), orig_ptr);
+
+    let buf1 = shared.into_owned_buf();
+    assert!(buf1.is_owned());
+    assert_eq!(buf1.ptr, orig_ptr);
+    assert_eq!(buf1.len, 21);
+
+    // into_owned on an already-owned buffer is a zero-copy identity pass-through.
+    let buf1_again = unsafe { buf1.into_owned() };
+    assert_eq!(buf1_again.ptr, orig_ptr);
+    assert_eq!(buf1_again.release_ctx, buf1.release_ctx);
+
+    let buf2 = cloned.into_owned_buf();
+    assert_eq!(buf2.ptr, orig_ptr);
+    unsafe {
+        assert_eq!(buf1_again.try_as_slice(), Some(&b"zero-copy-payload-128"[..]));
+        buf1_again.release_now();
+        // Second ref still valid after first release.
+        assert_eq!(buf2.try_as_slice(), Some(&b"zero-copy-payload-128"[..]));
+        buf2.release_now();
+    }
+
+    // 2. Borrowed buffer promotes once on into_owned.
+    let stack = *b"borrowed-slice";
+    let borrowed = NvOwnedBuf::borrowed(&stack);
+    assert!(!borrowed.is_owned());
+    let promoted = OwnedBufGuard::new(unsafe { borrowed.into_owned() });
+    assert_eq!(promoted.as_slice(), &stack);
+    assert_ne!(promoted.as_slice().as_ptr(), stack.as_ptr());
+
+    // 3. Vec -> NvOwnedBuf -> try_into_vec preserves exact Vec data pointer (0 payload memcpy).
+    let v = vec![0x5Au8; 256];
+    let v_ptr = v.as_ptr();
+    let v_buf = NvOwnedBuf::from_vec(v);
+    assert!(v_buf.is_owned());
+    assert_eq!(v_buf.ptr, v_ptr);
+    let recovered = v_buf.try_into_vec().expect("recover Vec");
+    assert_eq!(recovered.as_ptr(), v_ptr);
+    assert_eq!(recovered.len(), 256);
+}

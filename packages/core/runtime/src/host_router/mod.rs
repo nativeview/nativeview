@@ -11,19 +11,18 @@ mod invoke;
 mod slots;
 
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use nativeview_abi::{
     HostRequestId, HostServiceId, LatchIntercept, NvBufferSlice, NvHostCallbacks,
     NvHostEventBatchBuilder, NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvHostStatus,
-    SurfaceId, WindowStateLatch, METHOD_WINDOW_REQUEST_FRAME, NV_CHANNEL_FLAG_RETAIN,
-    SERVICE_WINDOW,
+    SurfaceId, WindowStateLatch, NV_CHANNEL_FLAG_RETAIN,
 };
-use nativeview_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
+use nativeview_host_services::{CompletionSink, HostServiceProvider};
 
 use crate::app::RuntimeApp;
+use crate::direct::DirectEventHub;
 use crate::wake::WakeBridge;
 
 use caller_slots::{HostCallerSlots, HOST_CALLER_ID_BIT};
@@ -103,7 +102,7 @@ pub(crate) struct HostRouterShared {
 }
 
 impl HostRouterShared {
-    fn new(wake: Arc<WakeBridge>) -> Self {
+    fn new(wake: Arc<WakeBridge>, direct_event_hub: Arc<DirectEventHub>) -> Self {
         let sink = CompletionSink::new();
         let has_queued = Arc::new(AtomicBool::new(false));
         let sink_has_queued = Arc::new(AtomicBool::new(false));
@@ -129,7 +128,7 @@ impl HostRouterShared {
             sink_has_queued,
             next_owner_tag: AtomicU64::new(1),
             host_caller_slots: HostCallerSlots::new(),
-            event_observer: HostEventObserverState::new(),
+            event_observer: HostEventObserverState::new(direct_event_hub),
             router_token: AtomicUsize::new(0),
         }
     }
@@ -162,8 +161,18 @@ impl HostRouterShared {
             let mut guard = self.backend.write().unwrap_or_else(|e| e.into_inner());
             std::mem::replace(&mut *guard, next)
         };
-        if let HostBackend::Callbacks(old_slot) = prev {
-            old_slot.drain_other_threads();
+        match prev {
+            HostBackend::Callbacks(old_slot) => {
+                old_slot.drain_other_threads();
+            }
+            HostBackend::Provider { _sink_hook, .. } => {
+                // Cancel in-flight host-caller slots BEFORE dropping `_sink_hook` so callers
+                // receive `Cancelled` instead of hanging and late provider completions never
+                // leak `HOST_CALLER_ID_BIT` records into the app's `CompletionSink`.
+                let _ = self.host_caller_slots.cancel_provider_slots();
+                drop(_sink_hook);
+            }
+            HostBackend::None => {}
         }
     }
 }
@@ -174,11 +183,16 @@ pub struct RuntimeHostRouter {
 }
 
 impl RuntimeHostRouter {
-    pub(crate) fn new(wake: Arc<WakeBridge>) -> Self {
-        let shared = Arc::new(HostRouterShared::new(wake));
+    pub(crate) fn new(wake: Arc<WakeBridge>, direct_event_hub: Arc<DirectEventHub>) -> Self {
+        let shared = Arc::new(HostRouterShared::new(wake, direct_event_hub));
         let tok = register_router_token(&shared);
         shared.router_token.store(tok, Ordering::Release);
         Self { shared }
+    }
+
+    #[inline]
+    pub(crate) fn direct_event_hub(&self) -> &Arc<DirectEventHub> {
+        self.shared.event_observer.hub()
     }
 
     /// Allocates a fresh generational [`OwnerBindingHandle`] with a unique monotonic `owner_tag`.
@@ -206,12 +220,14 @@ impl RuntimeHostRouter {
                     let weak = Arc::downgrade(&self.shared);
                     let token = sink.add_direct_completer(Arc::new(move |req_id, status, payload| {
                         if (req_id & HOST_CALLER_ID_BIT) == 0 {
-                            return false;
+                            return Some(payload);
                         }
                         let Some(shared) = weak.upgrade() else {
-                            return false;
+                            return Some(payload);
                         };
-                        shared.host_caller_slots.complete(req_id, status, payload)
+                        shared
+                            .host_caller_slots
+                            .complete_owned(req_id, status, payload)
                     }));
                     ProviderSinkHook {
                         sink: sink.clone(),
@@ -356,6 +372,64 @@ impl RuntimeHostRouter {
         self.shared.host_caller_slots.in_flight_count()
     }
 
+    /// Completes an in-flight host request transferring an owned [`nativeview_abi::NvOwnedBuf`]
+    /// with zero payload copies when handled by a host-side caller slot.
+    pub fn complete_request_owned(
+        &self,
+        request_id: HostRequestId,
+        status: NvHostStatus,
+        payload: nativeview_abi::NvOwnedBuf,
+    ) -> bool {
+        if (request_id.raw() & HOST_CALLER_ID_BIT) != 0 {
+            return match self
+                .shared
+                .host_caller_slots
+                .complete_owned(request_id.raw(), status, payload)
+            {
+                None => true,
+                Some(unclaimed) => {
+                    // SAFETY: Unknown host-caller request_id; release owned payload.
+                    unsafe { unclaimed.release_now() };
+                    false
+                }
+            };
+        }
+        self.shared
+            .sink
+            .complete_owned(request_id.raw(), status, payload)
+    }
+
+    /// Enqueues an unsolicited host push event backed by [`nativeview_abi::NvSharedBytes`],
+    /// transferring ownership to the host observer with zero copies and zero extra allocations.
+    pub fn push_event_shared(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        payload: nativeview_abi::NvSharedBytes,
+    ) {
+        let slice = payload.as_slice();
+        // SAFETY: `payload` lives across `try_intercept`.
+        let intercepted = self
+            .shared
+            .window_state
+            .try_intercept(service_id.raw(), event_id, slice);
+        self.shared
+            .event_observer
+            .emit_owned(service_id, event_id, 0, payload.to_owned_buf());
+        match intercepted {
+            LatchIntercept::Updated => {
+                self.shared.has_queued.store(true, Ordering::SeqCst);
+                self.shared.wake.trigger();
+                return;
+            }
+            LatchIntercept::Unchanged | LatchIntercept::IgnoredInvalid => return,
+            LatchIntercept::PassThrough => {}
+        }
+        self.shared
+            .sink
+            .push_event(service_id.raw(), event_id, payload.as_slice().to_vec());
+    }
+
     /// Enqueues an unsolicited host push event from ANY thread and triggers [`WakeBridge`].
     ///
     /// Canonical `SERVICE_WINDOW` inset updates (`NV_EVENT_WINDOW_KEYBOARD_INSETS`,
@@ -474,143 +548,4 @@ pub(crate) fn unbind_and_drop_app(
     drop(old_binding);
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe extern "C" fn router_invoke(
-    host_ctx: *mut c_void,
-    service_id: u32,
-    method_id: u32,
-    caller_request_id: u64,
-    request: NvBufferSlice,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> i32 {
-    if host_ctx.is_null() {
-        return NvHostStatus::InvalidArg.as_i32();
-    }
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        let Some(binding) = lookup_owner_binding(host_ctx) else {
-            return NvHostStatus::Cancelled.as_i32();
-        };
-        // SAFETY: Caller guarantees `request` is readable for `request.len` bytes when valid.
-        let Some(req_bytes) = (unsafe { request.try_as_slice() }) else {
-            return NvHostStatus::InvalidArg.as_i32();
-        };
-
-        // Handle `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` centrally with 0 allocs.
-        if service_id == SERVICE_WINDOW && method_id == METHOD_WINDOW_REQUEST_FRAME {
-            if !out_len.is_null() {
-                // SAFETY: Caller supplied a writable `out_len` pointer.
-                unsafe { *out_len = 0 };
-            }
-            if binding.active.load(Ordering::Acquire) {
-                binding.frame_requested.store(true, Ordering::Release);
-                binding.shared.wake.trigger();
-            }
-            return NvHostStatus::Ok.as_i32();
-        }
-
-        if !binding.active.load(Ordering::Acquire) {
-            return NvHostStatus::Cancelled.as_i32();
-        }
-
-        // Acquire backend and immediately release `backend.read()` BEFORE running host callbacks so
-        // re-entrant `set_callbacks`/`set_provider` calls never deadlock.
-        match binding.shared.acquire_backend() {
-            AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
-            AcquiredBackend::Callbacks(slot_guard) => {
-                let cb = slot_guard.callbacks();
-                let Some(invoke_fn) = cb.invoke else {
-                    return NvHostStatus::Unsupported.as_i32();
-                };
-                let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner(
-                    binding.owner_tag,
-                    caller_request_id,
-                    service_id,
-                    method_id,
-                ) else {
-                    return NvHostStatus::InvalidArg.as_i32();
-                };
-                let mut in_flight = InFlightGuard::new(&binding.shared.sink, host_req_id);
-                if !binding.active.load(Ordering::Acquire) {
-                    return NvHostStatus::Cancelled.as_i32();
-                }
-                // SAFETY: `slot_guard` drains cross-thread `set_callbacks(None)` until this call
-                // returns; `request`, `out_buf`, `out_len` satisfy the C ABI contract.
-                let rc = unsafe {
-                    invoke_fn(
-                        cb.host_ctx,
-                        service_id,
-                        method_id,
-                        host_req_id,
-                        request,
-                        out_buf,
-                        out_cap,
-                        out_len,
-                    )
-                };
-                if NvHostStatus::from_i32(rc) == NvHostStatus::Pending {
-                    in_flight.disarm();
-                }
-                rc
-            }
-            AcquiredBackend::Provider(provider) => {
-                let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner(
-                    binding.owner_tag,
-                    caller_request_id,
-                    service_id,
-                    method_id,
-                ) else {
-                    return NvHostStatus::InvalidArg.as_i32();
-                };
-                let mut in_flight = InFlightGuard::new(&binding.shared.sink, host_req_id);
-                if !binding.active.load(Ordering::Acquire) {
-                    return NvHostStatus::Cancelled.as_i32();
-                }
-                match provider.invoke_raw_with_id(service_id, method_id, host_req_id, req_bytes) {
-                    Ok(InvokeResult::Ready(bytes)) => {
-                        drop(in_flight);
-                        if !out_len.is_null() {
-                            // SAFETY: Caller supplied a writable `out_len` pointer.
-                            unsafe { *out_len = bytes.len() };
-                        }
-                        if bytes.len() > out_cap {
-                            return NvHostStatus::BufferTooSmall.as_i32();
-                        }
-                        if !bytes.is_empty() {
-                            if out_buf.is_null() {
-                                return NvHostStatus::InvalidArg.as_i32();
-                            }
-                            // SAFETY: `out_buf` is non-null with capacity `out_cap >= bytes.len()`.
-                            unsafe {
-                                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
-                            }
-                        }
-                        NvHostStatus::Ok.as_i32()
-                    }
-                    Ok(InvokeResult::Pending { .. }) => {
-                        in_flight.disarm();
-                        if !out_len.is_null() {
-                            // SAFETY: Caller supplied a writable `out_len` pointer.
-                            unsafe { *out_len = 0 };
-                        }
-                        NvHostStatus::Pending.as_i32()
-                    }
-                    Err(err) => err.to_status().as_i32(),
-                }
-            }
-        }
-    }));
-    match res {
-        Ok(code) => code,
-        Err(_) => {
-            if !out_len.is_null() {
-                // SAFETY: Caller supplied a writable `out_len` pointer.
-                unsafe { *out_len = 0 };
-            }
-            NvHostStatus::InternalError.as_i32()
-        }
-    }
-}
-
-use invoke::router_channel_publish;
+use invoke::{router_channel_publish, router_invoke};

@@ -7,6 +7,10 @@ mod app_files;
 pub mod box_shape;
 mod hooks;
 mod host;
+pub use host::{
+    nv_runtime_owned_complete_trampoline, nv_runtime_owned_event_trampoline,
+    nv_runtime_release_buf, NvOwnedCompleteCtx, NvOwnedEventCtx,
+};
 pub mod linking;
 mod module;
 pub mod scrollbar;

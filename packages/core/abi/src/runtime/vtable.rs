@@ -15,7 +15,7 @@ use super::{
 };
 use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
-use crate::host::{HostRequestId, HostServiceId, NvHostCallbacks};
+use crate::host::{HostRequestId, HostServiceId, NvHostCallbacks, NvOwnedBuf};
 use crate::id::{InterfaceId, NodeId};
 use crate::memory_pressure::NvMemoryTrimReport;
 use crate::sink::SurfaceToken as NvSurfaceToken;
@@ -438,23 +438,27 @@ nativeview_abi_macros::abi_callbacks! {
 
     /// Asynchronous completion callback for host-side `invoke_host_service` calls; may fire on
     /// any thread (including inline before `invoke_host_service` returns) at most once.
-    /// `payload` is borrowed only for the duration of this callback.
+    /// When `payload.release` is non-null, ownership of the buffer transfers to the callback,
+    /// which MUST invoke `payload.release(payload.release_ctx)` once done reading (synchronously
+    /// or from another thread / GC finalizer). When `payload.release` is null, `payload` is
+    /// borrowed only for the duration of this callback.
     pub type NvHostInvokeCompleteFn = unsafe extern "C" fn(
         ctx: *mut c_void,
         request_id: HostRequestId,
         status: i32,
-        payload: NvBufferSlice,
+        payload: NvOwnedBuf,
     );
 
     /// Host-side event observer callback installed via `set_host_event_callback`; may fire on
-    /// any thread for `push_host_event` and `DirectEventHub` events. `payload` is borrowed only
-    /// for the duration of this callback.
+    /// any thread for `push_host_event` and `DirectEventHub` events.
+    /// Ownership follows the same `NvOwnedBuf` contract: release once if `payload.release != NULL`,
+    /// otherwise borrowed for the duration of this callback.
     pub type NvHostEventCallbackFn = unsafe extern "C" fn(
         ctx: *mut c_void,
         service_id: HostServiceId,
         event_id: u32,
         flags: u32,
-        payload: NvBufferSlice,
+        payload: NvOwnedBuf,
     );
 }
 

@@ -18,7 +18,7 @@ use crate::external_frame::{
 use crate::ffi::{NvBufferSlice, NvGestureDisposition, NvIntrinsicSize, NvSizeConstraints};
 use crate::memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 use crate::host::{
-    NvHostCallbacks, NvHostEventBatchHeader, NvHostEventRecordHeader, NvHostStatus,
+    NvHostCallbacks, NvHostEventBatchHeader, NvHostEventRecordHeader, NvHostStatus, NvOwnedBuf,
 };
 use crate::runtime::{
     NvLayoutRect, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeConfig,
@@ -89,6 +89,13 @@ const _: () = {
     assert!(offset_of!(SurfaceToken, reload_gen) == 4);
 
     // ---- Host capability structs (vtable slots locked by #[derive(NvAbi)]) ----
+    assert!(size_of::<NvOwnedBuf>() == 4 * PTR_SIZE);
+    assert!(align_of::<NvOwnedBuf>() == PTR_ALIGN);
+    assert!(offset_of!(NvOwnedBuf, ptr) == 0);
+    assert!(offset_of!(NvOwnedBuf, len) == PTR_SIZE);
+    assert!(offset_of!(NvOwnedBuf, release) == 2 * PTR_SIZE);
+    assert!(offset_of!(NvOwnedBuf, release_ctx) == 3 * PTR_SIZE);
+
     assert!(size_of::<NvHostCallbacks>() == 3 * PTR_SIZE);
     assert!(align_of::<NvHostCallbacks>() == PTR_ALIGN);
     assert!(offset_of!(NvHostCallbacks, host_ctx) == 0);

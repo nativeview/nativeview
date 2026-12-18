@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{
     HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostEventCallbackFn,
-    NvHostInvokeCompleteFn, NvHostStatus, NvRuntimeHandle, NvRuntimeIntrinsicSizeInvalidatedFn,
-    NvSizeConstraints, NvSurfaceMeasure, SurfaceToken,
+    NvHostInvokeCompleteFn, NvHostStatus, NvOwnedBuf, NvRuntimeHandle,
+    NvRuntimeIntrinsicSizeInvalidatedFn, NvSizeConstraints, NvSurfaceMeasure, SurfaceToken,
 };
 
 use super::{borrow_runtime, host_bytes, required, runtime_catch_unwind, with_runtime, SendPtr};
@@ -268,109 +268,103 @@ pub unsafe extern "C" fn nv_runtime_set_host_event_callback(
     unsafe { rt_set_host_event_callback(handle, cb, ctx) }
 }
 
-/// Trampoline context for runtimes whose C callbacks post asynchronously across threads (e.g.,
-/// Dart `NativeCallable.listener`). Copies borrowed `NvBufferSlice` payloads into owned heap
-/// memory synchronously before forwarding to `inner_cb(inner_ctx, ...)` so the async consumer
-/// never reads freed/reused Rust memory.
+/// Trampoline context for async-port runtimes (e.g., Dart `NativeCallable.listener`).
+///
+/// Passes already-owned `NvOwnedBuf` payloads (`release != NULL`) straight through with **zero
+/// allocations and zero copies**; promotes borrowed C slices (`release == NULL`) into a
+/// single-allocation `NvSharedBytes` so the async consumer never reads freed stack memory.
 #[repr(C)]
 pub struct NvOwnedCompleteCtx {
+    /// Target completion callback receiving an owned (or empty) [`NvOwnedBuf`].
     pub inner_cb: Option<NvHostInvokeCompleteFn>,
+    /// Opaque user context forwarded to `inner_cb`.
     pub inner_ctx: *mut c_void,
 }
 
-/// Trampoline context for owned-payload host event forwarding.
+/// Trampoline context for async-port host event forwarding (`NvOwnedBuf` zero-copy pass-through).
 #[repr(C)]
 pub struct NvOwnedEventCtx {
+    /// Target event callback receiving an owned (or empty) [`NvOwnedBuf`].
     pub inner_cb: Option<NvHostEventCallbackFn>,
+    /// Opaque user context forwarded to `inner_cb`.
     pub inner_ctx: *mut c_void,
 }
 
-unsafe fn copy_slice_to_owned(payload: NvBufferSlice) -> NvBufferSlice {
-    let Some(bytes) = (unsafe { payload.try_as_slice() }) else {
-        return NvBufferSlice::EMPTY;
-    };
-    if bytes.is_empty() {
-        return NvBufferSlice::EMPTY;
-    }
-    let Ok(layout) = std::alloc::Layout::from_size_align(bytes.len(), 1) else {
-        return NvBufferSlice::EMPTY;
-    };
-    // SAFETY: `bytes.len() > 0` and alignment is 1.
-    let ptr = unsafe { std::alloc::alloc(layout) };
-    if ptr.is_null() {
-        return NvBufferSlice::EMPTY;
-    }
-    // SAFETY: `ptr` is freshly allocated for `bytes.len()` bytes and non-overlapping.
-    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
-    NvBufferSlice {
-        ptr,
-        len: bytes.len(),
-    }
-}
-
-/// Frees an owned byte buffer allocated by `nv_runtime_owned_complete_trampoline` or
-/// `nv_runtime_owned_event_trampoline`.
+/// Releases an [`NvOwnedBuf`] immediately if `buf.release` is non-null (no-op if borrowed).
 ///
 /// # Safety
-/// `(ptr, len)` must either be `(null, 0)` or a slice produced by those trampolines, freed once.
+/// `buf` must be released at most once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_runtime_free_owned_bytes(ptr: *mut u8, len: usize) {
-    if ptr.is_null() || len == 0 {
-        return;
-    }
-    if let Ok(layout) = std::alloc::Layout::from_size_align(len, 1) {
-        // SAFETY: Matches `std::alloc::alloc(Layout::from_size_align(len, 1))`.
-        unsafe { std::alloc::dealloc(ptr, layout) };
-    }
+pub unsafe extern "C" fn nv_runtime_release_buf(buf: NvOwnedBuf) {
+    // SAFETY: Forwarded single-release contract.
+    unsafe { buf.release_now() };
 }
 
-/// Synchronous `NvHostInvokeCompleteFn` trampoline that copies `payload` into owned heap memory
-/// (freeable via `nv_runtime_free_owned_bytes`) before forwarding to `ctx->inner_cb`.
+/// `NvHostInvokeCompleteFn` adapter for async-port consumers (such as Dart `NativeCallable.listener`).
+///
+/// Transfers already-owned `NvOwnedBuf` payloads with **zero allocations and zero copies**, only
+/// promoting borrowed C slices (`release == NULL`) before posting across threads. Propagates
+/// `NvHostStatus::InternalError` on allocation failure instead of silently truncating.
 ///
 /// # Safety
-/// `raw_ctx` must point to a live `NvOwnedCompleteCtx` for the duration of this call.
+/// `raw_ctx` must point to a live aligned `NvOwnedCompleteCtx` for the duration of this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_runtime_owned_complete_trampoline(
     raw_ctx: *mut c_void,
     request_id: HostRequestId,
     status: i32,
-    payload: NvBufferSlice,
+    payload: NvOwnedBuf,
 ) {
-    if raw_ctx.is_null() {
+    let ctx_ptr = raw_ctx.cast::<NvOwnedCompleteCtx>();
+    if ctx_ptr.is_null() || !ctx_ptr.is_aligned() {
+        unsafe { payload.release_now() };
         return;
     }
     // SAFETY: Caller passes a valid aligned `NvOwnedCompleteCtx*`.
-    let ctx = unsafe { &*(raw_ctx.cast::<NvOwnedCompleteCtx>()) };
+    let ctx = unsafe { &*ctx_ptr };
     let Some(cb) = ctx.inner_cb else {
+        unsafe { payload.release_now() };
         return;
     };
     let inner_ctx = ctx.inner_ctx;
-    let owned = unsafe { copy_slice_to_owned(payload) };
+    // Zero-copy identity when `payload.release.is_some()` or empty!
+    let Some(owned) = (unsafe { payload.try_into_owned() }) else {
+        unsafe { cb(inner_ctx, request_id, NvHostStatus::InternalError.as_i32(), NvOwnedBuf::EMPTY) };
+        return;
+    };
     unsafe { cb(inner_ctx, request_id, status, owned) };
 }
 
-/// Synchronous `NvHostEventCallbackFn` trampoline that copies `payload` into owned heap memory
-/// (freeable via `nv_runtime_free_owned_bytes`) before forwarding to `ctx->inner_cb`.
+/// `NvHostEventCallbackFn` adapter for async-port consumers (such as Dart `NativeCallable.listener`).
+///
+/// Transfers already-owned `NvOwnedBuf` payloads with **zero allocations and zero copies**, only
+/// promoting borrowed C slices (`release == NULL`) before posting across threads.
 ///
 /// # Safety
-/// `raw_ctx` must point to a live `NvOwnedEventCtx` for the duration of this call.
+/// `raw_ctx` must point to a live aligned `NvOwnedEventCtx` for the duration of this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_runtime_owned_event_trampoline(
     raw_ctx: *mut c_void,
     service_id: HostServiceId,
     event_id: u32,
     flags: u32,
-    payload: NvBufferSlice,
+    payload: NvOwnedBuf,
 ) {
-    if raw_ctx.is_null() {
+    let ctx_ptr = raw_ctx.cast::<NvOwnedEventCtx>();
+    if ctx_ptr.is_null() || !ctx_ptr.is_aligned() {
+        unsafe { payload.release_now() };
         return;
     }
     // SAFETY: Caller passes a valid aligned `NvOwnedEventCtx*`.
-    let ctx = unsafe { &*(raw_ctx.cast::<NvOwnedEventCtx>()) };
+    let ctx = unsafe { &*ctx_ptr };
     let Some(cb) = ctx.inner_cb else {
+        unsafe { payload.release_now() };
         return;
     };
     let inner_ctx = ctx.inner_ctx;
-    let owned = unsafe { copy_slice_to_owned(payload) };
+    // Zero-copy identity when `payload.release.is_some()` or empty!
+    let Some(owned) = (unsafe { payload.try_into_owned() }) else {
+        return;
+    };
     unsafe { cb(inner_ctx, service_id, event_id, flags, owned) };
 }

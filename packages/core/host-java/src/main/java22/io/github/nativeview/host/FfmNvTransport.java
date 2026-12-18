@@ -39,9 +39,18 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     private static final boolean IS_64_BIT = ValueLayout.ADDRESS.byteSize() == 8L;
     private static final long SLICE_LEN_OFFSET = ValueLayout.ADDRESS.byteSize();
 
+    private static final long OWNED_RELEASE_OFFSET = ValueLayout.ADDRESS.byteSize() * 2L;
+
     private static final StructLayout NV_BUFFER_SLICE = MemoryLayout.structLayout(
             ValueLayout.ADDRESS.withName("ptr"),
             SIZE_T.withName("len")
+    );
+
+    private static final StructLayout NV_OWNED_BUF = MemoryLayout.structLayout(
+            ValueLayout.ADDRESS.withName("ptr"),
+            SIZE_T.withName("len"),
+            ValueLayout.ADDRESS.withName("release"),
+            ValueLayout.ADDRESS.withName("release_ctx")
     );
 
     private static final FunctionDescriptor DESC_INVOKE = FunctionDescriptor.of(
@@ -73,11 +82,15 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
             ValueLayout.ADDRESS  // ctx
     );
 
+    private static final FunctionDescriptor DESC_RELEASE_BUF = FunctionDescriptor.ofVoid(
+            NV_OWNED_BUF // buf
+    );
+
     private static final FunctionDescriptor DESC_ON_COMPLETE = FunctionDescriptor.ofVoid(
             ValueLayout.ADDRESS,   // ctx
             ValueLayout.JAVA_LONG, // request_id
             ValueLayout.JAVA_INT,  // status
-            NV_BUFFER_SLICE        // payload
+            NV_OWNED_BUF           // payload
     );
 
     private static final FunctionDescriptor DESC_ON_EVENT = FunctionDescriptor.ofVoid(
@@ -85,7 +98,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
             ValueLayout.JAVA_INT, // service_id
             ValueLayout.JAVA_INT, // event_id
             ValueLayout.JAVA_INT, // flags
-            NV_BUFFER_SLICE       // payload
+            NV_OWNED_BUF          // payload
     );
 
     private static final MethodHandle ON_COMPLETE_TARGET;
@@ -123,6 +136,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         final MethodHandle invokeHostService;
         final MethodHandle cancelHostRequest;
         final MethodHandle setHostEventCallback;
+        final MethodHandle releaseBuf;
 
         @SuppressWarnings("restricted")
         private RuntimeBindings(SymbolLookup lookup) {
@@ -133,6 +147,8 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
                     requireSymbol(lookup, "nv_runtime_cancel_host_request"), DESC_CANCEL);
             this.setHostEventCallback = LINKER.downcallHandle(
                     requireSymbol(lookup, "nv_runtime_set_host_event_callback"), DESC_SET_EVENT_CB);
+            this.releaseBuf = LINKER.downcallHandle(
+                    requireSymbol(lookup, "nv_runtime_release_buf"), DESC_RELEASE_BUF);
         }
 
         /** Binds symbols from libraries already loaded via {@link System#load}/{@link System#loadLibrary}. */
@@ -341,19 +357,43 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     }
 
     @SuppressWarnings("unused") // Invoked via FFM upcall stub.
-    private void onNativeComplete(MemorySegment ctx, long reqId, int status, MemorySegment payloadSlice) {
-        final Completion cb = pending.remove(ctx.address());
-        if (cb == null) return;
-        final byte[] bytes = copySlice(payloadSlice);
-        final int mapped = status == HybridRuntime.HostStatus.OK.code ? status : mapHostError(status);
-        cb.onComplete(mapped, bytes);
+    private void onNativeComplete(MemorySegment ctx, long reqId, int status, MemorySegment payloadBuf) {
+        try {
+            final Completion cb = pending.remove(ctx.address());
+            if (cb == null) return;
+            final long len = getSizeT(payloadBuf, SLICE_LEN_OFFSET);
+            if (len > Integer.MAX_VALUE) {
+                cb.onComplete(WireCodec.ModStatus.INTERNAL_ERROR.code, EMPTY);
+                return;
+            }
+            final byte[] bytes = copySlice(payloadBuf);
+            final int mapped = status == HybridRuntime.HostStatus.OK.code ? status : mapHostError(status);
+            cb.onComplete(mapped, bytes);
+        } finally {
+            releaseOwnedBuf(payloadBuf);
+        }
     }
 
     @SuppressWarnings("unused") // Invoked via FFM upcall stub.
     private void onNativeEvent(
-            MemorySegment ctx, int serviceId, int eventId, int flags, MemorySegment payloadSlice) {
-        if (!eventHub.hasSubscribers()) return;
-        eventHub.dispatch(serviceId, eventId, flags, copySlice(payloadSlice));
+            MemorySegment ctx, int serviceId, int eventId, int flags, MemorySegment payloadBuf) {
+        try {
+            if (!eventHub.hasSubscribers()) return;
+            final long len = getSizeT(payloadBuf, SLICE_LEN_OFFSET);
+            if (len > Integer.MAX_VALUE) return;
+            eventHub.dispatch(serviceId, eventId, flags, copySlice(payloadBuf));
+        } finally {
+            releaseOwnedBuf(payloadBuf);
+        }
+    }
+
+    private void releaseOwnedBuf(MemorySegment ownedBuf) {
+        final MemorySegment rel = ownedBuf.get(ValueLayout.ADDRESS, OWNED_RELEASE_OFFSET);
+        if (rel.address() == 0L) return;
+        try {
+            bindings.releaseBuf.invokeExact(ownedBuf);
+        } catch (Throwable ignored) {
+        }
     }
 
     private int callInvoke(

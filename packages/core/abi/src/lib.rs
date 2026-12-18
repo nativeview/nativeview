@@ -188,8 +188,8 @@ pub use guest::{
 };
 pub use host::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,
-    single_record_batch_len, HostRequestId, HostServiceId, NvHostApi, NvHostBatchError,
-    NvHostCallbacks,
+    single_record_batch_len, HostRequestId, HostServiceId, NvBufReleaseFn, NvHostApi,
+    NvHostBatchError, NvHostCallbacks, NvOwnedBuf, NvSharedBytes, OwnedBufGuard,
     NvHostChannelPublishFn, NvHostEventBatchBuilder, NvHostEventBatchHeader,
     NvHostEventBatchIter, NvHostEventBatchRef, NvHostEventKind, NvHostEventRecord,
     NvHostEventRecordHeader, NvHostInvokeFn, NvHostStatus, METHOD_WINDOW_REQUEST_FRAME,

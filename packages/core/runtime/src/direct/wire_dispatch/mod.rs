@@ -494,13 +494,17 @@ impl DirectWireDispatcher {
         let surface = self.shared.surface;
         let sink = Arc::clone(&self.shared.sink);
         let new_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
-            move |target: SurfaceToken, service_id, event_id, flags, payload: &[u8]| {
+            move |target: SurfaceToken, service_id, event_id, flags, payload: nativeview_abi::NvOwnedBuf| {
                 if target.is_null()
                     || (target.surface_id == surface.surface_id
                         && (target.reload_gen == 0 || target.reload_gen == surface.reload_gen))
                 {
-                    sink.on_event(group, service_id, event_id, flags, payload);
+                    // SAFETY: Ownership or borrow of `payload` is valid through `on_event`.
+                    let slice = unsafe { payload.try_as_slice() }.unwrap_or(&[]);
+                    sink.on_event(group, service_id, event_id, flags, slice);
                 }
+                // SAFETY: Observer owns `payload` (no-op if borrowed).
+                unsafe { payload.release_now() };
             },
         ));
         let displaced = {

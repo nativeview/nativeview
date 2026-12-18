@@ -498,8 +498,16 @@ class RuntimeRouterTransport final : public ServiceTransport {
     return tag == 0u ? counter.fetch_add(1u, std::memory_order_relaxed) : tag;
   }
 
+  struct OwnedBufGuard {
+    NvOwnedBuf buf;
+    ~OwnedBufGuard() noexcept {
+      if (buf.release != nullptr) buf.release(buf.release_ctx);
+    }
+  };
+
   static void on_complete_trampoline(void* ctx, NvHostRequestId /*req_id*/, int32_t status,
-                                     NvBufferSlice payload) noexcept {
+                                     NvOwnedBuf payload) noexcept {
+    OwnedBufGuard guard{payload};
     auto cb = detail::RouterAsyncTable::global().take(ctx);
     if (!cb) return;
     try {
@@ -518,30 +526,34 @@ class RuntimeRouterTransport final : public ServiceTransport {
   }
 
   static void on_event_trampoline(void* ctx, NvHostServiceId service_id, uint32_t event_id,
-                                  uint32_t flags, NvBufferSlice payload) noexcept {
+                                  uint32_t flags, NvOwnedBuf payload) noexcept {
+    OwnedBufGuard guard{payload};
     auto* state = static_cast<EventState*>(ctx);
     if (state == nullptr) return;
-    const std::span<const uint8_t> bytes =
-        (payload.len > 0u && payload.ptr != nullptr)
-            ? std::span<const uint8_t>(payload.ptr, payload.len)
-            : std::span<const uint8_t>{};
-    std::vector<std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)>> matched;
-    {
-      std::lock_guard<std::mutex> lock(state->ev_mu);
-      if ((flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0u) {
-        const uint64_t key = (static_cast<uint64_t>(service_id) << 32u) | event_id;
-        state->retained[key] = RetainedEvent{
-            service_id, event_id, flags, std::vector<uint8_t>(bytes.begin(), bytes.end())};
+    try {
+      const std::span<const uint8_t> bytes =
+          (payload.len > 0u && payload.ptr != nullptr)
+              ? std::span<const uint8_t>(payload.ptr, payload.len)
+              : std::span<const uint8_t>{};
+      std::vector<std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)>> matched;
+      {
+        std::lock_guard<std::mutex> lock(state->ev_mu);
+        if ((flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0u) {
+          const uint64_t key = (static_cast<uint64_t>(service_id) << 32u) | event_id;
+          state->retained[key] = RetainedEvent{
+              service_id, event_id, flags, std::vector<uint8_t>(bytes.begin(), bytes.end())};
+        }
+        for (const auto& l : state->listeners) {
+          if (l.service_id == service_id) matched.push_back(l.fn);
+        }
       }
-      for (const auto& l : state->listeners) {
-        if (l.service_id == service_id) matched.push_back(l.fn);
+      for (const auto& fn : matched) {
+        try {
+          fn(event_id, flags, bytes);
+        } catch (...) {
+        }
       }
-    }
-    for (const auto& fn : matched) {
-      try {
-        fn(event_id, flags, bytes);
-      } catch (...) {
-      }
+    } catch (...) {
     }
   }
 

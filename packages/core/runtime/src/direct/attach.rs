@@ -53,8 +53,11 @@ impl SurfaceRuntimeCore {
                 let next_gen = next_global_reload_gen();
                 inner.state.direct_reload_gen = next_gen;
                 let new_token = SurfaceToken::new(self.surface_id, next_gen);
-                let (new_direct, seeded) =
-                    DirectSurfaceBinding::new(new_token, Arc::clone(&self.wake));
+                let (new_direct, seeded) = DirectSurfaceBinding::new_with_hub(
+                    new_token,
+                    Arc::clone(&self.wake),
+                    Arc::clone(self.host_router.direct_event_hub()),
+                );
                 let direct_env = new_direct.env();
                 let mut guard = AttachAppGuard {
                     host_binding: Some(new_binding),

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use nativeview_abi::{NvHostEventKind, NvHostStatus};
+use nativeview_abi::{NvHostEventKind, NvHostStatus, NvOwnedBuf};
 
 /// Number of inline in-flight slots kept off-heap so synchronous invocations stay 0-alloc even
 /// while several long-lived `Pending` requests are outstanding.
@@ -54,9 +54,10 @@ impl QueuedRecord {
 
 pub(super) type ReadyWakeFn = Arc<dyn Fn() + Send + Sync>;
 
-/// Direct completion interceptor invoked before queueing a `Response` record; returning `true`
-/// indicates the completer delivered the completion directly (e.g., to a host-side caller).
-pub type DirectCompleteFn = Arc<dyn Fn(u64, NvHostStatus, &[u8]) -> bool + Send + Sync>;
+/// Direct completion interceptor invoked before queueing a `Response` record; returns `None`
+/// when it claimed and took ownership of `payload`, or `Some(payload)` to pass it through.
+pub type DirectCompleteFn =
+    Arc<dyn Fn(u64, NvHostStatus, NvOwnedBuf) -> Option<NvOwnedBuf> + Send + Sync>;
 
 pub(super) struct CompletionSinkState {
     pub(super) inline_in_flight: [Option<(u64, PendingMeta)>; INLINE_IN_FLIGHT_SLOTS],
@@ -72,6 +73,56 @@ pub(super) struct CompletionSinkState {
 }
 
 impl CompletionSinkState {
+    pub(super) fn extract_direct_completers(
+        &self,
+    ) -> (Option<DirectCompleteFn>, Vec<DirectCompleteFn>) {
+        let first = self.first_completer.as_ref().map(|(_, cb)| Arc::clone(cb));
+        let extras = if self.extra_completers.is_empty() {
+            Vec::new()
+        } else {
+            self.extra_completers.iter().map(|(_, cb)| Arc::clone(cb)).collect()
+        };
+        (first, extras)
+    }
+
+    pub(super) fn deliver_direct_or_queue(
+        inner: &std::sync::Mutex<Self>,
+        request_id: u64,
+        meta: PendingMeta,
+        final_status: NvHostStatus,
+        mut owned: NvOwnedBuf,
+        first: Option<DirectCompleteFn>,
+        extras: Vec<DirectCompleteFn>,
+    ) -> bool {
+        if let Some(cb) = first {
+            match cb(request_id, final_status, owned) {
+                None => return true,
+                Some(returned) => owned = returned,
+            }
+        }
+        for cb in extras {
+            match cb(request_id, final_status, owned) {
+                None => return true,
+                Some(returned) => owned = returned,
+            }
+        }
+        let recovered = owned.try_into_vec().unwrap_or_else(|b| {
+            // SAFETY: Unclaimed buffer is owned by us.
+            let v = unsafe { b.try_as_slice() }.unwrap_or(&[]).to_vec();
+            unsafe { b.release_now() };
+            v
+        });
+        let wake = {
+            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+            st.push_record_bounded(QueuedRecord::response(request_id, meta, final_status, recovered));
+            st.on_ready.clone()
+        };
+        if let Some(cb) = wake {
+            cb();
+        }
+        true
+    }
+
     pub(super) fn new(max_queued_records: usize) -> Self {
         Self {
             inline_in_flight: [None; INLINE_IN_FLIGHT_SLOTS],

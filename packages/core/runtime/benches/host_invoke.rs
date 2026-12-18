@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::{
-    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostStatus,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW,
+    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvOwnedBuf,
+    NvSharedBytes, NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW,
 };
 use nativeview_host_services::{
     CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ResponseBuf,
@@ -79,8 +79,9 @@ unsafe extern "C" fn noop_complete(
     ctx: *mut c_void,
     _req_id: HostRequestId,
     _status: i32,
-    _payload: NvBufferSlice,
+    payload: NvOwnedBuf,
 ) {
+    unsafe { payload.release_now() };
     let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -90,8 +91,9 @@ unsafe extern "C" fn noop_event(
     _service_id: HostServiceId,
     _event_id: u32,
     _flags: u32,
-    _payload: NvBufferSlice,
+    payload: NvOwnedBuf,
 ) {
+    unsafe { payload.release_now() };
     let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -414,6 +416,25 @@ fn bench_host_invoke(c: &mut Criterion) {
     );
 
     // 6. DirectEventHub -> host event observer (unlatched module service; tracks real path)
+    let _ = nv_runtime::DirectEventHub::global().emit(
+        nativeview_abi::SurfaceToken::NULL,
+        HostServiceId(0x6100),
+        1,
+        0,
+        &kb_payload,
+    );
+    let (_, hub_ev_allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let _ = nv_runtime::DirectEventHub::global().emit(
+                nativeview_abi::SurfaceToken::NULL,
+                HostServiceId(0x6100),
+                1,
+                0,
+                &kb_payload,
+            );
+        }
+    });
+    assert_eq!(hub_ev_allocs, 0, "DirectEventHub observer dispatch must allocate 0 bytes");
     group.bench_function("direct_event_hub_observer_8b", |b| {
         b.iter(|| {
             let _ = nv_runtime::DirectEventHub::global().emit(
@@ -422,6 +443,93 @@ fn bench_host_invoke(c: &mut Criterion) {
                 1,
                 0,
                 black_box(&kb_payload),
+            );
+        });
+    });
+
+    // 7. Zero-copy owned-buffer transfer (1 KiB NvSharedBytes -> NvOwnedBuf) through owned trampolines
+    let shared_1k = NvSharedBytes::from_slice(&[0x5Au8; 1024]);
+    let mut owned_done_ctx = nv_runtime::c_api::NvOwnedCompleteCtx {
+        inner_cb: Some(noop_complete),
+        inner_ctx: done_ptr,
+    };
+    let mut owned_ev_ctx = nv_runtime::c_api::NvOwnedEventCtx {
+        inner_cb: Some(noop_event),
+        inner_ctx: ev_ptr,
+    };
+    rt_cb
+        .set_host_event_callback(
+            Some(nv_runtime::c_api::nv_runtime_owned_event_trampoline),
+            (&mut owned_ev_ctx as *mut nv_runtime::c_api::NvOwnedEventCtx).cast(),
+        )
+        .expect("set owned event cb");
+    let (_, owned_allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let rc = unsafe {
+                rt_cb.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(nv_runtime::c_api::nv_runtime_owned_complete_trampoline),
+                    (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast(),
+                )
+            };
+            debug_assert_eq!(rc, NvHostStatus::Pending.as_i32());
+            let resolved = rt_cb
+                .complete_host_request_owned(req_id, NvHostStatus::Ok, shared_1k.to_owned_buf())
+                .expect("complete owned");
+            black_box(resolved);
+            let _ = nv_runtime::DirectEventHub::global().emit_shared(
+                nativeview_abi::SurfaceToken::NULL,
+                HostServiceId(0x6100),
+                1,
+                0,
+                shared_1k.clone(),
+            );
+        }
+    });
+    assert_eq!(owned_allocs, 0, "owned transfer completion+event must allocate 0 bytes");
+
+    group.bench_function("async_owned_transfer_1k", |b| {
+        b.iter(|| {
+            let rc = unsafe {
+                rt_cb.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH),
+                    2,
+                    NvBufferSlice::EMPTY,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    Some(nv_runtime::c_api::nv_runtime_owned_complete_trampoline),
+                    (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast(),
+                )
+            };
+            let resolved = rt_cb
+                .complete_host_request_owned(
+                    req_id,
+                    NvHostStatus::Ok,
+                    black_box(&shared_1k).to_owned_buf(),
+                )
+                .expect("complete owned");
+            black_box((rc, resolved))
+        });
+    });
+
+    group.bench_function("direct_event_hub_owned_transfer_1k", |b| {
+        b.iter(|| {
+            let _ = nv_runtime::DirectEventHub::global().emit_shared(
+                nativeview_abi::SurfaceToken::NULL,
+                HostServiceId(0x6100),
+                1,
+                0,
+                black_box(&shared_1k).clone(),
             );
         });
     });

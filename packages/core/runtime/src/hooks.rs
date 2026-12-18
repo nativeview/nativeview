@@ -464,6 +464,40 @@ impl SurfaceRuntime {
         Ok(())
     }
 
+    /// Completes an in-flight host request transferring an owned [`nativeview_abi::NvOwnedBuf`]
+    /// with zero payload copies.
+    pub fn complete_host_request_owned(
+        &self,
+        request_id: HostRequestId,
+        status: NvHostStatus,
+        payload: nativeview_abi::NvOwnedBuf,
+    ) -> Result<bool, RuntimeError> {
+        if let Err(err) = self.check_not_poisoned() {
+            // SAFETY: Poisoned surface cannot deliver; release owned payload.
+            unsafe { payload.release_now() };
+            return Err(err);
+        }
+        Ok(self
+            .core
+            .host_router
+            .complete_request_owned(request_id, status, payload))
+    }
+
+    /// Pushes an unsolicited host event backed by [`nativeview_abi::NvSharedBytes`] with zero
+    /// copies into the host observer.
+    pub fn push_host_event_shared(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        payload: nativeview_abi::NvSharedBytes,
+    ) -> Result<(), RuntimeError> {
+        self.check_not_poisoned()?;
+        self.core
+            .host_router
+            .push_event_shared(service_id, event_id, payload);
+        Ok(())
+    }
+
     /// Forwards one Tier-1 hot patch to the app. `Ok(true)` when the app needs a re-render.
     pub fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, RuntimeError> {
         self.apply_hot_patch_shared(patch)

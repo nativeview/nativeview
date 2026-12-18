@@ -86,18 +86,27 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
   bool _eventCallbackInstalled = false;
   bool _closed = false;
 
-  Uint8List _takeOwnedBytes(NvBufferSlice payload) {
+  Uint8List _takeOwnedBytes(NvOwnedBuf payload) {
     if (payload.len <= 0 || payload.ptr == ffi.nullptr) {
+      if (payload.release != ffi.nullptr) {
+        _api.releaseBuf(payload);
+      }
       return Uint8List(0);
     }
-    try {
-      return Uint8List.fromList(payload.ptr.asTypedList(payload.len));
-    } finally {
-      _api.freeOwnedBytes(payload.ptr, payload.len);
+    if (payload.release != ffi.nullptr) {
+      // Zero-copy external typed data backed directly by Rust's NvOwnedBuf allocation.
+      // Dart's GC invokes `payload.release(payload.releaseCtx)` (1-arg NativeFinalizerFunction)
+      // with zero memcpy and zero wrapper allocations.
+      return payload.ptr.asTypedList(
+        payload.len,
+        finalizer: payload.release.cast<ffi.NativeFinalizerFunction>(),
+        token: payload.releaseCtx,
+      );
     }
+    return Uint8List.fromList(payload.ptr.asTypedList(payload.len));
   }
 
-  void _onComplete(ffi.Pointer<ffi.Void> ctx, int reqId, int status, NvBufferSlice payload) {
+  void _onComplete(ffi.Pointer<ffi.Void> ctx, int reqId, int status, NvOwnedBuf payload) {
     final bytes = _takeOwnedBytes(payload);
     final call = _pending.remove(ctx.address);
     if (call == null) return;
@@ -111,7 +120,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
     }
   }
 
-  void _onEvent(ffi.Pointer<ffi.Void> ctx, int serviceId, int eventId, int flags, NvBufferSlice payload) {
+  void _onEvent(ffi.Pointer<ffi.Void> ctx, int serviceId, int eventId, int flags, NvOwnedBuf payload) {
     final bytes = _takeOwnedBytes(payload);
     final ev = NvRawHostEvent(serviceId: serviceId, eventId: eventId, flags: flags, payload: bytes);
     if ((flags & nvDirectEventFlagRetained) != 0) {

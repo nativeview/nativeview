@@ -33,6 +33,7 @@ void runFfi(Check c) {
     'NvSizeConstraints': ffi.sizeOf<NvSizeConstraints>(),
     'NvIntrinsicSize': ffi.sizeOf<NvIntrinsicSize>(),
     'NvHostCallbacks': ffi.sizeOf<NvHostCallbacks>(),
+    'NvOwnedBuf': ffi.sizeOf<NvOwnedBuf>(),
     'NvTableView': ffi.sizeOf<NvTableView>(),
     'NvSurfaceToken': ffi.sizeOf<NvSurfaceToken>(),
     'NvDirectOpsHeader': ffi.sizeOf<NvDirectOpsHeader>(),

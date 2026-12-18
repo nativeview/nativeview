@@ -36,7 +36,7 @@ unsafe fn deliver_commit_outcome(
             }
             NvHostStatus::Pending.as_i32()
         }
-        CommitOutcome::Deferred(entry, status, payload) => {
+        CommitOutcome::Deferred(entry, status, payload, _drain_guard) => {
             if zero_out_len && !out_len.is_null() {
                 // SAFETY: Caller supplied a writable aligned `out_len` pointer.
                 unsafe { *out_len = 0 };
@@ -45,7 +45,7 @@ unsafe fn deliver_commit_outcome(
                 // SAFETY: Caller supplied a writable aligned `out_request_id` pointer.
                 unsafe { *out_request_id = HostRequestId(host_req_id) };
             }
-            deliver_completion(entry, status.as_i32(), payload.as_slice());
+            deliver_completion(entry, status.as_i32(), payload.into_raw());
             NvHostStatus::Pending.as_i32()
         }
         CommitOutcome::CancelledBeforePending(entry) => {
@@ -337,4 +337,137 @@ pub(super) unsafe extern "C" fn router_channel_publish(
         }
     }));
     res.unwrap_or_else(|_| NvHostStatus::InternalError.as_i32())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe extern "C" fn router_invoke(
+    host_ctx: *mut c_void,
+    service_id: u32,
+    method_id: u32,
+    caller_request_id: u64,
+    request: NvBufferSlice,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if host_ctx.is_null() {
+        return NvHostStatus::InvalidArg.as_i32();
+    }
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(binding) = super::lookup_owner_binding(host_ctx) else {
+            return NvHostStatus::Cancelled.as_i32();
+        };
+        // SAFETY: Caller guarantees `request` is readable for `request.len` bytes when valid.
+        let Some(req_bytes) = (unsafe { request.try_as_slice() }) else {
+            return NvHostStatus::InvalidArg.as_i32();
+        };
+
+        // Handle `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` centrally with 0 allocs.
+        if service_id == nativeview_abi::SERVICE_WINDOW
+            && method_id == nativeview_abi::METHOD_WINDOW_REQUEST_FRAME
+        {
+            if !out_len.is_null() {
+                // SAFETY: Caller supplied a writable `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            if binding.active.load(Ordering::Acquire) {
+                binding.frame_requested.store(true, Ordering::Release);
+                binding.shared.wake.trigger();
+            }
+            return NvHostStatus::Ok.as_i32();
+        }
+
+        if !binding.active.load(Ordering::Acquire) {
+            return NvHostStatus::Cancelled.as_i32();
+        }
+
+        match binding.shared.acquire_backend() {
+            AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
+            AcquiredBackend::Callbacks(slot_guard) => {
+                let cb = slot_guard.callbacks();
+                let Some(invoke_fn) = cb.invoke else {
+                    return NvHostStatus::Unsupported.as_i32();
+                };
+                let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner(
+                    binding.owner_tag,
+                    caller_request_id,
+                    service_id,
+                    method_id,
+                ) else {
+                    return NvHostStatus::InvalidArg.as_i32();
+                };
+                let mut in_flight = super::InFlightGuard::new(&binding.shared.sink, host_req_id);
+                if !binding.active.load(Ordering::Acquire) {
+                    return NvHostStatus::Cancelled.as_i32();
+                }
+                let rc = unsafe {
+                    invoke_fn(
+                        cb.host_ctx,
+                        service_id,
+                        method_id,
+                        host_req_id,
+                        request,
+                        out_buf,
+                        out_cap,
+                        out_len,
+                    )
+                };
+                if NvHostStatus::from_i32(rc) == NvHostStatus::Pending {
+                    in_flight.disarm();
+                }
+                rc
+            }
+            AcquiredBackend::Provider(provider) => {
+                let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner(
+                    binding.owner_tag,
+                    caller_request_id,
+                    service_id,
+                    method_id,
+                ) else {
+                    return NvHostStatus::InvalidArg.as_i32();
+                };
+                let mut in_flight = super::InFlightGuard::new(&binding.shared.sink, host_req_id);
+                if !binding.active.load(Ordering::Acquire) {
+                    return NvHostStatus::Cancelled.as_i32();
+                }
+                match provider.invoke_raw_with_id(service_id, method_id, host_req_id, req_bytes) {
+                    Ok(InvokeResult::Ready(bytes)) => {
+                        drop(in_flight);
+                        if !out_len.is_null() {
+                            unsafe { *out_len = bytes.len() };
+                        }
+                        if bytes.len() > out_cap {
+                            return NvHostStatus::BufferTooSmall.as_i32();
+                        }
+                        if !bytes.is_empty() {
+                            if out_buf.is_null() {
+                                return NvHostStatus::InvalidArg.as_i32();
+                            }
+                            unsafe {
+                                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+                            }
+                        }
+                        NvHostStatus::Ok.as_i32()
+                    }
+                    Ok(InvokeResult::Pending { .. }) => {
+                        in_flight.disarm();
+                        if !out_len.is_null() {
+                            unsafe { *out_len = 0 };
+                        }
+                        NvHostStatus::Pending.as_i32()
+                    }
+                    Err(err) => err.to_status().as_i32(),
+                }
+            }
+        }
+    }));
+    match res {
+        Ok(code) => code,
+        Err(_) => {
+            if !out_len.is_null() {
+                unsafe { *out_len = 0 };
+            }
+            NvHostStatus::InternalError.as_i32()
+        }
+    }
 }

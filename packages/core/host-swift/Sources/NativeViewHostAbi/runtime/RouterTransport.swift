@@ -97,8 +97,13 @@ private func _nvRouterOnComplete(
     _ ctx: UnsafeMutableRawPointer?,
     _ reqId: NvHostRequestId,
     _ status: Int32,
-    _ payload: NvBufferSlice
+    _ payload: NvOwnedBuf
 ) {
+    defer {
+        if let rel = payload.release {
+            rel(payload.release_ctx)
+        }
+    }
     _ = reqId
     guard let cb = _RouterAsyncRegistry.shared.take(ctx) else { return }
     if status == 0 {
@@ -117,8 +122,13 @@ private func _nvRouterOnEvent(
     _ serviceId: NvHostServiceId,
     _ eventId: UInt32,
     _ flags: UInt32,
-    _ payload: NvBufferSlice
+    _ payload: NvOwnedBuf
 ) {
+    defer {
+        if let rel = payload.release {
+            rel(payload.release_ctx)
+        }
+    }
     guard let transport = _RouterEventHubRegistry.shared.lookup(ctx) else { return }
     let bytes: [UInt8]
     if payload.len > 0, let ptr = payload.ptr {

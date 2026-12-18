@@ -56,8 +56,12 @@ impl fmt::Display for HostRequestId {
 }
 
 pub mod batch;
+pub mod owned_buf;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use owned_buf::OWNED_BUF_ABI_CALLBACKS;
+pub use owned_buf::{NvBufReleaseFn, NvOwnedBuf, NvSharedBytes, OwnedBufGuard};
 pub mod window_state;
 
 pub use window_state::{LatchIntercept, WindowStateLatch};
