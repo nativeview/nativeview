@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.textinput
 
+import io.github.nativeview.host.Rgba
 import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
@@ -107,8 +108,8 @@ class NvTextInputAndroidSpansTest {
         val text = "\uD83D\uDE80 **bold** `code` ~~del~~"
         // UTF-8 byte offsets: "🚀" = 0..4 (u16 0..2), " " = 4..5 (2..3), "**bold**" = 5..13 (3..11),
         // " " = 13..14 (11..12), "`code`" = 14..20 (12..18), " " = 20..21 (18..19), "~~del~~" = 21..28 (19..26)
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
-        val gray = NvTextInputSpans.packRgba(226, 232, 240, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
+        val gray = Rgba.pack(226, 232, 240, 255)
         host.putSpans(
             10,
             listOf(
@@ -165,8 +166,8 @@ class NvTextInputAndroidSpansTest {
 
     @Test
     fun updatingAndClearingSpansPreservesSelectionAndImeComposingSpans() {
-        val red = NvTextInputSpans.packRgba(220, 38, 38, 255)
-        val green = NvTextInputSpans.packRgba(22, 163, 74, 255)
+        val red = Rgba.pack(220, 38, 38, 255)
+        val green = Rgba.pack(22, 163, 74, 255)
         host.putSpans(1, listOf(Span(0, 5, red, 0, 700, 0)))
         val s1 = scene(1, "hello ", spansId = 1)
         apply(s1)
@@ -214,7 +215,7 @@ class NvTextInputAndroidSpansTest {
 
     @Test
     fun strictlySuppressesSpansOnSecureAndPasswordInputs() {
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
         host.putSpans(7, listOf(Span(0, 6, blue, 0, 700, NvTextInputSpans.FLAG_UNDERLINE)))
 
         // 1. secure=true suppresses spans even when spans resource is attached.
@@ -240,8 +241,8 @@ class NvTextInputAndroidSpansTest {
 
     @Test
     fun inPlaceDirtyResourceUpdatesSpansOnCleanNode() {
-        val red = NvTextInputSpans.packRgba(220, 38, 38, 255)
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        val red = Rgba.pack(220, 38, 38, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
         host.putSpans(10, listOf(Span(0, 5, red, 0, 700, 0)))
         val s1 = scene(1, "hello", spansId = 10)
         apply(s1)
@@ -268,8 +269,8 @@ class NvTextInputAndroidSpansTest {
 
     @Test
     fun frameGapFullSyncRefreshesMutatedSpansWithoutDirtyResources() {
-        val red = NvTextInputSpans.packRgba(220, 38, 38, 255)
-        val green = NvTextInputSpans.packRgba(22, 163, 74, 255)
+        val red = Rgba.pack(220, 38, 38, 255)
+        val green = Rgba.pack(22, 163, 74, 255)
         host.putSpans(12, listOf(Span(0, 5, red, 0, 0, 0)))
         val s1 = scene(1, "hello", spansId = 12)
         apply(s1)
@@ -292,7 +293,7 @@ class NvTextInputAndroidSpansTest {
 
     @Test
     fun inPlaceUserAndBatchEditsRestoreFullSpans() {
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
         host.putSpans(20, listOf(Span(0, 5, blue, 0, 700, 0)))
         val s1 = scene(1, "hello", spansId = 20)
         apply(s1)

@@ -3,9 +3,7 @@ package io.github.nativeview.modules.color_picker;
 import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
-import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
-import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.color_picker.generated.NvColorPickerPolicy;
 import io.github.nativeview.modules.color_picker.generated.NvColorPickerTables;
 
@@ -57,11 +55,6 @@ public final class ColorPickerModel {
         this.label = label;
         this.hasTint = hasTint;
         this.tintRgba = tintRgba;
-    }
-
-    /** Packs 8-bit {@code (r, g, b, a)} channels into engine RGBA8888. */
-    public static int packRgba(int r, int g, int b, int a) {
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
     }
 
     /** Preserves alpha when {@code supportsAlpha} is true, else forces {@code 0xFF}. */
@@ -173,50 +166,6 @@ public final class ColorPickerModel {
                 label != null ? label : "",
                 hasTint,
                 tintRgba);
-    }
-
-    public static boolean hasVisualChildren(SceneReader scene, int nodeIndex, TableReader layoutTable) {
-        if (scene == null || nodeIndex <= 0) return false;
-        final int count = scene.childCount(nodeIndex);
-        for (int k = 0; k < count; k++) {
-            final int childId = scene.childId(nodeIndex, k);
-            final int childIdx = scene.resolve(childId);
-            if (childIdx <= 0 || !scene.isLive(childIdx)) continue;
-            if (isNonVisualChild(scene, childIdx, layoutTable)) continue;
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isNonVisualChild(SceneReader scene, int childIdx, TableReader layoutTable) {
-        if (scene.isInline(childIdx) || SceneSemantics.isHoisted(scene, childIdx)) return true;
-        if (SceneSemantics.displayNone(scene, childIdx)) return true;
-        if (layoutTable != null) {
-            final int layoutRow = scene.rowOf(layoutTable, childIdx);
-            if (layoutRow >= 0
-                    && layoutTable.u32(layoutRow, NvTables.Layout.DISPLAY) == NvTables.Values.Display.NONE) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static boolean isExplicitZeroRadius(
-            TableReader visual, int vr, boolean hasBg, boolean hasBorder, boolean hasOpacity) {
-        if (visual == null || vr < 0) return false;
-        final float r = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f);
-        if (r != 0f) return false;
-        return !hasBg
-                && visual.u32(vr, NvTables.Visual.BACKGROUND_FILL) == 0
-                && !hasBorder
-                && !hasOpacity
-                && !visual.isPresent(vr, NvTables.Visual.Z_INDEX)
-                && visual.u32(vr, NvTables.Visual.BOX_SHADOWS) == 0
-                && SceneSemantics.finite(visual.f32(vr, NvTables.Visual.OUTLINE_WIDTH), 0f) <= 0f
-                && visual.u32(vr, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.INHERIT
-                && visual.u32(vr, NvTables.Visual.OVERFLOW_X) == NvTables.Values.Overflow.VISIBLE
-                && visual.u32(vr, NvTables.Visual.OVERFLOW_Y) == NvTables.Values.Overflow.VISIBLE
-                && visual.u32(vr, NvTables.Visual.COLOR_SCHEME) == NvTables.Values.ColorSchemeHint.AUTO;
     }
 
     public int valueRgba() {

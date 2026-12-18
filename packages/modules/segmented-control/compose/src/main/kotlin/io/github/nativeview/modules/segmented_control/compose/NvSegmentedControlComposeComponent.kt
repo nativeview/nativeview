@@ -1,12 +1,12 @@
 package io.github.nativeview.modules.segmented_control.compose
 
+import io.github.nativeview.host.OptionList
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -55,7 +56,7 @@ import io.github.nativeview.modules.segmented_control.generated.NvSegmentedContr
 /** Compose-immutable snapshot of an `nv.segmented_control` node captured during `NvSceneCapture`. */
 @Immutable
 data class NvSegmentedControlSnapshot(
-    val options: List<SegmentedControlModel.Option>,
+    val options: List<OptionList.Option>,
     override val resourceId: Int,
     val selectedIndex: Int = -1,
     val disabled: Boolean = false,
@@ -70,18 +71,6 @@ data class NvSegmentedControlSnapshot(
     val hasVisualChildren: Boolean = false,
     val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
-
-private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
 
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.segmented_control`: mounts
@@ -125,7 +114,7 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
         } else {
             decodeResourceOptions(resources, resId)
         }
-        val hasVisual = SegmentedControlModel.hasVisualChildren(
+        val hasVisual = SceneSemantics.hasVisualChildren(
             scene,
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
@@ -140,7 +129,7 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
                 val bw = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_WIDTH), 0f)
                 val rawOp = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.OPACITY), 1f)
                 hasExplicitOpacity = rawOp.coerceIn(0f, 1f) < 1f
-                hasExplicitZeroRadius = SegmentedControlModel.isExplicitZeroRadius(
+                hasExplicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                     visual,
                     vr,
                     Rgba.a(bg) > 0,
@@ -203,7 +192,7 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
 
         if (snap.hasVisualChildren) {
             val boxMod = alphaMod
-                .applyNvVisualBox(node.box)
+                .nvControlBox(node.box)
                 .semantics(mergeDescendants = true) {
                     if (effectiveDisabled) disabled()
                     if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {
@@ -371,7 +360,7 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
         fun decodeResourceOptions(
             resources: NvResourceLookup,
             resId: Int,
-        ): List<SegmentedControlModel.Option> {
+        ): List<OptionList.Option> {
             if (resId == 0) return emptyList()
             val res = resources.resource(resId) ?: return emptyList()
             if (res.kind != NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND) return emptyList()

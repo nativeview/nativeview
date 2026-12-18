@@ -479,11 +479,6 @@ public final class NvViewStyle {
 
     /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */
     public static Activity findActivity(Context context) {
-        Context c = context;
-        while (c instanceof ContextWrapper) {
-            if (c instanceof Activity) return (Activity) c;
-            c = ((ContextWrapper) c).getBaseContext();
-        }
-        return null;
+        return io.github.nativeview.android.NvControlViews.findActivity(context);
     }
 }

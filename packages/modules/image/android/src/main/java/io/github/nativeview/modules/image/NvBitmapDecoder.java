@@ -339,7 +339,8 @@ final class NvBitmapDecoder {
         }
     }
 
-    private static byte[] readFileBounded(File file, int maxBytes) {
+    /** The whole of {@code file} when it is non-empty and at most {@code maxBytes} long, else {@code null}. */
+    static byte[] readFileBounded(File file, int maxBytes) {
         if (file.length() <= 0L || file.length() > maxBytes) return null;
         try (FileInputStream in = new FileInputStream(file)) {
             final ByteArrayOutputStream out = new ByteArrayOutputStream((int) file.length());

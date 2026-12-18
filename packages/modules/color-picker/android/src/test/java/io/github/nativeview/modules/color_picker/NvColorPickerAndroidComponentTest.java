@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.color_picker;
 
+import io.github.nativeview.host.Rgba;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -111,12 +112,12 @@ public final class NvColorPickerAndroidComponentTest {
 
     @Test
     public void modelCodecAlphaNormalizationAndMeasureLeafMatchPolicy() {
-        final int sample = ColorPickerModel.packRgba(0x0A, 0xBC, 0xEF, 0x80);
+        final int sample = Rgba.pack(0x0A, 0xBC, 0xEF, 0x80);
         assertEquals("#0abcef", ColorPickerModel.formatHexRgb(sample));
         assertEquals("#0abcef80", ColorPickerModel.formatHexRgba(sample));
         assertEquals("#0abcef", ColorPickerModel.formatPickerHex(sample, false));
         assertEquals("#0abcef80", ColorPickerModel.formatPickerHex(sample, true));
-        assertEquals(ColorPickerModel.packRgba(0x0A, 0xBC, 0xEF, 0xFF),
+        assertEquals(Rgba.pack(0x0A, 0xBC, 0xEF, 0xFF),
                 ColorPickerModel.encodeColorPayload(sample, false));
         assertEquals(sample, ColorPickerModel.encodeColorPayload(sample, true));
 
@@ -137,7 +138,7 @@ public final class NvColorPickerAndroidComponentTest {
         final RecordingHost host = new RecordingHost();
         final NvSceneRenderer r = renderer(activity);
 
-        final int translucentBlue = ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x80);
+        final int translucentBlue = Rgba.pack(0x25, 0x63, 0xEB, 0x80);
         final TestScene s = new TestScene(12, 1L, 1)
                 .node(2, 1, 0f, 0f, 140f, 32f)
                 .node(3, 1, 0f, 40f, 44f, 32f)
@@ -214,13 +215,13 @@ public final class NvColorPickerAndroidComponentTest {
         alphaBar.setProgress(0x40);
         assertEquals(1, host.events.size());
         assertEquals(NvColorPickerTables.ColorPicker.Event.CHANGE, host.events.get(0).eventId);
-        assertEquals(ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x40), host.events.get(0).colorWord);
+        assertEquals(Rgba.pack(0x25, 0x63, 0xEB, 0x40), host.events.get(0).colorWord);
 
         dlgAlpha.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals(2, host.events.size());
         assertEquals(NvColorPickerTables.ColorPicker.Event.COMMIT, host.events.get(1).eventId);
-        assertEquals(ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x40), host.events.get(1).colorWord);
+        assertEquals(Rgba.pack(0x25, 0x63, 0xEB, 0x40), host.events.get(1).colorWord);
 
         // Node 4 with visual child defers to non-clickable FrameLayout and does not own native pointer.
         final View deferred = r.viewOf(s.id(4));
@@ -235,7 +236,7 @@ public final class NvColorPickerAndroidComponentTest {
 
         // Hidpi compactHexMode swatch scales with density (3x density -> 24dp = 72px swatch, not clamped to 32px).
         final ColorSwatchDrawable hidpiSw = new ColorSwatchDrawable();
-        final int solidRed = ColorPickerModel.packRgba(0xDC, 0x26, 0x26, 0xFF);
+        final int solidRed = Rgba.pack(0xDC, 0x26, 0x26, 0xFF);
         hidpiSw.configure(
                 0xFFFFFFFF, 0xFF94A3B8, solidRed, 0xFFFFFFFF, 0xFFCBD5E1,
                 3f, 18f, 12f, 9f, true, true, false, 3f);

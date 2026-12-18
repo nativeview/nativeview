@@ -167,4 +167,16 @@ public final class Utf8 {
             throw new BinCodecException(BinCodecException.Kind.INVALID_UTF8, "lone surrogate at index " + i);
         }
     }
+
+    /**
+     * C1 controls (U+0080..U+009F) and bidi formatting marks (ALM, LRM / RLM, LS / PS, LRE..RLO,
+     * LRI..PDI): code points that can spoof or reorder user-visible text in OS-rendered strings.
+     */
+    public static boolean isDisallowedControlOrBidi(int cp) {
+        return (cp >= 0x0080 && cp <= 0x009F)
+                || cp == 0x061C
+                || (cp >= 0x200E && cp <= 0x200F)
+                || (cp >= 0x2028 && cp <= 0x202E)
+                || (cp >= 0x2066 && cp <= 0x2069);
+    }
 }

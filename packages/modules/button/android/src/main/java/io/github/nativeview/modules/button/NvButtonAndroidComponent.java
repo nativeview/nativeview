@@ -14,6 +14,8 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -26,8 +28,6 @@ import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.button.generated.NvButtonPolicy;
 import io.github.nativeview.modules.button.generated.NvButtonTables;
 
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.button}: mounts a
@@ -38,14 +38,11 @@ import java.util.Map;
  * {@code disabled || loading || coreDisabled}, tracks focus/resize, and routes clicks through
  * {@code NvSceneRenderer.bindPress}.
  */
-public final class NvButtonAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvButtonAndroidComponent extends NvStatefulViewComponent<NvButtonAndroidComponent.NodeState> {
     static final int SUBTAG_BUTTON = 0;
     static final int SUBTAG_CONTAINER = 1;
 
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final NvButtonStyle resolved = new NvButtonStyle();
-    private int reconcileDepth;
 
     @Override
     public Key64 tableKey() {
@@ -106,16 +103,6 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
     public View mount(
             Context context,
             int nodeId,
@@ -124,7 +111,7 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final Button button;
         if (subtag == SUBTAG_CONTAINER) {
@@ -146,14 +133,14 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         }
 
         final NodeState state = new NodeState(view, button, subtag, host, d);
-        states.put(nodeId, state);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
             if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
@@ -176,39 +163,7 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
-    }
-
-    @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
-        states.clear();
-    }
-
-    private void applyRow(
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -305,7 +260,7 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         if (view.isClickable() != enabled) view.setClickable(enabled);
 
         final boolean focusable = enabled && scene.facts().focusableAt(nodeIndex) != 0;
-        applyFocusable(view, focusable);
+        NvControlViews.applyFocusable(view, focusable);
         if (Build.VERSION.SDK_INT >= 30) {
             final CharSequence targetState = loading ? "Loading" : null;
             if (loading != st.lastLoadingState) {
@@ -396,15 +351,7 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         final Button button = st.button;
         if (button == null) return;
         final float d = st.density;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * d;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
-        }
+        st.applyClampedRadius(st.background);
 
         final float effPadXDp = st.widthDp > 0f
                 ? Math.min(st.resolvedPadXDp, Math.max(0f, st.widthDp * 0.25f))
@@ -421,18 +368,6 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         }
     }
 
-    static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
-    }
-
     private static Typeface resolveTypeface(int weight) {
         final int clamped = Math.max(1, Math.min(1000, weight));
         if (Build.VERSION.SDK_INT >= 28) {
@@ -441,29 +376,14 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         return clamped >= 600 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
     }
 
-    private static float sanitizeDensity(float density) {
-        return Float.isFinite(density) && density > 0f ? density : 1f;
-    }
-
-    private static long nowUs() {
-        return System.nanoTime() / 1000L;
-    }
-
-    private static final class NodeState {
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final Button button;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
         float resolvedPadXDp;
         float resolvedPadYDp;
         float resolvedFontSizeDp;
-        boolean effectiveDisabled;
         boolean lastLoadingState;
         boolean setLoadingContentDesc;
         boolean bgStyled;
@@ -471,7 +391,6 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         int lastFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
         int lastFgArgb;
         int lastFontSizeBits;
         int lastFontWeight = -1;
@@ -479,14 +398,13 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         int lastPadYPx = -1;
 
         NodeState(View view, Button button, int subtag, FrameHost host, float density) {
-            this.view = view;
+            super(view, host, density);
             this.button = button;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             view.setOnClickListener(null);
             view.setOnFocusChangeListener(null);
             if (button != null && layoutListener != null) {

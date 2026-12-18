@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.select;
 
+import io.github.nativeview.host.OptionList;
 import android.content.Context;
 import android.graphics.Color;
 import android.text.TextUtils;
@@ -19,7 +20,7 @@ import java.util.List;
 /** Custom Spinner adapter supporting a virtual placeholder row and disabled option rows. */
 final class SelectAdapter extends BaseAdapter {
     private final Context context;
-    private List<SelectModel.Option> options = Collections.emptyList();
+    private List<OptionList.Option> options = Collections.emptyList();
     private String placeholder = "";
     private boolean showPlaceholder = true;
     private int textArgb = Rgba.toArgb(SelectModel.defaultTextRgba());
@@ -34,7 +35,7 @@ final class SelectAdapter extends BaseAdapter {
     }
 
     void update(
-            List<SelectModel.Option> options,
+            List<OptionList.Option> options,
             String placeholder,
             boolean showPlaceholder,
             int textArgb,
@@ -151,7 +152,7 @@ final class SelectAdapter extends BaseAdapter {
         }
         final int idx = optionIndexAt(position);
         if (idx >= 0) {
-            final SelectModel.Option opt = options.get(idx);
+            final OptionList.Option opt = options.get(idx);
             tv.setText(opt.label());
             tv.setTextColor(textArgb);
             tv.setEnabled(!opt.disabled());

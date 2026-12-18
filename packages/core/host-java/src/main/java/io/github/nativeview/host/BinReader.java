@@ -60,12 +60,12 @@ public final class BinReader {
 
     /** Raw {@code u32} bits (use {@link Integer#toUnsignedLong} for the unsigned value). */
     public int u32() {
-        return Xxh64.read32(data, take(4));
+        return WireCodec.getU32(data, take(4));
     }
 
     /** Raw {@code u64} bits (unsigned in a {@code long}). */
     public long u64() {
-        return Xxh64.read64(data, take(8));
+        return WireCodec.getU64(data, take(8));
     }
 
     public float f32() {

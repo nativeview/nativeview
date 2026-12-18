@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.image;
 
+import io.github.nativeview.host.Xxh64;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -73,9 +74,9 @@ public final class NvAssetManifestTest {
 
     @Test
     public void xxh64MatchesCyan4973Vectors() {
-        assertEquals(0xEF46DB3751D8E999L, NvAssetManifest.xxh64(new byte[0], 0L));
-        final long hShort = NvAssetManifest.xxh64("icons/logo.png".getBytes(StandardCharsets.UTF_8), 0L);
-        final long hLong = NvAssetManifest.xxh64(
+        assertEquals(0xEF46DB3751D8E999L, Xxh64.hash(new byte[0], 0L));
+        final long hShort = Xxh64.hash("icons/logo.png".getBytes(StandardCharsets.UTF_8), 0L);
+        final long hLong = Xxh64.hash(
                 "assets/media/highres/hero_banner_2026_final_v2.png".getBytes(StandardCharsets.UTF_8), 0L);
         assertTrue(hShort != 0L && hLong != 0L && hShort != hLong);
     }
@@ -90,9 +91,9 @@ public final class NvAssetManifestTest {
         final String p1 = "icons/logo.png";
         final String p2 = "media/hero banner.png";
         final RawEntry[] entries = new RawEntry[] {
-            new RawEntry(NvAssetManifest.xxh64(p1.getBytes(StandardCharsets.UTF_8), 0L), sha1, 64L,
+            new RawEntry(Xxh64.hash(p1.getBytes(StandardCharsets.UTF_8), 0L), sha1, 64L,
                     NvAssetManifest.FLAG_BUNDLED, p1),
-            new RawEntry(NvAssetManifest.xxh64(p2.getBytes(StandardCharsets.UTF_8), 0L), sha2, 4096L,
+            new RawEntry(Xxh64.hash(p2.getBytes(StandardCharsets.UTF_8), 0L), sha2, 4096L,
                     NvAssetManifest.FLAG_REMOTE, p2),
         };
         Arrays.sort(entries, Comparator.comparingLong((RawEntry e) -> e.hash)

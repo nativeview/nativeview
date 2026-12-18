@@ -1,5 +1,6 @@
 package io.github.nativeview.notifications;
 
+import io.github.nativeview.notifications.live.LiveUpdates;
 import android.content.Context;
 import android.util.Base64;
 
@@ -40,7 +41,6 @@ public final class NotificationLivePush {
     public static final String KEY_URL = "nv_live_url";
 
     private static final int MAX_PUSH_STATE_B64_CHARS = 4_096;
-    private static final String SCHEME_RES_DRAWABLE = "res://drawable/";
 
     private NotificationLivePush() {}
 
@@ -63,7 +63,7 @@ public final class NotificationLivePush {
             Map<String, String> data) {
         if (context == null || !isLivePush(data)) return false;
 
-        final String opRaw = NotificationLivePlatform.trimToNull(data.get(KEY_OP));
+        final String opRaw = LiveUpdates.trimToNull(data.get(KEY_OP));
         final String op = opRaw != null ? opRaw.toLowerCase(Locale.ROOT) : "update";
         final int phase;
         switch (op) {
@@ -79,7 +79,7 @@ public final class NotificationLivePush {
         }
 
         final long defaultRev = phase == NotificationContent.LIVE_PHASE_ENDED ? Long.MAX_VALUE : 1L;
-        final Long rev = parseUnsignedLongOrDefault(data.get(KEY_REV), defaultRev);
+        final Long rev = LiveUpdates.parseUnsignedLongOrDefault(data.get(KEY_REV), defaultRev);
         if (rev == null) {
             return true; // Reject negative/malformed revision safely.
         }
@@ -94,31 +94,31 @@ public final class NotificationLivePush {
             return true;
         }
 
-        final Long staleAfterS = parseOptLong(data.get(KEY_STALE_AFTER_S));
-        final Long dismissAfterS = parseOptLong(data.get(KEY_DISMISS_AFTER_S));
-        final String kind = NotificationLivePlatform.trimToNull(data.get(KEY_KIND));
-        final String compactLabel = NotificationLivePlatform.trimToNull(data.get(KEY_COMPACT_LABEL));
+        final Long staleAfterS = LiveUpdates.parseOptLong(data.get(KEY_STALE_AFTER_S));
+        final Long dismissAfterS = LiveUpdates.parseOptLong(data.get(KEY_DISMISS_AFTER_S));
+        final String kind = LiveUpdates.trimToNull(data.get(KEY_KIND));
+        final String compactLabel = LiveUpdates.trimToNull(data.get(KEY_COMPACT_LABEL));
         final NotificationContent.LiveProgress progress = parseProgress(data);
         final NotificationContent.LiveTimer timer = parseTimer(data);
 
-        String title = NotificationLivePlatform.trimToNull(data.get(KEY_TITLE));
-        if (title == null) title = NotificationLivePlatform.trimToNull(fallbackTitle);
+        String title = LiveUpdates.trimToNull(data.get(KEY_TITLE));
+        if (title == null) title = LiveUpdates.trimToNull(fallbackTitle);
         if (title == null) {
             if (phase == NotificationContent.LIVE_PHASE_ENDED
                     && dismissAfterS != null
-                    && NotificationLivePlatform.saturatingDelayMs(dismissAfterS, NotificationLivePlatform.nowMs()) <= 0L) {
+                    && LiveUpdates.saturatingDelayMs(dismissAfterS, NotificationLivePlatform.nowMs()) <= 0L) {
                 title = targetId;
             } else {
                 return true;
             }
         }
 
-        String body = NotificationLivePlatform.trimToNull(data.get(KEY_BODY));
-        if (body == null) body = NotificationLivePlatform.trimToNull(fallbackBody);
-        final String subtitle = NotificationLivePlatform.trimToNull(data.get(KEY_SUBTITLE));
+        String body = LiveUpdates.trimToNull(data.get(KEY_BODY));
+        if (body == null) body = LiveUpdates.trimToNull(fallbackBody);
+        final String subtitle = LiveUpdates.trimToNull(data.get(KEY_SUBTITLE));
 
-        String url = NotificationLivePlatform.trimToNull(data.get(KEY_URL));
-        if (url == null) url = NotificationLivePlatform.trimToNull(fallbackUrl);
+        String url = LiveUpdates.trimToNull(data.get(KEY_URL));
+        if (url == null) url = LiveUpdates.trimToNull(fallbackUrl);
         if (url != null && !NotificationValidator.isValidUrl(url)) {
             url = null;
         }
@@ -139,19 +139,19 @@ public final class NotificationLivePush {
     }
 
     private static String resolveId(Map<String, String> data, String fallbackId) {
-        final String liveId = NotificationLivePlatform.trimToNull(data.get(KEY_ID));
+        final String liveId = LiveUpdates.trimToNull(data.get(KEY_ID));
         if (liveId != null) return liveId;
-        final String nvId = NotificationLivePlatform.trimToNull(data.get("nv_id"));
+        final String nvId = LiveUpdates.trimToNull(data.get("nv_id"));
         if (nvId != null) return nvId;
-        return NotificationLivePlatform.trimToNull(fallbackId);
+        return LiveUpdates.trimToNull(fallbackId);
     }
 
     private static NotificationContent.LiveProgress parseProgress(Map<String, String> data) {
         final Float value = parseOptUnitFloat(data.get(KEY_PROGRESS));
-        final Integer accentRgba = parseHexRgba(data.get(KEY_ACCENT_RGBA));
+        final Integer accentRgba = LiveUpdates.parseHexRgba(data.get(KEY_ACCENT_RGBA));
         final List<NotificationContent.LiveSegment> segments = parseSegments(data.get(KEY_SEGMENTS));
         final List<NotificationContent.LiveMilestone> milestones = parseMilestones(data.get(KEY_MILESTONES));
-        final Boolean fillByProgress = parseOptBool(data.get(KEY_FILL_BY_PROGRESS));
+        final Boolean fillByProgress = LiveUpdates.parseOptBool(data.get(KEY_FILL_BY_PROGRESS));
         // Remote push icon URIs are strictly confined to validated app drawable names.
         final String tracker = sanitizePushIconUri(data.get(KEY_TRACKER_ICON));
         final String start = sanitizePushIconUri(data.get(KEY_START_ICON));
@@ -167,22 +167,22 @@ public final class NotificationLivePush {
     }
 
     private static NotificationContent.LiveTimer parseTimer(Map<String, String> data) {
-        final Long timerMs = parseOptLong(data.get(KEY_TIMER_MS));
+        final Long timerMs = LiveUpdates.parseOptLong(data.get(KEY_TIMER_MS));
         if (timerMs == null) return null;
-        final boolean countDown = Boolean.TRUE.equals(parseOptBool(data.get(KEY_TIMER_COUNTDOWN)));
+        final boolean countDown = Boolean.TRUE.equals(LiveUpdates.parseOptBool(data.get(KEY_TIMER_COUNTDOWN)));
         return new NotificationContent.LiveTimer(timerMs, countDown);
     }
 
     static String sanitizePushIconUri(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
-        if (clean == null || !clean.startsWith(SCHEME_RES_DRAWABLE)) return null;
-        final String name = clean.substring(SCHEME_RES_DRAWABLE.length()).trim();
-        return NotificationLivePlatform.isValidDrawableName(name) ? (SCHEME_RES_DRAWABLE + name) : null;
+        final String clean = LiveUpdates.trimToNull(raw);
+        if (clean == null || !clean.startsWith(LiveUpdates.SCHEME_RES_DRAWABLE)) return null;
+        final String name = clean.substring(LiveUpdates.SCHEME_RES_DRAWABLE.length()).trim();
+        return LiveUpdates.isValidDrawableName(name) ? (LiveUpdates.SCHEME_RES_DRAWABLE + name) : null;
     }
 
     /** Parses {@code "65:#2563EBFF,35:#CBD5E1FF"} capped at {@code MAX_NOTIFICATION_LIVE_SEGMENTS}. */
     static List<NotificationContent.LiveSegment> parseSegments(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
+        final String clean = LiveUpdates.trimToNull(raw);
         if (clean == null) return Collections.emptyList();
         final String[] parts = clean.split(",");
         final int cap = NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_SEGMENTS;
@@ -191,8 +191,8 @@ public final class NotificationLivePush {
             if (out.size() >= cap) break;
             final int colon = part.indexOf(':');
             if (colon <= 0 || colon >= part.length() - 1) continue;
-            final Long len = parseOptLong(part.substring(0, colon));
-            final Integer rgba = parseHexRgba(part.substring(colon + 1));
+            final Long len = LiveUpdates.parseOptLong(part.substring(0, colon));
+            final Integer rgba = LiveUpdates.parseHexRgba(part.substring(colon + 1));
             if (len != null && len > 0L && len <= 0xFFFF_FFFFL && rgba != null) {
                 out.add(new NotificationContent.LiveSegment(len.intValue(), rgba));
             }
@@ -202,7 +202,7 @@ public final class NotificationLivePush {
 
     /** Parses {@code "0.25:#10B981FF,0.75"} capped at {@code MAX_NOTIFICATION_LIVE_MILESTONES}. */
     static List<NotificationContent.LiveMilestone> parseMilestones(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
+        final String clean = LiveUpdates.trimToNull(raw);
         if (clean == null) return Collections.emptyList();
         final String[] parts = clean.split(",");
         final int cap = NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_MILESTONES;
@@ -213,7 +213,7 @@ public final class NotificationLivePush {
             if (trimmed.isEmpty()) continue;
             final int colon = trimmed.indexOf(':');
             final Float pos = parseOptUnitFloat(colon > 0 ? trimmed.substring(0, colon) : trimmed);
-            final Integer rgba = colon > 0 ? parseHexRgba(trimmed.substring(colon + 1)) : null;
+            final Integer rgba = colon > 0 ? LiveUpdates.parseHexRgba(trimmed.substring(colon + 1)) : null;
             if (pos != null) {
                 out.add(new NotificationContent.LiveMilestone(pos, rgba));
             }
@@ -221,22 +221,8 @@ public final class NotificationLivePush {
         return out;
     }
 
-    static Integer parseHexRgba(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
-        if (clean == null) return null;
-        String hex = clean;
-        if (hex.startsWith("#")) hex = hex.substring(1);
-        else if (hex.startsWith("0x") || hex.startsWith("0X")) hex = hex.substring(2);
-        if (hex.length() != 8) return null;
-        try {
-            return (int) Long.parseUnsignedLong(hex, 16);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
-    }
-
     private static byte[] decodeStateB64(String b64) {
-        final String clean = NotificationLivePlatform.trimToNull(b64);
+        final String clean = LiveUpdates.trimToNull(b64);
         if (clean == null) return new byte[0];
         if (clean.length() > MAX_PUSH_STATE_B64_CHARS) return null;
         try {
@@ -247,29 +233,8 @@ public final class NotificationLivePush {
         }
     }
 
-    private static Long parseUnsignedLongOrDefault(String raw, long fallback) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
-        if (clean == null) return fallback;
-        if (clean.startsWith("-") || clean.startsWith("+")) return null;
-        try {
-            return Long.parseUnsignedLong(clean);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
-    }
-
-    private static Long parseOptLong(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
-        if (clean == null) return null;
-        try {
-            return Long.parseLong(clean);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
-    }
-
     private static Float parseOptUnitFloat(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
+        final String clean = LiveUpdates.trimToNull(raw);
         if (clean == null) return null;
         try {
             final float f = Float.parseFloat(clean);
@@ -277,13 +242,5 @@ public final class NotificationLivePush {
         } catch (NumberFormatException ignored) {
             return null;
         }
-    }
-
-    private static Boolean parseOptBool(String raw) {
-        final String clean = NotificationLivePlatform.trimToNull(raw);
-        if (clean == null) return null;
-        if ("true".equalsIgnoreCase(clean) || "1".equals(clean)) return Boolean.TRUE;
-        if ("false".equalsIgnoreCase(clean) || "0".equals(clean)) return Boolean.FALSE;
-        return null;
     }
 }

@@ -96,7 +96,7 @@ class NvShaderComposeComponent(
         ) {
             prevShader.sourceBytes
         } else {
-            copyResource(resources, sourceId, NvShaderTables.Shader.SOURCE_RESOURCE_KIND)
+            resources.copyOf(sourceId, NvShaderTables.Shader.SOURCE_RESOURCE_KIND)
         }
 
         val uniformsId = table.u32(row, NvShaderTables.Shader.UNIFORMS)
@@ -107,7 +107,7 @@ class NvShaderComposeComponent(
         ) {
             prevShader.uniformsBytes
         } else {
-            copyResource(resources, uniformsId, NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND)
+            resources.copyOf(uniformsId, NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND)
         }
 
         val visual = scene.findTable(NvTables.Visual.KEY)
@@ -316,14 +316,5 @@ class NvShaderComposeComponent(
 
     private companion object {
         private const val FRAME_TICK_INTERVAL_MS = 16L
-
-        fun copyResource(resources: NvResourceLookup, resId: Int, expectedKind: Key64): NvImmutableBytes? {
-            if (resId == 0) return null
-            val res = resources.resource(resId) ?: return null
-            if (res.kind != expectedKind) return null
-            val bytes = ByteArray(res.bytes.remaining())
-            res.bytes.duplicate().get(bytes)
-            return NvImmutableBytes(bytes)
-        }
     }
 }

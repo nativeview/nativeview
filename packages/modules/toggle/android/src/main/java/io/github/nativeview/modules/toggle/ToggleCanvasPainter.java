@@ -5,10 +5,6 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import io.github.nativeview.host.Rgba;
-import io.github.nativeview.host.SceneReader;
-import io.github.nativeview.host.SceneSemantics;
-import io.github.nativeview.host.TableReader;
-import io.github.nativeview.host.generated.NvTables;
 
 /**
  * Reusable zero-steady-state-allocation Android {@link Canvas} painter for {@code nv.toggle}
@@ -27,39 +23,6 @@ public final class ToggleCanvasPainter {
 
     public ToggleCanvasPainter() {
         fillPaint.setStyle(Paint.Style.FILL);
-    }
-
-    /**
-     * Returns {@code true} when {@code nodeIndex} owns at least one visual child that should
-     * override standalone toggle painting, ignoring {@code display:none} and {@code InputKind.HIDDEN}
-     * children (matching {@code nativeview-toggle-skia}).
-     */
-    public static boolean hasVisualChildren(
-            SceneReader scene, int nodeIndex, TableReader layoutTable) {
-        if (scene == null || nodeIndex <= 0) return false;
-        final int count = scene.childCount(nodeIndex);
-        for (int k = 0; k < count; k++) {
-            final int childId = scene.childId(nodeIndex, k);
-            final int childIdx = scene.resolve(childId);
-            if (childIdx <= 0 || !scene.isLive(childIdx)) continue;
-            if (isNonVisualChild(scene, childIdx, layoutTable)) continue;
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isNonVisualChild(
-            SceneReader scene, int childIdx, TableReader layoutTable) {
-        if (scene.isInline(childIdx) || SceneSemantics.isHoisted(scene, childIdx)) return true;
-        if (SceneSemantics.displayNone(scene, childIdx)) return true;
-        if (layoutTable != null) {
-            final int layoutRow = scene.rowOf(layoutTable, childIdx);
-            if (layoutRow >= 0
-                    && layoutTable.u32(layoutRow, NvTables.Layout.DISPLAY) == NvTables.Values.Display.NONE) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Paints a capsule toggle into {@code (0, 0, widthPx, heightPx)} at {@code density}. */

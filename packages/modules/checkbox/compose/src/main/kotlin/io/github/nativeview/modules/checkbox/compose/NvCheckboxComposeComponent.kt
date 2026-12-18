@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -59,18 +60,6 @@ data class NvCheckboxSnapshot(
     val hasVisualChildren: Boolean = false,
 ) : NvComponentSnapshot
 
-private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
-
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.checkbox`: mounts a real
  * Material3 [TriStateCheckbox] when standalone, defers to an unstyled Taffy-exact [Box] when
@@ -96,7 +85,7 @@ class NvCheckboxComposeComponent : NvComposeNativeViewComponent {
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot? {
         val model = CheckboxModel.decode(scene, table, nodeIndex) ?: return null
-        val hasVisual = CheckboxModel.hasVisualChildren(
+        val hasVisual = SceneSemantics.hasVisualChildren(
             scene,
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
@@ -147,7 +136,7 @@ class NvCheckboxComposeComponent : NvComposeNativeViewComponent {
 
         if (snap.hasVisualChildren) {
             val boxMod = alphaMod
-                .applyNvVisualBox(node.box)
+                .nvControlBox(node.box)
                 .semantics(mergeDescendants = true) {
                     role = Role.Checkbox
                     toggleableState = toggleState
@@ -178,7 +167,7 @@ class NvCheckboxComposeComponent : NvComposeNativeViewComponent {
         val checkmarkColor = Color(Rgba.toArgb(NvCheckboxPolicy.CHECKBOX_CHECK_RGBA.toInt()))
 
         val containerMod = alphaMod
-            .applyNvVisualBox(node.box)
+            .nvControlBox(node.box)
             .clipToBounds()
             .then(
                 if (node.pointerEventsNone) {

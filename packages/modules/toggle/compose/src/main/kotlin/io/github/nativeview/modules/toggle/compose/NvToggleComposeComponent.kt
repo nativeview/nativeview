@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -60,18 +61,6 @@ data class NvToggleSnapshot(
 private const val DISABLED_OPACITY = 0.5f
 private val UNCHECKED_TRACK_COLOR = Color(0x608E8E93)
 
-private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
-
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.toggle`: mounts a real
  * Material3 [Switch] when standalone, defers to an unstyled Taffy-exact [Box] when visual children
@@ -97,7 +86,7 @@ class NvToggleComposeComponent : NvComposeNativeViewComponent {
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot? {
         val model = ToggleModel.decode(scene, table, nodeIndex) ?: return null
-        val hasVisual = ToggleCanvasPainter.hasVisualChildren(
+        val hasVisual = SceneSemantics.hasVisualChildren(
             scene,
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
@@ -143,7 +132,7 @@ class NvToggleComposeComponent : NvComposeNativeViewComponent {
 
         if (snap.hasVisualChildren) {
             val boxMod = alphaMod
-                .applyNvVisualBox(node.box)
+                .nvControlBox(node.box)
                 .semantics {
                     role = Role.Switch
                     toggleableState = ToggleableState(snap.checked)

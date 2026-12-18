@@ -4,19 +4,18 @@ import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -30,8 +29,6 @@ import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.date_picker.generated.NvDatePickerPolicy;
 import io.github.nativeview.modules.date_picker.generated.NvDatePickerTables;
 
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.date_picker}: mounts
@@ -42,13 +39,9 @@ import java.util.Map;
  * {@code YYYYMMDD} in {@code payload[0]}; or a child-hosting {@link FrameLayout} (subtag {@code 1})
  * when visual children exist.
  */
-public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<NvDatePickerAndroidComponent.NodeState> {
     static final int SUBTAG_BUTTON = 0;
     static final int SUBTAG_CONTAINER = 1;
-
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
-    private int reconcileDepth;
 
     @Override
     public Key64 tableKey() {
@@ -57,10 +50,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
 
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
-        final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return DatePickerModel.hasVisualChildren(scene, nodeIndex, layout)
-                ? SUBTAG_CONTAINER
-                : SUBTAG_BUTTON;
+        return controlSubtag(scene, nodeIndex, SUBTAG_BUTTON, SUBTAG_CONTAINER);
     }
 
     @Override
@@ -95,16 +85,6 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
     }
 
     @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
     public View mount(
             Context context,
             int nodeId,
@@ -113,7 +93,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final Button button;
         if (subtag == SUBTAG_CONTAINER) {
@@ -135,21 +115,21 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             view = button;
         }
 
-        final NodeState state = new NodeState(context, view, button, subtag, host, d);
-        states.put(nodeId, state);
+        final NodeState state = new NodeState(view, button, subtag, host, d);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
         if (button != null) {
             button.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || state.effectiveDisabled || isSubtreeDisabled(v)) return;
+                if (reconcileDepth != 0 || state.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)) return;
                 openDialog(state, nodeId);
             });
             state.attachListener = new View.OnAttachStateChangeListener() {
@@ -179,42 +159,9 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         return view;
     }
 
-    @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
-    }
-
-    @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
-        states.clear();
-    }
-
     private void openDialog(NodeState st, int nodeId) {
         if (st.button == null || !st.button.isAttachedToWindow()) return;
-        final Activity activity = findActivity(st.context);
+        final Activity activity = NvControlViews.findActivity(st.context);
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         st.dismissDialog();
         final int initial = DatePickerModel.initialLocalDialogDate(st.value, st.min, st.max);
@@ -228,7 +175,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
                 (pickerView, year, monthOfYear, dayOfMonth) -> {
                     if (st.effectiveDisabled
                             || st.host == null
-                            || (st.button != null && isSubtreeDisabled(st.button))) {
+                            || (st.button != null && NvControlViews.isSubtreeDisabled(st.button))) {
                         return;
                     }
                     final int raw = DatePickerModel.packDate(year, monthOfYear + 1, dayOfMonth);
@@ -249,15 +196,6 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         });
         st.activeDialog = dialog;
         dialog.show();
-    }
-
-    private static Activity findActivity(Context context) {
-        Context c = context;
-        while (c instanceof ContextWrapper) {
-            if (c instanceof Activity) return (Activity) c;
-            c = ((ContextWrapper) c).getBaseContext();
-        }
-        return null;
     }
 
     private static void applyDialogBounds(DatePickerDialog dialog, int min, int max) {
@@ -286,7 +224,8 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         }
     }
 
-    private void applyRow(
+    @Override
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -339,7 +278,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
                     hasExplicitOpacity = true;
                     visOpacity = rawOp;
                 }
-                explicitZeroRadius = DatePickerModel.isExplicitZeroRadius(
+                explicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                         tables.visual,
                         vr,
                         Rgba.a(visBg) > 0,
@@ -352,7 +291,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
         if (view.isClickable() != enabled) view.setClickable(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.button == null) {
             if (!hasExplicitOpacity) {
@@ -376,7 +315,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             btn.setText(displayText);
         }
 
-        final boolean dark = resolveDarkScheme(scene, nodeIndex, btn.getContext());
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, btn.getContext());
         final int resolvedTextArgb = resolveTextArgb(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
         final int textArgb = isPlaceholder
                 ? Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba(dark))
@@ -385,7 +324,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             btn.setTextColor(textArgb);
             st.lastTextArgb = textArgb;
         }
-        final float fontSizeSp = resolveFontSizeSp(scene, nodeIndex);
+        final float fontSizeSp = SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 14f);
         final int fontBits = Float.floatToRawIntBits(fontSizeSp);
         if (!st.textStyled || st.lastFontSizeBits != fontBits) {
             btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
@@ -414,7 +353,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             st.iconStyled = true;
         }
 
-        applyFallbackContentDescription(st, btn, scene, nodeIndex, model.label());
+        st.applyFallbackLabel(btn, scene, tables, nodeIndex, model.label());
 
         final float alpha = hasExplicitOpacity
                 ? visOpacity
@@ -455,14 +394,6 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         applyGeometryClamp(st);
     }
 
-    private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
-        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
-        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
-        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
-        return ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null
-                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-    }
-
     private int resolveTextArgb(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
         if (tables.typography != null) {
             final int tr = scene.rowOf(tables.typography, nodeIndex);
@@ -478,84 +409,19 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         return Rgba.toArgb(DatePickerModel.defaultTextRgba(dark));
     }
 
-    private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
-                final float sz = SceneSemantics.finite(
-                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 14f);
-                if (sz > 0f) return sz;
-            }
-        }
-        return 14f;
-    }
-
-    private void applyFallbackContentDescription(
-            NodeState st, View view, SceneReader scene, int nodeIndex, String label) {
-        final boolean hasA11yLabel = tables.accessibility != null
-                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
-                && !scene.text(
-                                tables.accessibility,
-                                scene.rowOf(tables.accessibility, nodeIndex),
-                                NvTables.Accessibility.LABEL)
-                        .isEmpty();
-        if (hasA11yLabel) {
-            st.appliedFallbackLabel = false;
-        } else if (!label.isEmpty()) {
-            final CharSequence curDesc = view.getContentDescription();
-            if (curDesc == null || st.appliedFallbackLabel) {
-                if (curDesc == null || !label.contentEquals(curDesc)) {
-                    view.setContentDescription(label);
-                }
-                st.appliedFallbackLabel = true;
-            }
-        } else if (st.appliedFallbackLabel) {
-            view.setContentDescription(null);
-            st.appliedFallbackLabel = false;
-        }
-    }
-
     private static void dispatchDateChange(NodeState state, int nodeId, int packed) {
         if (state.host == null) return;
         final int encoded = DatePickerModel.encodeDatePayload(packed);
         state.host.send(r -> r.tableEvent(NvDatePickerTables.DatePicker.KEY,
-                NvDatePickerTables.DatePicker.Event.CHANGE, nodeId, nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
+                NvDatePickerTables.DatePicker.Event.CHANGE, nodeId, NvControlViews.nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
     }
 
     private static void applyGeometryClamp(NodeState st) {
         if (st.button == null || !st.bgStyled) return;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) { st.background.setCornerRadius(radiusPx); st.lastRadiusBits = radiusBits; }
+        st.applyClampedRadius(st.background);
     }
 
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
-    }
-
-    private static float sanitizeDensity(float density) { return Float.isFinite(density) && density > 0f ? density : 1f; }
-    private static long nowUs() { return System.nanoTime() / 1000L; }
-
-    private static final class NodeState {
-        final Context context;
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final Button button;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
@@ -563,16 +429,9 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         View.OnLayoutChangeListener layoutListener;
         View.OnAttachStateChangeListener attachListener;
         DatePickerDialog activeDialog;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
         int value = DatePickerModel.DATE_NONE;
         int min = DatePickerModel.DATE_NONE;
         int max = DatePickerModel.DATE_NONE;
-        boolean effectiveDisabled;
-        boolean appliedFallbackLabel;
         boolean textStyled;
         int lastTextArgb;
         int lastFontSizeBits = -1;
@@ -581,25 +440,20 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         int lastFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
         int lastLayoutDirection = -1;
         boolean iconStyled;
         int lastIconArgb;
         int lastIconDensityBits = -1;
 
         NodeState(
-                Context context,
                 View view,
                 Button button,
                 int subtag,
                 FrameHost host,
                 float density) {
-            this.context = context;
-            this.view = view;
+            super(view, host, density);
             this.button = button;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
         void dismissDialog() {
@@ -614,7 +468,8 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             }
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             dismissDialog();
             if (button != null) {
                 if (layoutListener != null) {

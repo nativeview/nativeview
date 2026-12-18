@@ -56,7 +56,7 @@ class NvChartsComposeComponent : NvComposePaintComponent {
         val specBytes = if (prevChart?.specBytes != null && prevChart.resourceId == specId && reusable(specId)) {
             prevChart.specBytes
         } else {
-            copyResource(resources, specId, NvChartsTables.Chart.SPEC_RESOURCE_KIND)
+            resources.copyOf(specId, NvChartsTables.Chart.SPEC_RESOURCE_KIND)
         }
 
         val paletteId = table.u32(row, NvChartsTables.Chart.PALETTE)
@@ -67,7 +67,7 @@ class NvChartsComposeComponent : NvComposePaintComponent {
         ) {
             prevChart.paletteBytes
         } else {
-            copyResource(resources, paletteId, NvChartsTables.Chart.PALETTE_RESOURCE_KIND)
+            resources.copyOf(paletteId, NvChartsTables.Chart.PALETTE_RESOURCE_KIND)
         }
 
         val decodedSelection = ChartModel.decodeSelection(table, row)
@@ -151,17 +151,6 @@ class NvChartsComposeComponent : NvComposePaintComponent {
                     scope.density,
                 )
             }
-        }
-    }
-
-    private companion object {
-        fun copyResource(resources: NvResourceLookup, resId: Int, expectedKind: Key64): NvImmutableBytes? {
-            if (resId == 0) return null
-            val res = resources.resource(resId) ?: return null
-            if (res.kind != expectedKind) return null
-            val bytes = ByteArray(res.bytes.remaining())
-            res.bytes.duplicate().get(bytes)
-            return NvImmutableBytes(bytes)
         }
     }
 }

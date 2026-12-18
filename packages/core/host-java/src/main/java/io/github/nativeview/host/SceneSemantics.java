@@ -96,6 +96,25 @@ public final class SceneSemantics {
         return s.overlays().topLayerState(s.nodeId(index)) == NvRuntimeAbi.TOP_LAYER_STATE_HOISTED;
     }
 
+    /**
+     * True when {@code index} has a live child that takes a box of its own (not inline, hoisted, or
+     * {@code display: none} by the cascade or its {@code layout} row): control leaves then host the
+     * children in a container instead of their standalone native widget.
+     */
+    public static boolean hasVisualChildren(SceneReader s, int index, TableReader layout) {
+        if (s == null || index <= 0) return false;
+        final int count = s.childCount(index);
+        for (int k = 0; k < count; k++) {
+            final int child = s.resolve(s.childId(index, k));
+            if (child <= 0 || !s.isLive(child)) continue;
+            if (s.isInline(child) || isHoisted(s, child) || displayNone(s, child)) continue;
+            final int row = layout != null ? s.rowOf(layout, child) : -1;
+            if (row >= 0 && layout.u32(row, NvTables.Layout.DISPLAY) == NvTables.Values.Display.NONE) continue;
+            return true;
+        }
+        return false;
+    }
+
     public static Kind kindOf(SceneReader s, Tables t, int index) {
         if (s.rowOf(t.scroll, index) >= 0) return Kind.SCROLL;
         if (s.paragraphSlot(index) >= 0) return Kind.TEXT;
@@ -359,6 +378,36 @@ public final class SceneSemantics {
 
     /** {@code v} when finite, else {@code fallback} (hostile / corrupt rows never reach the UI as NaN). */
     public static float finite(float v, float fallback) { return Float.isFinite(v) ? v : fallback; }
+
+    /**
+     * True when {@code nv.visual} row {@code vr} sets {@code border-radius: 0} and nothing else that
+     * paints a box (fill, border, opacity, z-index, shadows, outline, visibility, overflow, color
+     * scheme): an author squaring a control's corners rather than a row published for other styles.
+     */
+    public static boolean isExplicitZeroRadius(
+            TableReader visual, int vr, boolean hasBg, boolean hasBorder, boolean hasOpacity) {
+        if (visual == null || vr < 0) return false;
+        if (finite(visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f) != 0f) return false;
+        return !hasBg
+                && visual.u32(vr, NvTables.Visual.BACKGROUND_FILL) == 0
+                && !hasBorder
+                && !hasOpacity
+                && !visual.isPresent(vr, NvTables.Visual.Z_INDEX)
+                && visual.u32(vr, NvTables.Visual.BOX_SHADOWS) == 0
+                && finite(visual.f32(vr, NvTables.Visual.OUTLINE_WIDTH), 0f) <= 0f
+                && visual.u32(vr, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.INHERIT
+                && visual.u32(vr, NvTables.Visual.OVERFLOW_X) == NvTables.Values.Overflow.VISIBLE
+                && visual.u32(vr, NvTables.Visual.OVERFLOW_Y) == NvTables.Values.Overflow.VISIBLE
+                && visual.u32(vr, NvTables.Visual.COLOR_SCHEME) == NvTables.Values.ColorSchemeHint.AUTO;
+    }
+
+    /** The node's own explicit positive {@code nv.typography} font size, else {@code fallback}. */
+    public static float explicitFontSize(SceneReader s, TableReader typography, int index, float fallback) {
+        final int tr = typography != null ? s.rowOf(typography, index) : -1;
+        if (tr < 0 || !typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) return fallback;
+        final float size = finite(typography.f32(tr, NvTables.Typography.FONT_SIZE), fallback);
+        return size > 0f ? size : fallback;
+    }
 
     /** Centerline stroke geometry for a layout-neutral CSS {@code outline} + {@code outline-offset}. */
     public static final class OutlineShape { public float x, y, width, height, radius, strokeWidth; }

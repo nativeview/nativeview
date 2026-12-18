@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -69,18 +70,6 @@ data class NvStepperSnapshot(
     val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
 
-private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
-
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.stepper`: mounts a horizontal
  * split `−` / `+` pill honoring light/dark `color_scheme` inheritance, `tint`, per-button boundary
@@ -105,7 +94,7 @@ class NvStepperComposeComponent : NvComposeNativeViewComponent {
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot? {
         val model = StepperModel.decode(scene, table, nodeIndex) ?: return null
-        val hasVisual = StepperModel.hasVisualChildren(
+        val hasVisual = SceneSemantics.hasVisualChildren(
             scene,
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
@@ -120,7 +109,7 @@ class NvStepperComposeComponent : NvComposeNativeViewComponent {
                 val bw = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_WIDTH), 0f)
                 val rawOp = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.OPACITY), 1f)
                 hasExplicitOpacity = rawOp.coerceIn(0f, 1f) < 1f
-                hasExplicitZeroRadius = StepperModel.isExplicitZeroRadius(
+                hasExplicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                     visual, vr, Rgba.a(bg) > 0, bw > 0f, hasExplicitOpacity,
                 )
             }
@@ -177,7 +166,7 @@ class NvStepperComposeComponent : NvComposeNativeViewComponent {
 
         if (snap.hasVisualChildren) {
             val boxMod = alphaMod
-                .applyNvVisualBox(node.box)
+                .nvControlBox(node.box)
                 .semantics(mergeDescendants = true) {
                     if (effectiveDisabled) disabled()
                     if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {

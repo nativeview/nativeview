@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -71,28 +72,6 @@ data class NvSliderSnapshot(
 
 private class SliderDragState(var lastEmitted: Float) {
     var hasPendingDrag: Boolean = false
-}
-
-private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
-
-private fun Modifier.applyNvBorderAndRadius(box: NvBox): Modifier {
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
 }
 
 /** Most stop ticks a track still shows; more steps keep snapping without the dots. */
@@ -134,7 +113,7 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot? {
         val model = SliderModel.decode(scene, table, nodeIndex) ?: return null
-        val hasVisual = SliderModel.hasVisualChildren(
+        val hasVisual = SceneSemantics.hasVisualChildren(
             scene,
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
@@ -191,7 +170,7 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
 
         if (snap.hasVisualChildren) {
             val boxMod = alphaMod
-                .applyNvVisualBox(node.box)
+                .nvControlBox(node.box)
                 .semantics(mergeDescendants = true) {
                     progressBarRangeInfo = ProgressBarRangeInfo(quantized, range, steps)
                     if (effectiveDisabled) disabled()
@@ -216,7 +195,7 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         }
 
         val containerMod = alphaMod
-            .applyNvBorderAndRadius(node.box)
+            .nvControlBox(node.box, fill = false)
             .clipToBounds()
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(quantized, range, steps)

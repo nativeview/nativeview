@@ -1,5 +1,6 @@
 package io.github.nativeview.notifications;
 
+import io.github.nativeview.host.Utf8;
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy;
 
 import java.util.ArrayList;
@@ -27,13 +28,6 @@ public final class NotificationValidator {
         return cp <= 0x001F || (cp >= 0x007F && cp <= 0x009F);
     }
 
-    private static boolean isUnicodeDisallowedControlOrBidi(int cp) {
-        return (cp >= 0x0080 && cp <= 0x009F)
-                || cp == 0x061C
-                || (cp >= 0x200E && cp <= 0x200F)
-                || (cp >= 0x2028 && cp <= 0x202E)
-                || (cp >= 0x2066 && cp <= 0x2069);
-    }
 
     private static boolean isZeroWidthOrInvisible(int cp) {
         return cp == 0x00AD
@@ -62,7 +56,7 @@ public final class NotificationValidator {
     private static boolean isInvisible(int cp) {
         return isUnicodeControl(cp)
                 || isUnicodeWhitespace(cp)
-                || isUnicodeDisallowedControlOrBidi(cp)
+                || Utf8.isDisallowedControlOrBidi(cp)
                 || isZeroWidthOrInvisible(cp);
     }
 
@@ -141,7 +135,7 @@ public final class NotificationValidator {
         for (int i = 0; i < len; ) {
             final int cp = value.codePointAt(i);
             i += Character.charCount(cp);
-            if (isUnicodeControl(cp) || isUnicodeDisallowedControlOrBidi(cp) || isZeroWidthOrInvisible(cp)) {
+            if (isUnicodeControl(cp) || Utf8.isDisallowedControlOrBidi(cp) || isZeroWidthOrInvisible(cp)) {
                 return true;
             }
         }
@@ -408,7 +402,7 @@ public final class NotificationValidator {
         if (cp < 0x80) {
             return allowBodyBreaks ? isBodyDisallowedControl(cp) : isAsciiControl(cp);
         }
-        return isUnicodeDisallowedControlOrBidi(cp);
+        return Utf8.isDisallowedControlOrBidi(cp);
     }
 
     /**

@@ -33,7 +33,7 @@ rootProject.name = "nativeview-maven-publish"
 rootProject.projectDir = repoRoot
 rootProject.buildFileName = "gradle/publish-build.gradle.kts"
 
-// Exact 33 Wave 1 Maven Central artifacts (excludes blur, canvas, video, webview, storage,
+// Exact 34 Wave 1 Maven Central artifacts (excludes blur, canvas, video, webview, storage,
 // web-element, camera/flutter/android, and widgets/example/android).
 val wave1Artifacts = linkedMapOf(
     // Core & Runtime (4)
@@ -41,7 +41,7 @@ val wave1Artifacts = linkedMapOf(
     "nativeview-android-runtime" to "gradle/android-runtime",
     "nativeview-backend-android" to "packages/backends/android",
     "nativeview-backend-compose" to "packages/backends/compose",
-    // Wave 1 Android & Compose Modules (28)
+    // Wave 1 Android & Compose Modules (29)
     "nativeview-adaptive-paint-android" to "packages/modules/adaptive-paint/android",
     "nativeview-app-scene-android" to "packages/modules/app-scene/android",
     "nativeview-camera-android" to "packages/modules/camera/android",
@@ -59,6 +59,7 @@ val wave1Artifacts = linkedMapOf(
     "nativeview-image-compose" to "packages/modules/image/compose",
     "nativeview-linking-android" to "packages/modules/linking/android",
     "nativeview-media-fit-android" to "packages/modules/media-fit/android",
+    "nativeview-notifications-android-live" to "packages/modules/notifications/android-live",
     "nativeview-progress-android" to "packages/modules/progress/android",
     "nativeview-progress-compose" to "packages/modules/progress/compose",
     "nativeview-secure-store-android" to "packages/modules/secure-store/android",

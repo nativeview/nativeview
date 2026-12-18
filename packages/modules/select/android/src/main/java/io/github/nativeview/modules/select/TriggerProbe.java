@@ -10,6 +10,7 @@ import android.view.ViewGroup;
 import android.widget.Spinner;
 
 import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.OptionList;
 import io.github.nativeview.modules.select.generated.NvSelectTables;
 
 import java.util.ArrayList;
@@ -53,10 +54,10 @@ final class TriggerProbe {
             trigger = newTrigger(context, adapter, density);
             trigger.setBackground(newTriggerBackground(new GradientDrawable(), new ChevronDrawable()));
         }
-        final List<SelectModel.Option> options = new ArrayList<>();
+        final List<OptionList.Option> options = new ArrayList<>();
         final String lines = LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSelectTables.Select.SIZING_LABELS);
         if (!lines.isEmpty()) {
-            for (String label : lines.split("\n", -1)) options.add(new SelectModel.Option(label, label, false));
+            for (String label : lines.split("\n", -1)) options.add(new OptionList.Option(label, label, false));
         }
         final String placeholder = LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSelectTables.Select.PLACEHOLDER);
         trigger.setMinimumHeight(Math.round(SelectModel.defaultHeightDp() * density));

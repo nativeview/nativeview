@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -80,18 +81,6 @@ data class NvButtonSnapshot(
     /** Inherited `Visual.colorScheme` (`ColorSchemeHint.AUTO` follows the system theme). */
     val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
-
-internal fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
 
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.button`: mounts Material3
@@ -244,7 +233,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
         // child offsets remain pixel-accurate while preserving disabled/loading/press semantics.
         if (snap.hasVisualChildren) {
             val boxMod = stateMod
-                .applyNvVisualBox(node.box)
+                .nvControlBox(node.box)
                 .semantics {
                     role = Role.Button
                     if (style.effectiveDisabled) disabled()

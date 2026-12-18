@@ -1,19 +1,19 @@
 package io.github.nativeview.modules.select;
 
+import io.github.nativeview.host.OptionList;
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
-import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.AdapterView;
 import android.widget.FrameLayout;
 import android.widget.Spinner;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -29,9 +29,7 @@ import io.github.nativeview.modules.select.generated.NvSelectTables;
 
 import java.nio.ByteBuffer;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.select}: mounts a
@@ -41,15 +39,12 @@ import java.util.Map;
  * {@code Visual::opacity} clamping, focus/blur, and fallback {@code contentDescription}; or a
  * child-hosting {@link FrameLayout} (subtag {@code 1}) when visual children exist.
  */
-public final class NvSelectAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvSelectAndroidComponent extends NvStatefulViewComponent<NvSelectAndroidComponent.NodeState> {
     static final int SUBTAG_SPINNER = 0;
     static final int SUBTAG_CONTAINER = 1;
 
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final NativeLeafMeasurer nativeMeasurer = new NativeLeafMeasurer(SelectModel.defaultHeightDp());
     private final TriggerProbe probe = new TriggerProbe();
-    private int reconcileDepth;
 
     @Override
     public Key64 tableKey() {
@@ -59,7 +54,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
         final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return SelectModel.hasVisualChildren(scene, nodeIndex, layout)
+        return SceneSemantics.hasVisualChildren(scene, nodeIndex, layout)
                 ? SUBTAG_CONTAINER
                 : SUBTAG_SPINNER;
     }
@@ -115,16 +110,6 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
     public View mount(
             Context context,
             int nodeId,
@@ -133,7 +118,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final Spinner spinner;
         final SelectAdapter adapter;
@@ -148,14 +133,14 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         }
 
         final NodeState state = new NodeState(view, spinner, adapter, subtag, host, d);
-        states.put(nodeId, state);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
@@ -167,7 +152,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                     if (position == state.lastAdapterPos) return;
                     final int optIdx = state.adapter.optionIndexAt(position);
                     if (state.effectiveDisabled
-                            || isSubtreeDisabled(spinner)
+                            || NvControlViews.isSubtreeDisabled(spinner)
                             || optIdx < 0
                             || optIdx >= state.options.size()
                             || state.options.get(optIdx).disabled()) {
@@ -204,56 +189,22 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         return view;
     }
 
+
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
+    protected void detachUntracked(View view) {
+        if (view instanceof Spinner) ((Spinner) view).setOnItemSelectedListener(null);
+        view.setOnFocusChangeListener(null);
     }
 
     @Override
-    public void onDirtyResource(
-            int resourceId, SceneReader scene, TableReader table, FrameHost host, float density) {
-        if (resourceId == 0) return;
-        final float d = sanitizeDensity(density);
-        for (Map.Entry<Integer, NodeState> entry : states.entrySet()) {
-            final NodeState state = entry.getValue();
-            if (state.lastOptionsResId == resourceId) {
-                state.optionsLoaded = false;
-                applyRow(state, entry.getKey(), scene, table, host, d);
-            }
-        }
+    protected boolean invalidateResource(NodeState st, int resourceId) {
+        if (st.lastOptionsResId != resourceId) return false;
+        st.optionsLoaded = false;
+        return true;
     }
 
     @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            if (view instanceof Spinner) {
-                ((Spinner) view).setOnItemSelectedListener(null);
-            }
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
-        states.clear();
-    }
-
-    private void applyRow(
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -296,7 +247,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                     hasExplicitOpacity = true;
                     visOpacity = rawOp;
                 }
-                explicitZeroRadius = SelectModel.isExplicitZeroRadius(
+                explicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                         tables.visual,
                         vr,
                         Rgba.a(visBg) > 0,
@@ -309,7 +260,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         st.effectiveDisabled = effectiveDisabled;
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.spinner == null) {
             if (!hasExplicitOpacity) {
@@ -331,11 +282,11 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         if (!st.optionsLoaded || resId != st.lastOptionsResId || (resId != 0 && scene.isResourceDirty(resId))) {
             st.lastOptionsResId = resId;
             st.optionsLoaded = true;
-            List<SelectModel.Option> decoded = Collections.emptyList();
+            List<OptionList.Option> decoded = Collections.emptyList();
             if (resId != 0 && host != null) {
                 final ByteBuffer bytes = host.resource(resId);
                 if (bytes != null && NvSelectTables.Select.OPTIONS_RESOURCE_KIND.equals(host.resourceKind())) {
-                    final List<SelectModel.Option> parsed = SelectModel.decodeOptions(bytes);
+                    final List<OptionList.Option> parsed = SelectModel.decodeOptions(bytes);
                     if (parsed != null) {
                         decoded = parsed;
                     }
@@ -344,10 +295,10 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             st.options = decoded;
         }
 
-        final boolean dark = resolveDarkScheme(scene, nodeIndex, sp.getContext());
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, sp.getContext());
         final int textRgba = resolveTextRgba(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
         final int textArgb = Rgba.toArgb(textRgba);
-        final float fontSizeSp = resolveFontSizeSp(scene, nodeIndex);
+        final float fontSizeSp = SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, SelectModel.defaultFontSizeDp());
         final int placeholderArgb = Rgba.toArgb(SelectModel.defaultPlaceholderRgba(dark));
         final int padXPx = Math.max(0, Math.round(SelectModel.defaultPaddingXDp() * density));
 
@@ -377,7 +328,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             st.syncing = false;
         }
 
-        applyFallbackContentDescription(st, sp, scene, nodeIndex, model.label());
+        st.applyFallbackLabel(sp, scene, tables, nodeIndex, model.label());
 
         final float alpha = hasExplicitOpacity
                 ? visOpacity
@@ -442,17 +393,6 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         applyGeometryClamp(st);
     }
 
-    private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
-        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
-        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
-        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
-        if (ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null) {
-            return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES;
-        }
-        return false;
-    }
-
     private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
         if (tables.typography != null) {
             final int tr = scene.rowOf(tables.typography, nodeIndex);
@@ -468,43 +408,6 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         return SelectModel.defaultTextRgba(dark);
     }
 
-    private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
-                final float sz = SceneSemantics.finite(
-                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 0f);
-                if (sz > 0f) return sz;
-            }
-        }
-        return SelectModel.defaultFontSizeDp();
-    }
-
-    private void applyFallbackContentDescription(
-            NodeState st, View view, SceneReader scene, int nodeIndex, String label) {
-        final boolean hasA11yLabel = tables.accessibility != null
-                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
-                && !scene.text(
-                                tables.accessibility,
-                                scene.rowOf(tables.accessibility, nodeIndex),
-                                NvTables.Accessibility.LABEL)
-                        .isEmpty();
-        if (hasA11yLabel) {
-            st.appliedFallbackLabel = false;
-        } else if (!label.isEmpty()) {
-            final CharSequence curDesc = view.getContentDescription();
-            if (curDesc == null || st.appliedFallbackLabel) {
-                if (curDesc == null || !label.contentEquals(curDesc)) {
-                    view.setContentDescription(label);
-                }
-                st.appliedFallbackLabel = true;
-            }
-        } else if (st.appliedFallbackLabel) {
-            view.setContentDescription(null);
-            st.appliedFallbackLabel = false;
-        }
-    }
-
     private static void dispatchSelectChange(NodeState state, int nodeId, int optIndex) {
         if (state.host == null) return;
         final int encoded = SelectModel.encodeSelectIndex(optIndex);
@@ -512,7 +415,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                 NvSelectTables.Select.KEY,
                 NvSelectTables.Select.Event.CHANGE,
                 nodeId,
-                nowUs(),
+                NvControlViews.nowUs(),
                 0,
                 encoded,
                 0,
@@ -542,50 +445,13 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             st.lastDropDownWidthPx = wPx;
         }
         if (!st.bgStyled) return;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
-        final float popupRadiusPx = Math.min(Math.min(st.resolvedRadiusDp, maxRadiusDp), SelectModel.popupMaxRadiusDp()) * st.density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.popupBackground.setCornerRadius(popupRadiusPx);
-            st.lastRadiusBits = radiusBits;
+        if (st.applyClampedRadius(st.background)) {
+            st.popupBackground.setCornerRadius(
+                    st.clampedRadiusPx(Math.min(st.resolvedRadiusDp, SelectModel.popupMaxRadiusDp())));
         }
     }
 
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
-    }
-
-    private static float sanitizeDensity(float density) {
-        return Float.isFinite(density) && density > 0f ? density : 1f;
-    }
-
-    private static long nowUs() {
-        return System.nanoTime() / 1000L;
-    }
-
-    private static final class NodeState {
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final Spinner spinner;
         final SelectAdapter adapter;
         final int subtag;
@@ -594,27 +460,19 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         final ChevronDrawable chevronDrawable = new ChevronDrawable();
         final LayerDrawable layeredBackground = TriggerProbe.newTriggerBackground(background, chevronDrawable);
         View.OnLayoutChangeListener layoutListener;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
-        List<SelectModel.Option> options = Collections.emptyList();
+        List<OptionList.Option> options = Collections.emptyList();
         int lastOptionsResId;
         boolean optionsLoaded;
         int selectedIndex = -1;
         int lastAdapterPos;
         int syncGeneration;
-        boolean effectiveDisabled;
         boolean syncing;
-        boolean appliedFallbackLabel;
         boolean bgStyled;
         boolean popupBgAttached;
         int lastFillArgb;
         int lastPopupFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
         int lastDropDownWidthPx;
         int lastLayoutDirection = -1;
         int lastChevronArgb;
@@ -628,15 +486,14 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                 int subtag,
                 FrameHost host,
                 float density) {
-            this.view = view;
+            super(view, host, density);
             this.spinner = spinner;
             this.adapter = adapter;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             if (spinner != null) {
                 spinner.setOnItemSelectedListener(null);
                 if (layoutListener != null) {

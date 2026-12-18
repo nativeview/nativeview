@@ -1,5 +1,6 @@
 package io.github.nativeview.share;
 
+import io.github.nativeview.host.Utf8;
 import io.github.nativeview.share.generated.NvSharePolicy;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -17,13 +18,6 @@ public final class ShareValidator {
         return s.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    private static boolean isUnicodeDisallowed(int cp) {
-        return (cp >= 0x0080 && cp <= 0x009F)
-                || cp == 0x061C
-                || (cp >= 0x200E && cp <= 0x200F)
-                || (cp >= 0x2028 && cp <= 0x202E)
-                || (cp >= 0x2066 && cp <= 0x2069);
-    }
 
     private static boolean isWhitespaceOrSpace(int cp) {
         return Character.isWhitespace(cp) || Character.isSpaceChar(cp);
@@ -39,7 +33,7 @@ public final class ShareValidator {
         while (i < s.length()) {
             int cp = s.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp <= 0x001F || cp == 0x007F || isUnicodeDisallowed(cp) || isWhitespaceOrSpace(cp)) {
+            if (cp <= 0x001F || cp == 0x007F || Utf8.isDisallowedControlOrBidi(cp) || isWhitespaceOrSpace(cp)) {
                 continue;
             }
             return true;
@@ -54,7 +48,7 @@ public final class ShareValidator {
         while (i < value.length()) {
             int cp = value.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp < 0x0020 || cp == 0x007F || isUnicodeDisallowed(cp)) {
+            if (cp < 0x0020 || cp == 0x007F || Utf8.isDisallowedControlOrBidi(cp)) {
                 return false;
             }
         }
@@ -70,7 +64,7 @@ public final class ShareValidator {
             i += Character.charCount(cp);
             if ((cp < 0x0020 && cp != '\n' && cp != '\r' && cp != '\t')
                     || cp == 0x007F
-                    || isUnicodeDisallowed(cp)) {
+                    || Utf8.isDisallowedControlOrBidi(cp)) {
                 return false;
             }
         }
@@ -85,7 +79,7 @@ public final class ShareValidator {
         while (i < url.length()) {
             int cp = url.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp <= 0x0020 || cp == 0x007F || isUnicodeDisallowed(cp) || isWhitespaceOrSpace(cp)) {
+            if (cp <= 0x0020 || cp == 0x007F || Utf8.isDisallowedControlOrBidi(cp) || isWhitespaceOrSpace(cp)) {
                 return false;
             }
         }

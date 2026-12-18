@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.date_picker;
 
+import io.github.nativeview.host.SceneSemantics;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -267,7 +268,7 @@ public final class NvDatePickerAndroidComponentTest {
                 final int vr2 = s.reader().rowOf(visReader, 2);
                 assertFalse(
                         "BACKGROUND_FILL != 0 must not be treated as explicit zero radius",
-                        DatePickerModel.isExplicitZeroRadius(visReader, vr2, false, false, false));
+                        SceneSemantics.isExplicitZeroRadius(visReader, vr2, false, false, false));
 
                 final Button ancDisBtn = (Button) r.viewOf(s.id(4));
                 assertFalse("ancestor Interaction.disabled disables child DatePicker", ancDisBtn.isEnabled());

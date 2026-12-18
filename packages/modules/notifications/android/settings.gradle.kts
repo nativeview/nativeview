@@ -23,4 +23,7 @@ rootProject.name = "nativeview-notifications-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
+    includeBuild("../android-live") {
+        name = "nativeview-notifications-android-live"
+    }
 }

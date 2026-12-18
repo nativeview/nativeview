@@ -4,15 +4,15 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.Switch;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -24,8 +24,6 @@ import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.toggle.generated.NvToggleTables;
 
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.toggle}: mounts a
@@ -35,7 +33,7 @@ import java.util.Map;
  * programmatic {@code setChecked} so it never fires recursive events, tracks focus/resize, and
  * routes clicks through {@code NvSceneRenderer.bindPress}.
  */
-public final class NvToggleAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvToggleAndroidComponent extends NvStatefulViewComponent<NvToggleAndroidComponent.NodeState> {
     static final int SUBTAG_SWITCH = 0;
     static final int SUBTAG_CONTAINER = 1;
 
@@ -46,10 +44,6 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         new int[0],
     };
 
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
-    private int reconcileDepth;
-
     @Override
     public Key64 tableKey() {
         return NvToggleTables.Toggle.KEY;
@@ -58,7 +52,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
         final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return ToggleCanvasPainter.hasVisualChildren(scene, nodeIndex, layout)
+        return SceneSemantics.hasVisualChildren(scene, nodeIndex, layout)
                 ? SUBTAG_CONTAINER
                 : SUBTAG_SWITCH;
     }
@@ -106,7 +100,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
             NativeRuntime.TextMeasurer textMeasurer,
             LeafMeasure.Input in,
             float[] outWh) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final float fs = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         if (cachedSwitchW <= 0f || cachedSwitchDensity != d || cachedSwitchFontScale != fs) {
             float w = 44f;
@@ -132,16 +126,6 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
     public View mount(
             Context context,
             int nodeId,
@@ -150,7 +134,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final NvSwitch sw;
         if (subtag == SUBTAG_CONTAINER) {
@@ -171,14 +155,14 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         }
 
         final NodeState state = new NodeState(view, sw, subtag, host, d);
-        states.put(nodeId, state);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
             if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
@@ -197,10 +181,10 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
                     }
                     if (!sw.inPerformClick
                             && !state.effectiveDisabled
-                            && !isSubtreeDisabled(buttonView)
+                            && !NvControlViews.isSubtreeDisabled(buttonView)
                             && state.host != null) {
                         state.host.send(
-                                r -> r.press(nodeId, nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
+                                r -> r.press(nodeId, NvControlViews.nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
                     }
                 }
             });
@@ -222,40 +206,13 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
+    protected void detachUntracked(View view) {
+        if (view instanceof Switch) ((Switch) view).setOnCheckedChangeListener(null);
+        super.detachUntracked(view);
     }
 
     @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            if (view instanceof Switch) ((Switch) view).setOnCheckedChangeListener(null);
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
-        states.clear();
-    }
-
-    private void applyRow(
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -309,7 +266,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
         if (view.isClickable() != enabled) view.setClickable(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.toggle == null) {
             if (!hasExplicitOpacity) {
@@ -391,50 +348,13 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         } else if (st.bgStyled) {
             sw.setBackground(null);
             st.bgStyled = false;
-            st.lastRadiusBits = -1;
+            st.invalidateRadius();
         }
     }
 
     private static void applyGeometryClamp(NodeState st) {
         if (st.toggle == null || !st.bgStyled) return;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
-        }
-    }
-
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
-    }
-
-    private static float sanitizeDensity(float density) {
-        return Float.isFinite(density) && density > 0f ? density : 1f;
-    }
-
-    private static long nowUs() {
-        return System.nanoTime() / 1000L;
+        st.applyClampedRadius(st.background);
     }
 
     private static final class NvSwitch extends Switch {
@@ -455,38 +375,28 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         }
     }
 
-    private static final class NodeState {
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final NvSwitch toggle;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
         boolean checked;
-        boolean effectiveDisabled;
         boolean syncing;
-        boolean appliedFallbackLabel;
         boolean tintStyled;
         boolean bgStyled;
         int lastCheckedTrackArgb;
         int lastUncheckedTrackArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
 
         NodeState(View view, NvSwitch toggle, int subtag, FrameHost host, float density) {
-            this.view = view;
+            super(view, host, density);
             this.toggle = toggle;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             if (toggle != null) {
                 toggle.setOnCheckedChangeListener(null);
                 if (layoutListener != null) {

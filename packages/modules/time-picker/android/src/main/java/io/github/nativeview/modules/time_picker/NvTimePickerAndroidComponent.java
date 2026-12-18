@@ -4,20 +4,19 @@ import android.app.Activity;
 import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -30,9 +29,6 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.time_picker.generated.NvTimePickerTables;
 
-import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.Map;
 
 /**
  * Zero-AndroidX pluggable Android Views {@link NvAndroidNativeViewComponent} for
@@ -42,14 +38,9 @@ import java.util.Map;
  * clamping, and {@code disabled}, dispatching {@code TimePickerEvent.CHANGE}; or a child-hosting
  * {@link FrameLayout} (subtag {@code 1}) when visual children exist.
  */
-public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvTimePickerAndroidComponent extends NvStatefulViewComponent<NvTimePickerAndroidComponent.NodeState> {
     static final int SUBTAG_BUTTON = 0;
     static final int SUBTAG_CONTAINER = 1;
-
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final IdentityHashMap<View, NodeState> stateByView = new IdentityHashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
-    private int reconcileDepth;
 
     @Override
     public Key64 tableKey() {
@@ -58,10 +49,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
 
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
-        final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return TimePickerModel.hasVisualChildren(scene, nodeIndex, layout)
-                ? SUBTAG_CONTAINER
-                : SUBTAG_BUTTON;
+        return controlSubtag(scene, nodeIndex, SUBTAG_BUTTON, SUBTAG_CONTAINER);
     }
 
     @Override
@@ -77,10 +65,10 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
     @Override public boolean ownsNativePointer(View view, int subtag) {
         if (subtag != SUBTAG_BUTTON || view == null || !view.isAttachedToWindow()
                 || view.getVisibility() != View.VISIBLE || !view.isEnabled()
-                || isSubtreeDisabled(view)) {
+                || NvControlViews.isSubtreeDisabled(view)) {
             return false;
         }
-        final NodeState st = stateByView.get(view);
+        final NodeState st = byView.get(view);
         return st != null && !st.detached && !st.effectiveDisabled;
     }
     @Override public boolean hasLeafMeasurer() { return true; }
@@ -92,14 +80,11 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         return TimePickerModel.measureLeaf(in, outWh);
     }
 
-    @Override public void onReconcileStart() { reconcileDepth++; }
-    @Override public void onReconcileEnd() { if (reconcileDepth > 0) reconcileDepth--; }
-
     @Override
     public View mount(
             Context context, int nodeId, int subtag,
             SceneReader scene, TableReader table, FrameHost host, float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final Button button;
         if (subtag == SUBTAG_CONTAINER) {
@@ -122,22 +107,21 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
             view = button;
         }
 
-        final NodeState state = new NodeState(context, view, button, subtag, host, d);
-        states.put(nodeId, state);
-        stateByView.put(view, state);
-
+        final NodeState state = new NodeState(view, button, subtag, host, d);
+        track(nodeId, state);
+        
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
         if (button != null) {
             button.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || state.effectiveDisabled || isSubtreeDisabled(v)) return;
+                if (reconcileDepth != 0 || state.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)) return;
                 openDialog(state, nodeId);
             });
             state.attachListener = new View.OnAttachStateChangeListener() {
@@ -162,39 +146,10 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         return view;
     }
 
-    @Override
-    public void sync(
-            View view, int nodeId, SceneReader scene, TableReader table,
-            FrameHost host, float density, boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
-    }
-
-    @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            stateByView.remove(state.view);
-            state.detach();
-        } else if (view != null) {
-            stateByView.remove(view);
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) state.detach();
-        states.clear();
-        stateByView.clear();
-    }
-
     private void openDialog(NodeState st, int nodeId) {
         if (st.detached || st.button == null || !st.button.isAttachedToWindow()) return;
         if (st.activeDialog != null && st.activeDialog.isShowing()) return;
-        final Activity activity = findActivity(st.context);
+        final Activity activity = NvControlViews.findActivity(st.context);
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
         final int initial = TimePickerModel.initialDialogTime(st.value, st.min, st.max);
@@ -212,7 +167,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
                     if (st.detached
                             || st.effectiveDisabled
                             || st.host == null
-                            || (st.button != null && isSubtreeDisabled(st.button))) {
+                            || (st.button != null && NvControlViews.isSubtreeDisabled(st.button))) {
                         return;
                     }
                     final int raw = TimePickerModel.packTime(hourOfDay, minute, 0);
@@ -231,16 +186,8 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         dialog.show();
     }
 
-    private static Activity findActivity(Context context) {
-        Context c = context;
-        while (c instanceof ContextWrapper) {
-            if (c instanceof Activity) return (Activity) c;
-            c = ((ContextWrapper) c).getBaseContext();
-        }
-        return null;
-    }
-
-    private void applyRow(
+    @Override
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table,
             FrameHost host, float density) {
         st.host = host;
@@ -263,7 +210,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         st.max = model.max();
         st.use24h = model.use24h();
         st.effectiveDisabled = effectiveDisabled;
-        st.effectiveDark = resolveEffectiveIsDark(scene, nodeIndex, st.context);
+        st.effectiveDark = NvControlViews.isDark(scene, tables, nodeIndex, st.context);
 
         if (effectiveDisabled) {
             st.dismissDialog();
@@ -292,7 +239,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
                     hasExplicitOpacity = true;
                     visOpacity = rawOp;
                 }
-                explicitZeroRadius = TimePickerModel.isExplicitZeroRadius(
+                explicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                         tables.visual, vr, Rgba.a(visBg) > 0, visBorderWidth > 0f, hasExplicitOpacity);
             }
         }
@@ -301,7 +248,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
         if (view.isClickable() != enabled) view.setClickable(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.button == null) {
             if (!hasExplicitOpacity) {
@@ -335,7 +282,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
             btn.setTextColor(textArgb);
             st.lastTextArgb = textArgb;
         }
-        final float fontSizeSp = resolveFontSizeSp(scene, nodeIndex);
+        final float fontSizeSp = SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 14f);
         final int fontBits = Float.floatToRawIntBits(fontSizeSp);
         if (!st.textStyled || st.lastFontSizeBits != fontBits) {
             btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
@@ -362,7 +309,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
             st.iconStyled = true;
         }
 
-        applyFallbackContentDescription(st, btn, scene, nodeIndex, model.label());
+        st.applyFallbackLabel(btn, scene, tables, nodeIndex, model.label());
 
         final float alpha = hasExplicitOpacity
                 ? visOpacity
@@ -396,17 +343,6 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         applyGeometryClamp(st);
     }
 
-    private boolean resolveEffectiveIsDark(SceneReader scene, int nodeIndex, Context ctx) {
-        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
-        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
-        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
-        return ctx != null
-                && ctx.getResources() != null
-                && ctx.getResources().getConfiguration() != null
-                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
-    }
-
     private int resolveTextArgb(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
         if (tables.typography != null) {
             final int tr = scene.rowOf(tables.typography, nodeIndex);
@@ -422,89 +358,21 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         return Rgba.toArgb(TimePickerModel.textRgba(dark));
     }
 
-    private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
-                final float sz = SceneSemantics.finite(
-                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 14f);
-                if (sz > 0f) return sz;
-            }
-        }
-        return 14f;
-    }
-
-    private void applyFallbackContentDescription(
-            NodeState st, View view, SceneReader scene, int nodeIndex, String label) {
-        final boolean hasA11yLabel = tables.accessibility != null
-                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
-                && !scene.text(
-                                tables.accessibility,
-                                scene.rowOf(tables.accessibility, nodeIndex),
-                                NvTables.Accessibility.LABEL)
-                        .isEmpty();
-        if (hasA11yLabel) {
-            st.appliedFallbackLabel = false;
-        } else if (!label.isEmpty()) {
-            final CharSequence curDesc = view.getContentDescription();
-            if (curDesc == null || st.appliedFallbackLabel) {
-                if (curDesc == null || !label.contentEquals(curDesc)) {
-                    view.setContentDescription(label);
-                }
-                st.appliedFallbackLabel = true;
-            }
-        } else if (st.appliedFallbackLabel) {
-            view.setContentDescription(null);
-            st.appliedFallbackLabel = false;
-        }
-    }
-
     private static void dispatchTimeChange(NodeState state, int nodeId, int secs) {
         if (state.host == null) return;
         final int encoded = TimePickerModel.encodeTimePayload(secs);
         state.host.send(r -> r.tableEvent(
                 NvTimePickerTables.TimePicker.KEY,
                 NvTimePickerTables.TimePicker.Event.CHANGE,
-                nodeId, nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
+                nodeId, NvControlViews.nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
     }
 
     private static void applyGeometryClamp(NodeState st) {
         if (st.button == null || !st.bgStyled) return;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
-        }
+        st.applyClampedRadius(st.background);
     }
 
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
-    }
-
-    private static float sanitizeDensity(float density) { return Float.isFinite(density) && density > 0f ? density : 1f; }
-    private static long nowUs() { return System.nanoTime() / 1000L; }
-
-    private static final class NodeState {
-        final Context context;
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final Button button;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
@@ -512,19 +380,12 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         View.OnLayoutChangeListener layoutListener;
         View.OnAttachStateChangeListener attachListener;
         TimePickerDialog activeDialog;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
         int value = TimePickerModel.TIME_NONE;
         int min = TimePickerModel.TIME_NONE;
         int max = TimePickerModel.TIME_NONE;
         boolean use24h;
         boolean detached;
-        boolean effectiveDisabled;
         boolean effectiveDark;
-        boolean appliedFallbackLabel;
         boolean textStyled;
         int lastTextArgb;
         int lastFontSizeBits = -1;
@@ -533,19 +394,15 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         int lastFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
         int lastLayoutDirection = -1;
         boolean iconStyled;
         int lastIconArgb;
         int lastIconDensityBits = -1;
 
-        NodeState(Context context, View view, Button button, int subtag, FrameHost host, float density) {
-            this.context = context;
-            this.view = view;
+        NodeState(View view, Button button, int subtag, FrameHost host, float density) {
+            super(view, host, density);
             this.button = button;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
         void dismissDialog() {
@@ -560,7 +417,8 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
             }
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             detached = true;
             host = null;
             dismissDialog();

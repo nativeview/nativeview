@@ -6,6 +6,7 @@
 
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/host/jni.hpp>
+#include <nv/host/jni_bridge.hpp>
 #include <nv/linking/LinkingHybridSpec.generated.hpp>
 #include <nv/linking/incoming_urls.hpp>
 
@@ -14,9 +15,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-
-extern "C" int32_t nv_runtime_register_wire_bridge(
-    NvInterfaceId interface_id, uint64_t schema_hash, NvDirectWireBridgeFn bridge_fn);
 
 namespace {
 
@@ -102,53 +100,29 @@ class AndroidLinkingHost final : public nv::hybrid::HybridLinkingHost {
   nv::linking_cxx::LinkingUrlRelay incoming;
 };
 
-struct Provider {
-  std::mutex lifecycle_mu;
-  bool registered = false;
-  AndroidLinkingHost host;
-  nv::hybrid::LinkingHostRegistration reg{host};
-};
-
-/// Process-lifetime singleton, intentionally leaked: no static destructor may unregister host ops
-/// after `libnv_runtime` state is gone at process exit.
-Provider& provider() noexcept {
-  static Provider* const p = new Provider();
-  return *p;
-}
+using Provider = nv::host::jni::HostProvider<AndroidLinkingHost, nv::hybrid::LinkingHostRegistration>;
 
 }  // namespace
 
 extern "C" {
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_linking_LinkingNative_nativeRegister(JNIEnv* env, jclass cls) {
-  const NvRuntimeApi* api = nv::host::jni::runtime_api_for_host_ops();
-  if (api == nullptr) return NV_MOD_UNSUPPORTED;
-  Provider& p = provider();
-  if (!p.host.java.bind(env, cls)) return NV_MOD_INTERNAL_ERROR;
-  std::lock_guard<std::mutex> lock(p.lifecycle_mu);
-  if (p.registered) return NV_MOD_OK;
-  const int32_t rc = p.reg.register_with(api->register_host_ops, api->unregister_host_ops, &nv_runtime_register_wire_bridge);
-  if (rc < 0) return rc;
-  p.host.incoming.set_sink(NvDirectEventSink{nullptr, api->direct_event_emit});
-  p.registered = true;
-  return NV_MOD_OK;
+  auto& incoming = Provider::instance().host.incoming;
+  return Provider::instance().register_from(
+      env, cls, [&](const NvRuntimeApi& api) { incoming.set_sink(NvDirectEventSink{nullptr, api.direct_event_emit}); });
 }
 
 JNIEXPORT void JNICALL Java_io_github_nativeview_linking_LinkingNative_nativeUnregister(JNIEnv*, jclass) {
-  Provider& p = provider();
-  std::lock_guard<std::mutex> lock(p.lifecycle_mu);
-  if (!p.registered) return;
-  p.host.incoming.set_sink(NvDirectEventSink{nullptr, nullptr});
-  p.reg.unregister();
-  p.registered = false;
+  auto& incoming = Provider::instance().host.incoming;
+  Provider::instance().unregister([&] { incoming.set_sink(NvDirectEventSink{nullptr, nullptr}); });
 }
 
 JNIEXPORT void JNICALL Java_io_github_nativeview_linking_LinkingNative_nativeClear(JNIEnv*, jclass) {
-  provider().host.incoming.clear();
+  Provider::instance().host.incoming.clear();
 }
 
 JNIEXPORT void JNICALL Java_io_github_nativeview_linking_LinkingNative_nativeDiscardSurface(JNIEnv*, jclass, jint surface_id) {
-  if (surface_id > 0) provider().host.incoming.discard_surface(static_cast<uint32_t>(surface_id));
+  if (surface_id > 0) Provider::instance().host.incoming.discard_surface(static_cast<uint32_t>(surface_id));
 }
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_linking_LinkingNative_nativeDeliver(
@@ -162,7 +136,7 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_linking_LinkingNative_nativeDel
     return NV_MOD_INTERNAL_ERROR;
   }
   env->GetByteArrayRegion(utf8, 0, len, reinterpret_cast<jbyte*>(url.data()));
-  auto& incoming = provider().host.incoming;
+  auto& incoming = Provider::instance().host.incoming;
   const NvSurfaceToken target{surface_id > 0 ? static_cast<uint32_t>(surface_id) : 0u, 0u};
   return launch == JNI_TRUE ? incoming.deliver_launch(url, target) : incoming.deliver(url, target);
 }

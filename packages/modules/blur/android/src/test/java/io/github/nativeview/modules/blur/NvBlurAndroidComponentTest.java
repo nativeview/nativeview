@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.blur;
 
+import io.github.nativeview.host.Rgba;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -75,7 +76,7 @@ public class NvBlurAndroidComponentTest {
         final NvSceneRenderer renderer = new NvSceneRenderer(context, root, 2.0f, registry);
         final TestResourceHost host = new TestResourceHost();
 
-        final int tint = BlurProps.packRgba(30, 90, 200, 140);
+        final int tint = Rgba.pack(30, 90, 200, 140);
         final TestScene f1 = blurScene(
                 1L, BlurMaterial.REGULAR, 1.0f, true, tint, 14.0f, NvTables.Values.CornerCurve.CONTINUOUS);
         renderer.apply(f1.reader(), host);
@@ -128,7 +129,7 @@ public class NvBlurAndroidComponentTest {
         final NvSceneRenderer renderer = new NvSceneRenderer(context, root, 1.0f, registry);
         final TestResourceHost host = new TestResourceHost();
 
-        final int tint = BlurProps.packRgba(20, 120, 180, 128);
+        final int tint = Rgba.pack(20, 120, 180, 128);
         final TestScene f1 = blurScene(
                 1L, BlurMaterial.THICK, 1.0f, true, tint, 12.0f, NvTables.Values.CornerCurve.CIRCULAR);
         renderer.apply(f1.reader(), host);

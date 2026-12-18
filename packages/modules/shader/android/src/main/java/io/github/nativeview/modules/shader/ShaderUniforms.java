@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.shader;
 
+import io.github.nativeview.host.Rgba;
+import io.github.nativeview.host.WireCodec;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.modules.shader.generated.NvShaderPolicy;
@@ -55,13 +57,9 @@ public final class ShaderUniforms {
         return true;
     }
 
-    /** Packs 8-bit sRGB channels into wire {@code ColorRgba} little-endian {@code u32}. */
-    public static int packRgba(int r, int g, int b, int a) {
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
-    }
 
     public static int packRgb(int r, int g, int b) {
-        return packRgba(r, g, b, 255);
+        return Rgba.pack(r, g, b, 255);
     }
 
     /** Zero-allocation visitor receiving decoded uniform entries from {@link View#forEach}. */
@@ -101,15 +99,11 @@ public final class ShaderUniforms {
         }
 
         public static View tryDecode(ByteBuffer src) {
-            if (src == null) return null;
-            final int len = src.remaining();
-            final byte[] copy = new byte[len];
-            src.duplicate().get(copy);
-            return tryDecode(copy, 0, len);
+            return tryDecode(ShaderUniforms.remainingBytes(src));
         }
 
         public int size() {
-            return readU32(bytes, offset + 8);
+            return WireCodec.getU32(bytes, offset + 8);
         }
 
         public boolean isEmpty() {
@@ -117,7 +111,7 @@ public final class ShaderUniforms {
         }
 
         public long contentHash() {
-            return readU64(bytes, offset);
+            return WireCodec.getU64(bytes, offset);
         }
 
         public byte[] bytes() {
@@ -130,12 +124,12 @@ public final class ShaderUniforms {
             int pos = 3;
             for (int i = 0; i < count; i++) {
                 final int base = offset + (pos << 2);
-                final long hash = readU64(bytes, base);
-                final int tag = readU32(bytes, base + 8);
+                final long hash = WireCodec.getU64(bytes, base);
+                final int tag = WireCodec.getU32(bytes, base + 8);
                 final int valPos = pos + 3;
                 final int valWords = valueWordCount(tag);
                 final int nameLenPos = valPos + valWords;
-                final int nameLen = readU32(bytes, offset + (nameLenPos << 2));
+                final int nameLen = WireCodec.getU32(bytes, offset + (nameLenPos << 2));
                 final int nameOff = offset + ((nameLenPos + 1) << 2);
                 final String name = new String(bytes, nameOff, nameLen, StandardCharsets.US_ASCII);
                 final int vb = offset + (valPos << 2);
@@ -143,26 +137,26 @@ public final class ShaderUniforms {
                 int intOrRgba = 0;
                 switch (tag) {
                     case TAG_FLOAT:
-                        f0 = Float.intBitsToFloat(readU32(bytes, vb));
+                        f0 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb));
                         break;
                     case TAG_VEC2:
-                        f0 = Float.intBitsToFloat(readU32(bytes, vb));
-                        f1 = Float.intBitsToFloat(readU32(bytes, vb + 4));
+                        f0 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb));
+                        f1 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb + 4));
                         break;
                     case TAG_VEC3:
-                        f0 = Float.intBitsToFloat(readU32(bytes, vb));
-                        f1 = Float.intBitsToFloat(readU32(bytes, vb + 4));
-                        f2 = Float.intBitsToFloat(readU32(bytes, vb + 8));
+                        f0 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb));
+                        f1 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb + 4));
+                        f2 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb + 8));
                         break;
                     case TAG_VEC4:
-                        f0 = Float.intBitsToFloat(readU32(bytes, vb));
-                        f1 = Float.intBitsToFloat(readU32(bytes, vb + 4));
-                        f2 = Float.intBitsToFloat(readU32(bytes, vb + 8));
-                        f3 = Float.intBitsToFloat(readU32(bytes, vb + 12));
+                        f0 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb));
+                        f1 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb + 4));
+                        f2 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb + 8));
+                        f3 = Float.intBitsToFloat(WireCodec.getU32(bytes, vb + 12));
                         break;
                     case TAG_COLOR:
                     case TAG_INT:
-                        intOrRgba = readU32(bytes, vb);
+                        intOrRgba = WireCodec.getU32(bytes, vb);
                         break;
                     default:
                         break;
@@ -178,11 +172,11 @@ public final class ShaderUniforms {
             int pos = 3;
             for (int i = 0; i < count; i++) {
                 final int base = offset + (pos << 2);
-                final long hash = readU64(bytes, base);
-                final int tag = readU32(bytes, base + 8);
+                final long hash = WireCodec.getU64(bytes, base);
+                final int tag = WireCodec.getU32(bytes, base + 8);
                 final int valWords = valueWordCount(tag);
                 final int nameLenPos = pos + 3 + valWords;
-                final int nameLen = readU32(bytes, offset + (nameLenPos << 2));
+                final int nameLen = WireCodec.getU32(bytes, offset + (nameLenPos << 2));
                 final int nameOff = offset + ((nameLenPos + 1) << 2);
                 pos = nameLenPos + 1 + ((nameLen + 3) >>> 2);
 
@@ -202,42 +196,42 @@ public final class ShaderUniforms {
 
         public float floatByHashOr(long hash, float def) {
             final int base = findEntryByteOffset(hash, null);
-            if (base < 0 || readU32(bytes, base + 8) != TAG_FLOAT) return def;
-            return Float.intBitsToFloat(readU32(bytes, base + 12));
+            if (base < 0 || WireCodec.getU32(bytes, base + 8) != TAG_FLOAT) return def;
+            return Float.intBitsToFloat(WireCodec.getU32(bytes, base + 12));
         }
 
         public int intByHashOr(long hash, int def) {
             final int base = findEntryByteOffset(hash, null);
-            if (base < 0 || readU32(bytes, base + 8) != TAG_INT) return def;
-            return readU32(bytes, base + 12);
+            if (base < 0 || WireCodec.getU32(bytes, base + 8) != TAG_INT) return def;
+            return WireCodec.getU32(bytes, base + 12);
         }
 
         public void vec2ByHashOr(long hash, float[] out, float defX, float defY) {
             final int base = findEntryByteOffset(hash, null);
-            if (base < 0 || readU32(bytes, base + 8) != TAG_VEC2) {
+            if (base < 0 || WireCodec.getU32(bytes, base + 8) != TAG_VEC2) {
                 out[0] = defX;
                 out[1] = defY;
                 return;
             }
-            out[0] = Float.intBitsToFloat(readU32(bytes, base + 12));
-            out[1] = Float.intBitsToFloat(readU32(bytes, base + 16));
+            out[0] = Float.intBitsToFloat(WireCodec.getU32(bytes, base + 12));
+            out[1] = Float.intBitsToFloat(WireCodec.getU32(bytes, base + 16));
         }
 
         /** Reads a {@link #TAG_COLOR} or {@link #TAG_VEC4} uniform into {@code out[0..3]}, else writes {@code defaultRgba}. */
         public void rgbaByHashOr(long hash, float[] out, int defaultRgba) {
             final int base = findEntryByteOffset(hash, null);
             if (base >= 0) {
-                final int tag = readU32(bytes, base + 8);
+                final int tag = WireCodec.getU32(bytes, base + 8);
                 if (tag == TAG_COLOR) {
-                    final int c = readU32(bytes, base + 12);
+                    final int c = WireCodec.getU32(bytes, base + 12);
                     unpackRgbaF32(c, out);
                     return;
                 }
                 if (tag == TAG_VEC4) {
-                    out[0] = Float.intBitsToFloat(readU32(bytes, base + 12));
-                    out[1] = Float.intBitsToFloat(readU32(bytes, base + 16));
-                    out[2] = Float.intBitsToFloat(readU32(bytes, base + 20));
-                    out[3] = Float.intBitsToFloat(readU32(bytes, base + 24));
+                    out[0] = Float.intBitsToFloat(WireCodec.getU32(bytes, base + 12));
+                    out[1] = Float.intBitsToFloat(WireCodec.getU32(bytes, base + 16));
+                    out[2] = Float.intBitsToFloat(WireCodec.getU32(bytes, base + 20));
+                    out[3] = Float.intBitsToFloat(WireCodec.getU32(bytes, base + 24));
                     return;
                 }
             }
@@ -251,7 +245,7 @@ public final class ShaderUniforms {
             return false;
         }
         final int wordCount = length >>> 2;
-        final int count = readU32(bytes, offset + 8);
+        final int count = WireCodec.getU32(bytes, offset + 8);
         if (count < 0 || count > MAX_UNIFORMS) {
             return false;
         }
@@ -264,8 +258,8 @@ public final class ShaderUniforms {
         for (int i = 0; i < count; i++) {
             if (pos + 3 > wordCount) return false;
             final int base = offset + (pos << 2);
-            final long hash = readU64(bytes, base);
-            final int tag = readU32(bytes, base + 8);
+            final long hash = WireCodec.getU64(bytes, base);
+            final int tag = WireCodec.getU32(bytes, base + 8);
             pos += 3;
 
             final int valWords;
@@ -298,7 +292,7 @@ public final class ShaderUniforms {
             if (pos + valWords > wordCount) return false;
             if (isFloat) {
                 for (int k = 0; k < valWords; k++) {
-                    final int bits = readU32(bytes, offset + ((pos + k) << 2));
+                    final int bits = WireCodec.getU32(bytes, offset + ((pos + k) << 2));
                     if (!Float.isFinite(Float.intBitsToFloat(bits)) || bits == NEG_ZERO_BITS) {
                         return false;
                     }
@@ -307,7 +301,7 @@ public final class ShaderUniforms {
             pos += valWords;
 
             if (pos >= wordCount) return false;
-            final int nameLen = readU32(bytes, offset + (pos << 2));
+            final int nameLen = WireCodec.getU32(bytes, offset + (pos << 2));
             if (nameLen <= 0 || nameLen > MAX_NAME_BYTES) return false;
             final int paddedWords = (nameLen + 3) >>> 2;
             pos += 1;
@@ -337,7 +331,7 @@ public final class ShaderUniforms {
         }
 
         if (pos != wordCount) return false;
-        final long storedHash = readU64(bytes, offset);
+        final long storedHash = WireCodec.getU64(bytes, offset);
         final long expectedHash = Xxh64.hash(bytes, offset + 8, length - 8, KIND.value());
         return storedHash == expectedHash;
     }
@@ -386,7 +380,7 @@ public final class ShaderUniforms {
         }
 
         public Builder setColor(String name, int r, int g, int b, int a) {
-            return setColor(name, packRgba(r, g, b, a));
+            return setColor(name, Rgba.pack(r, g, b, a));
         }
 
         public Builder setInt(String name, int value) {
@@ -522,14 +516,11 @@ public final class ShaderUniforms {
         return true;
     }
 
-    static int readU32(byte[] b, int off) {
-        return (b[off] & 0xFF)
-                | ((b[off + 1] & 0xFF) << 8)
-                | ((b[off + 2] & 0xFF) << 16)
-                | ((b[off + 3] & 0xFF) << 24);
-    }
-
-    static long readU64(byte[] b, int off) {
-        return (readU32(b, off) & 0xFFFFFFFFL) | ((long) readU32(b, off + 4) << 32);
+    /** Copies the remaining bytes of {@code src} (position untouched), or {@code null} for {@code null}. */
+    static byte[] remainingBytes(ByteBuffer src) {
+        if (src == null) return null;
+        final byte[] copy = new byte[src.remaining()];
+        src.duplicate().get(copy);
+        return copy;
     }
 }

@@ -119,7 +119,7 @@ final class ColorPickerDialogBuilder {
                 sw.setOnClickListener(v -> {
                     final int a = supportsAlpha ? Rgba.a(current[0]) : 255;
                     final int next = ColorPickerModel.normalizeAlpha(
-                            ColorPickerModel.packRgba(Rgba.r(preset), Rgba.g(preset), Rgba.b(preset), a),
+                            Rgba.pack(Rgba.r(preset), Rgba.g(preset), Rgba.b(preset), a),
                             supportsAlpha);
                     if (next == current[0]) return;
                     current[0] = next;
@@ -194,7 +194,7 @@ final class ColorPickerDialogBuilder {
                     final int b = channelIdx == 2 ? progress : Rgba.b(current[0]);
                     final int a = supportsAlpha ? (channelIdx == 3 ? progress : Rgba.a(current[0])) : 255;
                     final int next = ColorPickerModel.normalizeAlpha(
-                            ColorPickerModel.packRgba(r, g, b, a), supportsAlpha);
+                            Rgba.pack(r, g, b, a), supportsAlpha);
                     if (next == current[0]) return;
                     current[0] = next;
                     refreshPreview.run();

@@ -147,7 +147,7 @@ public final class BinWriter {
         // An open container's length field still holds 0; a closed one holds its payload (>= 4).
         final boolean valid = (int) (mark >>> 32) == generation && pos >= 1 && pos <= len - 8
                 && (buf[pos - 1] == BinTag.ARRAY.code() || buf[pos - 1] == BinTag.MAP.code())
-                && Xxh64.read32(buf, pos) == 0;
+                && WireCodec.getU32(buf, pos) == 0;
         if (!valid) throw new BinCodecException(BinCodecException.Kind.INVALID_MARK, "mark 0x" + Long.toHexString(mark) + " of " + len);
         WireCodec.putU32(buf, pos, len - pos - 4);
     }

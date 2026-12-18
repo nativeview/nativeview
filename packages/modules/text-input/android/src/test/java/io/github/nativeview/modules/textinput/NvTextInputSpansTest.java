@@ -1,6 +1,6 @@
 package io.github.nativeview.modules.textinput;
 
-import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.modules.textinput.NvTextInputSpans.Span;
 import io.github.nativeview.modules.textinput.generated.NvTextInputSpansPolicy;
@@ -57,8 +57,8 @@ final class NvTextInputSpansTest {
         // span 0: 0..4, bg=rgba(0xAA,0xBB,0xCC,0x40), monospace
         // span 1: 4..10, weight=700, strikethrough
         // span 2: 10..15, color=rgba(0x11,0x22,0x33,0xFF), weight=1000, italic|underline
-        final int bg0 = NvTextInputSpans.packRgba(0xAA, 0xBB, 0xCC, 0x40);
-        final int fg2 = NvTextInputSpans.packRgba(0x11, 0x22, 0x33, 0xFF);
+        final int bg0 = Rgba.pack(0xAA, 0xBB, 0xCC, 0x40);
+        final int fg2 = Rgba.pack(0x11, 0x22, 0x33, 0xFF);
         final byte[] rustWire = rawWordsWithValidHash(
                 3, 0, 0,
                 0, 4, 0, bg0, NvTextInputSpans.FLAG_MONOSPACE << 16,
@@ -177,7 +177,7 @@ final class NvTextInputSpansTest {
 
     @Test
     void decodesByteBuffersWithBoundsValidationAndZeroCopyHeapOffset() {
-        final int blue = NvTextInputSpans.packRgba(37, 99, 235, 255);
+        final int blue = Rgba.pack(37, 99, 235, 255);
         final byte[] payload = NvTextInputSpans.encode(Collections.singletonList(
                 new Span(0, 5, blue, 0, 700, NvTextInputSpans.FLAG_ITALIC)
         ));

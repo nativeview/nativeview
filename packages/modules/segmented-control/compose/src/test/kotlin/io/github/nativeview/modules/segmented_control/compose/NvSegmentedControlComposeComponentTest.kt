@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.segmented_control.compose
 
+import io.github.nativeview.host.OptionList
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -170,9 +171,9 @@ class NvSegmentedControlComposeComponentTest {
     fun rendersSingleChoiceSegmentedButtonsEmitsChangeSkipsNoOpAndDisabled() {
         val optBytes = SegmentedControlModel.encodeOptions(
             listOf(
-                SegmentedControlModel.Option("day", "Day", false),
-                SegmentedControlModel.Option("week", "Week", true),
-                SegmentedControlModel.Option("month", "Month", false),
+                OptionList.Option("day", "Day", false),
+                OptionList.Option("week", "Week", true),
+                OptionList.Option("month", "Month", false),
             ),
         )!!
         val resMap = mapOf(
@@ -184,14 +185,14 @@ class NvSegmentedControlComposeComponentTest {
 
         val peOptBytes = SegmentedControlModel.encodeOptions(
             listOf(
-                SegmentedControlModel.Option("p1", "PeOne", false),
-                SegmentedControlModel.Option("p2", "PeTwo", false),
+                OptionList.Option("p1", "PeOne", false),
+                OptionList.Option("p2", "PeTwo", false),
             ),
         )!!
         val unselOptBytes = SegmentedControlModel.encodeOptions(
             listOf(
-                SegmentedControlModel.Option("u1", "UnselA", false),
-                SegmentedControlModel.Option("u2", "UnselB", false),
+                OptionList.Option("u1", "UnselA", false),
+                OptionList.Option("u2", "UnselB", false),
             ),
         )!!
         val fullRes = resMap + mapOf(

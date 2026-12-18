@@ -1,13 +1,11 @@
 package io.github.nativeview.modules.segmented_control;
 
+import io.github.nativeview.host.OptionList;
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -15,6 +13,8 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -31,9 +31,7 @@ import io.github.nativeview.modules.segmented_control.generated.NvSegmentedContr
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Zero-AndroidX pluggable Android Views {@link NvAndroidNativeViewComponent} for
@@ -44,23 +42,18 @@ import java.util.Map;
  * {@code setFocusableInTouchMode(false)}, and {@link AccessibilityNodeInfo} radio/checked
  * metadata; or a child-hosting {@link FrameLayout} (subtag {@code 1}) when visual children exist.
  */
-public final class NvSegmentedControlAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvSegmentedControlAndroidComponent extends NvStatefulViewComponent<NvSegmentedControlAndroidComponent.NodeState> {
     static final int SUBTAG_CONTROL = 0;
     static final int SUBTAG_CONTAINER = 1;
 
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final NativeLeafMeasurer nativeMeasurer = new NativeLeafMeasurer(SegmentedControlModel.defaultHeightDp());
     private final SegmentRow probe = new SegmentRow();
-    private int reconcileDepth;
 
     @Override public Key64 tableKey() { return NvSegmentedControlTables.SegmentedControl.KEY; }
 
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
-        final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return SegmentedControlModel.hasVisualChildren(scene, nodeIndex, layout)
-                ? SUBTAG_CONTAINER : SUBTAG_CONTROL;
+        return controlSubtag(scene, nodeIndex, SUBTAG_CONTROL, SUBTAG_CONTAINER);
     }
 
     @Override public ViewGroup childContainer(View view) { return view instanceof FrameLayout ? (FrameLayout) view : null; }
@@ -83,9 +76,6 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                 outWh);
     }
 
-    @Override public void onReconcileStart() { reconcileDepth++; }
-    @Override public void onReconcileEnd() { if (reconcileDepth > 0) reconcileDepth--; }
-
     @Override
     public View mount(
             Context context,
@@ -95,7 +85,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final LinearLayout row;
         if (subtag == SUBTAG_CONTAINER) {
@@ -106,8 +96,8 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             view = row;
         }
 
-        final NodeState state = new NodeState(context, view, row, subtag, host, d);
-        states.put(nodeId, state);
+        final NodeState state = new NodeState(view, row, subtag, host, d);
+        track(nodeId, state);
 
         if (row != null) {
             row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -133,57 +123,27 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             row.addOnLayoutChangeListener(state.layoutListener);
         }
 
-        view.setOnFocusChangeListener((v, hasFocus) -> onChildOrRowFocusChanged(state, nodeId, hasFocus));
+        view.setOnFocusChangeListener((v, hasFocus) -> onFocusWithinChanged(state, nodeId, hasFocus));
 
         applyRow(state, nodeId, scene, table, host, d);
         return view;
     }
 
+
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
+    protected void detachUntracked(View view) {
+        view.setOnFocusChangeListener(null);
     }
 
     @Override
-    public void onDirtyResource(
-            int resourceId, SceneReader scene, TableReader table, FrameHost host, float density) {
-        if (resourceId == 0) return;
-        final float d = sanitizeDensity(density);
-        for (Map.Entry<Integer, NodeState> entry : states.entrySet()) {
-            final NodeState state = entry.getValue();
-            if (state.lastOptionsResId == resourceId) {
-                state.optionsLoaded = false;
-                applyRow(state, entry.getKey(), scene, table, host, d);
-            }
-        }
+    protected boolean invalidateResource(NodeState st, int resourceId) {
+        if (st.lastOptionsResId != resourceId) return false;
+        st.optionsLoaded = false;
+        return true;
     }
 
     @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) state.detach();
-        states.clear();
-    }
-
-    private void applyRow(
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -223,7 +183,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                     hasExplicitOpacity = true;
                     visOpacity = rawOp;
                 }
-                explicitZeroRadius = SegmentedControlModel.isExplicitZeroRadius(
+                explicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                         tables.visual, vr, Rgba.a(visBg) > 0, visBorderWidth > 0f, hasExplicitOpacity);
             }
         }
@@ -234,7 +194,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
 
         if (st.subtag == SUBTAG_CONTAINER || st.row == null) {
-            applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+            NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
             if (!hasExplicitOpacity) {
                 final float containerAlpha = enabled ? 1f : SegmentedControlModel.DISABLED_OPACITY;
                 if (view.getAlpha() != containerAlpha) view.setAlpha(containerAlpha);
@@ -253,12 +213,12 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         if (!st.optionsLoaded || resId != st.lastOptionsResId || (resId != 0 && scene.isResourceDirty(resId))) {
             st.lastOptionsResId = resId;
             st.optionsLoaded = true;
-            List<SegmentedControlModel.Option> decoded = Collections.emptyList();
+            List<OptionList.Option> decoded = Collections.emptyList();
             if (resId != 0 && host != null) {
                 final ByteBuffer bytes = host.resource(resId);
                 if (bytes != null
                         && NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND.equals(host.resourceKind())) {
-                    final List<SegmentedControlModel.Option> parsed = SegmentedControlModel.decodeOptions(bytes);
+                    final List<OptionList.Option> parsed = SegmentedControlModel.decodeOptions(bytes);
                     if (parsed != null) decoded = parsed;
                 }
             }
@@ -272,7 +232,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         final int rawSel = model.selectedIndex();
         st.selectedIndex = (rawSel >= 0 && rawSel < count) ? rawSel : -1;
 
-        final boolean dark = resolveDarkScheme(scene, nodeIndex, row.getContext());
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, row.getContext());
         final int trackRgba = Rgba.a(visBg) > 0 ? visBg : SegmentedControlModel.trackRgba(dark);
         final int trackArgb = Rgba.toArgb(trackRgba);
         final boolean hasExplicitBorder = visBorderWidth > 0f && Rgba.a(visBorderColor) > 0;
@@ -289,7 +249,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         final int selectedTextArgb = model.hasTint()
                 ? Rgba.toArgb(SegmentedControlModel.contrastingTextRgba(model.tintRgba(), trackRgba))
                 : unselectedTextArgb;
-        final float fontSizeSp = resolveFontSizeSp(scene, nodeIndex);
+        final float fontSizeSp = SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 13f);
 
         final float outerRadiusDp;
         final float pillRadiusDp;
@@ -318,7 +278,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                 ? visOpacity
                 : (enabled ? 1f : SegmentedControlModel.DISABLED_OPACITY);
         if (row.getAlpha() != alpha) row.setAlpha(alpha);
-        applyFallbackContentDescription(st, row, scene, nodeIndex, model.label());
+        st.applyFallbackLabel(row, scene, tables, nodeIndex, model.label());
 
         syncSegmentButtons(
                 st,
@@ -372,19 +332,19 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                 }
             });
             btn.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || st.effectiveDisabled || isSubtreeDisabled(v)
+                if (reconcileDepth != 0 || st.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)
                         || segIdx < 0 || segIdx >= st.options.size()
                         || st.options.get(segIdx).disabled() || segIdx == st.selectedIndex) return;
                 dispatchChange(st, nodeId, segIdx);
             });
-            btn.setOnFocusChangeListener((v, hasFocus) -> onChildOrRowFocusChanged(st, nodeId, hasFocus));
+            btn.setOnFocusChangeListener((v, hasFocus) -> onFocusWithinChanged(st, nodeId, hasFocus));
             row.addView(btn, SegmentRow.buttonLayout());
             st.buttons.add(btn);
             st.pillDrawables.add(pill);
         }
 
         for (int i = 0; i < count; i++) {
-            final SegmentedControlModel.Option opt = st.options.get(i);
+            final OptionList.Option opt = st.options.get(i);
             final Button btn = st.buttons.get(i);
             final GradientDrawable pill = st.pillDrawables.get(i);
             final boolean selected = i == st.selectedIndex;
@@ -394,7 +354,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             btn.setClickable(segEnabled);
             btn.setSelected(selected);
             btn.setLayoutDirection(layoutDir);
-            applyFocusable(btn, segEnabled);
+            NvControlViews.applyFocusable(btn, segEnabled);
             SegmentRow.styleButton(btn, opt.label(), fontSizeSp, selected, density);
 
             int fgArgb = selected ? selectedTextArgb : unselectedTextArgb;
@@ -409,17 +369,6 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                 btn.setBackground(pill);
             }
         }
-    }
-
-    private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
-        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
-        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
-        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
-        return ctx != null
-                && ctx.getResources() != null
-                && ctx.getResources().getConfiguration() != null
-                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
     }
 
     private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
@@ -437,70 +386,13 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         return SegmentedControlModel.textRgba(dark);
     }
 
-    private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
-                final float sz = SceneSemantics.finite(
-                        tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 0f);
-                if (sz > 0f) return sz;
-            }
-        }
-        return 13f;
-    }
-
-    private void applyFallbackContentDescription(
-            NodeState st, View view, SceneReader scene, int nodeIndex, String label) {
-        final boolean hasA11yLabel = tables.accessibility != null
-                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
-                && !scene.text(
-                                tables.accessibility,
-                                scene.rowOf(tables.accessibility, nodeIndex),
-                                NvTables.Accessibility.LABEL)
-                        .isEmpty();
-        if (hasA11yLabel) {
-            st.appliedFallbackLabel = false;
-        } else if (!label.isEmpty()) {
-            final CharSequence curDesc = view.getContentDescription();
-            if (curDesc == null || st.appliedFallbackLabel) {
-                if (curDesc == null || !label.contentEquals(curDesc)) {
-                    view.setContentDescription(label);
-                }
-                st.appliedFallbackLabel = true;
-            }
-        } else if (st.appliedFallbackLabel) {
-            view.setContentDescription(null);
-            st.appliedFallbackLabel = false;
-        }
-    }
-
-    private void onChildOrRowFocusChanged(NodeState st, int nodeId, boolean gained) {
-        if (reconcileDepth != 0 || st.host == null) return;
-        if (gained) {
-            st.cancelPendingBlurCheck();
-            if (!st.hasFocus && st.view.isEnabled() && !st.effectiveDisabled && !isSubtreeDisabled(st.view)) {
-                st.hasFocus = true;
-                st.host.send(r -> r.focus(nodeId, nowUs()));
-            }
-        } else if (st.hasFocus) {
-            st.scheduleBlurCheck(() -> {
-                if (reconcileDepth != 0 || st.host == null || !st.hasFocus) return;
-                final boolean stillFocused = st.row != null ? st.row.hasFocus() : st.view.hasFocus();
-                if (!stillFocused) {
-                    st.hasFocus = false;
-                    st.host.send(r -> r.blur(nodeId, nowUs()));
-                }
-            });
-        }
-    }
-
     private static void dispatchChange(NodeState state, int nodeId, int segIndex) {
         if (state.host == null) return;
         final int encoded = SegmentedControlModel.encodeSegmentIndex(segIndex);
         state.host.send(r -> r.tableEvent(
                 NvSegmentedControlTables.SegmentedControl.KEY,
                 NvSegmentedControlTables.SegmentedControl.Event.CHANGE,
-                nodeId, nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
+                nodeId, NvControlViews.nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
     }
 
     private static void applyGeometryClamp(NodeState st) {
@@ -516,82 +408,30 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         }
     }
 
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
-    }
-
-    private static float sanitizeDensity(float density) { return Float.isFinite(density) && density > 0f ? density : 1f; }
-    private static long nowUs() { return System.nanoTime() / 1000L; }
-
-    private static final class NodeState {
-        final Context context;
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final LinearLayout row;
         final int subtag;
         final GradientDrawable trackBackground = new GradientDrawable();
         final List<Button> buttons = new ArrayList<>();
         final List<GradientDrawable> pillDrawables = new ArrayList<>();
         View.OnLayoutChangeListener layoutListener;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
         float resolvedOuterRadiusDp;
         float resolvedPillRadiusDp;
-        List<SegmentedControlModel.Option> options = Collections.emptyList();
+        List<OptionList.Option> options = Collections.emptyList();
         int lastOptionsResId;
         boolean optionsLoaded;
         int selectedIndex = -1;
-        boolean effectiveDisabled;
-        boolean hasFocus;
-        Runnable pendingBlurCheck;
-        boolean appliedFallbackLabel;
         boolean trackStyled;
         int lastLayoutDirection = -1;
 
-        NodeState(Context context, View view, LinearLayout row, int subtag, FrameHost host, float density) {
-            this.context = context;
-            this.view = view;
+        NodeState(View view, LinearLayout row, int subtag, FrameHost host, float density) {
+            super(view, host, density);
             this.row = row;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
-        void scheduleBlurCheck(Runnable check) {
-            cancelPendingBlurCheck();
-            pendingBlurCheck = () -> {
-                pendingBlurCheck = null;
-                check.run();
-            };
-            view.post(pendingBlurCheck);
-        }
-
-        void cancelPendingBlurCheck() {
-            if (pendingBlurCheck != null) {
-                view.removeCallbacks(pendingBlurCheck);
-                pendingBlurCheck = null;
-            }
-        }
-
-        void detach() {
+        @Override
+        public void detach() {
             cancelPendingBlurCheck();
             if (row != null && layoutListener != null) {
                 row.removeOnLayoutChangeListener(layoutListener);

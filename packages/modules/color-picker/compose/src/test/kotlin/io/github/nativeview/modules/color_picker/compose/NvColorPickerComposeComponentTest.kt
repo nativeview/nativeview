@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.color_picker.compose
 
+import io.github.nativeview.host.Rgba
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -117,7 +118,7 @@ class NvColorPickerComposeComponentTest {
 
     @Test
     fun opensDialogTogglesAlphaSliderEmitsChangeAndCommitAndHonorsDisabled() {
-        val translucentBlue = ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x80)
+        val translucentBlue = Rgba.pack(0x25, 0x63, 0xEB, 0x80)
         val scene = TestScene(capacity = 12, frameId = 1L)
             .node(2, 1, 0f, 0f, 140f, 36f)
             .node(3, 1, 0f, 44f, 140f, 36f)
@@ -178,7 +179,7 @@ class NvColorPickerComposeComponentTest {
         assertEquals(ColorPickerModel.PRESET_SWATCHES[0], host.events[0].colorWord)
 
         // External controlled color update while dialog is open syncs draft before OK commit.
-        val externalGreen = ColorPickerModel.packRgba(0x10, 0xB9, 0x81, 0xFF)
+        val externalGreen = Rgba.pack(0x10, 0xB9, 0x81, 0xFF)
         tbl.set(2, NvColorPickerTables.ColorPicker.VALUE, externalGreen)
         host.render()
         compose.waitForIdle()
@@ -203,7 +204,7 @@ class NvColorPickerComposeComponentTest {
         compose.onNodeWithTag("cp-slider-A").assertIsDisplayed()
         compose.onNodeWithTag("cp-preset-0").performClick()
         compose.waitForIdle()
-        val expectedAlphaRed = ColorPickerModel.packRgba(0xDC, 0x26, 0x26, 0x80)
+        val expectedAlphaRed = Rgba.pack(0xDC, 0x26, 0x26, 0x80)
         assertEquals(1, host.events.size)
         assertEquals(expectedAlphaRed, host.events[0].colorWord)
         compose.onNodeWithText("OK").performClick()

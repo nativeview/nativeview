@@ -2,9 +2,7 @@ package io.github.nativeview.modules.stepper;
 
 import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.SceneReader;
-import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
-import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.stepper.generated.NvStepperPolicy;
 import io.github.nativeview.modules.stepper.generated.NvStepperTables;
 
@@ -212,7 +210,6 @@ public final class StepperModel {
 
     /** Resolves intrinsic leaf content-box size for standalone {@code nv.stepper}. */
     public static boolean measureLeaf(LeafMeasure.Input in, float[] outWh) {
-        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
         return LeafMeasure.clampedBox(in, defaultWidthDp(), defaultHeightDp(), minWidthDp(), outWh);
     }
 
@@ -240,50 +237,6 @@ public final class StepperModel {
                 label != null ? label : "",
                 hasTint,
                 tintRgba);
-    }
-
-    public static boolean hasVisualChildren(SceneReader scene, int nodeIndex, TableReader layoutTable) {
-        if (scene == null || nodeIndex <= 0) return false;
-        final int count = scene.childCount(nodeIndex);
-        for (int k = 0; k < count; k++) {
-            final int childId = scene.childId(nodeIndex, k);
-            final int childIdx = scene.resolve(childId);
-            if (childIdx <= 0 || !scene.isLive(childIdx)) continue;
-            if (isNonVisualChild(scene, childIdx, layoutTable)) continue;
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isNonVisualChild(SceneReader scene, int childIdx, TableReader layoutTable) {
-        if (scene.isInline(childIdx) || SceneSemantics.isHoisted(scene, childIdx)) return true;
-        if (SceneSemantics.displayNone(scene, childIdx)) return true;
-        if (layoutTable != null) {
-            final int layoutRow = scene.rowOf(layoutTable, childIdx);
-            if (layoutRow >= 0
-                    && layoutTable.u32(layoutRow, NvTables.Layout.DISPLAY) == NvTables.Values.Display.NONE) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static boolean isExplicitZeroRadius(
-            TableReader visual, int vr, boolean hasBg, boolean hasBorder, boolean hasOpacity) {
-        if (visual == null || vr < 0) return false;
-        final float r = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f);
-        if (r != 0f) return false;
-        return !hasBg
-                && visual.u32(vr, NvTables.Visual.BACKGROUND_FILL) == 0
-                && !hasBorder
-                && !hasOpacity
-                && !visual.isPresent(vr, NvTables.Visual.Z_INDEX)
-                && visual.u32(vr, NvTables.Visual.BOX_SHADOWS) == 0
-                && SceneSemantics.finite(visual.f32(vr, NvTables.Visual.OUTLINE_WIDTH), 0f) <= 0f
-                && visual.u32(vr, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.INHERIT
-                && visual.u32(vr, NvTables.Visual.OVERFLOW_X) == NvTables.Values.Overflow.VISIBLE
-                && visual.u32(vr, NvTables.Visual.OVERFLOW_Y) == NvTables.Values.Overflow.VISIBLE
-                && visual.u32(vr, NvTables.Visual.COLOR_SCHEME) == NvTables.Values.ColorSchemeHint.AUTO;
     }
 
     public float value() { return value; }

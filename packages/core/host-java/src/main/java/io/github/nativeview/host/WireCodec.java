@@ -30,6 +30,16 @@ public final class WireCodec {
         buf[at + 3] = (byte) (v >>> 24);
     }
 
+    /** Loads the little-endian {@code u32} bits at {@code buf[at..at + 4]}: the one u32 load of every Java codec. */
+    public static int getU32(byte[] buf, int at) {
+        return (buf[at] & 0xFF) | (buf[at + 1] & 0xFF) << 8 | (buf[at + 2] & 0xFF) << 16 | (buf[at + 3] & 0xFF) << 24;
+    }
+
+    /** Loads the little-endian {@code u64} bits at {@code buf[at..at + 8]}. */
+    public static long getU64(byte[] buf, int at) {
+        return (getU32(buf, at) & 0xFFFFFFFFL) | ((long) getU32(buf, at + 4) << 32);
+    }
+
     /** Signed status codes of Direct-First Hybrid FFI (Rust {@code NvModStatus}, {@code #[repr(i32)]}). */
     public enum ModStatus {
         OK(0),

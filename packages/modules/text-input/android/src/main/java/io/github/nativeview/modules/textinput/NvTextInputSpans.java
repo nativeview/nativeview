@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.textinput;
 
+import io.github.nativeview.host.WireCodec;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.modules.textinput.generated.NvTextInputSpansPolicy;
@@ -189,10 +190,6 @@ public final class NvTextInputSpans {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    /** Packs 8-bit sRGB channels into wire little-endian RGBA {@code u32}. */
-    public static int packRgba(int r, int g, int b, int a) {
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
-    }
 
     /** Decodes and validates a {@code nv.res.text_input_spans} byte array, or returns {@code null} if invalid. */
     public static NvTextInputSpans decode(byte[] bytes) {
@@ -222,7 +219,7 @@ public final class NvTextInputSpans {
             return null;
         }
         final int wordCount = length >>> 2;
-        final int count = readU32(bytes, offset);
+        final int count = WireCodec.getU32(bytes, offset);
         if (count < 0 || count > MAX_SPANS) {
             return null;
         }
@@ -231,16 +228,16 @@ public final class NvTextInputSpans {
             return null;
         }
 
-        final long storedHash = readU64(bytes, offset + 4);
+        final long storedHash = WireCodec.getU64(bytes, offset + 4);
         final Span[] decoded = count == 0 ? EMPTY_SPANS : new Span[count];
         int prevEnd = 0;
         for (int i = 0; i < count; i++) {
             final int base = offset + ((HEADER_WORDS + i * ENTRY_WORDS) << 2);
-            final int startByte = readU32(bytes, base);
-            final int endByte = readU32(bytes, base + 4);
-            final int colorRgba = readU32(bytes, base + 8);
-            final int backgroundRgba = readU32(bytes, base + 12);
-            final int styleWord = readU32(bytes, base + 16);
+            final int startByte = WireCodec.getU32(bytes, base);
+            final int endByte = WireCodec.getU32(bytes, base + 4);
+            final int colorRgba = WireCodec.getU32(bytes, base + 8);
+            final int backgroundRgba = WireCodec.getU32(bytes, base + 12);
+            final int styleWord = WireCodec.getU32(bytes, base + 16);
             final int fontWeight = styleWord & 0xFFFF;
             final int flags = (styleWord >>> 16) & 0xFFFF;
             if (Integer.compareUnsigned(startByte, endByte) >= 0
@@ -289,19 +286,19 @@ public final class NvTextInputSpans {
 
         final int count = canonical.size();
         final byte[] out = new byte[(HEADER_WORDS + count * ENTRY_WORDS) << 2];
-        writeU32(out, 0, count);
+        WireCodec.putU32(out, 0, count);
         for (int i = 0; i < count; i++) {
             final Span s = canonical.get(i);
             final int base = (HEADER_WORDS + i * ENTRY_WORDS) << 2;
-            writeU32(out, base, s.startByte);
-            writeU32(out, base + 4, s.endByte);
-            writeU32(out, base + 8, s.colorRgba);
-            writeU32(out, base + 12, s.backgroundRgba);
-            writeU32(out, base + 16, (s.fontWeight & 0xFFFF) | ((s.flags & 0xFFFF) << 16));
+            WireCodec.putU32(out, base, s.startByte);
+            WireCodec.putU32(out, base + 4, s.endByte);
+            WireCodec.putU32(out, base + 8, s.colorRgba);
+            WireCodec.putU32(out, base + 12, s.backgroundRgba);
+            WireCodec.putU32(out, base + 16, (s.fontWeight & 0xFFFF) | ((s.flags & 0xFFFF) << 16));
         }
         final long hash = Xxh64.hash(out, 12, out.length - 12, KIND.value());
-        writeU32(out, 4, (int) hash);
-        writeU32(out, 8, (int) (hash >>> 32));
+        WireCodec.putU32(out, 4, (int) hash);
+        WireCodec.putU32(out, 8, (int) (hash >>> 32));
         return out;
     }
 
@@ -445,23 +442,5 @@ public final class NvTextInputSpans {
     @Override
     public int hashCode() {
         return 31 * Long.hashCode(contentHash) + Arrays.hashCode(spans);
-    }
-
-    private static int readU32(byte[] b, int off) {
-        return (b[off] & 0xFF)
-                | ((b[off + 1] & 0xFF) << 8)
-                | ((b[off + 2] & 0xFF) << 16)
-                | ((b[off + 3] & 0xFF) << 24);
-    }
-
-    private static long readU64(byte[] b, int off) {
-        return (readU32(b, off) & 0xFFFFFFFFL) | ((long) readU32(b, off + 4) << 32);
-    }
-
-    private static void writeU32(byte[] b, int off, int v) {
-        b[off] = (byte) v;
-        b[off + 1] = (byte) (v >>> 8);
-        b[off + 2] = (byte) (v >>> 16);
-        b[off + 3] = (byte) (v >>> 24);
     }
 }

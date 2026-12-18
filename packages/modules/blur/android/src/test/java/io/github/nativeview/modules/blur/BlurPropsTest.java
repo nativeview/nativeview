@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.blur;
 
+import io.github.nativeview.host.Rgba;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,12 +30,12 @@ final class BlurPropsTest {
 
     @Test
     void intensityAndCornerRadiusSanitizationMatchRustSpec() {
-        assertEquals(0.0f, BlurProps.sanitizeIntensity(-1.0f), 1e-4f);
-        assertEquals(0.5f, BlurProps.sanitizeIntensity(0.5f), 1e-4f);
-        assertEquals(1.0f, BlurProps.sanitizeIntensity(3.0f), 1e-4f);
-        assertEquals(1.0f, BlurProps.sanitizeIntensity(Float.NaN), 1e-4f);
-        assertEquals(1.0f, BlurProps.sanitizeIntensity(Float.POSITIVE_INFINITY), 1e-4f);
-        assertEquals(1.0f, BlurProps.sanitizeIntensity(Float.NEGATIVE_INFINITY), 1e-4f);
+        assertEquals(0.0f, BlurProps.sanitizeUnit(-1.0f), 1e-4f);
+        assertEquals(0.5f, BlurProps.sanitizeUnit(0.5f), 1e-4f);
+        assertEquals(1.0f, BlurProps.sanitizeUnit(3.0f), 1e-4f);
+        assertEquals(1.0f, BlurProps.sanitizeUnit(Float.NaN), 1e-4f);
+        assertEquals(1.0f, BlurProps.sanitizeUnit(Float.POSITIVE_INFINITY), 1e-4f);
+        assertEquals(1.0f, BlurProps.sanitizeUnit(Float.NEGATIVE_INFINITY), 1e-4f);
 
         assertEquals(12.0f, BlurProps.blurRadiusDp(BlurMaterial.THICK, 0.5f), 1e-4f);
         assertEquals(0.0f, BlurProps.blurRadiusDp(BlurMaterial.REGULAR, 0.0f), 1e-4f);
@@ -48,12 +49,12 @@ final class BlurPropsTest {
 
     @Test
     void zeroAlphaTintTreatedAsAbsentAndVisibilityGatesEffect() {
-        final int zeroAlpha = BlurProps.packRgba(255, 255, 255, 0);
+        final int zeroAlpha = Rgba.pack(255, 255, 255, 0);
         final BlurProps p1 = new BlurProps(BlurMaterial.REGULAR, 0.0f, true, zeroAlpha, 8.0f, false, 1.0f, true);
         assertEquals(0, p1.effectiveTintRgba());
         assertFalse(p1.hasEffect());
 
-        final int visibleTint = BlurProps.packRgba(20, 60, 120, 128);
+        final int visibleTint = Rgba.pack(20, 60, 120, 128);
         final BlurProps p2 = new BlurProps(BlurMaterial.REGULAR, 0.0f, true, visibleTint, 8.0f, false, 1.0f, true);
         assertEquals(visibleTint, p2.effectiveTintRgba());
         assertTrue(p2.hasEffect());

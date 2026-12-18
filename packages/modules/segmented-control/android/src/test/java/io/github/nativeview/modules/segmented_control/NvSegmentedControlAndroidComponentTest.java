@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.segmented_control;
 
+import io.github.nativeview.host.OptionList;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -128,10 +129,10 @@ public final class NvSegmentedControlAndroidComponentTest {
 
     @Test
     public void optionsCodecAndMeasureLeafEnforceValidationAndPolicyGeometry() {
-        final List<SegmentedControlModel.Option> items = Arrays.asList(
-                new SegmentedControlModel.Option("day", "Day", false),
-                new SegmentedControlModel.Option("week", "Week", true),
-                new SegmentedControlModel.Option("month", "Month", false));
+        final List<OptionList.Option> items = Arrays.asList(
+                new OptionList.Option("day", "Day", false),
+                new OptionList.Option("week", "Week", true),
+                new OptionList.Option("month", "Month", false));
         final byte[] encoded = SegmentedControlModel.encodeOptions(items);
         assertNotNull(encoded);
         assertEquals(items, SegmentedControlModel.decodeOptions(encoded));
@@ -147,11 +148,11 @@ public final class NvSegmentedControlAndroidComponentTest {
         badFlags[4] = 0x02;
         assertNull(SegmentedControlModel.decodeOptions(badFlags));
         final byte[] badPad = SegmentedControlModel.encodeOptions(
-                Collections.singletonList(new SegmentedControlModel.Option("a", "A", false)));
+                Collections.singletonList(new OptionList.Option("a", "A", false)));
         badPad[13] = 0x7F; // non-zero trailing pad byte after 1-byte value "a"
         assertNull(SegmentedControlModel.decodeOptions(badPad));
         final byte[] badUtf8 = SegmentedControlModel.encodeOptions(
-                Collections.singletonList(new SegmentedControlModel.Option("a", "A", false)));
+                Collections.singletonList(new OptionList.Option("a", "A", false)));
         badUtf8[12] = (byte) 0xFF; // invalid UTF-8 lead byte
         assertNull(SegmentedControlModel.decodeOptions(badUtf8));
         assertNull(SegmentedControlModel.decodeOptions(Arrays.copyOf(encoded, encoded.length - 4)));
@@ -178,9 +179,9 @@ public final class NvSegmentedControlAndroidComponentTest {
         activity.getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
         final RecordingHost host = new RecordingHost();
         final byte[] optBytes = SegmentedControlModel.encodeOptions(Arrays.asList(
-                new SegmentedControlModel.Option("day", "Day", false),
-                new SegmentedControlModel.Option("week", "Week", true),
-                new SegmentedControlModel.Option("month", "Month", false)));
+                new OptionList.Option("day", "Day", false),
+                new OptionList.Option("week", "Week", true),
+                new OptionList.Option("month", "Month", false)));
         host.putOptions(10, optBytes);
 
         final NvSegmentedControlAndroidComponent comp = new NvSegmentedControlAndroidComponent();

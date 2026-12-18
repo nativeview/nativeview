@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
+import io.github.nativeview.compose.nvControlBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvComposeSecondTicker
@@ -37,7 +38,6 @@ import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.generated.NvTables
-import io.github.nativeview.modules.progress.ProgressCanvasPainter
 import io.github.nativeview.modules.progress.ProgressModel
 import io.github.nativeview.modules.progress.generated.NvProgressTables
 
@@ -57,28 +57,6 @@ data class NvProgressSnapshot(
 ) : NvComponentSnapshot {
     val isTimeVarying: Boolean
         get() = ProgressModel.isTimeVarying(indeterminate, timerStartS, timerEndS)
-}
-
-private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
-    val fill = (box.background ushr 24) != 0
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
-}
-
-private fun Modifier.applyNvBorderAndRadius(box: NvBox): Modifier {
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!stroke && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
-    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
-    if (box.radius > 0f) m = m.clip(shape)
-    return m
 }
 
 /**
@@ -122,7 +100,7 @@ class NvProgressComposeComponent internal constructor(
             scene.findTable(NvTables.Typography.KEY),
             nodeIndex,
         )
-        val hasVisual = ProgressCanvasPainter.hasVisualChildren(
+        val hasVisual = SceneSemantics.hasVisualChildren(
             scene,
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
@@ -160,7 +138,7 @@ class NvProgressComposeComponent internal constructor(
         }
 
         if (snap.hasVisualChildren) {
-            Box(modifier.applyNvVisualBox(node.box).then(clickMod)) { children() }
+            Box(modifier.nvControlBox(node.box).then(clickMod)) { children() }
             return
         }
 
@@ -210,7 +188,7 @@ class NvProgressComposeComponent internal constructor(
 
         Box(
             modifier = modifier
-                .applyNvBorderAndRadius(node.box)
+                .nvControlBox(node.box, fill = false)
                 .semantics(mergeDescendants = true) {
                     progressBarRangeInfo = rangeInfo
                 }

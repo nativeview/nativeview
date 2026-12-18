@@ -73,6 +73,7 @@ dependencies {
     implementation("io.github.nativeview:nativeview-media-fit-android")
     implementation("io.github.nativeview:nativeview-image-android")
     implementation("io.github.nativeview:nativeview-linking-android")
+    implementation("io.github.nativeview:nativeview-notifications-android-live")
     implementation("io.github.nativeview:nativeview-svg-android")
     implementation("io.github.nativeview:nativeview-gauge-android")
     implementation("io.github.nativeview:nativeview-progress-android")

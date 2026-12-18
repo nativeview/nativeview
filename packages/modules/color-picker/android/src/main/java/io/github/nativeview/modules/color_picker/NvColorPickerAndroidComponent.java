@@ -4,19 +4,18 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.res.Configuration;
 import android.graphics.Typeface;
-import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -29,8 +28,6 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.color_picker.generated.NvColorPickerTables;
 
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Zero-AndroidX pluggable Android Views {@link NvAndroidNativeViewComponent} for
@@ -40,21 +37,15 @@ import java.util.Map;
  * {@link AlertDialog} via {@link ColorPickerDialogBuilder}; or a child-hosting {@link FrameLayout}
  * (subtag {@code 1}) when visual children exist.
  */
-public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent<NvColorPickerAndroidComponent.NodeState> {
     static final int SUBTAG_BUTTON = 0;
     static final int SUBTAG_CONTAINER = 1;
-
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
-    private int reconcileDepth;
 
     @Override public Key64 tableKey() { return NvColorPickerTables.ColorPicker.KEY; }
 
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
-        final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return ColorPickerModel.hasVisualChildren(scene, nodeIndex, layout)
-                ? SUBTAG_CONTAINER : SUBTAG_BUTTON;
+        return controlSubtag(scene, nodeIndex, SUBTAG_BUTTON, SUBTAG_CONTAINER);
     }
 
     @Override public ViewGroup childContainer(View view) { return view instanceof FrameLayout ? (FrameLayout) view : null; }
@@ -73,14 +64,11 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         return ColorPickerModel.measureLeaf(in, outWh);
     }
 
-    @Override public void onReconcileStart() { reconcileDepth++; }
-    @Override public void onReconcileEnd() { if (reconcileDepth > 0) reconcileDepth--; }
-
     @Override
     public View mount(
             Context context, int nodeId, int subtag, SceneReader scene,
             TableReader table, FrameHost host, float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final Button button;
         if (subtag == SUBTAG_CONTAINER) {
@@ -103,21 +91,21 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
             view = button;
         }
 
-        final NodeState state = new NodeState(context, view, button, subtag, host, d);
-        states.put(nodeId, state);
+        final NodeState state = new NodeState(view, button, subtag, host, d);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
         if (button != null) {
             button.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || state.effectiveDisabled || isSubtreeDisabled(v)) return;
+                if (reconcileDepth != 0 || state.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)) return;
                 openDialog(state, nodeId);
             });
             state.attachListener = new View.OnAttachStateChangeListener() {
@@ -131,35 +119,9 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         return view;
     }
 
-    @Override
-    public void sync(
-            View view, int nodeId, SceneReader scene, TableReader table,
-            FrameHost host, float density, boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
-    }
-
-    @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) state.detach();
-        states.clear();
-    }
-
     private void openDialog(NodeState st, int nodeId) {
         if (st.button == null || !st.button.isAttachedToWindow()) return;
-        final Activity activity = findActivity(st.context);
+        final Activity activity = NvControlViews.findActivity(st.context);
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         st.dismissDialog();
         st.activeDialog = ColorPickerDialogBuilder.show(
@@ -174,14 +136,14 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
                     @Override
                     public void onChange(int rgba) {
                         if (st.effectiveDisabled || st.host == null
-                                || (st.button != null && isSubtreeDisabled(st.button))) return;
+                                || (st.button != null && NvControlViews.isSubtreeDisabled(st.button))) return;
                         dispatchColorEvent(st, nodeId, NvColorPickerTables.ColorPicker.Event.CHANGE, rgba);
                     }
 
                     @Override
                     public void onCommit(int rgba) {
                         if (st.effectiveDisabled || st.host == null
-                                || (st.button != null && isSubtreeDisabled(st.button))) return;
+                                || (st.button != null && NvControlViews.isSubtreeDisabled(st.button))) return;
                         dispatchColorEvent(st, nodeId, NvColorPickerTables.ColorPicker.Event.COMMIT, rgba);
                     }
 
@@ -192,7 +154,8 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
                 });
     }
 
-    private void applyRow(
+    @Override
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -231,7 +194,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
                     hasExplicitOpacity = true;
                     visOpacity = rawOp;
                 }
-                explicitZeroRadius = ColorPickerModel.isExplicitZeroRadius(
+                explicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
                         tables.visual, vr, Rgba.a(visBg) > 0, visBorderWidth > 0f, hasExplicitOpacity);
             }
         }
@@ -239,7 +202,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         final View view = st.view;
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.button == null) {
             if (!hasExplicitOpacity) {
@@ -257,7 +220,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
             st.lastLayoutDirection = targetDir;
         }
 
-        final boolean dark = resolveDarkScheme(scene, nodeIndex, btn.getContext());
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, btn.getContext());
         st.dark = dark;
         st.rtl = isRtl;
         final float widthDp = Math.max(0f, SceneSemantics.finite(scene.width(nodeIndex), 0f));
@@ -301,14 +264,14 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
             final int endPadPx = Math.round((insetDp + 4f) * density);
             btn.setPaddingRelative(startPadPx, 0, endPadPx, 0);
             btn.setTextColor(Rgba.toArgb(resolveTextRgba(scene, nodeIndex, dark)));
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, resolveFontSizeSp(scene, nodeIndex));
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 12f));
             if (!hex.contentEquals(btn.getText())) btn.setText(hex);
         } else {
             btn.setPaddingRelative(0, 0, 0, 0);
             if (btn.getText().length() != 0) btn.setText("");
         }
         final String fallbackDesc = model.label().isEmpty() ? hex : (model.label() + " " + hex);
-        applyFallbackContentDescription(st, btn, scene, nodeIndex, fallbackDesc);
+        st.applyFallbackLabel(btn, scene, tables, nodeIndex, fallbackDesc);
 
         final float alpha = hasExplicitOpacity ? visOpacity : (enabled ? 1f : ColorPickerModel.DISABLED_OPACITY);
         if (btn.getAlpha() != alpha) btn.setAlpha(alpha);
@@ -325,111 +288,31 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         return ColorPickerModel.textRgba(dark);
     }
 
-    private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
-                final float sz = SceneSemantics.finite(tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 12f);
-                if (sz > 0f) return sz;
-            }
-        }
-        return 12f;
-    }
-
-    private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
-        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
-        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
-        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
-        return ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null
-                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
-    }
-
-    private void applyFallbackContentDescription(
-            NodeState st, View view, SceneReader scene, int nodeIndex, String label) {
-        final boolean hasA11yLabel = tables.accessibility != null
-                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
-                && !scene.text(tables.accessibility, scene.rowOf(tables.accessibility, nodeIndex),
-                        NvTables.Accessibility.LABEL).isEmpty();
-        if (hasA11yLabel) {
-            st.appliedFallbackLabel = false;
-        } else if (!label.isEmpty()) {
-            final CharSequence curDesc = view.getContentDescription();
-            if (curDesc == null || st.appliedFallbackLabel) {
-                if (curDesc == null || !label.contentEquals(curDesc)) view.setContentDescription(label);
-                st.appliedFallbackLabel = true;
-            }
-        } else if (st.appliedFallbackLabel) {
-            view.setContentDescription(null);
-            st.appliedFallbackLabel = false;
-        }
-    }
-
     private static void dispatchColorEvent(NodeState state, int nodeId, int eventId, int rgba) {
         if (state.host == null) return;
         final int encoded = ColorPickerModel.encodeColorPayload(rgba, state.supportsAlpha);
         state.host.send(r -> r.tableEvent(
-                NvColorPickerTables.ColorPicker.KEY, eventId, nodeId, nowUs(), 0,
+                NvColorPickerTables.ColorPicker.KEY, eventId, nodeId, NvControlViews.nowUs(), 0,
                 encoded, 0, 0, 0, 0, 0, null));
     }
 
-    private static Activity findActivity(Context context) {
-        Context c = context;
-        while (c instanceof ContextWrapper) {
-            if (c instanceof Activity) return (Activity) c;
-            c = ((ContextWrapper) c).getBaseContext();
-        }
-        return null;
-    }
-
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
-    }
-
-    private static float sanitizeDensity(float density) { return Float.isFinite(density) && density > 0f ? density : 1f; }
-    private static long nowUs() { return System.nanoTime() / 1000L; }
-
-    private static final class NodeState {
-        final Context context;
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final Button button;
         final int subtag;
         final ColorSwatchDrawable swatchDrawable = new ColorSwatchDrawable();
         View.OnAttachStateChangeListener attachListener;
         AlertDialog activeDialog;
-        FrameHost host;
-        float density;
         int valueRgba = 0xFF000000;
         boolean supportsAlpha;
         String label = "";
         boolean dark;
         boolean rtl;
-        boolean effectiveDisabled;
-        boolean appliedFallbackLabel;
         int lastLayoutDirection = -1;
 
-        NodeState(Context context, View view, Button button, int subtag, FrameHost host, float density) {
-            this.context = context;
-            this.view = view;
+        NodeState(View view, Button button, int subtag, FrameHost host, float density) {
+            super(view, host, density);
             this.button = button;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
         void dismissDialog() {
@@ -440,7 +323,8 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
             }
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             dismissDialog();
             if (button != null && attachListener != null) {
                 button.removeOnAttachStateChangeListener(attachListener);

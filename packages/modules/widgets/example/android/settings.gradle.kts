@@ -30,6 +30,9 @@ includeBuild("../../../image/android") {
 includeBuild("../../../linking/android") {
     name = "nativeview-linking-android"
 }
+includeBuild("../../../notifications/android-live") {
+    name = "nativeview-notifications-android-live"
+}
 includeBuild("../../../svg/android") {
     name = "nativeview-svg-android"
 }

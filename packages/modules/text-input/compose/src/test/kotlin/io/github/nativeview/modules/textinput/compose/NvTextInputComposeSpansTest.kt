@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.textinput.compose
 
+import io.github.nativeview.host.Rgba
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -30,8 +31,8 @@ import java.nio.ByteBuffer
 class NvTextInputComposeSpansTest {
     @Test
     fun spansVisualTransformationAppliesExactStylesClampsEmojiAndPreservesIdentityMapping() {
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
-        val bg = NvTextInputSpans.packRgba(226, 232, 240, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
+        val bg = Rgba.pack(226, 232, 240, 255)
         // "🚀你好a": 🚀 = UTF-8 0..4 (u16 0..2), 你 = 4..7 (u16 2..3), 好 = 7..10 (u16 3..4), a = 10..11 (u16 4..5)
         val sample = "\uD83D\uDE80\u4F60\u597Da"
         val encoded = NvTextInputSpans.encode(
@@ -95,7 +96,7 @@ class NvTextInputComposeSpansTest {
 
     @Test
     fun composeCaptureDecodesReusesAndStrictlySuppressesSpansOnPasswords() {
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
         val payload = NvTextInputSpans.encode(listOf(Span(0, 6, blue, 0, 700, NvTextInputSpans.FLAG_UNDERLINE)))
         var lookupCount = 0
         val lookup = NvResourceLookup { id ->
@@ -154,8 +155,8 @@ class NvTextInputComposeSpansTest {
 
     @Test
     fun inPlaceDirtyResourceRecapturesCleanTextInputNode() {
-        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
-        val green = NvTextInputSpans.packRgba(22, 163, 74, 255)
+        val blue = Rgba.pack(37, 99, 235, 255)
+        val green = Rgba.pack(22, 163, 74, 255)
         var currentPayload = NvTextInputSpans.encode(listOf(Span(0, 5, blue, 0, 700, 0)))
         var lookupCount = 0
         val lookup = NvResourceLookup { id ->

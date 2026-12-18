@@ -85,13 +85,6 @@ public final class BatchRuntime {
         }
     }
 
-    private static int readLeU32At(byte[] bytes, int offset) {
-        return (bytes[offset] & 0xFF)
-                | ((bytes[offset + 1] & 0xFF) << 8)
-                | ((bytes[offset + 2] & 0xFF) << 16)
-                | ((bytes[offset + 3] & 0xFF) << 24);
-    }
-
     /** Validated trailer-indexed batch reply buffer supporting O(1) typed random-access reads. */
     public static final class BatchReplyTable {
         private static final byte[] EMPTY_BYTES = new byte[0];
@@ -123,7 +116,7 @@ public final class BatchRuntime {
             if (expectedReplies <= 0 || bytes.length < 12) {
                 throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "unexpected or truncated batch reply buffer", false);
             }
-            final int replyCount = readLeU32At(bytes, bytes.length - 4);
+            final int replyCount = WireCodec.getU32(bytes, bytes.length - 4);
             if (replyCount <= 0
                     || replyCount > NvAbi.DIRECT_BATCH_MAX_OPS
                     || replyCount != expectedReplies) {
@@ -134,12 +127,12 @@ public final class BatchRuntime {
                 throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "batch reply trailer exceeds buffer", false);
             }
             final int trailerStart = bytes.length - trailerBytes;
-            if (readLeU32At(bytes, trailerStart) != 0) {
+            if (WireCodec.getU32(bytes, trailerStart) != 0) {
                 throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "invalid initial batch reply offset", false);
             }
             long prev = 0L;
             for (int i = 0; i < replyCount; i++) {
-                final long next = Integer.toUnsignedLong(readLeU32At(bytes, trailerStart + (i + 1) * 4));
+                final long next = Integer.toUnsignedLong(WireCodec.getU32(bytes, trailerStart + (i + 1) * 4));
                 if (next < prev + 2L || next > (long) trailerStart) {
                     throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "non-monotonic batch reply offset", false);
                 }
@@ -174,8 +167,8 @@ public final class BatchRuntime {
             if (tok.replyIdx < 0 || tok.replyIdx >= this.replyCount || tok.decode == null) {
                 throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "batch reply token out of bounds", false);
             }
-            final int start = readLeU32At(bytes, trailerStart + tok.replyIdx * 4);
-            final int end = readLeU32At(bytes, trailerStart + (tok.replyIdx + 1) * 4);
+            final int start = WireCodec.getU32(bytes, trailerStart + tok.replyIdx * 4);
+            final int end = WireCodec.getU32(bytes, trailerStart + (tok.replyIdx + 1) * 4);
             if (start < 0 || end < start || end > trailerStart) {
                 throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "corrupt batch reply offset slot", false);
             }

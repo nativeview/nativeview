@@ -92,11 +92,11 @@ public final class Xxh64 {
             h += totalLen;
             int i = 0;
             for (; i + 8 <= bufLen; i += 8) {
-                h ^= round(0, read64(buf, i));
+                h ^= round(0, WireCodec.getU64(buf, i));
                 h = Long.rotateLeft(h, 27) * PRIME1 + PRIME4;
             }
             if (i + 4 <= bufLen) {
-                h ^= (read32(buf, i) & 0xFFFFFFFFL) * PRIME1;
+                h ^= (WireCodec.getU32(buf, i) & 0xFFFFFFFFL) * PRIME1;
                 h = Long.rotateLeft(h, 23) * PRIME2 + PRIME3;
                 i += 4;
             }
@@ -112,10 +112,10 @@ public final class Xxh64 {
         }
 
         private void stripe(byte[] b, int i) {
-            v1 = round(v1, read64(b, i));
-            v2 = round(v2, read64(b, i + 8));
-            v3 = round(v3, read64(b, i + 16));
-            v4 = round(v4, read64(b, i + 24));
+            v1 = round(v1, WireCodec.getU64(b, i));
+            v2 = round(v2, WireCodec.getU64(b, i + 8));
+            v3 = round(v3, WireCodec.getU64(b, i + 16));
+            v4 = round(v4, WireCodec.getU64(b, i + 24));
         }
     }
 
@@ -141,13 +141,5 @@ public final class Xxh64 {
 
     private static long mergeRound(long acc, long val) {
         return (acc ^ round(0, val)) * PRIME1 + PRIME4;
-    }
-
-    static long read64(byte[] b, int i) {
-        return (read32(b, i) & 0xFFFFFFFFL) | ((long) read32(b, i + 4) << 32);
-    }
-
-    static int read32(byte[] b, int i) {
-        return (b[i] & 0xFF) | (b[i + 1] & 0xFF) << 8 | (b[i + 2] & 0xFF) << 16 | (b[i + 3] & 0xFF) << 24;
     }
 }

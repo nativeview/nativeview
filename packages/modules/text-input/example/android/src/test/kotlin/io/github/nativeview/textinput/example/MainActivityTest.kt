@@ -1,5 +1,6 @@
 package io.github.nativeview.textinput.example
 
+import io.github.nativeview.host.Rgba
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Typeface
@@ -144,7 +145,7 @@ class MainActivityTest {
         val fgs = ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)
         assertEquals("4 canonical tokens each attach ForegroundColorSpan", 4, fgs.size)
         val deployFg = fgs.first { ed.getSpanStart(it) == 0 && ed.getSpanEnd(it) == "deploy".length }
-        assertEquals(NvTextInputSpans.rgbaToArgb(NvTextInputSpans.packRgba(56, 189, 248, 255)), deployFg.foregroundColor)
+        assertEquals(NvTextInputSpans.rgbaToArgb(Rgba.pack(56, 189, 248, 255)), deployFg.foregroundColor)
 
         val bgs = ed.getSpans(0, ed.length, BackgroundColorSpan::class.java)
         assertEquals("nv.text_input attaches BackgroundColorSpan", 1, bgs.size)

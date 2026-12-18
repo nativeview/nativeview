@@ -1,5 +1,6 @@
 package io.github.nativeview.textinput.example
 
+import io.github.nativeview.host.Rgba
 import io.github.nativeview.modules.textinput.NvTextInputHints
 import io.github.nativeview.modules.textinput.NvTextInputSpans
 import io.github.nativeview.modules.textinput.generated.NvTextInputValues.AutofillHint
@@ -8,10 +9,10 @@ import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputM
 import java.nio.charset.StandardCharsets
 
 /** Stage backdrop and input surface colors matching `packages/modules/text-input/example/src/app.rs`. */
-val STAGE_BACKDROP_RGBA: Int = NvTextInputSpans.packRgba(11, 17, 32, 255)
-val INPUT_SURFACE_RGBA: Int = NvTextInputSpans.packRgba(15, 23, 42, 255)
-val INPUT_BORDER_RGBA: Int = NvTextInputSpans.packRgba(56, 189, 248, 255)
-val INPUT_TEXT_RGBA: Int = NvTextInputSpans.packRgba(248, 250, 252, 255)
+val STAGE_BACKDROP_RGBA: Int = Rgba.pack(11, 17, 32, 255)
+val INPUT_SURFACE_RGBA: Int = Rgba.pack(15, 23, 42, 255)
+val INPUT_BORDER_RGBA: Int = Rgba.pack(56, 189, 248, 255)
+val INPUT_TEXT_RGBA: Int = Rgba.pack(248, 250, 252, 255)
 
 /**
  * 5 canonical field presets matching `packages/modules/text-input/example/src/state.rs`.
@@ -248,7 +249,7 @@ fun buildShowcaseSpans(text: String): List<NvTextInputSpans.Span> {
             NvTextInputSpans.Span(
                 start,
                 end,
-                NvTextInputSpans.packRgba(56, 189, 248, 255),
+                Rgba.pack(56, 189, 248, 255),
                 0,
                 700,
                 0,
@@ -260,8 +261,8 @@ fun buildShowcaseSpans(text: String): List<NvTextInputSpans.Span> {
             NvTextInputSpans.Span(
                 start,
                 end,
-                NvTextInputSpans.packRgba(250, 204, 21, 255),
-                NvTextInputSpans.packRgba(51, 65, 85, 220),
+                Rgba.pack(250, 204, 21, 255),
+                Rgba.pack(51, 65, 85, 220),
                 0,
                 NvTextInputSpans.FLAG_MONOSPACE,
             ),
@@ -272,7 +273,7 @@ fun buildShowcaseSpans(text: String): List<NvTextInputSpans.Span> {
             NvTextInputSpans.Span(
                 start,
                 end,
-                NvTextInputSpans.packRgba(244, 63, 94, 255),
+                Rgba.pack(244, 63, 94, 255),
                 0,
                 0,
                 NvTextInputSpans.FLAG_ITALIC or NvTextInputSpans.FLAG_UNDERLINE,
@@ -284,7 +285,7 @@ fun buildShowcaseSpans(text: String): List<NvTextInputSpans.Span> {
             NvTextInputSpans.Span(
                 start,
                 end,
-                NvTextInputSpans.packRgba(148, 163, 184, 255),
+                Rgba.pack(148, 163, 184, 255),
                 0,
                 0,
                 NvTextInputSpans.FLAG_STRIKETHROUGH,
@@ -301,8 +302,8 @@ fun buildShowcaseSpans(text: String): List<NvTextInputSpans.Span> {
                 NvTextInputSpans.Span(
                     0,
                     endByte,
-                    NvTextInputSpans.packRgba(56, 189, 248, 255),
-                    NvTextInputSpans.packRgba(30, 58, 138, 180),
+                    Rgba.pack(56, 189, 248, 255),
+                    Rgba.pack(30, 58, 138, 180),
                     700,
                     NvTextInputSpans.FLAG_UNDERLINE,
                 ),

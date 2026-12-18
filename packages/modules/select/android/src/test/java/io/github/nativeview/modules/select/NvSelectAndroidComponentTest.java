@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.select;
 
+import io.github.nativeview.host.OptionList;
+import io.github.nativeview.host.SceneSemantics;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -203,13 +205,13 @@ public final class NvSelectAndroidComponentTest {
 
     @Test
     public void optionsCodecRoundTripAndStrictRejectionOfMalformedWords() {
-        final List<SelectModel.Option> opts = Arrays.asList(
-                new SelectModel.Option("a", "Alpha", false),
-                new SelectModel.Option("b", "Beta", true),
-                new SelectModel.Option("c", "\u0393\u03AC\u03BC\u03BC\u03B1", false));
+        final List<OptionList.Option> opts = Arrays.asList(
+                new OptionList.Option("a", "Alpha", false),
+                new OptionList.Option("b", "Beta", true),
+                new OptionList.Option("c", "\u0393\u03AC\u03BC\u03BC\u03B1", false));
         final byte[] encoded = SelectModel.encodeOptions(opts);
         assertNotNull(encoded);
-        final List<SelectModel.Option> decoded = SelectModel.decodeOptions(encoded);
+        final List<OptionList.Option> decoded = SelectModel.decodeOptions(encoded);
         assertEquals(opts, decoded);
 
         // Empty list encodes to 1 word [0].
@@ -249,9 +251,9 @@ public final class NvSelectAndroidComponentTest {
         final NvSceneRenderer r = renderer(ctx);
 
         final byte[] optBytes = SelectModel.encodeOptions(Arrays.asList(
-                new SelectModel.Option("us", "United States", false),
-                new SelectModel.Option("ca", "Canada", true),
-                new SelectModel.Option("de", "Germany", false)));
+                new OptionList.Option("us", "United States", false),
+                new OptionList.Option("ca", "Canada", true),
+                new OptionList.Option("de", "Germany", false)));
         host.putResource(10, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, optBytes);
 
         final TestScene s = new TestScene(8, 1L, 1)
@@ -329,7 +331,7 @@ public final class NvSelectAndroidComponentTest {
         final NvSceneRenderer r = renderer(ctx);
 
         final byte[] optBytes = SelectModel.encodeOptions(Arrays.asList(
-                new SelectModel.Option("x", "One", false)));
+                new OptionList.Option("x", "One", false)));
         host.putResource(11, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, optBytes);
 
         final TestScene s = new TestScene(10, 1L, 1)
@@ -372,8 +374,8 @@ public final class NvSelectAndroidComponentTest {
         final NvSceneRenderer r = renderer(ctx);
 
         final byte[] v1 = SelectModel.encodeOptions(Arrays.asList(
-                new SelectModel.Option("a", "Alpha", false),
-                new SelectModel.Option("b", "Beta", false)));
+                new OptionList.Option("a", "Alpha", false),
+                new OptionList.Option("b", "Beta", false)));
         host.putResource(20, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, v1);
 
         final TestScene s1 = new TestScene(12, 1L, 1)
@@ -416,13 +418,13 @@ public final class NvSelectAndroidComponentTest {
         final int vr2 = s1.reader().rowOf(visReader, 2);
         assertFalse(
                 "BACKGROUND_FILL != 0 must not be treated as explicit zero radius",
-                SelectModel.isExplicitZeroRadius(visReader, vr2, false, false, false));
+                SceneSemantics.isExplicitZeroRadius(visReader, vr2, false, false, false));
 
         // Delta frame mutates resource 20 in-place via dirtyResources without dirtying node 2.
         final byte[] v2 = SelectModel.encodeOptions(Arrays.asList(
-                new SelectModel.Option("x", "UpdatedOne", false),
-                new SelectModel.Option("y", "UpdatedTwo", false),
-                new SelectModel.Option("z", "UpdatedThree", false)));
+                new OptionList.Option("x", "UpdatedOne", false),
+                new OptionList.Option("y", "UpdatedTwo", false),
+                new OptionList.Option("z", "UpdatedThree", false)));
         host.putResource(20, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, v2);
         final TestScene s2 = new TestScene(12, 2L, 1)
                 .node(2, 1, 0f, 0f, 180f, 36f)

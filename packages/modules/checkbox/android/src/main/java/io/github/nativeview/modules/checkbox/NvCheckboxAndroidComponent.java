@@ -15,11 +15,12 @@ import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -33,8 +34,6 @@ import io.github.nativeview.modules.checkbox.generated.NvCheckboxPolicy;
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxTables;
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxValues.CheckboxState;
 
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.checkbox}: mounts a
@@ -43,7 +42,7 @@ import java.util.Map;
  * drawable, single-source {@link NvCheckboxPolicy} tinting, fallback {@code contentDescription},
  * or a child-hosting {@link FrameLayout} (subtag {@code 1}) when visual children exist.
  */
-public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvCheckboxAndroidComponent extends NvStatefulViewComponent<NvCheckboxAndroidComponent.NodeState> {
     static final int SUBTAG_CHECKBOX = 0;
     static final int SUBTAG_CONTAINER = 1;
 
@@ -51,10 +50,6 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         new int[] {android.R.attr.state_checked},
         new int[0],
     };
-
-    private final Map<Integer, NodeState> states = new HashMap<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
-    private int reconcileDepth;
 
     @Override
     public Key64 tableKey() {
@@ -64,7 +59,7 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
         final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return CheckboxModel.hasVisualChildren(scene, nodeIndex, layout)
+        return SceneSemantics.hasVisualChildren(scene, nodeIndex, layout)
                 ? SUBTAG_CONTAINER
                 : SUBTAG_CHECKBOX;
     }
@@ -112,16 +107,6 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
     }
 
     @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
     public View mount(
             Context context,
             int nodeId,
@@ -130,7 +115,7 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final NvCheckBox cb;
         final Drawable defaultDrawable;
@@ -151,14 +136,14 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         }
 
         final NodeState state = new NodeState(view, cb, defaultDrawable, subtag, host, d);
-        states.put(nodeId, state);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
             if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
@@ -175,10 +160,10 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
                     }
                     if (!cb.inPerformClick
                             && !state.effectiveDisabled
-                            && !isSubtreeDisabled(buttonView)
+                            && !NvControlViews.isSubtreeDisabled(buttonView)
                             && state.host != null) {
                         state.host.send(
-                                r -> r.press(nodeId, nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
+                                r -> r.press(nodeId, NvControlViews.nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
                     }
                 }
             });
@@ -200,40 +185,13 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
     }
 
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
+    protected void detachUntracked(View view) {
+        if (view instanceof CheckBox) ((CheckBox) view).setOnCheckedChangeListener(null);
+        super.detachUntracked(view);
     }
 
     @Override
-    public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            if (view instanceof CheckBox) ((CheckBox) view).setOnCheckedChangeListener(null);
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
-    }
-
-    @Override
-    public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
-        states.clear();
-    }
-
-    private void applyRow(
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -287,7 +245,7 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
         if (view.isClickable() != enabled) view.setClickable(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.checkBox == null) {
             if (!hasExplicitOpacity) {
@@ -410,56 +368,19 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         } else if (st.bgStyled) {
             cb.setBackground(null);
             st.bgStyled = false;
-            st.lastRadiusBits = -1;
+            st.invalidateRadius();
         }
     }
 
     private static void applyGeometryClamp(NodeState st) {
         if (st.checkBox == null || !st.bgStyled) return;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
-        }
-    }
-
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
-    }
-
-    private static boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
-        }
-        return false;
+        st.applyClampedRadius(st.background);
     }
 
     private static boolean charsEqual(CharSequence a, CharSequence b) {
         if (a == b) return true;
         if (a == null || b == null) return false;
         return a.toString().equals(b.toString());
-    }
-
-    private static float sanitizeDensity(float density) {
-        return Float.isFinite(density) && density > 0f ? density : 1f;
-    }
-
-    private static long nowUs() {
-        return System.nanoTime() / 1000L;
     }
 
     private static final class NvCheckBox extends CheckBox {
@@ -499,7 +420,7 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         }
 
         void configure(int accentArgb, int dashArgb, float radiusDp, float density) {
-            final float d = sanitizeDensity(density);
+            final float d = NvControlViews.sanitizeDensity(density);
             this.density = d;
             this.sizePx = Math.max(1, Math.round(NvCheckboxPolicy.CHECKBOX_BOX_SIZE_PX * d));
             this.radiusPx = Math.max(0f, radiusDp * d);
@@ -571,23 +492,15 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         }
     }
 
-    private static final class NodeState {
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final NvCheckBox checkBox;
         final Drawable defaultButtonDrawable;
         final IndeterminateDrawable indeterminateDrawable = new IndeterminateDrawable();
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
         int checkboxState = CheckboxState.UNCHECKED;
-        boolean effectiveDisabled;
         boolean syncing;
-        boolean appliedFallbackLabel;
         boolean showingIndeterminate;
         boolean tintStyled;
         boolean bgStyled;
@@ -598,7 +511,6 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         int lastBgFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
 
         NodeState(
                 View view,
@@ -607,15 +519,14 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
                 int subtag,
                 FrameHost host,
                 float density) {
-            this.view = view;
+            super(view, host, density);
             this.checkBox = checkBox;
             this.defaultButtonDrawable = defaultButtonDrawable;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             if (checkBox != null) {
                 checkBox.setOnCheckedChangeListener(null);
                 if (layoutListener != null) {

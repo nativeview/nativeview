@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.textinput;
 
+import io.github.nativeview.host.WireCodec;
 import android.annotation.TargetApi;
 import android.app.Person;
 import android.content.Context;
@@ -211,19 +212,19 @@ public final class NvConversationContext {
         final int totalWords = bytes.length >>> 2;
         if (totalWords > MAX_WORDS) return null;
 
-        final long hashLo = Integer.toUnsignedLong(readU32LE(bytes, 0));
-        final long hashHi = Integer.toUnsignedLong(readU32LE(bytes, 1));
+        final long hashLo = Integer.toUnsignedLong(WireCodec.getU32(bytes, 0 * 4));
+        final long hashHi = Integer.toUnsignedLong(WireCodec.getU32(bytes, 1 * 4));
         final long storedHash = hashLo | (hashHi << 32);
-        final int kind = readU32LE(bytes, 2);
-        final int flags = readU32LE(bytes, 3);
+        final int kind = WireCodec.getU32(bytes, 2 * 4);
+        final int flags = WireCodec.getU32(bytes, 3 * 4);
         if (kind != KIND_MESSAGE && kind != KIND_MAIL) return null;
         if ((flags & ~KNOWN_FLAGS_MASK) != 0) return null;
 
-        final int selfCount = readU32LE(bytes, 4);
-        final int primaryCount = readU32LE(bytes, 5);
-        final int secondaryCount = readU32LE(bytes, 6);
-        final int participantCount = readU32LE(bytes, 7);
-        final int entryCount = readU32LE(bytes, 8);
+        final int selfCount = WireCodec.getU32(bytes, 4 * 4);
+        final int primaryCount = WireCodec.getU32(bytes, 5 * 4);
+        final int secondaryCount = WireCodec.getU32(bytes, 6 * 4);
+        final int participantCount = WireCodec.getU32(bytes, 7 * 4);
+        final int entryCount = WireCodec.getU32(bytes, 8 * 4);
         if (selfCount < 0 || selfCount > MAX_IDS
                 || primaryCount < 0 || primaryCount > MAX_IDS
                 || secondaryCount < 0 || secondaryCount > MAX_IDS
@@ -261,9 +262,9 @@ public final class NvConversationContext {
         final List<Entry> entries = new ArrayList<>(entryCount);
         for (int i = 0; i < entryCount; i++) {
             if (3 > totalWords - pos[0]) return null;
-            final long tsLo = Integer.toUnsignedLong(readU32LE(bytes, pos[0]));
-            final long tsHi = Integer.toUnsignedLong(readU32LE(bytes, pos[0] + 1));
-            final int rc = readU32LE(bytes, pos[0] + 2);
+            final long tsLo = Integer.toUnsignedLong(WireCodec.getU32(bytes, pos[0] << 2));
+            final long tsHi = Integer.toUnsignedLong(WireCodec.getU32(bytes, (pos[0] + 1) << 2));
+            final int rc = WireCodec.getU32(bytes, (pos[0] + 2) << 2);
             if (rc < 0 || rc > MAX_IDS) return null;
             pos[0] += 3;
             final long sentAtUnixMs = tsLo | (tsHi << 32);
@@ -418,14 +419,6 @@ public final class NvConversationContext {
         return classifier.suggestConversationActions(toConversationActionsRequest(maxSuggestions));
     }
 
-    private static int readU32LE(byte[] b, int wordIndex) {
-        final int off = wordIndex << 2;
-        return (b[off] & 0xFF)
-                | ((b[off + 1] & 0xFF) << 8)
-                | ((b[off + 2] & 0xFF) << 16)
-                | ((b[off + 3] & 0xFF) << 24);
-    }
-
     private static void writeU32LE(byte[] b, int off, int v) {
         b[off] = (byte) (v & 0xFF);
         b[off + 1] = (byte) ((v >>> 8) & 0xFF);
@@ -436,7 +429,7 @@ public final class NvConversationContext {
     private static String readStrWords(
             byte[] bytes, int totalWords, int[] pos, int maxBytes, CharsetDecoder utf8) {
         if (pos[0] >= totalWords) return null;
-        final int byteLen = readU32LE(bytes, pos[0]);
+        final int byteLen = WireCodec.getU32(bytes, pos[0] << 2);
         if (byteLen < 0 || byteLen > maxBytes) return null;
         final int paddedWords = (byteLen + 3) >>> 2;
         if (1 + paddedWords > totalWords - pos[0]) return null;

@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.widgets;
 
+import io.github.nativeview.notifications.live.LiveUpdates;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -172,14 +173,17 @@ public final class NvLiveUpdateManager {
         boolean isPromoted;
         boolean ended;
 
-        ActiveRecord(String activityId, int notificationId, String kind, long lastRev,
-                WidgetTypes.LiveActivitySummary lastSummary, boolean isPromoted) {
-            this.activityId = activityId;
-            this.notificationId = notificationId;
-            this.kind = kind;
-            this.lastRev = lastRev;
-            this.lastSummary = lastSummary;
-            this.isPromoted = isPromoted;
+        ActiveRecord(LiveUpdateStore.PersistedRecord saved) {
+            this.activityId = saved.activityId;
+            this.notificationId = saved.notificationId;
+            this.kind = saved.kind;
+            this.lastRev = saved.lastRev;
+            this.lastSummary = saved.lastSummary;
+            this.isPromoted = saved.isPromoted;
+        }
+
+        LiveUpdateStore.PersistedRecord snapshot() {
+            return new LiveUpdateStore.PersistedRecord(activityId, notificationId, kind, lastRev, lastSummary, isPromoted);
         }
     }
 
@@ -247,8 +251,7 @@ public final class NvLiveUpdateManager {
     private void restorePersistedRecords() {
         final List<LiveUpdateStore.PersistedRecord> restored = store.load(sink.activeNotificationIds());
         for (LiveUpdateStore.PersistedRecord rec : restored) {
-            active.put(rec.activityId, new ActiveRecord(
-                    rec.activityId, rec.notificationId, rec.kind, rec.lastRev, rec.lastSummary, rec.isPromoted));
+            active.put(rec.activityId, new ActiveRecord(rec));
         }
     }
 
@@ -258,8 +261,7 @@ public final class NvLiveUpdateManager {
             for (ActiveRecord rec : active.values()) {
                 synchronized (rec) {
                     if (!rec.ended) {
-                        snapshot.add(new LiveUpdateStore.PersistedRecord(
-                                rec.activityId, rec.notificationId, rec.kind, rec.lastRev, rec.lastSummary, rec.isPromoted));
+                        snapshot.add(rec.snapshot());
                     }
                 }
             }
@@ -328,7 +330,8 @@ public final class NvLiveUpdateManager {
                 prev.ended = true;
             }
         }
-        final ActiveRecord record = new ActiveRecord(activityId, notificationId, req.kind, req.rev, req.summary, false);
+        final ActiveRecord record = new ActiveRecord(
+                new LiveUpdateStore.PersistedRecord(activityId, notificationId, req.kind, req.rev, req.summary, false));
         synchronized (record) {
             active.put(activityId, record);
             try {
@@ -411,7 +414,7 @@ public final class NvLiveUpdateManager {
                 if (req.dismissalPolicy == WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE
                         && req.dismissAfterEpochS != null) {
                     final long delayMs =
-                            LiveUpdateSupport.saturatingDelayMs(req.dismissAfterEpochS, clock.currentTimeMillis());
+                            LiveUpdates.saturatingDelayMs(req.dismissAfterEpochS, clock.currentTimeMillis());
                     if (delayMs <= 0L) {
                         sink.cancel(record.notificationId);
                     } else {
@@ -448,15 +451,15 @@ public final class NvLiveUpdateManager {
     private boolean postActiveNotification(
             ActiveRecord record, long rev, WidgetTypes.LiveActivitySummary summary, boolean isUpdate) {
         final String title = LiveUpdateSupport.resolveTitle(summary, record.kind);
-        final String subtitle = LiveUpdateSupport.resolveOptionalText(summary != null ? summary.subtitle : null);
+        final String subtitle = LiveUpdates.trimToNull(summary != null ? summary.subtitle : null);
         final String shortCritical =
-                LiveUpdateSupport.resolveOptionalText(summary != null ? summary.shortCriticalText : null);
+                LiveUpdates.trimToNull(summary != null ? summary.shortCriticalText : null);
         final boolean hasProgress = summary != null && summary.progress != null && Float.isFinite(summary.progress);
-        final float clampedProgress = hasProgress ? LiveUpdateSupport.clamp01(summary.progress) : 0f;
+        final float clampedProgress = hasProgress ? LiveUpdates.clamp01(summary.progress) : 0f;
         final boolean isAndroid16Plus = sdkInt >= API_LEVEL_ANDROID_16;
         final int smallIconResId = LiveUpdateSupport.resolveSmallIcon(
                 appContext, smallIconResIdOverride, META_DATA_SMALL_ICON);
-        final String url = LiveUpdateSupport.resolveOptionalText(summary != null ? summary.url : null);
+        final String url = LiveUpdates.trimToNull(summary != null ? summary.url : null);
         final LiveUpdateTypes.LiveActivityTimer timer = summary != null ? summary.timer : null;
         final List<LiveUpdateTypes.LiveActivityAction> actions = LiveUpdateSupport.resolveActions(summary);
 
@@ -515,9 +518,9 @@ public final class NvLiveUpdateManager {
                 indeterminate = true;
             }
             if (summary != null) {
-                trackerIcon = LiveUpdateIntents.resolveIcon(appContext, summary.trackerIconUri);
-                startIcon = LiveUpdateIntents.resolveIcon(appContext, summary.startIconUri);
-                endIcon = LiveUpdateIntents.resolveIcon(appContext, summary.endIconUri);
+                trackerIcon = LiveUpdates.resolveIcon(appContext, summary.trackerIconUri);
+                startIcon = LiveUpdates.resolveIcon(appContext, summary.startIconUri);
+                endIcon = LiveUpdates.resolveIcon(appContext, summary.endIconUri);
             }
             api36Adapter.applyProgressStyle(
                     builder, resolvedSegments, resolvedPoints, hasProgress, progressValue, indeterminate,
@@ -552,13 +555,13 @@ public final class NvLiveUpdateManager {
     private void postFinalNotification(
             ActiveRecord record, long finalRev, WidgetTypes.LiveActivitySummary summary, long timeoutAfterMs) {
         final String title = LiveUpdateSupport.resolveTitle(summary, record.kind);
-        final String subtitle = LiveUpdateSupport.resolveOptionalText(summary != null ? summary.subtitle : null);
+        final String subtitle = LiveUpdates.trimToNull(summary != null ? summary.subtitle : null);
         final boolean hasProgress = summary != null && summary.progress != null && Float.isFinite(summary.progress);
-        final float clampedProgress = hasProgress ? LiveUpdateSupport.clamp01(summary.progress) : 0f;
+        final float clampedProgress = hasProgress ? LiveUpdates.clamp01(summary.progress) : 0f;
         final int progressValue = hasProgress ? Math.round(clampedProgress * PROGRESS_MAX_DEFAULT) : 0;
         final int smallIconResId = LiveUpdateSupport.resolveSmallIcon(
                 appContext, smallIconResIdOverride, META_DATA_SMALL_ICON);
-        final String url = LiveUpdateSupport.resolveOptionalText(summary != null ? summary.url : null);
+        final String url = LiveUpdates.trimToNull(summary != null ? summary.url : null);
 
         final Notification.Builder builder = createBuilder();
         builder.setSmallIcon(smallIconResId)
@@ -637,6 +640,6 @@ public final class NvLiveUpdateManager {
     }
 
     static long saturatingDelayMs(long targetEpochS, long nowMs) {
-        return LiveUpdateSupport.saturatingDelayMs(targetEpochS, nowMs);
+        return LiveUpdates.saturatingDelayMs(targetEpochS, nowMs);
     }
 }

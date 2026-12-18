@@ -25,4 +25,7 @@ if (gradle.parent == null) {
     includeBuild("../../android") {
         name = "nativeview-notifications-android"
     }
+    includeBuild("../../android-live") {
+        name = "nativeview-notifications-android-live"
+    }
 }

@@ -4,6 +4,11 @@ package io.github.nativeview.host;
 public final class Rgba {
     private Rgba() {}
 
+    /** Packs 8-bit {@code (r, g, b, a)} channels (masked) into {@code RGBA8888}. */
+    public static int pack(int r, int g, int b, int a) {
+        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
+    }
+
     public static int r(int packed) {
         return packed & 0xFF;
     }

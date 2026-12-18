@@ -371,6 +371,16 @@ data class NvScrollOffset(val x: Float, val y: Float) {
 /** Resource wire bytes of the frame being captured (`null` when the id is not live). */
 fun interface NvResourceLookup {
     fun resource(id: Int): NvResource?
+
+    /** An owned copy of resource [id]'s bytes when it is live and of [expectedKind], else `null`. */
+    fun copyOf(id: Int, expectedKind: Key64): NvImmutableBytes? {
+        if (id == 0) return null
+        val res = resource(id) ?: return null
+        if (res.kind != expectedKind) return null
+        val bytes = ByteArray(res.bytes.remaining())
+        res.bytes.duplicate().get(bytes)
+        return NvImmutableBytes(bytes)
+    }
 }
 
 class NvResource(val kind: Key64, val bytes: ByteBuffer)

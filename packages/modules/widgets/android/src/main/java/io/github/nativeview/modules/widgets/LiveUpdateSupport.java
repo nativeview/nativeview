@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.widgets;
 
+import io.github.nativeview.notifications.live.LiveUpdates;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -77,7 +78,7 @@ final class LiveUpdateSupport {
             if (!Float.isFinite(pt.position)) {
                 continue;
             }
-            final int pos = Math.round(clamp01(pt.position) * progressMax);
+            final int pos = Math.round(LiveUpdates.clamp01(pt.position) * progressMax);
             out.add(new NvLiveUpdateManager.ResolvedPoint(pos, pt.toAndroidArgb()));
         }
         return out;
@@ -93,12 +94,12 @@ final class LiveUpdateSupport {
             if (out.size() >= LiveUpdateTypes.MAX_ACTIONS) {
                 break;
             }
-            final String id = resolveOptionalText(action.id);
-            final String label = resolveOptionalText(action.label);
+            final String id = LiveUpdates.trimToNull(action.id);
+            final String label = LiveUpdates.trimToNull(action.label);
             if (id == null || label == null) {
                 continue;
             }
-            out.add(new LiveUpdateTypes.LiveActivityAction(id, label, resolveOptionalText(action.url), action.foreground));
+            out.add(new LiveUpdateTypes.LiveActivityAction(id, label, LiveUpdates.trimToNull(action.url), action.foreground));
         }
         return out;
     }
@@ -118,31 +119,8 @@ final class LiveUpdateSupport {
         return fallbackKind;
     }
 
-    static String resolveOptionalText(String value) {
-        if (value == null) return null;
-        final String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 
-    static float clamp01(float value) {
-        if (value < 0f) return 0f;
-        if (value > 1f) return 1f;
-        return value;
-    }
 
-    static long saturatingDelayMs(long targetEpochS, long nowMs) {
-        if (targetEpochS <= Long.MIN_VALUE / 1000L) {
-            return 0L;
-        }
-        final long targetMs = targetEpochS >= Long.MAX_VALUE / 1000L
-                ? Long.MAX_VALUE
-                : targetEpochS * 1000L;
-        if (targetMs <= nowMs) {
-            return 0L;
-        }
-        final long diff = targetMs - nowMs;
-        return diff < 0L ? Long.MAX_VALUE : diff;
-    }
 
     /**
      * Resolves small icon precedence:

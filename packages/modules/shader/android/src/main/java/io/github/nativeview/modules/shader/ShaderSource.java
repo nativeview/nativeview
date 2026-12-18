@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.shader;
 
+import io.github.nativeview.host.WireCodec;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Utf8;
 import io.github.nativeview.host.Xxh64;
@@ -98,9 +99,9 @@ public final class ShaderSource {
         if (length < SPIRV_MIN_WORDS * 4) {
             return ValidationError.INVALID_SPIRV;
         }
-        final int magic = ShaderUniforms.readU32(bytes, offset);
-        final int bound = ShaderUniforms.readU32(bytes, offset + 12);
-        final int schema = ShaderUniforms.readU32(bytes, offset + 16);
+        final int magic = WireCodec.getU32(bytes, offset);
+        final int bound = WireCodec.getU32(bytes, offset + 12);
+        final int schema = WireCodec.getU32(bytes, offset + 16);
         if (magic != SPIRV_MAGIC || bound == 0 || schema != 0) {
             return ValidationError.INVALID_SPIRV;
         }
@@ -259,23 +260,19 @@ public final class ShaderSource {
         }
 
         public static View tryDecode(ByteBuffer src) {
-            if (src == null) return null;
-            final int len = src.remaining();
-            final byte[] copy = new byte[len];
-            src.duplicate().get(copy);
-            return tryDecode(copy, 0, len);
+            return tryDecode(ShaderUniforms.remainingBytes(src));
         }
 
         public long contentHash() {
-            return ShaderUniforms.readU64(bytes, offset);
+            return WireCodec.getU64(bytes, offset);
         }
 
         public int languageMask() {
-            return ShaderUniforms.readU32(bytes, offset + 8);
+            return WireCodec.getU32(bytes, offset + 8);
         }
 
         public int spirvWordCount() {
-            return ShaderUniforms.readU32(bytes, offset + 12);
+            return WireCodec.getU32(bytes, offset + 12);
         }
 
         public boolean has(int lang) {
@@ -302,7 +299,7 @@ public final class ShaderSource {
             final int wc = spirvWordCount();
             final int[] out = new int[wc];
             for (int i = 0; i < wc; i++) {
-                out[i] = ShaderUniforms.readU32(bytes, offset + ((HEADER_WORDS + i) << 2));
+                out[i] = WireCodec.getU32(bytes, offset + ((HEADER_WORDS + i) << 2));
             }
             return out;
         }
@@ -325,9 +322,9 @@ public final class ShaderSource {
             final int packBase = offset + ((HEADER_WORDS + spirvWordCount()) << 2);
             int off = packBase + (TEXT_TARGETS << 2);
             for (int i = 0; i < slot; i++) {
-                off += ShaderUniforms.readU32(bytes, packBase + i * 4);
+                off += WireCodec.getU32(bytes, packBase + i * 4);
             }
-            final int len = ShaderUniforms.readU32(bytes, packBase + slot * 4);
+            final int len = WireCodec.getU32(bytes, packBase + slot * 4);
             return new String(bytes, off, len, StandardCharsets.UTF_8);
         }
     }
@@ -338,10 +335,10 @@ public final class ShaderSource {
             return false;
         }
         final int wordCount = length >>> 2;
-        final int mask = ShaderUniforms.readU32(bytes, offset + 8);
+        final int mask = WireCodec.getU32(bytes, offset + 8);
         if (mask == 0 || (mask & ~ALL_LANG_MASK) != 0) return false;
 
-        final int spirvWc = ShaderUniforms.readU32(bytes, offset + 12);
+        final int spirvWc = WireCodec.getU32(bytes, offset + 12);
         if ((mask & BIT_SPIRV) != 0) {
             if (spirvWc < SPIRV_MIN_WORDS || spirvWc > MAX_SPIRV_WORDS) return false;
         } else if (spirvWc != 0) {
@@ -358,7 +355,7 @@ public final class ShaderSource {
         final int packBase = offset + (packWordOffset << 2);
         long totalBytes = 0L;
         for (int i = 0; i < TEXT_TARGETS; i++) {
-            final int l = ShaderUniforms.readU32(bytes, packBase + (i << 2));
+            final int l = WireCodec.getU32(bytes, packBase + (i << 2));
             if (l < 0 || l > MAX_SOURCE_BYTES) return false;
             totalBytes += l;
         }
@@ -374,7 +371,7 @@ public final class ShaderSource {
 
         int off = payloadStart;
         for (int idx = 0; idx < TEXT_TARGETS; idx++) {
-            final int l = ShaderUniforms.readU32(bytes, packBase + (idx << 2));
+            final int l = WireCodec.getU32(bytes, packBase + (idx << 2));
             if ((mask & SLOT_BITS[idx]) != 0) {
                 if (!Utf8.isValid(bytes, off, l)) return false;
                 if (validateUtf8Bytes(SLOT_LANGS[idx], bytes, off, off + l) != null) return false;
@@ -383,7 +380,7 @@ public final class ShaderSource {
             }
             off += l;
         }
-        final long storedHash = ShaderUniforms.readU64(bytes, offset);
+        final long storedHash = WireCodec.getU64(bytes, offset);
         final long expectedHash = Xxh64.hash(bytes, offset + 8, length - 8, KIND.value());
         return storedHash == expectedHash;
     }
@@ -424,7 +421,7 @@ public final class ShaderSource {
             final int wc = bytes.length >>> 2;
             final int[] words = new int[wc];
             for (int i = 0; i < wc; i++) {
-                words[i] = ShaderUniforms.readU32(bytes, i << 2);
+                words[i] = WireCodec.getU32(bytes, i << 2);
             }
             this.spirv = words;
             this.invalidSpirv = false;

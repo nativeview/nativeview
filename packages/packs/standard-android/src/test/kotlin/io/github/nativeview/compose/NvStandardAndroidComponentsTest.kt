@@ -1,5 +1,6 @@
 package io.github.nativeview.compose
 
+import io.github.nativeview.host.OptionList
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.view.View
@@ -50,7 +51,6 @@ import io.github.nativeview.modules.checkbox.compose.NvCheckboxComposeComponent
 import io.github.nativeview.modules.checkbox.compose.NvCheckboxSnapshot
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxTables
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxValues.CheckboxState
-import io.github.nativeview.modules.color_picker.ColorPickerModel
 import io.github.nativeview.modules.color_picker.compose.NvColorPickerComposeComponent
 import io.github.nativeview.modules.color_picker.compose.NvColorPickerSnapshot
 import io.github.nativeview.modules.color_picker.generated.NvColorPickerTables
@@ -281,7 +281,7 @@ class NvStandardAndroidComponentsTest {
         datePickerTbl.set(15, NvDatePickerTables.DatePicker.VALUE, 20261207)
         segTbl.set(16, NvSegmentedControlTables.SegmentedControl.OPTIONS, 15)
             .set(16, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 1)
-        cpTbl.set(17, NvColorPickerTables.ColorPicker.VALUE, ColorPickerModel.packRgba(37, 99, 235, 255))
+        cpTbl.set(17, NvColorPickerTables.ColorPicker.VALUE, Rgba.pack(37, 99, 235, 255))
         tpTbl.set(18, NvTimePickerTables.TimePicker.VALUE, 52_200)
             .set(18, NvTimePickerTables.TimePicker.STEP_SECONDS, 60)
             .set(18, NvTimePickerTables.TimePicker.USE_24H, true)
@@ -325,11 +325,11 @@ class NvStandardAndroidComponentsTest {
 
         val canvasDrawList = CanonicalParity96x96.buildDrawList()
 
-        val selectOptBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("a", "Alpha", false)))!!
+        val selectOptBytes = SelectModel.encodeOptions(listOf(OptionList.Option("a", "Alpha", false)))!!
         val segOptBytes = SegmentedControlModel.encodeOptions(
             listOf(
-                SegmentedControlModel.Option("a", "Day", false),
-                SegmentedControlModel.Option("b", "Week", false),
+                OptionList.Option("a", "Day", false),
+                OptionList.Option("b", "Week", false),
             ),
         )!!
         val imgColor = 0xFF0EA5E9.toInt()
@@ -445,7 +445,7 @@ class NvStandardAndroidComponentsTest {
 
         val cpNode = state[scene.id(17)]!!
         assertTrue(compose.componentAtSlot(cpNode.componentSlot) is NvColorPickerComposeComponent)
-        assertEquals(ColorPickerModel.packRgba(37, 99, 235, 255), (cpNode.component as NvColorPickerSnapshot).valueRgba)
+        assertEquals(Rgba.pack(37, 99, 235, 255), (cpNode.component as NvColorPickerSnapshot).valueRgba)
 
         val tpNode = state[scene.id(18)]!!
         assertTrue(compose.componentAtSlot(tpNode.componentSlot) is NvTimePickerComposeComponent)

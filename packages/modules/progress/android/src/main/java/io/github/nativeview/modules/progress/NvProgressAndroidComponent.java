@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -13,6 +12,8 @@ import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
+import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -24,10 +25,8 @@ import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.progress.generated.NvProgressTables;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 
@@ -39,20 +38,17 @@ import java.util.function.LongSupplier;
  * {@link ProgressModel}, and tints {@code progressTintList}/{@code indeterminateTintList}/
  * {@code progressBackgroundTintList} from {@code tint} or inherited {@code nv.typography} color.
  */
-public final class NvProgressAndroidComponent implements NvAndroidNativeViewComponent {
+public final class NvProgressAndroidComponent extends NvStatefulViewComponent<NvProgressAndroidComponent.NodeState> {
     static final int SUBTAG_PROGRESS_BAR = 0;
     static final int SUBTAG_CONTAINER = 1;
     static final int MAX_STEPS = 1000;
 
     private final LongSupplier nowEpochMillis;
     private final boolean liveClock;
-    private final Map<Integer, NodeState> states = new HashMap<>();
     private final HashSet<Integer> liveNodes = new HashSet<>();
-    private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final Runnable tickRunnable = this::onTick;
     private Handler mainHandler;
     private boolean tickScheduled;
-    private int reconcileDepth;
 
     /** Creates a component reading the system wall clock with a coalesced 1 Hz live update driver. */
     public NvProgressAndroidComponent() {
@@ -120,7 +116,7 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
         final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return ProgressCanvasPainter.hasVisualChildren(scene, nodeIndex, layout)
+        return SceneSemantics.hasVisualChildren(scene, nodeIndex, layout)
                 ? SUBTAG_CONTAINER
                 : SUBTAG_PROGRESS_BAR;
     }
@@ -151,16 +147,6 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
     }
 
     @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
     public View mount(
             Context context,
             int nodeId,
@@ -169,7 +155,7 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = sanitizeDensity(density);
+        final float d = NvControlViews.sanitizeDensity(density);
         final View view;
         final ProgressBar bar;
         if (subtag == SUBTAG_CONTAINER) {
@@ -182,14 +168,14 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         }
 
         final NodeState state = new NodeState(view, bar, subtag, host, d);
-        states.put(nodeId, state);
+        track(nodeId, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
             if (hasFocus && v.isEnabled()) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
+                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
             } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
+                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
             }
         });
 
@@ -232,43 +218,21 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
     }
 
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
-        final NodeState state = states.get(nodeId);
-        if (state == null || state.view != view) return;
-        applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
-    }
-
-    @Override
     public void unmount(View view, int nodeId) {
-        final NodeState state = states.remove(nodeId);
+        super.unmount(view, nodeId);
         liveNodes.remove(nodeId);
         if (liveNodes.isEmpty()) cancelTick();
-        if (state != null) {
-            state.detach();
-        } else if (view != null) {
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
-        }
     }
 
     @Override
     public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
-        states.clear();
+        super.clear();
         liveNodes.clear();
         cancelTick();
     }
 
-    private void applyRow(
+    @Override
+    protected void applyRow(
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
@@ -299,7 +263,7 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         st.timerEndS = endS;
 
         final boolean enabled = !SceneSemantics.disabled(scene, tables, nodeIndex);
-        applyFocusable(st.view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(st.view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.progressBar == null) {
             liveNodes.remove(nodeId);
@@ -399,7 +363,7 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         } else if (st.bgStyled) {
             bar.setBackground(null);
             st.bgStyled = false;
-            st.lastRadiusBits = -1;
+            st.invalidateRadius();
         }
     }
 
@@ -472,49 +436,15 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
 
     private static void applyGeometryClamp(NodeState st) {
         if (st.progressBar == null || !st.bgStyled) return;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : st.resolvedRadiusDp;
-        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
-        }
+        st.applyClampedRadius(st.background);
     }
 
-    private static void applyFocusable(View view, boolean focusable) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
-            if (view.getFocusable() != mode) view.setFocusable(mode);
-        } else if (view.isFocusable() != focusable) {
-            view.setFocusable(focusable);
-        }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
-    }
-
-    private static float sanitizeDensity(float density) {
-        return Float.isFinite(density) && density > 0f ? density : 1f;
-    }
-
-    private static long nowUs() {
-        return System.nanoTime() / 1000L;
-    }
-
-    private static final class NodeState {
-        final View view;
+    static final class NodeState extends NvStatefulViewComponent.NodeState {
         final ProgressBar progressBar;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
         View.OnAttachStateChangeListener attachListener;
-        FrameHost host;
-        float density;
-        float widthDp;
-        float heightDp;
-        float resolvedRadiusDp;
         float value;
         float total;
         boolean indeterminate;
@@ -527,17 +457,15 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         int lastBgArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits = -1;
 
         NodeState(View view, ProgressBar progressBar, int subtag, FrameHost host, float density) {
-            this.view = view;
+            super(view, host, density);
             this.progressBar = progressBar;
             this.subtag = subtag;
-            this.host = host;
-            this.density = density;
         }
 
-        void detach() {
+        @Override
+        public void detach() {
             if (progressBar != null) {
                 if (layoutListener != null) {
                     progressBar.removeOnLayoutChangeListener(layoutListener);

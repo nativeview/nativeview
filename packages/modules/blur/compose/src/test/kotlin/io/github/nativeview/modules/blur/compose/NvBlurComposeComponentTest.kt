@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.blur.compose
 
+import io.github.nativeview.host.Rgba
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Modifier
@@ -18,7 +19,6 @@ import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvSceneCapture
 import io.github.nativeview.compose.NvSceneState
 import io.github.nativeview.host.generated.NvTables
-import io.github.nativeview.modules.blur.BlurProps
 import io.github.nativeview.modules.blur.generated.NvBlurTables
 import io.github.nativeview.modules.blur.generated.NvBlurTables.Values.BlurMaterial
 import org.junit.Assert.assertEquals
@@ -76,7 +76,7 @@ class NvBlurComposeComponentTest {
         val comp = NvBlurComposeComponent()
         val registry = NvComposeComponentRegistry().register(comp)
         val state = NvSceneState()
-        val tint = BlurProps.packRgba(30, 80, 180, 120)
+        val tint = Rgba.pack(30, 80, 180, 120)
 
         val f1 = makeScene(
             frameId = 1L,
@@ -114,7 +114,7 @@ class NvBlurComposeComponentTest {
         assertEquals(snap1, state[f2.id(2)]?.component)
 
         // Zero-alpha tint and NaN intensity sanitize cleanly.
-        val zeroAlpha = BlurProps.packRgba(255, 255, 255, 0)
+        val zeroAlpha = Rgba.pack(255, 255, 255, 0)
         val f3 = makeScene(
             frameId = 3L,
             material = BlurMaterial.ULTRA_THIN,
@@ -151,7 +151,7 @@ class NvBlurComposeComponentTest {
         val comp = NvBlurComposeComponent()
         val registry = NvComposeComponentRegistry().register(comp)
         val state = NvSceneState()
-        val tint = BlurProps.packRgba(255, 255, 255, 96)
+        val tint = Rgba.pack(255, 255, 255, 96)
         val f1 = makeScene(
             frameId = 1L,
             material = BlurMaterial.REGULAR,

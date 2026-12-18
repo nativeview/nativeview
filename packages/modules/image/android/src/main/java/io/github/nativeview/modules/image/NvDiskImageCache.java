@@ -2,9 +2,7 @@ package io.github.nativeview.modules.image;
 
 import android.content.Context;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -61,7 +59,7 @@ final class NvDiskImageCache {
         if (uri == null || uri.isEmpty()) return null;
         final File file = entryFile(uri);
         if (!file.isFile()) return null;
-        final byte[] raw = readAll(file, maxPayloadBytes + uri.length() * 3 + 64);
+        final byte[] raw = NvBitmapDecoder.readFileBounded(file, maxPayloadBytes + uri.length() * 3 + 64);
         if (raw == null) return null;
         return decodeEntry(raw, uri, maxPayloadBytes);
     }
@@ -138,21 +136,6 @@ final class NvDiskImageCache {
         }
     }
 
-    private static byte[] readAll(File file, int cap) {
-        if (file.length() <= 0L || file.length() > cap) return null;
-        try (FileInputStream in = new FileInputStream(file)) {
-            final ByteArrayOutputStream out = new ByteArrayOutputStream((int) file.length());
-            final byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (out.size() + n > cap) return null;
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        } catch (IOException ignored) {
-            return null;
-        }
-    }
 
     private static byte[] decodeEntry(byte[] raw, String expectedUri, int maxPayloadBytes) {
         final int headerLen = MAGIC.length + 4;

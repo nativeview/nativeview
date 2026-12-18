@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.select.compose
 
+import io.github.nativeview.host.OptionList
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -131,9 +132,9 @@ class NvSelectComposeComponentTest {
     fun opensExposedDropdownEmitsChangeForEnabledSkipsDisabledAndHonorsDisabledAndPointerEventsNone() {
         val optBytes = SelectModel.encodeOptions(
             listOf(
-                SelectModel.Option("a", "Alpha", false),
-                SelectModel.Option("b", "Beta", true),
-                SelectModel.Option("c", "Gamma", false),
+                OptionList.Option("a", "Alpha", false),
+                OptionList.Option("b", "Beta", true),
+                OptionList.Option("c", "Gamma", false),
             ),
         )!!
         val resMap = mapOf(
@@ -199,7 +200,7 @@ class NvSelectComposeComponentTest {
 
     @Test
     fun defersVisualChildrenToBoxAndReusesCachedOptions() {
-        val optBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("x", "One", false)))!!
+        val optBytes = SelectModel.encodeOptions(listOf(OptionList.Option("x", "One", false)))!!
         val res = NvResource(NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(optBytes))
 
         val scene = TestScene(capacity = 10, frameId = 1L)
@@ -283,8 +284,8 @@ class NvSelectComposeComponentTest {
         // Frame 3 with in-place dirty_resources = [10] reloads options under the same resId.
         val optBytes2 = SelectModel.encodeOptions(
             listOf(
-                SelectModel.Option("x", "ReloadedA", false),
-                SelectModel.Option("y", "ReloadedB", false),
+                OptionList.Option("x", "ReloadedA", false),
+                OptionList.Option("y", "ReloadedB", false),
             ),
         )!!
         activeRes = NvResource(NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(optBytes2))

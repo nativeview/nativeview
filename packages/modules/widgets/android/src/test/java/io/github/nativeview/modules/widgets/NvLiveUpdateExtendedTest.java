@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.widgets;
 
+import io.github.nativeview.notifications.live.LiveUpdates;
 import static org.junit.Assert.*;
 
 import android.app.Notification;
@@ -229,7 +230,7 @@ public final class NvLiveUpdateExtendedTest {
         assertNull(LiveUpdatePushHandler.sanitizePushIconUri("file:///etc/passwd"));
         assertNull(LiveUpdatePushHandler.sanitizePushIconUri("android.resource://evil.app/drawable/ic"));
         assertEquals("res://drawable/ic_car", LiveUpdatePushHandler.sanitizePushIconUri("res://drawable/ic_car"));
-        assertNull(LiveUpdateIntents.resolveIcon(ctx, "android.resource://evil.app/drawable/ic"));
+        assertNull(LiveUpdates.resolveIcon(ctx, "android.resource://evil.app/drawable/ic"));
     }
 
     @Test

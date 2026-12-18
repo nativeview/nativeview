@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.blur;
 
+import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
@@ -30,12 +31,12 @@ public final class BlurProps {
             float opacity,
             boolean visible) {
         this.material = decodeMaterial(material);
-        this.intensity = sanitizeIntensity(intensity);
+        this.intensity = sanitizeUnit(intensity);
         this.hasTint = hasTint;
         this.tintRgba = hasTint ? tintRgba : 0;
         this.borderRadiusDp = Float.isFinite(borderRadiusDp) && borderRadiusDp > 0f ? borderRadiusDp : 0f;
         this.continuousCorners = continuousCorners;
-        this.opacity = sanitizeOpacity(opacity);
+        this.opacity = sanitizeUnit(opacity);
         this.visible = visible;
     }
 
@@ -74,25 +75,15 @@ public final class BlurProps {
         }
     }
 
-    /** Clamps {@code intensity} into {@code [0, 1]}, defaulting non-finite values to {@code 1.0}. */
-    public static float sanitizeIntensity(float intensity) {
-        if (!Float.isFinite(intensity)) return 1.0f;
-        if (intensity < 0.0f) return 0.0f;
-        if (intensity > 1.0f) return 1.0f;
-        return intensity;
-    }
-
-    /** Clamps {@code opacity} into {@code [0, 1]}, defaulting non-finite values to {@code 1.0}. */
-    public static float sanitizeOpacity(float opacity) {
-        if (!Float.isFinite(opacity)) return 1.0f;
-        if (opacity < 0.0f) return 0.0f;
-        if (opacity > 1.0f) return 1.0f;
-        return opacity;
+    /** Clamps a unit fraction (intensity, opacity) into {@code [0, 1]}, defaulting non-finite values to {@code 1.0}. */
+    public static float sanitizeUnit(float value) {
+        if (!Float.isFinite(value)) return 1.0f;
+        return Math.max(0.0f, Math.min(1.0f, value));
     }
 
     /** Resolves effective logical blur radius in dp for {@code material} and {@code intensity}. */
     public static float blurRadiusDp(int material, float intensity) {
-        return Math.max(0.0f, baseBlurRadiusDp(decodeMaterial(material)) * sanitizeIntensity(intensity));
+        return Math.max(0.0f, baseBlurRadiusDp(decodeMaterial(material)) * sanitizeUnit(intensity));
     }
 
     /** Clamps corner radius into {@code [0, 0.5 * min(width, height)]}. */
@@ -105,14 +96,10 @@ public final class BlurProps {
         return Math.min(radius, 0.5f * Math.min(width, height));
     }
 
-    /** Packs RGBA8888 ({@code r | g<<8 | b<<16 | a<<24}). */
-    public static int packRgba(int r, int g, int b, int a) {
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
-    }
 
     /** Translucent neutral frost plate color for blurred surfaces and API < 31 tint fallback. */
     public static int materialFrostTintRgba(int material, float intensity) {
-        final float k = sanitizeIntensity(intensity);
+        final float k = sanitizeUnit(intensity);
         if (k <= 0.0f) return 0;
         final float baseAlpha;
         switch (decodeMaterial(material)) {
@@ -137,7 +124,7 @@ public final class BlurProps {
                 break;
         }
         final int a = Math.max(0, Math.min(255, Math.round(baseAlpha * k * 255.0f)));
-        return packRgba(255, 255, 255, a);
+        return Rgba.pack(255, 255, 255, a);
     }
 
     /** Returns the effective logical blur radius in dp. */
@@ -175,7 +162,7 @@ public final class BlurProps {
                 borderRadiusDp = Float.isFinite(r) && r > 0.0f ? r : 0.0f;
                 continuousCorners =
                         visual.u32(vRow, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS;
-                opacity = sanitizeOpacity(visual.f32(vRow, NvTables.Visual.OPACITY));
+                opacity = sanitizeUnit(visual.f32(vRow, NvTables.Visual.OPACITY));
                 visible = visual.u32(vRow, NvTables.Visual.VISIBILITY) != NvTables.Values.Visibility.HIDDEN;
             }
         }

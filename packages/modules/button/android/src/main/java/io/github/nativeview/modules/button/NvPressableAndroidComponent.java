@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
@@ -125,7 +126,7 @@ public final class NvPressableAndroidComponent implements NvAndroidNativeViewCom
         final FrameLayout frame = st.frame;
         if (frame.isEnabled() != enabled) frame.setEnabled(enabled);
         if (frame.isClickable() != enabled) frame.setClickable(enabled);
-        NvButtonAndroidComponent.applyFocusable(frame, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        NvControlViews.applyFocusable(frame, enabled && scene.facts().focusableAt(nodeIndex) != 0);
         if (Build.VERSION.SDK_INT >= 30 && loading != st.lastLoading) {
             frame.setStateDescription(loading ? "Loading" : null);
             st.lastLoading = loading;

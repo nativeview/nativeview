@@ -1,15 +1,16 @@
 package io.github.nativeview.modules.image;
 
+import io.github.nativeview.host.Xxh64;
+
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Locale;
 
 /**
  * Zero-copy {@link ByteBuffer} ({@link ByteOrder#LITTLE_ENDIAN}) reader for binary
- * {@code assets.nvmanifest} ({@code NVAM0001}) using Cyan4973 XXH64.
+ * {@code assets.nvmanifest} ({@code NVAM0001}) using the shared {@link Xxh64} (zero FNV-1a).
  *
  * <p>Matches {@code packages/modules/assets/src/manifest.rs} and
  * {@code packages/modules/assets/cxx/include/nv/assets/manifest.h} bit-for-bit.
@@ -24,11 +25,6 @@ final class NvAssetManifest {
     private static final int MAX_BASE_URL = 4096;
     private static final int MAX_PATH = 4096;
 
-    private static final long PRIME1 = 0x9E3779B185EBCA87L;
-    private static final long PRIME2 = 0xC2B2AE3D27D4EB4FL;
-    private static final long PRIME3 = 0x165667B19E3779F9L;
-    private static final long PRIME4 = 0x85EBCA77C2B2AE63L;
-    private static final long PRIME5 = 0x27D4EB2F165667C5L;
     private static final char[] LOWER_HEX = "0123456789abcdef".toCharArray();
     private static final char[] UPPER_HEX = "0123456789ABCDEF".toCharArray();
 
@@ -139,7 +135,7 @@ final class NvAssetManifest {
         if (relPath == null || relPath.isEmpty() || entryCount == 0) return null;
         final byte[] targetBytes = relPath.getBytes(StandardCharsets.UTF_8);
         if (targetBytes.length > MAX_PATH) return null;
-        final long targetHash = xxh64(targetBytes, 0L);
+        final long targetHash = Xxh64.hash(targetBytes, 0L);
 
         int lo = 0;
         int hi = entryCount;
@@ -246,74 +242,5 @@ final class NvAssetManifest {
             }
         }
         return part == 3 && digits > 0 && firstOctet == 127;
-    }
-
-    /** Cyan4973 XXH64 matching {@code nativeview_hash::xxh64(bytes, seed)} bit-for-bit. */
-    static long xxh64(byte[] data, long seed) {
-        final int len = data.length;
-        int i = 0;
-        long h;
-        if (len >= 32) {
-            long v1 = seed + PRIME1 + PRIME2;
-            long v2 = seed + PRIME2;
-            long v3 = seed;
-            long v4 = seed - PRIME1;
-            while (i + 32 <= len) {
-                v1 = round(v1, readU64Le(data, i));
-                v2 = round(v2, readU64Le(data, i + 8));
-                v3 = round(v3, readU64Le(data, i + 16));
-                v4 = round(v4, readU64Le(data, i + 24));
-                i += 32;
-            }
-            h = Long.rotateLeft(v1, 1) + Long.rotateLeft(v2, 7)
-                    + Long.rotateLeft(v3, 12) + Long.rotateLeft(v4, 18);
-            h = mergeRound(h, v1);
-            h = mergeRound(h, v2);
-            h = mergeRound(h, v3);
-            h = mergeRound(h, v4);
-        } else {
-            h = seed + PRIME5;
-        }
-        h += len;
-        while (i + 8 <= len) {
-            h ^= round(0L, readU64Le(data, i));
-            h = Long.rotateLeft(h, 27) * PRIME1 + PRIME4;
-            i += 8;
-        }
-        if (i + 4 <= len) {
-            h ^= (readU32Le(data, i) & 0xFFFFFFFFL) * PRIME1;
-            h = Long.rotateLeft(h, 23) * PRIME2 + PRIME3;
-            i += 4;
-        }
-        while (i < len) {
-            h ^= (data[i] & 0xFFL) * PRIME5;
-            h = Long.rotateLeft(h, 11) * PRIME1;
-            i++;
-        }
-        h ^= (h >>> 33);
-        h *= PRIME2;
-        h ^= (h >>> 29);
-        h *= PRIME3;
-        h ^= (h >>> 32);
-        return h;
-    }
-
-    private static long round(long acc, long lane) {
-        return Long.rotateLeft(acc + lane * PRIME2, 31) * PRIME1;
-    }
-
-    private static long mergeRound(long acc, long val) {
-        return (acc ^ round(0L, val)) * PRIME1 + PRIME4;
-    }
-
-    private static int readU32Le(byte[] b, int o) {
-        return (b[o] & 0xFF)
-                | ((b[o + 1] & 0xFF) << 8)
-                | ((b[o + 2] & 0xFF) << 16)
-                | ((b[o + 3] & 0xFF) << 24);
-    }
-
-    private static long readU64Le(byte[] b, int o) {
-        return (readU32Le(b, o) & 0xFFFFFFFFL) | ((readU32Le(b, o + 4) & 0xFFFFFFFFL) << 32);
     }
 }

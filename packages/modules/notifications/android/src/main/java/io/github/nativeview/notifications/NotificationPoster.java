@@ -1,5 +1,6 @@
 package io.github.nativeview.notifications;
 
+import io.github.nativeview.notifications.live.LiveUpdates;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.Notification;
@@ -225,7 +226,7 @@ final class NotificationPoster {
             if (live.isEnded()) {
                 long timeoutAfterMs = 0L;
                 if (live.dismissAfterEpochS != null) {
-                    final long delayMs = NotificationLivePlatform.saturatingDelayMs(
+                    final long delayMs = LiveUpdates.saturatingDelayMs(
                             live.dismissAfterEpochS, NotificationLivePlatform.nowMs());
                     if (delayMs <= 0L) {
                         nm.cancel(c.id, notifId);
@@ -303,7 +304,7 @@ final class NotificationPoster {
         b.addExtras(extras);
 
         final boolean hasProgress = prog != null && prog.value != null && Float.isFinite(prog.value);
-        final float clamped = hasProgress ? NotificationLivePlatform.clamp01(prog.value) : 0f;
+        final float clamped = hasProgress ? LiveUpdates.clamp01(prog.value) : 0f;
         if (isApi36Plus) {
             final NotificationLivePlatform.Api36Adapter api36 = NotificationLivePlatform.api36Adapter();
             if (prog != null) {
@@ -326,9 +327,9 @@ final class NotificationPoster {
                 Icon startIcon = null;
                 Icon endIcon = null;
                 if (prog.icons != null) {
-                    trackerIcon = NotificationLivePlatform.resolveIcon(ctx, prog.icons.tracker);
-                    startIcon = NotificationLivePlatform.resolveIcon(ctx, prog.icons.start);
-                    endIcon = NotificationLivePlatform.resolveIcon(ctx, prog.icons.end);
+                    trackerIcon = LiveUpdates.resolveIcon(ctx, prog.icons.tracker);
+                    startIcon = LiveUpdates.resolveIcon(ctx, prog.icons.start);
+                    endIcon = LiveUpdates.resolveIcon(ctx, prog.icons.end);
                 }
                 api36.applyProgressStyle(
                         b, segments, points, hasProgress, progressValue, indeterminate,
@@ -393,7 +394,7 @@ final class NotificationPoster {
         if (prog != null && prog.value != null && Float.isFinite(prog.value)) {
             b.setProgress(
                     NotificationLivePlatform.PROGRESS_MAX_DEFAULT,
-                    Math.round(NotificationLivePlatform.clamp01(prog.value) * NotificationLivePlatform.PROGRESS_MAX_DEFAULT),
+                    Math.round(LiveUpdates.clamp01(prog.value) * NotificationLivePlatform.PROGRESS_MAX_DEFAULT),
                     false);
         }
         if (!c.body.isEmpty()) {
