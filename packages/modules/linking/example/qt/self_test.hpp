@@ -21,6 +21,7 @@
 #include <QFileOpenEvent>
 #include <QUrl>
 
+#include <nv/host/testing/direct_probe.hpp>
 #include <nv/linking/linux/core.h>
 #include <nv/linking/linux/host.hpp>
 #include <nv/linking/nv_deep_link_policy.generated.h>
@@ -108,45 +109,29 @@ inline bool expect_syntax_rejected(
     std::cerr << "FAIL: deliver_incoming_url did not reject '" << label << "'\n";
     return false;
   }
-  try {
-    (void)host.canOpenUrl(kSurfaceA, url);
-    std::cerr << "FAIL: canOpenUrl did not reject '" << label << "'\n";
-    return false;
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() != NV_MOD_INVALID_ARG) {
-      std::cerr << "FAIL: canOpenUrl('" << label << "') returned status=" << err.code()
-                << " (expected NV_MOD_INVALID_ARG)\n";
-      return false;
-    }
-  }
-  return true;
+  return nv::host::testing::check_direct_error(
+      NV_MOD_INVALID_ARG, [&] { (void)host.canOpenUrl(kSurfaceA, url); }, label);
 }
 
+/// Malformed outgoing URLs: `canOpenUrl` and `openUrl` both fail with `NV_MOD_INVALID_ARG`.
 inline bool expect_outgoing_rejected(
     LinuxLinkingHost& host, std::string_view url, const char* label) {
-  try {
-    (void)host.canOpenUrl(kSurfaceA, url);
-    std::cerr << "FAIL: canOpenUrl did not block outgoing '" << label << "'\n";
+  return nv::host::testing::check_direct_error(
+             NV_MOD_INVALID_ARG, [&] { (void)host.canOpenUrl(kSurfaceA, url); }, label) &&
+         nv::host::testing::check_direct_error(
+             NV_MOD_INVALID_ARG, [&] { host.openUrl(kSurfaceA, url); }, label);
+}
+
+/// Well-formed URLs of a blocked scheme: `canOpenUrl` answers `false` (as on every platform)
+/// and `openUrl` fails with `NV_MOD_INVALID_ARG`.
+inline bool expect_scheme_denied(
+    LinuxLinkingHost& host, std::string_view url, const char* label) {
+  if (host.canOpenUrl(kSurfaceA, url)) {
+    std::cerr << "FAIL: canOpenUrl allowed blocked scheme '" << label << "'\n";
     return false;
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() != NV_MOD_INVALID_ARG) {
-      std::cerr << "FAIL: canOpenUrl('" << label << "') returned status=" << err.code()
-                << " (expected NV_MOD_INVALID_ARG)\n";
-      return false;
-    }
   }
-  try {
-    host.openUrl(kSurfaceA, url);
-    std::cerr << "FAIL: openUrl did not block outgoing '" << label << "'\n";
-    return false;
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() != NV_MOD_INVALID_ARG) {
-      std::cerr << "FAIL: openUrl('" << label << "') returned status=" << err.code()
-                << " (expected NV_MOD_INVALID_ARG)\n";
-      return false;
-    }
-  }
-  return true;
+  return nv::host::testing::check_direct_error(
+      NV_MOD_INVALID_ARG, [&] { host.openUrl(kSurfaceA, url); }, label);
 }
 
 inline int run_self_test(int& argc, char** argv) {
@@ -170,11 +155,17 @@ inline int run_self_test(int& argc, char** argv) {
     for (const auto& [url, label] : syntax_invalid) {
       if (!expect_syntax_rejected(host, url, label)) return 1;
     }
-    // 1b. Outgoing dangerous schemes & malformed HTTP rejected by canOpenUrl/openUrl.
-    const std::pair<std::string_view, const char*> outgoing_blocked[] = {
+    // 1b. Dangerous schemes are denied (canOpenUrl false, openUrl rejected); malformed HTTP is
+    // rejected by both.
+    const std::pair<std::string_view, const char*> scheme_denied[] = {
         {"javascript:alert(1)", "javascript_scheme"},
         {"file:///etc/passwd", "file_scheme"},
         {"data:text/html,hi", "data_scheme"},
+    };
+    for (const auto& [url, label] : scheme_denied) {
+      if (!expect_scheme_denied(host, url, label)) return 1;
+    }
+    const std::pair<std::string_view, const char*> outgoing_blocked[] = {
         {"https:///missing-host", "missing_authority"},
         {"https://:8080/path", "empty_host_with_port"},
         {"https://user@/path", "empty_host_after_userinfo"},
