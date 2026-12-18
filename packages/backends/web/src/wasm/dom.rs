@@ -249,7 +249,7 @@ impl WebBackend {
                 continue;
             }
             if text_lane.contains(id)
-                && self.renderer.dom_shadow.inline_flags(id) == Some((store.is_inline(id), store.is_inline_context_root(id)))
+                && self.renderer.dom_shadow.inline_flags(id) == Some(crate::css::class_tokens::inline_flags(store, id))
                 && let Some(el) = self.live_elements.get(&id).cloned()
             {
                 let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
@@ -278,7 +278,7 @@ impl WebBackend {
                 .renderer
                 .dom_shadow
                 .inline_flags(id)
-                .is_none_or(|(_, para)| para != store.is_inline_context_root(id));
+                .is_none_or(|(_, para)| para != crate::css::class_tokens::inline_flags(store, id).1);
             let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, &mut retagged);
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
@@ -380,7 +380,11 @@ impl WebBackend {
             let mut inline_retagged = Vec::new();
             self.resync_inline_subtree(&doc, store, parent, &mut inline_retagged);
             for &cid in wanted {
-                self.resync_inline_subtree(&doc, store, cid, &mut inline_retagged);
+                // Step 2 used the final store for every newly created or adopted node.
+                // Existing children can have moved between inline contexts this frame.
+                if !self.created_scratch.contains(&cid) {
+                    self.resync_inline_subtree(&doc, store, cid, &mut inline_retagged);
+                }
             }
             if !inline_retagged.is_empty() {
                 self.renderer

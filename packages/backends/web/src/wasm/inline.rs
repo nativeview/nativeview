@@ -76,14 +76,19 @@ impl WebBackend {
         el: &web_sys::Element,
         tag: &str,
     ) {
-        if is_void_html_tag(tag)
-            || self.renderer.plugin_inner_html(id).is_some()
+        if self.renderer.plugin_inner_html(id).is_some()
             || self.renderer.registry().owns_children(store, id)
             || self.renderer.dom_shadow.ssr_inner_hash(id).is_some()
         {
             return;
         }
-        let text = store.try_row::<TextContent>(id).map_or("", |tc| tc.text());
+        // Retags move existing children. A span becoming a br must drop its old text
+        // and record the absence so the reverse transition can insert it again.
+        let text = if is_void_html_tag(tag) {
+            ""
+        } else {
+            store.try_row::<TextContent>(id).map_or("", |tc| tc.text())
+        };
         // Backend-owned children (vector border overlay, plugin decorations) make it a container:
         // a leaf rewrite (`textContent`) would delete them.
         let leaf = store.children(id).is_empty()
@@ -147,7 +152,7 @@ impl WebBackend {
         self.renderer
             .dom_shadow
             .inline_flags(id)
-            .is_none_or(|flags| flags != (store.is_inline(id), store.is_inline_context_root(id)))
+            .is_none_or(|flags| flags != crate::css::class_tokens::inline_flags(store, id))
     }
 
     /// Moves DOM focus to the newly active `[tabindex="0"]` sibling inside the same composite

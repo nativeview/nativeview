@@ -487,9 +487,10 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         out.classes.push_str("nv nv-r");
     } else {
         out.classes.push_str("nv");
-        if store.is_inline(id) {
+        let (inline, paragraph) = super::class_tokens::inline_flags(store, id);
+        if inline {
             out.classes.push_str(" nv-i");
-        } else if store.is_inline_context_root(id) && !store.children(id).is_empty() {
+        } else if paragraph {
             out.classes.push_str(" nv-p");
         }
         if is_list_marker(store, id) {

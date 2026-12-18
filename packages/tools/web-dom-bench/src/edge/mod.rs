@@ -40,6 +40,7 @@ pub fn nv_dom_sync_edge_cases() -> String {
     type Case = (&'static str, fn() -> Probe);
     let cases: &[Case] = &[
         ("text transitions", text_transitions),
+        ("inline reparenting", inline_reparenting),
         ("void tag", void_tag),
         ("plugin inner html", plugin_inner_html),
         ("scoped SVG definitions", state::scoped_defs),
@@ -163,6 +164,30 @@ fn text_transitions() -> Probe {
     live.check_text(container)?;
     live.commit(|tx| { tx.edit::<TextContent>(container).text("lead 2"); })?;
     live.check_text(container)
+}
+
+fn inline_reparenting() -> Probe {
+    let mut live = Live::mount()?;
+    let ids = mount_nodes(&mut live, 2, |tx, id, _| {
+        tx.edit::<TextContent>(id).text("leaf");
+    })?;
+    let (parent, child) = (ids[0], ids[1]);
+    let rebuilds = live.web.full_style_rebuilds();
+    live.commit(|tx| { tx.edit::<TextContent>(child).text("updated"); })?;
+    check(live.web.full_style_rebuilds() == rebuilds, || "plain text leaf rebuilt its style".into())?;
+    live.commit(|tx| {
+        tx.set_children(NodeId::ROOT, &[parent]);
+        tx.set_children(parent, &[child]);
+    })?;
+    check(live.el(parent)?.class_list().contains("nv-p"), || "missing paragraph class".into())?;
+    check(live.el(child)?.class_list().contains("nv-i"), || "missing inline class".into())?;
+    live.commit(|tx| { tx.edit::<TextContent>(child).text("\n"); })?;
+    check(live.el(child)?.tag_name() == "BR", || "newline did not retag".into())?;
+    live.commit(|tx| {
+        tx.set_children(parent, &[]);
+        tx.set_children(NodeId::ROOT, &[parent, child]);
+    })?;
+    live.check_text(child)
 }
 
 fn void_tag() -> Probe {

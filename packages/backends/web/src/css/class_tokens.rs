@@ -9,6 +9,16 @@ use nativeview_store::{NodeId, NodeStore};
 use super::state::group_class_with;
 use crate::WebTableRegistry;
 
+/// Exactly the two classes the DOM shadow records. A text leaf can establish an inline
+/// context but only a paragraph with children actually gets `nv-p`.
+#[inline]
+pub(crate) fn inline_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
+    if id == NodeId::ROOT {
+        return (false, false);
+    }
+    (store.is_inline(id), store.is_inline_context_root(id) && !store.children(id).is_empty())
+}
+
 impl WebTableRegistry {
     pub(crate) fn append_class_tokens(
         &self,

@@ -125,7 +125,7 @@ impl WebBackend {
             Some(existing) if self.renderer.dom_shadow.tag_is(id, key)
                 || (id == NodeId::ROOT && self.mount_root.as_ref() == Some(&existing)) => (existing, false),
             Some(existing) => {
-                let fresh = create_dom_element(doc, id, tag, ns);
+                let fresh = nv_create_element(doc, tag, ns, id.raw());
                 let was_active = self.retag_live(store, id, &existing, &fresh);
                 self.renderer.dom_shadow.retagged(id, key);
                 // Retagging connects the replacement before the first sync. Its
@@ -137,7 +137,7 @@ impl WebBackend {
                 (fresh, was_active)
             }
             None => {
-                let fresh = create_dom_element(doc, id, tag, ns);
+                let fresh = nv_create_element(doc, tag, ns, id.raw());
                 self.live_elements.insert(id, fresh.clone());
                 self.renderer.dom_shadow.created(id, key);
                 self.own_text.set(id, None);
@@ -389,18 +389,20 @@ fn format_tab_index(idx: i16, buf: &mut [u8; 8]) -> &str {
     }
 }
 
-pub(crate) fn create_dom_element(
-    doc: &web_sys::Document,
-    id: NodeId,
-    tag: &str,
-    ns: Option<&'static str>,
-) -> web_sys::Element {
-    let el = match ns {
-        Some(ns_uri) => doc.create_element_ns(Some(ns_uri), tag),
-        None => doc.create_element(tag),
-    }
-    .or_else(|_| doc.create_element("div"))
-    .expect("create fallback div");
-    let _ = el.set_attribute("data-nv-id", &id.raw().to_string());
-    el
+// Stamp the numeric identity before a retag connects the element. Keep creation and
+// the constant attribute name in JS so neither the name nor a formatted ID crosses Wasm.
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function nv_create_element(doc, tag, ns, id) {
+  let el;
+  try {
+    el = ns == null ? doc.createElement(tag) : doc.createElementNS(ns, tag);
+  } catch {
+    el = doc.createElement("div");
+  }
+  el.setAttribute("data-nv-id", id);
+  return el;
+}
+"#)]
+extern "C" {
+    fn nv_create_element(doc: &web_sys::Document, tag: &str, ns: Option<&str>, id: u32) -> web_sys::Element;
 }
