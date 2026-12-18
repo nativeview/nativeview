@@ -10,7 +10,8 @@ use nativeview_store::{
 };
 
 pub use crate::policy::{
-    MAX_SHADER_SOURCE_BYTES, MAX_SHADER_SPIRV_BYTES, SHADER_SPIRV_MAGIC, SHADER_SPIRV_MIN_WORDS,
+    MAX_SHADER_SOURCE_BYTES, MAX_SHADER_SPIRV_BYTES, SHADER_SOURCE_HEADER_WORDS,
+    SHADER_SOURCE_TEXT_TARGETS, SHADER_SPIRV_MAGIC, SHADER_SPIRV_MIN_WORDS,
 };
 pub use validate::{
     ShaderValidationError, validate_shader_text, validate_spirv_bytes, validate_spirv_words,
@@ -27,9 +28,7 @@ const BIT_SPIRV: u32 = 1 << 5;
 const ALL_LANG_MASK: u32 =
     BIT_SKSL | BIT_GLSL_ES300 | BIT_WGSL | BIT_MSL | BIT_HLSL | BIT_SPIRV;
 
-const HEADER_WORDS: usize = 4;
-const TEXT_TARGET_COUNT: usize = 5;
-const MIN_WORDS: usize = HEADER_WORDS + TEXT_TARGET_COUNT;
+const MIN_WORDS: usize = SHADER_SOURCE_HEADER_WORDS + SHADER_SOURCE_TEXT_TARGETS;
 
 /// Target shading language supported by Native View Engine renderers.
 #[repr(u8)]
@@ -369,17 +368,17 @@ impl FlatResource for ShaderSource {
         } else if spirv_wc != 0 {
             return false;
         }
-        let Some(pack_start) = HEADER_WORDS.checked_add(spirv_wc) else {
+        let Some(pack_start) = SHADER_SOURCE_HEADER_WORDS.checked_add(spirv_wc) else {
             return false;
         };
-        if words.len() < pack_start + TEXT_TARGET_COUNT {
+        if words.len() < pack_start + SHADER_SOURCE_TEXT_TARGETS {
             return false;
         }
-        if spirv_wc > 0 && validate_spirv_words(&words[HEADER_WORDS..pack_start]).is_err() {
+        if spirv_wc > 0 && validate_spirv_words(&words[SHADER_SOURCE_HEADER_WORDS..pack_start]).is_err() {
             return false;
         }
         let pack = &words[pack_start..];
-        if !validate_fixed_str_pack::<TEXT_TARGET_COUNT>(pack, MAX_SHADER_SOURCE_BYTES) {
+        if !validate_fixed_str_pack::<SHADER_SOURCE_TEXT_TARGETS>(pack, MAX_SHADER_SOURCE_BYTES) {
             return false;
         }
         let targets = [
@@ -391,7 +390,7 @@ impl FlatResource for ShaderSource {
         ];
         for (bit, lang, idx) in targets {
             // SAFETY: `validate_fixed_str_pack::<5>` verified UTF-8 and bounds above.
-            let text = unsafe { read_fixed_str_pack_unchecked::<TEXT_TARGET_COUNT>(pack, idx) };
+            let text = unsafe { read_fixed_str_pack_unchecked::<SHADER_SOURCE_TEXT_TARGETS>(pack, idx) };
             if (mask & bit) != 0 {
                 if validate_shader_text(lang, text).is_err() {
                     return false;
@@ -438,11 +437,11 @@ impl<'a> ShaderSourceView<'a> {
         if self.0.len() < MIN_WORDS || (self.0[2] & bit) == 0 {
             return None;
         }
-        let pack_start = HEADER_WORDS.saturating_add(self.0[3] as usize);
+        let pack_start = SHADER_SOURCE_HEADER_WORDS.saturating_add(self.0[3] as usize);
         let pack = self.0.get(pack_start..)?;
         // SAFETY: `ShaderSourceView` is built from `ValidatedWords<ShaderSource>`, whose
         // `validate` ran `validate_fixed_str_pack::<5>(&words[4 + spirv_wc..], ...)`.
-        Some(unsafe { read_fixed_str_pack_unchecked::<TEXT_TARGET_COUNT>(pack, idx) })
+        Some(unsafe { read_fixed_str_pack_unchecked::<SHADER_SOURCE_TEXT_TARGETS>(pack, idx) })
     }
 
     /// SkSL source string, if attached.
@@ -482,7 +481,7 @@ impl<'a> ShaderSourceView<'a> {
             return None;
         }
         let wc = self.0[3] as usize;
-        self.0.get(HEADER_WORDS..HEADER_WORDS.saturating_add(wc))
+        self.0.get(SHADER_SOURCE_HEADER_WORDS..SHADER_SOURCE_HEADER_WORDS.saturating_add(wc))
     }
 
     /// Returns the text source string for `lang`, if present (always `None` for

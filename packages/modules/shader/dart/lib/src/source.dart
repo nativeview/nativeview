@@ -24,6 +24,15 @@ const int nvShaderSpirvMagic = NvShaderPolicy.shaderSpirvMagic;
 /// Minimum SPIR-V module header length in 32-bit words.
 const int nvShaderSpirvMinWords = NvShaderPolicy.shaderSpirvMinWords;
 
+/// Fixed header words (hash lo/hi, language mask, SPIR-V word count) before the SPIR-V words.
+const int _headerWords = NvShaderPolicy.shaderSourceHeaderWords;
+
+/// Byte offset of the first SPIR-V word (just past the fixed header).
+const int _headerBytes = _headerWords * 4;
+
+/// Text shading-language slots (SkSL, GLSL ES 3.00, WGSL, MSL, HLSL) in the string pack.
+const int _textTargets = NvShaderPolicy.shaderSourceTextTargets;
+
 const int _bitSksl = 1 << 0;
 const int _bitGlslEs300 = 1 << 1;
 const int _bitWgsl = 1 << 2;
@@ -321,7 +330,7 @@ final class NvShaderSourceView {
   /// Validates [bytes] without allocating decoded strings.
   static bool validate(Uint8List bytes) {
     final byteLen = bytes.length;
-    if (byteLen < 36 || (byteLen & 3) != 0) {
+    if (byteLen < (_headerWords + _textTargets) * 4 || (byteLen & 3) != 0) {
       return false;
     }
     final wordCount = byteLen >>> 2;
@@ -337,12 +346,12 @@ final class NvShaderSourceView {
     } else if (spirvWc != 0) {
       return false;
     }
-    final packWordOffset = 4 + spirvWc;
-    if (wordCount < packWordOffset + 5) {
+    final packWordOffset = _headerWords + spirvWc;
+    if (wordCount < packWordOffset + _textTargets) {
       return false;
     }
     if (spirvWc > 0) {
-      if (validateSpirvBytes(bytes, 16, 16 + (spirvWc << 2)) != null) {
+      if (validateSpirvBytes(bytes, _headerBytes, _headerBytes + (spirvWc << 2)) != null) {
         return false;
       }
     }
@@ -361,10 +370,10 @@ final class NvShaderSourceView {
     }
     final totalBytes = l0 + l1 + l2 + l3 + l4;
     final payloadWords = (totalBytes + 3) >>> 2;
-    if (wordCount != packWordOffset + 5 + payloadWords) {
+    if (wordCount != packWordOffset + _textTargets + payloadWords) {
       return false;
     }
-    final payloadStart = packBase + 20;
+    final payloadStart = packBase + _textTargets * 4;
     for (var p = payloadStart + totalBytes; p < byteLen; p++) {
       if (bytes[p] != 0) {
         return false;
@@ -414,7 +423,7 @@ final class NvShaderSourceView {
   Uint8List? get spirvBytes {
     if ((languageMask & _bitSpirv) == 0) return null;
     final count = spirvWordCount;
-    return Uint8List.sublistView(_bytes, 16, 16 + (count << 2)).asUnmodifiableView();
+    return Uint8List.sublistView(_bytes, _headerBytes, _headerBytes + (count << 2)).asUnmodifiableView();
   }
 
   /// Unmodifiable 32-bit word view over the attached SPIR-V binary payload (zero-copy when
@@ -422,21 +431,21 @@ final class NvShaderSourceView {
   Uint32List? get spirvWords {
     if ((languageMask & _bitSpirv) == 0) return null;
     final count = spirvWordCount;
-    final byteOffset = _bytes.offsetInBytes + 16;
+    final byteOffset = _bytes.offsetInBytes + _headerBytes;
     if ((byteOffset & 3) == 0 && Endian.host == Endian.little) {
       return Uint32List.view(_bytes.buffer, byteOffset, count).asUnmodifiableView();
     }
     final out = Uint32List(count);
     for (var i = 0; i < count; i++) {
-      out[i] = read32LE(_bytes, 16 + (i << 2));
+      out[i] = read32LE(_bytes, _headerBytes + (i << 2));
     }
     return out.asUnmodifiableView();
   }
 
   String? _readSlot(int bit, int slot) {
     if ((languageMask & bit) == 0) return null;
-    final packBase = (4 + spirvWordCount) << 2;
-    var off = packBase + 20;
+    final packBase = (_headerWords + spirvWordCount) << 2;
+    var off = packBase + _textTargets * 4;
     for (var i = 0; i < slot; i++) {
       off += read32LE(_bytes, packBase + i * 4);
     }
@@ -539,17 +548,17 @@ Uint8List? encodeShaderSource({
   final l4 = b4?.length ?? 0;
   final totalBytes = l0 + l1 + l2 + l3 + l4;
   final payloadWords = (totalBytes + 3) >>> 2;
-  final packWordOffset = 4 + spirvWc;
-  final out = Uint8List((packWordOffset + 5 + payloadWords) << 2);
+  final packWordOffset = _headerWords + spirvWc;
+  final out = Uint8List((packWordOffset + _textTargets + payloadWords) << 2);
 
   write32LE(out, 8, mask);
   write32LE(out, 12, spirvWc);
   if (spirv != null) {
     for (var i = 0; i < spirvWc; i++) {
-      write32LE(out, 16 + (i << 2), spirv[i]);
+      write32LE(out, _headerBytes + (i << 2), spirv[i]);
     }
   } else if (spirvBytes != null) {
-    out.setRange(16, 16 + spirvBytes.length, spirvBytes);
+    out.setRange(_headerBytes, _headerBytes + spirvBytes.length, spirvBytes);
   }
 
   final packBase = packWordOffset << 2;
@@ -559,7 +568,7 @@ Uint8List? encodeShaderSource({
   write32LE(out, packBase + 12, l3);
   write32LE(out, packBase + 16, l4);
 
-  var off = packBase + 20;
+  var off = packBase + _textTargets * 4;
   if (b0 != null) {
     out.setRange(off, off + l0, b0);
     off += l0;

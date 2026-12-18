@@ -21,6 +21,10 @@ public struct NvShaderSourceView {
     public static let maxSpirvBytes = NvShaderPolicy.maxShaderSpirvBytes
     public static let spirvMagic = UInt32(NvShaderPolicy.shaderSpirvMagic)
     public static let spirvMinWords = NvShaderPolicy.shaderSpirvMinWords
+    /// Fixed header words (hash lo/hi, language mask, SPIR-V word count) before the SPIR-V words.
+    static let headerWords = NvShaderPolicy.shaderSourceHeaderWords
+    /// Text shading-language slots (SkSL, GLSL ES 3.00, WGSL, MSL, HLSL) in the string pack.
+    static let textTargets = NvShaderPolicy.shaderSourceTextTargets
 
     public static let bitSksl: UInt32 = 1 << 0
     public static let bitGlslEs300: UInt32 = 1 << 1
@@ -239,7 +243,7 @@ public struct NvShaderSourceView {
 
     /// Validates `bytes` with zero heap allocations and returns a borrowed view, or `nil` on any violation.
     public init?(bytes: UnsafeRawBufferPointer) {
-        guard bytes.count >= 36, (bytes.count & 3) == 0 else { return nil }
+        guard bytes.count >= (Self.headerWords + Self.textTargets) * 4, (bytes.count & 3) == 0 else { return nil }
         let wordCount = bytes.count >> 2
         let langMask = Self.loadWord(bytes, 2)
         guard langMask != 0, (langMask & ~Self.allLangMask) == 0 else { return nil }
@@ -252,10 +256,10 @@ public struct NvShaderSourceView {
             guard spirvWcU32 == 0 else { return nil }
         }
         let spirvWc = Int(spirvWcU32)
-        let packWordOffset = 4 + spirvWc
-        guard wordCount >= packWordOffset + 5 else { return nil }
+        let packWordOffset = Self.headerWords + spirvWc
+        guard wordCount >= packWordOffset + Self.textTargets else { return nil }
 
-        let spirvRange = 16..<(16 + spirvWc * 4)
+        let spirvRange = (Self.headerWords * 4)..<((Self.headerWords + spirvWc) * 4)
         if spirvWc > 0 {
             let spirvSlice = UnsafeRawBufferPointer(rebasing: bytes[spirvRange])
             guard Self.validateSpirvBytes(spirvSlice) else { return nil }
@@ -278,7 +282,7 @@ public struct NvShaderSourceView {
 
         let totalBytes = l0 + l1 + l2 + l3 + l4
         let payloadWords = (totalBytes + 3) >> 2
-        guard wordCount == packWordOffset + 5 + payloadWords else { return nil }
+        guard wordCount == packWordOffset + Self.textTargets + payloadWords else { return nil }
 
         let rem = totalBytes & 3
         if rem != 0 {
@@ -286,7 +290,7 @@ public struct NvShaderSourceView {
             if (Self.loadWord(bytes, wordCount - 1) & padMask) != 0 { return nil }
         }
 
-        let base = (packWordOffset + 5) * 4
+        let base = (packWordOffset + Self.textTargets) * 4
         let r0 = base..<(base + l0)
         let r1 = r0.upperBound..<(r0.upperBound + l1)
         let r2 = r1.upperBound..<(r1.upperBound + l2)
@@ -357,7 +361,7 @@ public struct NvShaderSourceView {
         var out: [UInt32] = []
         out.reserveCapacity(spirvWordCount)
         for idx in 0..<spirvWordCount {
-            out.append(Self.loadWord(rawBytes, 4 + idx))
+            out.append(Self.loadWord(rawBytes, Self.headerWords + idx))
         }
         return out
     }
@@ -400,7 +404,7 @@ public struct NvShaderSourceView {
             (bitHlsl, .hlsl, hlsl),
         ]
         var utf8Parts: [[UInt8]] = []
-        utf8Parts.reserveCapacity(5)
+        utf8Parts.reserveCapacity(Self.textTargets)
         for (bit, lang, maybeText) in pairs {
             if let text = maybeText {
                 let raw = Array(text.utf8)
@@ -415,7 +419,7 @@ public struct NvShaderSourceView {
         guard mask != 0 else { return nil }
 
         var words: [UInt32] = []
-        words.reserveCapacity(9 + spirvWordsToWrite.count + (utf8Parts.reduce(0) { $0 + $1.count } + 3) / 4)
+        words.reserveCapacity(Self.headerWords + Self.textTargets + spirvWordsToWrite.count + (utf8Parts.reduce(0) { $0 + $1.count } + 3) / 4)
         words.append(0)
         words.append(0)
         words.append(mask)

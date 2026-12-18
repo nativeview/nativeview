@@ -17,6 +17,10 @@ public final class ShaderSource {
     public static final Key64 KIND = NvShaderTables.Shader.SOURCE_RESOURCE_KIND;
     public static final int MAX_SOURCE_BYTES = NvShaderPolicy.MAX_SHADER_SOURCE_BYTES;
     public static final int MAX_SPIRV_BYTES = NvShaderPolicy.MAX_SHADER_SPIRV_BYTES;
+    /** Fixed header words (hash lo/hi, language mask, SPIR-V word count) before the SPIR-V words. */
+    private static final int HEADER_WORDS = NvShaderPolicy.SHADER_SOURCE_HEADER_WORDS;
+    /** Text shading-language slots (SkSL, GLSL ES 3.00, WGSL, MSL, HLSL) in the string pack. */
+    private static final int TEXT_TARGETS = NvShaderPolicy.SHADER_SOURCE_TEXT_TARGETS;
     public static final int MAX_SPIRV_WORDS = MAX_SPIRV_BYTES >>> 2;
     public static final int SPIRV_MAGIC = NvShaderPolicy.SHADER_SPIRV_MAGIC;
     public static final int SPIRV_MIN_WORDS = NvShaderPolicy.SHADER_SPIRV_MIN_WORDS;
@@ -289,7 +293,7 @@ public final class ShaderSource {
         public ByteBuffer spirvByteBuffer() {
             if ((languageMask() & BIT_SPIRV) == 0) return null;
             final int wc = spirvWordCount();
-            return ByteBuffer.wrap(bytes, offset + 16, wc << 2).slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+            return ByteBuffer.wrap(bytes, offset + (HEADER_WORDS << 2), wc << 2).slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
         }
 
         /** Decoded SPIR-V 32-bit word array, or {@code null} if not attached. */
@@ -298,7 +302,7 @@ public final class ShaderSource {
             final int wc = spirvWordCount();
             final int[] out = new int[wc];
             for (int i = 0; i < wc; i++) {
-                out[i] = ShaderUniforms.readU32(bytes, offset + 16 + (i << 2));
+                out[i] = ShaderUniforms.readU32(bytes, offset + ((HEADER_WORDS + i) << 2));
             }
             return out;
         }
@@ -318,8 +322,8 @@ public final class ShaderSource {
 
         private String readSlot(int bit, int slot) {
             if ((languageMask() & bit) == 0) return null;
-            final int packBase = offset + ((4 + spirvWordCount()) << 2);
-            int off = packBase + 20;
+            final int packBase = offset + ((HEADER_WORDS + spirvWordCount()) << 2);
+            int off = packBase + (TEXT_TARGETS << 2);
             for (int i = 0; i < slot; i++) {
                 off += ShaderUniforms.readU32(bytes, packBase + i * 4);
             }
@@ -330,7 +334,7 @@ public final class ShaderSource {
 
     /** Validates {@code bytes[offset .. offset + length)} against Rust {@code ShaderSource::validate}. */
     public static boolean validate(byte[] bytes, int offset, int length) {
-        if (bytes == null || offset < 0 || length < 36 || offset > bytes.length - length || (length & 3) != 0) {
+        if (bytes == null || offset < 0 || length < (HEADER_WORDS + TEXT_TARGETS) << 2 || offset > bytes.length - length || (length & 3) != 0) {
             return false;
         }
         final int wordCount = length >>> 2;
@@ -344,24 +348,24 @@ public final class ShaderSource {
             return false;
         }
 
-        final int packWordOffset = 4 + spirvWc;
-        if (wordCount < packWordOffset + 5) return false;
+        final int packWordOffset = HEADER_WORDS + spirvWc;
+        if (wordCount < packWordOffset + TEXT_TARGETS) return false;
 
         if (spirvWc > 0) {
-            if (validateSpirvBytes(bytes, offset + 16, spirvWc << 2) != null) return false;
+            if (validateSpirvBytes(bytes, offset + (HEADER_WORDS << 2), spirvWc << 2) != null) return false;
         }
 
         final int packBase = offset + (packWordOffset << 2);
         long totalBytes = 0L;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < TEXT_TARGETS; i++) {
             final int l = ShaderUniforms.readU32(bytes, packBase + (i << 2));
             if (l < 0 || l > MAX_SOURCE_BYTES) return false;
             totalBytes += l;
         }
         final long payloadWords = (totalBytes + 3L) >>> 2;
-        if (wordCount != (long) packWordOffset + 5L + payloadWords) return false;
+        if (wordCount != (long) packWordOffset + TEXT_TARGETS + payloadWords) return false;
 
-        final int payloadStart = packBase + 20;
+        final int payloadStart = packBase + (TEXT_TARGETS << 2);
         final int padStart = payloadStart + (int) totalBytes;
         final int end = offset + length;
         for (int p = padStart; p < end; p++) {
@@ -369,7 +373,7 @@ public final class ShaderSource {
         }
 
         int off = payloadStart;
-        for (int idx = 0; idx < 5; idx++) {
+        for (int idx = 0; idx < TEXT_TARGETS; idx++) {
             final int l = ShaderUniforms.readU32(bytes, packBase + (idx << 2));
             if ((mask & SLOT_BITS[idx]) != 0) {
                 if (!Utf8.isValid(bytes, off, l)) return false;
@@ -438,10 +442,10 @@ public final class ShaderSource {
                 spirvWc = spirv.length;
             }
 
-            final byte[][] parts = new byte[5][];
+            final byte[][] parts = new byte[TEXT_TARGETS][];
             final String[] texts = {sksl, glslEs300, wgsl, msl, hlsl};
             int totalBytes = 0;
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < TEXT_TARGETS; i++) {
                 final String text = texts[i];
                 if (text != null) {
                     if (text.isEmpty()) return null;
@@ -461,18 +465,18 @@ public final class ShaderSource {
                 }
             }
             if (mask == 0) return null;
-            final int packWordOffset = 4 + spirvWc;
+            final int packWordOffset = HEADER_WORDS + spirvWc;
             final int payloadWords = (totalBytes + 3) >>> 2;
-            final byte[] out = new byte[(packWordOffset + 5 + payloadWords) << 2];
+            final byte[] out = new byte[(packWordOffset + TEXT_TARGETS + payloadWords) << 2];
             final ByteBuffer bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
             bb.putInt(8, mask);
             bb.putInt(12, spirvWc);
             for (int i = 0; i < spirvWc; i++) {
-                bb.putInt(16 + (i << 2), spirv[i]);
+                bb.putInt((HEADER_WORDS + i) << 2, spirv[i]);
             }
             final int packBase = packWordOffset << 2;
-            int off = packBase + 20;
-            for (int i = 0; i < 5; i++) {
+            int off = packBase + (TEXT_TARGETS << 2);
+            for (int i = 0; i < TEXT_TARGETS; i++) {
                 final int len = parts[i] == null ? 0 : parts[i].length;
                 bb.putInt(packBase + i * 4, len);
                 if (len > 0) {

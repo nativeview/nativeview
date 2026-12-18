@@ -38,6 +38,12 @@ nativeview_abi::nv_policy! {
     pub const SHADER_SPIRV_MAGIC: u32 = 0x0723_0203;
     /// Minimum SPIR-V module header length in 32-bit words (magic, version, generator, bound, schema).
     pub const SHADER_SPIRV_MIN_WORDS: usize = 5;
+    /// Fixed `ShaderSource` header length in 32-bit words (content hash lo/hi, language mask,
+    /// SPIR-V word count) preceding the SPIR-V words.
+    pub const SHADER_SOURCE_HEADER_WORDS: usize = 4;
+    /// Text shading-language slots in a `ShaderSource` string pack (SkSL, GLSL ES 3.00, WGSL, MSL,
+    /// HLSL), one length word each.
+    pub const SHADER_SOURCE_TEXT_TARGETS: usize = 5;
     /// Flag bit requesting continuous animation (`iTime` advances each frame when not paused).
     pub const SHADER_FLAG_ANIMATE: u32 = 1 << 0;
     /// Flag bit clipping shader output to the node's bounds and `Visual::border_radius`.

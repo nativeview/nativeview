@@ -42,6 +42,12 @@ inline constexpr size_t kMaxShaderSpirvWords = kMaxShaderSpirvBytes / 4u;
 inline constexpr uint32_t kShaderSpirvMagic = NV_SHADER_SPIRV_MAGIC;
 /// Minimum SPIR-V module header length in 32-bit words.
 inline constexpr size_t kShaderSpirvMinWords = NV_SHADER_SPIRV_MIN_WORDS;
+/// Fixed header words (hash lo/hi, language mask, SPIR-V word count) before the SPIR-V words.
+inline constexpr size_t kSourceHeaderWords = NV_SHADER_SOURCE_HEADER_WORDS;
+/// Byte offset of the first SPIR-V word (just past the fixed header).
+inline constexpr size_t kSourceHeaderBytes = kSourceHeaderWords * 4u;
+/// Text shading-language slots (SkSL, GLSL ES 3.00, WGSL, MSL, HLSL) in the string pack.
+inline constexpr size_t kTextTargets = NV_SHADER_SOURCE_TEXT_TARGETS;
 
 inline constexpr uint32_t kLangBitSksl = 1u << 0u;
 inline constexpr uint32_t kLangBitGlslEs300 = 1u << 1u;
@@ -235,7 +241,7 @@ class ShaderSourceView {
  public:
   /// Validates and wraps raw `nv.res.shader_source` little-endian flat-word bytes with zero allocations.
   [[nodiscard]] static std::optional<ShaderSourceView> decode(std::span<const uint8_t> bytes) noexcept {
-    if ((bytes.size() & 3u) != 0u || bytes.size() < 36u) return std::nullopt;
+    if ((bytes.size() & 3u) != 0u || bytes.size() < (kSourceHeaderWords + kTextTargets) * 4u) return std::nullopt;
     const size_t word_count = bytes.size() / 4u;
     const auto read_u32 = [&](size_t w) noexcept { return nv_load_u32_le(bytes.data() + w * 4u); };
 
@@ -249,16 +255,16 @@ class ShaderSourceView {
       return std::nullopt;
     }
 
-    const size_t pack_word_off = 4u + spirv_wc;
-    if (word_count < pack_word_off + 5u) return std::nullopt;
+    const size_t pack_word_off = kSourceHeaderWords + spirv_wc;
+    if (word_count < pack_word_off + kTextTargets) return std::nullopt;
 
     if (spirv_wc > 0u) {
-      if (!validate_spirv_bytes(bytes.subspan(16u, spirv_wc * 4u))) return std::nullopt;
+      if (!validate_spirv_bytes(bytes.subspan(kSourceHeaderBytes, spirv_wc * 4u))) return std::nullopt;
     }
 
-    std::array<size_t, 5> lens{};
+    std::array<size_t, kTextTargets> lens{};
     size_t total_bytes = 0u;
-    for (size_t i = 0u; i < 5u; ++i) {
+    for (size_t i = 0u; i < kTextTargets; ++i) {
       const size_t len = read_u32(pack_word_off + i);
       if (len > kMaxShaderSourceBytes) return std::nullopt;
       lens[i] = len;
@@ -266,23 +272,23 @@ class ShaderSourceView {
     }
 
     const size_t payload_words = (total_bytes + 3u) / 4u;
-    if (word_count != pack_word_off + 5u + payload_words) return std::nullopt;
+    if (word_count != pack_word_off + kTextTargets + payload_words) return std::nullopt;
 
     const size_t rem = total_bytes & 3u;
     if (rem != 0u) {
       const uint32_t pad_mask = ~((uint32_t{1} << (rem * 8u)) - 1u);
-      if ((read_u32(pack_word_off + 5u + payload_words - 1u) & pad_mask) != 0u) return std::nullopt;
+      if ((read_u32(pack_word_off + kTextTargets + payload_words - 1u) & pad_mask) != 0u) return std::nullopt;
     }
 
-    constexpr std::array<uint32_t, 5> kBits = {
+    constexpr std::array<uint32_t, kTextTargets> kBits = {
         kLangBitSksl, kLangBitGlslEs300, kLangBitWgsl, kLangBitMsl, kLangBitHlsl};
-    constexpr std::array<ShaderLanguage, 5> kLangs = {
+    constexpr std::array<ShaderLanguage, kTextTargets> kLangs = {
         ShaderLanguage::Sksl, ShaderLanguage::GlslEs300, ShaderLanguage::Wgsl,
         ShaderLanguage::Msl, ShaderLanguage::Hlsl};
 
-    std::array<std::string_view, 5> slices{};
-    size_t off = (pack_word_off + 5u) * 4u;
-    for (size_t i = 0u; i < 5u; ++i) {
+    std::array<std::string_view, kTextTargets> slices{};
+    size_t off = (pack_word_off + kTextTargets) * 4u;
+    for (size_t i = 0u; i < kTextTargets; ++i) {
       const uint8_t* ptr = bytes.data() + off;
       const size_t len = lens[i];
       if (len > 0u && nv_utf8_valid(ptr, len) == 0) return std::nullopt;
@@ -309,7 +315,7 @@ class ShaderSourceView {
     if (words.size() > (std::numeric_limits<size_t>::max() / 4u)) return std::nullopt;
     auto view = decode(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(words.data()), words.size() * 4u));
     if (view.has_value() && (view->mask_ & kLangBitSpirv) != 0u && view->spirv_word_count_ > 0u) {
-      view->spirv_words_direct_ = words.subspan(4u, view->spirv_word_count_);
+      view->spirv_words_direct_ = words.subspan(kSourceHeaderWords, view->spirv_word_count_);
     }
     return view;
   }
@@ -352,7 +358,7 @@ class ShaderSourceView {
   /// Zero-copy byte span over the attached SPIR-V binary payload (empty if not attached).
   [[nodiscard]] std::span<const uint8_t> spirv_bytes() const noexcept {
     if ((mask_ & kLangBitSpirv) == 0u || spirv_word_count_ == 0u) return {};
-    return bytes_.subspan(16u, spirv_word_count_ * 4u);
+    return bytes_.subspan(kSourceHeaderBytes, spirv_word_count_ * 4u);
   }
 
   /// Zero-copy `uint32_t` span over the attached SPIR-V payload when decoded from an aligned
@@ -367,7 +373,7 @@ class ShaderSourceView {
   /// Endian-, alignment-, and strict-aliasing-safe single SPIR-V word read (`index < spirv_word_count()`).
   [[nodiscard]] std::optional<uint32_t> spirv_word(size_t index) const noexcept {
     if ((mask_ & kLangBitSpirv) == 0u || index >= spirv_word_count_) return std::nullopt;
-    return nv_load_u32_le(bytes_.data() + 16u + index * 4u);
+    return nv_load_u32_le(bytes_.data() + kSourceHeaderBytes + index * 4u);
   }
 
   /// Copies all attached SPIR-V words into `out` via `nv_load_u32_le` (safe for any alignment).
@@ -376,7 +382,7 @@ class ShaderSourceView {
     if ((mask_ & kLangBitSpirv) == 0u || spirv_word_count_ == 0u || out.size() < spirv_word_count_) {
       return 0u;
     }
-    const uint8_t* base = bytes_.data() + 16u;
+    const uint8_t* base = bytes_.data() + kSourceHeaderBytes;
     for (size_t i = 0u; i < spirv_word_count_; ++i) {
       out[i] = nv_load_u32_le(base + i * 4u);
     }
@@ -397,7 +403,7 @@ class ShaderSourceView {
 
  private:
   ShaderSourceView(std::span<const uint8_t> bytes, uint64_t content_hash, uint32_t mask,
-                   size_t spirv_word_count, std::array<std::string_view, 5> slices) noexcept
+                   size_t spirv_word_count, std::array<std::string_view, kTextTargets> slices) noexcept
       : bytes_(bytes),
         content_hash_(content_hash),
         mask_(mask),
@@ -409,7 +415,7 @@ class ShaderSourceView {
   uint64_t content_hash_ = 0u;
   uint32_t mask_ = 0u;
   size_t spirv_word_count_ = 0u;
-  std::array<std::string_view, 5> slices_{};
+  std::array<std::string_view, kTextTargets> slices_{};
 };
 
 }  // namespace nv::shader_cxx
