@@ -415,9 +415,14 @@ fn emit_cpp_client_event(
         ev.spec.doc.as_deref(),
     );
     writeln!(out, "    if (!transport_ || !on_event) return {{}};");
+    let payload_param = if matches!(ev.wire_shape, WirePayloadShape::Empty) {
+        "std::span<const uint8_t> /*_payload*/"
+    } else {
+        "std::span<const uint8_t> _payload"
+    };
     writeln!(
         out,
-        "    return transport_->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, std::span<const uint8_t> _payload) {{"
+        "    return transport_->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, {payload_param}) {{"
     );
     writeln!(out, "      if (_eid != {ev_const}) return;");
     match &ev.wire_shape {

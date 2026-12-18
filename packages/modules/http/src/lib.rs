@@ -59,6 +59,9 @@ pub mod client;
 pub mod devtools;
 /// Off-UI Direct-FFI worker-pool engine, [`HttpAsyncBackend`], and wire dispatcher.
 pub mod direct;
+/// Runtime-router Direct-FFI wire bridge registration (`0x0023`, non-`wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime_service;
 /// Typed [`HttpError`] and Direct-FFI [`NvModStatus`](nativeview_abi::NvModStatus) mapping.
 pub mod error;
 /// Single-source [`HTTP_POLICY`](policy::HTTP_POLICY) limits shared across native and Web leaves.
@@ -89,6 +92,11 @@ pub use devtools::{
     http_devtools_plugin,
 };
 pub use direct::{DirectHttpEngine, HttpAsyncBackend, HttpDoneFn, dispatch_http_wire_async};
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime_service::{
+    HttpRuntimeServiceHandle, HttpRuntimeServiceOps, register_http_direct_service,
+    unregister_http_direct_service, wire_to_direct_http_service,
+};
 pub use error::{HttpError, http_error_to_status};
 pub use policy::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_MAX_INFLIGHT, DEFAULT_TIMEOUT_MS, DEFAULT_WORKER_THREADS,

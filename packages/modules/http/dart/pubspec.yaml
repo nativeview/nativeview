@@ -1,0 +1,16 @@
+name: nativeview_http_dart
+description: >-
+  NativeView Direct-First Hybrid FFI HTTP client leaf for Dart and Flutter
+  wrapping the SSRF-hardened Rust DirectHttpEngine.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0

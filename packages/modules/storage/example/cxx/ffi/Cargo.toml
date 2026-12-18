@@ -13,7 +13,7 @@ name = "nv_storage_cxx_example"
 crate-type = ["cdylib"]
 
 [dependencies]
-nativeview-abi = { path = "../../../../../core/abi" }
+nativeview-abi = { path = "../../../../../core/abi", default-features = false }
 nativeview-storage = { path = "../../.." }
 
 [lints.rust]

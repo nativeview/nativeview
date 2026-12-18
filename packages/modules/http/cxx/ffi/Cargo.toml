@@ -1,0 +1,18 @@
+[package]
+name = "nativeview-http-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Standalone Direct-FFI cdylib exposing nv_mod_http_* (native + wasm32) and libnv_runtime service registration hooks for nativeview-http"
+
+[workspace]
+
+[lib]
+name = "nv_http_ffi"
+crate-type = ["cdylib"]
+
+[dependencies]
+nativeview-abi = { path = "../../../../core/abi", default-features = false }
+nativeview-codec = { path = "../../../../core/codec" }
+nativeview-http = { path = "../.." }

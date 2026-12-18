@@ -1,0 +1,64 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_storage_dart/nativeview_storage_dart.dart';
+
+/// Minimal wire [NvServiceTransport] for standalone execution.
+/// In a NativeView app, pass `NvRuntimeRouterTransport(api, session.rawHandle)`
+/// or `StorageClient.resolve(DynamicLibrary.open(...))` for direct Rust WAL FFI.
+final class _LocalStorageTransport implements NvServiceTransport {
+  final Map<String, Map<String, Uint8List>> _store = <String, Map<String, Uint8List>>{};
+
+  @override
+  Uint8List invokeSync(int serviceId, int methodId, Uint8List request) {
+    final r = WireReader(request);
+    final ns = r.readStr();
+    final keyHex = r.readBytes().map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    switch (methodId) {
+      case StorageDirectConstants.method_get:
+        r.requireEnd();
+        final v = _store[ns]?[keyHex];
+        if (v == null) return Uint8List.fromList(const <int>[0]);
+        return Uint8List(1 + v.length)
+          ..[0] = 1
+          ..setRange(1, 1 + v.length, v);
+      case StorageDirectConstants.method_put:
+        final v = r.readBytes();
+        r.requireEnd();
+        _store.putIfAbsent(ns, () => <String, Uint8List>{})[keyHex] = Uint8List.fromList(v);
+        return Uint8List(0);
+      case StorageDirectConstants.method_delete:
+        r.requireEnd();
+        final removed = _store[ns]?.remove(keyHex) != null;
+        return (WireWriter()..putBool(removed)).toBytes();
+      default:
+        throw DirectException(ModStatus.unsupported.code, 'unknown method');
+    }
+  }
+
+  @override
+  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
+      invokeSync(serviceId, methodId, request);
+
+  @override
+  Stream<NvRawHostEvent> events(int serviceId) => const Stream<NvRawHostEvent>.empty();
+}
+
+void main() {
+  // #region quickstart
+  final storage = StorageClient.transport(_LocalStorageTransport());
+
+  final key = Uint8List.fromList(utf8.encode('session:theme'));
+  final value = Uint8List.fromList(utf8.encode('dark'));
+
+  storage.put('prefs', key, value);
+  final loaded = storage.getValue('prefs', key);
+  assert(loaded != null && utf8.decode(loaded) == 'dark');
+
+  final deleted = storage.delete('prefs', key);
+  assert(deleted);
+  assert(storage.getValue('prefs', key) == null);
+  // #endregion quickstart
+  print('Dart StorageClient example passed: ${utf8.decode(loaded!)}');
+}

@@ -38,6 +38,8 @@ pub mod backend;
 pub mod devtools;
 pub mod direct;
 pub mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime_service;
 mod wal;
 
 use core::fmt;
@@ -52,6 +54,11 @@ pub use devtools::{
 };
 pub use direct::{storage_error_to_status, DirectStorageEngine};
 pub use engine::{KvStore, KvStoreManager};
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime_service::{
+    register_storage_direct_service, unregister_storage_direct_service,
+    wire_to_direct_storage_service, StorageRuntimeServiceHandle, StorageRuntimeServiceOps,
+};
 pub use spec::{
     default_execute_storage_batch, StorageBatch, StorageBatchIter, StorageBatchOpRef,
     StorageHybrid, NV_MOD_STORAGE_METHOD_DELETE, NV_MOD_STORAGE_METHOD_GET,

@@ -131,6 +131,9 @@ final class RuntimeSession {
 
   bool get isDisposed => _handle.address == 0;
 
+  /// Raw `NvRuntimeHandle` for constructing a [NvRuntimeRouterTransport]; throws if disposed.
+  NvRuntimeHandle get rawHandle => _live;
+
   NvRuntimeHandle get _live {
     if (_handle.address == 0) {
       throw StateError('RuntimeSession($surfaceId) is disposed');
