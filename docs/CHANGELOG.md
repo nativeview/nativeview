@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native buttons use the dark palette; host policies read by every listed host
+
+- `nv.button` defaults now follow the color scheme on every native host, not only the web: the C++ desktop leaves (`resolve_button_state`, from the inherited `Visual.color_scheme` or the host default), AppKit (outline border re-resolved on `viewDidChangeEffectiveAppearance`), UIKit (dynamic `strokeColor`), SwiftUI (`@Environment(\.colorScheme)`), Android Views (scheme or night mode, `SceneSemantics.isDark`), Compose (`isSystemInDarkTheme()` for `Auto`) and Dart/Flutter (explicit scheme) pick `BUTTON_VARIANT_*_DARK_RGBA`. Before, a Ghost or Outline label stayed `#0F172A` on dark surfaces.
+- Media picker on Apple: `max_selection: 0` allows up to `MEDIA_PICKER_MAX_SELECTION` (100) items, as documented and as on Android and the web, instead of an unbounded selection.
+- `[INV:host-policy-single-source]` is green again: policy families are grouped by the hosts that read them (`splash-exit-kind`, `camera-barcode`, `context-menu-wire`), hand-copied wire numbers in the splash, context-menu and shader codecs read the generated constants, and the constant detector no longer mistakes `& 3` / `(n + 3) / 4` word alignment for a copied policy value.
+
 ## Cloud and local HTTP LLMs move to `nativeview-ai-genai`
 
 - `GenAiProvider` (OpenAI, Anthropic, Gemini, DeepSeek, Groq, xAI, Ollama, OpenAI-compatible servers) now lives in its own crate, `packages/framework/ai-genai` (`nativeview-ai-genai`), instead of the `genai` feature of `nativeview-ai`. The `genai` client stack (`reqwest`, `serde_json`, `h2`) no longer enters the capability module, `nativeview-ui`'s `ai` feature, or any app that only uses on-device providers. Add `nativeview-ai-genai` and pass `GenAiProvider::ollama("llama3.2")` (or `new` / `openai_compatible`) to `AiRouter::with_provider` as before.

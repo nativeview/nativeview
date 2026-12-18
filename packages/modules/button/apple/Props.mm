@@ -10,6 +10,33 @@
 #if TARGET_OS_OSX
 @implementation NvMacButton {
   NSProgressIndicator *_spinner;
+  NSNumber *_defaultBorderVariant;
+}
+
+- (void)nvSetDefaultBorderVariant:(nullable NSNumber *)variant width:(CGFloat)width {
+  _defaultBorderVariant = variant;
+  if (self.layer == nil) return;
+  self.layer.borderWidth = variant != nil ? width : 0.0;
+  [self _applyDefaultBorderColor];
+}
+
+- (void)_applyDefaultBorderColor {
+  if (self.layer == nil) return;
+  if (_defaultBorderVariant == nil) {
+    self.layer.borderColor = nil;
+    return;
+  }
+  NSAppearanceName match =
+      [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+  const bool dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+  const nv::button::ButtonPalette palette =
+      nv::button::palette_for_variant(static_cast<uint8_t>(_defaultBorderVariant.unsignedIntValue), dark);
+  self.layer.borderColor = nv::apple::color_from_rgba(palette.border_rgba).CGColor;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self _applyDefaultBorderColor];
 }
 
 - (nullable NSProgressIndicator *)nvSpinner {
@@ -241,15 +268,17 @@ void apply_mac_button(NvMacButton *button,
                                        ? nv::apple::color_from_rgba(style->background_rgba).CGColor
                                        : nil;
     if (has_custom_border) {
+      [button nvSetDefaultBorderVariant:nil width:0.0];
       button.layer.borderWidth = static_cast<CGFloat>(style->border_width);
       button.layer.borderColor = nv::apple::color_from_rgba(style->border_rgba).CGColor;
-    } else if (default_outline) {
-      const nv::button::ButtonPalette palette = nv::button::palette_for_variant(props.variant);
+    } else if (default_outline && props.tint.has_value()) {
+      [button nvSetDefaultBorderVariant:nil width:0.0];
       button.layer.borderWidth = static_cast<CGFloat>(metrics.border_width_px);
-      button.layer.borderColor = nv::apple::color_from_rgba(props.tint.value_or(palette.border_rgba)).CGColor;
+      button.layer.borderColor = nv::apple::color_from_rgba(*props.tint).CGColor;
+    } else if (default_outline) {
+      [button nvSetDefaultBorderVariant:@(props.variant) width:static_cast<CGFloat>(metrics.border_width_px)];
     } else {
-      button.layer.borderWidth = 0.0;
-      button.layer.borderColor = nil;
+      [button nvSetDefaultBorderVariant:nil width:0.0];
     }
     if (has_custom_radius) {
       nv::apple::apply_corner_radius(button.layer, style->border_radius, button.bounds.size);
@@ -309,6 +338,16 @@ UIButtonConfigurationSize ios_button_size(uint8_t size) noexcept {
   }
 }
 
+/// The `BUTTON_POLICY` default border of `variant` as a dynamic color that follows the
+/// trait collection's light / dark interface style.
+UIColor *default_border_color(uint8_t variant) {
+  const uint32_t light = nv::button::palette_for_variant(variant, false).border_rgba;
+  const uint32_t dark = nv::button::palette_for_variant(variant, true).border_rgba;
+  return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+    return nv::apple::color_from_rgba(traits.userInterfaceStyle == UIUserInterfaceStyleDark ? dark : light);
+  }];
+}
+
 }  // namespace
 
 void apply_ios_button(NvIosButton *button,
@@ -317,7 +356,6 @@ void apply_ios_button(NvIosButton *button,
                       const TypographyExplicitFlags &typo_flags,
                       const nv::apple::NodeSemantics *sem) {
   const nv::button::ButtonMetrics metrics = nv::button::metrics_for_size(props.size);
-  const nv::button::ButtonPalette palette = nv::button::palette_for_variant(props.variant);
   const bool disabled = props.effectively_disabled();
   const bool has_custom_bg = style != nullptr && ((style->background_rgba >> 24u) & 0xFFu) > 0u;
   const bool has_custom_border = style != nullptr && style->border_width > 0.0f &&
@@ -366,7 +404,8 @@ void apply_ios_button(NvIosButton *button,
   if (is_outline) {
     cfg.background.backgroundColor = UIColor.clearColor;
     cfg.background.strokeWidth = static_cast<CGFloat>(metrics.border_width_px);
-    cfg.background.strokeColor = nv::apple::color_from_rgba(props.tint.value_or(palette.border_rgba));
+    cfg.background.strokeColor =
+        props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : default_border_color(props.variant);
   }
 
   if (has_custom_bg) {

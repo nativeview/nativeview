@@ -94,6 +94,15 @@ final class NativeViewButtonAppleTests: XCTestCase {
         XCTAssertEqual(outline.fill.a, 0)
         XCTAssertGreaterThan(outline.border.a, 0)
         XCTAssertGreaterThan(destructive.fill.r, destructive.fill.b)
+
+        let secondaryDark = NvButtonPalette.forVariant(.secondary, dark: true)
+        XCTAssertEqual(secondaryDark.fill.packed, UInt32(truncatingIfNeeded: NvButtonPolicy.buttonVariantFillDarkRgba[1]))
+        XCTAssertNotEqual(secondaryDark.fill, NvButtonPalette.forVariant(.secondary).fill)
+        XCTAssertEqual(NvButtonPalette.forVariant(.ghost, dark: true).foreground.packed,
+                       UInt32(truncatingIfNeeded: NvButtonPolicy.buttonVariantFgDarkRgba[2]))
+        XCTAssertEqual(NvButtonPalette.forVariant(.outline, dark: true).border.packed,
+                       UInt32(truncatingIfNeeded: NvButtonPolicy.buttonVariantBorderDarkRgba[4]))
+        XCTAssertEqual(NvButtonPalette.forVariant(.primary, dark: true), NvButtonPalette.forVariant(.primary))
     }
 
     func testDecodeButtonAndPressableRows() throws {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -76,6 +77,8 @@ data class NvButtonSnapshot(
     val hasExplicitFontWeight: Boolean = false,
     val explicitFontWeight: Int = 0,
     val hasVisualChildren: Boolean = false,
+    /** Inherited `Visual.colorScheme` (`ColorSchemeHint.AUTO` follows the system theme). */
+    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
 
 internal fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
@@ -185,6 +188,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
             hasExplicitFontWeight = hasExplicitFontWeight,
             explicitFontWeight = explicitFontWeight,
             hasVisualChildren = NvButtonStyle.hasVisualChildren(scene, nodeIndex),
+            colorScheme = SceneSemantics.effectiveColorScheme(scene, SceneSemantics.Tables().bind(scene), nodeIndex),
         )
     }
 
@@ -219,6 +223,11 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
             snap.explicitFontSizeDp,
             snap.hasExplicitFontWeight,
             snap.explicitFontWeight,
+            when (snap.colorScheme) {
+                NvTables.Values.ColorSchemeHint.DARK -> true
+                NvTables.Values.ColorSchemeHint.LIGHT -> false
+                else -> isSystemInDarkTheme()
+            },
         )
 
         val enabled = visible && !style.effectiveDisabled

@@ -15,6 +15,9 @@
 @property (nonatomic, assign) BOOL nvLoading;
 @property (nonatomic, assign) CGFloat nvDefaultCornerRadius;
 @property (nonatomic, strong, readonly, nullable) NSProgressIndicator *nvSpinner;
+/// Shows the `BUTTON_POLICY` default outline border, re-resolved against the light or dark
+/// palette whenever the effective appearance changes. Pass `nil` to drop the default border.
+- (void)nvSetDefaultBorderVariant:(nullable NSNumber *)variant width:(CGFloat)width;
 @end
 #else
 /// Native `UIButton` subclass re-clamping custom `UIButtonConfiguration` corner radii on layout.

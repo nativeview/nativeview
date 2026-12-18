@@ -112,6 +112,16 @@ void test_policy_projection_and_clamping() {
          static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_RGBA[NV_BUTTON_VARIANT_DESTRUCTIVE]));
   assert(policy_variant_fill(255u).packed ==
          static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_RGBA[NV_BUTTON_VARIANT_PRIMARY]));
+  // The dark scheme reads the generated `*_DARK_RGBA` tables (Secondary differs, Primary does not).
+  assert(policy_variant_fill(NV_BUTTON_VARIANT_SECONDARY, true).packed ==
+         static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_DARK_RGBA[NV_BUTTON_VARIANT_SECONDARY]));
+  assert(policy_variant_fill(NV_BUTTON_VARIANT_SECONDARY, true).packed !=
+         policy_variant_fill(NV_BUTTON_VARIANT_SECONDARY).packed);
+  assert(policy_variant_fg(NV_BUTTON_VARIANT_GHOST, true).packed ==
+         static_cast<uint32_t>(NV_BUTTON_VARIANT_FG_DARK_RGBA[NV_BUTTON_VARIANT_GHOST]));
+  assert(policy_variant_border(NV_BUTTON_VARIANT_OUTLINE, true).packed ==
+         static_cast<uint32_t>(NV_BUTTON_VARIANT_BORDER_DARK_RGBA[NV_BUTTON_VARIANT_OUTLINE]));
+  assert(policy_variant_fill(255u, true).packed == policy_variant_fill(NV_BUTTON_VARIANT_PRIMARY, true).packed);
 
   const auto c = nv::host::rgba_color(0x25u, 0x63u, 0xEBu, 200u);
   assert(scale_alpha(c, 0.5f).a() == 100u);
@@ -353,6 +363,16 @@ void test_button_resolution_overrides_and_visual_children() {
   assert(s5.display_label().empty());
   assert(button_subtag(*reader, 5u, false) == 1u);
   assert(button_subtag(*reader, 3u, true) == 2u);
+  assert(!s5.is_dark && s5.background_color.packed == policy_variant_fill(NV_BUTTON_VARIANT_SECONDARY).packed);
+
+  // 4b. Without an explicit `Visual.color_scheme`, the host's dark default selects the dark palette.
+  ButtonResolvedState s5_dark;
+  assert(resolve_button_state(*reader, tables, *btbl, 5u, s5_dark, true));
+  assert(s5_dark.is_dark);
+  assert(s5_dark.background_color.packed == policy_variant_fill(NV_BUTTON_VARIANT_SECONDARY, true).packed);
+  assert(s5_dark.foreground_color.packed == policy_variant_fg(NV_BUTTON_VARIANT_SECONDARY, true).packed);
+  assert(s5_dark.border_color.packed == policy_variant_border(NV_BUTTON_VARIANT_SECONDARY, true).packed);
+  assert(!(s5_dark == s5));
 
   // 5. display:none child (node 8) is NOT a visual child -> node 7 does NOT defer.
   ButtonResolvedState s7;

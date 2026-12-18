@@ -8,6 +8,7 @@
 #include <nv/button/nv_button_policy.generated.h>
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/nv_button_values.generated.h>
+#include <nv/button/policy.hpp>
 
 #include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
@@ -55,16 +56,16 @@ namespace nv::button {
 
 [[nodiscard]] constexpr float policy_border_px() noexcept { return static_cast<float>(NV_BUTTON_BORDER_PX); }
 
-[[nodiscard]] inline host::Rgba policy_variant_fill(uint8_t variant) noexcept {
-  return host::Rgba{static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_RGBA[clamp_variant(variant)])};
+[[nodiscard]] inline host::Rgba policy_variant_fill(uint8_t variant, bool dark = false) noexcept {
+  return host::Rgba{palette_for_variant(variant, dark).fill_rgba};
 }
 
-[[nodiscard]] inline host::Rgba policy_variant_fg(uint8_t variant) noexcept {
-  return host::Rgba{static_cast<uint32_t>(NV_BUTTON_VARIANT_FG_RGBA[clamp_variant(variant)])};
+[[nodiscard]] inline host::Rgba policy_variant_fg(uint8_t variant, bool dark = false) noexcept {
+  return host::Rgba{palette_for_variant(variant, dark).fg_rgba};
 }
 
-[[nodiscard]] inline host::Rgba policy_variant_border(uint8_t variant) noexcept {
-  return host::Rgba{static_cast<uint32_t>(NV_BUTTON_VARIANT_BORDER_RGBA[clamp_variant(variant)])};
+[[nodiscard]] inline host::Rgba policy_variant_border(uint8_t variant, bool dark = false) noexcept {
+  return host::Rgba{palette_for_variant(variant, dark).border_rgba};
 }
 
 /// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `ButtonMeasureHook` and Apple `ButtonViewComponent`.
@@ -167,6 +168,8 @@ struct ButtonResolvedState {
   bool core_disabled = false;
   std::optional<host::Rgba> tint;
   bool has_visual_children = false;
+  /// Effective color scheme: the nearest explicit `Visual.color_scheme`, else the host default.
+  bool is_dark = false;
 
   ButtonStyleOverrides overrides;
 
@@ -222,7 +225,7 @@ struct PressableState {
 /// Returns `false` when `node_index` has no row in `button_table`.
 [[nodiscard]] inline bool resolve_button_state(const host::SceneReader& scene, const host::SceneTables& tables,
                                                const host::TableReader& button_table, uint32_t node_index,
-                                               ButtonResolvedState& out) {
+                                               ButtonResolvedState& out, bool default_dark = false) {
   const std::optional<uint32_t> row_idx = button_table.row_of_node(node_index);
   if (!row_idx) return false;
 
@@ -237,6 +240,7 @@ struct PressableState {
   out.tint = r.opt_color(NV_TABLE_BUTTON_TINT);
   out.has_visual_children = has_visual_children(scene, node_index);
   out.core_disabled = host::is_subtree_disabled(scene, tables.interaction, node_index);
+  out.is_dark = host::resolve_effective_is_dark(scene, tables.visual, node_index, default_dark);
 
   if (const NvNodeRow* node_row = scene.row(node_index)) {
     if (const host::RowRef vr = tables.visual.at(node_index, *node_row); vr.present()) {
@@ -277,13 +281,13 @@ struct PressableState {
   out.padding_y = policy_vpad_px(out.size);
 
   const host::Rgba default_fill =
-      (out.variant == NV_BUTTON_VARIANT_PRIMARY && out.tint.has_value()) ? *out.tint : policy_variant_fill(out.variant);
+      (out.variant == NV_BUTTON_VARIANT_PRIMARY && out.tint.has_value()) ? *out.tint : policy_variant_fill(out.variant, out.is_dark);
   out.background_color = out.overrides.background_color.value_or(default_fill);
 
   const host::Rgba default_border =
       ((out.variant == NV_BUTTON_VARIANT_OUTLINE || out.variant == NV_BUTTON_VARIANT_SECONDARY) && out.tint.has_value())
           ? *out.tint
-          : policy_variant_border(out.variant);
+          : policy_variant_border(out.variant, out.is_dark);
   out.border_color = out.overrides.border_color.value_or(default_border);
   out.border_width = out.overrides.border_width.value_or(default_border.a() > 0u ? policy_border_px() : 0.0f);
   out.border_radius = out.overrides.border_radius.value_or(policy_radius_px());
@@ -291,7 +295,7 @@ struct PressableState {
   const host::Rgba default_fg =
       ((out.variant == NV_BUTTON_VARIANT_GHOST || out.variant == NV_BUTTON_VARIANT_OUTLINE) && out.tint.has_value())
           ? *out.tint
-          : policy_variant_fg(out.variant);
+          : policy_variant_fg(out.variant, out.is_dark);
   out.foreground_color = out.overrides.text_color.value_or(default_fg);
 
   out.font_size = out.overrides.font_size.value_or(policy_font_size_px(out.size));

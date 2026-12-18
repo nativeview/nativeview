@@ -33,8 +33,17 @@ constexpr ButtonMetrics metrics_for_size(uint8_t size) noexcept {
     };
 }
 
-constexpr ButtonPalette palette_for_variant(uint8_t variant) noexcept {
+/// Default fill / label / border RGBA words of `variant` in the light or dark color scheme
+/// (out-of-range variants fall back to `Primary`).
+constexpr ButtonPalette palette_for_variant(uint8_t variant, bool dark = false) noexcept {
     const uint32_t idx = variant < NV_BUTTON_VARIANT_FILL_RGBA_COUNT ? variant : 0u;
+    if (dark) {
+        return ButtonPalette{
+            static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_DARK_RGBA[idx]),
+            static_cast<uint32_t>(NV_BUTTON_VARIANT_FG_DARK_RGBA[idx]),
+            static_cast<uint32_t>(NV_BUTTON_VARIANT_BORDER_DARK_RGBA[idx]),
+        };
+    }
     return ButtonPalette{
         static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_RGBA[idx]),
         static_cast<uint32_t>(NV_BUTTON_VARIANT_FG_RGBA[idx]),

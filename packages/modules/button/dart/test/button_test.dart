@@ -63,6 +63,19 @@ void main() {
       }
     });
 
+    test('dark resolves every variant from the generated dark palette', () {
+      for (var v = 0; v < NvButtonPolicy.buttonVariantFillDarkRgba.length; v++) {
+        final st = resolveButtonStyle(variant: v, dark: true);
+        expect(st.fillRgba, NvButtonPolicy.buttonVariantFillDarkRgba[v]);
+        expect(st.fgRgba, NvButtonPolicy.buttonVariantFgDarkRgba[v]);
+        expect(st.borderRgba, NvButtonPolicy.buttonVariantBorderDarkRgba[v]);
+      }
+      expect(
+        resolveButtonStyle(variant: NvButtonVariant.secondary, dark: true).fillRgba,
+        isNot(resolveButtonStyle(variant: NvButtonVariant.secondary).fillRgba),
+      );
+    });
+
     test('applies tint per variant semantics and Visual/Typography overrides win', () {
       final tint = _packRgba(16, 185, 129);
       final primaryTint = resolveButtonStyle(variant: NvButtonVariant.primary, tintRgba: tint);

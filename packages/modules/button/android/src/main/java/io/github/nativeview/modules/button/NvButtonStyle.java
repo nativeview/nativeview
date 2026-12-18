@@ -49,7 +49,8 @@ public final class NvButtonStyle {
     }
 
     /**
-     * Resolves button geometry, colors, typography, and opacity into {@code out} without allocating.
+     * Resolves button geometry, colors, typography, and opacity into {@code out} without allocating,
+     * using the light or ({@code dark}) dark {@code BUTTON_POLICY} palette.
      */
     public static NvButtonStyle resolve(
             NvButtonStyle out,
@@ -71,14 +72,21 @@ public final class NvButtonStyle {
             boolean hasExplicitFontSize,
             float explicitFontSizeDp,
             boolean hasExplicitFontWeight,
-            int explicitFontWeight) {
+            int explicitFontWeight,
+            boolean dark) {
         final int v = clampVariant(variant);
         final int s = clampSize(size);
         final boolean blocked = disabled || loading || coreDisabled;
 
-        final int policyFill = (int) NvButtonPolicy.buttonVariantFillRgba(v);
-        final int policyFg = (int) NvButtonPolicy.buttonVariantFgRgba(v);
-        final int policyBorder = (int) NvButtonPolicy.buttonVariantBorderRgba(v);
+        final int policyFill = (int) (dark
+                ? NvButtonPolicy.buttonVariantFillDarkRgba(v)
+                : NvButtonPolicy.buttonVariantFillRgba(v));
+        final int policyFg = (int) (dark
+                ? NvButtonPolicy.buttonVariantFgDarkRgba(v)
+                : NvButtonPolicy.buttonVariantFgRgba(v));
+        final int policyBorder = (int) (dark
+                ? NvButtonPolicy.buttonVariantBorderDarkRgba(v)
+                : NvButtonPolicy.buttonVariantBorderRgba(v));
 
         final int defaultFill = (v == ButtonVariant.PRIMARY && hasTint) ? tintRgba : policyFill;
         final int fill = Rgba.a(visBackgroundRgba) > 0 ? visBackgroundRgba : defaultFill;

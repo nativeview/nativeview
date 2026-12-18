@@ -247,6 +247,7 @@ private extension View {
 internal struct NvSwiftUIButtonView: View {
     let descriptor: NvButtonDescriptor
     let controller: NvSurfaceController
+    @Environment(\.colorScheme) private var colorScheme
 
     @MainActor
     internal func dispatchPressIfEnabled() {
@@ -280,7 +281,7 @@ internal struct NvSwiftUIButtonView: View {
             return (NvSceneRenderer.color(explicit), descriptor.style.borderWidth)
         }
         if descriptor.model.variant == .outline {
-            let palette = descriptor.model.palette
+            let palette = descriptor.model.palette(dark: colorScheme == .dark)
             let c = descriptor.model.tint ?? palette.border
             return (NvSceneRenderer.color(NvColor(c)), CGFloat(descriptor.model.metrics.borderWidthPx))
         }
@@ -469,7 +470,7 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0 else { return }
 
         let style = NvButtonStyleOverrides.decode(tables: paintContext.tables, nodeIndex: paintContext.nodeIndex)
-        let palette = model.palette
+        let palette = model.palette(dark: context.environment.colorScheme == .dark)
         let metrics = model.metrics
         let disabled = model.isEffectivelyDisabled || paintContext.tables.isDisabled(paintContext.nodeIndex)
         let nodeOpacity = paintContext.tables.opacity(paintContext.nodeIndex)

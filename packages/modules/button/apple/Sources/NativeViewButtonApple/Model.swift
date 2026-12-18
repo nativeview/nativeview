@@ -56,22 +56,17 @@ public struct NvButtonPalette: Equatable, Sendable {
         self.border = border
     }
 
-    /// Returns the single-sourced `BUTTON_POLICY` RGBA palette for `variant`.
-    public static func forVariant(_ variant: NvButtonVariant) -> NvButtonPalette {
-        let idx = Int(variant.rawValue)
-        let fillRaw = idx < NvButtonPolicy.buttonVariantFillRgba.count
-            ? NvButtonPolicy.buttonVariantFillRgba[idx]
-            : NvButtonPolicy.buttonVariantFillRgba[0]
-        let fgRaw = idx < NvButtonPolicy.buttonVariantFgRgba.count
-            ? NvButtonPolicy.buttonVariantFgRgba[idx]
-            : NvButtonPolicy.buttonVariantFgRgba[0]
-        let borderRaw = idx < NvButtonPolicy.buttonVariantBorderRgba.count
-            ? NvButtonPolicy.buttonVariantBorderRgba[idx]
-            : NvButtonPolicy.buttonVariantBorderRgba[0]
+    /// Returns the single-sourced `BUTTON_POLICY` RGBA palette for `variant` in the light or dark
+    /// color scheme (out-of-range variants fall back to `Primary`).
+    public static func forVariant(_ variant: NvButtonVariant, dark: Bool = false) -> NvButtonPalette {
+        let fill = dark ? NvButtonPolicy.buttonVariantFillDarkRgba : NvButtonPolicy.buttonVariantFillRgba
+        let fg = dark ? NvButtonPolicy.buttonVariantFgDarkRgba : NvButtonPolicy.buttonVariantFgRgba
+        let border = dark ? NvButtonPolicy.buttonVariantBorderDarkRgba : NvButtonPolicy.buttonVariantBorderRgba
+        let idx = Int(variant.rawValue) < fill.count ? Int(variant.rawValue) : 0
         return NvButtonPalette(
-            fill: Rgba(packed: UInt32(truncatingIfNeeded: fillRaw)),
-            foreground: Rgba(packed: UInt32(truncatingIfNeeded: fgRaw)),
-            border: Rgba(packed: UInt32(truncatingIfNeeded: borderRaw))
+            fill: Rgba(packed: UInt32(truncatingIfNeeded: fill[idx])),
+            foreground: Rgba(packed: UInt32(truncatingIfNeeded: fg[idx])),
+            border: Rgba(packed: UInt32(truncatingIfNeeded: border[idx]))
         )
     }
 }
@@ -110,8 +105,8 @@ public struct NvButtonModel: Hashable, Sendable {
     /// Single-sourced `BUTTON_POLICY` geometry defaults for `size`.
     public var metrics: NvButtonMetrics { NvButtonMetrics.forSize(size) }
 
-    /// Single-sourced `BUTTON_POLICY` RGBA defaults for `variant`.
-    public var palette: NvButtonPalette { NvButtonPalette.forVariant(variant) }
+    /// Single-sourced `BUTTON_POLICY` RGBA defaults for `variant` in the light or dark color scheme.
+    public func palette(dark: Bool) -> NvButtonPalette { NvButtonPalette.forVariant(variant, dark: dark) }
 
     /// Decodes the `nv.button` table row attached to `node` in `reader`.
     public static func decode<View: SceneViewABI>(

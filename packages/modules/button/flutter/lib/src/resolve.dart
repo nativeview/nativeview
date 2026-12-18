@@ -98,6 +98,7 @@ NvButtonDecodedNode decodeButtonNode(
   int row,
   int index, {
   bool? coreDisabledOverride,
+  bool hostDark = false,
 }) {
   final s = tree.s;
   final label = s.str(table, row, ButtonTable.label);
@@ -163,6 +164,11 @@ NvButtonDecodedNode decodeButtonNode(
     explicitColorRgba: explicitColor,
     explicitFontSize: explicitFontSize,
     explicitFontWeight: explicitFontWeight,
+    dark: switch (tree.inheritedColorScheme(index)) {
+      NvColorSchemeHint.dark => true,
+      NvColorSchemeHint.light => false,
+      _ => hostDark,
+    },
   );
 
   return NvButtonDecodedNode(

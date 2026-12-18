@@ -100,7 +100,8 @@ final class NvResolvedButtonStyle {
       );
 }
 
-/// Resolves `nv.button` appearance from [NvButtonPolicy] merged with optional `tint`,
+/// Resolves `nv.button` appearance from the light or ([dark]) dark [NvButtonPolicy] palette merged
+/// with optional `tint`,
 /// `Visual` (`background`, `borderColor`, `borderWidth`, `borderRadius`, `opacity`), and
 /// explicit `Typography` (`color`, `fontSize`, `fontWeight`) overrides.
 NvResolvedButtonStyle resolveButtonStyle({
@@ -118,6 +119,7 @@ NvResolvedButtonStyle resolveButtonStyle({
   int? explicitColorRgba,
   double? explicitFontSize,
   int? explicitFontWeight,
+  bool dark = false,
 }) {
   final v = clampButtonVariant(variant);
   final s = clampButtonSize(size);
@@ -127,9 +129,12 @@ NvResolvedButtonStyle resolveButtonStyle({
     coreDisabled: coreDisabled,
   );
 
-  final policyFill = NvButtonPolicy.buttonVariantFillRgba[v];
-  final policyFg = NvButtonPolicy.buttonVariantFgRgba[v];
-  final policyBorder = NvButtonPolicy.buttonVariantBorderRgba[v];
+  final policyFill =
+      (dark ? NvButtonPolicy.buttonVariantFillDarkRgba : NvButtonPolicy.buttonVariantFillRgba)[v];
+  final policyFg =
+      (dark ? NvButtonPolicy.buttonVariantFgDarkRgba : NvButtonPolicy.buttonVariantFgRgba)[v];
+  final policyBorder =
+      (dark ? NvButtonPolicy.buttonVariantBorderDarkRgba : NvButtonPolicy.buttonVariantBorderRgba)[v];
 
   final defaultFill = (v == NvButtonVariant.primary && tintRgba != null) ? tintRgba : policyFill;
   final fillRgba = ((visBackgroundRgba >>> 24) & 0xFF) > 0 ? visBackgroundRgba : defaultFill;

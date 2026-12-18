@@ -328,6 +328,7 @@ class NvButtonAndroidComponentTest {
             Float.NaN,
             true,
             0,
+            false,
         )
         assertEquals(NvButtonPolicy.buttonVariantFillRgba(ButtonVariant.PRIMARY).toInt(), st.fillRgba)
         assertEquals(NvButtonPolicy.buttonFontSizePx(ButtonSize.MD).toFloat(), st.fontSizeDp, 0.001f)
@@ -335,5 +336,23 @@ class NvButtonAndroidComponentTest {
         assertEquals(NvButtonStyle.DEFAULT_FONT_WEIGHT, st.fontWeight)
         assertEquals(1f, st.opacity, 0.001f)
         assertEquals(NvButtonPolicy.buttonHeightPx(ButtonSize.MD).toFloat(), st.minHeightDp, 0.001f)
+    }
+
+    @Test
+    fun styleResolverPicksTheDarkPolicyPalette() {
+        fun resolve(variant: Int, dark: Boolean) = NvButtonStyle.resolve(
+            NvButtonStyle(), variant, ButtonSize.MD, false, false, false, false, 0, 0, 0, 0f, 0f,
+            false, 1f, false, 0, false, 0f, false, 0, dark,
+        )
+        val light = resolve(ButtonVariant.SECONDARY, false)
+        val dark = resolve(ButtonVariant.SECONDARY, true)
+        assertEquals(NvButtonPolicy.buttonVariantFillDarkRgba(ButtonVariant.SECONDARY).toInt(), dark.fillRgba)
+        assertEquals(NvButtonPolicy.buttonVariantFgDarkRgba(ButtonVariant.SECONDARY).toInt(), dark.fgRgba)
+        assertEquals(NvButtonPolicy.buttonVariantBorderDarkRgba(ButtonVariant.SECONDARY).toInt(), dark.borderRgba)
+        assertTrue("dark Secondary differs from light", light.fillRgba != dark.fillRgba)
+        assertEquals(
+            NvButtonPolicy.buttonVariantFgDarkRgba(ButtonVariant.GHOST).toInt(),
+            resolve(ButtonVariant.GHOST, true).fgRgba,
+        )
     }
 }

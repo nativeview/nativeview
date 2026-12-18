@@ -235,6 +235,17 @@ public final class SceneSemantics {
         return NvTables.Values.ColorSchemeHint.AUTO;
     }
 
+    /**
+     * Whether {@code index} paints in the dark color scheme: its {@link #effectiveColorScheme}, or
+     * {@code systemDark} (the host's own appearance) when no ancestor sets one.
+     */
+    public static boolean isDark(SceneReader s, Tables t, int index, boolean systemDark) {
+        final int cs = effectiveColorScheme(s, t, index);
+        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
+        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
+        return systemDark;
+    }
+
     /** True when {@code role="presentation"} applies without WAI-ARIA focusable/global-ARIA conflict. */
     public static boolean isEffectivePresentation(SceneReader s, Tables t, int index, int a11yRow) {
         if (s == null || t == null || t.accessibility == null || a11yRow < 0) return false;
