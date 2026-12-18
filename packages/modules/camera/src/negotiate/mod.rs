@@ -30,10 +30,17 @@
 //! None of the functions panic, whatever the lists contain (empty, NaN frame rates, zero
 //! sizes): they fall back to the closest valid value instead.
 
+mod clamp;
+mod photo;
+
 use std::cmp::Ordering;
 
+pub use clamp::{clamp_controls_for_device, clamp_exposure_bias, clamp_fps, clamp_zoom};
+use clamp::{sanitize_fps_range, sanitized_max_fps};
+pub use photo::resolve_max_photo_dimensions;
+use photo::{best_photo_dim_for_target, has_exact_photo_dim};
 use crate::spec::{
-    CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
+    CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraFormatInfo,
     CameraLensKind, CameraPosition, CameraStabilizationMode,
 };
 
@@ -107,96 +114,6 @@ pub struct NegotiatedSummary {
     pub photo_hdr: bool,
     /// See [`NegotiatedFormat::low_light_boost`].
     pub low_light_boost: bool,
-}
-
-/// Validates and returns `(min_fps, max_fps)` iff both bounds are finite, strictly positive, and
-/// non-inverted (`min_fps <= max_fps`).
-#[inline]
-fn sanitize_fps_range(format: &CameraFormatInfo) -> Option<(f32, f32)> {
-    if !format.min_fps.is_finite()
-        || !format.max_fps.is_finite()
-        || format.min_fps <= 0.0
-        || format.max_fps <= 0.0
-        || format.min_fps > format.max_fps
-    {
-        return None;
-    }
-    Some((format.min_fps, format.max_fps))
-}
-
-#[inline]
-fn sanitized_max_fps(format: &CameraFormatInfo) -> f32 {
-    sanitize_fps_range(format).map_or(0.0, |(_, max_fps)| max_fps)
-}
-
-/// The frame rate `format` will actually run when you ask for `requested_fps`: clamped to
-/// `format.min_fps..=format.max_fps`. A zero, negative, or NaN request means 30 fps (clamped
-/// the same way); a format with an invalid range yields `30.0`.
-///
-/// ```
-/// # use nativeview_camera::{clamp_fps, CameraFormatInfo};
-/// let format = CameraFormatInfo { min_fps: 1.0, max_fps: 30.0, ..CameraFormatInfo::default() };
-/// assert_eq!(clamp_fps(60.0, &format), 30.0);
-/// assert_eq!(clamp_fps(0.0, &format), 30.0);
-/// ```
-#[must_use]
-#[inline]
-pub fn clamp_fps(requested_fps: f32, format: &CameraFormatInfo) -> f32 {
-    let Some((min_fps, max_fps)) = sanitize_fps_range(format) else {
-        return 30.0;
-    };
-    if !requested_fps.is_finite() || requested_fps <= 0.0 {
-        return 30.0f32.clamp(min_fps, max_fps);
-    }
-    requested_fps.clamp(min_fps, max_fps)
-}
-
-/// The zoom factor `device` will actually use for `requested_zoom`: clamped to
-/// `device.min_zoom..=device.max_zoom`. A zero, negative, or NaN request means the device's
-/// `neutral_zoom` (its "1x" view).
-#[must_use]
-#[inline]
-pub fn clamp_zoom(requested_zoom: f32, device: &CameraDeviceInfo) -> f32 {
-    let min_z = if device.min_zoom.is_finite() && device.min_zoom > 0.0 {
-        device.min_zoom
-    } else {
-        1.0
-    };
-    let max_z = if device.max_zoom.is_finite() && device.max_zoom >= min_z {
-        device.max_zoom
-    } else {
-        min_z
-    };
-    let neutral = if device.neutral_zoom.is_finite() && device.neutral_zoom > 0.0 {
-        device.neutral_zoom.clamp(min_z, max_z)
-    } else {
-        1.0f32.clamp(min_z, max_z)
-    };
-    if !requested_zoom.is_finite() || requested_zoom <= 0.0 {
-        return neutral;
-    }
-    requested_zoom.clamp(min_z, max_z)
-}
-
-/// The exposure compensation (EV stops) `device` will actually use for `requested_ev`: clamped
-/// to `device.min_exposure_bias..=device.max_exposure_bias`; NaN means `0.0`.
-#[must_use]
-#[inline]
-pub fn clamp_exposure_bias(requested_ev: f32, device: &CameraDeviceInfo) -> f32 {
-    let min_ev = if device.min_exposure_bias.is_finite() {
-        device.min_exposure_bias
-    } else {
-        0.0
-    };
-    let max_ev = if device.max_exposure_bias.is_finite() && device.max_exposure_bias >= min_ev {
-        device.max_exposure_bias
-    } else {
-        min_ev
-    };
-    if !requested_ev.is_finite() {
-        return 0.0f32.clamp(min_ev, max_ev);
-    }
-    requested_ev.clamp(min_ev, max_ev)
 }
 
 /// Picks the camera a session opens and returns its position in `devices`, so the chosen
@@ -373,84 +290,6 @@ fn fps_distance(fmt: &CameraFormatInfo, target: f32) -> (bool, f32) {
     }
 }
 
-#[inline]
-fn best_photo_dim_for_target(fmt: &CameraFormatInfo, tw: u32, th: u32) -> (u32, u32) {
-    let mut best = (fmt.photo_width, fmt.photo_height);
-    for dim in &fmt.supported_photo_dimensions {
-        if dim.width == 0 || dim.height == 0 {
-            continue;
-        }
-        if compare_res(dim.width, dim.height, best.0, best.1, tw, th) == Ordering::Greater {
-            best = (dim.width, dim.height);
-        }
-    }
-    best
-}
-
-#[inline]
-fn has_exact_photo_dim(fmt: &CameraFormatInfo, tw: u32, th: u32) -> bool {
-    (fmt.photo_width == tw && fmt.photo_height == th)
-        || fmt
-            .supported_photo_dimensions
-            .iter()
-            .any(|d| d.width == tw && d.height == th)
-}
-
-#[inline]
-fn dim_key(d: CameraDimensions) -> (u64, u32, u32) {
-    (u64::from(d.width) * u64::from(d.height), d.width, d.height)
-}
-
-#[inline]
-fn fallback_photo_dim(format: &CameraFormatInfo) -> Option<CameraDimensions> {
-    if format.photo_width > 0 && format.photo_height > 0 {
-        Some(CameraDimensions { width: format.photo_width, height: format.photo_height })
-    } else if format.video_width > 0 && format.video_height > 0 {
-        Some(CameraDimensions { width: format.video_width, height: format.video_height })
-    } else {
-        None
-    }
-}
-
-/// The photo size a session with `format` captures: the supported size closest to
-/// `requested` ([`CameraSessionConfig::max_photo_dimensions`](crate::CameraSessionConfig::max_photo_dimensions))
-/// without exceeding it, else the one closest to the first `PhotoResolution` constraint,
-/// else the format's largest. `None` when the format lists no valid photo size.
-#[must_use]
-pub fn resolve_max_photo_dimensions(
-    format: &CameraFormatInfo,
-    requested: Option<CameraDimensions>,
-    constraints: &[CameraConstraint],
-) -> Option<CameraDimensions> {
-    let valid_dims = || {
-        format
-            .supported_photo_dimensions
-            .iter()
-            .copied()
-            .filter(|d| d.width > 0 && d.height > 0)
-    };
-    if let Some(req) = requested {
-        if req.width == 0 || req.height == 0 {
-            return None;
-        }
-        let best_fit = valid_dims()
-            .filter(|d| d.width <= req.width && d.height <= req.height)
-            .max_by_key(|&d| dim_key(d));
-        return best_fit
-            .or_else(|| valid_dims().min_by_key(|&d| dim_key(d)))
-            .or_else(|| fallback_photo_dim(format));
-    }
-    if let Some(c) = constraints.iter().find(|c| {
-        c.kind == CameraConstraintKind::PhotoResolution && c.target_width > 0 && c.target_height > 0
-    }) && let Some(best) = valid_dims().max_by(|a, b| {
-        compare_res(a.width, a.height, b.width, b.height, c.target_width, c.target_height)
-    }) {
-        return Some(best);
-    }
-    valid_dims()
-        .max_by_key(|&d| dim_key(d))
-        .or_else(|| fallback_photo_dim(format))
-}
 
 #[inline]
 fn compare_for_constraint(
@@ -692,18 +531,4 @@ pub fn negotiate_format(
         low_light_boost: summary.low_light_boost,
         warnings,
     }
-}
-
-/// Fills in [`NegotiatedFormat::effective_zoom`] and
-/// [`NegotiatedFormat::effective_exposure_bias`] with `requested_zoom` and `requested_ev`
-/// clamped to `device` (see [`clamp_zoom`] and [`clamp_exposure_bias`]).
-#[inline]
-pub fn clamp_controls_for_device(
-    negotiated: &mut NegotiatedFormat,
-    device: &CameraDeviceInfo,
-    requested_zoom: f32,
-    requested_ev: f32,
-) {
-    negotiated.effective_zoom = clamp_zoom(requested_zoom, device);
-    negotiated.effective_exposure_bias = clamp_exposure_bias(requested_ev, device);
 }
