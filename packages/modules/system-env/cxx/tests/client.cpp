@@ -1,5 +1,5 @@
 // Verifies `nv::hybrid::SystemEnvClient` over:
-// 1. In-process `HybridSystemEnvHost` (zero FFI hop)
+// 1. In-process `SystemEnvProvider` (zero FFI hop)
 // 2. Wire-level `nv::host::ServiceTransport` (RAII EventSubscription, move, reset, multiple
 //    subscribers, bounded ring buffering, re-entrant unsubscribe, malformed payload resilience)
 // 3. Live `libnv_runtime` `nv::host::RuntimeRouterTransport` (real Rust HostRouter +
@@ -22,7 +22,7 @@
 
 namespace {
 
-using nv::hybrid::HybridSystemEnvHost;
+using nv::hybrid::SystemEnvProvider;
 using nv::hybrid::LocaleSnapshot;
 using nv::hybrid::RawColorScheme;
 using nv::hybrid::RawContrastLevel;
@@ -58,7 +58,7 @@ LocaleSnapshot make_locale(std::string tag, std::string lang, std::string region
   return l;
 }
 
-class MemorySystemEnvHost final : public HybridSystemEnvHost {
+class MemorySystemEnvHost final : public SystemEnvProvider {
  public:
   RawThemeSnapshot theme = make_theme(RawColorScheme::Light);
   LocaleSnapshot locale = make_locale("en-US", "en", "US", TextDirection::Ltr, false, "UTC");
@@ -262,7 +262,7 @@ void test_live_runtime_router_transport() {
   auto session = rt->create_session();
   assert(session.has_value());
 
-  // Register a real C++ `HybridSystemEnvHost` + `NvHostCallbacks` bridge forwarding through
+  // Register a real C++ `SystemEnvProvider` + `NvHostCallbacks` bridge forwarding through
   // `SystemEnvHostRegistration::wire_to_direct_system_env` on the live `RuntimeSession`.
   MemorySystemEnvHost host;
   host.theme = make_theme(RawColorScheme::Dark, RawContrastLevel::High, 0x112233FFu, 1300u, 200u);

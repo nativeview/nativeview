@@ -17,7 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridWebViewHost
+import io.github.nativeview.hybrid.WebViewProvider
 import io.github.nativeview.hybrid.WebViewCapabilities
 import io.github.nativeview.hybrid.WebViewConfig
 import io.github.nativeview.hybrid.WebViewHostBridge
@@ -68,7 +68,7 @@ class NativeWebViewEventSink(
 }
 
 /**
- * Real Android `android.webkit.WebView` host implementing generated [HybridWebViewHost].
+ * Real Android `android.webkit.WebView` host implementing generated [WebViewProvider].
  *
  * Enforces single-source [UrlPolicy] on all navigation entrypoints (`createSession`, `navigate`,
  * `loadHtml`, and `WebViewClient.shouldOverrideUrlLoading`), surface-scoped ownership and teardown,
@@ -79,7 +79,7 @@ class AndroidWebViewHost(
     @Volatile private var eventSink: WebViewEventSink? = null,
     private val profileBinder: WebViewProfileBinder = AndroidWebViewProfileBinder,
     private val webViewFactory: (Context) -> WebView = { WebView(it) }
-) : HybridWebViewHost, AutoCloseable {
+) : WebViewProvider, AutoCloseable {
     private val appContext: Context = context.applicationContext ?: context
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessions = LinkedHashMap<Int, Session>()

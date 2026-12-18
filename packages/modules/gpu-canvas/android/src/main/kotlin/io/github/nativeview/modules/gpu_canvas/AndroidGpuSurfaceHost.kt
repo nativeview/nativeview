@@ -6,10 +6,10 @@ import io.github.nativeview.hybrid.CpuFrameDescriptor
 import io.github.nativeview.hybrid.GpuFrameDescriptor
 import io.github.nativeview.hybrid.GpuSurfaceBackingKind
 import io.github.nativeview.hybrid.GpuSurfaceCapabilities
-import io.github.nativeview.hybrid.HybridGpuSurfaceHost
+import io.github.nativeview.hybrid.GpuSurfaceProvider
 
 /**
- * Android Direct-FFI [HybridGpuSurfaceHost] implementation backed by [GpuSurfaceFrameStore].
+ * Android Direct-FFI [GpuSurfaceProvider] implementation backed by [GpuSurfaceFrameStore].
  *
  * Acquires retained `AHardwareBuffer` / `HardwareBuffer` handles synchronously on Android API 29+,
  * enforces cross-surface ownership isolation, and falls back cleanly to CPU RGBA8/BGRA8 uploads on
@@ -17,7 +17,7 @@ import io.github.nativeview.hybrid.HybridGpuSurfaceHost
  */
 class AndroidGpuSurfaceHost(
     val frameStore: GpuSurfaceFrameStore = GpuSurfaceFrameStore.shared(),
-) : HybridGpuSurfaceHost {
+) : GpuSurfaceProvider {
     override fun capabilities(surfaceToken: Long): GpuSurfaceCapabilities {
         val supportsAhb =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && GpuSurfaceNative.supportsHardwareBuffer()

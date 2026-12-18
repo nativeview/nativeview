@@ -1,6 +1,7 @@
 package io.github.nativeview.systemenv.example
 
 import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.generated.NvAbi
@@ -81,11 +82,13 @@ private class ExampleSystemEnvTransport : NvTransport {
 
 fun main() = runBlocking {
     val transport = ExampleSystemEnvTransport()
-    val sys = SystemEnvClient(transport)
+    NvServiceRegistry.setDefaultTransport(transport)
 
-    check(sys.getTheme().colorScheme == RawColorScheme.Dark)
+    // #region quickstart
+    val sys = SystemEnvClient()
+
+    val theme = sys.getTheme()
     val locale = sys.getLocale()
-    check(locale.tag == "en-US")
 
     val seen = mutableListOf<RawColorScheme>()
     val job = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -93,6 +96,10 @@ fun main() = runBlocking {
             seen.add(event.snapshot.colorScheme)
         }
     }
+    // #endregion quickstart
+
+    check(theme.colorScheme == RawColorScheme.Dark)
+    check(locale.tag == "en-US")
     transport.pushTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Light, fontScaleX1000 = 1250, scaleFactorX100 = 200))
     job.cancel()
     job.join()

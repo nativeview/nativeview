@@ -155,9 +155,9 @@ fun main(args: Array<String>) {
     check(FixedVec4.decodeWire(ar) == arr, "FixedVec4 roundtrip")
     ar.requireEnd()
 
-    // 2. HostRegistration dispatcher exercises HybridClipboardHost & HybridSystemThemeHost.
+    // 2. HostRegistration dispatcher exercises ClipboardProvider & SystemThemeProvider.
     var clipText: String? = null
-    val clipImpl = object : HybridClipboardHost {
+    val clipImpl = object : ClipboardProvider {
         override fun readText(surfaceToken: Long): String? = clipText
         override fun writeText(surfaceToken: Long, text: String) { clipText = text }
         override fun readBytes(surfaceToken: Long, mime: String): ByteArray? = null
@@ -204,13 +204,13 @@ fun main(args: Array<String>) {
         ClipboardHostBridge.create(clipImpl).use { reg ->
             check(reg.opsPointer != 0L, "live JVM JNI Clipboard host opsPointer")
         }
-        SystemThemeHostBridge.create(object : HybridSystemThemeHost {
+        SystemThemeHostBridge.create(object : SystemThemeProvider {
             override fun current(surfaceToken: Long): ThemeSnapshot = snap
             override fun setPreferredScheme(surfaceToken: Long, scheme: ColorScheme) {}
         }).use { reg ->
             check(reg.opsPointer != 0L, "live JVM JNI SystemTheme host opsPointer")
         }
-        FileDialogHostBridge.create(object : HybridFileDialogHost {
+        FileDialogHostBridge.create(object : FileDialogProvider {
             override fun openFiles(surfaceToken: Long, requestId: Long, options: FilePickerOptions, onDone: (Int, List<PickedFile>?) -> Unit) {}
             override fun pickFolder(surfaceToken: Long, requestId: Long, title: String?, onDone: (Int, String?) -> Unit) {
                 // P2-3: Returning a lone UTF-16 surrogate triggers BinCodecException inside `_nvCb`;

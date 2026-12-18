@@ -14,7 +14,7 @@
 
 namespace nv::desktop_menu {
 
-class GtkDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
+class GtkDesktopMenuHost final : public nv::hybrid::DesktopMenuProvider {
  public:
   explicit GtkDesktopMenuHost(
       NvDirectEventSink event_sink = {nullptr, nullptr},
@@ -34,7 +34,7 @@ class GtkDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
   /// Invalidates the event sink and tears down popups, menu bars, accels, and SNI objects on GTK main.
   void shutdown() noexcept;
 
-  // `HybridDesktopMenuHost` overrides.
+  // `DesktopMenuProvider` overrides.
   nv::hybrid::DesktopMenuCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppMenu(NvSurfaceToken surface, const std::vector<nv::hybrid::MenuItemSpec>& items) override;
   void setWindowMenu(NvSurfaceToken surface, uint32_t surfaceId,

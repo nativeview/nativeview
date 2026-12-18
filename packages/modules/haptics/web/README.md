@@ -10,7 +10,7 @@ Browser leaf of `nativeview-haptics`: the generated `export_haptics_web_host!` b
   JS call per op through the trait's default `execute_batch`.
 - `WebHaptics` — `WebHapticsHost` on `wasm32`, the shared `MemoryHaptics` elsewhere (native tests
   of web hosts).
-- `js/host.js` — `// @ts-check` `HybridHapticsHost`: frozen `navigator.vibrate` patterns per
+- `js/host.js` — `// @ts-check` `HapticsProvider`: frozen `navigator.vibrate` patterns per
   impact / notification / selection style; a missing, refusing (`false`) or throwing Vibration API
   is `Unsupported`, an unknown discriminant `InvalidArg`. `vibrate` replaces a running pattern, so
   a batch plays its last op.

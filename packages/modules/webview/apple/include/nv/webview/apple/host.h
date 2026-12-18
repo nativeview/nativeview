@@ -14,7 +14,7 @@ namespace nv::webview::apple {
 
 /// Apple (`WKWebView` on macOS/iOS/visionOS; honest unsupported on tvOS/watchOS) Direct-FFI
 /// WebView host leaf backed by `NativeViewWebViewAppleCore`.
-class AppleWebViewHost final : public nv::hybrid::HybridWebViewHost {
+class AppleWebViewHost final : public nv::hybrid::WebViewProvider {
  public:
   /// Binds to the process-wide shared registry (`nv_webview_apple_registry_shared()`), allowing
   /// `WebViewTablePlugin` (`NvAppleWebView`) to attach sessions created through this host.

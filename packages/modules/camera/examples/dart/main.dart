@@ -88,8 +88,9 @@ final class _DemoCameraTransport implements NvServiceTransport {
 }
 
 Future<void> main() async {
+  NvServiceRegistry.setDefaultTransport(_DemoCameraTransport());
   // #region quickstart
-  final camera = CameraClient.transport(_DemoCameraTransport());
+  final camera = CameraClient();
   final caps = camera.capabilities();
   final devices = camera.listDevices();
   assert(caps.hasCamera && devices.isNotEmpty);

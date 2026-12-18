@@ -22,7 +22,7 @@ typedef _GetTrayAnchorRectDart = int Function(
   ffi.Pointer<NvHybridTrayAnchorRect>,
 );
 
-final class _FakeDesktopMenuHost implements HybridDesktopMenuHost {
+final class _FakeDesktopMenuHost implements DesktopMenuProvider {
   final List<int> removedTrays = <int>[];
   final Map<int, TrayAnchorRect> anchors = <int, TrayAnchorRect>{
     7: const TrayAnchorRect(

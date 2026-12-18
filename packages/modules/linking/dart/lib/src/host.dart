@@ -1,4 +1,4 @@
-/// Dart Direct-First Hybrid FFI Linking host leaf (`HybridLinkingHost`) backed by
+/// Dart Direct-First Hybrid FFI Linking host leaf (`LinkingProvider`) backed by
 /// `libnv_runtime`'s single-source Rust `nv_linking_queue_*` C ABI (falling back to the
 /// vector-checked [WebLinkingHost] when no native runtime library is attached) and wired to
 /// native `DirectEventHub` `url_received` wake-ups.
@@ -145,10 +145,10 @@ final class _NativeLinkingQueue implements ffi.Finalizable {
   }
 }
 
-/// Dart Direct-FFI [HybridLinkingHost]: outgoing URLs through a [LinkingPlatformAdapter], incoming
+/// Dart Direct-FFI [LinkingProvider]: outgoing URLs through a [LinkingPlatformAdapter], incoming
 /// deep links through `libnv_runtime`'s Rust `nv_linking_queue_*` when attached (or [WebLinkingHost]
 /// otherwise), then payload-free `url_received`.
-final class DartLinkingHost extends HybridLinkingHost {
+final class DartLinkingHost extends LinkingProvider {
   DartLinkingHost({
     LinkingPlatformAdapter? adapter,
     this.eventEmitter,

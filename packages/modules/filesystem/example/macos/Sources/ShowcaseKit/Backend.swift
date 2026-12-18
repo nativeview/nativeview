@@ -58,10 +58,10 @@ public struct PickerPreset: Identifiable, Equatable, Sendable {
     ]
 }
 
-/// Deterministic `HybridFilesystemHost` driver for tests and non-blocking picker demos.
+/// Deterministic `FilesystemProvider` driver for tests and non-blocking picker demos.
 /// Delegates `standardPath` to a configurable map or real `AppleFilesystemHost`, while
 /// serving `pickFiles` / `saveFile` / `cancel` without ever presenting modal AppKit panels.
-public final class MockFilesystemHost: HybridFilesystemHost, @unchecked Sendable {
+public final class MockFilesystemHost: FilesystemProvider, @unchecked Sendable {
     public typealias PickHandler = @Sendable (FilePickerOptions, UInt64) -> Result<[String], DirectError>?
     public typealias SaveHandler = @Sendable (SaveFileOptions, UInt64) -> Result<String?, DirectError>?
 

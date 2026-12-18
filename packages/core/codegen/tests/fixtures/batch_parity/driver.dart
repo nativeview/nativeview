@@ -5,7 +5,7 @@ import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
 
 String hex(Uint8List b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
 
-final class _Vault extends HybridNoteVaultHost {
+final class _Vault extends NoteVaultProvider {
   final Map<String, String> _m = <String, String>{};
   @override
   void putNote(NvSurfaceToken surface, String key, String body) => _m[key] = body;

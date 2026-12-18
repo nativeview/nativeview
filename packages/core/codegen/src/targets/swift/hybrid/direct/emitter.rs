@@ -73,9 +73,9 @@ pub(crate) fn emit_swift_direct_module(
         HybridImpl::Host => {
             emit_swift_direct_host(out, m, spec);
             api.push(
-                format!("Hybrid{pascal}Host"),
+                format!("{pascal}Provider"),
                 GeneratedApiKind::HostProtocol,
-                format!("public protocol Hybrid{pascal}Host: Sendable"),
+                format!("public protocol {pascal}Provider: Sendable"),
                 m.doc.as_deref(),
             );
         }

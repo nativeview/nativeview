@@ -289,7 +289,7 @@ pub(crate) fn emit_cpp_host_submit_batch_thunk(
     writeln!(out, "    const int32_t hdr_rc = nv::host::read_batch_header(cmds, {hash_const}, op_count, r);");
     writeln!(out, "    if (hdr_rc != NV_MOD_OK) {{ set_failed(NV_DIRECT_BATCH_NO_OP_INDEX); return hdr_rc; }}");
     writeln!(out, "    const NvSurfaceToken canon = nv::host::canonicalize_surface_token(surface);");
-    writeln!(out, "    auto* host = static_cast<Hybrid{pascal}Host*>(host_ctx);");
+    writeln!(out, "    auto* host = static_cast<{pascal}Provider*>(host_ctx);");
     writeln!(out, "    if (op_count == 0u) {{");
     if batch.has_replies {
         writeln!(out, "      (void)nv::host::invoke_bytes_sink(on_ok, ok_ctx, {{}});");

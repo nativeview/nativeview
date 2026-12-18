@@ -1,5 +1,5 @@
 //! Unified Kotlin `<Pascal>Client` emitter over transport ([`NvTransport`], in-process
-//! `Hybrid<Pascal>Host`, or direct JNI for `impl = "rust"`) + structured [`GeneratedApi`]
+//! `<Pascal>Provider`, or direct JNI for `impl = "rust"`) + structured [`GeneratedApi`]
 //! recording. Shared across every `binding = "direct"` module regardless of `impl`.
 
 use crate::naming::{kotlin_ident, to_snake_case};
@@ -42,13 +42,13 @@ pub(crate) fn emit_kotlin_unified_client(
 ) {
     let pascal = &model.pascal;
     let client = &model.client_name;
-    let host = &model.host_name;
+    let provider = &model.provider_name;
     let has_async = model.methods.iter().any(|m| m.is_async);
 
     write_sdk_block_doc(out, "", model.module.doc.as_deref(), "kotlin");
     writeln!(out, "class {client} private constructor(");
     if model.has_in_process_host {
-        writeln!(out, "    private val inProcessHost: {host}?,");
+        writeln!(out, "    private val inProcessHost: {provider}?,");
         writeln!(out, "    private val surfaceToken: Long,");
     }
     if model.is_rust_impl {
@@ -72,37 +72,66 @@ pub(crate) fn emit_kotlin_unified_client(
         writeln!(out);
     }
 
+    let default_sig = "constructor()".to_owned();
+    writeln!(out, "    /** Uses the app's registered provider or default runtime transport. */");
+    match (model.has_in_process_host, model.is_rust_impl) {
+        (true, true) => writeln!(
+            out,
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java), 0L, null, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+        ),
+        (true, false) => writeln!(
+            out,
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java), 0L, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+        ),
+        (false, true) => writeln!(
+            out,
+            "    {default_sig} : this(null, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+        ),
+        (false, false) => writeln!(
+            out,
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+        ),
+    }
+    writeln!(out);
+    api.push_member(
+        client,
+        "constructor()",
+        GeneratedApiKind::Method,
+        default_sig,
+        Some("Uses the app's registered provider or default runtime transport."),
+    );
+
     if model.has_in_process_host {
         let sig = if model.events.is_empty() {
-            format!("constructor(host: {host}, surfaceToken: Long = 0L)")
+            format!("constructor(provider: {provider}, surfaceToken: Long = 0L)")
         } else {
-            format!("constructor(host: {host}, surfaceToken: Long = 0L, events: NvTransport? = null)")
+            format!("constructor(provider: {provider}, surfaceToken: Long = 0L, events: NvTransport? = null)")
         };
-        writeln!(out, "    /** Uses an implementation registered in this app. */");
+        writeln!(out, "    /** Uses an explicit in-process provider (tests and custom setups). */");
         let ev_arg = if model.events.is_empty() { "null" } else { "events" };
         if model.is_rust_impl {
-            writeln!(out, "    {sig} : this(host, surfaceToken, null, {ev_arg}, true)");
+            writeln!(out, "    {sig} : this(provider, surfaceToken, null, {ev_arg}, true)");
         } else {
-            writeln!(out, "    {sig} : this(host, surfaceToken, {ev_arg}, true)");
+            writeln!(out, "    {sig} : this(provider, surfaceToken, {ev_arg}, true)");
         }
         writeln!(out);
         api.push_member(
             client,
             if model.events.is_empty() {
-                "constructor(host:surfaceToken:)"
+                "constructor(provider:surfaceToken:)"
             } else {
-                "constructor(host:surfaceToken:events:)"
+                "constructor(provider:surfaceToken:events:)"
             },
             GeneratedApiKind::Method,
             sig,
-            Some("Uses an implementation registered in this app."),
+            Some("Uses an explicit in-process provider (tests and custom setups)."),
         );
     }
 
     let transport_sig = "constructor(transport: NvTransport)".to_owned();
     writeln!(
         out,
-        "    /** Calls through the Native View runtime. */"
+        "    /** Calls through an explicit transport. */"
     );
     match (model.has_in_process_host, model.is_rust_impl) {
         (true, true) => writeln!(out, "    {transport_sig} : this(null, 0L, null, transport, true)"),
@@ -116,13 +145,13 @@ pub(crate) fn emit_kotlin_unified_client(
         "constructor(transport:)",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Calls through the Native View runtime."),
+        Some("Calls through an explicit transport."),
     );
 
     if model.is_rust_impl {
         writeln!(out, "    companion object {{");
-        let sig = format!("fun create(): {client}");
-        writeln!(out, "        /** Connects to the bundled module implementation. */");
+        let sig = format!("fun direct(): {client}");
+        writeln!(out, "        /** Connects directly to the bundled JNI module implementation. */");
         if model.has_in_process_host {
             writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), null, true)");
         } else {
@@ -132,10 +161,10 @@ pub(crate) fn emit_kotlin_unified_client(
         writeln!(out);
         api.push_member(
             client,
-            "create",
+            "direct",
             GeneratedApiKind::Method,
             sig,
-            Some("Connects to the bundled module implementation."),
+            Some("Connects directly to the bundled JNI module implementation."),
         );
     }
 

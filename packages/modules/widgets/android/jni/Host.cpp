@@ -1,6 +1,6 @@
 // Zero-Kotlin Android Direct-FFI `WidgetsHost` (`0x001D`) JNI bridge mirroring
 // `packages/modules/linking/android/jni/Core.cpp`: subclasses generated
-// `nv::hybrid::HybridWidgetsHostHost` and registers it with `NvRuntimeApi`.
+// `nv::hybrid::WidgetsHostProvider` and registers it with `NvRuntimeApi`.
 #include <jni.h>
 
 #include <nv/generated/nv_runtime_abi.generated.h>
@@ -333,7 +333,7 @@ class WidgetsHostJavaBridge {
   jmethodID active_live_ = nullptr;
 };
 
-class AndroidWidgetsHost final : public nv::hybrid::HybridWidgetsHostHost {
+class AndroidWidgetsHost final : public nv::hybrid::WidgetsHostProvider {
  public:
   void reloadTimelines(NvSurfaceToken surface, const std::optional<std::string>& kind) override {
     const int32_t rc = java.reload_timelines(surface.surface_id, kind);

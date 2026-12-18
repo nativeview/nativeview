@@ -12,7 +12,7 @@ namespace nv::video::apple {
 
 /// Apple (macOS & iOS `AVFoundation`) Direct-FFI Video host leaf (`interface_id = 0x001C`,
 /// `surface_scoped = true`) backed by `NativeViewVideoAppleCore` (`nv_video_apple_core.{h,m}`).
-class AppleVideoHost final : public nv::hybrid::HybridVideoHost {
+class AppleVideoHost final : public nv::hybrid::VideoProvider {
  public:
   explicit AppleVideoHost(NvVideoAppleRegistryRef registry = nullptr) noexcept;
   explicit AppleVideoHost(bool isolated) noexcept;

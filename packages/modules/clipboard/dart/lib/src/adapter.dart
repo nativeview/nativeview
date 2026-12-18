@@ -416,8 +416,8 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
   }
 }
 
-final class _AdapterInProcessHost implements ClipboardInProcessHost {
-  _AdapterInProcessHost(this._adapter);
+final class _AdapterLocalProvider implements ClipboardLocalProvider {
+  _AdapterLocalProvider(this._adapter);
   final ClipboardPlatformAdapter _adapter;
 
   @override
@@ -519,5 +519,9 @@ final class _AdapterInProcessHost implements ClipboardInProcessHost {
 /// Adapts any pure-Dart/Flutter [ClipboardPlatformAdapter] into a zero-FFI [ClipboardClient].
 extension ClipboardPlatformAdapterClientExt on ClipboardPlatformAdapter {
   /// Returns an in-process [ClipboardClient] backed by this adapter (web-safe, zero FFI hop).
-  ClipboardClient toClient() => ClipboardClient.inProcess(_AdapterInProcessHost(this));
+  ClipboardClient toClient() => ClipboardClient.inProcess(_AdapterLocalProvider(this));
+
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(ClipboardDirectConstants.serviceId, _AdapterLocalProvider(this));
+  }
 }

@@ -70,7 +70,7 @@ public enum SystemEnvClamp {
 }
 
 /// Native Apple Direct-FFI system-environment leaf backed by canonical `NativeViewSystemEnvAppleCore`.
-public final class AppleSystemEnvHost: HybridSystemEnvHost, Sendable {
+public final class AppleSystemEnvHost: SystemEnvProvider, Sendable {
     private struct State {
         var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
         var observer: NvOpaqueHandle?

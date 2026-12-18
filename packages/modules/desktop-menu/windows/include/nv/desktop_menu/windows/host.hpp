@@ -1,6 +1,6 @@
 // Win32 (`CreateMenu` / `CreatePopupMenu` / `PostMessageW(WM_NV_SHOW_CONTEXT_MENU)` ->
 // `TrackPopupMenuEx` / `CreateAcceleratorTableW` / `Shell_NotifyIconW` v4 + `TaskbarCreated`)
-// + portable desktop-menu Direct-FFI host leaf (`nv::hybrid::HybridDesktopMenuHost`) for
+// + portable desktop-menu Direct-FFI host leaf (`nv::hybrid::DesktopMenuProvider`) for
 // `hosts/windows-shell`, wrapping the single canonical C11 `nv_desktop_menu_win_core`.
 #pragma once
 
@@ -44,7 +44,7 @@ struct PendingContextMenu {
   nv::hybrid::ContextMenuRequest req;
 };
 
-class WinDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
+class WinDesktopMenuHost final : public nv::hybrid::DesktopMenuProvider {
  public:
   explicit WinDesktopMenuHost(NvDirectEventSink event_sink = {nullptr, nullptr},
                               bool own_message_window = false);
@@ -70,7 +70,7 @@ class WinDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
   [[nodiscard]] HACCEL accelerator_table_for_hwnd(HWND hwnd) const noexcept;
 #endif
 
-  // `HybridDesktopMenuHost` overrides.
+  // `DesktopMenuProvider` overrides.
   nv::hybrid::DesktopMenuCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppMenu(NvSurfaceToken surface, const std::vector<nv::hybrid::MenuItemSpec>& items) override;
   void setWindowMenu(NvSurfaceToken surface, uint32_t surfaceId,

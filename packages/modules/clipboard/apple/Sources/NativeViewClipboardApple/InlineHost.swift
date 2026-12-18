@@ -1,11 +1,11 @@
 import CNvAbi
 import NativeViewHost
 
-/// A `HybridClipboardHost` whose synchronous pasteboard operations are fast enough to answer the
+/// A `ClipboardProvider` whose synchronous pasteboard operations are fast enough to answer the
 /// async entry points inline: each async call completes with its synchronous counterpart unless a
 /// cancel for that request arrived first (a bounded tombstone), so every clipboard host shares
 /// one cancellation and error-mapping policy.
-public protocol NvInlineClipboardHost: HybridClipboardHost {
+public protocol NvInlineClipboardHost: ClipboardProvider {
     /// Cancels that raced ahead of their request.
     var cancelTombstones: NvLockedState<NvCancelTombstones> { get }
 }

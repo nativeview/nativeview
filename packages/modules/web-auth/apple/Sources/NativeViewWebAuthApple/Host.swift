@@ -38,7 +38,7 @@ private func appleWebAuthDoneCallback(
 
 /// Apple (`ASWebAuthenticationSession`) Swift 6 Direct-FFI WebAuth host leaf, backed by the
 /// canonical `NativeViewWebAuthAppleCore` ObjC core.
-public final class AppleWebAuthHost: HybridWebAuthHost, Sendable {
+public final class AppleWebAuthHost: WebAuthProvider, Sendable {
     private let rawHandle: NvOpaqueHandle
     private let cancelState = NvCancellableRequestTracker<WebAuthResult>()
     private var raw: OpaquePointer { rawHandle.raw }

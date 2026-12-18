@@ -33,7 +33,7 @@ public func formatClipboardError(_ error: Error) -> String {
     return error.localizedDescription
 }
 
-/// Testable SwiftUI controller driving the Apple clipboard showcase over `HybridClipboardHost`.
+/// Testable SwiftUI controller driving the Apple clipboard showcase over `ClipboardProvider`.
 @MainActor
 public final class ClipboardShowcaseController: ObservableObject {
     @Published public var mode: ClipboardBackendMode
@@ -68,16 +68,16 @@ public final class ClipboardShowcaseController: ObservableObject {
     #endif
 
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
-    private let appleHost: any HybridClipboardHost
+    private let appleHost: any ClipboardProvider
     private let memoryHost: InMemoryClipboardHost
     private let deferSystemPasteboardReads: Bool
-    private var activeHost: any HybridClipboardHost
+    private var activeHost: any ClipboardProvider
     private var client: ClipboardClient
 
     public init(
-        host: (any HybridClipboardHost)? = nil,
+        host: (any ClipboardProvider)? = nil,
         mode: ClipboardBackendMode = .appleHost,
-        appleHost: (any HybridClipboardHost)? = nil,
+        appleHost: (any ClipboardProvider)? = nil,
         memoryHost: InMemoryClipboardHost = InMemoryClipboardHost(),
         deferSystemPasteboardReads: Bool = ClipboardShowcaseController.defaultDeferSystemPasteboardReads
     ) {
@@ -86,14 +86,14 @@ public final class ClipboardShowcaseController: ObservableObject {
         self.memoryHost = memoryHost
         self.deferSystemPasteboardReads = deferSystemPasteboardReads
         self.mode = mode
-        let chosenHost: any HybridClipboardHost
+        let chosenHost: any ClipboardProvider
         if let host {
             chosenHost = host
         } else {
             chosenHost = mode == .appleHost ? resolvedApple : memoryHost
         }
         self.activeHost = chosenHost
-        self.client = ClipboardClient(host: chosenHost, surface: surface)
+        self.client = ClipboardClient(provider: chosenHost, surface: surface)
         for fmt in allClipboardFormats {
             self.formatPresence[fmt] = false
         }
@@ -102,7 +102,7 @@ public final class ClipboardShowcaseController: ObservableObject {
     public func switchMode(_ newMode: ClipboardBackendMode) {
         mode = newMode
         activeHost = newMode == .appleHost ? appleHost : memoryHost
-        client = ClipboardClient(host: activeHost, surface: surface)
+        client = ClipboardClient(provider: activeHost, surface: surface)
         validationErrors = []
         lastError = nil
         lastPlainText = nil

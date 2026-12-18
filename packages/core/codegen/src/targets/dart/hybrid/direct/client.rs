@@ -1,7 +1,7 @@
 //! Unified Dart `<Pascal>Client` emitter over transport (`NvServiceTransport`, in-process
-//! `<Pascal>HostApi` / `Hybrid<Pascal>Host`, or direct `dart:ffi` for `impl = "rust"`) +
+//! `<Pascal>LocalProvider` / `<Pascal>Provider`, or direct `dart:ffi` for `impl = "rust"`) +
 //! structured [`GeneratedApi`] recording. Pure Dart (web-safe, zero `dart:ffi`) when emitted into
-//! `<stem>_hybrid_types.generated.dart`, with an optional native `Hybrid<Pascal>Host.toClient()`
+//! `<stem>_hybrid_types.generated.dart`, with an optional native `<Pascal>Provider.toClient()`
 //! adapter emitted in `<stem>_hybrid.generated.dart`.
 
 use crate::naming::{dart_ident, to_pascal_case};
@@ -54,7 +54,7 @@ pub(crate) fn emit_dart_unified_client(
 ) {
     let pascal = &model.pascal;
     let client = &model.client_name;
-    let in_proc = format!("{pascal}InProcessHost");
+    let in_proc = format!("{pascal}LocalProvider");
 
     writeln!(out, "abstract final class {pascal}DirectConstants {{");
     writeln!(out, "  static const int serviceId = 0x{:08X};", model.service_id);
@@ -75,7 +75,7 @@ pub(crate) fn emit_dart_unified_client(
     if model.has_in_process_host {
         writeln!(
             out,
-            "/// Pure-Dart in-process host interface for [{client}.inProcess] (zero FFI hop, web-safe)."
+            "/// Pure-Dart in-process provider interface for [{client}.inProcess] (zero FFI hop, web-safe)."
         );
         writeln!(out, "abstract interface class {in_proc} {{");
         for cm in &model.methods {
@@ -114,22 +114,51 @@ pub(crate) fn emit_dart_unified_client(
     writeln!(out, "  {client}._({});", ctor_params.join(", "));
     writeln!(out);
 
+    let default_sig = format!("factory {client}()");
+    writeln!(out, "  /// Uses the app's registered provider or default runtime transport.");
+    match (model.has_in_process_host, model.is_rust_impl) {
+        (true, true) => writeln!(
+            out,
+            "  {default_sig} => {client}._(NvServiceRegistry.provider<{in_proc}>({pascal}DirectConstants.serviceId), null, NvServiceRegistry.defaultTransport);"
+        ),
+        (true, false) => writeln!(
+            out,
+            "  {default_sig} => {client}._(NvServiceRegistry.provider<{in_proc}>({pascal}DirectConstants.serviceId), NvServiceRegistry.defaultTransport);"
+        ),
+        (false, true) => writeln!(
+            out,
+            "  {default_sig} => {client}._(null, NvServiceRegistry.defaultTransport);"
+        ),
+        (false, false) => writeln!(
+            out,
+            "  {default_sig} => {client}._(NvServiceRegistry.defaultTransport);"
+        ),
+    }
+    writeln!(out);
+    api.push_member(
+        client,
+        "new",
+        GeneratedApiKind::Method,
+        default_sig,
+        Some("Uses the app's registered provider or default runtime transport."),
+    );
+
     if model.has_in_process_host {
         let sig = if model.events.is_empty() {
-            format!("factory {client}.inProcess({in_proc} host)")
+            format!("factory {client}.inProcess({in_proc} provider)")
         } else {
-            format!("factory {client}.inProcess({in_proc} host, {{NvServiceTransport? events}})")
+            format!("factory {client}.inProcess({in_proc} provider, {{NvServiceTransport? events}})")
         };
         let ev_arg = if model.events.is_empty() { "null" } else { "events" };
-        writeln!(out, "  /// Uses an implementation registered in this app.");
-        writeln!(out, "  {sig} => {client}._(host, {ev_arg});");
+        writeln!(out, "  /// Uses an explicit in-process provider (tests and custom setups).");
+        writeln!(out, "  {sig} => {client}._(provider, {ev_arg});");
         writeln!(out);
         api.push_member(
             client,
             "inProcess",
             GeneratedApiKind::Method,
             sig,
-            Some("Uses an implementation registered in this app."),
+            Some("Uses an explicit in-process provider (tests and custom setups)."),
         );
     }
 
@@ -219,8 +248,8 @@ pub(crate) fn emit_dart_unified_client(
     writeln!(out);
 }
 
-/// Emits the native `Hybrid<Pascal>Host.toClient()` extension in `<stem>_hybrid.generated.dart`
-/// so any `dart:ffi` `Hybrid<Pascal>Host` can be wrapped into `<Pascal>Client` with zero FFI hop.
+/// Emits the native `<Pascal>Provider.toClient()` / `registerDefault()` extension in `<stem>_hybrid.generated.dart`
+/// so any `dart:ffi` `<Pascal>Provider` can be used in-process or registered for `<Pascal>Client()`.
 pub(crate) fn emit_dart_host_to_client_adapter(
     out: &mut CodeWriter,
     model: &DirectClientModel<'_>,
@@ -230,12 +259,12 @@ pub(crate) fn emit_dart_host_to_client_adapter(
     }
     let pascal = &model.pascal;
     let client = &model.client_name;
-    let host = &model.host_name;
-    let in_proc = format!("{pascal}InProcessHost");
+    let provider = &model.provider_name;
+    let in_proc = format!("{pascal}LocalProvider");
 
-    writeln!(out, "final class _{pascal}HostClientAdapter implements {in_proc} {{");
-    writeln!(out, "  _{pascal}HostClientAdapter(this._host, this._surface);");
-    writeln!(out, "  final {host} _host;");
+    writeln!(out, "final class _{pascal}ProviderClientAdapter implements {in_proc} {{");
+    writeln!(out, "  _{pascal}ProviderClientAdapter(this._host, this._surface);");
+    writeln!(out, "  final {provider} _host;");
     writeln!(out, "  final NvSurfaceToken _surface;");
     if model.methods.iter().any(|cm| cm.is_async) {
         writeln!(out, "  int _nextReqId = 1;");
@@ -272,18 +301,19 @@ pub(crate) fn emit_dart_host_to_client_adapter(
     }
     writeln!(out, "}}");
     writeln!(out);
-    writeln!(out, "/// Adapts a native [{host}] into a zero-FFI in-process [{client}].");
-    writeln!(out, "extension {pascal}HostClientExt on {host} {{");
+    writeln!(out, "/// Adapts a native [{provider}] into a zero-FFI in-process [{client}].");
+    writeln!(out, "extension {pascal}ProviderClientExt on {provider} {{");
+    writeln!(out, "  {in_proc} toLocalProvider({{NvSurfaceToken? surface}}) {{");
+    writeln!(out, "    final _tok = surface ?? (ffi.Struct.create<NvSurfaceToken>()..surfaceId = 0..reloadGen = 0);");
+    writeln!(out, "    return _{pascal}ProviderClientAdapter(this, _tok);");
+    writeln!(out, "  }}");
+    writeln!(out, "  void registerDefault({{NvSurfaceToken? surface}}) {{");
+    writeln!(out, "    NvServiceRegistry.registerProvider({pascal}DirectConstants.serviceId, toLocalProvider(surface: surface));");
+    writeln!(out, "  }}");
     if model.events.is_empty() {
-        writeln!(out, "  {client} toClient({{NvSurfaceToken? surface}}) {{");
-        writeln!(out, "    final _tok = surface ?? (ffi.Struct.create<NvSurfaceToken>()..surfaceId = 0..reloadGen = 0);");
-        writeln!(out, "    return {client}.inProcess(_{pascal}HostClientAdapter(this, _tok));");
-        writeln!(out, "  }}");
+        writeln!(out, "  {client} toClient({{NvSurfaceToken? surface}}) => {client}.inProcess(toLocalProvider(surface: surface));");
     } else {
-        writeln!(out, "  {client} toClient({{NvSurfaceToken? surface, NvServiceTransport? events}}) {{");
-        writeln!(out, "    final _tok = surface ?? (ffi.Struct.create<NvSurfaceToken>()..surfaceId = 0..reloadGen = 0);");
-        writeln!(out, "    return {client}.inProcess(_{pascal}HostClientAdapter(this, _tok), events: events);");
-        writeln!(out, "  }}");
+        writeln!(out, "  {client} toClient({{NvSurfaceToken? surface, NvServiceTransport? events}}) => {client}.inProcess(toLocalProvider(surface: surface), events: events);");
     }
     writeln!(out, "}}");
     writeln!(out);

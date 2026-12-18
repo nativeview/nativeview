@@ -6,7 +6,7 @@ func hex(_ b: [UInt8]) -> String {
     b.map { String(format: "%02x", $0) }.joined()
 }
 
-final class Vault: HybridNoteVaultHost, @unchecked Sendable {
+final class Vault: NoteVaultProvider, @unchecked Sendable {
     var m: [String: String] = [:]
     func putNote(surface: NvSurfaceToken, key: String, body: String) throws { m[key] = body }
     func getNote(surface: NvSurfaceToken, key: String) throws -> String? { m[key] }

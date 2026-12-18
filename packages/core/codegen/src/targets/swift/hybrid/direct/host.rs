@@ -1,4 +1,4 @@
-//! Swift 6 Direct-First `impl = "host"` emitter: `protocol Hybrid<Name>Host: AnyObject, Sendable`
+//! Swift 6 Direct-First `impl = "host"` emitter: `protocol <Name>Provider: AnyObject, Sendable`
 //! + `<Name>HostRegistration` using `Unmanaged.passRetained` + pure `@convention(c)` thunks.
 
 use crate::naming::{c_field_ident, swift_ident, to_camel_case, to_pascal_case};
@@ -35,7 +35,7 @@ pub(crate) fn emit_swift_direct_host(
     let has_async = m.methods.iter().any(|mt| mt.is_async);
     let batch = DirectBatchSpec::from_module(m, spec);
 
-    writeln!(out, "public protocol Hybrid{pascal}Host: AnyObject, Sendable {{");
+    writeln!(out, "public protocol {pascal}Provider: AnyObject, Sendable {{");
     for method in &m.methods {
         if method.is_async {
             writeln!(out, "    {}", swift_direct_async_sig(method, true));
@@ -54,10 +54,10 @@ pub(crate) fn emit_swift_direct_host(
     }
     writeln!(out, "}}");
     if m.surface_scoped {
-        writeln!(out, "extension Hybrid{pascal}Host {{ public func onSurfaceTeardown(surface: NvSurfaceToken) {{}} }}");
+        writeln!(out, "extension {pascal}Provider {{ public func onSurfaceTeardown(surface: NvSurfaceToken) {{}} }}");
     }
     if has_async {
-        writeln!(out, "extension Hybrid{pascal}Host {{ public func cancel(surface: NvSurfaceToken, requestId: UInt64) {{}} }}");
+        writeln!(out, "extension {pascal}Provider {{ public func cancel(surface: NvSurfaceToken, requestId: UInt64) {{}} }}");
     }
     if let Some(ref b) = batch {
         emit_swift_host_batch_extension(out, b, spec);
@@ -65,12 +65,12 @@ pub(crate) fn emit_swift_direct_host(
     writeln!(out);
 
     writeln!(out, "public final class {pascal}HostRegistration: @unchecked Sendable {{");
-    writeln!(out, "    private final class _Box: @unchecked Sendable {{ let impl: any Hybrid{pascal}Host; init(_ impl: any Hybrid{pascal}Host) {{ self.impl = impl }} }}");
+    writeln!(out, "    private final class _Box: @unchecked Sendable {{ let impl: any {pascal}Provider; init(_ impl: any {pascal}Provider) {{ self.impl = impl }} }}");
     writeln!(out, "    private let opsPtr: UnsafeMutablePointer<{ops}>");
     writeln!(out, "    private var boxPtr: UnsafeMutableRawPointer?");
     writeln!(out, "    private var unregFn: NvDirectUnregisterOpsFn? = nil");
     writeln!(out, "    private var isRegistered: Bool = false");
-    writeln!(out, "    public init(_ host: any Hybrid{pascal}Host) {{");
+    writeln!(out, "    public init(_ host: any {pascal}Provider) {{");
     writeln!(out, "        let _box = Unmanaged.passRetained(_Box(host)).toOpaque()");
     writeln!(out, "        self.boxPtr = _box");
     writeln!(out, "        let _ops = UnsafeMutablePointer<{ops}>.allocate(capacity: 1)");

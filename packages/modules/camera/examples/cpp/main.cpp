@@ -68,9 +68,10 @@ class DemoCameraTransport final : public nv::host::ServiceTransport {
 }  // namespace
 
 int main() {
+  nv::host::ServiceRegistry::set_default_transport(std::make_shared<DemoCameraTransport>());
+
   // #region quickstart
-  auto transport = std::make_shared<DemoCameraTransport>();
-  nv::hybrid::CameraClient camera(transport);
+  nv::hybrid::CameraClient camera;
 
   auto caps = camera.capabilities();
   auto devices = camera.list_devices();

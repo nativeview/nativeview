@@ -241,7 +241,7 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
     writeln!(out, "    }}");
 }
 
-/// Emits `beginBatch` / `endBatch` / `executeBatch` protocol requirements on `Hybrid<Pascal>Host`.
+/// Emits `beginBatch` / `endBatch` / `executeBatch` protocol requirements on `<Pascal>Provider`.
 pub(crate) fn emit_swift_host_batch_protocol_members(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>) {
     writeln!(out, "    func beginBatch(surface: NvSurfaceToken) throws");
     writeln!(out, "    func endBatch(surface: NvSurfaceToken, committed: Bool) throws");
@@ -252,7 +252,7 @@ pub(crate) fn emit_swift_host_batch_protocol_members(out: &mut CodeWriter, batch
     }
 }
 
-/// Emits default `beginBatch` / `endBatch` / `executeBatch` (strict 4-step Patch D.2) extension on `Hybrid<Pascal>Host`.
+/// Emits default `beginBatch` / `endBatch` / `executeBatch` (strict 4-step Patch D.2) extension on `<Pascal>Provider`.
 pub(crate) fn emit_swift_host_batch_extension(
     out: &mut CodeWriter,
     batch: &DirectBatchSpec<'_>,
@@ -262,7 +262,7 @@ pub(crate) fn emit_swift_host_batch_extension(
     let pascal = to_pascal_case(&m.name);
     let ret_part = if batch.has_replies { " -> [UInt8]" } else { "" };
 
-    writeln!(out, "extension Hybrid{pascal}Host {{");
+    writeln!(out, "extension {pascal}Provider {{");
     writeln!(out, "    public func beginBatch(surface: NvSurfaceToken) throws {{}}");
     writeln!(out, "    public func endBatch(surface: NvSurfaceToken, committed: Bool) throws {{}}");
     writeln!(out, "    public func executeBatch(surface: NvSurfaceToken, cmds: [UInt8]) throws{ret_part} {{");

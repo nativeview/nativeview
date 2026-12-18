@@ -1,5 +1,6 @@
 package io.github.nativeview.camera.example
 
+import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraCapabilities
@@ -64,9 +65,9 @@ private class DemoCameraTransport : NvTransport {
 }
 
 fun main() {
+    NvServiceRegistry.setDefaultTransport(DemoCameraTransport())
     // #region quickstart
-    // On Android, pass `AndroidCameraHost(context)` (in-process) or `JniNvTransport(runtimeHandle)`.
-    CameraClient(DemoCameraTransport()).use { camera ->
+    CameraClient().use { camera ->
         val caps = camera.capabilities()
         val devices = camera.listDevices()
         check(caps.hasCamera && devices.isNotEmpty())

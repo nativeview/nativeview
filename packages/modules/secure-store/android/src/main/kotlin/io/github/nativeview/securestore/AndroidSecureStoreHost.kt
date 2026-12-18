@@ -5,7 +5,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridSecureStoreHost
+import io.github.nativeview.hybrid.SecureStoreProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
@@ -105,7 +105,7 @@ class AndroidSecureStoreHost(
     context: Context,
     private val keyProvider: SecureStoreKeyProvider = AndroidKeyStoreProvider(),
     private val storeDir: File = File((context.applicationContext ?: context).noBackupFilesDir, "nativeview_secure_store"),
-) : HybridSecureStoreHost {
+) : SecureStoreProvider {
     private val lock = Any()
 
     override fun get(surfaceToken: Long, service: String, account: String): ByteArray? {

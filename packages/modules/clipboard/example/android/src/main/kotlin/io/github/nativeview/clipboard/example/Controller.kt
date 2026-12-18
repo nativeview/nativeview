@@ -3,12 +3,12 @@ package io.github.nativeview.clipboard.example
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ClipboardClient
 import io.github.nativeview.hybrid.ClipboardFormat
-import io.github.nativeview.hybrid.HybridClipboardHost
+import io.github.nativeview.hybrid.ClipboardProvider
 import io.github.nativeview.hybrid.NvClipboardPolicy
 import io.github.nativeview.hybrid.RichClipboardPayload
 
 class ShowcaseController(
-    private val host: HybridClipboardHost,
+    private val host: ClipboardProvider,
     private val surfaceToken: Long = DEFAULT_SURFACE_TOKEN,
 ) {
     private val client = ClipboardClient(host, surfaceToken)

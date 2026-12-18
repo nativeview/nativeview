@@ -1,4 +1,4 @@
-// Verifies `nv::hybrid::ClipboardClient` over both an in-process `HybridClipboardHost` (zero FFI
+// Verifies `nv::hybrid::ClipboardClient` over both an in-process `ClipboardProvider` (zero FFI
 // hop) and a wire-level `nv::host::ServiceTransport` (sync, async, rich, PNG, files, errors).
 
 #include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
@@ -14,7 +14,7 @@
 
 namespace {
 
-class MemoryClipboardHost final : public nv::hybrid::HybridClipboardHost {
+class MemoryClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
   std::optional<std::string> text;
   std::optional<nv::hybrid::RichClipboardPayload> rich;

@@ -15,7 +15,7 @@ namespace nv::web_auth::apple {
 
 /// Apple (`ASWebAuthenticationSession`) Direct-FFI WebAuth host leaf, delegating all OS work
 /// to the canonical `NativeViewWebAuthAppleCore` ObjC core.
-class AppleWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
+class AppleWebAuthHost final : public nv::hybrid::WebAuthProvider {
  public:
   AppleWebAuthHost();
   ~AppleWebAuthHost() override;

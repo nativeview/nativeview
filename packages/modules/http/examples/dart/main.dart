@@ -65,8 +65,9 @@ Future<void> main() async {
   });
 
   try {
+    NvServiceRegistry.setDefaultTransport(_DartIoHttpTransport());
     // #region quickstart
-    final http = HttpClient.transport(_DartIoHttpTransport());
+    final http = HttpClient();
     final response = await http.send(HttpRequest(
       method: HttpMethod.getValue,
       url: 'http://127.0.0.1:${server.port}/hello',

@@ -86,7 +86,7 @@ class JavaSplashBridge {
   Methods methods_;
 };
 
-class AndroidJavaSplashHost final : public nv::hybrid::HybridSplashHost {
+class AndroidJavaSplashHost final : public nv::hybrid::SplashProvider {
  public:
   void preventAutoHide(NvSurfaceToken /*surface*/) override {
     const int32_t rc = java.prevent_auto_hide();

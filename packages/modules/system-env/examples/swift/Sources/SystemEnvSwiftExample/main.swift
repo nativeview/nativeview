@@ -38,23 +38,26 @@ private final class ExampleSystemEnvTransport: NvServiceTransport, @unchecked Se
 @main
 struct SystemEnvSwiftExample {
     static func main() async throws {
-        // 1. In-process Apple host reads live OS theme & locale with zero FFI hop.
-        let local = SystemEnvClient(host: AppleSystemEnvHost())
-        let theme = try local.getTheme()
-        let locale = try local.getLocale()
-        precondition(!locale.language.isEmpty, "expected OS locale")
-
-        // 2. Observe `themeChanged` as a Swift `AsyncSequence` over transport.
+        // Register the Apple provider and event transport at app startup.
         let transport = ExampleSystemEnvTransport()
-        let client = SystemEnvClient(transport: transport)
-        let stream = client.themeChanged
+        NvServiceRegistry.shared.registerProvider(AppleSystemEnvHost(), for: SystemEnvDirectConstants.serviceId)
+        NvServiceRegistry.shared.setDefaultTransport(transport)
+
+        // #region quickstart
+        let systemEnv = SystemEnvClient()
+        let theme = try systemEnv.getTheme()
+        let locale = try systemEnv.getLocale()
+
+        let stream = systemEnv.themeChanged
         let listener = Task<RawColorScheme?, Never> {
             for await event in stream {
                 return event.snapshot.colorScheme
             }
             return nil
         }
+        // #endregion quickstart
 
+        precondition(!locale.language.isEmpty, "expected OS locale")
         try transport.pushTheme(RawThemeSnapshot(colorScheme: .dark, contrast: .high, fontScaleX1000: 1200, scaleFactorX100: 200))
         let received = await listener.value
         precondition(received == .dark, "expected dark theme event")

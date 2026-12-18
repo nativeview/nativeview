@@ -14,7 +14,7 @@
 import { NvClipboardPolicy } from './nv_clipboard_policy.generated.js';
 
 /** @typedef {import('../ts/clipboard_hybrid.generated.js').ClipboardFormat} ClipboardFormat */
-/** @typedef {import('../ts/clipboard_hybrid.generated.js').HybridClipboardHost} HybridClipboardHost */
+/** @typedef {import('../ts/clipboard_hybrid.generated.js').ClipboardProvider} ClipboardProvider */
 /** @typedef {import('../ts/clipboard_hybrid.generated.js').RichClipboardPayload} RichClipboardPayload */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
@@ -84,7 +84,7 @@ function copyBytes(src) {
   return out;
 }
 
-/** @implements {HybridClipboardHost} */
+/** @implements {ClipboardProvider} */
 class WebClipboardHost {
   /** @param {HybridHostRuntime} rt */
   constructor(rt) {

@@ -1,7 +1,7 @@
 //! Android Kotlin Direct-First emitter (`<Stem>HybridSpec.generated.kt` additions):
 //! - `<Pascal>DirectConstants` + module `#[event]` data classes (`encodeWire` / `decodeWire`)
 //! - `impl = "rust"`: `interface Hybrid<Pascal>Spec` + `class <Pascal>DirectClient` (direct JNI -> `nv_mod_*`, zero vtable)
-//! - `impl = "host"`: `interface Hybrid<Pascal>Host` + `class <Pascal>HostRegistration` + `object <Pascal>HostBridge`
+//! - `impl = "host"`: `interface <Pascal>Provider` + `class <Pascal>HostRegistration` + `object <Pascal>HostBridge`
 
 use crate::naming::{kotlin_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::api::{GeneratedApi, GeneratedApiKind};
@@ -48,9 +48,9 @@ pub(crate) fn emit_kotlin_direct_module(
         HybridImpl::Host => {
             emit_kotlin_direct_host(out, &pascal, m, spec);
             api.push(
-                format!("Hybrid{pascal}Host"),
+                format!("{pascal}Provider"),
                 GeneratedApiKind::HostProtocol,
-                format!("interface Hybrid{pascal}Host"),
+                format!("interface {pascal}Provider"),
                 m.doc.as_deref(),
             );
         }
@@ -190,7 +190,7 @@ fn emit_kotlin_direct_host(
     let has_async = m.methods.iter().any(|mt| mt.is_async);
     let batch = DirectBatchSpec::from_module(m, spec);
 
-    writeln!(out, "interface Hybrid{pascal}Host {{");
+    writeln!(out, "interface {pascal}Provider {{");
     for method in &m.methods {
         let mname = kotlin_ident(&to_camel_case(&method.name));
         let ok_ty = match &method.return_type {
@@ -233,7 +233,7 @@ fn emit_kotlin_direct_host(
 
     writeln!(
         out,
-        "class {pascal}HostRegistration internal constructor(private val impl: Hybrid{pascal}Host) : AutoCloseable {{"
+        "class {pascal}HostRegistration internal constructor(private val impl: {pascal}Provider) : AutoCloseable {{"
     );
     writeln!(out, "    @Volatile private var nativePtr: Long = 0L");
     writeln!(out);
@@ -269,12 +269,12 @@ fn emit_kotlin_direct_host(
     writeln!(out);
 
     writeln!(out, "object {pascal}HostBridge {{");
-    writeln!(out, "    fun create(impl: Hybrid{pascal}Host): {pascal}HostRegistration {{");
+    writeln!(out, "    fun create(impl: {pascal}Provider): {pascal}HostRegistration {{");
     writeln!(out, "        val reg = {pascal}HostRegistration(impl)");
     writeln!(out, "        reg.attachNative(nativeCreateHost(reg))");
     writeln!(out, "        return reg");
     writeln!(out, "    }}");
-    writeln!(out, "    fun register(regFnPtr: Long, impl: Hybrid{pascal}Host, unregFnPtr: Long = 0L, wireRegFnPtr: Long = 0L): {pascal}HostRegistration {{");
+    writeln!(out, "    fun register(regFnPtr: Long, impl: {pascal}Provider, unregFnPtr: Long = 0L, wireRegFnPtr: Long = 0L): {pascal}HostRegistration {{");
     writeln!(out, "        val reg = create(impl)");
     writeln!(out, "        val st = reg.registerWith(regFnPtr, unregFnPtr, wireRegFnPtr)");
     writeln!(out, "        if (st < 0) {{ reg.close(); throw WireCodec.DirectException(st, \"failed to register {pascal} host\") }}");

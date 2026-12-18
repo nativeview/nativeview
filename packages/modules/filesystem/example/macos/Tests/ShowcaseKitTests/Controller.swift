@@ -326,7 +326,7 @@ final class FilesystemShowcaseControllerTests: XCTestCase {
     }
 }
 
-private final class ConfigurableStandardPathHost: HybridFilesystemHost, @unchecked Sendable {
+private final class ConfigurableStandardPathHost: FilesystemProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var results: [StandardPathKind: Result<String, DirectError>]
 

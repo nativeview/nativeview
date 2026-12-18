@@ -13,7 +13,7 @@ namespace nv::web_auth::windows {
 
 /// Windows (RFC 8252 ephemeral Winsock2 loopback + ShellExecuteW) Direct-FFI WebAuth host leaf,
 /// delegating all Win32/Winsock2 work to the canonical `windows/core.c` pure-C11 core.
-class WindowsWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
+class WindowsWebAuthHost final : public nv::hybrid::WebAuthProvider {
  public:
   WindowsWebAuthHost();
   ~WindowsWebAuthHost() override;

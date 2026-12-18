@@ -13,7 +13,7 @@ bool approx_eq(float a, float b) {
   return std::fabs(a - b) <= kEps;
 }
 
-void exercise_host_via_vtable(nv::hybrid::HybridSplashHost& host) {
+void exercise_host_via_vtable(nv::hybrid::SplashProvider& host) {
   nv::hybrid::SplashHostRegistration reg(host);
   const NvModSplashHostOps* ops = reg.ops();
   assert(ops != nullptr);

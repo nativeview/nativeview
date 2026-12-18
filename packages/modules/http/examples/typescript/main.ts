@@ -47,8 +47,9 @@ async function main(): Promise<void> {
   const port = typeof addr === 'object' && addr ? addr.port : 0;
 
   try {
+    _nv.NvServiceRegistry.setDefaultTransport(new FetchHttpTransport());
     // #region quickstart
-    const http = HttpClient.fromTransport(new FetchHttpTransport());
+    const http = new HttpClient();
     const response = await http.send({
       method: HttpMethod.Get,
       url: `http://127.0.0.1:${port}/hello`,

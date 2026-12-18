@@ -1,4 +1,4 @@
-/// Direct-FFI Dart camera host (`HybridCameraHost`) forwarding control-plane operations to a
+/// Direct-FFI Dart camera host (`CameraProvider`) forwarding control-plane operations to a
 /// swappable [CameraPlatformAdapter] and pushing events through `NvDirectEventSink`.
 library;
 
@@ -13,8 +13,8 @@ import 'platform_adapter.dart';
 /// Optional test/host hook intercepting outgoing camera events before native emission.
 typedef CameraEventTap = void Function(String eventName, int surfaceId, Map<String, Object?> fields);
 
-/// Direct-FFI [HybridCameraHost] backed by a swappable [CameraPlatformAdapter].
-final class DartCameraHost extends HybridCameraHost implements CameraEventCallbacks {
+/// Direct-FFI [CameraProvider] backed by a swappable [CameraPlatformAdapter].
+final class DartCameraHost extends CameraProvider implements CameraEventCallbacks {
   DartCameraHost({CameraPlatformAdapter? adapter, this.eventTap})
       : _adapter = adapter ?? const UnsupportedCameraAdapter() {
     _adapter.attachEventCallbacks(this);

@@ -10,10 +10,10 @@ class QWidget;
 
 namespace nv::filesystem_qt {
 
-/// Qt 6 `HybridFilesystemHost` backed by `QStandardPaths` and non-blocking `QFileDialog::open()`
+/// Qt 6 `FilesystemProvider` backed by `QStandardPaths` and non-blocking `QFileDialog::open()`
 /// with explicit request cancellation via `QFileDialog::reject()`, UI-thread marshaling, and
 /// parent-destruction safety via `QObject::destroyed`.
-class QtFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
+class QtFilesystemHost final : public nv::hybrid::FilesystemProvider {
  public:
   explicit QtFilesystemHost(
       QWidget* parent = nullptr,

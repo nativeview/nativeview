@@ -12,7 +12,7 @@ Browser leaf of `nativeview-system-env`: the generated `export_system_env_web_ho
 - `observe(callback)` (`wasm32`) — the same events as typed `SystemEnvEvent` callbacks.
 - `WebSystemEnv` — `WebSystemEnvHost` on `wasm32`, the shared `MemorySystemEnv` elsewhere (native
   tests of web hosts); `web_system_env_host_ops` boxes it into `NvModSystemEnvHostOps`.
-- `js/host.js` — `// @ts-check` `HybridSystemEnvHost`: `matchMedia` color scheme / contrast /
+- `js/host.js` — `// @ts-check` `SystemEnvProvider`: `matchMedia` color scheme / contrast /
   forced colors / reduced motion / reduced transparency, `devicePixelRatio` (re-armed
   `(resolution: <dpr>dppx)` query plus a `resize` fallback), a hidden font-size probe watched by a
   `ResizeObserver` (browser text zoom, Safari `-apple-system-body`), `navigator.language` +

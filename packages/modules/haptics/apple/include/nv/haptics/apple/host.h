@@ -6,7 +6,7 @@ namespace nv::haptics::apple {
 
 /// Apple (macOS `NSHapticFeedbackManager` & iOS `UIImpactFeedbackGenerator`/
 /// `UINotificationFeedbackGenerator`/`UISelectionFeedbackGenerator`) Direct-FFI Haptics host leaf.
-class AppleHapticsHost final : public nv::hybrid::HybridHapticsHost {
+class AppleHapticsHost final : public nv::hybrid::HapticsProvider {
  public:
   AppleHapticsHost() = default;
   ~AppleHapticsHost() override = default;

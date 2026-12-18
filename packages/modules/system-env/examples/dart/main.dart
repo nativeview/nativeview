@@ -40,16 +40,18 @@ final class _ExampleSystemEnvTransport implements NvServiceTransport {
 }
 
 Future<void> main() async {
-  // 1. In-process Dart host reads theme & platform locale with zero FFI hop.
-  final local = DartSystemEnvHost().toClient();
-  final locale = local.getLocale();
-  assert(locale.language.isNotEmpty);
-
-  // 2. Subscribe to `themeChanged` as a Dart `Stream`.
+  // Register the platform provider and event transport at app startup.
   final transport = _ExampleSystemEnvTransport();
-  final client = SystemEnvClient.transport(transport);
-  final nextTheme = client.themeChanged.first;
+  DartSystemEnvHost().registerDefault();
+  NvServiceRegistry.setDefaultTransport(transport);
 
+  // #region quickstart
+  final systemEnv = SystemEnvClient();
+  final locale = systemEnv.getLocale();
+  final nextTheme = systemEnv.themeChanged.first;
+  // #endregion quickstart
+
+  assert(locale.language.isNotEmpty);
   transport.pushTheme(
     const RawThemeSnapshot(
       colorScheme: RawColorScheme.dark,

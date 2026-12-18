@@ -13,7 +13,7 @@ namespace nv::share::linux_host {
 
 /// Linux (XDG Desktop Portal `org.freedesktop.portal.OpenURI` / `xdg-email` / `xdg-open`)
 /// Direct-FFI Share host leaf, delegating to the canonical `linux/core.c` pure-C11 async core.
-class LinuxShareHost final : public nv::hybrid::HybridShareHost {
+class LinuxShareHost final : public nv::hybrid::ShareProvider {
  public:
   LinuxShareHost();
   ~LinuxShareHost() override;

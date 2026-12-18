@@ -16,7 +16,7 @@ extern "C" int32_t rust_drive_cpp_hosts(
 
 using namespace nv::hybrid;
 
-class TestMenuHost final : public HybridDesktopMenuHost {
+class TestMenuHost final : public DesktopMenuProvider {
  public:
   std::unordered_set<uint32_t> ids;
   std::vector<std::string> lifecycle;
@@ -45,7 +45,7 @@ class TestMenuHost final : public HybridDesktopMenuHost {
   void setRect(NvSurfaceToken, uint32_t, const MenuRect&) override {}
 };
 
-class TestVaultHost final : public HybridNoteVaultHost {
+class TestVaultHost final : public NoteVaultProvider {
  public:
   std::unordered_map<std::string, std::string> map;
   std::vector<std::string> events;

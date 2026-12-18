@@ -239,7 +239,7 @@ final class LinkingQueue: Sendable {
 /// Native Apple Direct-FFI linking leaf (`NSWorkspace` / `UIApplication`) backed by
 /// `NativeViewLinkingAppleCore`. The host forwards every inbound deep link (SwiftUI `.onOpenURL`,
 /// `AppDelegate` / `SceneDelegate` callbacks) to `handleIncomingUrl`.
-public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
+public final class AppleLinkingHost: LinkingProvider, @unchecked Sendable {
     /// Bounded incoming deep-link FIFO capacity enforced by `libnv_runtime`.
     public static let maxPendingUrls: Int = LinkingQueue.capacity
 

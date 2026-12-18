@@ -14,7 +14,7 @@ namespace nv::notifications::linux_host {
 
 /// Linux (`org.freedesktop.Notifications` over GIO GDBus) Direct-FFI Notifications host leaf,
 /// delegating all D-Bus work to the canonical `linux/core.c` pure-C11 core.
-class LinuxNotificationsHost final : public nv::hybrid::HybridNotificationsHost {
+class LinuxNotificationsHost final : public nv::hybrid::NotificationsProvider {
  public:
   LinuxNotificationsHost();
   ~LinuxNotificationsHost() override;

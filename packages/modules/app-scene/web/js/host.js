@@ -2,7 +2,7 @@
 /**
  * Browser realization of the `AppScene` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_app_scene::export_app_scene_web_host!` glue (ADR-018) and type-checked
- * against the generated `HybridAppSceneHost` (`web_host_js_typecheck`).
+ * against the generated `AppSceneProvider` (`web_host_js_typecheck`).
  *
  * The surface state machine (window graph, singletons, close veto, toggle debounce, flyout
  * placement, extension popup clamping) and the shared `validate_*` contract run in Rust
@@ -21,7 +21,7 @@
  *   never forwards.
  */
 
-/** @typedef {import('../ts/app_scene_hybrid.generated.js').HybridAppSceneHost} HybridAppSceneHost */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').AppSceneProvider} AppSceneProvider */
 /** @typedef {import('../ts/app_scene_hybrid.generated.js').HybridAppSceneEvents} HybridAppSceneEvents */
 /** @typedef {import('../ts/app_scene_hybrid.generated.js').AppSceneCapabilities} AppSceneCapabilities */
 /** @typedef {import('../ts/app_scene_hybrid.generated.js').SurfaceOpenSpec} SurfaceOpenSpec */
@@ -127,7 +127,7 @@ function detach(r) {
   if (r instanceof Promise) r.catch(() => {});
 }
 
-/** @implements {HybridAppSceneHost} */
+/** @implements {AppSceneProvider} */
 class WebAppSceneHost {
   /**
    * @param {HybridAppSceneEvents} events

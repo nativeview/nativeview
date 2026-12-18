@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `Splash` hybrid module (`impl = "host"`), bound to Rust by
  * `nativeview_splash::export_splash_web_host!` and type-checked against the generated
- * `HybridSplashHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
+ * `SplashProvider` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  *
  * Drives the declarative `#nv-splash` overlay and `#nv-splash-style` element injected by
  * `nv build -t web` (`packages/tools/cli/src/manifest/splash.rs`), supporting `data-nv-splash-hold`,
@@ -13,7 +13,7 @@
 import { NvSplashExitKindPolicy } from './nv_splash_exit_kind_policy.generated.js';
 import { NvSplashPolicy } from './nv_splash_policy.generated.js';
 
-/** @typedef {import('../ts/splash_hybrid.generated.js').HybridSplashHost} HybridSplashHost */
+/** @typedef {import('../ts/splash_hybrid.generated.js').SplashProvider} SplashProvider */
 /** @typedef {import('../ts/splash_hybrid.generated.js').SplashExit} SplashExit */
 /** @typedef {import('../ts/splash_hybrid.generated.js').SplashMetrics} SplashMetrics */
 /** @typedef {import('../ts/splash_hybrid.generated.js').SplashState} SplashState */
@@ -154,10 +154,10 @@ export function notifyFirstFrame() {
 }
 
 /**
- * Creates a browser `HybridSplashHost` controlling `#nv-splash` and `#nv-splash-image`.
+ * Creates a browser `SplashProvider` controlling `#nv-splash` and `#nv-splash-image`.
  * @param {undefined} _events
  * @param {HybridHostRuntime} rt
- * @returns {HybridSplashHost & { notifyFirstFrame(): boolean }}
+ * @returns {SplashProvider & { notifyFirstFrame(): boolean }}
  */
 export function createSplashHost(_events, rt) {
   let prevented = false;

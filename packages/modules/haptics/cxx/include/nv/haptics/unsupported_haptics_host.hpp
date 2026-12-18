@@ -5,9 +5,9 @@
 
 namespace nv::haptics {
 
-/// Honest `NV_MOD_UNSUPPORTED` implementation of `HybridHapticsHost` for platforms without OS
+/// Honest `NV_MOD_UNSUPPORTED` implementation of `HapticsProvider` for platforms without OS
 /// haptics APIs (Linux GTK4/Qt, Windows Win32/Qt).
-class UnsupportedHapticsHost final : public nv::hybrid::HybridHapticsHost {
+class UnsupportedHapticsHost final : public nv::hybrid::HapticsProvider {
  public:
   void impact(NvSurfaceToken /*surface*/, nv::hybrid::ImpactStyle /*style*/) override {
     throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "haptics unsupported on this platform");

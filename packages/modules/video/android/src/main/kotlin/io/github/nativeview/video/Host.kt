@@ -7,14 +7,14 @@ import android.os.Handler
 import android.os.Looper
 import android.view.SurfaceHolder
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridVideoHost
+import io.github.nativeview.hybrid.VideoProvider
 import io.github.nativeview.hybrid.VideoCapabilities
 import io.github.nativeview.hybrid.VideoPlaybackSnapshot
 import io.github.nativeview.hybrid.VideoPlaybackState
 import io.github.nativeview.hybrid.VideoPlayerConfig
 
 /**
- * Production Android `MediaPlayer`-backed [HybridVideoHost] (`interface_id = 0x001C`,
+ * Production Android `MediaPlayer`-backed [VideoProvider] (`interface_id = 0x001C`,
  * `surface_scoped = true`) matching `packages/modules/video/src/policy.rs` and Apple's `AVPlayer`
  * host semantics.
  */
@@ -23,7 +23,7 @@ class AndroidVideoHost(
     private val mediaFactory: MediaBackendFactory = AndroidMediaBackend.DEFAULT_FACTORY,
     private val eventSink: VideoEventSink = BridgeVideoEventSink(),
     private val progressHandler: Handler = Handler(Looper.getMainLooper()),
-) : HybridVideoHost, AutoCloseable {
+) : VideoProvider, AutoCloseable {
 
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()

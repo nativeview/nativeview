@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `Video` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_video::export_video_web_host!` glue (ADR-018) and type-checked against
- * `HybridVideoHost` (`web_host_js_typecheck`).
+ * `VideoProvider` (`web_host_js_typecheck`).
  *
  * One host serves every surface of the page (`[INV:web-multi-surface-isolation]`): sessions belong
  * to the surface that created them (`0n`: none) and cross-surface calls fail `NotFound` before
@@ -26,7 +26,7 @@ export { validateMediaUri };
 
 /** @typedef {import('@nativeview/host').HybridHostRuntime} Runtime */
 /** @typedef {import('../ts/video_hybrid.generated.js').CreateVideoHost} CreateVideoHost */
-/** @typedef {import('../ts/video_hybrid.generated.js').HybridVideoHost} HybridVideoHost */
+/** @typedef {import('../ts/video_hybrid.generated.js').VideoProvider} VideoProvider */
 /** @typedef {import('../ts/video_hybrid.generated.js').HybridVideoEvents} Events */
 /** @typedef {import('../ts/video_hybrid.generated.js').VideoCapabilities} VideoCapabilities */
 /** @typedef {import('../ts/video_hybrid.generated.js').VideoPlaybackSnapshot} VideoPlaybackSnapshot */
@@ -66,7 +66,7 @@ const State = /** @type {const} */ ({
  * }} VideoSession
  */
 
-/** @implements {HybridVideoHost} */
+/** @implements {VideoProvider} */
 class WebVideoHost {
   /**
    * @param {Events} events

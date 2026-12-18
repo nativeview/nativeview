@@ -1,5 +1,5 @@
 // Apple `NSMenu` / non-blocking context menu / `NSStatusItem` Direct-FFI host leaf
-// implementing `nv::hybrid::HybridDesktopMenuHost` (macOS AppKit; honest all-false on iOS).
+// implementing `nv::hybrid::DesktopMenuProvider` (macOS AppKit; honest all-false on iOS).
 #pragma once
 
 #include <cstdint>
@@ -11,7 +11,7 @@
 
 namespace nv::desktop_menu {
 
-class AppleDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
+class AppleDesktopMenuHost final : public nv::hybrid::DesktopMenuProvider {
  public:
   explicit AppleDesktopMenuHost(NvDirectEventSink event_sink = {nullptr, nullptr},
                                 bool apply_to_nsapp = true);
@@ -27,7 +27,7 @@ class AppleDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
   /// Invalidates the event sink and tears down owned AppKit menus, trays, and open popups safely.
   void shutdown() noexcept;
 
-  // `HybridDesktopMenuHost` overrides.
+  // `DesktopMenuProvider` overrides.
   nv::hybrid::DesktopMenuCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppMenu(NvSurfaceToken surface, const std::vector<nv::hybrid::MenuItemSpec>& items) override;
   void setWindowMenu(NvSurfaceToken surface, uint32_t surfaceId,

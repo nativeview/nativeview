@@ -12,7 +12,7 @@ import android.os.Looper
 import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ClipboardFormat
-import io.github.nativeview.hybrid.HybridClipboardHost
+import io.github.nativeview.hybrid.ClipboardProvider
 import io.github.nativeview.hybrid.RichClipboardPayload
 import java.io.File
 import java.io.FileInputStream
@@ -35,7 +35,7 @@ class AndroidClipboardHost(
     },
     private val fileUriProvider: ((File) -> Uri)? = null,
     private val stagingDir: File? = null,
-) : HybridClipboardHost {
+) : ClipboardProvider {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     private val cancelled = LinkedHashSet<Long>()

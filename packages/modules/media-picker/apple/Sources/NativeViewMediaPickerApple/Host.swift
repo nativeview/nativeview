@@ -4,10 +4,10 @@ import NativeViewHost
 import NativeViewHostAbi
 import NativeViewMediaPickerAppleCore
 
-/// Apple Direct-FFI `media-picker` leaf implementing `HybridMediaPickerHost` over the canonical
+/// Apple Direct-FFI `media-picker` leaf implementing `MediaPickerProvider` over the canonical
 /// `NativeViewMediaPickerAppleCore` C-ABI target (iOS `PHPickerViewController` /
 /// `UIImagePickerController` / iOS 17+ inline embedded picker, macOS `NSOpenPanel`).
-public final class AppleMediaPickerHost: HybridMediaPickerHost, @unchecked Sendable {
+public final class AppleMediaPickerHost: MediaPickerProvider, @unchecked Sendable {
     public init() {}
 
     public func capabilities(surface _: NvSurfaceToken) throws -> MediaPickerCapabilities {

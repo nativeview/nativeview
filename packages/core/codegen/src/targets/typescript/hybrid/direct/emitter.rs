@@ -2,7 +2,7 @@
 //! - Erasable TS (`as const`, explicit class fields, 53-bit-safe `Key64`)
 //! - `impl = "rust"`: `Hybrid<Pascal>Spec`, `<Pascal>DirectWasmExports`, internal `_Nv<Pascal>WasmBackend`
 //!   backing `<Pascal>Client.fromWasm(...)` over `DirectWasmHost` ([`super::wasm_client`])
-//! - `impl = "host"`: the `Hybrid<Pascal>Host` / `Hybrid<Pascal>Events` / `Create<Pascal>Host`
+//! - `impl = "host"`: the `<Pascal>Provider` / `Hybrid<Pascal>Events` / `Create<Pascal>Host`
 //!   types of the web host binding ([`super::host`], ADR-018)
 
 use crate::naming::to_pascal_case;
@@ -42,9 +42,9 @@ pub(crate) fn emit_ts_direct_module(
         HybridImpl::Host => {
             emit_ts_web_host_interface(out, imports, m);
             api.push(
-                format!("Hybrid{pascal}Host"),
+                format!("{pascal}Provider"),
                 GeneratedApiKind::HostProtocol,
-                format!("export interface Hybrid{pascal}Host"),
+                format!("export interface {pascal}Provider"),
                 m.doc.as_deref(),
             );
         }

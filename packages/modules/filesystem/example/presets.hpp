@@ -80,7 +80,7 @@ inline nv::hybrid::SaveFileOptions make_save_options(
   return opts;
 }
 
-inline std::string format_standard_paths(nv::hybrid::HybridFilesystemHost& host) {
+inline std::string format_standard_paths(nv::hybrid::FilesystemProvider& host) {
   std::string out;
   for (size_t i = 0; i < kStandardPaths.size(); ++i) {
     const auto& entry = kStandardPaths[i];
@@ -281,7 +281,7 @@ inline bool verify_extension_sanitization_probes(std::string* err = nullptr) {
 
 /// Verifies generated C-ABI thunks and wire bridge reject invalid enum/codec/method inputs.
 inline bool verify_wire_and_enum_probes(
-    nv::hybrid::HybridFilesystemHost& host, std::string* err = nullptr) {
+    nv::hybrid::FilesystemProvider& host, std::string* err = nullptr) {
   if (nv::hybrid::is_valid_StandardPathKind(0u) || nv::hybrid::is_valid_StandardPathKind(99u)) {
     if (err != nullptr) *err = "invalid StandardPathKind accepted";
     return false;

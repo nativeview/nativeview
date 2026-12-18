@@ -5,8 +5,8 @@
 
 namespace nv::media_picker_linux {
 
-/// Linux `HybridMediaPickerHost` delegating to `core.c`.
-class LinuxMediaPickerHost final : public nv::hybrid::HybridMediaPickerHost {
+/// Linux `MediaPickerProvider` delegating to `core.c`.
+class LinuxMediaPickerHost final : public nv::hybrid::MediaPickerProvider {
  public:
   LinuxMediaPickerHost() = default;
   ~LinuxMediaPickerHost() override = default;

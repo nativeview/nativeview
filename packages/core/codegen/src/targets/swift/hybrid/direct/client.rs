@@ -1,5 +1,5 @@
 //! Unified Swift 6 `<Pascal>Client` emitter over transport (`NvServiceTransport`, in-process
-//! `Hybrid<Pascal>Host`, or direct C ABI for `impl = "rust"`) + structured [`GeneratedApi`]
+//! `<Pascal>Provider`, or direct C ABI for `impl = "rust"`) + structured [`GeneratedApi`]
 //! recording. Shared across every `binding = "direct"` module regardless of `impl`.
 
 use crate::naming::{swift_ident, to_pascal_case};
@@ -53,7 +53,7 @@ pub(crate) fn emit_swift_unified_client(
 ) {
     let pascal = &model.pascal;
     let client = &model.client_name;
-    let host = &model.host_name;
+    let provider = &model.provider_name;
     let needs_req_id = (model.has_in_process_host || model.is_rust_impl)
         && model.methods.iter().any(|m| m.is_async);
 
@@ -68,7 +68,7 @@ pub(crate) fn emit_swift_unified_client(
 
     writeln!(out, "    private enum _Transport: Sendable {{");
     if model.has_in_process_host {
-        writeln!(out, "        case inProcess(any {host}, NvSurfaceToken)");
+        writeln!(out, "        case inProcess(any {provider}, NvSurfaceToken)");
     }
     if model.is_rust_impl {
         writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
@@ -76,6 +76,7 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "#endif");
     }
     writeln!(out, "        case router(any NvServiceTransport)");
+    writeln!(out, "        case unconfigured");
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    private let _transport: _Transport");
@@ -87,20 +88,64 @@ pub(crate) fn emit_swift_unified_client(
     }
     writeln!(out);
 
+    let default_sig = "public init()".to_owned();
+    writeln!(out, "    /// Uses the app's registered provider or default runtime transport.");
+    writeln!(out, "    {default_sig} {{");
+    writeln!(out, "        let _tx = NvServiceRegistry.shared.defaultTransport()");
+    if model.has_in_process_host {
+        writeln!(out, "        if let _p = NvServiceRegistry.shared.provider(for: {pascal}DirectConstants.serviceId, as: (any {provider}).self) {{");
+        writeln!(out, "            self._transport = .inProcess(_p, NvSurfaceToken(surface_id: 0, reload_gen: 0))");
+        if !model.events.is_empty() {
+            writeln!(out, "            self._eventTransport = _tx");
+        }
+        writeln!(out, "        }} else if let _tx {{");
+        writeln!(out, "            self._transport = .router(_tx)");
+        if !model.events.is_empty() {
+            writeln!(out, "            self._eventTransport = _tx");
+        }
+        writeln!(out, "        }} else {{");
+        writeln!(out, "            self._transport = .unconfigured");
+        if !model.events.is_empty() {
+            writeln!(out, "            self._eventTransport = nil");
+        }
+        writeln!(out, "        }}");
+    } else {
+        writeln!(out, "        if let _tx {{");
+        writeln!(out, "            self._transport = .router(_tx)");
+        if !model.events.is_empty() {
+            writeln!(out, "            self._eventTransport = _tx");
+        }
+        writeln!(out, "        }} else {{");
+        writeln!(out, "            self._transport = .unconfigured");
+        if !model.events.is_empty() {
+            writeln!(out, "            self._eventTransport = nil");
+        }
+        writeln!(out, "        }}");
+    }
+    writeln!(out, "    }}");
+    writeln!(out);
+    api.push_member(
+        client,
+        "init()",
+        GeneratedApiKind::Method,
+        default_sig,
+        Some("Uses the app's registered provider or default runtime transport."),
+    );
+
     if model.has_in_process_host {
         let has_events = !model.events.is_empty();
         let sig = if has_events {
             format!(
-                "public init(host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0), events: (any NvServiceTransport)? = nil)"
+                "public init(provider: any {provider}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0), events: (any NvServiceTransport)? = nil)"
             )
         } else {
             format!(
-                "public init(host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
+                "public init(provider: any {provider}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
             )
         };
-        writeln!(out, "    /// Uses an implementation registered in this app.");
+        writeln!(out, "    /// Uses an explicit in-process provider (tests and custom setups).");
         writeln!(out, "    {sig} {{");
-        writeln!(out, "        self._transport = .inProcess(host, surface)");
+        writeln!(out, "        self._transport = .inProcess(provider, surface)");
         if has_events {
             writeln!(out, "        self._eventTransport = events");
         }
@@ -109,39 +154,43 @@ pub(crate) fn emit_swift_unified_client(
         api.push_member(
             client,
             if has_events {
-                "init(host:surface:events:)"
+                "init(provider:surface:events:)"
             } else {
-                "init(host:surface:)"
+                "init(provider:surface:)"
             },
             GeneratedApiKind::Method,
             sig,
-            Some("Uses an implementation registered in this app."),
+            Some("Uses an explicit in-process provider (tests and custom setups)."),
         );
     }
 
     if model.is_rust_impl {
-        let sig = "public init() throws".to_owned();
+        let sig = format!("public static func direct() throws -> {client}");
         writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
-        writeln!(out, "    /// Connects to the bundled module implementation.");
-        writeln!(out, "    {sig} {{");
-        writeln!(out, "        self._transport = .directC(try {pascal}DirectClient())");
+        writeln!(out, "    private init(_direct: {pascal}DirectClient) {{");
+        writeln!(out, "        self._transport = .directC(_direct)");
         if !model.events.is_empty() {
             writeln!(out, "        self._eventTransport = nil");
         }
+        writeln!(out, "    }}");
+        writeln!(out);
+        writeln!(out, "    /// Connects directly to the statically linked module implementation.");
+        writeln!(out, "    {sig} {{");
+        writeln!(out, "        return {client}(_direct: try {pascal}DirectClient())");
         writeln!(out, "    }}");
         writeln!(out, "#endif");
         writeln!(out);
         api.push_member(
             client,
-            "init()",
+            "direct",
             GeneratedApiKind::Method,
             sig,
-            Some("Connects to the bundled module implementation."),
+            Some("Connects directly to the statically linked module implementation."),
         );
     }
 
     let transport_sig = "public init(transport: any NvServiceTransport)".to_owned();
-    writeln!(out, "    /// Calls through the Native View runtime.");
+    writeln!(out, "    /// Calls through an explicit transport.");
     writeln!(out, "    {transport_sig} {{");
     writeln!(out, "        self._transport = .router(transport)");
     if !model.events.is_empty() {
@@ -154,7 +203,7 @@ pub(crate) fn emit_swift_unified_client(
         "init(transport:)",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Calls through the Native View runtime."),
+        Some("Calls through an explicit transport."),
     );
 
     if needs_req_id {
@@ -177,7 +226,7 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "        case .directC(let _direct):");
         writeln!(out, "            return try _direct.submitBatch(batch)");
         writeln!(out, "#endif");
-        writeln!(out, "        case .router(_):");
+        writeln!(out, "        case .router(_), .unconfigured:");
         writeln!(out, "            throw .protocolError(opIndex: nil, status: ModStatus.unsupported.rawValue, detail: \"submitBatch requires direct C-ABI backend\")");
         writeln!(out, "        }}");
         writeln!(out, "    }}");
@@ -322,6 +371,8 @@ fn emit_swift_client_method(
         );
     }
     emit_swift_reply_decode(out, "            ", cm, spec);
+    writeln!(out, "        case .unconfigured:");
+    writeln!(out, "            throw DirectError.status(ModStatus.unsupported.rawValue)");
     writeln!(out, "        }}");
     writeln!(out, "    }}");
     writeln!(out);

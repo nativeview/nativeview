@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Browser implementation of the `Notifications` hybrid module (`impl = "host"`), bound by
- * `export_notifications_web_host!` and type-checked against `HybridNotificationsHost`.
+ * `export_notifications_web_host!` and type-checked against `NotificationsProvider`.
  * Prefers the active Service Worker (`showNotification`), falling back to `new Notification(...)`.
  */
 
@@ -33,7 +33,7 @@ import { Scheduler, isDeferred } from './scheduler.js';
 import { SwBridge } from './sw_bridge.js';
 import { channelError, isIdentifier, pushConfigError, requestError } from './validate.js';
 
-/** @typedef {import('../ts/notifications_hybrid.generated.js').HybridNotificationsHost} HybridNotificationsHost */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationsProvider} NotificationsProvider */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').ForegroundPresentation} ForegroundPresentation */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventRecord} NotificationEventRecord */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventKind} NotificationEventKind */
@@ -63,7 +63,7 @@ function samePush(a, b) {
   return a !== null && a.token === b.token && a.webPushP256dh === b.webPushP256dh && a.webPushAuth === b.webPushAuth;
 }
 
-/** @implements {HybridNotificationsHost} */
+/** @implements {NotificationsProvider} */
 class WebNotificationsHost {
   /** @param {HybridNotificationsEvents | undefined} events @param {HybridHostRuntime} rt */
   constructor(events, rt) {

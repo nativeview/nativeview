@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `Haptics` hybrid module (`impl = "host"`) over the Vibration API,
  * bound to Rust by the generated `nativeview_haptics::export_haptics_web_host!` glue and
- * type-checked against the generated `HybridHapticsHost` ([INV:web-host-generated-bindings]).
+ * type-checked against the generated `HapticsProvider` ([INV:web-host-generated-bindings]).
  *
  * Every style plays a single-sourced PWM `navigator.vibrate` pattern in milliseconds imported
  * from `./nv_haptics_web_policy.generated.js` (`HAPTICS_WEB_POLICY`, [INV:host-policy-single-source]).

@@ -57,8 +57,9 @@ class LocalStorageTransport implements NvServiceTransport {
 }
 
 function main(): void {
+  _nv.NvServiceRegistry.setDefaultTransport(new LocalStorageTransport());
   // #region quickstart
-  const storage = StorageClient.fromTransport(new LocalStorageTransport());
+  const storage = new StorageClient();
 
   const key = new TextEncoder().encode('session:theme');
   const value = new TextEncoder().encode('dark');

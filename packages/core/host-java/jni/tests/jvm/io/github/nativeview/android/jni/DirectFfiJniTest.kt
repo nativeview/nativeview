@@ -44,15 +44,15 @@ import io.github.nativeview.hybrid.FilesystemHostBridge
 import io.github.nativeview.hybrid.FlyoutReanchorSpec
 import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.HapticsHostBridge
-import io.github.nativeview.hybrid.HybridAppSceneHost
-import io.github.nativeview.hybrid.HybridCameraHost
+import io.github.nativeview.hybrid.AppSceneProvider
+import io.github.nativeview.hybrid.CameraProvider
 import io.github.nativeview.hybrid.ClipboardFormat
-import io.github.nativeview.hybrid.HybridClipboardHost
+import io.github.nativeview.hybrid.ClipboardProvider
 import io.github.nativeview.hybrid.RichClipboardPayload
-import io.github.nativeview.hybrid.HybridFilesystemHost
-import io.github.nativeview.hybrid.HybridHapticsHost
-import io.github.nativeview.hybrid.HybridSecureStoreHost
-import io.github.nativeview.hybrid.HybridSystemEnvHost
+import io.github.nativeview.hybrid.FilesystemProvider
+import io.github.nativeview.hybrid.HapticsProvider
+import io.github.nativeview.hybrid.SecureStoreProvider
+import io.github.nativeview.hybrid.SystemEnvProvider
 import io.github.nativeview.hybrid.ImpactStyle
 import io.github.nativeview.hybrid.InteractionHaptic
 import io.github.nativeview.hybrid.LocaleSnapshot
@@ -100,7 +100,7 @@ fun main(args: Array<String>) {
     val cancelledRequests = AtomicInteger(0)
     val hapticsCalls = AtomicInteger(0)
 
-    val clipImpl = object : HybridClipboardHost {
+    val clipImpl = object : ClipboardProvider {
         private var current: String? = null
         private var currentPng: ByteArray? = null
         private var currentFiles: List<String>? = null
@@ -156,7 +156,7 @@ fun main(args: Array<String>) {
         }
     }
 
-    val fsImpl = object : HybridFilesystemHost {
+    val fsImpl = object : FilesystemProvider {
         override fun standardPath(surfaceToken: Long, kind: StandardPathKind): String = "/nv/mock/${kind.name.lowercase()}"
         override fun pickFiles(surfaceToken: Long, requestId: Long, opts: FilePickerOptions, onDone: (Int, List<String>?) -> Unit) {
             when (opts.title) {
@@ -175,7 +175,7 @@ fun main(args: Array<String>) {
         }
     }
 
-    val secImpl = object : HybridSecureStoreHost {
+    val secImpl = object : SecureStoreProvider {
         private val map = HashMap<String, ByteArray>()
         private fun key(s: String, a: String): String {
             if (s.isEmpty() || a.isEmpty()) {
@@ -201,7 +201,7 @@ fun main(args: Array<String>) {
         override fun canOpen(url: String): Int = if (url.startsWith("https://")) 1 else 0
     }
 
-    val sysImpl = object : HybridSystemEnvHost {
+    val sysImpl = object : SystemEnvProvider {
         override fun getTheme(surfaceToken: Long): RawThemeSnapshot = RawThemeSnapshot(
             colorScheme = RawColorScheme.Dark,
             contrast = RawContrastLevel.High,
@@ -221,7 +221,7 @@ fun main(args: Array<String>) {
         )
     }
 
-    val hapImpl = object : HybridHapticsHost {
+    val hapImpl = object : HapticsProvider {
         override fun impact(surfaceToken: Long, style: ImpactStyle) { hapticsCalls.incrementAndGet() }
         override fun notification(surfaceToken: Long, kind: NotificationHaptic) { hapticsCalls.incrementAndGet() }
         override fun selection(surfaceToken: Long) {
@@ -231,7 +231,7 @@ fun main(args: Array<String>) {
         override fun prepare(surfaceToken: Long, style: HapticStyle) { hapticsCalls.incrementAndGet() }
     }
 
-    val appSceneImpl = object : HybridAppSceneHost {
+    val appSceneImpl = object : AppSceneProvider {
         override fun capabilities(surfaceToken: Long): AppSceneCapabilities = AppSceneCapabilities(
             supportsMultiSurface = true,
             supportsAccessoryMode = false,
@@ -260,7 +260,7 @@ fun main(args: Array<String>) {
 
     val cameraTeardowns = AtomicInteger(0)
     val cameraCancels = AtomicInteger(0)
-    val cameraImpl = object : HybridCameraHost {
+    val cameraImpl = object : CameraProvider {
         override fun capabilities(surfaceToken: Long): CameraCapabilities = CameraCapabilities(
             hasCamera = true,
             supportsPhoto = true,

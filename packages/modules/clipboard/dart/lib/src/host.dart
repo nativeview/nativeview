@@ -1,4 +1,4 @@
-/// Dart Direct-FFI Clipboard host leaf (`HybridClipboardHost`).
+/// Dart Direct-FFI Clipboard host leaf (`ClipboardProvider`).
 library;
 
 import 'dart:async';
@@ -10,8 +10,8 @@ import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'adapter.dart';
 import 'clipboard_hybrid.generated.dart';
 
-/// Dart Direct-FFI [HybridClipboardHost] with `requestId`-tracked async cancellation.
-final class DartClipboardHost extends HybridClipboardHost {
+/// Dart Direct-FFI [ClipboardProvider] with `requestId`-tracked async cancellation.
+final class DartClipboardHost extends ClipboardProvider {
   DartClipboardHost({ClipboardPlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedClipboardAdapter();
 

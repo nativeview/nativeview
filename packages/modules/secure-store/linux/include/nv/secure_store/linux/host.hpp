@@ -6,10 +6,10 @@
 
 namespace nv::secure_store_linux {
 
-/// Linux Freedesktop Secret Service `HybridSecureStoreHost` delegating to
+/// Linux Freedesktop Secret Service `SecureStoreProvider` delegating to
 /// `core.c`. Returns honest `NV_MOD_UNSUPPORTED` when GIO or a session
 /// D-Bus Secret Service daemon is unavailable (never falls back to plaintext files).
-class LinuxSecureStoreHost final : public nv::hybrid::HybridSecureStoreHost {
+class LinuxSecureStoreHost final : public nv::hybrid::SecureStoreProvider {
  public:
   LinuxSecureStoreHost() = default;
   ~LinuxSecureStoreHost() override = default;

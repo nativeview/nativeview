@@ -66,9 +66,9 @@ class LinkingUrlRelay {
   LinkingQueue queue_;
 };
 
-/// Shared base class for every native C++/ObjC++ `HybridLinkingHost` leaf, owning the inbound
+/// Shared base class for every native C++/ObjC++ `LinkingProvider` leaf, owning the inbound
 /// deep-link queue and uniform `set_event_sink` / `deliver_incoming_url` / `discard_surface` API.
-class LinkingHostBase : public nv::hybrid::HybridLinkingHost {
+class LinkingHostBase : public nv::hybrid::LinkingProvider {
  public:
   LinkingHostBase() = default;
   ~LinkingHostBase() override = default;

@@ -182,8 +182,8 @@ private func checkCoreStatus(_ rc: Int32) throws {
     }
 }
 
-/// Swift 6 `HybridDesktopMenuHost` leaf for `hosts/swiftui-kit` wrapping canonical `NativeViewDesktopMenuAppleCore`.
-public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, Sendable {
+/// Swift 6 `DesktopMenuProvider` leaf for `hosts/swiftui-kit` wrapping canonical `NativeViewDesktopMenuAppleCore`.
+public final class NvDesktopMenuAppleHost: DesktopMenuProvider, Sendable {
     private let sinkBox: DirectEventSinkBox
     private let coreHandle: NvOpaqueHandle?
     private var core: OpaquePointer? { coreHandle?.raw }

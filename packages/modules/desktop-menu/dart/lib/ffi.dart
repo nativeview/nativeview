@@ -1,5 +1,5 @@
 /// Native-only `dart:ffi` Desktop Menu Direct-FFI host leaf (`DesktopMenuHostRegistration`,
-/// `HybridDesktopMenuHost`).
+/// `DesktopMenuProvider`).
 library;
 
 export 'web.dart';

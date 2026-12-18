@@ -37,7 +37,7 @@ private func appleShareDoneCallback(
 
 /// Apple (macOS `NSSharingServicePicker` / iOS `UIActivityViewController`) Swift 6 Direct-FFI
 /// Share host leaf, backed by the canonical `NativeViewShareAppleCore` C/ObjC core.
-public final class AppleShareHost: HybridShareHost, Sendable {
+public final class AppleShareHost: ShareProvider, Sendable {
     private let rawHandle: NvOpaqueHandle
     private let cancelState = NvCancellableRequestTracker<ShareResult>()
     private var raw: OpaquePointer { rawHandle.raw }

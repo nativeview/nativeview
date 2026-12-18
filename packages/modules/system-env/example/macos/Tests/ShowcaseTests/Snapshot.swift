@@ -5,7 +5,7 @@ import NativeViewSystemEnvApple
 import ShowcaseUI
 import XCTest
 
-private final class StubSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
+private final class StubSystemEnvHost: SystemEnvProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var theme: RawThemeSnapshot
     private var locale: LocaleSnapshot
@@ -45,7 +45,7 @@ private final class StubSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
     }
 }
 
-private final class FailingSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
+private final class FailingSystemEnvHost: SystemEnvProvider, @unchecked Sendable {
     func getTheme(surface _: NvSurfaceToken) throws -> RawThemeSnapshot {
         throw DirectError.status(ModStatus.unsupported.rawValue)
     }

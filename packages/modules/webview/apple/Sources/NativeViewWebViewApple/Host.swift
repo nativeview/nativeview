@@ -135,7 +135,7 @@ private func webViewEvalDoneTrampoline(
 
 /// Native Apple Direct-FFI WebView leaf (`WKWebView` on macOS/iOS/visionOS; honest unsupported on
 /// tvOS/watchOS) backed by `NativeViewWebViewAppleCore`.
-public final class AppleWebViewHost: HybridWebViewHost, Sendable {
+public final class AppleWebViewHost: WebViewProvider, Sendable {
     private let registryHandle: NvOpaqueHandle
     private let ownsRegistry: Bool
     private let sinkBox = WebViewSinkBox()

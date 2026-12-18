@@ -1,4 +1,4 @@
-//! TypeScript side of `impl = "host"` web bindings (ADR-018): the `Hybrid<Pascal>Host` interface a
+//! TypeScript side of `impl = "host"` web bindings (ADR-018): the `<Pascal>Provider` interface a
 //! browser JS host module implements, its `Hybrid<Pascal>Events` sink, and the
 //! `Create<Pascal>Host` factory type the generated Rust `export_<snake>_web_host!` glue calls.
 
@@ -49,7 +49,7 @@ fn ts_ok_type(m: &HybridMethodSpec, imports: &mut TsImports) -> String {
     }
 }
 
-/// Emits `Hybrid<Pascal>Host`, `Hybrid<Pascal>Events`, and `Create<Pascal>Host`. Methods throw an
+/// Emits `<Pascal>Provider`, `Hybrid<Pascal>Events`, and `Create<Pascal>Host`. Methods throw an
 /// object whose numeric `code` is a negative `ModStatus` to fail; async methods receive the
 /// request id `cancel(requestId)` names and may return a value or a promise.
 pub(crate) fn emit_ts_web_host_interface(
@@ -58,8 +58,8 @@ pub(crate) fn emit_ts_web_host_interface(
     m: &HybridModuleSpec,
 ) {
     let pascal = to_pascal_case(&m.name);
-    writeln!(out, "/** Browser host of `{pascal}`: implemented by `web/js/host.js`, called by the generated Rust glue. */");
-    writeln!(out, "export interface Hybrid{pascal}Host {{");
+    writeln!(out, "/** Browser provider of `{pascal}`: implemented by `web/js/host.js`, called by the generated Rust glue. */");
+    writeln!(out, "export interface {pascal}Provider {{");
     for method in &m.methods {
         let mut params: Vec<String> = m.surface_scoped.then(|| "surface: bigint".to_owned()).into_iter().collect();
         params.extend(method.params.iter().map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports))));
@@ -85,7 +85,7 @@ pub(crate) fn emit_ts_web_host_interface(
     let events_ty = if m.events.is_empty() {
         "undefined".to_owned()
     } else {
-        writeln!(out, "/** Events a `Hybrid{pascal}Host` emits; each returns the delivery `ModStatus`. */");
+        writeln!(out, "/** Events a `{pascal}Provider` emits; each returns the delivery `ModStatus`. */");
         writeln!(out, "export interface Hybrid{pascal}Events {{");
         for ev in &m.events {
             let mut params: Vec<String> = m.surface_scoped.then(|| "surface: bigint".to_owned()).into_iter().collect();
@@ -100,7 +100,7 @@ pub(crate) fn emit_ts_web_host_interface(
     let config = m.web_config.as_ref().map_or_else(String::new, |c| format!(", config: {c}"));
     writeln!(
         out,
-        "export type Create{pascal}Host = (events: {events_ty}, rt: _nv.HybridHostRuntime{config}) => Hybrid{pascal}Host;"
+        "export type Create{pascal}Host = (events: {events_ty}, rt: _nv.HybridHostRuntime{config}) => {pascal}Provider;"
     );
     writeln!(out);
 }

@@ -89,9 +89,9 @@ private struct SwiftSurfaceRecord {
     var closePending: Bool
 }
 
-/// Swift 6 `HybridAppSceneHost` leaf wrapping canonical `NativeViewAppSceneAppleCore` and delegating
+/// Swift 6 `AppSceneProvider` leaf wrapping canonical `NativeViewAppSceneAppleCore` and delegating
 /// window lifecycle to `libnv_runtime`'s single-source `nv_wm_*` whenever loaded.
-public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable {
+public final class NvAppSceneAppleHost: AppSceneProvider, @unchecked Sendable {
     private let sinkBox: DirectEventSinkBox
     private let core: OpaquePointer?
     private let wm: SwiftWmBridge?

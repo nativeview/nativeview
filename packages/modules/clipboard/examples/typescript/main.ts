@@ -1,12 +1,15 @@
 import {
+  ClipboardClient,
   ClipboardFormat,
-  createBrowserClipboardClient,
+  registerBrowserClipboardProvider,
 } from '../../js/index.ts';
 
 /** Demonstrates calling `ClipboardClient` from TypeScript in-process (zero FFI hop). */
 async function main(): Promise<void> {
+  registerBrowserClipboardProvider();
+
   // #region quickstart
-  const clipboard = createBrowserClipboardClient();
+  const clipboard = new ClipboardClient();
 
   clipboard.writeText('Hello from TypeScript');
   const hasText = clipboard.hasText();

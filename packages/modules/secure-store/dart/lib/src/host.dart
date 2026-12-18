@@ -1,4 +1,4 @@
-/// Dart Direct-First Hybrid FFI SecureStore host leaf (`HybridSecureStoreHost`).
+/// Dart Direct-First Hybrid FFI SecureStore host leaf (`SecureStoreProvider`).
 ///
 /// Never falls back silently to plaintext disk storage: when no OS keychain/keystore delegate is
 /// bound, every operation fails cleanly with `ModStatus.unsupported` (`-2`).
@@ -11,8 +11,8 @@ import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'adapter.dart';
 import 'secure_store_hybrid.generated.dart';
 
-/// Dart Direct-FFI [HybridSecureStoreHost] enforcing key validation and zero plaintext fallback.
-final class DartSecureStoreHost extends HybridSecureStoreHost {
+/// Dart Direct-FFI [SecureStoreProvider] enforcing key validation and zero plaintext fallback.
+final class DartSecureStoreHost extends SecureStoreProvider {
   DartSecureStoreHost({SecureStoreBackend? backend})
       : _backend = backend ?? const UnsupportedSecureStoreBackend();
 

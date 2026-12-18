@@ -31,7 +31,7 @@ void detach_session_widget(const std::shared_ptr<QtWebViewRegistry>& registry, u
                            QWidget* container) noexcept;
 
 /// Qt 6 Direct-FFI WebView host (`interface_id = 0x001B`, `surface_scoped = true`).
-class QtWebViewHost final : public nv::hybrid::HybridWebViewHost {
+class QtWebViewHost final : public nv::hybrid::WebViewProvider {
  public:
   QtWebViewHost();
   explicit QtWebViewHost(std::shared_ptr<QtWebViewRegistry> registry);

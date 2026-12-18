@@ -5,9 +5,9 @@
 
 namespace nv::secure_store_win {
 
-/// Win32 Credential Manager `HybridSecureStoreHost` enforcing key validation and
+/// Win32 Credential Manager `SecureStoreProvider` enforcing key validation and
 /// `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2560 bytes -> `NV_MOD_INVALID_ARG`).
-class WinSecureStoreHost final : public nv::hybrid::HybridSecureStoreHost {
+class WinSecureStoreHost final : public nv::hybrid::SecureStoreProvider {
  public:
   WinSecureStoreHost() = default;
   ~WinSecureStoreHost() override = default;

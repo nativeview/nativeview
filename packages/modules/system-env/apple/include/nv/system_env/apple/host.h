@@ -9,7 +9,7 @@ namespace nv::system_env::apple {
 
 /// Apple (macOS AppKit/Foundation & iOS UIKit/Foundation) Direct-FFI SystemEnv host leaf backed by
 /// canonical `NativeViewSystemEnvAppleCore` (`nv_system_env_apple_core.{h,m}`).
-class AppleSystemEnvHost final : public nv::hybrid::HybridSystemEnvHost {
+class AppleSystemEnvHost final : public nv::hybrid::SystemEnvProvider {
  public:
   AppleSystemEnvHost();
   ~AppleSystemEnvHost() override;

@@ -1,4 +1,4 @@
-/// Native-only `dart:ffi` Direct-First Hybrid FFI Share host leaf (`HybridShareHost`).
+/// Native-only `dart:ffi` Direct-First Hybrid FFI Share host leaf (`ShareProvider`).
 library;
 
 import 'dart:async';
@@ -11,8 +11,8 @@ import 'share_hybrid.generated.dart';
 
 export 'adapter.dart';
 
-/// Dart Direct-FFI [HybridShareHost] with `requestId`-tracked async cancellation.
-class DartShareHost extends HybridShareHost {
+/// Dart Direct-FFI [ShareProvider] with `requestId`-tracked async cancellation.
+class DartShareHost extends ShareProvider {
   DartShareHost({SharePlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedShareAdapter();
 
@@ -117,7 +117,7 @@ class DartShareHost extends HybridShareHost {
   }
 }
 
-/// Ergonomic in-memory [HybridShareHost] for deterministic Dart tests and headless runs.
+/// Ergonomic in-memory [ShareProvider] for deterministic Dart tests and headless runs.
 final class MemoryShareHost extends DartShareHost {
   MemoryShareHost({
     bool canShare = true,
@@ -138,11 +138,11 @@ final class MemoryShareHost extends DartShareHost {
   List<SharePayload> get sharedPayloads => memory.sharedPayloads;
 }
 
-/// Typed Dart client facade over a [HybridShareHost] bound to a surface token.
+/// Typed Dart client facade over a [ShareProvider] bound to a surface token.
 final class ShareClient {
   ShareClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
 
-  final HybridShareHost host;
+  final ShareProvider host;
   final NvSurfaceToken? _surface;
 
   NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();

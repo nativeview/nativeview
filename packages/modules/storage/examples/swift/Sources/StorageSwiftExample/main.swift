@@ -53,11 +53,10 @@ struct StorageSwiftExample {
             .appendingPathComponent("nv-swift-storage-ex-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        NvServiceRegistry.shared.setDefaultTransport(LocalStorageTransport(dir: dir))
+
         // #region quickstart
-        // Pass `NvRuntimeRouterTransport(api:handle:)` in a NativeView host surface,
-        // or a custom `NvServiceTransport` backed by `FileStorageHost`.
-        let transport = LocalStorageTransport(dir: dir)
-        let storage = StorageClient(transport: transport)
+        let storage = StorageClient()
 
         let key = Array("session:theme".utf8)
         let value = Array("dark".utf8)

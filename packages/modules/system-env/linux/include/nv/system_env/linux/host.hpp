@@ -8,7 +8,7 @@
 
 namespace nv::system_env_linux {
 
-class LinuxSystemEnvHost final : public nv::hybrid::HybridSystemEnvHost {
+class LinuxSystemEnvHost final : public nv::hybrid::SystemEnvProvider {
  public:
   LinuxSystemEnvHost();
   ~LinuxSystemEnvHost() override;

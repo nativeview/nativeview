@@ -1,6 +1,7 @@
 package io.github.nativeview.http.example
 
 import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HttpClient
@@ -70,9 +71,10 @@ fun main() {
     }.apply { isDaemon = true; start() }
 
     try {
+        NvServiceRegistry.setDefaultTransport(UrlConnectionHttpTransport())
         runBlocking {
             // #region quickstart
-            HttpClient(UrlConnectionHttpTransport()).use { http ->
+            HttpClient().use { http ->
                 val response = http.send(
                     HttpRequest(
                         method = HttpMethod.Get,

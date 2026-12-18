@@ -1,4 +1,4 @@
-/// Native-only `dart:ffi` Direct-First Hybrid FFI Notifications host leaf (`HybridNotificationsHost`).
+/// Native-only `dart:ffi` Direct-First Hybrid FFI Notifications host leaf (`NotificationsProvider`).
 library;
 
 import 'dart:async';
@@ -11,13 +11,13 @@ import 'notifications_hybrid.generated.dart';
 
 export 'adapter.dart';
 
-/// Dart Direct-FFI [HybridNotificationsHost] with `requestId`-tracked async cancellation.
+/// Dart Direct-FFI [NotificationsProvider] with `requestId`-tracked async cancellation.
 ///
 /// Validates and sanitizes every argument against [NvNotificationsPolicy] before delegating to
 /// the bound [NotificationsPlatformAdapter]. Once [attachEventSink] binds the runtime's
 /// [NvDirectEventSink], the adapter's live events reach the runtime as `clicked`, `dismissed`,
 /// `pushTokenChanged`, and `pushReceived` push events, so Rust UI does not have to poll.
-class DartNotificationsHost extends HybridNotificationsHost {
+class DartNotificationsHost extends NotificationsProvider {
   DartNotificationsHost({NotificationsPlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedNotificationsAdapter();
 
@@ -280,7 +280,7 @@ class DartNotificationsHost extends HybridNotificationsHost {
   }
 }
 
-/// Ergonomic in-memory [HybridNotificationsHost] for deterministic Dart tests and headless runs.
+/// Ergonomic in-memory [NotificationsProvider] for deterministic Dart tests and headless runs.
 final class MemoryNotificationsHost extends DartNotificationsHost {
   MemoryNotificationsHost({
     NotificationPermission initialPermission = NotificationPermission.notDetermined,
@@ -355,11 +355,11 @@ final class MemoryNotificationsHost extends DartNotificationsHost {
   void simulateDismiss(String id) => memory.simulateDismiss(id);
 }
 
-/// Typed Dart client facade over a [HybridNotificationsHost] bound to a surface token.
+/// Typed Dart client facade over a [NotificationsProvider] bound to a surface token.
 final class NotificationsClient {
   NotificationsClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
 
-  final HybridNotificationsHost host;
+  final NotificationsProvider host;
   final NvSurfaceToken? _surface;
 
   NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();

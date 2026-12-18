@@ -2,12 +2,12 @@
 /**
  * Browser implementation of the `Share` hybrid module (`impl = "host"`), bound to Rust by
  * `nativeview_share::export_share_web_host!` and type-checked against the generated
- * `HybridShareHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
+ * `ShareProvider` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  */
 
 import { NvSharePolicy } from './nv_share_policy.generated.js';
 
-/** @typedef {import('../ts/share_hybrid.generated.js').HybridShareHost} HybridShareHost */
+/** @typedef {import('../ts/share_hybrid.generated.js').ShareProvider} ShareProvider */
 /** @typedef {import('../ts/share_hybrid.generated.js').ShareOutcome} ShareOutcome */
 /** @typedef {import('../ts/share_hybrid.generated.js').SharePayload} SharePayload */
 /** @typedef {import('../ts/share_hybrid.generated.js').ShareResult} ShareResult */
@@ -89,7 +89,7 @@ function getNavigator() {
   return nav && typeof nav === 'object' ? nav : null;
 }
 
-/** @implements {HybridShareHost} */
+/** @implements {ShareProvider} */
 class WebShareHost {
   /**
    * @param {unknown} _events

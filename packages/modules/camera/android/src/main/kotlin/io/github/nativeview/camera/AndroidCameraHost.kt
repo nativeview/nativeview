@@ -37,7 +37,7 @@ class AndroidCameraHost(
     },
     private val rampTickMs: Long = 16L,
     private val barcodeDecoder: CameraBarcodeDecoder = NativeBarcodeDecoder,
-) : HybridCameraHost, AutoCloseable {
+) : CameraProvider, AutoCloseable {
 
     private val ownsRampScheduler: Boolean = rampScheduler == null
     private val rampScheduler: ScheduledExecutorService = rampScheduler ?: defaultCameraRampScheduler()

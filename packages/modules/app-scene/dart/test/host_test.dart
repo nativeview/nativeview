@@ -30,7 +30,7 @@ typedef _SetSurfaceBoundsDart = int Function(
   NvHybridScreenRect,
 );
 
-final class _FakeAppSceneHost implements HybridAppSceneHost {
+final class _FakeAppSceneHost implements AppSceneProvider {
   AppPresence? lastPresence;
   String? lastBadge;
   bool badgeCleared = false;

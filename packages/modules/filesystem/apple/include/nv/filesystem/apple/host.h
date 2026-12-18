@@ -13,7 +13,7 @@ namespace nv::filesystem::apple {
 /// Apple (macOS `NSFileManager`/`NSOpenPanel`/`NSSavePanel` & iOS `NSFileManager`/
 /// `UIDocumentPickerViewController`) Direct-FFI Filesystem host leaf backed by canonical
 /// `NativeViewFilesystemAppleCore`.
-class AppleFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
+class AppleFilesystemHost final : public nv::hybrid::FilesystemProvider {
  public:
   AppleFilesystemHost();
   ~AppleFilesystemHost() override;

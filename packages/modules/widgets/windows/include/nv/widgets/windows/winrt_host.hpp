@@ -109,7 +109,7 @@ struct WindowsWidgetsHostOps {
 #endif
 
 /// Concrete Direct-FFI `WidgetsHost` (`0x001D`) host implementation for Windows.
-class WindowsWidgetsHost final : public hybrid::HybridWidgetsHostHost {
+class WindowsWidgetsHost final : public hybrid::WidgetsHostProvider {
  public:
   explicit WindowsWidgetsHost(WindowsWidgetsHostOps ops) : ops_(std::move(ops)) {}
 

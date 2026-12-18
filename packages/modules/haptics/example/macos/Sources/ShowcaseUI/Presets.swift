@@ -63,7 +63,7 @@ public struct PreparePreset: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Declarative UI interactions exercised by the showcase over `HybridHapticsHost`.
+/// Declarative UI interactions exercised by the showcase over `HapticsProvider`.
 public enum HapticInteraction: String, CaseIterable, Identifiable, Sendable {
     case tap
     case pressDown

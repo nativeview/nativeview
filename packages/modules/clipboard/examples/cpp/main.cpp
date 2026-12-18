@@ -9,9 +9,9 @@
 
 namespace {
 
-/// Minimal in-process `HybridClipboardHost` for standalone execution.
+/// Minimal in-process `ClipboardProvider` for standalone execution.
 /// In a desktop app, pass the platform host (AppKit/Win32/GTK/Qt) or `nv::host::RuntimeRouterTransport`.
-class ExampleClipboardHost final : public nv::hybrid::HybridClipboardHost {
+class ExampleClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
   std::optional<std::string> text;
   std::optional<nv::hybrid::RichClipboardPayload> rich;
@@ -77,10 +77,11 @@ class ExampleClipboardHost final : public nv::hybrid::HybridClipboardHost {
 }  // namespace
 
 int main() {
-  auto host = std::make_shared<ExampleClipboardHost>();
+  nv::host::ServiceRegistry::register_provider(
+      nv::hybrid::ClipboardClient::kServiceId, std::make_shared<ExampleClipboardHost>());
 
   // #region quickstart
-  nv::hybrid::ClipboardClient clipboard(host);
+  nv::hybrid::ClipboardClient clipboard;
 
   auto wrote = clipboard.write_text("Hello from C++");
   auto text = clipboard.read_text();

@@ -7,7 +7,7 @@
  * and returns `AiAvailability.Unavailable` cleanly when the browser does not expose it.
  */
 
-/** @typedef {import('../ts/ai_hybrid.generated.js').HybridAiHost} HybridAiHost */
+/** @typedef {import('../ts/ai_hybrid.generated.js').AiProvider} AiProvider */
 /** @typedef {import('../ts/ai_hybrid.generated.js').AiAvailability} AiAvailability */
 /** @typedef {import('../ts/ai_hybrid.generated.js').AiCapabilities} AiCapabilities */
 /** @typedef {import('../ts/ai_hybrid.generated.js').AiGenerationRequest} AiGenerationRequest */
@@ -106,7 +106,7 @@ function parseReplyLines(raw, limit) {
   return out;
 }
 
-/** @implements {HybridAiHost} */
+/** @implements {AiProvider} */
 export class WebAiHost {
   /**
    * @param {unknown} _events

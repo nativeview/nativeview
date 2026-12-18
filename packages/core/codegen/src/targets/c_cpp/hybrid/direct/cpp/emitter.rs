@@ -39,9 +39,9 @@ pub(crate) fn emit_cpp_direct_module(
         HybridImpl::Host => {
             emit_cpp_direct_host(out, m, spec);
             api.push(
-                format!("Hybrid{pascal}Host"),
+                format!("{pascal}Provider"),
                 GeneratedApiKind::HostProtocol,
-                format!("class Hybrid{pascal}Host"),
+                format!("class {pascal}Provider"),
                 m.doc.as_deref(),
             );
         }

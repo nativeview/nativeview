@@ -107,9 +107,10 @@ int main() {
     }
   });
 
+  nv::host::ServiceRegistry::set_default_transport(std::make_shared<LoopbackPosixHttpTransport>());
+
   // #region quickstart
-  auto transport = std::make_shared<LoopbackPosixHttpTransport>();
-  nv::hybrid::HttpClient http(transport);
+  nv::hybrid::HttpClient http;
 
   nv::hybrid::HttpRequest req{};
   req.method = nv::hybrid::HttpMethod::Get;

@@ -21,10 +21,10 @@
 
 namespace nv::app_scene {
 
-/// Platform-agnostic `HybridAppSceneHost` controller shared by Windows, GTK4, and Qt 6 leaves.
+/// Platform-agnostic `AppSceneProvider` controller shared by Windows, GTK4, and Qt 6 leaves.
 /// Supports binding a shell's single shared `WindowManagerHost` + `ToggleDebounce` so zero hosts
 /// run duplicate window-graph / toggle-debounce state machines.
-class AppSceneHostBase : public nv::hybrid::HybridAppSceneHost {
+class AppSceneHostBase : public nv::hybrid::AppSceneProvider {
  public:
   explicit AppSceneHostBase(NvDirectEventSink sink = {nullptr, nullptr})
       : sink_(std::make_shared<AppSceneSinkGuard>(sink)),
@@ -199,7 +199,7 @@ class AppSceneHostBase : public nv::hybrid::HybridAppSceneHost {
     return quit_requests_;
   }
 
-  // --- HybridAppSceneHost overrides ---
+  // --- AppSceneProvider overrides ---
   void setAppPresence(NvSurfaceToken, nv::hybrid::AppPresence presence) override {
     const int32_t os_rc = apply_os_presence(presence);
     if (os_rc < 0) throw nv::host::DirectError(os_rc, "failed to apply app presence");

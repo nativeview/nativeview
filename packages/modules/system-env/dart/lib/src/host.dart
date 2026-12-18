@@ -1,4 +1,4 @@
-/// Dart Direct-First Hybrid FFI SystemEnv host leaf (`HybridSystemEnvHost`) with `dart:io`
+/// Dart Direct-First Hybrid FFI SystemEnv host leaf (`SystemEnvProvider`) with `dart:io`
 /// locale probing and retained `DirectEventHub` event emission.
 library;
 
@@ -52,8 +52,8 @@ final class PlatformSystemEnvProvider implements SystemEnvSnapshotProvider {
       );
 }
 
-/// Dart Direct-FFI [HybridSystemEnvHost] polling snapshots and pushing retained events into `DirectEventHub`.
-final class DartSystemEnvHost extends HybridSystemEnvHost {
+/// Dart Direct-FFI [SystemEnvProvider] polling snapshots and pushing retained events into `DirectEventHub`.
+final class DartSystemEnvHost extends SystemEnvProvider {
   DartSystemEnvHost({
     SystemEnvSnapshotProvider? provider,
     this.themeEmitter,

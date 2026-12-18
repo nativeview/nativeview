@@ -9,7 +9,7 @@
 
 namespace nv::clipboard_gtk {
 
-/// GTK4 `HybridClipboardHost` backed by `GdkClipboard`.
+/// GTK4 `ClipboardProvider` backed by `GdkClipboard`.
 ///
 /// - `writeText` / `clear` / `hasText` operate directly on `GdkClipboard`.
 /// - `readText` serves local clipboard text synchronously via `GdkContentProvider` without
@@ -17,7 +17,7 @@ namespace nv::clipboard_gtk {
 ///   clipboards (callers should prefer `readTextAsync`).
 /// - `readTextAsync` uses `gdk_clipboard_read_text_async` with `GCancellable` cancellation.
 /// - `writeTextAsync` dispatches onto the GTK main context with `request_id` cancellation.
-class GtkClipboardHost final : public nv::hybrid::HybridClipboardHost {
+class GtkClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
   explicit GtkClipboardHost(
       GdkDisplay* display = nullptr,

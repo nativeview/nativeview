@@ -65,3 +65,40 @@ abstract interface class NvServiceTransport {
   /// Returns a [Stream] of raw push events emitted for [serviceId].
   Stream<NvRawHostEvent> events(int serviceId);
 }
+
+/// Isolate-wide registry of in-process module providers and the default [NvServiceTransport] used
+/// by zero-argument generated client constructors (`<Name>Client()`).
+abstract final class NvServiceRegistry {
+  static final Map<int, Object> _providers = <int, Object>{};
+  static NvServiceTransport? _defaultTransport;
+
+  /// Registers an in-process provider for [serviceId] (zero FFI hop).
+  static void registerProvider(int serviceId, Object provider) {
+    _providers[serviceId] = provider;
+  }
+
+  /// Unregisters the in-process provider for [serviceId].
+  static void unregisterProvider(int serviceId) {
+    _providers.remove(serviceId);
+  }
+
+  /// Returns the registered in-process provider for [serviceId] if it matches [T].
+  static T? provider<T>(int serviceId) {
+    final raw = _providers[serviceId];
+    return raw is T ? raw : null;
+  }
+
+  /// Sets (or clears with `null`) the default [NvServiceTransport].
+  static void setDefaultTransport(NvServiceTransport? transport) {
+    _defaultTransport = transport;
+  }
+
+  /// Returns the registered default [NvServiceTransport], if any.
+  static NvServiceTransport? get defaultTransport => _defaultTransport;
+
+  /// Removes all registered providers and clears the default transport (for tests).
+  static void clear() {
+    _providers.clear();
+    _defaultTransport = null;
+  }
+}

@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `WebView` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_webview::export_web_view_web_host!` glue (ADR-018) and type-checked
- * against `HybridWebViewHost` (`web_host_js_typecheck`).
+ * against `WebViewProvider` (`web_host_js_typecheck`).
  *
  * One host serves every surface of the page (`[INV:web-multi-surface-isolation]`): sessions belong
  * to the surface that created them (`0n`: none) and cross-surface calls fail `NotFound` before
@@ -35,7 +35,7 @@ export {
 
 /** @typedef {import('@nativeview/host').HybridHostRuntime} Runtime */
 /** @typedef {import('../ts/webview_hybrid.generated.js').CreateWebViewHost} CreateWebViewHost */
-/** @typedef {import('../ts/webview_hybrid.generated.js').HybridWebViewHost} HybridWebViewHost */
+/** @typedef {import('../ts/webview_hybrid.generated.js').WebViewProvider} WebViewProvider */
 /** @typedef {import('../ts/webview_hybrid.generated.js').HybridWebViewEvents} Events */
 /** @typedef {import('../ts/webview_hybrid.generated.js').WebViewCapabilities} WebViewCapabilities */
 /** @typedef {import('../ts/webview_hybrid.generated.js').WebViewConfig} WebViewConfig */
@@ -66,7 +66,7 @@ export {
  * }} WebViewSession
  */
 
-/** @implements {HybridWebViewHost} */
+/** @implements {WebViewProvider} */
 class WebWebViewHost {
   /**
    * @param {Events} events

@@ -1,4 +1,4 @@
-/// Native-only `dart:ffi` Direct-First Hybrid FFI AI host leaf (`HybridAiHost`).
+/// Native-only `dart:ffi` Direct-First Hybrid FFI AI host leaf (`AiProvider`).
 library;
 
 import 'dart:async';
@@ -11,8 +11,8 @@ import 'ai_hybrid.generated.dart';
 
 export 'adapter.dart';
 
-/// Dart Direct-FFI [HybridAiHost] with `requestId`-tracked async cancellation.
-class DartAiHost extends HybridAiHost {
+/// Dart Direct-FFI [AiProvider] with `requestId`-tracked async cancellation.
+class DartAiHost extends AiProvider {
   DartAiHost({AiPlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedAiAdapter();
 
@@ -90,11 +90,11 @@ class DartAiHost extends HybridAiHost {
   }
 }
 
-/// Typed Dart client facade over a [HybridAiHost] bound to a surface token.
+/// Typed Dart client facade over a [AiProvider] bound to a surface token.
 final class AiClient {
   AiClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
 
-  final HybridAiHost host;
+  final AiProvider host;
   final NvSurfaceToken? _surface;
 
   NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();

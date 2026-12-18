@@ -132,7 +132,7 @@ public typealias NvAppGroupContainerResolver = @Sendable (String) -> URL?
 /// lookup (with Application Support fallback), and `#if canImport(ActivityKit) && os(iOS)`
 /// Live Activity lifecycle + APNs push token events while returning honest `UNSUPPORTED` on
 /// non-iOS platforms.
-public final class AppleWidgetsHost: HybridWidgetsHostHost, @unchecked Sendable {
+public final class AppleWidgetsHost: WidgetsHostProvider, @unchecked Sendable {
     public let config: NvWidgetsHostConfig
     public let emitter: NvWidgetsEventEmitter
     private let widgetCenter: any NvWidgetCenterBridge

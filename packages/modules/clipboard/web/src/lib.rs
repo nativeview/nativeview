@@ -1,7 +1,7 @@
 //! Browser leaf of `nativeview-clipboard` (`NV_MOD_CLIPBOARD_SERVICE_ID`): the generated
 //! `export_clipboard_web_host!` binding (ADR-018) over `js/host.js`, whose shadow buffer,
 //! DOM `copy` / `cut` / `paste` listeners and `navigator.clipboard` calls implement
-//! `HybridClipboardHost`.
+//! `ClipboardProvider`.
 //!
 //! [`WebClipboard`] is `WebClipboardHost` on `wasm32` and the shared in-memory
 //! [`nativeview_clipboard::MemoryClipboard`] elsewhere (native tests of web hosts), so hosts name one

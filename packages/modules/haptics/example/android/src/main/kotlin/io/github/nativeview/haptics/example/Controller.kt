@@ -2,7 +2,7 @@ package io.github.nativeview.haptics.example
 
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HapticStyle
-import io.github.nativeview.hybrid.HybridHapticsHost
+import io.github.nativeview.hybrid.HapticsProvider
 import io.github.nativeview.hybrid.ImpactStyle
 import io.github.nativeview.hybrid.InteractionHaptic
 import io.github.nativeview.hybrid.NotificationHaptic
@@ -54,7 +54,7 @@ data class HapticLogEntry(
 }
 
 class ShowcaseController(
-    private val host: HybridHapticsHost,
+    private val host: HapticsProvider,
     private val surfaceToken: Long = DEFAULT_SURFACE_TOKEN,
 ) {
     var isMuted: Boolean = false

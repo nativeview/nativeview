@@ -304,7 +304,7 @@ fun check(cond: Boolean, msg: String) {
 external fun nativeRunMenuHostSuite(opsPtr: Long): Int
 external fun nativeRunVaultHostSuite(opsPtr: Long): Int
 
-class KtMenuHost : HybridDesktopMenuHost {
+class KtMenuHost : DesktopMenuProvider {
     private val ids = HashSet<Int>()
     val log = ArrayList<String>()
 
@@ -331,7 +331,7 @@ class KtMenuHost : HybridDesktopMenuHost {
     }
 }
 
-class KtVaultHost : HybridNoteVaultHost {
+class KtVaultHost : NoteVaultProvider {
     private val map = HashMap<String, String>()
     private var failCommit = false
     val lifecycle = ArrayList<String>()

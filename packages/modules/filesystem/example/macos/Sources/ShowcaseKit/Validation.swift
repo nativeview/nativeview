@@ -2,7 +2,7 @@ import Foundation
 import NativeViewFilesystemApple
 import NativeViewHost
 
-/// All 6 well-known directory categories exposed by `HybridFilesystemHost.standardPath`.
+/// All 6 well-known directory categories exposed by `FilesystemProvider.standardPath`.
 public let allStandardPathKinds: [StandardPathKind] = [
     .data,
     .cache,

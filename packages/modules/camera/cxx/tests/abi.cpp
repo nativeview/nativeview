@@ -361,7 +361,7 @@ void test_c11_cpp20_wire_byte_parity() {
   nv_c11_writer_free(&w);
 }
 
-class SpyCameraHost final : public nv::hybrid::HybridCameraHost {
+class SpyCameraHost final : public nv::hybrid::CameraProvider {
  public:
   std::vector<NvSurfaceToken> torn_down;
 
@@ -427,7 +427,7 @@ void test_cpp_host_registration_surface_teardown_roundtrip() {
   NV_CHECK(ops->host_ctx == &host);
   NV_CHECK(ops->on_surface_teardown != nullptr);
 
-  // Invoking the C-ABI slot directly reaches `HybridCameraHost::onSurfaceTeardown`.
+  // Invoking the C-ABI slot directly reaches `CameraProvider::onSurfaceTeardown`.
   const NvSurfaceToken tok{42u, 7u};
   ops->on_surface_teardown(ops->host_ctx, tok);
   NV_CHECK(host.torn_down.size() == 1u);

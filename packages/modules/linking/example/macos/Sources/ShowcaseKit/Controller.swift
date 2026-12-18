@@ -135,7 +135,7 @@ public final class LinkingShowcaseController: ObservableObject {
         memoryHost.setWakeHandler(nil)
     }
 
-    private var activeHost: any HybridLinkingHost {
+    private var activeHost: any LinkingProvider {
         mode == .appleHost ? appleHost : memoryHost
     }
 

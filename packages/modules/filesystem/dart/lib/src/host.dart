@@ -1,4 +1,4 @@
-/// Dart Direct-First Hybrid FFI Filesystem host leaf (`HybridFilesystemHost`) backed by real
+/// Dart Direct-First Hybrid FFI Filesystem host leaf (`FilesystemProvider`) backed by real
 /// `dart:io` standard path & file/directory APIs plus a pluggable async [FilePickerDelegate].
 library;
 
@@ -130,8 +130,8 @@ String resolveNativeStandardPath(
   };
 }
 
-/// Dart Direct-FFI [HybridFilesystemHost] with real `dart:io` paths/files and cancellable pickers.
-final class DartFilesystemHost extends HybridFilesystemHost {
+/// Dart Direct-FFI [FilesystemProvider] with real `dart:io` paths/files and cancellable pickers.
+final class DartFilesystemHost extends FilesystemProvider {
   DartFilesystemHost({
     StandardPathResolver? standardPathResolver,
     FilePickerDelegate? pickerDelegate,

@@ -8,10 +8,10 @@
 
 namespace nv::filesystem_win {
 
-/// Win32 `HybridFilesystemHost` backed by `SHGetKnownFolderPath` and non-blocking async
+/// Win32 `FilesystemProvider` backed by `SHGetKnownFolderPath` and non-blocking async
 /// `IFileOpenDialog` / `IFileSaveDialog` running on a dedicated COM STA worker thread with
 /// explicit `WM_CLOSE` cancellation.
-class WinFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
+class WinFilesystemHost final : public nv::hybrid::FilesystemProvider {
  public:
   explicit WinFilesystemHost(void* owner_hwnd = nullptr);
   ~WinFilesystemHost() override;

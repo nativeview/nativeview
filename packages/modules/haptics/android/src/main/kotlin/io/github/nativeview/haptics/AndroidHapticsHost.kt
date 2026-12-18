@@ -11,7 +11,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HapticStyle
-import io.github.nativeview.hybrid.HybridHapticsHost
+import io.github.nativeview.hybrid.HapticsProvider
 import io.github.nativeview.hybrid.ImpactStyle
 import io.github.nativeview.hybrid.InteractionHaptic
 import io.github.nativeview.hybrid.NotificationHaptic
@@ -44,7 +44,7 @@ fun interface HapticStylePerformer {
 class AndroidHapticsHost(
     context: Context,
     activity: Activity? = null,
-) : HybridHapticsHost {
+) : HapticsProvider {
     private val appContext: Context = context.applicationContext ?: context
     private val surfaceViews = ConcurrentHashMap<Long, WeakReference<View>>()
 

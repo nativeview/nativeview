@@ -32,8 +32,8 @@ namespace nv::clipboard_win {
 /// Validates an 8-byte PNG signature and <= 64 MiB payload bound portably.
 void validate_png_bytes(std::span<const uint8_t> png);
 
-/// Win32 `HybridClipboardHost` backed by the canonical hardened `nv_clipboard_win_core` C core.
-class WinClipboardHost final : public nv::hybrid::HybridClipboardHost {
+/// Win32 `ClipboardProvider` backed by the canonical hardened `nv_clipboard_win_core` C core.
+class WinClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
   explicit WinClipboardHost(void* owner_hwnd = nullptr) noexcept : owner_hwnd_(owner_hwnd) {}
   ~WinClipboardHost() override = default;

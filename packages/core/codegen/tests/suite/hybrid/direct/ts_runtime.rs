@@ -162,9 +162,9 @@ import {
   DirectCounterClient,
   type ThemeSnapshot,
   type PickedFile,
-  type HybridSystemThemeHost,
-  type HybridClipboardHost,
-  type HybridFileDialogHost,
+  type SystemThemeProvider,
+  type ClipboardProvider,
+  type FileDialogProvider,
   type CreateSystemThemeHost,
   type CreateClipboardHost,
   type CreateFileDialogHost,
@@ -344,8 +344,8 @@ try { _nv.checkedUsize(BigInt(Number.MAX_SAFE_INTEGER) + 1n); } catch (e) { usiz
 assert(usizeOverflow, 'checkedUsize must reject > MAX_SAFE_INTEGER');
 
 // 3. `impl = "host"` web host interfaces: what a browser JS host module implements (ADR-018).
-const themeHost: HybridSystemThemeHost = { current: () => snap, setPreferredScheme: (_scheme: ColorScheme) => {} };
-const clipHost: HybridClipboardHost = {
+const themeHost: SystemThemeProvider = { current: () => snap, setPreferredScheme: (_scheme: ColorScheme) => {} };
+const clipHost: ClipboardProvider = {
   readText: () => null,
   writeText: (_text: string) => {},
   readBytes: (_mime: string) => new Uint8Array([1]),
@@ -353,7 +353,7 @@ const clipHost: HybridClipboardHost = {
   clear: () => {},
 };
 const picked: PickedFile[] = [{ path: '/a', name: 'a', sizeBytes: 1n }];
-const dialogHost: HybridFileDialogHost = {
+const dialogHost: FileDialogProvider = {
   openFiles: async (_options, _requestId: number) => picked,
   pickFolder: (_title: string | null, _requestId: number) => null,
   cancel: (_requestId: number) => {},

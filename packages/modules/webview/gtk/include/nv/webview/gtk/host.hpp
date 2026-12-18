@@ -33,7 +33,7 @@ void detach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
                            GtkWidget* container_box) noexcept;
 
 /// GTK4 Direct-FFI WebView host (`interface_id = 0x001B`, `surface_scoped = true`).
-class GtkWebViewHost final : public nv::hybrid::HybridWebViewHost {
+class GtkWebViewHost final : public nv::hybrid::WebViewProvider {
  public:
   GtkWebViewHost();
   explicit GtkWebViewHost(std::shared_ptr<GtkWebViewRegistry> registry);

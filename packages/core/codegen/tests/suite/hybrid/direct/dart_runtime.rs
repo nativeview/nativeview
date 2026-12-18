@@ -228,7 +228,7 @@ void expect(bool cond, String msg) {
   }
 }
 
-final class _DartThemeHost extends HybridSystemThemeHost {
+final class _DartThemeHost extends SystemThemeProvider {
   ThemeSnapshot _snap = const ThemeSnapshot(
     scheme: ColorScheme.dark,
     highContrast: true,
@@ -254,7 +254,7 @@ final class _DartThemeHost extends HybridSystemThemeHost {
   }
 }
 
-final class _DartClipboardHost extends HybridClipboardHost {
+final class _DartClipboardHost extends ClipboardProvider {
   String? _text;
   final Map<String, Uint8List> _blobs = <String, Uint8List>{};
 
@@ -685,7 +685,7 @@ void expect(bool cond, String msg) {
   if (!cond) throw StateError('assertion failed: $msg');
 }
 
-final class _DartEdgeHost extends HybridEdgeHostHost {
+final class _DartEdgeHost extends EdgeHostProvider {
   final Completer<int> cancelReceived = Completer<int>();
   final Completer<String> lateOkGate = Completer<String>();
   int lastRequestId = 0;

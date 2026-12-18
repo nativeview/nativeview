@@ -2,14 +2,14 @@
 /**
  * Browser implementation of the `Linking` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_linking::export_linking_web_host!` wasm-bindgen glue. Type-checked against
- * the generated `HybridLinkingHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
+ * the generated `LinkingProvider` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  *
  * Browser effects only: the Rust `LinkingBackend` view validates every URL against the
  * `nativeview_linking::contract` policy before it reaches `openUrl` / `canOpenUrl`, and validates
  * what `takePendingUrl` returns.
  */
 
-/** @typedef {import('../ts/linking_hybrid.generated.js').HybridLinkingHost} HybridLinkingHost */
+/** @typedef {import('../ts/linking_hybrid.generated.js').LinkingProvider} LinkingProvider */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
 /**
@@ -24,7 +24,7 @@ function canOpenWindows() {
   return typeof window !== 'undefined' && typeof window.open === 'function';
 }
 
-/** @implements {HybridLinkingHost} */
+/** @implements {LinkingProvider} */
 class WebLinkingHost {
   /** @param {HybridHostRuntime} rt */
   constructor(rt) {

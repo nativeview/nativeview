@@ -1,4 +1,4 @@
-/// Native-only `dart:ffi` Direct-First Hybrid FFI Splash host leaf (`HybridSplashHost`).
+/// Native-only `dart:ffi` Direct-First Hybrid FFI Splash host leaf (`SplashProvider`).
 library;
 
 import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
@@ -11,9 +11,9 @@ import 'validation.dart';
 export 'adapter.dart';
 export 'validation.dart';
 
-/// Dart Direct-FFI [HybridSplashHost] delegating to a pluggable [SplashPlatformAdapter]
+/// Dart Direct-FFI [SplashProvider] delegating to a pluggable [SplashPlatformAdapter]
 /// (defaulting to [InMemorySplashAdapter] for headless/test usage).
-class DartSplashHost extends HybridSplashHost {
+class DartSplashHost extends SplashProvider {
   DartSplashHost({SplashPlatformAdapter? adapter})
       : _adapter = adapter ?? InMemorySplashAdapter();
 
@@ -47,7 +47,7 @@ class DartSplashHost extends HybridSplashHost {
   }
 }
 
-/// Ergonomic in-memory [HybridSplashHost] for deterministic Dart tests and headless runs.
+/// Ergonomic in-memory [SplashProvider] for deterministic Dart tests and headless runs.
 final class MemorySplashHost extends DartSplashHost {
   MemorySplashHost({
     SplashMetrics? initialMetrics,
@@ -68,11 +68,11 @@ final class MemorySplashHost extends DartSplashHost {
   final InMemorySplashAdapter memory;
 }
 
-/// Typed Dart client facade over a [HybridSplashHost] bound to a surface token.
+/// Typed Dart client facade over a [SplashProvider] bound to a surface token.
 final class SplashClient {
   SplashClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
 
-  final HybridSplashHost host;
+  final SplashProvider host;
   final NvSurfaceToken? _surface;
 
   NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();

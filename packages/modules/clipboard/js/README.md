@@ -3,7 +3,7 @@
 Browser side of the NativeView Clipboard module (`0x0010`, `impl = "host"`), generated from
 `packages/modules/clipboard/src/spec.rs` and backed by `@nativeview/host`:
 
-- **Types** (`.`, `./web`): `HybridClipboardHost` and `CreateClipboardHost`, the contract a browser
+- **Types** (`.`, `./web`): `ClipboardProvider` and `CreateClipboardHost`, the contract a browser
   host implements for the Rust `export_clipboard_web_host!` binding (ADR-018).
 - **Implementation** (`./host`, also re-exported from `./web`): `createClipboardHost`, the checked
   browser host (shadow buffer, DOM `copy` / `cut` / `paste` listeners, `navigator.clipboard`) the Rust

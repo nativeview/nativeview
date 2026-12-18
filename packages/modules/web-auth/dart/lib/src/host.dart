@@ -1,4 +1,4 @@
-/// Native-only `dart:ffi` Direct-First Hybrid FFI WebAuth host leaf (`HybridWebAuthHost`).
+/// Native-only `dart:ffi` Direct-First Hybrid FFI WebAuth host leaf (`WebAuthProvider`).
 library;
 
 import 'dart:async';
@@ -11,8 +11,8 @@ import 'web_auth_hybrid.generated.dart';
 
 export 'adapter.dart';
 
-/// Dart Direct-FFI [HybridWebAuthHost] enforcing single-active-session and `requestId` cancellation.
-class DartWebAuthHost extends HybridWebAuthHost {
+/// Dart Direct-FFI [WebAuthProvider] enforcing single-active-session and `requestId` cancellation.
+class DartWebAuthHost extends WebAuthProvider {
   DartWebAuthHost({WebAuthPlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedWebAuthAdapter();
 
@@ -132,11 +132,11 @@ class DartWebAuthHost extends HybridWebAuthHost {
   }
 }
 
-/// Typed Dart client facade over a [HybridWebAuthHost] bound to a surface token.
+/// Typed Dart client facade over a [WebAuthProvider] bound to a surface token.
 final class WebAuthClient {
   WebAuthClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
 
-  final HybridWebAuthHost host;
+  final WebAuthProvider host;
   final NvSurfaceToken? _surface;
 
   NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();

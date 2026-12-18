@@ -28,7 +28,7 @@ void detach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uin
                            QWidget* container) noexcept;
 
 /// Qt 6 Direct-FFI Video host (`interface_id = 0x001C`, `surface_scoped = true`).
-class QtVideoHost final : public nv::hybrid::HybridVideoHost {
+class QtVideoHost final : public nv::hybrid::VideoProvider {
  public:
   QtVideoHost();
   explicit QtVideoHost(std::shared_ptr<QtVideoRegistry> registry);

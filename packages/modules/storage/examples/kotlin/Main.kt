@@ -1,5 +1,6 @@
 package io.github.nativeview.storage.example
 
+import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.StorageClient
@@ -53,10 +54,9 @@ private class InMemoryStorageTransport : NvTransport {
 }
 
 fun main() {
+    NvServiceRegistry.setDefaultTransport(InMemoryStorageTransport())
     // #region quickstart
-    // Pass `JniNvTransport(runtimeHandle)` on Android/JVM to call the Rust WAL engine,
-    // or `StorageClient.create()` when linking the storage JNI library directly.
-    StorageClient(InMemoryStorageTransport()).use { storage ->
+    StorageClient().use { storage ->
         val key = "session:theme".toByteArray(Charsets.UTF_8)
         val value = "dark".toByteArray(Charsets.UTF_8)
 

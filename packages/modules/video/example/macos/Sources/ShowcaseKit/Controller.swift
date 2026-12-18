@@ -75,7 +75,7 @@ public final class VideoShowcaseController: ObservableObject {
     /// Isolated `NvVideoAppleRegistryRef` used by `AppleVideoPlayerSurface` (`AVPlayerLayer`).
     public var appleRegistryRef: NvVideoAppleRegistryRef { appleHost.registryRef }
 
-    private var activeHost: any HybridVideoHost {
+    private var activeHost: any VideoProvider {
         mode == .appleHost ? appleHost : memoryHost
     }
 

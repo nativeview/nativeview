@@ -76,7 +76,7 @@ public struct FileListPreset: Identifiable, Sendable {
     ]
 }
 
-/// Deterministic in-memory `HybridClipboardHost` enforcing `NvClipboardPolicy` so `swift test`
+/// Deterministic in-memory `ClipboardProvider` enforcing `NvClipboardPolicy` so `swift test`
 /// and offline demos exercise all clipboard operations without mutating `NSPasteboard.general`.
 public final class InMemoryClipboardHost: NvInlineClipboardHost, @unchecked Sendable {
     public let cancelTombstones = NvLockedState(NvCancelTombstones())

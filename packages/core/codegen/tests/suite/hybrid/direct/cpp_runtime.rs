@@ -324,7 +324,7 @@ extern "C" int32_t nv_test_rust_calls_cpp_hosts(
 
 using namespace nv::hybrid;
 
-class MockThemeHost final : public HybridSystemThemeHost {
+class MockThemeHost final : public SystemThemeProvider {
  public:
   ThemeSnapshot current(NvSurfaceToken surface) override {
     if (surface.surface_id == 0u) {
@@ -343,7 +343,7 @@ class MockThemeHost final : public HybridSystemThemeHost {
   ThemeSnapshot snap_{ColorScheme::Dark, true, MotionPreference::Reduced, 0u, 0x11223344u, 1.25f};
 };
 
-class MockClipboardHost final : public HybridClipboardHost {
+class MockClipboardHost final : public ClipboardProvider {
  public:
   std::optional<std::string> readText(NvSurfaceToken) override { return text_; }
   void writeText(NvSurfaceToken, std::string_view text) override { text_ = std::string(text); }
@@ -365,7 +365,7 @@ class MockClipboardHost final : public HybridClipboardHost {
   std::map<std::string, std::vector<uint8_t>> blobs_;
 };
 
-class MockFileDialogHost final : public HybridFileDialogHost {
+class MockFileDialogHost final : public FileDialogProvider {
  public:
   void openFiles(
       NvSurfaceToken,

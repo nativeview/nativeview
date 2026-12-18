@@ -70,7 +70,7 @@ class JavaBridge {
   jmethodID can_open_ = nullptr;
 };
 
-class AndroidLinkingHost final : public nv::hybrid::HybridLinkingHost {
+class AndroidLinkingHost final : public nv::hybrid::LinkingProvider {
  public:
   void openUrl(NvSurfaceToken /*surface*/, std::string_view url) override {
     const int32_t rc = java.call(true, nv::linking_cxx::validate_linking_url(url));

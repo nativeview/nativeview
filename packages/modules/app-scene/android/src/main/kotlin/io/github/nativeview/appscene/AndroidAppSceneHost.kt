@@ -13,7 +13,7 @@ import io.github.nativeview.hybrid.AppSceneHostBridge
 import io.github.nativeview.hybrid.DismissPolicy
 import io.github.nativeview.hybrid.DisplayInfo
 import io.github.nativeview.hybrid.FlyoutReanchorSpec
-import io.github.nativeview.hybrid.HybridAppSceneHost
+import io.github.nativeview.hybrid.AppSceneProvider
 import io.github.nativeview.hybrid.SceneState
 import io.github.nativeview.hybrid.ScreenRect
 import io.github.nativeview.hybrid.SurfaceLifecycleKind
@@ -60,7 +60,7 @@ class AndroidAppSceneHost(
     private val lifecycleEmitter: ((Long, Int, SurfaceLifecycleKind) -> Int)? = null,
     private val stateEmitter: ((Long, Int, SceneState) -> Int)? = null,
     private val mainExecutor: Executor = defaultMainExecutor(),
-) : HybridAppSceneHost, AutoCloseable {
+) : AppSceneProvider, AutoCloseable {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     @Volatile private var activityRef: WeakReference<Activity>? = activity?.let { WeakReference(it) }

@@ -5,8 +5,8 @@
 
 namespace nv::media_picker_win {
 
-/// Windows `HybridMediaPickerHost` delegating to `core.c`.
-class WinMediaPickerHost final : public nv::hybrid::HybridMediaPickerHost {
+/// Windows `MediaPickerProvider` delegating to `core.c`.
+class WinMediaPickerHost final : public nv::hybrid::MediaPickerProvider {
  public:
   WinMediaPickerHost() = default;
   ~WinMediaPickerHost() override = default;

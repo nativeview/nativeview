@@ -67,9 +67,9 @@ pub(crate) fn emit_dart_direct_module(
     if m.implementation == HybridImpl::Host {
         emit_dart_direct_host_module(out, m, &pascal, spec, used_opt_pods);
         api.push(
-            format!("Hybrid{pascal}Host"),
+            format!("{pascal}Provider"),
             GeneratedApiKind::HostProtocol,
-            format!("abstract interface class Hybrid{pascal}Host"),
+            format!("abstract class {pascal}Provider"),
             m.doc.as_deref(),
         );
         if let Some(model) = DirectClientModel::from_module(m, spec) {

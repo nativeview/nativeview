@@ -188,9 +188,9 @@ public enum InvalidPayloadCase: String, CaseIterable, Identifiable, Sendable {
 
 private let unsupported = DirectError.status(ModStatus.unsupported.rawValue)
 
-/// Injectable in-memory `HybridNotificationsHost` enforcing the same C11 validation rules as
+/// Injectable in-memory `NotificationsProvider` enforcing the same C11 validation rules as
 /// `AppleNotificationsHost` for deterministic tests and interactive unbundled demos.
-public final class SimulatedNotificationsHost: HybridNotificationsHost, @unchecked Sendable {
+public final class SimulatedNotificationsHost: NotificationsProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var _permission: NotificationPermission
     private var _requestResult: NotificationPermission

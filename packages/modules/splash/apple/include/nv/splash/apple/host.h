@@ -18,7 +18,7 @@ void notify_first_frame() noexcept;
 void force_hide() noexcept;
 
 /// Shared Apple Direct-FFI `splash` host leaf delegating to `NativeViewSplashAppleCore`.
-class AppleSplashHost final : public nv::hybrid::HybridSplashHost {
+class AppleSplashHost final : public nv::hybrid::SplashProvider {
  public:
   AppleSplashHost() noexcept;
   explicit AppleSplashHost(NvSplashAppleHandle* handle, bool owns_handle = false) noexcept;

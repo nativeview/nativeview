@@ -5,7 +5,7 @@ import NativeViewHost
 import ShowcaseUI
 import XCTest
 
-private final class RecordingHapticsHost: HybridHapticsHost, @unchecked Sendable {
+private final class RecordingHapticsHost: HapticsProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var recordedCalls: [String] = []
     private var recordedSurfaces: [UInt32] = []
@@ -50,7 +50,7 @@ private final class RecordingHapticsHost: HybridHapticsHost, @unchecked Sendable
     }
 }
 
-private final class FailingHapticsHost: HybridHapticsHost, @unchecked Sendable {
+private final class FailingHapticsHost: HapticsProvider, @unchecked Sendable {
     func impact(surface _: NvSurfaceToken, style _: ImpactStyle) throws {
         throw DirectError.status(ModStatus.unsupported.rawValue)
     }

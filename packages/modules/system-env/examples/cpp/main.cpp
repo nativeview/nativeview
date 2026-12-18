@@ -61,12 +61,13 @@ class ExampleSystemEnvTransport final : public nv::host::ServiceTransport {
 
 int main() {
   auto transport = std::make_shared<ExampleSystemEnvTransport>();
-  nv::hybrid::SystemEnvClient sys(transport);
+  nv::host::ServiceRegistry::set_default_transport(transport);
+
+  // #region quickstart
+  nv::hybrid::SystemEnvClient sys;
 
   auto theme = sys.get_theme();
-  assert(theme.has_value() && theme->colorScheme == nv::hybrid::RawColorScheme::Dark);
   auto locale = sys.get_locale();
-  assert(locale.has_value() && locale->tag == "en-US");
 
   // Subscribe with an RAII handle; unsubscribes automatically on scope exit.
   std::vector<nv::hybrid::RawColorScheme> seen;
@@ -77,6 +78,10 @@ int main() {
     transport->push_theme({nv::hybrid::RawColorScheme::Light, nv::hybrid::RawContrastLevel::High,
                            true, false, 0x007AFFFFu, 1250u, 200u});
   }
+  // #endregion quickstart
+
+  assert(theme.has_value() && theme->colorScheme == nv::hybrid::RawColorScheme::Dark);
+  assert(locale.has_value() && locale->tag == "en-US");
   transport->push_theme({nv::hybrid::RawColorScheme::Dark, nv::hybrid::RawContrastLevel::Standard,
                          false, false, 0x007AFFFFu, 1000u, 200u});
 

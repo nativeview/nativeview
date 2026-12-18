@@ -11,7 +11,7 @@ namespace nv::clipboard::apple {
 
 /// Apple (macOS `NSPasteboard` / iOS & visionOS `UIPasteboard`) Direct-FFI Clipboard host leaf,
 /// delegating all pasteboard operations to the canonical `nv_clipboard_apple_core` C/ObjC core.
-class AppleClipboardHost final : public nv::hybrid::HybridClipboardHost {
+class AppleClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
   /// When `pasteboard_name` is set, uses a named pasteboard (for isolated tests) instead of the
   /// system general pasteboard; on macOS, releases the named pasteboard globally on destruction.

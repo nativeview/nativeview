@@ -12,7 +12,7 @@ import io.github.nativeview.hybrid.AiCapabilities
 import io.github.nativeview.hybrid.AiGenerationRequest
 import io.github.nativeview.hybrid.AiGenerationResponse
 import io.github.nativeview.hybrid.AiLocality
-import io.github.nativeview.hybrid.HybridAiHost
+import io.github.nativeview.hybrid.AiProvider
 import io.github.nativeview.hybrid.SmartReplyRequest
 import io.github.nativeview.hybrid.SmartReplySuggestion
 import java.time.Instant
@@ -24,7 +24,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 /**
- * Android Direct-FFI AI host implementing [HybridAiHost].
+ * Android Direct-FFI AI host implementing [AiProvider].
  *
  * Uses Android API 29+ [TextClassificationManager.getTextClassifier] and
  * `suggestConversationActions(ConversationActions.Request)` for native on-device Smart Replies
@@ -37,7 +37,7 @@ class AndroidAiHost(
         Thread(runnable, "nv-ai-android-worker").apply { isDaemon = true }
     },
     private val ownsExecutor: Boolean = true,
-) : HybridAiHost, AutoCloseable {
+) : AiProvider, AutoCloseable {
 
     private val activeTasks = ConcurrentHashMap<Long, Future<*>>()
 

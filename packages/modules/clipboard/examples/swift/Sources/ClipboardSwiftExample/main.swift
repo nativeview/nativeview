@@ -7,12 +7,16 @@ import NativeViewHost
 @main
 struct ClipboardSwiftExample {
     static func main() async throws {
-        // Use a dedicated pasteboard name here so the example never overwrites the user's clipboard;
-        // omit `pasteboardName` (or pass `nil`) to target the system general pasteboard.
+        // Register a dedicated pasteboard provider so the example never overwrites the user's
+        // general pasteboard. In a Native View app this happens at startup.
         let pbName = "io.github.nativeview.example.clipboard.\(ProcessInfo.processInfo.processIdentifier)"
-        let host = AppleClipboardHost(pasteboardName: pbName)
+        NvServiceRegistry.shared.registerProvider(
+            AppleClipboardHost(pasteboardName: pbName),
+            for: ClipboardDirectConstants.serviceId
+        )
+
         // #region quickstart
-        let clipboard = ClipboardClient(host: host)
+        let clipboard = ClipboardClient()
 
         try clipboard.writeText("Hello from Swift")
         let text = try clipboard.readText()

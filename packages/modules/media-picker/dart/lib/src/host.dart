@@ -1,4 +1,4 @@
-/// Dart Direct-FFI `media-picker` leaf implementing [HybridMediaPickerHost].
+/// Dart Direct-FFI `media-picker` leaf implementing [MediaPickerProvider].
 library;
 
 import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
@@ -6,9 +6,9 @@ import 'package:nativeview_host/nativeview_host.dart' show DirectException, ModS
 
 import 'media_picker_hybrid.generated.dart';
 
-/// Pure-Dart [HybridMediaPickerHost] with in-memory session state and pluggable platform
+/// Pure-Dart [MediaPickerProvider] with in-memory session state and pluggable platform
 /// callbacks (used by headless Dart tests and bridged by `nativeview_media_picker_flutter`).
-final class DartMediaPickerHost extends HybridMediaPickerHost {
+final class DartMediaPickerHost extends MediaPickerProvider {
   DartMediaPickerHost({
     this.advertisedCapabilities = const MediaPickerCapabilities(
       supportsPhotoPicker: false,

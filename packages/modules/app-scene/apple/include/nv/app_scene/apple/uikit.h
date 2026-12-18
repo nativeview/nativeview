@@ -22,7 +22,7 @@ namespace nv::app_scene::apple {
 /// iOS / iPadOS / visionOS UIKit Direct-FFI `app-scene` host leaf backed by
 /// `NativeViewAppSceneUiKitCore` (`UIPopoverPresentationController`, `UISheetPresentationController`,
 /// `UIWindowScene` / `requestSceneSessionActivation`, `UNUserNotificationCenter.setBadgeCount`).
-class UiKitAppSceneHost final : public nv::hybrid::HybridAppSceneHost {
+class UiKitAppSceneHost final : public nv::hybrid::AppSceneProvider {
  public:
   UiKitAppSceneHost();
   ~UiKitAppSceneHost() override;

@@ -77,7 +77,7 @@ class JavaWebAuthBridge {
 
 using AuthPending = nv::host::jni::PendingRequests<nv::hybrid::WebAuthResult, nv::host::CancelTracker>;
 
-class AndroidJavaWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
+class AndroidJavaWebAuthHost final : public nv::hybrid::WebAuthProvider {
  public:
   bool canAuthenticate(NvSurfaceToken /*surface*/) override {
     const int32_t rc = java.can_authenticate();

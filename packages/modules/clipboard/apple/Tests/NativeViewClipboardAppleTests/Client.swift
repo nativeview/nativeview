@@ -138,7 +138,7 @@ final class ClipboardClientTests: XCTestCase {
     func testInProcessClientCallsApplePasteboardDirectlyWithZeroFfiHop() async throws {
         let pbName = "io.github.nativeview.test.client.\(getpid()).\(UUID().uuidString)"
         let host = AppleClipboardHost(pasteboardName: pbName)
-        let client = ClipboardClient(host: host)
+        let client = ClipboardClient(provider: host)
 
         try client.clear()
         XCTAssertFalse(try client.hasText())

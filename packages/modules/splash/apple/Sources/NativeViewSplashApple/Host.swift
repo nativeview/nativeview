@@ -36,8 +36,8 @@ public struct SplashAppleConfig: Sendable, Equatable {
 }
 
 /// Apple (iOS UIKit + macOS AppKit) Swift 6 Direct-FFI `splash` leaf implementing the generated
-/// `HybridSplashHost` over `NativeViewSplashAppleCore`.
-public final class AppleSplashHost: HybridSplashHost, @unchecked Sendable {
+/// `SplashProvider` over `NativeViewSplashAppleCore`.
+public final class AppleSplashHost: SplashProvider, @unchecked Sendable {
     private let handle: OpaquePointer
     private let ownsHandle: Bool
 

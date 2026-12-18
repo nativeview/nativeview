@@ -43,7 +43,7 @@ class ExampleSystemEnvTransport implements NvServiceTransport {
 }
 
 async function main(): Promise<void> {
-  // 1. Read theme & locale directly from the in-process web host (zero FFI hop).
+  // Register the web provider and event transport at app startup.
   const host = createSystemEnvHost(
     { themeChanged: () => _nv.ModStatus.Ok, localeChanged: () => _nv.ModStatus.Ok },
     {
@@ -54,23 +54,25 @@ async function main(): Promise<void> {
       ownedSession: _nv.ownedSession,
     },
   );
-  const local = SystemEnvClient.fromHost(host);
-  const locale = local.getLocale();
-  if (!locale.language) throw new Error('expected locale language');
-
-  // 2. Consume `themeChanged` as a TypeScript `AsyncIterable` with `AbortSignal`.
   const transport = new ExampleSystemEnvTransport();
-  const client = SystemEnvClient.fromTransport(transport);
+  _nv.NvServiceRegistry.registerProvider(SystemEnvClient.SERVICE_ID, host);
+  _nv.NvServiceRegistry.setDefaultTransport(transport);
+
+  // #region quickstart
+  const systemEnv = new SystemEnvClient();
+  const locale = systemEnv.getLocale();
   const ac = new AbortController();
   const got: RawColorScheme[] = [];
 
   const consumer = (async () => {
-    for await (const ev of client.themeChanged(ac.signal)) {
+    for await (const ev of systemEnv.themeChanged(ac.signal)) {
       got.push(ev.snapshot.colorScheme);
       ac.abort();
     }
   })();
+  // #endregion quickstart
 
+  if (!locale.language) throw new Error('expected locale language');
   transport.pushTheme({
     colorScheme: RawColorScheme.Dark,
     contrast: RawContrastLevel.High,

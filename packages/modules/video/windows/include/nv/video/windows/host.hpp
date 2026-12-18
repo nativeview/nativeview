@@ -35,7 +35,7 @@ void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint
                                            uint32_t session_id) noexcept;
 
 /// Windows Direct-FFI Video host (`interface_id = 0x001C`, `surface_scoped = true`).
-class WinVideoHost final : public nv::hybrid::HybridVideoHost {
+class WinVideoHost final : public nv::hybrid::VideoProvider {
  public:
   WinVideoHost();
   explicit WinVideoHost(std::shared_ptr<WinVideoRegistry> registry);

@@ -9,7 +9,7 @@ Browser leaf of `nativeview-clipboard`: the generated `export_clipboard_web_host
   and the in-process `nativeview_clipboard::ClipboardBackend` (`ServiceSlots`).
 - `WebClipboard` — `WebClipboardHost` on `wasm32`, the shared `MemoryClipboard` elsewhere (native
   tests of web hosts); `web_clipboard_host_ops` boxes it into `NvModClipboardHostOps`.
-- `js/host.js` — `// @ts-check` `HybridClipboardHost`: shadow buffer kept by DOM
+- `js/host.js` — `// @ts-check` `ClipboardProvider`: shadow buffer kept by DOM
   `copy` / `cut` / `paste` capture listeners, `navigator.clipboard` async read / write
   (`NotAllowedError` / `SecurityError` -> `PermissionDenied`, write failures -> `IoError`, shadow
   fallback when the API is missing), NUL rejection (`InvalidArg`).

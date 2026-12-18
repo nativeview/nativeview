@@ -1,4 +1,4 @@
-// Cross-platform C++20 Direct-FFI host (`HybridGpuSurfaceHost`, interface 0x0020) backed by
+// Cross-platform C++20 Direct-FFI host (`GpuSurfaceProvider`, interface 0x0020) backed by
 // `nv::gpu_canvas::FrameStore`, plus wire-safe registration rejecting raw-pointer GPU handles
 // across remote `nv pair` wire transport.
 #pragma once
@@ -18,7 +18,7 @@ namespace nv::gpu_canvas {
 /// When constructed with `external_store == nullptr`, owns an isolated `FrameStore` instance
 /// accessible via `frame_store()` so host shells can wire it directly to their native component
 /// plugin via `NvModuleCatalog` (`core_accessor_name = "gpu_surface_store"`).
-class GpuSurfaceDirectHost final : public nv::hybrid::HybridGpuSurfaceHost {
+class GpuSurfaceDirectHost final : public nv::hybrid::GpuSurfaceProvider {
  public:
   explicit GpuSurfaceDirectHost(FrameStore* external_store = nullptr,
                                 FrameStoreOptions options = {}) noexcept;
@@ -50,7 +50,7 @@ class GpuSurfaceDirectHost final : public nv::hybrid::HybridGpuSurfaceHost {
 /// into `publish_gpu_frame`.
 class GpuSurfaceDirectRegistration final {
  public:
-  explicit GpuSurfaceDirectRegistration(nv::hybrid::HybridGpuSurfaceHost& host) noexcept
+  explicit GpuSurfaceDirectRegistration(nv::hybrid::GpuSurfaceProvider& host) noexcept
       : inner_(host) {}
   ~GpuSurfaceDirectRegistration() noexcept = default;
 

@@ -9,11 +9,11 @@
 
 namespace nv::system_env_gtk {
 
-/// GTK4 `HybridSystemEnvHost` combining asynchronous `org.freedesktop.portal.Settings` (`GDBus` +
+/// GTK4 `SystemEnvProvider` combining asynchronous `org.freedesktop.portal.Settings` (`GDBus` +
 /// `SettingChanged` with v2 `ReadOne` -> v1 `Read` fallback), `GtkSettings` (`notify::*`), and
 /// POSIX/GLib locale/timezone metadata, emitting retained `theme_changed` / `locale_changed`
 /// snapshots over `NvDirectEventSink`.
-class GtkSystemEnvHost final : public nv::hybrid::HybridSystemEnvHost {
+class GtkSystemEnvHost final : public nv::hybrid::SystemEnvProvider {
  public:
   explicit GtkSystemEnvHost(std::shared_ptr<nv::os_modules::UiDispatchGate> gate = nullptr);
   ~GtkSystemEnvHost() override;

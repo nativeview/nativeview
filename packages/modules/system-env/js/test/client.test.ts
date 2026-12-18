@@ -158,7 +158,7 @@ test('SystemEnvClient.fromHost calls browser host in process and bridges web eve
     ownedSession: _nv.ownedSession,
   });
 
-  const inProcess = SystemEnvClient.fromHost(host, tx);
+  const inProcess = SystemEnvClient.fromProvider(host, tx);
   const theme = inProcess.getTheme();
   assert.ok(theme.colorScheme === RawColorScheme.Light || theme.colorScheme === RawColorScheme.Dark);
   assert.ok(theme.fontScaleX1000 >= 500 && theme.fontScaleX1000 <= 3500);
@@ -166,7 +166,7 @@ test('SystemEnvClient.fromHost calls browser host in process and bridges web eve
   assert.ok(loc.language.length > 0);
   assert.ok(loc.timezone.length > 0);
 
-  // Trigger bridged web host event and verify it arrives directly on `SystemEnvClient.fromHost(host, tx)`.
+  // Trigger bridged web host event and verify it arrives directly on `SystemEnvClient.fromProvider(host, tx)`.
   const ac = new AbortController();
   const iter = inProcess.themeChanged(ac.signal)[Symbol.asyncIterator]();
   eventsBridge.themeChanged({ ...theme, colorScheme: RawColorScheme.Dark });

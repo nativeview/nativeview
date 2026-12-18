@@ -6,8 +6,8 @@
 
 namespace nv::splash::linux_host {
 
-/// Linux `HybridSplashHost` delegating to the canonical pure-C11 `linux/core.c`.
-class LinuxSplashHost final : public nv::hybrid::HybridSplashHost {
+/// Linux `SplashProvider` delegating to the canonical pure-C11 `linux/core.c`.
+class LinuxSplashHost final : public nv::hybrid::SplashProvider {
  public:
   LinuxSplashHost();
   ~LinuxSplashHost() override;

@@ -3,19 +3,19 @@ package io.github.nativeview.splash
 import android.app.Activity
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridSplashHost
+import io.github.nativeview.hybrid.SplashProvider
 import io.github.nativeview.hybrid.SplashExit
 import io.github.nativeview.hybrid.SplashHostBridge
 import io.github.nativeview.hybrid.SplashMetrics
 import io.github.nativeview.hybrid.SplashState
 
 /**
- * Android Direct-FFI `splash` leaf implementing the generated [HybridSplashHost] over
+ * Android Direct-FFI `splash` leaf implementing the generated [SplashProvider] over
  * [NativeSplashHost] (Android 12+ `SplashScreen` + API 24–30 fallback, zero AndroidX).
  */
 class AndroidSplashHost(
     val nativeHost: NativeSplashHost,
-) : HybridSplashHost {
+) : SplashProvider {
 
     constructor(activity: Activity) : this(NativeSplashHost(activity))
 

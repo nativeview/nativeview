@@ -5,8 +5,8 @@
 
 namespace nv::media_picker_cxx {
 
-/// `HybridMediaPickerHost` reporting the capability as unsupported.
-class UnsupportedMediaPickerHost final : public nv::hybrid::HybridMediaPickerHost {
+/// `MediaPickerProvider` reporting the capability as unsupported.
+class UnsupportedMediaPickerHost final : public nv::hybrid::MediaPickerProvider {
  public:
   nv::hybrid::MediaPickerCapabilities capabilities(NvSurfaceToken /*surface*/) override {
     return nv::hybrid::MediaPickerCapabilities{};

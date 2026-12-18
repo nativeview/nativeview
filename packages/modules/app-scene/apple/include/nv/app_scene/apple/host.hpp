@@ -1,5 +1,5 @@
 // Apple Direct-FFI `app-scene` host leaf (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`)
-// implementing `nv::hybrid::HybridAppSceneHost` over canonical `NativeViewAppSceneAppleCore` and
+// implementing `nv::hybrid::AppSceneProvider` over canonical `NativeViewAppSceneAppleCore` and
 // single-source `nv::host::WindowManagerHost` / `ToggleDebounce` (`nv_wm_*`).
 #pragma once
 
@@ -50,7 +50,7 @@ struct HostDelegate {
   std::function<void()> on_request_app_quit;
 };
 
-class AppleAppSceneHost final : public nv::hybrid::HybridAppSceneHost {
+class AppleAppSceneHost final : public nv::hybrid::AppSceneProvider {
  public:
   explicit AppleAppSceneHost(NvDirectEventSink event_sink = {nullptr, nullptr});
   ~AppleAppSceneHost() override;
@@ -110,7 +110,7 @@ class AppleAppSceneHost final : public nv::hybrid::HybridAppSceneHost {
   [[nodiscard]] nv::host::WindowManagerHost& window_manager() noexcept;
   [[nodiscard]] void* raw_apple_core() const noexcept;
 
-  // `HybridAppSceneHost` overrides.
+  // `AppSceneProvider` overrides.
   nv::hybrid::AppSceneCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppPresence(NvSurfaceToken surface, nv::hybrid::AppPresence presence) override;
   void setAppBadge(NvSurfaceToken surface, const std::optional<std::string>& label) override;

@@ -9,7 +9,7 @@
 
 namespace nv::filesystem_linux {
 
-class LinuxFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
+class LinuxFilesystemHost final : public nv::hybrid::FilesystemProvider {
  public:
   LinuxFilesystemHost();
   ~LinuxFilesystemHost() override;

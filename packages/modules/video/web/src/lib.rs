@@ -1,6 +1,6 @@
 //! Browser leaf of `nativeview-video` (`NV_MOD_VIDEO_SERVICE_ID = 0x001C`, `nv.video_player`):
 //! - Generated `export_video_web_host!` binding (ADR-018) over `js/host.js` + single-sourced
-//!   `nv_video_policy.generated.js`, whose `HTMLVideoElement` controller implements `HybridVideoHost`.
+//!   `nv_video_policy.generated.js`, whose `HTMLVideoElement` controller implements `VideoProvider`.
 //! - Zero-state [`VideoWebSystem`] DOM / SSR presentation adapter of `VideoPlayer`.
 //!
 //! [`WebVideo`] is `WebVideoHost` on `wasm32` and [`nativeview_video::MemoryVideo`] elsewhere

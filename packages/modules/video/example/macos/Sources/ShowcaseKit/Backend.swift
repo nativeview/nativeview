@@ -129,9 +129,9 @@ private struct InMemoryVideoSession {
     }
 }
 
-/// Deterministic offline `HybridVideoHost` emitting real Direct-FFI wire events via
+/// Deterministic offline `VideoProvider` emitting real Direct-FFI wire events via
 /// `VideoHostRegistration.emit*` and validating URIs through `nv_apple_video_is_safe_media_uri`.
-public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
+public final class InMemoryVideoHost: VideoProvider, @unchecked Sendable {
     private let lock = NSLock()
     private let emitLock = NSRecursiveLock()
     private var nextSessionId: UInt32 = 1

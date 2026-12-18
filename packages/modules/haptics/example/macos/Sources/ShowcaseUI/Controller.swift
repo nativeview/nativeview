@@ -12,7 +12,7 @@ public enum HapticEventCategory: String, Equatable, Sendable {
     case prepare = "Prepare"
 }
 
-/// Outcome recorded when an entry is dispatched through `HybridHapticsHost`.
+/// Outcome recorded when an entry is dispatched through `HapticsProvider`.
 public enum HapticEventOutcome: Equatable, Sendable {
     case dispatched
     case muted
@@ -53,7 +53,7 @@ public struct HapticEventEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Main-actor view model driving `HybridHapticsHost` (`AppleHapticsHost` by default)
+/// Main-actor view model driving `HapticsProvider` (`AppleHapticsHost` by default)
 /// with live event history, mute control, and optional pre-warming.
 @MainActor
 public final class HapticsShowcaseController: ObservableObject {
@@ -72,11 +72,11 @@ public final class HapticsShowcaseController: ObservableObject {
     public let capability: HapticsCapability
     public let surface: NvSurfaceToken
 
-    private let host: any HybridHapticsHost
+    private let host: any HapticsProvider
     private var nextEventId: Int = 1
 
     public init(
-        host: any HybridHapticsHost = AppleHapticsHost(),
+        host: any HapticsProvider = AppleHapticsHost(),
         surface: NvSurfaceToken = NvSurfaceToken(surface_id: 1, reload_gen: 1),
         capability: HapticsCapability? = nil
     ) {

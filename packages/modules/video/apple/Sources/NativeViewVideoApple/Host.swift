@@ -6,7 +6,7 @@ import NativeViewVideoAppleCore
 
 /// Native Apple (`AVFoundation`) Direct-FFI Video host leaf (`interface_id = 0x001C`,
 /// `surface_scoped = true`) backed by `NativeViewVideoAppleCore`.
-public final class AppleVideoHost: HybridVideoHost, Sendable {
+public final class AppleVideoHost: VideoProvider, Sendable {
     private let registryHandle: NvOpaqueHandle
     private let ownsRegistry: Bool
     private let eventSink = NvLockedState(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))

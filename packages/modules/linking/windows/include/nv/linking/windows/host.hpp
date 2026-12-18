@@ -8,7 +8,7 @@
 
 namespace nv::linking_win {
 
-/// Win32 `HybridLinkingHost` enforcing strict scheme validation before `ShellExecuteW` /
+/// Win32 `LinkingProvider` enforcing strict scheme validation before `ShellExecuteW` /
 /// `AssocQueryStringW`, queueing launch/runtime deep links on the shared `LinkingHostBase` path.
 class WinLinkingHost final : public nv::linking_cxx::LinkingHostBase {
  public:

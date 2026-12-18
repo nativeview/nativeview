@@ -81,9 +81,10 @@ struct HttpSwiftExample {
     static func main() async throws {
         let server = try LoopbackTestServer()
         let url = "http://127.0.0.1:\(server.port)/hello"
+        NvServiceRegistry.shared.setDefaultTransport(UrlSessionHttpTransport())
 
         // #region quickstart
-        let http = HttpClient(transport: UrlSessionHttpTransport())
+        let http = HttpClient()
         let response = try await http.send(HttpRequest(
             method: .get,
             url: url,

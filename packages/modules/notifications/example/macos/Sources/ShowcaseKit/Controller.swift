@@ -105,7 +105,7 @@ public func describeDirectError(_ error: Error) -> String {
 }
 
 /// Testable `@MainActor` view-model driving `NotificationsShowcaseView` against any
-/// `HybridNotificationsHost` (defaults to the real `AppleNotificationsHost`).
+/// `NotificationsProvider` (defaults to the real `AppleNotificationsHost`).
 @MainActor
 public final class NotificationsShowcaseController: ObservableObject {
     public typealias SleepClosure = @Sendable (Duration) async throws -> Void
@@ -137,9 +137,9 @@ public final class NotificationsShowcaseController: ObservableObject {
     public let isBundled: Bool
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
     private let sleep: SleepClosure
-    private let appleHost: (any HybridNotificationsHost)?
+    private let appleHost: (any NotificationsProvider)?
     private let simulatedHost: SimulatedNotificationsHost
-    private var activeHost: any HybridNotificationsHost
+    private var activeHost: any NotificationsProvider
     private var nextRequestId: UInt64 = 1
     private var nextEventSeq: Int = 1
     private var scheduledTasks: [String: Task<Void, Never>] = [:]
@@ -160,12 +160,12 @@ public final class NotificationsShowcaseController: ObservableObject {
         )
     }
 
-    /// Creates a controller wired to a caller-supplied `HybridNotificationsHost` for unit tests.
+    /// Creates a controller wired to a caller-supplied `NotificationsProvider` for unit tests.
     public init(
-        host: any HybridNotificationsHost,
+        host: any NotificationsProvider,
         mode: NotificationsBackendMode = .simulated,
         isBundled: Bool = AppleNotificationsHost.isBundled,
-        appleHost: (any HybridNotificationsHost)? = nil,
+        appleHost: (any NotificationsProvider)? = nil,
         simulatedHost: SimulatedNotificationsHost = SimulatedNotificationsHost(),
         sleep: @escaping SleepClosure = { try await Task.sleep(for: $0) }
     ) {
@@ -205,7 +205,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         checkPermission()
     }
 
-    /// Synchronously queries permission via `HybridNotificationsHost.checkPermission`.
+    /// Synchronously queries permission via `NotificationsProvider.checkPermission`.
     public func checkPermission() {
         do {
             permission = try activeHost.checkPermission(surface: surface)
@@ -217,7 +217,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
     }
 
-    /// Requests notification permission asynchronously via `HybridNotificationsHost.requestPermission`.
+    /// Requests notification permission asynchronously via `NotificationsProvider.requestPermission`.
     public func requestPermission(onComplete: (@MainActor () -> Void)? = nil) {
         let reqId = nextRequestId
         nextRequestId += 1
@@ -401,7 +401,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
     }
 
-    /// Cancels all pending delayed notifications and invokes `HybridNotificationsHost.cancelAll`.
+    /// Cancels all pending delayed notifications and invokes `NotificationsProvider.cancelAll`.
     public func cancelAll() {
         cancelScheduledTasksOnly()
         do {

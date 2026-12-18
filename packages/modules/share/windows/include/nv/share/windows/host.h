@@ -12,7 +12,7 @@ namespace nv::share::windows {
 
 /// Windows (`IDataTransferManagerInterop::ShowShareUIForWindow` + `ShellExecuteW` fallback)
 /// Direct-FFI Share host leaf, delegating to the canonical `windows/core.c` pure-C11 core.
-class WindowsShareHost final : public nv::hybrid::HybridShareHost {
+class WindowsShareHost final : public nv::hybrid::ShareProvider {
  public:
   WindowsShareHost();
   ~WindowsShareHost() override;

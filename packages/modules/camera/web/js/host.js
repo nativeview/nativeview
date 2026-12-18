@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `Camera` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_camera::export_camera_web_host!` glue (ADR-018) and type-checked against
- * the generated `HybridCameraHost` (`web_host_js_typecheck`).
+ * the generated `CameraProvider` (`web_host_js_typecheck`).
  *
  * One host serves every surface of the page: sessions belong to the surface that opened them
  * (`0n`: none) and only that surface (or the null surface) may drive them. Arguments arrive
@@ -19,7 +19,7 @@ import * as controls from './controls.js';
 
 /** @typedef {import('../ts/camera_hybrid.generated.js')} Gen */
 /** @typedef {import('../ts/camera_hybrid.generated.js').CreateCameraHost} CreateCameraHost */
-/** @typedef {import('../ts/camera_hybrid.generated.js').HybridCameraHost} HybridCameraHost */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraProvider} CameraProvider */
 /** @typedef {import('../ts/camera_hybrid.generated.js').HybridCameraEvents} Events */
 /** @typedef {import('../ts/camera_hybrid.generated.js').CameraSessionConfig} CameraSessionConfig */
 /** @typedef {import('../ts/camera_hybrid.generated.js').CameraDeviceInfo} CameraDeviceInfo */
@@ -66,7 +66,7 @@ function deviceInfo(id, name) {
   };
 }
 
-/** @implements {HybridCameraHost} */
+/** @implements {CameraProvider} */
 class WebCameraHost {
   /**
    * @param {Events} events

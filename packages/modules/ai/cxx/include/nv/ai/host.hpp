@@ -10,14 +10,14 @@
 
 namespace nv::ai {
 
-/// Pluggable C++ Direct-FFI AI host implementing `nv::hybrid::HybridAiHost` for Windows, Linux,
+/// Pluggable C++ Direct-FFI AI host implementing `nv::hybrid::AiProvider` for Windows, Linux,
 /// and macOS C++ hosts.
 ///
 /// Desktop shells or embedders can register callbacks for `availability`, `capabilities`,
 /// `generateText`, `suggestReplies`, and `cancel`. When no callbacks are installed, the host
 /// reports `AiAvailability::Unavailable` and settles generation/smart-reply requests with
 /// `NV_MOD_UNSUPPORTED` so `AiRouter` falls through cleanly.
-class CallbackAiHost final : public nv::hybrid::HybridAiHost {
+class CallbackAiHost final : public nv::hybrid::AiProvider {
  public:
   using AvailabilityFn = std::function<nv::hybrid::AiAvailability(NvSurfaceToken)>;
   using CapabilitiesFn = std::function<nv::hybrid::AiCapabilities(NvSurfaceToken)>;

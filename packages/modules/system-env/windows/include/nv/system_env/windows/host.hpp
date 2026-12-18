@@ -15,10 +15,10 @@ namespace nv::system_env_win {
 /// Converts a Win32 DPI (`96` = 1.0x) into NV `scaleFactorX100` (`100` = 1.0x).
 [[nodiscard]] uint16_t dpi_to_scale_factor_x100(uint32_t dpi) noexcept;
 
-/// Win32 `HybridSystemEnvHost` sampling Registry theme/accessibility settings, DWM accent color,
+/// Win32 `SystemEnvProvider` sampling Registry theme/accessibility settings, DWM accent color,
 /// window DPI, and user locale, pushing retained `theme_changed`/`locale_changed` snapshots on
 /// `WM_SETTINGCHANGE` and `WM_DPICHANGED`.
-class WinSystemEnvHost final : public nv::hybrid::HybridSystemEnvHost {
+class WinSystemEnvHost final : public nv::hybrid::SystemEnvProvider {
  public:
   explicit WinSystemEnvHost(void* owner_hwnd = nullptr) noexcept : owner_hwnd_(owner_hwnd) {}
   ~WinSystemEnvHost() override { stop_watching(); }

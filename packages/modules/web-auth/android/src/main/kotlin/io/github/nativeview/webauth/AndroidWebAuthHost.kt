@@ -7,7 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridWebAuthHost
+import io.github.nativeview.hybrid.WebAuthProvider
 import io.github.nativeview.hybrid.WebAuthHostBridge
 import io.github.nativeview.hybrid.WebAuthOutcome
 import io.github.nativeview.hybrid.WebAuthRequest
@@ -17,14 +17,14 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Native Android Direct-FFI web-auth leaf implementing [HybridWebAuthHost] on top of
+ * Native Android Direct-FFI web-auth leaf implementing [WebAuthProvider] on top of
  * [NativeWebAuthHost] (pure Android SDK Custom Tabs, zero AndroidX).
  */
 class AndroidWebAuthHost(
     val nativeHost: NativeWebAuthHost,
     activity: Activity? = null,
     mainExecutor: Executor? = null,
-) : HybridWebAuthHost {
+) : WebAuthProvider {
 
     constructor(
         context: Context,

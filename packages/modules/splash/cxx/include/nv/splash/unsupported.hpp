@@ -6,8 +6,8 @@
 
 namespace nv::splash_cxx {
 
-/// `HybridSplashHost` reporting the capability as unsupported.
-class UnsupportedSplashHost final : public nv::hybrid::HybridSplashHost {
+/// `SplashProvider` reporting the capability as unsupported.
+class UnsupportedSplashHost final : public nv::hybrid::SplashProvider {
  public:
   void preventAutoHide(NvSurfaceToken /*surface*/) override {}
 

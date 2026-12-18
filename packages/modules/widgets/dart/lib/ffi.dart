@@ -1,5 +1,5 @@
 /// Native-only `dart:ffi` Widgets Direct-FFI host leaf (`WidgetsHostHostRegistration`,
-/// `HybridWidgetsHostHost`, `emitWidgetsHost*`).
+/// `WidgetsHostProvider`, `emitWidgetsHost*`).
 library;
 
 export 'web.dart';

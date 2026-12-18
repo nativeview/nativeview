@@ -12,7 +12,7 @@ use crate::schema::hybrid::HybridTarget;
 pub enum GeneratedApiKind {
     /// Unified caller client class / struct (`<Pascal>Client`).
     Client,
-    /// Host-implementer protocol / interface (`Hybrid<Pascal>Host`).
+    /// Module provider protocol / interface (`<Pascal>Provider`).
     HostProtocol,
     /// Callable method on a client or host protocol.
     Method,

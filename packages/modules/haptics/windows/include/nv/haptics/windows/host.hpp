@@ -18,10 +18,10 @@ struct WaveformSpec {
 /// Returns the HID Haptic Usage Page 0x0E waveform + intensity for `style`, or `std::nullopt`.
 [[nodiscard]] std::optional<WaveformSpec> waveform_for_style(nv::hybrid::HapticStyle style) noexcept;
 
-/// Windows `HybridHapticsHost` backed by `Windows.Devices.Haptics.SimpleHapticsController`
+/// Windows `HapticsProvider` backed by `Windows.Devices.Haptics.SimpleHapticsController`
 /// (haptic touchpads and Windows Ink haptic pens). Gracefully raises `NV_MOD_UNSUPPORTED` when no
 /// haptic controller is attached or on non-Windows portable test builds.
-class WinHapticsHost final : public nv::hybrid::HybridHapticsHost {
+class WinHapticsHost final : public nv::hybrid::HapticsProvider {
  public:
   WinHapticsHost() = default;
   ~WinHapticsHost() override = default;

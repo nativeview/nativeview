@@ -9,10 +9,10 @@
 
 namespace nv::clipboard_qt {
 
-/// Qt 6 `HybridClipboardHost` backed by `QGuiApplication::clipboard()`.
+/// Qt 6 `ClipboardProvider` backed by `QGuiApplication::clipboard()`.
 /// Calls on Qt's main thread execute inline; off-thread calls (`nv pair`, workers) marshal safely
 /// onto the Qt application thread and abort cleanly with `NV_MOD_CANCELLED` on shutdown or cancel.
-class QtClipboardHost final : public nv::hybrid::HybridClipboardHost {
+class QtClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
   explicit QtClipboardHost(std::shared_ptr<nv::os_modules::UiDispatchGate> gate = nullptr);
   ~QtClipboardHost() override;

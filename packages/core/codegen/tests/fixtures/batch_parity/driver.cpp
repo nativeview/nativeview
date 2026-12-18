@@ -11,7 +11,7 @@ static void print_hex(const char* key, std::span<const uint8_t> b) {
   std::printf("\n");
 }
 
-struct Vault final : nv::hybrid::HybridNoteVaultHost {
+struct Vault final : nv::hybrid::NoteVaultProvider {
   std::map<std::string, std::string> m;
   void putNote(NvSurfaceToken, std::string_view k, std::string_view v) override {
     m[std::string(k)] = std::string(v);

@@ -18,7 +18,7 @@ namespace nv::notifications::apple {
 
 /// Apple (`UNUserNotificationCenter`) Direct-FFI Notifications host leaf, delegating all OS work
 /// to the canonical `NativeViewNotificationsAppleCore` ObjC core.
-class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost {
+class AppleNotificationsHost final : public nv::hybrid::NotificationsProvider {
  public:
   AppleNotificationsHost();
   ~AppleNotificationsHost() override;

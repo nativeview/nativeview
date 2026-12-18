@@ -80,9 +80,10 @@ std::vector<uint8_t> utf8(std::string_view s) {
 }  // namespace
 
 int main() {
+  nv::host::ServiceRegistry::set_default_transport(std::make_shared<LocalStorageTransport>());
+
   // #region quickstart
-  auto transport = std::make_shared<LocalStorageTransport>();
-  nv::hybrid::StorageClient storage(transport);
+  nv::hybrid::StorageClient storage;
 
   const auto key = utf8("session:theme");
   const auto value = utf8("dark");

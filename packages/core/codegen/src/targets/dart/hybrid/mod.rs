@@ -85,9 +85,9 @@ pub fn generate_hybrid_dart_with_api(
                 emit_dart_module_event_class(&mut types_body, &pascal, idx + 1, ev, spec);
             }
             api.push(
-                format!("Hybrid{pascal}Host"),
+                format!("{pascal}Provider"),
                 GeneratedApiKind::HostProtocol,
-                format!("abstract interface class Hybrid{pascal}Host"),
+                format!("abstract class {pascal}Provider"),
                 m.doc.as_deref(),
             );
             if let Some(model) = DirectClientModel::from_module(m, spec) {

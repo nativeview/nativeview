@@ -68,8 +68,8 @@ pub struct DirectClientModel<'a> {
     pub snake: String,
     /// Unified caller client type name (e.g. `"ClipboardClient"`).
     pub client_name: String,
-    /// Host implementer interface/protocol name (e.g. `"HybridClipboardHost"`).
-    pub host_name: String,
+    /// Module provider interface/protocol name (e.g. `"ClipboardProvider"`).
+    pub provider_name: String,
     /// Canonical 32-bit `HostServiceId` / `InterfaceId`.
     pub service_id: u32,
     /// Canonical 64-bit XXH64 schema hash.
@@ -97,7 +97,7 @@ impl<'a> DirectClientModel<'a> {
         let pascal = to_pascal_case(&m.name);
         let snake = to_snake_case(&m.name);
         let client_name = format!("{pascal}Client");
-        let host_name = format!("Hybrid{pascal}Host");
+        let provider_name = format!("{pascal}Provider");
         let methods = m
             .methods
             .iter()
@@ -145,7 +145,7 @@ impl<'a> DirectClientModel<'a> {
             pascal,
             snake,
             client_name,
-            host_name,
+            provider_name,
             service_id: m.interface_id().raw(),
             schema_hash: m.schema_hash(spec),
             has_in_process_host: m.implementation == HybridImpl::Host,

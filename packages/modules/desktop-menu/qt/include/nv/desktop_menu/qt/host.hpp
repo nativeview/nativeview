@@ -15,7 +15,7 @@
 
 namespace nv::desktop_menu {
 
-class QtDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
+class QtDesktopMenuHost final : public nv::hybrid::DesktopMenuProvider {
  public:
   explicit QtDesktopMenuHost(
       NvDirectEventSink event_sink = {nullptr, nullptr},
@@ -32,7 +32,7 @@ class QtDesktopMenuHost final : public nv::hybrid::HybridDesktopMenuHost {
   /// Invalidates event sink and closes active popups, bars, and trays cleanly on Qt main thread.
   void shutdown() noexcept;
 
-  // `HybridDesktopMenuHost` overrides.
+  // `DesktopMenuProvider` overrides.
   nv::hybrid::DesktopMenuCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppMenu(NvSurfaceToken surface, const std::vector<nv::hybrid::MenuItemSpec>& items) override;
   void setWindowMenu(NvSurfaceToken surface, uint32_t surfaceId,

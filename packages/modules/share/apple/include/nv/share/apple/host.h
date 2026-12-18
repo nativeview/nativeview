@@ -15,7 +15,7 @@ namespace nv::share::apple {
 
 /// Apple (macOS `NSSharingServicePicker` / iOS `UIActivityViewController`) Direct-FFI Share host
 /// leaf, delegating OS presentation to the canonical `NativeViewShareAppleCore` ObjC core.
-class AppleShareHost final : public nv::hybrid::HybridShareHost {
+class AppleShareHost final : public nv::hybrid::ShareProvider {
  public:
   AppleShareHost();
   ~AppleShareHost() override;

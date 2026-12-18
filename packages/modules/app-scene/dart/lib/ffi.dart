@@ -1,5 +1,5 @@
 /// Native-only `dart:ffi` App Scene Direct-FFI host leaf (`AppSceneHostRegistration`,
-/// `HybridAppSceneHost`).
+/// `AppSceneProvider`).
 library;
 
 export 'web.dart';

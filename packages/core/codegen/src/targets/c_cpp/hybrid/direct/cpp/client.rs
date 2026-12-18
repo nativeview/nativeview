@@ -1,5 +1,5 @@
 //! Unified C++20/C++23 `<Pascal>Client` emitter over transport (`nv::host::ServiceTransport`,
-//! in-process `Hybrid<Pascal>Host`, or direct C ABI for `impl = "rust"`) using
+//! in-process `<Pascal>Provider`, or direct C ABI for `impl = "rust"`) using
 //! `nv::host::Expected<T, DirectError>` (`std::expected` on C++23) + RAII `EventSubscription` +
 //! structured [`GeneratedApi`] recording.
 
@@ -49,7 +49,7 @@ pub(crate) fn emit_cpp_unified_client(
 ) {
     let pascal = &model.pascal;
     let client = &model.client_name;
-    let host = &model.host_name;
+    let provider = &model.provider_name;
     let svc_const = mod_service_id_const(&model.module.name);
     let hash_const = mod_schema_hash_const(&model.module.name);
 
@@ -66,23 +66,45 @@ pub(crate) fn emit_cpp_unified_client(
         model.module.doc.as_deref(),
     );
 
+    let default_sig = format!("{client}() noexcept");
+    writeln!(out, "  /// Uses the app's registered provider or default runtime transport.");
+    if model.has_in_process_host {
+        writeln!(
+            out,
+            "  {default_sig} : host_(nv::host::ServiceRegistry::provider<{provider}>(kServiceId)), transport_(nv::host::ServiceRegistry::default_transport()) {{}}"
+        );
+    } else {
+        writeln!(
+            out,
+            "  {default_sig} : transport_(nv::host::ServiceRegistry::default_transport()) {{}}"
+        );
+    }
+    writeln!(out);
+    api.push_member(
+        client,
+        client,
+        GeneratedApiKind::Method,
+        default_sig,
+        Some("Uses the app's registered provider or default runtime transport."),
+    );
+
     if model.has_in_process_host {
         let sig = if model.events.is_empty() {
             format!(
-                "explicit {client}(std::shared_ptr<{host}> host, NvSurfaceToken surface = {{0u, 0u}}) noexcept"
+                "explicit {client}(std::shared_ptr<{provider}> provider, NvSurfaceToken surface = {{0u, 0u}}) noexcept"
             )
         } else {
             format!(
-                "explicit {client}(std::shared_ptr<{host}> host, NvSurfaceToken surface = {{0u, 0u}}, std::shared_ptr<nv::host::ServiceTransport> events = nullptr) noexcept"
+                "explicit {client}(std::shared_ptr<{provider}> provider, NvSurfaceToken surface = {{0u, 0u}}, std::shared_ptr<nv::host::ServiceTransport> events = nullptr) noexcept"
             )
         };
-        writeln!(out, "  /// Uses an implementation registered in this app.");
+        writeln!(out, "  /// Uses an explicit in-process provider (tests and custom setups).");
         if model.events.is_empty() {
-            writeln!(out, "  {sig} : host_(std::move(host)), surface_(surface) {{}}");
+            writeln!(out, "  {sig} : host_(std::move(provider)), surface_(surface) {{}}");
         } else {
             writeln!(
                 out,
-                "  {sig} : host_(std::move(host)), surface_(surface), transport_(std::move(events)) {{}}"
+                "  {sig} : host_(std::move(provider)), surface_(surface), transport_(std::move(events)) {{}}"
             );
         }
         writeln!(out);
@@ -91,36 +113,35 @@ pub(crate) fn emit_cpp_unified_client(
             client,
             GeneratedApiKind::Method,
             sig,
-            Some("Uses an implementation registered in this app."),
+            Some("Uses an explicit in-process provider (tests and custom setups)."),
         );
     }
 
     if model.is_rust_impl {
-        let sig = format!("{client}()");
-        writeln!(out, "  /// Connects to the bundled module implementation.");
+        let sig = format!("static {client} direct()");
+        writeln!(out, "  /// Connects directly to the statically linked module implementation.");
+        writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
+        writeln!(out, "  [[nodiscard]] {sig} {{");
+        writeln!(out, "    {client} _c(std::shared_ptr<nv::host::ServiceTransport>{{}});");
+        writeln!(out, "    auto _d = std::make_shared<DirectT>();");
         if model.batch.is_some() {
-            writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
-            writeln!(out, "  {sig} {{");
-            writeln!(out, "    auto _d = std::make_shared<DirectT>();");
-            writeln!(out, "    submit_batch_ = [_d](const {pascal}Batch& b) -> OwnedBatchReplies {{ return _d->submitBatch(b); }};");
-            writeln!(out, "    direct_ = std::move(_d);");
-            writeln!(out, "  }}");
-        } else {
-            writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
-            writeln!(out, "  {sig} : direct_(std::make_shared<DirectT>()) {{}}");
+            writeln!(out, "    _c.submit_batch_ = [_d](const {pascal}Batch& b) -> OwnedBatchReplies {{ return _d->submitBatch(b); }};");
         }
+        writeln!(out, "    _c.direct_ = std::move(_d);");
+        writeln!(out, "    return _c;");
+        writeln!(out, "  }}");
         writeln!(out);
         api.push_member(
             client,
-            client,
+            "direct",
             GeneratedApiKind::Method,
             sig,
-            Some("Connects to the bundled module implementation."),
+            Some("Connects directly to the statically linked module implementation."),
         );
     }
 
     let t_sig = format!("explicit {client}(std::shared_ptr<nv::host::ServiceTransport> transport) noexcept");
-    writeln!(out, "  /// Calls through the Native View runtime.");
+    writeln!(out, "  /// Calls through an explicit transport.");
     writeln!(out, "  {t_sig} : transport_(std::move(transport)) {{}}");
     writeln!(out);
     api.push_member(
@@ -128,7 +149,7 @@ pub(crate) fn emit_cpp_unified_client(
         client,
         GeneratedApiKind::Method,
         t_sig,
-        Some("Calls through the Native View runtime."),
+        Some("Calls through an explicit transport."),
     );
 
     for cm in &model.methods {
@@ -158,7 +179,7 @@ pub(crate) fn emit_cpp_unified_client(
 
     writeln!(out, " private:");
     if model.has_in_process_host {
-        writeln!(out, "  std::shared_ptr<{host}> host_;");
+        writeln!(out, "  std::shared_ptr<{provider}> host_;");
         writeln!(out, "  NvSurfaceToken surface_{{0u, 0u}};");
     }
     if model.is_rust_impl {
@@ -168,7 +189,10 @@ pub(crate) fn emit_cpp_unified_client(
         }
     }
     if (model.has_in_process_host || model.is_rust_impl) && model.methods.iter().any(|m| m.is_async) {
-        writeln!(out, "  mutable std::atomic<uint64_t> next_req_id_{{1u}};");
+        writeln!(out, "  static uint64_t next_request_id() noexcept {{");
+        writeln!(out, "    static std::atomic<uint64_t> counter{{1u}};");
+        writeln!(out, "    return counter.fetch_add(1u, std::memory_order_relaxed);");
+        writeln!(out, "  }}");
     }
     writeln!(out, "  std::shared_ptr<nv::host::ServiceTransport> transport_;");
     writeln!(out, "}};");
@@ -203,7 +227,7 @@ fn emit_cpp_client_method(
     if model.has_in_process_host {
         writeln!(out, "    if (host_) {{");
         if cm.is_async {
-            writeln!(out, "      const uint64_t _req_id = next_req_id_.fetch_add(1u, std::memory_order_relaxed);");
+            writeln!(out, "      const uint64_t _req_id = next_request_id();");
             let mut args = vec!["surface_".to_owned(), "_req_id".to_owned()];
             for p in &cm.spec.params {
                 args.push(cpp_snake_ident(&p.name));
@@ -238,7 +262,7 @@ fn emit_cpp_client_method(
     if model.is_rust_impl {
         writeln!(out, "    if (direct_) {{");
         if cm.is_async {
-            writeln!(out, "      const uint64_t _req_id = next_req_id_.fetch_add(1u, std::memory_order_relaxed);");
+            writeln!(out, "      const uint64_t _req_id = next_request_id();");
             let mut args = vec!["_req_id".to_owned()];
             for p in &cm.spec.params {
                 args.push(cpp_snake_ident(&p.name));

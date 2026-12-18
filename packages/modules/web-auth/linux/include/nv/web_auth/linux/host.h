@@ -13,7 +13,7 @@ namespace nv::web_auth::linux_host {
 
 /// Linux (RFC 8252 ephemeral TCP loopback + GIO/xdg-open) Direct-FFI WebAuth host leaf,
 /// delegating all socket and launcher work to the canonical `linux/core.c` pure-C11 core.
-class LinuxWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
+class LinuxWebAuthHost final : public nv::hybrid::WebAuthProvider {
  public:
   LinuxWebAuthHost();
   ~LinuxWebAuthHost() override;

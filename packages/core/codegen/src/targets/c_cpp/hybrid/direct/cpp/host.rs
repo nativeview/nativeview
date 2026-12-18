@@ -1,4 +1,4 @@
-//! C++20 Direct-First `impl = "host"` emitter: abstract `Hybrid<Pascal>Host` + RAII
+//! C++20 Direct-First `impl = "host"` emitter: abstract `<Pascal>Provider` + RAII
 //! `<Pascal>HostRegistration` filling `NvMod<Pascal>HostOps` with `static extern "C"` thunks
 //! and typed `push<Event>()` helpers (never naming any member `emit` so Qt `-Demit=` compiles).
 
@@ -33,9 +33,9 @@ pub(crate) fn emit_cpp_direct_host(
     let hash_const = mod_schema_hash_const(&m.name);
     let has_async = m.methods.iter().any(|mt| mt.is_async);
 
-    writeln!(out, "class Hybrid{pascal}Host {{");
+    writeln!(out, "class {pascal}Provider {{");
     writeln!(out, " public:");
-    writeln!(out, "  virtual ~Hybrid{pascal}Host() = default;");
+    writeln!(out, "  virtual ~{pascal}Provider() = default;");
     for method in &m.methods {
         if method.is_async {
             writeln!(out, "  virtual {} = 0;", cpp_direct_async_sig(method, true));
@@ -65,7 +65,7 @@ pub(crate) fn emit_cpp_direct_host(
 
     writeln!(out, "class {pascal}HostRegistration final {{");
     writeln!(out, " public:");
-    writeln!(out, "  explicit {pascal}HostRegistration(Hybrid{pascal}Host& host) noexcept : ops_{{}} {{");
+    writeln!(out, "  explicit {pascal}HostRegistration({pascal}Provider& host) noexcept : ops_{{}} {{");
     writeln!(out, "    ops_.abi_version = NV_DIRECT_ABI_VERSION;");
     writeln!(out, "    ops_.struct_size = static_cast<uint32_t>(sizeof({ops}));");
     writeln!(out, "    ops_.interface_id = {svc_const};");
@@ -177,13 +177,13 @@ pub(crate) fn emit_cpp_direct_host(
     if m.surface_scoped {
         writeln!(out, "  static void thunk_on_surface_teardown(void* host_ctx, NvSurfaceToken surface) noexcept {{");
         writeln!(out, "    if (!host_ctx) return;");
-        writeln!(out, "    try {{ static_cast<Hybrid{pascal}Host*>(host_ctx)->onSurfaceTeardown(nv::host::canonicalize_surface_token(surface)); }} catch (...) {{}}");
+        writeln!(out, "    try {{ static_cast<{pascal}Provider*>(host_ctx)->onSurfaceTeardown(nv::host::canonicalize_surface_token(surface)); }} catch (...) {{}}");
         writeln!(out, "  }}");
     }
     if has_async {
         writeln!(out, "  static void thunk_cancel(void* host_ctx, NvSurfaceToken surface, uint64_t request_id) noexcept {{");
         writeln!(out, "    if (!host_ctx) return;");
-        writeln!(out, "    try {{ static_cast<Hybrid{pascal}Host*>(host_ctx)->cancel(nv::host::canonicalize_surface_token(surface), request_id); }} catch (...) {{}}");
+        writeln!(out, "    try {{ static_cast<{pascal}Provider*>(host_ctx)->cancel(nv::host::canonicalize_surface_token(surface), request_id); }} catch (...) {{}}");
         writeln!(out, "  }}");
     }
     if let Some(ref b) = batch {
@@ -334,10 +334,10 @@ fn emit_cpp_host_thunk(
             writeln!(out, "      }};");
         }
         call_args.push("std::move(_cb)".to_owned());
-        writeln!(out, "      static_cast<Hybrid{pascal}Host*>(host_ctx)->{mname}({});", call_args.join(", "));
+        writeln!(out, "      static_cast<{pascal}Provider*>(host_ctx)->{mname}({});", call_args.join(", "));
         writeln!(out, "      return NV_MOD_OK;");
     } else {
-        let call = format!("static_cast<Hybrid{pascal}Host*>(host_ctx)->{mname}({})", call_args.join(", "));
+        let call = format!("static_cast<{pascal}Provider*>(host_ctx)->{mname}({})", call_args.join(", "));
         match &ret.ok {
             DirectOkKind::Void => {
                 writeln!(out, "      {call};");

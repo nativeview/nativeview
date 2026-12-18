@@ -45,7 +45,7 @@ private func appleRegisterCallback(
 ///
 /// Remote push needs the application delegate to forward its callbacks through
 /// ``NvApplePushDelegateBridge``.
-public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
+public final class AppleNotificationsHost: NotificationsProvider, Sendable {
     private let rawHandle: NvOpaqueHandle
     private let eventQueue: AppleNotificationsEventQueue
     private let eventQueueCtx: NvOpaqueHandle

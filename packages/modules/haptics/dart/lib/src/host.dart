@@ -1,4 +1,4 @@
-/// Dart Direct-First Hybrid FFI Haptics host leaf (`HybridHapticsHost`).
+/// Dart Direct-First Hybrid FFI Haptics host leaf (`HapticsProvider`).
 library;
 
 import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
@@ -6,8 +6,8 @@ import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'adapter.dart';
 import 'haptics_hybrid.generated.dart';
 
-/// Dart Direct-FFI [HybridHapticsHost] delegating to a platform [HapticsPlatformAdapter].
-final class DartHapticsHost extends HybridHapticsHost {
+/// Dart Direct-FFI [HapticsProvider] delegating to a platform [HapticsPlatformAdapter].
+final class DartHapticsHost extends HapticsProvider {
   DartHapticsHost({HapticsPlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedHapticsAdapter();
 

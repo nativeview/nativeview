@@ -134,7 +134,7 @@ private final class DirectEventSinkBridge: NvServiceTransport, @unchecked Sendab
     }
 }
 
-/// Main-actor controller wiring `HybridSystemEnvHost` (`AppleSystemEnvHost` by default)
+/// Main-actor controller wiring `SystemEnvProvider` (`AppleSystemEnvHost` by default)
 /// to live OS theme/locale queries, interactive simulation overrides, and retained wire events.
 @MainActor
 public final class SystemEnvShowcaseController: ObservableObject {
@@ -172,7 +172,7 @@ public final class SystemEnvShowcaseController: ObservableObject {
     /// Generated `SystemEnvClient` handling direct reads and live `themeChanged`/`localeChanged` streams.
     public let client: SystemEnvClient
 
-    private nonisolated let host: any HybridSystemEnvHost
+    private nonisolated let host: any SystemEnvProvider
     private nonisolated let sinkBridge = DirectEventSinkBridge()
     private var streamTasks: [Task<Void, Never>] = []
     private var nextEventId: Int = 1
@@ -199,13 +199,13 @@ public final class SystemEnvShowcaseController: ObservableObject {
     }
 
     public init(
-        host: any HybridSystemEnvHost = AppleSystemEnvHost(),
+        host: any SystemEnvProvider = AppleSystemEnvHost(),
         surface: NvSurfaceToken = NvSurfaceToken(surface_id: 1, reload_gen: 1),
         autoObserve: Bool = true
     ) {
         self.host = host
         self.surface = surface
-        self.client = SystemEnvClient(host: host, surface: surface, events: sinkBridge)
+        self.client = SystemEnvClient(provider: host, surface: surface, events: sinkBridge)
         self.hostDescription = host is AppleSystemEnvHost
             ? "SystemEnvClient -> AppleSystemEnvHost"
             : "SystemEnvClient -> \(type(of: host))"

@@ -28,7 +28,7 @@ typedef _StartLiveActivityDart = int Function(
   ffi.Pointer<ffi.Void>,
 );
 
-final class _FakeWidgetsHost implements HybridWidgetsHostHost {
+final class _FakeWidgetsHost implements WidgetsHostProvider {
   final List<String?> reloadedKinds = <String?>[];
   final List<ActiveWidgetInfo> widgets = <ActiveWidgetInfo>[
     const ActiveWidgetInfo(

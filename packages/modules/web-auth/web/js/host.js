@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `WebAuth` hybrid module (`impl = "host"`), bound to Rust by
  * `nativeview_web_auth::export_web_auth_web_host!` and type-checked against the generated
- * `HybridWebAuthHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
+ * `WebAuthProvider` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  *
  * Opens a real OAuth popup window (`window.open`), accepts callbacks ONLY from non-opaque
  * same-origin `window.postMessage` (verified against `event.source === popup`) or same-origin
@@ -13,7 +13,7 @@
 
 import { NvWebAuthPolicy } from './nv_web_auth_policy.generated.js';
 
-/** @typedef {import('../ts/web_auth_hybrid.generated.js').HybridWebAuthHost} HybridWebAuthHost */
+/** @typedef {import('../ts/web_auth_hybrid.generated.js').WebAuthProvider} WebAuthProvider */
 /** @typedef {import('../ts/web_auth_hybrid.generated.js').WebAuthOutcome} WebAuthOutcome */
 /** @typedef {import('../ts/web_auth_hybrid.generated.js').WebAuthRequest} WebAuthRequest */
 /** @typedef {import('../ts/web_auth_hybrid.generated.js').WebAuthResult} WebAuthResult */
@@ -264,7 +264,7 @@ function getWindow() {
  * }} ActiveSession
  */
 
-/** @implements {HybridWebAuthHost} */
+/** @implements {WebAuthProvider} */
 class WebWebAuthHost {
   /**
    * @param {undefined} _events

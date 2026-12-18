@@ -2,7 +2,7 @@
 //! the generated `export_camera_web_host!` binding (ADR-018) over `js/host.js` (+ `session.js`,
 //! `capture.js`, `controls.js`, `previews.js`), whose `getUserMedia` sessions, `ImageCapture` /
 //! canvas stills, `MediaRecorder` recordings, `applyConstraints` controls and preview binding
-//! implement `HybridCameraHost`; and the
+//! implement `CameraProvider`; and the
 //! [`CameraWebSystem`] DOM / SSR adapter of `CameraPreviewTable`.
 //!
 //! [`WebCamera`] is `WebCameraHost` on `wasm32` and the shared in-memory

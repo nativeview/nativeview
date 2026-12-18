@@ -93,8 +93,9 @@ class DemoCameraTransport implements NvServiceTransport {
 }
 
 async function main(): Promise<void> {
+  _nv.NvServiceRegistry.setDefaultTransport(new DemoCameraTransport());
   // #region quickstart
-  const camera = CameraClient.fromTransport(new DemoCameraTransport());
+  const camera = new CameraClient();
   const caps = camera.capabilities();
   const devices = camera.listDevices();
   if (!caps.hasCamera || devices.length === 0) throw new Error('expected camera');

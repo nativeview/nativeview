@@ -1,6 +1,6 @@
 //! Dart (`dart:ffi`) Direct-First `impl = "host"` emitter:
 //! - Emits `NvMod<Pascal>HostOps extends ffi.Struct` (matching C11/Rust 24-byte header + ops)
-//! - Emits `abstract class Hybrid<Pascal>Host` & isolate-bound `<Pascal>HostRegistration`
+//! - Emits `abstract class <Pascal>Provider` & isolate-bound `<Pascal>HostRegistration`
 //!   using `NativeCallable.isolateLocal`, non-null `hostCtx` pinning for `DirectHostRegistry` /
 //!   `DirectAsyncSlab`, RAII-safe `close()` (cancels/settles in-flight async ops and unregisters
 //!   before closing callables and freeing ops), and full slice/enum/option/error validation.
@@ -133,7 +133,7 @@ pub(crate) fn emit_dart_direct_host_module(
     writeln!(out, "}}");
     writeln!(out);
 
-    writeln!(out, "abstract class Hybrid{pascal}Host {{");
+    writeln!(out, "abstract class {pascal}Provider {{");
     for method in &m.methods {
         if method.optional {
             writeln!(
@@ -160,7 +160,7 @@ pub(crate) fn emit_dart_direct_host_module(
 
     writeln!(
         out,
-        "/// Isolate-bound registration of a Dart [Hybrid{pascal}Host] into `NvMod{pascal}HostOps`."
+        "/// Isolate-bound registration of a Dart [{pascal}Provider] into `NvMod{pascal}HostOps`."
     );
     writeln!(out, "///");
     writeln!(
@@ -192,7 +192,7 @@ pub(crate) fn emit_dart_direct_host_module(
     writeln!(out, "  static const Key64 schemaHash = {};", dart_key64_const(m.schema_hash(spec)));
     writeln!(out);
     writeln!(out, "  final Isolate _ownerIsolate = Isolate.current;");
-    writeln!(out, "  final Hybrid{pascal}Host _impl;");
+    writeln!(out, "  final {pascal}Provider _impl;");
     writeln!(out, "  final ffi.Pointer<NvMod{pascal}HostOps> _ops;");
     for (idx, method) in m.methods.iter().enumerate() {
         let mp = to_pascal_case(&method.name);

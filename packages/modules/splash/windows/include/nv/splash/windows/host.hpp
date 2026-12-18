@@ -6,8 +6,8 @@
 
 namespace nv::splash::windows {
 
-/// Windows `HybridSplashHost` delegating to the canonical pure-C11 `windows/core.c`.
-class WindowsSplashHost final : public nv::hybrid::HybridSplashHost {
+/// Windows `SplashProvider` delegating to the canonical pure-C11 `windows/core.c`.
+class WindowsSplashHost final : public nv::hybrid::SplashProvider {
  public:
   WindowsSplashHost();
   ~WindowsSplashHost() override;

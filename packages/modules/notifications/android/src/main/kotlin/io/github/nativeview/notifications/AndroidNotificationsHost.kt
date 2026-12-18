@@ -8,7 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ForegroundPresentation
-import io.github.nativeview.hybrid.HybridNotificationsHost
+import io.github.nativeview.hybrid.NotificationsProvider
 import io.github.nativeview.hybrid.LiveSurfaceKind
 import io.github.nativeview.hybrid.NotificationChannelSpec
 import io.github.nativeview.hybrid.NotificationEventKind
@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Native Android Direct-FFI notifications leaf implementing [HybridNotificationsHost] on top of
+ * Native Android Direct-FFI notifications leaf implementing [NotificationsProvider] on top of
  * [NativeNotificationsHost] (`NotificationManager`, `NotificationChannel`, `AlarmManager`,
  * `RemoteInput`, and a pluggable [PushTokenProvider]).
  *
@@ -41,7 +41,7 @@ class AndroidNotificationsHost(
     val nativeHost: NativeNotificationsHost,
     activity: Activity? = null,
     mainExecutor: Executor? = null,
-) : HybridNotificationsHost {
+) : NotificationsProvider {
 
     constructor(
         context: Context,

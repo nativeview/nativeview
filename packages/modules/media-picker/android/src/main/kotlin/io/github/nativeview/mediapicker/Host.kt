@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import io.github.nativeview.hybrid.EmbeddedPickerOptions
-import io.github.nativeview.hybrid.HybridMediaPickerHost
+import io.github.nativeview.hybrid.MediaPickerProvider
 import io.github.nativeview.hybrid.MediaKind
 import io.github.nativeview.hybrid.MediaPickerCapabilities
 import io.github.nativeview.hybrid.MediaPickerOptions
@@ -14,7 +14,7 @@ import io.github.nativeview.hybrid.SystemCaptureOptions
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Android Direct-FFI `media-picker` host implementing [HybridMediaPickerHost]:
+ * Android Direct-FFI `media-picker` host implementing [MediaPickerProvider]:
  * - Tier 1 modal zero-permission photo picker (`MediaStore.ACTION_PICK_IMAGES`) & system camera
  *   capture (`MediaStore.ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE`).
  * - Tier 2 Android 14+/15+ embedded inline photo picker (`EmbeddedPhotoPickerRegistry`).
@@ -27,7 +27,7 @@ class AndroidMediaPickerHost(
     private val launchForResult: ((Intent, (resultCode: Int, data: Intent?) -> Unit) -> Unit)? = null,
     private val createCaptureOutputUri: ((mode: Int) -> Uri?)? = null,
     val embeddedRegistry: EmbeddedPhotoPickerRegistry? = null,
-) : HybridMediaPickerHost {
+) : MediaPickerProvider {
 
     private val sessionOwners = ConcurrentHashMap<Int, Long>()
 

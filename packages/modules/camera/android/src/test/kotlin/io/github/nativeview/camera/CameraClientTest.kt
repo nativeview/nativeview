@@ -1,5 +1,6 @@
 package io.github.nativeview.camera
 
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraCapabilities
@@ -13,6 +14,10 @@ import io.github.nativeview.hybrid.CameraSessionState
 import io.github.nativeview.hybrid.CameraSessionStateChangedEvent
 import io.github.nativeview.hybrid.CapturedPhoto
 import io.github.nativeview.hybrid.PhotoCaptureOptions
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -142,7 +147,7 @@ private class StubCameraTransport : NvTransport {
 
 class CameraClientTest {
     @Test
-    fun cameraClientOverTransportRoundTripsSessionPhotoEventsAndErrors() {
+    fun cameraClientOverTransportRoundTripsSessionPhotoEventsAndErrors() = runBlocking {
         val tx = StubCameraTransport()
         CameraClient(tx).use { client ->
             val caps = client.capabilities()
@@ -154,38 +159,38 @@ class CameraClientTest {
             assertEquals("stub-back", devices[0].id)
 
             var seenState: CameraSessionState? = null
-            val sub = client.sessionStateChangedEvents().subscribe { ev -> seenState = ev.state }
+            val subJob = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                client.sessionStateChanged.collect { ev -> seenState = ev.state }
+            }
             try {
-                val sid = runSuspendBlocking {
-                    client.openSession(
-                        CameraSessionConfig(
-                            deviceId = "stub-back",
-                            position = CameraPosition.Back,
-                            lensKind = CameraLensKind.Wide,
-                            enablePhoto = true,
-                            active = true,
-                        ),
-                    )
-                }
+                val sid = client.openSession(
+                    CameraSessionConfig(
+                        deviceId = "stub-back",
+                        position = CameraPosition.Back,
+                        lensKind = CameraLensKind.Wide,
+                        enablePhoto = true,
+                        active = true,
+                    ),
+                )
                 assertEquals(7, sid)
                 assertEquals(CameraSessionState.Active, seenState)
 
-                val photo = runSuspendBlocking { client.takePhoto(sid, PhotoCaptureOptions()) }
+                val photo = client.takePhoto(sid, PhotoCaptureOptions())
                 assertEquals(1920, photo.width)
                 assertEquals(1080, photo.height)
                 assertEquals("/tmp/kotlin_cam.jpg", photo.filePath)
 
-                val bad = runSuspendBlocking {
-                    client.openSessionResult(CameraSessionConfig(deviceId = "missing"))
+                val bad = runCatching {
+                    client.openSession(CameraSessionConfig(deviceId = "missing"))
                 }
                 assertTrue(bad.isFailure)
-                val err = bad.exceptionOrNull() as WireCodec.DirectException
+                val err = bad.exceptionOrNull() as DirectException
                 assertEquals(WireCodec.ModStatus.NOT_FOUND.code, err.statusCode())
 
                 client.closeSession(sid)
                 assertEquals(listOf(7), tx.closedSessions)
             } finally {
-                sub.close()
+                subJob.cancel()
             }
         }
     }

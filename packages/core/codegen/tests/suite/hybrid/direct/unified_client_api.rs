@@ -132,31 +132,46 @@ fn clipboard_emits_unified_client_and_generated_api_for_all_five_languages() {
         );
 
         // Ergonomic & soundness regression assertions (Findings 9, 10, 11, 17, 20, 21).
+        assert!(
+            !combined_src.contains("HybridClipboardHost"),
+            "{lang_slug}: internal HybridClipboardHost name must not leak into generated API"
+        );
         match target {
             HybridTarget::Swift => {
+                assert!(combined_src.contains("public protocol ClipboardProvider: AnyObject, Sendable"));
+                assert!(combined_src.contains("public init() {"));
                 assert!(combined_src.contains("public func writeText(_ text: String) throws"));
-                assert!(combined_src.contains("public init(host: any HybridClipboardHost"));
+                assert!(combined_src.contains("public init(provider: any ClipboardProvider"));
                 assert!(combined_src.contains("public static let methodReadText: UInt32"));
                 assert!(combined_src.contains("_cancelState"), "Swift in-process async must guard pre-cancel race");
                 assert!(!combined_src.contains("init(inProcess"));
             }
             HybridTarget::Kotlin => {
+                assert!(combined_src.contains("interface ClipboardProvider"));
+                assert!(combined_src.contains("constructor() : this("));
                 assert!(combined_src.contains("suspendCancellableCoroutine"));
                 assert!(!combined_src.contains("readTextResult("), "duplicate *Result() wrappers must be removed");
                 assert!(combined_src.contains("WireCodec.decodeOptRawStr("));
                 assert!(!combined_src.contains("`InvalidArg`"), "Rust doc jargon must be sanitized");
             }
             HybridTarget::Dart => {
+                assert!(combined_src.contains("abstract class ClipboardProvider"));
+                assert!(combined_src.contains("factory ClipboardClient() =>"));
                 assert!(combined_src.contains("static const int methodReadText ="));
                 assert!(combined_src.contains("const RichClipboardPayload({this.plainText, this.html, this.rtf, });"));
                 assert!(combined_src.contains("nvDecodeOptRawStr(_reply)"));
             }
             HybridTarget::Cpp => {
+                assert!(combined_src.contains("class ClipboardProvider"));
+                assert!(combined_src.contains("ClipboardClient() noexcept :"));
                 assert!(combined_src.contains("write_text(std::string_view text) const"));
                 assert!(combined_src.contains("nv::host::decode_opt_raw_str(_reply, _s)"));
                 assert!(!combined_src.contains("`InvalidArg`"));
             }
             HybridTarget::TypeScript => {
+                assert!(combined_src.contains("export interface ClipboardProvider"));
+                assert!(combined_src.contains("constructor() {"));
+                assert!(combined_src.contains("static fromProvider(provider: ClipboardProvider)"));
                 assert!(!combined_src.contains("nvCallOptions"), "TS async options param must be `options`");
                 assert!(combined_src.contains("_nv.decodeOptRawStr(_reply)"));
             }

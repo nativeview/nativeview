@@ -55,8 +55,8 @@ final class SystemEnvEventEntry {
   final bool retained;
 }
 
-final class _ProviderInProcessHost implements nv.SystemEnvInProcessHost {
-  _ProviderInProcessHost(this._provider);
+final class _ProviderLocalProvider implements nv.SystemEnvLocalProvider {
+  _ProviderLocalProvider(this._provider);
   final FlutterSystemEnvProvider _provider;
   @override
   nv.RawThemeSnapshot getTheme() => _provider.readTheme();
@@ -131,7 +131,7 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   })  : _provider = provider ?? FlutterSystemEnvProvider(),
         _themeListener = onThemeChanged,
         _localeListener = onLocaleChanged {
-    _client = nv.SystemEnvClient.inProcess(_ProviderInProcessHost(_provider), events: _eventTransport);
+    _client = nv.SystemEnvClient.inProcess(_ProviderLocalProvider(_provider), events: _eventTransport);
     _themeSub = _client.themeChanged.listen((ev) {
       _themeEventCount += 1;
       _lastError = null;

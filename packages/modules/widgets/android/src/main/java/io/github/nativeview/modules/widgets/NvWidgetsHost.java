@@ -19,7 +19,7 @@ import java.util.Objects;
  * host capability ({@code interface_id = 0x001D}, {@code packages/modules/widgets/src/spec.rs}).
  *
  * <p>Routes Direct-FFI registration and wire dispatch through generated C++
- * {@code nv::hybrid::HybridWidgetsHostHost} ({@code jni/Host.cpp}) with zero
+ * {@code nv::hybrid::WidgetsHostProvider} ({@code jni/Host.cpp}) with zero
  * hand-maintained wire thunks in Java.
  */
 public final class NvWidgetsHost {
@@ -231,7 +231,7 @@ public final class NvWidgetsHost {
         return liveUpdateManager.activeLiveActivities();
     }
 
-    // ---- JNI bridge to Host.cpp (generated HybridWidgetsHostHost) -----------------
+    // ---- JNI bridge to Host.cpp (generated WidgetsHostProvider) -----------------
 
     public static native int nativeRegisterHost();
 
@@ -257,7 +257,7 @@ public final class NvWidgetsHost {
         }
     }
 
-    /** Flat 4-tuple array {@code [kind, familyStr, instanceId, configIdOrNull, ...]} read by C++ {@code HybridWidgetsHostHost}. */
+    /** Flat 4-tuple array {@code [kind, familyStr, instanceId, configIdOrNull, ...]} read by C++ {@code WidgetsHostProvider}. */
     static String[] activeWidgetsFromNative(long surfaceToken) {
         final NvWidgetsHost host = registeredHost;
         if (host == null) return null;

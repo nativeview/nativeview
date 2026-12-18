@@ -10,7 +10,7 @@ import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.View
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridSystemEnvHost
+import io.github.nativeview.hybrid.SystemEnvProvider
 import io.github.nativeview.hybrid.LocaleSnapshot
 import io.github.nativeview.hybrid.RawColorScheme
 import io.github.nativeview.hybrid.RawContrastLevel
@@ -29,7 +29,7 @@ class AndroidSystemEnvHost(
     private val context: Context,
     private val themeEmitter: ((Long, RawThemeSnapshot) -> Int)? = null,
     private val localeEmitter: ((Long, LocaleSnapshot) -> Int)? = null,
-) : HybridSystemEnvHost {
+) : SystemEnvProvider {
     @Volatile private var eventSinkFnPtr: Long = 0L
 
     fun attachEventSink(sinkFnPtr: Long) {

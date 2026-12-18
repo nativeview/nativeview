@@ -125,7 +125,7 @@ class JavaShareBridge {
 
 using SharePending = nv::host::jni::PendingRequests<nv::hybrid::ShareResult, nv::host::CancelTracker>;
 
-class AndroidJavaShareHost final : public nv::hybrid::HybridShareHost {
+class AndroidJavaShareHost final : public nv::hybrid::ShareProvider {
  public:
   bool canShare(NvSurfaceToken /*surface*/) override {
     const int32_t rc = java.can_share();

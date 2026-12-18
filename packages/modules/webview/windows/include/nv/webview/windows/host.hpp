@@ -34,7 +34,7 @@ void detach_session_hwnd(const std::shared_ptr<WinWebViewRegistry>& registry, ui
                          void* host_hwnd) noexcept;
 
 /// Windows Direct-FFI WebView host (`interface_id = 0x001B`, `surface_scoped = true`).
-class WinWebViewHost final : public nv::hybrid::HybridWebViewHost {
+class WinWebViewHost final : public nv::hybrid::WebViewProvider {
  public:
   WinWebViewHost();
   explicit WinWebViewHost(std::shared_ptr<WinWebViewRegistry> registry);

@@ -5,7 +5,7 @@
 namespace nv::media_picker::apple {
 
 /// Shared Apple Direct-FFI `media-picker` host leaf delegating to `nv_media_picker_apple_core`.
-class AppleMediaPickerHost final : public nv::hybrid::HybridMediaPickerHost {
+class AppleMediaPickerHost final : public nv::hybrid::MediaPickerProvider {
  public:
   AppleMediaPickerHost() = default;
   ~AppleMediaPickerHost() override = default;

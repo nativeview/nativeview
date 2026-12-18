@@ -1,5 +1,5 @@
 //! Unified TypeScript `<Pascal>Client` emitter over transport (`NvServiceTransport`, in-process
-//! `Hybrid<Pascal>Host`, or zero-copy WASM exports for `impl = "rust"`) + structured
+//! `<Pascal>Provider`, or zero-copy WASM exports for `impl = "rust"`) + structured
 //! [`GeneratedApi`] recording. Replaces and merges `<Pascal>DirectWasmClient` for every
 //! `binding = "direct"` module regardless of `impl`.
 
@@ -74,7 +74,7 @@ pub(crate) fn emit_ts_unified_client(
     }
     let pascal = &model.pascal;
     let client = &model.client_name;
-    let host = &model.host_name;
+    let provider = &model.provider_name;
     let svc_const = mod_service_id_const(&model.module.name);
     let hash_const = mod_schema_hash_const(&model.module.name);
 
@@ -104,74 +104,74 @@ pub(crate) fn emit_ts_unified_client(
     );
 
     if model.has_in_process_host {
-        writeln!(out, "  private readonly _host: {host} | null;");
+        writeln!(out, "  private _host: {provider} | null;");
         if model.module.surface_scoped {
-            writeln!(out, "  private readonly _surface: bigint;");
+            writeln!(out, "  private _surface: bigint;");
         }
         if model.methods.iter().any(|m| m.is_async) {
             writeln!(out, "  private _nextReqId = 1;");
         }
     }
     if model.is_rust_impl {
-        writeln!(out, "  private readonly _wasm: _Nv{pascal}WasmBackend | null;");
+        writeln!(out, "  private _wasm: _Nv{pascal}WasmBackend | null;");
     }
-    writeln!(out, "  private readonly _transport: NvServiceTransport | null;");
+    writeln!(out, "  private _transport: NvServiceTransport | null;");
     writeln!(out);
 
-    // Private constructor backing static factories
-    let mut ctor_params = vec!["transport: NvServiceTransport | null".to_owned()];
+    writeln!(out, "  /** Uses the app's registered provider or default runtime transport. */");
+    writeln!(out, "  constructor() {{");
+    writeln!(out, "    this._transport = _nv.NvServiceRegistry.defaultTransport();");
     if model.has_in_process_host {
-        ctor_params.push(format!("host: {host} | null"));
+        writeln!(
+            out,
+            "    this._host = _nv.NvServiceRegistry.provider<{provider}>({client}.SERVICE_ID);"
+        );
         if model.module.surface_scoped {
-            ctor_params.push("surface = 0n".to_owned());
+            writeln!(out, "    this._surface = 0n;");
         }
     }
     if model.is_rust_impl {
-        ctor_params.push(format!("wasm: _Nv{pascal}WasmBackend | null"));
-    }
-    writeln!(out, "  private constructor({}) {{", ctor_params.join(", "));
-    writeln!(out, "    this._transport = transport;");
-    if model.has_in_process_host {
-        writeln!(out, "    this._host = host;");
-        if model.module.surface_scoped {
-            writeln!(out, "    this._surface = surface;");
-        }
-    }
-    if model.is_rust_impl {
-        writeln!(out, "    this._wasm = wasm;");
+        writeln!(out, "    this._wasm = null;");
     }
     writeln!(out, "  }}");
     writeln!(out);
+    api.push_member(
+        client,
+        "constructor",
+        GeneratedApiKind::Method,
+        "constructor()".to_owned(),
+        Some("Uses the app's registered provider or default runtime transport."),
+    );
 
     if model.has_in_process_host {
         let has_events = !model.events.is_empty();
         let sig = match (model.module.surface_scoped, has_events) {
             (true, true) => format!(
-                "static fromHost(host: {host}, surface = 0n, events: NvServiceTransport | null = null): {client}"
+                "static fromProvider(provider: {provider}, surface = 0n, events: NvServiceTransport | null = null): {client}"
             ),
-            (true, false) => format!("static fromHost(host: {host}, surface = 0n): {client}"),
+            (true, false) => format!("static fromProvider(provider: {provider}, surface = 0n): {client}"),
             (false, true) => format!(
-                "static fromHost(host: {host}, events: NvServiceTransport | null = null): {client}"
+                "static fromProvider(provider: {provider}, events: NvServiceTransport | null = null): {client}"
             ),
-            (false, false) => format!("static fromHost(host: {host}): {client}"),
+            (false, false) => format!("static fromProvider(provider: {provider}): {client}"),
         };
-        writeln!(out, "  /** Uses an implementation registered in this app. */");
+        writeln!(out, "  /** Uses an explicit in-process provider (tests and custom setups). */");
         writeln!(out, "  {sig} {{");
-        let args = match (model.module.surface_scoped, has_events) {
-            (true, true) => "events, host, surface",
-            (true, false) => "null, host, surface",
-            (false, true) => "events, host",
-            (false, false) => "null, host",
-        };
-        writeln!(out, "    return new {client}({args});");
+        writeln!(out, "    const _c = new {client}();");
+        writeln!(out, "    _c._host = provider;");
+        writeln!(out, "    _c._transport = {};", if has_events { "events" } else { "null" });
+        if model.module.surface_scoped {
+            writeln!(out, "    _c._surface = surface;");
+        }
+        writeln!(out, "    return _c;");
         writeln!(out, "  }}");
         writeln!(out);
         api.push_member(
             client,
-            "fromHost",
+            "fromProvider",
             GeneratedApiKind::Method,
             sig,
-            Some("Uses an implementation registered in this app."),
+            Some("Uses an explicit in-process provider (tests and custom setups)."),
         );
     }
 
@@ -182,7 +182,10 @@ pub(crate) fn emit_ts_unified_client(
         );
         writeln!(out, "  /** Connects to the WebAssembly module instance. */");
         writeln!(out, "  {sig} {{");
-        writeln!(out, "    return new {client}(null, new _Nv{pascal}WasmBackend(wasm, host));");
+        writeln!(out, "    const _c = new {client}();");
+        writeln!(out, "    _c._transport = null;");
+        writeln!(out, "    _c._wasm = new _Nv{pascal}WasmBackend(wasm, host);");
+        writeln!(out, "    return _c;");
         writeln!(out, "  }}");
         writeln!(out);
         api.push_member(
@@ -195,15 +198,20 @@ pub(crate) fn emit_ts_unified_client(
     }
 
     let transport_sig = format!("static fromTransport(transport: NvServiceTransport): {client}");
-    writeln!(out, "  /** Calls through the Native View runtime. */");
+    writeln!(out, "  /** Calls through an explicit transport. */");
     writeln!(out, "  {transport_sig} {{");
-    let t_args = match (model.has_in_process_host, model.is_rust_impl, model.module.surface_scoped) {
-        (true, false, true) => "transport, null, 0n",
-        (true, false, false) => "transport, null",
-        (false, true, _) => "transport, null",
-        _ => "transport",
-    };
-    writeln!(out, "    return new {client}({t_args});");
+    writeln!(out, "    const _c = new {client}();");
+    writeln!(out, "    _c._transport = transport;");
+    if model.has_in_process_host {
+        writeln!(out, "    _c._host = null;");
+        if model.module.surface_scoped {
+            writeln!(out, "    _c._surface = 0n;");
+        }
+    }
+    if model.is_rust_impl {
+        writeln!(out, "    _c._wasm = null;");
+    }
+    writeln!(out, "    return _c;");
     writeln!(out, "  }}");
     writeln!(out);
     api.push_member(
@@ -211,7 +219,7 @@ pub(crate) fn emit_ts_unified_client(
         "fromTransport",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Calls through the Native View runtime."),
+        Some("Calls through an explicit transport."),
     );
 
     if model.is_rust_impl {

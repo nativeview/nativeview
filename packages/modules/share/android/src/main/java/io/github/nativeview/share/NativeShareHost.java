@@ -183,7 +183,7 @@ public final class NativeShareHost {
         try {
             Class<?> hostCls = Class.forName("io.github.nativeview.share.AndroidShareHost");
             Class<?> bridgeCls = Class.forName("io.github.nativeview.hybrid.ShareHostBridge");
-            Class<?> ifaceCls = Class.forName("io.github.nativeview.hybrid.HybridShareHost");
+            Class<?> ifaceCls = Class.forName("io.github.nativeview.hybrid.ShareProvider");
             Class<?> runtimeCls = Class.forName("io.github.nativeview.host.NativeRuntime");
 
             long regFn = (Long) runtimeCls.getMethod("registerHostOpsPtr").invoke(null);

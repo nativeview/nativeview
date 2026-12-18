@@ -6,12 +6,14 @@ import NativeViewHost
 @main
 struct CameraSwiftExample {
     static func main() throws {
-        // #region quickstart
         let host = AppleCameraHost()
-        let camera = host.client()
+        host.registerDefault()
+
+        // #region quickstart
+        let camera = CameraClient()
 
         let caps = try camera.capabilities()
-        let permission = try camera.checkPermission(includeAudio: false)
+        let permission = try camera.checkPermission(false)
         let devices = try camera.listDevices()
         precondition(caps.hasCamera == !devices.isEmpty)
         // #endregion quickstart

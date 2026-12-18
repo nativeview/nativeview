@@ -142,6 +142,11 @@ public final class AppleCameraHost: @unchecked Sendable {
         CameraClient(transport: _AppleCameraWireTransport(host: self, surface: surface))
     }
 
+    /// Registers this `AppleCameraHost` as the default transport so zero-argument `CameraClient()` resolves to it.
+    public func registerDefault(surface: NvSurfaceToken = NvSurfaceToken(surface_id: 1, reload_gen: 0)) {
+        NvServiceRegistry.shared.setDefaultTransport(_AppleCameraWireTransport(host: self, surface: surface))
+    }
+
     public func setEventSink(_ sink: NvDirectEventSink) {
         nv_camera_apple_core_set_event_sink(core, sink)
     }

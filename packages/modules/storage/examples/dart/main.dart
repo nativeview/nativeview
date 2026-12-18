@@ -51,8 +51,9 @@ final class _LocalStorageTransport implements NvServiceTransport {
 }
 
 void main() {
+  NvServiceRegistry.setDefaultTransport(_LocalStorageTransport());
   // #region quickstart
-  final storage = StorageClient.transport(_LocalStorageTransport());
+  final storage = StorageClient();
 
   final key = Uint8List.fromList(utf8.encode('session:theme'));
   final value = Uint8List.fromList(utf8.encode('dark'));

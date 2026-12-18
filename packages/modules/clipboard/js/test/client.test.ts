@@ -10,7 +10,7 @@ import {
   createClipboardHost,
   decodeRichClipboardPayloadWire,
   encodeRichClipboardPayloadWire,
-  type HybridClipboardHost,
+  type ClipboardProvider,
   type RichClipboardPayload,
 } from '../index.ts';
 
@@ -157,9 +157,9 @@ test('ClipboardClient.fromHost calls same-language web host in process (zero FFI
     },
     utf8ByteLen: _nv.utf8ByteLen,
     ownedSession: _nv.ownedSession,
-  }) as unknown as HybridClipboardHost;
+  }) as unknown as ClipboardProvider;
 
-  const client = ClipboardClient.fromHost(host);
+  const client = ClipboardClient.fromProvider(host);
   assert.equal(client.hasText(), false);
   assert.equal(client.readText(), null);
 

@@ -16,7 +16,7 @@ public struct OperationLogEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Testable SwiftUI controller driving the Apple filesystem showcase (macOS & iOS) over `HybridFilesystemHost`
+/// Testable SwiftUI controller driving the Apple filesystem showcase (macOS & iOS) over `FilesystemProvider`
 /// and an isolated temporary `SandboxWorkspace`.
 @MainActor
 public final class FilesystemShowcaseController: ObservableObject {
@@ -47,16 +47,16 @@ public final class FilesystemShowcaseController: ObservableObject {
 
     private let ownsSandbox: Bool
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
-    private let appleHost: any HybridFilesystemHost
+    private let appleHost: any FilesystemProvider
     private let mockHost: MockFilesystemHost
-    private var activeHost: any HybridFilesystemHost
+    private var activeHost: any FilesystemProvider
     private var nextRequestId: UInt64 = 1
     private var nextLogId: Int = 1
 
     public init(
-        host: (any HybridFilesystemHost)? = nil,
+        host: (any FilesystemProvider)? = nil,
         mode: FilesystemBackendMode = .appleHost,
-        appleHost: (any HybridFilesystemHost)? = nil,
+        appleHost: (any FilesystemProvider)? = nil,
         mockHost: MockFilesystemHost? = nil,
         sandbox: SandboxWorkspace? = nil
     ) {
@@ -119,7 +119,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         queryAllStandardPaths()
     }
 
-    /// Queries a single `StandardPathKind` from the active `HybridFilesystemHost`.
+    /// Queries a single `StandardPathKind` from the active `FilesystemProvider`.
     @discardableResult
     public func queryStandardPath(_ kind: StandardPathKind) -> String? {
         validationErrors = []
@@ -217,7 +217,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         pickFiles(options: opts, label: "Select Directory")
     }
 
-    /// Validates options and invokes `HybridFilesystemHost.pickFiles`.
+    /// Validates options and invokes `FilesystemProvider.pickFiles`.
     public func pickFiles(options: FilePickerOptions, label: String = "Pick Files") {
         var errors = validatePickerStrings(title: options.title, initialDir: options.initialDir)
         for filter in options.filters {
@@ -269,7 +269,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         }
     }
 
-    /// Validates options and invokes `HybridFilesystemHost.saveFile`.
+    /// Validates options and invokes `FilesystemProvider.saveFile`.
     public func saveFile(
         defaultName: String? = nil,
         filters: [FileFilter] = [FileFilter(name: "Text Files", extensions: ["txt", "md"])]

@@ -338,7 +338,7 @@ void expect(bool cond, String msg) {
   if (!cond) throw StateError('assertion failed: $msg');
 }
 
-final class _DartMenuHost extends HybridDesktopMenuHost {
+final class _DartMenuHost extends DesktopMenuProvider {
   final Set<int> _ids = <int>{};
   final List<String> log = <String>[];
 
@@ -370,7 +370,7 @@ final class _DartMenuHost extends HybridDesktopMenuHost {
   void setRect(NvSurfaceToken surface, int menuId, MenuRect rect) => log.add('rect:$menuId:${rect.flags}');
 }
 
-final class _DartVaultHost extends HybridNoteVaultHost {
+final class _DartVaultHost extends NoteVaultProvider {
   final Map<String, String> _notes = <String, String>{};
   bool _failCommit = false;
   bool _failCommitWithOp = false;

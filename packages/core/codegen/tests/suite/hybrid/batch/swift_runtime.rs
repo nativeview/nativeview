@@ -348,7 +348,7 @@ func check(_ cond: Bool, _ msg: String) {
     }
 }
 
-final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
+final class SwiftMenuHost: DesktopMenuProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var ids: Set<UInt32> = []
     var log: [String] = []
@@ -409,7 +409,7 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
     }
 }
 
-final class SwiftVaultHost: HybridNoteVaultHost, @unchecked Sendable {
+final class SwiftVaultHost: NoteVaultProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var notes: [String: String] = [:]
     private var failCommit = false

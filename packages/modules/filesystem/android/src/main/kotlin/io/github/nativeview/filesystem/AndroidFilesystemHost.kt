@@ -16,7 +16,7 @@ import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
-import io.github.nativeview.hybrid.HybridFilesystemHost
+import io.github.nativeview.hybrid.FilesystemProvider
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
 import java.io.File
@@ -120,7 +120,7 @@ class AndroidFilesystemHost(
     private val mainExecutor: Executor = Handler(Looper.getMainLooper()).let { h ->
         HybridRuntime.sameThreadOrPost({ Looper.myLooper() == h.looper }) { h.post(it) }
     },
-) : HybridFilesystemHost {
+) : FilesystemProvider {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     private val activeCancel = HashMap<Long, () -> Unit>()

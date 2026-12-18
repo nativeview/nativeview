@@ -34,7 +34,7 @@ struct ToastConfig {
 /// (actions, inline reply, hero image, one-shot schedules, history; badges, WNS channels, and WNS
 /// raw notifications as `push_received` when packaged) after `configureToasts`, and
 /// `Shell_NotifyIconW` balloons before it.
-class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHost {
+class WindowsNotificationsHost final : public nv::hybrid::NotificationsProvider {
  public:
   WindowsNotificationsHost();
   ~WindowsNotificationsHost() override;

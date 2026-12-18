@@ -15,9 +15,9 @@ public enum LinkingBackendMode: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Deterministic in-memory `HybridLinkingHost` enforcing `NvDeepLinkPolicy` limits so users
+/// Deterministic in-memory `LinkingProvider` enforcing `NvDeepLinkPolicy` limits so users
 /// and `swift test` can exercise every linking flow without launching external browser windows.
-public final class InMemoryLinkingHost: HybridLinkingHost, @unchecked Sendable {
+public final class InMemoryLinkingHost: LinkingProvider, @unchecked Sendable {
     private struct QueuedLink: Equatable {
         let target: UInt32
         let url: String

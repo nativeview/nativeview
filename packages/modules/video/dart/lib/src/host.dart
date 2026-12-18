@@ -1,4 +1,4 @@
-/// Surface-scoped Direct-FFI Video control plane ([HybridVideoHost], `interface_id = 0x001C`)
+/// Surface-scoped Direct-FFI Video control plane ([VideoProvider], `interface_id = 0x001C`)
 /// enforcing single-source [NvVideoUriPolicy], anti-oracle `NOT_FOUND` ownership, multi-view
 /// attachment + `allowBackgroundAudio` auto-pause, and Direct-FFI push events.
 library;
@@ -16,7 +16,7 @@ import 'uri_policy.dart';
 import 'video_hybrid.generated.dart';
 
 /// Surface-scoped Direct-FFI video playback control-plane host matching Apple & Android leaves.
-final class NvVideoHost extends HybridVideoHost
+final class NvVideoHost extends VideoProvider
     implements NvVideoPlatformCallbacks, VideoSessionEventEmitter {
   NvVideoHost({
     NvVideoPlatformBackend? backend,

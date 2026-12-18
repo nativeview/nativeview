@@ -27,7 +27,7 @@ order: 4
   <Tab label="Windows, Linux & Flutter">
     - **Windows**: `pick_media` runs Win32 `IFileOpenDialog` on a dedicated worker thread so modal presentation never blocks the UI thread. `supports_system_camera` and `supports_embedded_picker` are `false`.
     - **Linux**: `nv_media_picker_linux_capabilities()` checks `/usr/bin/zenity` and `/usr/local/bin/zenity`. If `zenity` is not installed, `supports_photo_picker` reports `false`.
-    - **Flutter / Dart**: Wire `DartMediaPickerHost` (`HybridMediaPickerHost`) with `onPickMedia` / `onCaptureMedia` callbacks and embed `NativeMediaPickerView` (`UiKitView` on iOS, `AndroidView` on Android, `fallbackBuilder` on desktop/web).
+    - **Flutter / Dart**: Wire `DartMediaPickerHost` (`MediaPickerProvider`) with `onPickMedia` / `onCaptureMedia` callbacks and embed `NativeMediaPickerView` (`UiKitView` on iOS, `AndroidView` on Android, `fallbackBuilder` on desktop/web).
   </Tab>
 </Tabs>
 

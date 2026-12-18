@@ -28,7 +28,7 @@ void detach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, u
                             GtkWidget* picture) noexcept;
 
 /// GTK4 Direct-FFI Video host (`interface_id = 0x001C`, `surface_scoped = true`).
-class GtkVideoHost final : public nv::hybrid::HybridVideoHost {
+class GtkVideoHost final : public nv::hybrid::VideoProvider {
  public:
   GtkVideoHost();
   explicit GtkVideoHost(std::shared_ptr<GtkVideoRegistry> registry);

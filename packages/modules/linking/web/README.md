@@ -12,7 +12,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 Browser leaf of `nativeview-linking` (`NV_MOD_LINKING_SERVICE_ID`): the generated
 `export_linking_web_host!` binding (ADR-018) over `js/host.js`, whose `window.open` and launch
-URL implement `HybridLinkingHost`, plus the `nv.link` DOM / SSR [`LinkWebSystem`](https://docs.rs/nativeview-linking-web/latest/nativeview_linking_web/?search=LinkWebSystem).
+URL implement `LinkingProvider`, plus the `nv.link` DOM / SSR [`LinkWebSystem`](https://docs.rs/nativeview-linking-web/latest/nativeview_linking_web/?search=LinkWebSystem).
 
 The URL policy stays single-sourced in `nativeview_linking::contract`: the `ServiceSlots` view
 [`nativeview_linking::LinkingBackend`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkingBackend) of `WebLinkingHost` trims and validates every URL

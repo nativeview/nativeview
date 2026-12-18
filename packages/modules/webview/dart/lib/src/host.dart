@@ -1,4 +1,4 @@
-/// Surface-scoped Direct-FFI WebView control plane ([HybridWebViewHost], `interface_id = 0x001B`)
+/// Surface-scoped Direct-FFI WebView control plane ([WebViewProvider], `interface_id = 0x001B`)
 /// enforcing single-source [NvWebviewUrlPolicy], anti-oracle `NOT_FOUND` ownership, race-free async
 /// `evaluateScript` cancellation tombstones, 1-to-1 view mounting, and push-event delivery.
 library;
@@ -54,7 +54,7 @@ final class _PendingEval {
 }
 
 /// Surface-scoped Direct-FFI WebView control-plane host matching Apple & Android leaf semantics.
-final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatformCallbacks {
+final class NvWebViewHost extends WebViewProvider implements NvWebViewPlatformCallbacks {
   NvWebViewHost({
     NvWebViewPlatformBackend? backend,
     NvWebViewEventSink? eventSink,

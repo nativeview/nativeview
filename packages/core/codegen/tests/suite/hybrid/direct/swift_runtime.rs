@@ -259,7 +259,7 @@ func check(_ cond: Bool, _ msg: String) {
     }
 }
 
-final class MockThemeHost: HybridSystemThemeHost, @unchecked Sendable {
+final class MockThemeHost: SystemThemeProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var snap = ThemeSnapshot(
         scheme: .dark, highContrast: true, motion: .reduced, pad: 0, accentRgba: 0x11223344, fontScale: 1.25
@@ -277,7 +277,7 @@ final class MockThemeHost: HybridSystemThemeHost, @unchecked Sendable {
     }
 }
 
-final class MockClipboardHost: HybridClipboardHost, @unchecked Sendable {
+final class MockClipboardHost: ClipboardProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var text: String? = nil
     private var blobs: [String: [UInt8]] = [:]
@@ -304,7 +304,7 @@ final class MockClipboardHost: HybridClipboardHost, @unchecked Sendable {
     }
 }
 
-final class MockFileDialogHost: HybridFileDialogHost, @unchecked Sendable {
+final class MockFileDialogHost: FileDialogProvider, @unchecked Sendable {
     func openFiles(
         surface: NvSurfaceToken,
         requestId: UInt64,

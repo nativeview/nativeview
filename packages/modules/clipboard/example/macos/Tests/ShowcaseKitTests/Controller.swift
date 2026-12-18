@@ -277,7 +277,7 @@ final class ClipboardShowcaseControllerTests: XCTestCase {
     }
 }
 
-private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
+private final class SpyClipboardHost: ClipboardProvider, @unchecked Sendable {
     private let inner = InMemoryClipboardHost()
     private let lock = NSLock()
     private var _readCallCount = 0

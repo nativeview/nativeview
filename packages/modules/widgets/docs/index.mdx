@@ -97,7 +97,7 @@ Every OS host implements the shared scene contract and reports unsupported opera
 | Shared container & outbox | App Group (`CLASS_C` file protection) | App Group / Application Support | `filesDir/nativeview-widgets` | MSIX `ApplicationData::LocalFolder` | N/A | Local temp/app dir |
 | Host control (`WidgetsHost`) | `AppleWidgetsHost` (`WidgetCenter` + ActivityKit) | `AppleWidgetsHost` (`WidgetCenter`) | `NvWidgetsHost` (`AppWidgetManager` + `NvLiveUpdateManager`) | `WindowsWidgetsHost` (`WidgetManager`) | N/A | Custom/mock host |
 
-**Dart & Flutter** apps can link `package:nativeview_widgets_dart` for native host registration (`WidgetsHostHostRegistration`, `HybridWidgetsHostHost`) and generated `WidgetStyleTable`/`WidgetActionTable` mirrors, or import `package:nativeview_widgets_dart/web.dart` on Web for pure-Dart types and wire codecs without `dart:ffi`.
+**Dart & Flutter** apps can link `package:nativeview_widgets_dart` for native host registration (`WidgetsHostHostRegistration`, `WidgetsHostProvider`) and generated `WidgetStyleTable`/`WidgetActionTable` mirrors, or import `package:nativeview_widgets_dart/web.dart` on Web for pure-Dart types and wire codecs without `dart:ffi`.
 
 ## Guides
 

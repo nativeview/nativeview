@@ -5,7 +5,7 @@ import NativeViewHostAbi
 import NativeViewSystemEnvApple
 import XCTest
 
-private final class StubSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
+private final class StubSystemEnvHost: SystemEnvProvider, @unchecked Sendable {
     private let state: NvLockedState<(RawThemeSnapshot, LocaleSnapshot)>
 
     init(theme: RawThemeSnapshot, locale: LocaleSnapshot) {
@@ -148,7 +148,7 @@ private final class MemorySystemEnvTransport: NvServiceTransport, @unchecked Sen
 final class SystemEnvClientTests: XCTestCase {
     func testInProcessAppleSystemEnvClientReadsRealOsThemeAndLocale() throws {
         let host = AppleSystemEnvHost()
-        let client = SystemEnvClient(host: host)
+        let client = SystemEnvClient(provider: host)
 
         let theme = try client.getTheme()
         XCTAssertTrue([.unspecified, .light, .dark].contains(theme.colorScheme))
@@ -428,7 +428,7 @@ final class SystemEnvClientTests: XCTestCase {
         XCTAssertEqual(rLoc, [pushedLocale])
 
         // 3. In-process client with optional event transport supports both direct host reads and live streams.
-        let hybridClient = SystemEnvClient(host: stubHost, events: router)
+        let hybridClient = SystemEnvClient(provider: stubHost, events: router)
         XCTAssertEqual(try hybridClient.getTheme().accentRgba, 0x2244_66FF)
         let hybridStream = hybridClient.themeChanged
         var hybridFirst: UInt32?

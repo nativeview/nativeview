@@ -152,6 +152,18 @@ public final class FfmNvTransportTest {
             // 6. Concurrent subscribe/unsubscribe + push stress across 4 worker threads + emitter
             final AtomicBoolean stopStress = new AtomicBoolean(false);
             final AtomicInteger stressHits = new AtomicInteger(0);
+            final CountDownLatch emitterReady = new CountDownLatch(1);
+            final NvTransport.EventSubscription steadySub = tx1.subscribeEvents(SVC_TEST, (evId, fl, p) ->
+                    stressHits.incrementAndGet());
+            final byte[] stressBytes = "stress".getBytes(StandardCharsets.UTF_8);
+            final Thread emitter = new Thread(() -> {
+                emitterReady.countDown();
+                while (!stopStress.get()) {
+                    NativeRuntime.pushHostEvent(handle, SVC_TEST, 11, stressBytes);
+                }
+            });
+            emitter.start();
+            check(emitterReady.await(5, TimeUnit.SECONDS), "emitter ready");
             final Thread[] workers = new Thread[4];
             for (int w = 0; w < workers.length; w++) {
                 workers[w] = new Thread(() -> {
@@ -164,16 +176,10 @@ public final class FfmNvTransportTest {
                 });
                 workers[w].start();
             }
-            final byte[] stressBytes = "stress".getBytes(StandardCharsets.UTF_8);
-            final Thread emitter = new Thread(() -> {
-                while (!stopStress.get()) {
-                    NativeRuntime.pushHostEvent(handle, SVC_TEST, 11, stressBytes);
-                }
-            });
-            emitter.start();
             for (Thread w : workers) w.join(10_000);
             stopStress.set(true);
             emitter.join(10_000);
+            steadySub.close();
             check(stressHits.get() > 0, "FFM event stress delivered zero events");
 
             // 7. Re-entrant host callback calling back into FfmNvTransport.invokeSync

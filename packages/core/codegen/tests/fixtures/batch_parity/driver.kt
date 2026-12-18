@@ -3,7 +3,7 @@ package io.github.nativeview.hybrid
 
 fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
-class Vault : HybridNoteVaultHost {
+class Vault : NoteVaultProvider {
     private val m = HashMap<String, String>()
     override fun putNote(surfaceToken: Long, key: String, body: String) { m[key] = body }
     override fun getNote(surfaceToken: Long, key: String): String? = m[key]

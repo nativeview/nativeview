@@ -141,7 +141,7 @@ private func withOptUtf8<R>(_ s: String?, _ body: (UnsafePointer<CChar>?, Int) -
 /// Apple (macOS `NSFileManager`/`NSOpenPanel`/`NSSavePanel` & iOS `NSFileManager`/
 /// `UIDocumentPickerViewController`) Swift 6 Direct-FFI Filesystem host leaf backed by canonical
 /// `NativeViewFilesystemAppleCore`.
-public final class AppleFilesystemHost: HybridFilesystemHost, Sendable {
+public final class AppleFilesystemHost: FilesystemProvider, Sendable {
     private let coreHandle: NvOpaqueHandle
     private var core: OpaquePointer { coreHandle.raw }
 

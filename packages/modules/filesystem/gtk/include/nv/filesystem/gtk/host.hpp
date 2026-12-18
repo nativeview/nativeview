@@ -9,9 +9,9 @@
 
 namespace nv::filesystem_gtk {
 
-/// GTK4 `HybridFilesystemHost` backed by GLib XDG standard directories and non-blocking async
+/// GTK4 `FilesystemProvider` backed by GLib XDG standard directories and non-blocking async
 /// `GtkFileDialog` with `GCancellable` request cancellation.
-class GtkFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
+class GtkFilesystemHost final : public nv::hybrid::FilesystemProvider {
  public:
   explicit GtkFilesystemHost(
       GtkWindow* parent = nullptr,

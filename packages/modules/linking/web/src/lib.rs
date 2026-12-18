@@ -1,6 +1,6 @@
 //! Browser leaf of `nativeview-linking` (`NV_MOD_LINKING_SERVICE_ID`): the generated
 //! `export_linking_web_host!` binding (ADR-018) over `js/host.js`, whose `window.open` and launch
-//! URL implement `HybridLinkingHost`, plus the `nv.link` DOM / SSR [`LinkWebSystem`].
+//! URL implement `LinkingProvider`, plus the `nv.link` DOM / SSR [`LinkWebSystem`].
 //!
 //! The URL policy stays single-sourced in `nativeview_linking::contract`: the `ServiceSlots` view
 //! [`nativeview_linking::LinkingBackend`] of `WebLinkingHost` trims and validates every URL

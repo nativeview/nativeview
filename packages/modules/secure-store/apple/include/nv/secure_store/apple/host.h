@@ -5,7 +5,7 @@
 namespace nv::secure_store::apple {
 
 /// Shared Apple (macOS & iOS `Security.framework` Keychain) Direct-FFI SecureStore host leaf.
-class AppleSecureStoreHost final : public nv::hybrid::HybridSecureStoreHost {
+class AppleSecureStoreHost final : public nv::hybrid::SecureStoreProvider {
  public:
   AppleSecureStoreHost() = default;
   ~AppleSecureStoreHost() override = default;

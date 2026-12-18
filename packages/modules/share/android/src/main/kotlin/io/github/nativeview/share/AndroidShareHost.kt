@@ -12,7 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.HybridShareHost
+import io.github.nativeview.hybrid.ShareProvider
 import io.github.nativeview.hybrid.ShareOutcome
 import io.github.nativeview.hybrid.SharePayload
 import io.github.nativeview.hybrid.ShareResult
@@ -20,7 +20,7 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
 
 /**
- * Native Android Direct-FFI Share leaf implementing [HybridShareHost] on top of [NativeShareHost]
+ * Native Android Direct-FFI Share leaf implementing [ShareProvider] on top of [NativeShareHost]
  * (`Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE` + `Intent.createChooser(..., intentSender)`,
  * zero AndroidX).
  *
@@ -33,7 +33,7 @@ class AndroidShareHost(
     val nativeHost: NativeShareHost,
     activity: Activity? = null,
     mainExecutor: Executor? = null,
-) : HybridShareHost, NativeShareHost.ActivityResultDelegate {
+) : ShareProvider, NativeShareHost.ActivityResultDelegate {
 
     constructor(
         context: Context,

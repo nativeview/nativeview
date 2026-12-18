@@ -1,7 +1,7 @@
 //! Browser leaf of `nativeview-webview` (`NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`, `nv.web_view`):
 //! - Generated `export_web_view_web_host!` binding (ADR-018) over `js/host.js` + single-sourced
 //!   `nv_webview_policy.generated.js`, whose sandboxed `HTMLIFrameElement` controller implements
-//!   `HybridWebViewHost`.
+//!   `WebViewProvider`.
 //! - Zero-state [`WebViewWebSystem`] DOM / SSR presentation adapter of `WebView`.
 //!
 //! [`WebWebView`] is `WebWebViewHost` on `wasm32` and [`nativeview_webview::MemoryWebView`]

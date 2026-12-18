@@ -114,3 +114,33 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
     };
   }
 }
+
+const _registeredProviders = new Map<number, unknown>();
+let _defaultTransport: NvServiceTransport | null = null;
+
+/**
+ * Module-wide registry of in-process providers and the default `NvServiceTransport` used by
+ * zero-argument generated client constructors (`new <Name>Client()`).
+ */
+export const NvServiceRegistry = {
+  registerProvider(serviceId: number, provider: unknown): void {
+    _registeredProviders.set(serviceId, provider);
+  },
+  unregisterProvider(serviceId: number): void {
+    _registeredProviders.delete(serviceId);
+  },
+  provider<T>(serviceId: number): T | null {
+    const raw = _registeredProviders.get(serviceId);
+    return raw !== undefined ? (raw as T) : null;
+  },
+  setDefaultTransport(transport: NvServiceTransport | null): void {
+    _defaultTransport = transport;
+  },
+  defaultTransport(): NvServiceTransport | null {
+    return _defaultTransport;
+  },
+  clear(): void {
+    _registeredProviders.clear();
+    _defaultTransport = null;
+  },
+} as const;

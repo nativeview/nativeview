@@ -1,17 +1,18 @@
 package io.github.nativeview.clipboard.example
 
-import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.hybrid.ClipboardClient
+import io.github.nativeview.hybrid.ClipboardDirectConstants
 import io.github.nativeview.hybrid.ClipboardFormat
-import io.github.nativeview.hybrid.HybridClipboardHost
+import io.github.nativeview.hybrid.ClipboardProvider
 import io.github.nativeview.hybrid.RichClipboardPayload
 import kotlinx.coroutines.runBlocking
 
 /**
- * Minimal in-process [HybridClipboardHost] so this example runs standalone on desktop JVM
+ * Minimal in-process [ClipboardProvider] so this example runs standalone on desktop JVM
  * without Android's `ClipboardManager` (on Android, pass `AndroidClipboardHost(context)`).
  */
-private class InMemoryClipboardHost : HybridClipboardHost {
+private class InMemoryClipboardHost : ClipboardProvider {
     private var text: String? = null
     private var rich: RichClipboardPayload? = null
     private var png: ByteArray? = null
@@ -63,10 +64,11 @@ private class InMemoryClipboardHost : HybridClipboardHost {
 }
 
 fun main() = runBlocking {
-    val host = InMemoryClipboardHost()
+    // Register a standalone in-memory provider (on Android, the app registers AndroidClipboardHost(context)).
+    NvServiceRegistry.registerProvider(ClipboardDirectConstants.SERVICE_ID, InMemoryClipboardHost())
 
     // #region quickstart
-    val clipboard = ClipboardClient(host)
+    val clipboard = ClipboardClient()
 
     clipboard.writeText("Hello from Kotlin")
     val hasText = clipboard.hasText()

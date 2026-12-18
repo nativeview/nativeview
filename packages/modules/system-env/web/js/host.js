@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `SystemEnv` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_system_env::export_system_env_web_host!` wasm-bindgen glue and type-checked
- * against the generated `HybridSystemEnvHost` (`web_host_js_typecheck`,
+ * against the generated `SystemEnvProvider` (`web_host_js_typecheck`,
  * [INV:web-host-generated-bindings]).
  *
  * The theme comes from `matchMedia` (color scheme, contrast / forced colors, reduced motion and
@@ -14,7 +14,7 @@
  * emits `themeChanged` / `localeChanged` with fresh snapshots.
  */
 
-/** @typedef {import('../ts/system_env_hybrid.generated.js').HybridSystemEnvHost} HybridSystemEnvHost */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').SystemEnvProvider} SystemEnvProvider */
 /** @typedef {import('../ts/system_env_hybrid.generated.js').HybridSystemEnvEvents} HybridSystemEnvEvents */
 /** @typedef {import('../ts/system_env_hybrid.generated.js').RawThemeSnapshot} RawThemeSnapshot */
 /** @typedef {import('../ts/system_env_hybrid.generated.js').LocaleSnapshot} LocaleSnapshot */
@@ -197,7 +197,7 @@ function locale() {
   return { tag: region ? `${language}-${region}` : language, language, region, textDirection: direction, uses24hClock, timezone };
 }
 
-/** @implements {HybridSystemEnvHost} */
+/** @implements {SystemEnvProvider} */
 class WebSystemEnvHost {
   /** @param {HybridSystemEnvEvents | undefined} events */
   constructor(events) {

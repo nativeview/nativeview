@@ -11,11 +11,11 @@
 
 namespace nv::system_env_qt {
 
-/// Qt 6 `HybridSystemEnvHost` backed by `QStyleHints::colorScheme()`, `QPalette::Accent`,
+/// Qt 6 `SystemEnvProvider` backed by `QStyleHints::colorScheme()`, `QPalette::Accent`,
 /// `QGuiApplication::font()`, primary `QScreen` DPR, `QLocale::system()`, and
 /// `QTimeZone::systemTimeZoneId()`, forwarding live appearance/font/screen/locale changes into
 /// retained `DirectEventHub` snapshots.
-class QtSystemEnvHost final : public nv::hybrid::HybridSystemEnvHost {
+class QtSystemEnvHost final : public nv::hybrid::SystemEnvProvider {
  public:
   explicit QtSystemEnvHost(std::shared_ptr<nv::os_modules::UiDispatchGate> gate = nullptr);
   ~QtSystemEnvHost() override;

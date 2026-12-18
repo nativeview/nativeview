@@ -7,13 +7,13 @@ import NativeViewHost
 import FoundationModels
 #endif
 
-/// Apple Direct-FFI AI host implementing `HybridAiHost`.
+/// Apple Direct-FFI AI host implementing `AiProvider`.
 ///
 /// Uses Apple's on-device `FoundationModels` (`SystemLanguageModel.default`) on macOS 26 / iOS 26+
 /// and `PrivateCloudComputeLanguageModel` on macOS 27 / iOS 27+ according to `AiLocality`,
 /// returning `.unavailable` / `ModStatus.unsupported` cleanly on older OS versions or hardware
 /// without Apple Intelligence support.
-public final class AppleAiHost: HybridAiHost, Sendable {
+public final class AppleAiHost: AiProvider, Sendable {
     private let lock = NSLock()
     private nonisolated(unsafe) var tasksByRequestId: [UInt64: Task<Void, Never>] = [:]
 
