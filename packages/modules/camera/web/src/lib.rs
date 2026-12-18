@@ -30,7 +30,7 @@ nativeview_camera::export_camera_web_host!(
         "/js/controls.js",
         "/js/previews.js",
         "/js/barcode.js",
-        "/js/nv_camera_policy.generated.js",
+        "/js/nv_camera_barcode_policy.generated.js",
     ],
     config = crate::preview::host_config()
 );

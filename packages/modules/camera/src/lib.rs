@@ -164,7 +164,7 @@ pub use lifecycle::{
 };
 pub use contract::CameraRules;
 pub use hub::{camera_session_texture_id, CameraFrameHub, CAMERA_TEXTURE_ID_TAG};
-pub use policy::CAMERA_POLICY;
+pub use policy::{CAMERA_BARCODE_POLICY, CAMERA_POLICY};
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
 #[cfg(feature = "devtools")]
 pub use devtools::{CAMERA_PLUGIN_ID, camera_devtools_plugin, register_camera_devtools};

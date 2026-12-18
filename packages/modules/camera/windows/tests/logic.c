@@ -1,6 +1,7 @@
 /* Portable C11 unit tests for Windows camera core logic (`logic.c`).
  * Compiled and executed on macOS, Linux, and Windows under `-Wall -Wextra -Werror` and ASan/UBSan. */
 #include <nv/camera/windows/core.h>
+#include <nv/camera/nv_camera_barcode_policy.generated.h>
 #include <nv/camera/nv_camera_policy.generated.h>
 
 #include <math.h>

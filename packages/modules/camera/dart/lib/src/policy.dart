@@ -5,6 +5,7 @@ library;
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'camera_hybrid_types.generated.dart';
+import 'nv_camera_barcode_policy.generated.dart';
 import 'nv_camera_policy.generated.dart';
 
 /// Shared pure-Dart validation, clamping, and negotiation helpers consuming single-source
@@ -18,8 +19,8 @@ abstract final class CameraPolicyHelpers {
   static const double maxWbTemperatureK = NvCameraPolicy.cameraMaxWbTemperatureK * 1.0;
   static const double maxWbTintAbs = NvCameraPolicy.cameraMaxWbTintAbs * 1.0;
   static const int defaultSnapshotQuality = NvCameraPolicy.cameraDefaultSnapshotQuality;
-  static const int defaultBarcodeThrottleMs = NvCameraPolicy.cameraDefaultBarcodeThrottleMs;
-  static const int maxBarcodeValueBytes = NvCameraPolicy.cameraMaxBarcodeValueBytes;
+  static const int defaultBarcodeThrottleMs = NvCameraBarcodePolicy.cameraDefaultBarcodeThrottleMs;
+  static const int maxBarcodeValueBytes = NvCameraBarcodePolicy.cameraMaxBarcodeValueBytes;
 
   static int normalizeBarcodeThrottleMs(int throttleMs) =>
       throttleMs <= 0 ? defaultBarcodeThrottleMs : throttleMs;

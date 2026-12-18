@@ -9,7 +9,7 @@
  * `[0.0, 1.0]` sensor coordinates, and emits `barcode_detected`.
  */
 
-import { NvCameraPolicy } from './nv_camera_policy.generated.js';
+import { NvCameraBarcodePolicy } from './nv_camera_barcode_policy.generated.js';
 
 /** @typedef {import('../ts/camera_hybrid.generated.js').BarcodeFormat} BarcodeFormat */
 /** @typedef {import('../ts/camera_hybrid.generated.js').BarcodeScanConfig} BarcodeScanConfig */
@@ -62,7 +62,7 @@ function clamp(v, lo, hi) {
  * @param {string} value
  */
 function truncateUtf8(value) {
-  const maxBytes = NvCameraPolicy.cameraMaxBarcodeValueBytes;
+  const maxBytes = NvCameraBarcodePolicy.cameraMaxBarcodeValueBytes;
   if (value.length * 3 <= maxBytes) return value;
   const enc = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
   if (!enc) return value.slice(0, maxBytes);
@@ -152,7 +152,7 @@ export function syncBarcodeScan(s, getVideo, onDetected) {
     }
   }
 
-  const throttleMs = scan.throttleMs > 0 ? scan.throttleMs : NvCameraPolicy.cameraDefaultBarcodeThrottleMs;
+  const throttleMs = scan.throttleMs > 0 ? scan.throttleMs : NvCameraBarcodePolicy.cameraDefaultBarcodeThrottleMs;
   const pollMs = Math.max(16, Math.min(throttleMs, 100));
   /** @type {ScanHandle} */
   const handle = { timer: null, inFlight: false, stopped: false, recent: new Map() };

@@ -3,6 +3,7 @@
 library;
 
 export 'src/camera_hybrid_types.generated.dart';
+export 'src/nv_camera_barcode_policy.generated.dart';
 export 'src/nv_camera_policy.generated.dart';
 export 'src/nv_camera_tables.generated.dart';
 export 'src/policy.dart';

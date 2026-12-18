@@ -5,7 +5,7 @@ import io.github.nativeview.hybrid.BarcodeDetected
 import io.github.nativeview.hybrid.BarcodeFormat
 import io.github.nativeview.hybrid.BarcodeScanConfig
 import io.github.nativeview.hybrid.CameraSessionConfig
-import io.github.nativeview.hybrid.NvCameraPolicy
+import io.github.nativeview.hybrid.NvCameraBarcodePolicy
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -82,7 +82,7 @@ class BarcodeScannerTest {
         assertEquals(1, emitted.size)
 
         // After 250ms window, decoder runs and QR emits again.
-        nowMs = 1000L + NvCameraPolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS.toLong()
+        nowMs = 1000L + NvCameraBarcodePolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS.toLong()
         scanner.processLuma(3, luma, 16, 16, 16) { emitted.add(it) }
         assertEquals(2, decodeCalls)
         assertEquals(2, emitted.size)
@@ -98,9 +98,9 @@ class BarcodeScannerTest {
         assertEquals(0, nonQrDecodeCalls)
 
         // UTF-8 truncation respects CAMERA_MAX_BARCODE_VALUE_BYTES without corrupting chars.
-        val oversized = "€".repeat(NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
-        val truncated = BarcodeSessionScanner.truncateUtf8(oversized, NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
-        assertTrue(truncated.toByteArray(Charsets.UTF_8).size <= NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
+        val oversized = "€".repeat(NvCameraBarcodePolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
+        val truncated = BarcodeSessionScanner.truncateUtf8(oversized, NvCameraBarcodePolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
+        assertTrue(truncated.toByteArray(Charsets.UTF_8).size <= NvCameraBarcodePolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
     }
 
     @Test

@@ -7,7 +7,7 @@ import io.github.nativeview.hybrid.BarcodeDetected
 import io.github.nativeview.hybrid.BarcodeFormat
 import io.github.nativeview.hybrid.BarcodeScanConfig
 import io.github.nativeview.hybrid.CameraSessionState
-import io.github.nativeview.hybrid.NvCameraPolicy
+import io.github.nativeview.hybrid.NvCameraBarcodePolicy
 import java.nio.ByteBuffer
 
 /**
@@ -92,9 +92,9 @@ internal class BarcodeSessionScanner(
         config.formats.takeIf { it.isNotEmpty() }?.toSet()
     private val qrAllowed: Boolean = allowedFormats == null || BarcodeFormat.Qr in allowedFormats
     private val throttleMs: Long =
-        (if (config.throttleMs > 0) config.throttleMs else NvCameraPolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS).toLong()
+        (if (config.throttleMs > 0) config.throttleMs else NvCameraBarcodePolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS).toLong()
     private val scanIntervalMs: Long =
-        minOf(throttleMs, NvCameraPolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS.toLong())
+        minOf(throttleMs, NvCameraBarcodePolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS.toLong())
     private val recentMs = LinkedHashMap<String, Long>(16, 0.75f, true)
     private val scratchLock = Any()
     private var yScratch = ByteArray(0)
@@ -155,7 +155,7 @@ internal class BarcodeSessionScanner(
         if (decoded.isEmpty()) return
         for (item in decoded) {
             if (allowedFormats != null && item.format !in allowedFormats) continue
-            val value = truncateUtf8(item.value, NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
+            val value = truncateUtf8(item.value, NvCameraBarcodePolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
             if (value.isEmpty()) continue
             val key = "${item.format.rawValue}:$value"
             val allowedByThrottle = synchronized(recentMs) {
