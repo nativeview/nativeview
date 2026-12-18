@@ -190,4 +190,73 @@ final class NvSegmentedControlOverlayComponentTests: XCTestCase {
         let darkTrackPx = nvPixelAt(darkImg, x: 40, y: 16)
         XCTAssertLessThan(darkTrackPx.0, 80, "dark mode track should be dark")
     }
+
+    private typealias Row = NvSegmentedControlTables.SegmentedControl
+
+    /// Measures `labels` (one `sizing_labels` line each) with a fixed-width fake text measurer.
+    private static func measure(
+        _ comp: NvSegmentedControlOverlayComponent, _ labels: String, _ input: NvLeafMeasureInput = .nvMaxContent
+    ) -> CGSize? {
+        let tm = NvLeafTextMeasurer { text, _, _, _ in CGSize(width: CGFloat(text.count) * 7, height: 16) }
+        return input.nvWithRow(words: Int(Row.words), strings: [(Row.sizingLabels, labels)]) {
+            comp.measureLeaf($0, textMeasurer: tm)
+        }
+    }
+
+    @MainActor
+    func testSegmentedMeasureLeafSizesToTheNativeControl() throws {
+        let comp = NvSegmentedControlOverlayComponent()
+        let labels = "One\nTwo\nA much longer third segment"
+        let options = labels.split(separator: "\n").enumerated().map {
+            NvSegmentOption(value: "\($0.offset)", label: String($0.element))
+        }
+        // The overlay's own native control, laid out by SwiftUI.
+        let native = try XCTUnwrap(NvNativeLeafProbe.idealSize(
+            of: NvSwiftUISegmentedControlView.nativePicker(options: options)))
+        let measured = try XCTUnwrap(Self.measure(comp, labels))
+        XCTAssertEqual(measured, native, "the leaf box is the drawn control's natural size")
+        #if os(macOS)
+        // AppKit's own control height, not the 32 px policy height the measurer used to report.
+        XCTAssertLessThan(measured.height, CGFloat(NvSegmentedControlModel.defaultHeightPx))
+        #endif
+
+        // Longer labels widen the control; the height is the control's, whatever the labels.
+        let short = try XCTUnwrap(Self.measure(comp, "One\nTwo\nSix"))
+        XCTAssertLessThan(short.width, measured.width)
+        XCTAssertEqual(short.height, native.height)
+
+        // Explicit padding and border come out of the border box.
+        var padded = NvLeafMeasureInput.nvMaxContent
+        padded.padding_x = 10
+        padded.padding_y = 4
+        padded.border_width = 1
+        let inset = try XCTUnwrap(Self.measure(comp, labels, padded))
+        XCTAssertEqual(inset.width, native.width - 12)
+        XCTAssertEqual(inset.height, native.height - 6)
+
+        // Min-content shrinks to the equal-segment floor (never wider than the control).
+        var minInput = NvLeafMeasureInput.nvMaxContent
+        minInput.avail_width_kind = UInt8(nvAvailSpaceMinContent)
+        let minSize = try XCTUnwrap(Self.measure(comp, labels, minInput))
+        let floor = 3 * CGFloat(NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx)
+            + 2 * CGFloat(NvSegmentedControlPolicy.segmentedControlInnerInsetPx)
+        XCTAssertEqual(minSize.width, min(native.width, floor))
+
+        // Visual children size the node themselves (fail closed).
+        var withChildren = NvLeafMeasureInput.nvMaxContent
+        withChildren.flags = nvLeafMeasureHasVisualChildren
+        XCTAssertNil(Self.measure(comp, labels, withChildren))
+
+        // Off the main thread SwiftUI cannot lay out: the content rule runs at the last native
+        // height this component probed, and at the policy height before any probe.
+        let offMain = nvRunOffMainThread {
+            (Self.measure(comp, labels), Self.measure(NvSegmentedControlOverlayComponent(), labels))
+        }
+        let minSegW = CGFloat(NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx)
+        let padX = CGFloat(NvSegmentedControlPolicy.segmentedControlSegmentPaddingXPx)
+        let contentW = 3 * max(minSegW, CGFloat("A much longer third segment".count) * 7 + padX * 2)
+            + 2 * CGFloat(NvSegmentedControlPolicy.segmentedControlInnerInsetPx)
+        XCTAssertEqual(offMain.0, CGSize(width: contentW, height: native.height))
+        XCTAssertEqual(offMain.1, CGSize(width: contentW, height: CGFloat(NvSegmentedControlModel.defaultHeightPx)))
+    }
 }

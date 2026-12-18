@@ -26,6 +26,47 @@ extension NvControlDescriptor where Model == NvSelectModel {
     }
 }
 
+/// The native trigger the overlay mounts: a SwiftUI `Menu` labelled with the display text and a
+/// chevron. The leaf measurer probes this same view, so the layout box is the drawn trigger.
+internal struct NvSwiftUISelectMenu: View {
+    let model: NvSelectModel
+    let cornerRadius: CGFloat
+    let onSelect: @MainActor (Int) -> Void
+
+    var body: some View {
+        #if os(macOS) || os(iOS) || os(visionOS)
+        Menu {
+            ForEach(Array(model.options.enumerated()), id: \.offset) { idx, opt in
+                Button {
+                    onSelect(idx)
+                } label: {
+                    if model.validSelectedIndex == idx {
+                        Label(opt.label, systemImage: "checkmark")
+                    } else {
+                        Text(opt.label)
+                    }
+                }
+                .disabled(opt.disabled)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(model.displayText)
+                    .lineLimit(1)
+                    .foregroundStyle(model.isShowingPlaceholder ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .menuIndicator(.hidden)
+        .contentShape(RoundedRectangle(cornerRadius: cornerRadius))
+        #else
+        Text(model.displayText)
+        #endif
+    }
+}
+
 // MARK: - SwiftUI Native Select View
 
 internal struct NvSwiftUISelectView: View {
@@ -56,47 +97,14 @@ internal struct NvSwiftUISelectView: View {
         NvSceneRenderer.color(NvColor(descriptor.model.tint ?? NvSelectModel.defaultTintColor))
     }
 
-    @ViewBuilder
-    private var nativeMenu: some View {
-        #if os(macOS) || os(iOS) || os(visionOS)
-        Menu {
-            ForEach(Array(descriptor.model.options.enumerated()), id: \.offset) { idx, opt in
-                Button {
-                    dispatchSelection(idx)
-                } label: {
-                    if descriptor.model.validSelectedIndex == idx {
-                        Label(opt.label, systemImage: "checkmark")
-                    } else {
-                        Text(opt.label)
-                    }
-                }
-                .disabled(opt.disabled)
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(descriptor.model.displayText)
-                    .lineLimit(1)
-                    .foregroundStyle(descriptor.model.isShowingPlaceholder ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .menuIndicator(.hidden)
-        .contentShape(RoundedRectangle(cornerRadius: descriptor.popupCornerRadius))
-        #else
-        Text(descriptor.model.displayText)
-        #endif
-    }
-
     var body: some View {
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.borderRadius, in: frame.size)
         let a11yVal = descriptor.accessibilityValue ?? descriptor.model.displayText
 
-        let base = nativeMenu
+        let base = NvSwiftUISelectMenu(
+            model: descriptor.model, cornerRadius: descriptor.popupCornerRadius, onSelect: dispatchSelection)
             .tint(resolvedTint)
             .disabled(descriptor.isDisabled)
             .frame(width: frame.width, height: frame.height, alignment: .leading)
@@ -150,37 +158,65 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     public var hasLeafMeasurer: Bool { true }
 
-    /// Sizes the trigger to the widest of its option labels (`sizing_labels`), and its placeholder
-    /// while unselected, plus chevron chrome, the same rule as Rust `SelectMeasureHook`.
+    private let nativeProbe = NvNativeLeafProbe()
+
+    /// Sizes the trigger to the real SwiftUI `Menu` trigger (``NvSwiftUISelectMenu``) showing the
+    /// widest of its option labels (`sizing_labels`), and its placeholder while unselected, so the
+    /// layout box is the drawn control at the platform's own control height. Off the main thread
+    /// it falls back to the Rust `SelectMeasureHook` content rule at the last native height.
     public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
         if input.hasVisualChildren { return nil }
         let fontSize = input.hasExplicitFontSize && input.font_size.isFinite && input.font_size > 0
             ? input.font_size : Float(NvSelectModel.fontSizePx)
         let fontWeight = input.hasExplicitFontWeight && input.font_weight > 0 ? input.font_weight : 400
-        let labels = textMeasurer.measureLines(
-            input.rowString(NvSelectTables.Select.sizingLabels), fontSize: fontSize, fontWeight: fontWeight)
-        // The placeholder only shows (and so only sizes the trigger) without a valid selection.
+        // The widest label (by text width) and the tallest line among all trigger labels.
+        var widest = (label: "", width: CGFloat(0), height: CGFloat(0))
+        for label in Self.triggerLabels(input) {
+            let size = textMeasurer.measure(label, fontSize: fontSize, fontWeight: fontWeight)
+            let width = size.width.rounded(.up)
+            if width > widest.width { (widest.label, widest.width) = (label, width) }
+            widest.height = max(widest.height, size.height.rounded(.up))
+        }
+        let text = widest
+        let minWidth = CGFloat(NvSelectModel.minWidthPx)
+        return nativeProbe.measure(
+            input,
+            key: text.label,
+            defaultHeight: CGFloat(NvSelectModel.defaultHeightPx),
+            probe: {
+                let trigger = NvSwiftUISelectMenu(
+                    model: NvSelectModel(placeholder: text.label),
+                    cornerRadius: CGFloat(NvSelectModel.cornerRadiusPx),
+                    onSelect: { _ in })
+                return NvNativeLeafProbe.idealSize(of: trigger).map {
+                    NvNativeLeafBox(width: max($0.width, minWidth), height: $0.height, minWidth: minWidth)
+                }
+            },
+            fallback: { minHeight in
+                let paddingX = Double(NvLeafMeasureInput.clampNonNeg(input.padding_x))
+                let paddingY = NvLeafMeasureInput.clampNonNeg(input.padding_y)
+                let borderWidth = NvLeafMeasureInput.clampNonNeg(input.border_width)
+                return input.measureClampedBox(
+                    defaultWidth: CGFloat(NvSelectModel.preferredTriggerWidth(
+                        textWidth: Double(text.width), paddingX: paddingX, borderWidth: Double(borderWidth))),
+                    defaultHeight: max(minHeight, text.height + paddingY + borderWidth * 2),
+                    minWidth: minWidth)
+            })
+    }
+
+    /// Every non-empty label the trigger must fit: each `sizing_labels` line (every option label;
+    /// measurers cannot see the options resource), and the placeholder while no option is selected.
+    /// Mirrors C++ `nv::select::for_each_trigger_label`.
+    static func triggerLabels(_ input: NvLeafMeasureInput) -> [String] {
+        let lines = input.rowString(NvSelectTables.Select.sizingLabels)
+        let options = lines.isEmpty ? [] : lines.split(separator: "\n", omittingEmptySubsequences: false)
+        var labels = options.filter { !$0.isEmpty }.map(String.init)
         let selected = Int32(bitPattern: input.rowBits(NvSelectTables.Select.selectedIndex, fallback: UInt32.max))
-        let placeholder = selected >= 0 && Int(selected) < labels.count
-            ? NvLeafLineWidths()
-            : textMeasurer.measureLines(
-                input.rowString(NvSelectTables.Select.placeholder), fontSize: fontSize, fontWeight: fontWeight)
-        let text = CGSize(
-            width: max(labels.maxWidth, placeholder.maxWidth), height: max(labels.maxHeight, placeholder.maxHeight))
-        let paddingX = Double(NvLeafMeasureInput.clampNonNeg(input.padding_x))
-        let paddingY = Double(NvLeafMeasureInput.clampNonNeg(input.padding_y))
-        let borderWidth = Double(NvLeafMeasureInput.clampNonNeg(input.border_width))
-        #if os(macOS)
-        let policyHeight = NvSelectModel.defaultHeightPx
-        #else
-        let policyHeight = max(NvSelectModel.defaultHeightPx, 38)
-        #endif
-        return input.measureClampedBox(
-            defaultWidth: CGFloat(NvSelectModel.preferredTriggerWidth(
-                textWidth: Double(text.width), paddingX: paddingX, borderWidth: borderWidth)),
-            defaultHeight: CGFloat(max(policyHeight, Double(text.height) + paddingY + borderWidth * 2)),
-            minWidth: CGFloat(NvSelectModel.minWidthPx)
-        )
+        if selected < 0 || Int(selected) >= options.count {
+            let placeholder = input.rowString(NvSelectTables.Select.placeholder)
+            if !placeholder.isEmpty { labels.append(placeholder) }
+        }
+        return labels
     }
 
     public func makeDescriptor(

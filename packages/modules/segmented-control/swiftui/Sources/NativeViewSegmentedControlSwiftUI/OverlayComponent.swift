@@ -43,19 +43,28 @@ internal struct NvSwiftUISegmentedControlView: View {
         ))
     }
 
+    /// The native control the overlay mounts for `options`. The leaf measurer probes this same
+    /// view, so the layout box is the drawn control.
     @ViewBuilder
-    private var nativePicker: some View {
+    static func nativePicker(
+        options: [NvSegmentOption],
+        selectedIndex: Int? = nil,
+        isDisabled: Bool = false,
+        isRtl: Bool = false,
+        tint: Rgba? = nil,
+        onSelect: @escaping @MainActor (Int) -> Void = { _ in }
+    ) -> some View {
         #if os(macOS) || os(iOS) || os(tvOS) || os(visionOS)
         NvAppleSegmentedRepresentable(
-            options: descriptor.model.options,
-            selectedIndex: descriptor.model.validSelectedIndex,
-            isDisabled: descriptor.isDisabled,
-            isRtl: descriptor.isRtl,
-            tint: descriptor.model.tint,
-            onSelect: { dispatchSelection($0) }
+            options: options,
+            selectedIndex: selectedIndex,
+            isDisabled: isDisabled,
+            isRtl: isRtl,
+            tint: tint,
+            onSelect: onSelect
         )
         #else
-        Text(descriptor.model.displayText)
+        Text(options.first?.label ?? "")
         #endif
     }
 
@@ -65,7 +74,14 @@ internal struct NvSwiftUISegmentedControlView: View {
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.borderRadius, in: frame.size)
         let a11yVal = descriptor.accessibilityValue ?? descriptor.model.displayText
 
-        let base = nativePicker
+        let base = Self.nativePicker(
+            options: descriptor.model.options,
+            selectedIndex: descriptor.model.validSelectedIndex,
+            isDisabled: descriptor.isDisabled,
+            isRtl: descriptor.isRtl,
+            tint: descriptor.model.tint,
+            onSelect: { dispatchSelection($0) }
+        )
             .disabled(descriptor.isDisabled)
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
@@ -125,67 +141,40 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             && table.bool(rowIndex, NvSegmentedControlTables.SegmentedControl.disabled) != true
     }
 
-    #if os(iOS) || os(tvOS) || os(visionOS)
-    private static let cachedIosHeight = NvLockedState<(category: UIContentSizeCategory, height: CGFloat)?>(nil)
-    #else
-    private static let cachedNativeHeight = NvLockedState<CGFloat?>(nil)
-    #endif
+    private let nativeProbe = NvNativeLeafProbe()
 
-    private static func resolveNativeHeight() -> CGFloat {
-        let policyH = CGFloat(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx)
-        #if os(iOS) || os(tvOS) || os(visionOS)
-        guard Thread.isMainThread else {
-            return cachedIosHeight.withLock { $0?.height } ?? policyH
-        }
-        let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
-        if let cached = cachedIosHeight.withLock({ $0?.category == category ? $0?.height : nil }) {
-            return cached
-        }
-        let measured: CGFloat = MainActor.assumeIsolated {
-            let probe = UISegmentedControl(items: ["Item", "Item"])
-            let h = probe.sizeThatFits(.zero).height
-            return h > 0 ? max(policyH, ceil(h)) : policyH
-        }
-        cachedIosHeight.withLock { $0 = (category, measured) }
-        return measured
-        #else
-        if let cached = cachedNativeHeight.value { return cached }
-        guard Thread.isMainThread else { return policyH }
-        let measured: CGFloat = MainActor.assumeIsolated {
-            #if os(macOS)
-            let probe = NSSegmentedControl(frame: .zero)
-            probe.segmentCount = 2
-            probe.setLabel("Item", forSegment: 0)
-            probe.setLabel("Item", forSegment: 1)
-            let h = probe.fittingSize.height
-            return h > 0 ? max(policyH, ceil(h)) : policyH
-            #else
-            return policyH
-            #endif
-        }
-        cachedNativeHeight.value = measured
-        return measured
-        #endif
-    }
-
-    /// Equal segments fitting the widest `sizing_labels` line (every segment label), the same rule
-    /// as Rust `SegmentedControlMeasureHook`, at the native control height.
+    /// Sizes the control to the real native segmented control (``NvSwiftUISegmentedControlView``'s
+    /// picker) holding every `sizing_labels` line, so segments never truncate and the frame keeps
+    /// the platform's control height. Off the main thread it falls back to the Rust
+    /// `SegmentedControlMeasureHook` rule (equal segments fitting the widest label) at the last
+    /// native height.
     public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
         if input.hasVisualChildren { return nil }
+        let sizingLabels = input.rowString(NvSegmentedControlTables.SegmentedControl.sizingLabels)
         let fontSize = input.font_size.isFinite && input.font_size > 0 ? input.font_size : 13
         let fontWeight = input.font_weight > 0 ? input.font_weight : 500
-        let labels = textMeasurer.measureLines(
-            input.rowString(NvSegmentedControlTables.SegmentedControl.sizingLabels),
-            fontSize: fontSize, fontWeight: fontWeight)
+        let labels = textMeasurer.measureLines(sizingLabels, fontSize: fontSize, fontWeight: fontWeight)
         let minSegW = CGFloat(NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx)
         let padX = CGFloat(NvSegmentedControlPolicy.segmentedControlSegmentPaddingXPx)
         let inset = CGFloat(NvSegmentedControlPolicy.segmentedControlInnerInsetPx)
         let count = CGFloat(max(labels.count, 1))
-        let segW = labels.count == 0 ? minSegW : max(minSegW, labels.maxWidth + padX * 2)
-        return input.measureClampedBox(
-            defaultWidth: count * segW + inset * 2,
-            defaultHeight: Self.resolveNativeHeight(),
-            minWidth: count * minSegW + inset * 2)
+        let minWidth = count * minSegW + inset * 2
+        return nativeProbe.measure(
+            input,
+            key: sizingLabels,
+            defaultHeight: CGFloat(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx),
+            probe: {
+                let lines = sizingLabels.isEmpty
+                    ? [""] : sizingLabels.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                let options = lines.enumerated().map { NvSegmentOption(value: String($0.offset), label: $0.element) }
+                return NvNativeLeafProbe.idealSize(of: NvSwiftUISegmentedControlView.nativePicker(options: options))
+                    .map { NvNativeLeafBox(width: $0.width, height: $0.height, minWidth: min($0.width, minWidth)) }
+            },
+            fallback: { height in
+                let segW = labels.count == 0 ? minSegW : max(minSegW, labels.maxWidth + padX * 2)
+                return input.measureClampedBox(
+                    defaultWidth: count * segW + inset * 2, defaultHeight: height, minWidth: minWidth)
+            })
     }
 
     public func makeDescriptor(

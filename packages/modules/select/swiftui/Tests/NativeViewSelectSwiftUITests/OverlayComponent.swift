@@ -208,7 +208,8 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         XCTAssertEqual(
             NvSelectModel.preferredTriggerWidth(textWidth: 100, paddingX: 32, borderWidth: 2),
             100 + NvSelectModel.chevronSizePx + NvSelectModel.chevronGapPx + 32 + 4)
-        XCTAssertGreaterThanOrEqual(measured.height, CGFloat(NvSelectModel.defaultHeightPx))
+        // The height is the native trigger's own (see `testSelectMeasureLeafSizesToTheNativeMenuTrigger`).
+        XCTAssertEqual(measured.height, try XCTUnwrap(NvNativeLeafProbe.idealSize(of: Self.trigger(""))).height)
 
         var minInput = bare
         minInput.avail_width_kind = UInt8(nvAvailSpaceMinContent)
@@ -252,5 +253,87 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         XCTAssertGreaterThan(lightBg.0, 230, "light-mode select background must be white")
         XCTAssertLessThan(darkBg.0, 60, "dark-mode select background must use dark slate (#1E293B)")
         XCTAssertGreaterThan(darkBg.2, darkBg.0, "dark-mode slate background has blue channel > red channel")
+    }
+
+    private typealias Row = NvSelectTables.Select
+
+    /// The overlay's own native trigger showing `label`.
+    @MainActor
+    private static func trigger(_ label: String) -> NvSwiftUISelectMenu {
+        NvSwiftUISelectMenu(
+            model: NvSelectModel(placeholder: label), cornerRadius: CGFloat(NvSelectModel.cornerRadiusPx),
+            onSelect: { _ in })
+    }
+
+    /// Measures a trigger over `labels` (`sizing_labels`), `placeholder` and `selected` with a
+    /// fixed-width fake text measurer.
+    private static func measure(
+        _ comp: NvSelectOverlayComponent,
+        labels: String,
+        placeholder: String = "",
+        selected: Int32 = -1,
+        _ input: NvLeafMeasureInput = .nvMaxContent
+    ) -> CGSize? {
+        let tm = NvLeafTextMeasurer { text, _, _, _ in CGSize(width: CGFloat(text.count) * 7, height: 16) }
+        return input.nvWithRow(
+            words: Int(Row.words),
+            strings: [(Row.sizingLabels, labels), (Row.placeholder, placeholder)],
+            bits: [(Row.selectedIndex, UInt32(bitPattern: selected))]
+        ) { comp.measureLeaf($0, textMeasurer: tm) }
+    }
+
+    @MainActor
+    func testSelectMeasureLeafSizesToTheNativeMenuTrigger() throws {
+        let comp = NvSelectOverlayComponent()
+        let longest = "Banana split sundae with extra toppings"
+        let labels = "Apple\n\(longest)\nKiwi"
+        let native = try XCTUnwrap(NvNativeLeafProbe.idealSize(of: Self.trigger(longest)))
+        let minWidth = CGFloat(NvSelectModel.minWidthPx)
+        XCTAssertGreaterThan(native.width, minWidth, "the long label must outgrow the minimum width")
+
+        // Selected or not, the trigger fits the longest option label at the native control size.
+        let measured = try XCTUnwrap(Self.measure(comp, labels: labels, selected: 0))
+        XCTAssertEqual(measured, native)
+        #if os(macOS)
+        // AppKit's own control height, not the 36 px policy height the measurer used to report.
+        XCTAssertLessThan(measured.height, CGFloat(NvSelectModel.defaultHeightPx))
+        #endif
+
+        // The placeholder sizes the trigger only while no option is selected.
+        let wide = "Choose one of the available fruit options, please"
+        let unselected = try XCTUnwrap(Self.measure(comp, labels: labels, placeholder: wide))
+        XCTAssertEqual(unselected, try XCTUnwrap(NvNativeLeafProbe.idealSize(of: Self.trigger(wide))))
+        XCTAssertGreaterThan(unselected.width, measured.width)
+        XCTAssertEqual(try XCTUnwrap(Self.measure(comp, labels: labels, placeholder: wide, selected: 2)), measured)
+
+        // Short labels floor at the minimum width.
+        XCTAssertEqual(try XCTUnwrap(Self.measure(comp, labels: "A\nB", selected: 0)).width, minWidth)
+
+        // Explicit padding and border come out of the border box.
+        var padded = NvLeafMeasureInput.nvMaxContent
+        padded.padding_x = 10
+        padded.padding_y = 4
+        padded.border_width = 1
+        let inset = try XCTUnwrap(Self.measure(comp, labels: labels, selected: 0, padded))
+        XCTAssertEqual(inset, CGSize(width: native.width - 12, height: native.height - 6))
+
+        // Min-content shrinks to the minimum width; visual children size the node (fail closed).
+        var minInput = NvLeafMeasureInput.nvMaxContent
+        minInput.avail_width_kind = UInt8(nvAvailSpaceMinContent)
+        XCTAssertEqual(try XCTUnwrap(Self.measure(comp, labels: labels, selected: 0, minInput)).width, minWidth)
+        var withChildren = NvLeafMeasureInput.nvMaxContent
+        withChildren.flags = nvLeafMeasureHasVisualChildren
+        XCTAssertNil(Self.measure(comp, labels: labels, selected: 0, withChildren))
+
+        // Off the main thread SwiftUI cannot lay out: the content rule runs at the last native
+        // height this component probed, and at the policy height before any probe.
+        let offMain = nvRunOffMainThread {
+            (Self.measure(comp, labels: labels, selected: 0),
+             Self.measure(NvSelectOverlayComponent(), labels: labels, selected: 0))
+        }
+        let contentW = CGFloat(NvSelectModel.preferredTriggerWidth(
+            textWidth: Double(longest.count * 7), paddingX: 0, borderWidth: 0))
+        XCTAssertEqual(offMain.0, CGSize(width: contentW, height: native.height))
+        XCTAssertEqual(offMain.1, CGSize(width: contentW, height: CGFloat(NvSelectModel.defaultHeightPx)))
     }
 }
