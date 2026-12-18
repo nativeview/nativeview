@@ -518,9 +518,14 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
       const CFRange rRange = CTRunGetStringRange(run);
       const CGFloat x0 = CTLineGetOffsetForStringIndex(entry.line, rRange.location, nullptr);
       const CGFloat x1 = CTLineGetOffsetForStringIndex(entry.line, rRange.location + rRange.length, nullptr);
+      // CSS paints an inline box's background over its content area (the font's ascent +
+      // descent around the baseline), not the line box, so the chip hugs the glyphs however
+      // tall `line-height` makes the line.
+      CGFloat runAsc = 0.0, runDesc = 0.0;
+      CTRunGetTypographicBounds(run, CFRangeMake(0, 0), &runAsc, &runDesc, nullptr);
       CGContextSetFillColorWithColor(ctx, bg.CGColor);
-      CGContextFillRect(ctx, CGRectMake(origin.x + entry.x + std::min(x0, x1), origin.y + entry.top,
-                                        std::fabs(x1 - x0), entry.height));
+      CGContextFillRect(ctx, CGRectMake(origin.x + entry.x + std::min(x0, x1), origin.y + entry.baselineY - runAsc,
+                                        std::fabs(x1 - x0), runAsc + runDesc));
     }
 
     if (entry.clipWidth > 0.0) {

@@ -16,6 +16,20 @@
 #include <string>
 #include <vector>
 
+/// The offscreen capture window, drawn as the key window of an active app: a headless capture
+/// shows what a user sees in the focused window (accent `bezelColor` on primary buttons, active
+/// selection and focus colors), not the greyed inactive-window look of an un-ordered window in an
+/// app that never activates.
+@interface NvCaptureWindow : NSWindow
+@end
+
+@implementation NvCaptureWindow
+- (BOOL)isKeyWindow { return YES; }
+- (BOOL)isMainWindow { return YES; }
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+@end
+
 namespace nv::apple {
 
 namespace {
@@ -133,7 +147,7 @@ bool capture_view_to_bgra(NSView *rootView, int width_dips, int height_dips, flo
     NSView *prevSuperview = rootView.superview;
     const NSRect prevFrame = rootView.frame;
     if (rootView.window == nil) {
-      tempWin = [[NSWindow alloc]
+      tempWin = [[NvCaptureWindow alloc]
           initWithContentRect:NSMakeRect(0.0, 0.0, static_cast<CGFloat>(width_dips),
                                          static_cast<CGFloat>(height_dips))
                     styleMask:NSWindowStyleMaskBorderless
