@@ -122,3 +122,22 @@ fn custom_element_adoption_matches_only_whole_server_tokens() {
     }
     assert_eq!(super::server_class_prefix("nv card different", hash), None);
 }
+
+#[test]
+fn server_plugin_children_cannot_supply_a_client_identity() {
+    let tree = parse_ssr_html_tree(
+        r#"<div data-nv-id="1" data-nv-html-hash="0000000000000001"><div data-nv-id="2">raw</div></div>"#,
+    );
+    let root = tree.root_idx.unwrap();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let child = tx.create();
+    tx.set_children(NodeId::ROOT, &[child]);
+    tx.commit_into(&mut ChangeSet::default());
+    let mut report = super::HydrationReport::default();
+    let pairing = super::pair_ssr_dom(&tree, root, &store, WebBackend::new().table_registry(), None, &mut report);
+    assert_eq!(pairing.released, [root]);
+    assert_eq!(pairing.adopted, [(NodeId::ROOT, root)]);
+    assert_eq!(report.replaced_nodes, 1);
+    assert_eq!(report.mismatches[0].node_id, child);
+}

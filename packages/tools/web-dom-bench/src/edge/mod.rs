@@ -51,6 +51,8 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("external mutation", external_mutation),
         ("overlay fallback exit", overlay_fallback_exit),
         ("hydration", hydration),
+        ("server-only plugin markup", released_ssr_markup),
+        ("hydration namespace mismatch", hydration_namespace),
         ("interaction attributes", state::interaction_attributes),
         ("composite then full sync", state::composite_then_full_sync),
         ("plugin tag retag", state::plugin_tag_retag),
@@ -430,4 +432,52 @@ fn hydration() -> Probe {
     check(live.attr(differs, "aria-label")?.as_deref() == Some("client label"), || "hydrated aria-label".to_owned())?;
     let class = live.attr(differs, "class")?;
     check(class == expected, || format!("hydrated class {class:?} != fresh mount {expected:?}"))
+}
+
+/// A server plugin may be absent from the client's initial store. Its children
+/// have no retained identity, even when their tags match client store children.
+fn released_ssr_markup() -> Probe {
+    let (leaf, parent, child) = (NodeId::new(2, 0), NodeId::new(3, 0), NodeId::new(4, 0));
+    let mut server = Live::mount()?;
+    server.commit(|tx| {
+        for id in [NodeId::ROOT, leaf, parent] { let _ = tx.create_at(id); }
+        tx.set_children(NodeId::ROOT, &[leaf, parent]);
+        tx.edit::<WebHtml>(leaf).html("<b>stale</b>");
+        tx.edit::<WebHtml>(parent).html("<div data-old>unmanaged</div>");
+    })?;
+    let host = append_host()?;
+    host.set_inner_html(&server.web.render_ssr(&server.store).html);
+    let stale = host.query_selector("[data-old]").ok().flatten().ok_or("missing raw child")?;
+    let mut live = Live { web: WebBackend::hydrate_into(host.clone()), host, store: new_store() };
+    live.commit(|tx| {
+        for id in [NodeId::ROOT, leaf, parent, child] { let _ = tx.create_at(id); }
+        tx.set_children(NodeId::ROOT, &[leaf, parent]);
+        tx.edit::<TextContent>(leaf).text("client");
+        tx.set_children(parent, &[child]);
+        tx.edit::<TextContent>(child).text("retained");
+    })?;
+    check(!stale.is_connected() && live.el(child)? != stale, || "adopted raw plugin child".into())?;
+    for id in [leaf, parent] {
+        check(live.attr(id, "data-nv-html-hash")?.is_none(), || "stale hash".into())?;
+    }
+    live.check_text(leaf)?;
+    live.check_text(child)
+}
+
+/// A mount container may have the right spelling in the wrong namespace.
+/// It must survive as the container while the client creates an actual SVG root.
+fn hydration_namespace() -> Probe {
+    let host = append_host()?;
+    let mount = crate::fixture::document()?.create_element("svg").map_err(|_| "HTML svg")?;
+    mount.set_attribute("data-nv-id", "1").map_err(|_| "root id")?;
+    host.append_child(&mount).map_err(|_| "mount")?;
+    let mut live = Live { web: WebBackend::hydrate_into(mount.clone()), host, store: new_store() };
+    live.web.register_table_system(SvgTagProbe);
+    live.commit(|tx| {
+        let _ = tx.create_at(NodeId::ROOT);
+        tx.edit::<HtmlDataAttrs>(NodeId::ROOT);
+    })?;
+    let root = live.el(NodeId::ROOT)?;
+    check(root.namespace_uri().as_deref() == Some(SVG_NS) && root.parent_element() == Some(mount),
+          || format!("adopted HTML element as SVG: {}", root.outer_html()))
 }

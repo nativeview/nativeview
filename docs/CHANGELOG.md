@@ -8,7 +8,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - Repeated markup such as inline SVG icons crosses from Wasm to the browser once per cached tag, namespace and source on a surface. Each instance gets independent DOM children. Matching server-rendered children keep their identity on hydration. Context-sensitive markup and Trusted Types default policies use the browser’s native setter.
 - Inline SVG definitions and their local references now include the surface’s ID scope, so islands with the same node IDs can share a page. Custom Web table systems receive the optional ID scope in `write_ssr_inner` before the output buffer.
-- Clearing plugin markup restores the node's current text and retained children even when the child list did not change.
+- Clearing plugin markup restores the node's current text and retained children even when the child list did not change. Hydration also discards server-only plugin content when the client supplies ordinary children and replaces elements in the wrong namespace.
 
 ## Native buttons use the dark palette; host policies read by every listed host
 

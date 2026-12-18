@@ -18,8 +18,8 @@ const SSR_ONLY: &[&str] = &[
 ];
 
 /// Live attributes that are mount state, not a projection of the store: the surface's mount-root
-/// marker on an adopted mount container.
-const LIVE_ONLY: &[&str] = &["data-nv-root"];
+/// marker on an adopted container and the server's original structural hash on a hydrated root.
+const LIVE_ONLY: &[&str] = &["data-nv-root", "data-nv-ssr-hash"];
 const CANVAS_RUNTIME: &[&str] = &["data-nv-root", "data-nv-ssr-hash", "width", "height", "style"];
 
 /// Compares every element of `host`'s mounted tree with `web.render_ssr(store)`.
@@ -45,7 +45,7 @@ pub(crate) fn check_against_ssr(host: &web_sys::Element, web: &WebBackend, store
             return Err(format!("[data-nv-id={id}] is live but not in SSR"));
         };
         let what = |s: &str| format!("[data-nv-id={id}] <{}> {s}", live_el.tag_name());
-        check(live_el.tag_name().eq_ignore_ascii_case(&ssr_el.tag_name()), || {
+        check(live_el.namespace_uri() == ssr_el.namespace_uri() && live_el.local_name() == ssr_el.local_name(), || {
             what(&format!("tag != SSR <{}>", ssr_el.tag_name()))
         })?;
         if ssr_el.has_attribute("data-nv-html-hash") {

@@ -39,8 +39,8 @@ impl SsrDomTree for NativeSsrTree {
         self.arena.get(*el).and_then(|n| n.ssr_id)
     }
 
-    fn ui_children(&self, el: &usize) -> Vec<usize> {
-        self.ui_children_of(*el)
+    fn ui_children(&self, el: &usize) -> Option<Vec<usize>> {
+        (!self.arena[*el].plugin_markup).then(|| self.ui_children_of(*el))
     }
 
     fn control_state(&self, el: &usize, _tag: &str) -> HydratedControlState {

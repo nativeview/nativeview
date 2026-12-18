@@ -206,12 +206,17 @@ pub(crate) fn ssr_listbox_base_value(
 #[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) trait SsrDomTree {
     type El: Clone;
-    /// Lowercase tag name.
+    /// Tag name for mismatch reports.
     fn tag(&self, el: &Self::El) -> String;
+    /// The headless HTML parser normalizes names. The live DOM also knows the namespace.
+    fn matches_tag(&self, el: &Self::El, expected: &str, _ns: Option<&str>) -> bool {
+        self.tag(el).eq_ignore_ascii_case(expected)
+    }
     /// Parsed `data-nv-id` assigned by the server.
     fn ssr_id(&self, el: &Self::El) -> Option<NodeId>;
     /// Ordered UI element children (excluding `<style>`, `<script>`, `<template>`, DSD hosts).
-    fn ui_children(&self, el: &Self::El) -> Vec<Self::El>;
+    /// `None` means the server supplied opaque plugin markup instead of UI children.
+    fn ui_children(&self, el: &Self::El) -> Option<Vec<Self::El>>;
     /// SSR baseline + current value of a form control element.
     fn control_state(&self, el: &Self::El, tag: &str) -> HydratedControlState;
 }
@@ -223,6 +228,8 @@ pub(crate) struct HydrationPairing<El> {
     pub(crate) adopted: Vec<(NodeId, El)>,
     /// Stale SSR elements (excess siblings and tag-mismatched subtrees) to discard.
     pub(crate) stale: Vec<El>,
+    /// Adopted elements whose server-only markup must be cleared before live sync.
+    pub(crate) released: Vec<El>,
     pub(crate) pass: HydrationPass,
 }
 
@@ -245,16 +252,16 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
     id_scope: Option<&str>,
     report: &mut HydrationReport,
 ) -> HydrationPairing<T::El> {
-    let mut out = HydrationPairing { adopted: Vec::new(), stale: Vec::new(), pass: HydrationPass::default() };
+    let mut out = HydrationPairing { adopted: Vec::new(), stale: Vec::new(), released: Vec::new(), pass: HydrationPass::default() };
     let mut stack = vec![(NodeId::ROOT, root)];
     let mut inner_probe = String::new();
     while let Some((node, el)) = stack.pop() {
         if !store.is_live(node) {
             continue;
         }
-        let (expected, _) = registry.resolve_tag(store, node);
-        let actual = tree.tag(&el);
-        if !actual.eq_ignore_ascii_case(expected) {
+        let (expected, ns) = registry.resolve_tag(store, node);
+        if !tree.matches_tag(&el, expected, ns) {
+            let actual = tree.tag(&el);
             report.replaced_nodes += 1;
             report.mismatches.push(HydrationMismatch { node_id: node, expected_tag: expected.to_owned(), actual_tag: actual });
             out.stale.push(el);
@@ -281,6 +288,10 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         // A leaf's element children without `data-nv-id` are plugin-owned inner content.
         let dom_kids: Vec<T::El> = tree
             .ui_children(&el)
+            .unwrap_or_else(|| {
+                out.released.push(el.clone());
+                Vec::new()
+            })
             .into_iter()
             .filter(|c| !kids.is_empty() || tree.ssr_id(c).is_some())
             .collect();

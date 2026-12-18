@@ -334,20 +334,32 @@ fn demote_mount_root(mount: &web_sys::Element) {
 /// Live browser DOM view for positional pairing.
 struct LiveDom;
 
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
+
 impl SsrDomTree for LiveDom {
     type El = web_sys::Element;
 
     fn tag(&self, el: &web_sys::Element) -> String {
-        let mut tag = el.tag_name();
-        tag.make_ascii_lowercase();
-        tag
+        el.local_name()
+    }
+
+    fn matches_tag(&self, el: &web_sys::Element, expected: &str, ns: Option<&str>) -> bool {
+        let ns = ns.unwrap_or(XHTML);
+        el.namespace_uri().as_deref() == Some(ns) && if ns == XHTML {
+            el.local_name().eq_ignore_ascii_case(expected)
+        } else {
+            el.tag_name() == expected
+        }
     }
 
     fn ssr_id(&self, el: &web_sys::Element) -> Option<NodeId> {
         parse_ssr_id(el)
     }
 
-    fn ui_children(&self, el: &web_sys::Element) -> Vec<web_sys::Element> {
+    fn ui_children(&self, el: &web_sys::Element) -> Option<Vec<web_sys::Element>> {
+        if el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR) {
+            return None;
+        }
         let mut out = Vec::new();
         let mut cur = el.first_element_child();
         while let Some(child) = cur {
@@ -356,7 +368,7 @@ impl SsrDomTree for LiveDom {
             }
             cur = child.next_element_sibling();
         }
-        out
+        Some(out)
     }
 
     fn control_state(&self, el: &web_sys::Element, tag: &str) -> HydratedControlState {
@@ -410,6 +422,10 @@ impl WebBackend {
                 el.remove();
             }
         }
+        for el in pairing.released {
+            el.set_inner_html("");
+            let _ = el.remove_attribute(crate::table_system::INNER_HTML_HASH_ATTR);
+        }
         for (node, el) in pairing.adopted {
             if parse_ssr_id(&el) != Some(node) {
                 let _ = el.set_attribute("data-nv-id", &node.raw().to_string());
@@ -418,7 +434,6 @@ impl WebBackend {
             let ssr_inner = el
                 .get_attribute(crate::table_system::INNER_HTML_HASH_ATTR)
                 .map(|hex| crate::table_system::parse_ssr_inner_hash(&hex));
-            const XHTML: &str = "http://www.w3.org/1999/xhtml";
             let ns = el.namespace_uri().filter(|ns| ns != XHTML);
             let tag = el.tag_name();
             let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &tag);
