@@ -429,14 +429,8 @@ capture_ios() {
   fi
   local udid="${NV_IOS_SIM_UDID:-}"
   if [ -z "$udid" ]; then
-    udid="$(xcrun simctl list devices booted -j 2>/dev/null | python3 -c '
-import json, sys
-d = json.load(sys.stdin).get("devices", {})
-for rt, devs in d.items():
-    for dev in devs:
-        if dev.get("state") == "Booted" and dev.get("isAvailable", True):
-            print(dev["udid"]); sys.exit(0)
-' || true)"
+    udid="$(xcrun simctl list devices booted available 2>/dev/null \
+      | sed -nE 's/.*\(([0-9A-F-]{36})\) \(Booted\).*/\1/p' | head -n 1 || true)"
   fi
   if [ -z "$udid" ]; then
     warn "No booted iOS Simulator found. Boot one (or set NV_IOS_SIM_UDID) and re-run with --platform ios."
