@@ -14,6 +14,27 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
+// Multi-Release JAR (META-INF/versions/22) for JDK 22+ desktop FFM transport (`FfmNvTransport`),
+// keeping the base JAR 100% Java 11 bytecode for Android ART and JVM 11-21.
+if (JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_22)) {
+    val java22 by sourceSets.creating {
+        java.srcDir("src/main/java22")
+        compileClasspath += sourceSets["main"].output
+    }
+    tasks.named<JavaCompile>(java22.compileJavaTaskName) {
+        options.release.set(22)
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+    }
+    tasks.named<Jar>("jar") {
+        into("META-INF/versions/22") {
+            from(java22.output)
+        }
+        manifest {
+            attributes("Multi-Release" to "true")
+        }
+    }
+}
+
 // The suite is a plain `main` (no test framework download), so it also runs offline.
 val hostTests by tasks.registering(JavaExec::class) {
     description = "Runs the host-java golden-vector, codec, and table/scene suites."

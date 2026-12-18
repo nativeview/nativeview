@@ -88,14 +88,25 @@ suite_host_swift() {
   fi
 }
 
-# `javac --release 11 -Xlint:all -Werror`, then the plain-main suite.
+# `javac --release 11 -Xlint:all -Werror`, then the plain-main suite (plus JDK 22+ FFM check).
 suite_host_java() {
   local out="$BUILD_ROOT/host-java" src
-  local sources=()
+  local sources=() ffm_sources=()
   mkdir -p "$out"
   while IFS= read -r -d '' src; do sources+=("$src"); done \
-    < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src")
+    < <(find "$HOST_RT_ROOT/packages/core/host-java/src" -path '*/java22/*' -prune -o -name '*.java' -print0)
   javac --release 11 -Xlint:all -Werror -d "$out" "${sources[@]}"
+  if [ -d "$HOST_RT_ROOT/packages/core/host-java/src/main/java22" ]; then
+    local java_major
+    java_major=$(javac -version 2>&1 | sed -n 's/^javac \([0-9][0-9]*\).*/\1/p')
+    if [ -n "$java_major" ] && [ "$java_major" -ge 22 ]; then
+      while IFS= read -r -d '' src; do ffm_sources+=("$src"); done \
+        < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src/main/java22")
+      if [ "${#ffm_sources[@]}" -gt 0 ]; then
+        javac --release 22 -Xlint:all -Werror -cp "$out" -d "$out" "${ffm_sources[@]}"
+      fi
+    fi
+  fi
   # From the package directory, like Gradle's `test` task: fixtures resolve relative to it.
   (cd "$HOST_RT_ROOT/packages/core/host-java" && java -cp "$out" io.github.nativeview.host.HostTestMain)
 }
