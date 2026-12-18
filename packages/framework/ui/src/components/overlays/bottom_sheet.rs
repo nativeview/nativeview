@@ -15,6 +15,7 @@ use nativeview_view::{
     ScrollProps, Show, Text, TraitValueScope, View,
 };
 
+use super::sheet::SheetVariant;
 use super::{register_trap_cleanup, TrapCleanupState};
 pub use crate::components::bottom_sheet_state::{
     BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
@@ -38,6 +39,7 @@ use crate::theme::{use_theme, Layer};
 #[allow(clippy::too_many_arguments)]
 pub fn BottomSheet(
     open: Prop<bool>,
+    #[prop(default)] variant: Prop<SheetVariant>,
     #[prop(default = vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full])]
     detents: Prop<Vec<SheetDetent>>,
     #[prop(default = 1)] initial_detent: Prop<usize>,
@@ -56,6 +58,7 @@ pub fn BottomSheet(
     children: ChildrenFn,
 ) -> impl View {
     let open_copy = open.into_copy();
+    let variant_copy = variant.into_copy();
     let detents_copy = detents.into_copy();
     let initial_detent_copy = initial_detent.into_copy();
     let viewport_h_copy = viewport_height.into_copy();
@@ -168,9 +171,14 @@ pub fn BottomSheet(
         }
     });
 
+    let is_glass = move || {
+        variant_copy.get() == SheetVariant::Glass
+            || (variant_copy.get() == SheetVariant::Surface && use_theme().prefers_glass_chrome())
+    };
     let resolve_bs = move || {
         let props = BottomSheetRecipeProps {
             dragging: state.with(|s| s.dragging),
+            glass: is_glass(),
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_bottom_sheet(&props)),
@@ -299,11 +307,17 @@ pub fn BottomSheet(
             sheet_style
         };
 
+        let mut root_mods = ModifierList::new();
+        root_mods.push(sheet_mod);
+        #[cfg(feature = "glass")]
+        root_mods.push(nativeview_glass::glass_modifier(move || {
+            is_glass().then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
+        }));
         Node::new()
             .debug_id(b_id.clone())
             .test_id(b_id)
             .data_slot("bottom-sheet")
-            .with(sheet_mod)
+            .with(root_mods)
             .aria(
                 AriaProps::new()
                     .role(AriaRole::Dialog)

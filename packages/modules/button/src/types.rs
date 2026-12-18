@@ -29,6 +29,8 @@ pub enum ButtonVariant {
     Destructive = 3,
     /// Transparent surface with a visible border outline.
     Outline = 4,
+    /// Translucent Liquid Glass interactive button surface.
+    Glass = 5,
 }
 
 impl ButtonVariant {
@@ -41,6 +43,7 @@ impl ButtonVariant {
             Self::Ghost => "ghost",
             Self::Destructive => "destructive",
             Self::Outline => "outline",
+            Self::Glass => "glass",
         }
     }
 
@@ -57,6 +60,8 @@ impl ButtonVariant {
             Some(Self::Destructive)
         } else if s.eq_ignore_ascii_case("outline") {
             Some(Self::Outline)
+        } else if s.eq_ignore_ascii_case("glass") {
+            Some(Self::Glass)
         } else {
             None
         }

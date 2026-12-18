@@ -207,7 +207,7 @@ impl GallerySection {
     /// `virtualization`) used by `NV_DEMO` and `set_props("demo" | "section")`.
     #[inline]
     pub fn from_id(id: &str) -> Option<Self> {
-        const ALIASES: [(&str, GallerySection); 23] = [
+        const ALIASES: [(&str, GallerySection); 24] = [
             ("overview", GallerySection::Overview),
             ("primitives", GallerySection::Overview),
             ("forms", GallerySection::Forms),
@@ -224,6 +224,7 @@ impl GallerySection {
             ("virtualization", GallerySection::Layout),
             ("virtual-list", GallerySection::Layout),
             ("motion", GallerySection::Motion),
+            ("glass", GallerySection::Motion),
             ("camera", GallerySection::Motion),
             ("animation", GallerySection::Motion),
             ("canvas", GallerySection::Motion),

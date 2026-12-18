@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;gpu-canvas;image;glass;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;glass;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;video;webview)")
 
 option(NV_ENABLE_COMPANION "Build iOS shell in Native View Companion mode" OFF)
 if(NV_ENABLE_COMPANION)

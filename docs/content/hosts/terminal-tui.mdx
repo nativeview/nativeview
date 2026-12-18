@@ -270,4 +270,4 @@ let mut backend = TuiBackend::new(80, 24);
 register_standard_tui_systems(&mut backend);
 ```
 
-`nativeview-blur-tui`, `nativeview-camera-tui`, and `nativeview-video-tui` are separate opt-in crates not included in `nativeview`'s `tui` feature or `register_standard_tui_systems`; `nativeview-tui-shell` registers them automatically, and custom binaries embedding `TuiBackend` can add them directly via each crate's `register_on(&mut backend)` helper.
+`nativeview-glass-tui`, `nativeview-camera-tui`, and `nativeview-video-tui` are separate opt-in crates not included in `nativeview`'s `tui` feature or `register_standard_tui_systems`; `nativeview-tui-shell` registers them automatically, and custom binaries embedding `TuiBackend` can add them directly via each crate's `register_on(&mut backend)` helper.

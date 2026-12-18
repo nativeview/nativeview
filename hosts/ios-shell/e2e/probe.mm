@@ -436,12 +436,12 @@ void run_probe(RCTNvComponentView *componentView,
     if (teardownBlock != nil) {
       teardownBlock();
     }
-    const std::string detail = blurUiKitEnabled
-        ? "all UIKit + hitTest + recognizer + blur + native_component + libnv_runtime + DemoApp assertions passed"
-        : "all UIKit + hitTest + recognizer + native_component + libnv_runtime + DemoApp assertions passed (NV_MOD_BLUR disabled)";
+    const std::string detail = glassUiKitEnabled
+        ? "all UIKit + hitTest + recognizer + glass + native_component + libnv_runtime + DemoApp assertions passed"
+        : "all UIKit + hitTest + recognizer + native_component + libnv_runtime + DemoApp assertions passed (NV_MOD_GLASS disabled)";
     write_marker_and_exit(true, detail,
                           nodeCount, buttonFrame, hitTestPassed,
-                          blurUiKitEnabled, blurUiKitPassed,
+                          glassUiKitEnabled, glassUiKitPassed,
                           nativeCompUiKitEnabled, nativeCompUiKitPassed, initialLabel,
                           postPropsTitle, postTapLabel, totalEmitted);
   }];

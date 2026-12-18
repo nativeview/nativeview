@@ -538,9 +538,16 @@ let glass = TypedStyle::new()
     .backdrop_blur(16.0)
     .backdrop_saturate(1.8);
 
+// Or use a built-in backdrop material preset with a native OS material hint:
+let frosted = TypedStyle::new()
+    .backdrop_material(nativeview_style::BlurMaterial::Regular)
+    .radius(16.0);
+
 let photo = TypedStyle::new().filter([Filter::Sepia(0.6), Filter::Blur(2.0), Filter::Sepia(0.3)]);
 let plain = TypedStyle::new().filter(FilterList::NONE);
 ```
+
+For refractive Liquid Glass surfaces (`UIGlassEffect`, `NSGlassEffectView`, SwiftUI `.glassEffect`, and shared-pyramid shader refraction on Skia, Android 13+, Flutter, Web, and Direct2D), attach `GlassSpec` via `Node::glass(...)` or opt in theme-wide with `Theme::with_chrome_material(ChromeMaterial::Glass)`.
 
 ### Non-CSS functions
 

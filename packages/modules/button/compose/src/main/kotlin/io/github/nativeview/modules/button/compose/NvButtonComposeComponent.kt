@@ -315,7 +315,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
                 contentPadding = contentPadding,
                 content = content,
             )
-            ButtonVariant.OUTLINE -> OutlinedButton(
+            ButtonVariant.OUTLINE, ButtonVariant.GLASS -> OutlinedButton(
                 onClick = onClick,
                 modifier = stateMod,
                 enabled = enabled,

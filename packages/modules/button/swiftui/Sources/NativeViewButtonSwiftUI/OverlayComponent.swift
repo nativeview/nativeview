@@ -151,6 +151,16 @@ private extension View {
                 self.buttonStyle(.bordered)
             case .outline:
                 self.buttonStyle(.plain)
+            case .glass:
+                #if !os(visionOS)
+                if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
+                    self.buttonStyle(.glass)
+                } else {
+                    self.buttonStyle(.bordered)
+                }
+                #else
+                self.buttonStyle(.bordered)
+                #endif
             case .ghost:
                 #if os(tvOS)
                 if #available(tvOS 17.0, *) {

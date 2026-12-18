@@ -129,6 +129,12 @@ pub fn Button(
             let native_label = TextProp::Derived(Box::new(move || {
                 label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))
             }));
+            let mut mods = with.call();
+            #[cfg(feature = "glass")]
+            mods.push(nativeview_glass::glass_modifier(move || {
+                (variant.get() == ButtonVariant::Glass)
+                    .then(|| nativeview_glass::GlassSpec::regular().interactive(true))
+            }));
             let mut native = NativeButton::builder()
                 .label(native_label)
                 .variant(variant)
@@ -150,7 +156,7 @@ pub fn Button(
                 .popovertargetaction(popovertargetaction)
                 .test_id(test_id)
                 .nv_style(nv_style)
-                .with(with.call());
+                .with(mods);
             if let Some(cb) = on_press {
                 native = native.on_press(cb);
             }
@@ -164,7 +170,12 @@ pub fn Button(
     let drawn = move || {
         let slots = slots.clone();
         let action = action.clone();
-        let with = with.call();
+        let mut with = with.call();
+        #[cfg(feature = "glass")]
+        with.push(nativeview_glass::glass_modifier(move || {
+            (variant.get() == ButtonVariant::Glass)
+                .then(|| nativeview_glass::GlassSpec::regular().interactive(true))
+        }));
         // Only a childless button can switch modes, so rich children mount exactly once.
         let children = children.take().unwrap_or_else(AnyView::empty);
         let recipe_theme = try_use_recipe_theme();

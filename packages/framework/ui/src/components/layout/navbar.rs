@@ -21,13 +21,16 @@ use crate::theme::use_theme;
 /// Visual surface style for [`Toolbar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolbarVariant {
-    /// Raised/base bar surface with subtle border (default).
+    /// Raised/base bar surface with subtle border (default; automatically upgrades to Liquid Glass
+    /// when `Theme::prefers_glass_chrome()` is `true`).
     #[default]
     Surface,
     /// Recessed subtle surface well for secondary/inline toolbars.
     Subtle,
     /// Chrome-free transparent container.
     Transparent,
+    /// Translucent Liquid Glass bar (`nv.glass`) over backdrop content.
+    Glass,
 }
 
 /// Top-level horizontal navigation bar landmark (`role="navigation"`) with optional `leading`
@@ -191,11 +194,28 @@ pub fn Toolbar(
         vec![("role".to_owned(), "toolbar".to_owned())]
     });
 
+    let effective_variant = move || {
+        let v = variant.get();
+        if v == ToolbarVariant::Surface && use_theme().prefers_glass_chrome() {
+            ToolbarVariant::Glass
+        } else {
+            v
+        }
+    };
+
+    let mut mods = ModifierList::new();
+    mods.push(data_mod);
+    #[cfg(feature = "glass")]
+    mods.push(nativeview_glass::glass_modifier(move || {
+        (effective_variant() == ToolbarVariant::Glass)
+            .then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
+    }));
+    mods.extend_list(with);
+
     Node::new()
         .test_id(test_id)
         .data_slot("toolbar")
-        .with(data_mod)
-        .with(with)
+        .with(mods)
         .with(InteractionProps::new().roving_focus_group(true))
         .aria(
             AriaProps::new()
@@ -210,7 +230,7 @@ pub fn Toolbar(
         )
         .class(move || {
             let props = ToolbarRecipeProps {
-                variant: variant.get(),
+                variant: effective_variant(),
                 vertical: orientation.get() == Orientation::Vertical,
                 compact: compact.get(),
                 wrap: wrap.get(),

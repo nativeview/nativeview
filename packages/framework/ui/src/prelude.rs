@@ -63,7 +63,8 @@ pub use crate::components::{
     DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput,
     DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff, DropdownMenu, HourCycle,
     HoverCard, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome, Select,
-    SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, TimeOfDay,
+    SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, SheetVariant,
+    TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue,
     ToastVariant, ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
 };
@@ -104,7 +105,11 @@ pub use crate::components::{
     AttachmentStatus, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant,
     CapturedError, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext,
     ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable, PressableValue,
-    RadioGroup, TabList, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+    RadioGroup, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+};
+#[cfg(feature = "glass")]
+pub use nativeview_glass::{
+    glass_modifier, GlassEffectContainer, GlassModifier, GlassSpec, GlassVariant, NodeGlassExt,
 };
 #[cfg(feature = "ai")]
 pub use crate::ai::{
@@ -252,7 +257,7 @@ pub use crate::provider::UiProvider;
 #[cfg(feature = "charts")]
 pub use crate::theme::ChartPalette;
 pub use crate::theme::{
-    use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance, ColorHex,
-    FontStack, PlatformLook, PresentationPresetKey, PresetCodeError, Theme, ThemeConfig,
-    ThemeMode, ThemePresetCode, ThemeProvider,
+    use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
+    ChromeMaterial, ColorHex, FontStack, PlatformLook, PresentationPresetKey, PresetCodeError,
+    Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
 };

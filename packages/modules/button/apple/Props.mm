@@ -377,6 +377,15 @@ void apply_ios_button(NvIosButton *button,
     case NV_BUTTON_VARIANT_OUTLINE:
       cfg = [UIButtonConfiguration borderedButtonConfiguration];
       break;
+    case NV_BUTTON_VARIANT_GLASS:
+#if defined(__IPHONE_26_0)
+      if (@available(iOS 26.0, *)) {
+        cfg = [UIButtonConfiguration glassButtonConfiguration];
+        break;
+      }
+#endif
+      cfg = [UIButtonConfiguration tintedButtonConfiguration];
+      break;
     case NV_BUTTON_VARIANT_GHOST:
     default:
       cfg = [UIButtonConfiguration plainButtonConfiguration];

@@ -31,7 +31,7 @@ use nativeview_view::{component, AnyView, Node, OptProp, Prop, ScopedTheme, View
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 #[cfg(feature = "charts")]
 pub use nativeview_charts::ChartPalette;
-pub use platform_look::PlatformLook;
+pub use platform_look::{ChromeMaterial, PlatformLook};
 pub use preset_code::{PresentationPresetKey, PresetCodeError, ThemePresetCode};
 pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 pub use scale::{Accent, Polarity, Scale, Tone};

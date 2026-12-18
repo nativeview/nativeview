@@ -27,9 +27,9 @@ void main() {
       expect(NvButtonPolicy.buttonFontSizePx, const <int>[13, 14, 16]);
       expect(NvButtonPolicy.buttonRadiusPx, 8);
       expect(NvButtonPolicy.buttonBorderPx, 1);
-      expect(NvButtonPolicy.buttonVariantFillRgba.length, 5);
-      expect(NvButtonPolicy.buttonVariantFgRgba.length, 5);
-      expect(NvButtonPolicy.buttonVariantBorderRgba.length, 5);
+      expect(NvButtonPolicy.buttonVariantFillRgba.length, 6);
+      expect(NvButtonPolicy.buttonVariantFgRgba.length, 6);
+      expect(NvButtonPolicy.buttonVariantBorderRgba.length, 6);
     });
   });
 
@@ -41,6 +41,7 @@ void main() {
         NvButtonVariant.ghost,
         NvButtonVariant.destructive,
         NvButtonVariant.outline,
+        NvButtonVariant.glass,
       ]) {
         final st = resolveButtonStyle(variant: v, size: NvButtonSize.md);
         expect(st.fillRgba, NvButtonPolicy.buttonVariantFillRgba[v]);

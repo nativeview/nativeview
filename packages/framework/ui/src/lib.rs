@@ -249,7 +249,8 @@ pub use components::{
     DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
     DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff,
     DropdownMenu, HourCycle, HoverCard, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome,
-    Select, SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, TimeOfDay,
+    Select, SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome,
+    SheetVariant, TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue, ToastVariant,
     ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, SELECT_PAGE_STEP,
     TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WARM_GROUP_WINDOW_MS,
@@ -294,7 +295,11 @@ pub use components::{
     AttachmentList, AttachmentPicker, AttachmentStatus, Button, ButtonRole, ButtonSize,
     ButtonValue, ButtonVariant, CapturedError, ErrorBoundary, ErrorBoundaryReset, ErrorContext,
     ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable, PressableValue,
-    RadioGroup, TabList, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+    RadioGroup, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+};
+#[cfg(feature = "glass")]
+pub use nativeview_glass::{
+    glass_modifier, GlassEffectContainer, GlassModifier, GlassSpec, GlassVariant, NodeGlassExt,
 };
 #[cfg(feature = "text-input")]
 pub use components::{
@@ -451,7 +456,8 @@ pub use theme::ChartPalette;
 pub use theme::{
     apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
     use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
-    ColorHex, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch, PlatformLook, Polarity,
+    ColorHex, ChromeMaterial, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
+    PlatformLook, Polarity,
     PresentationPresetKey, PresetCodeError, Radius, Scale, Spacing, SpringSpec, StateLayer, Status,
     Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider, Tone,
     TypeStyle, Typography,

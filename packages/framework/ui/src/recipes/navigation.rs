@@ -52,6 +52,9 @@ recipe! {
                 Transparent => {
                     root: "bg-transparent border-transparent",
                 },
+                Glass => {
+                    root: "bg-transparent border-transparent rounded-full",
+                },
             },
             vertical: bool {
                 true => {

@@ -11,7 +11,7 @@ final class NativeViewButtonAppleTests: XCTestCase {
         XCTAssertEqual(NvButtonTables.all[1].name, "nv.pressable")
         XCTAssertEqual(NvButtonTables.Button.words, 8)
         XCTAssertEqual(NvButtonTables.Pressable.words, 2)
-        XCTAssertEqual(NvButtonVariant.allCases.count, 5)
+        XCTAssertEqual(NvButtonVariant.allCases.count, 6)
         XCTAssertEqual(NvButtonSize.allCases.count, 3)
         XCTAssertEqual(NvButtonRole.allCases.count, 3)
 

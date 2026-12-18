@@ -268,7 +268,7 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
           style: buttonStyle,
           child: child,
         ),
-      NvButtonVariant.outline => OutlinedButton(
+      NvButtonVariant.outline || NvButtonVariant.glass => OutlinedButton(
           onPressed: onPressed,
           style: buttonStyle,
           child: child,

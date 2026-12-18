@@ -286,7 +286,7 @@ pub use nativeview_primitives::hover_intent::{
     TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WARM_GROUP_WINDOW_MS,
 };
 #[cfg(feature = "overlays")]
-pub use sheet::{Sheet, SheetSide};
+pub use sheet::{Sheet, SheetSide, SheetVariant};
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
 pub use table::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
@@ -295,7 +295,7 @@ pub use table::{
 #[cfg(all(feature = "button", feature = "toggle"))]
 pub use theme_studio::ThemeStudio;
 #[cfg(feature = "button")]
-pub use tabs::{TabList, TabPanel, TabTrigger, TabsRoot};
+pub use tabs::{TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot};
 #[cfg(feature = "overlays")]
 pub use toast::{
     use_toast, ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue,

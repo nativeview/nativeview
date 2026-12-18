@@ -155,9 +155,15 @@ recipe! {
                     root: "right-0",
                 },
             },
+            glass: bool {
+                true => {
+                    root: "bg-transparent border-transparent",
+                },
+            },
         },
         default_variants: {
             side: Left,
+            glass: false,
         },
     }
 }
@@ -179,9 +185,15 @@ recipe! {
                     handle: "cursor-grabbing",
                 },
             },
+            glass: bool {
+                true => {
+                    root: "bg-transparent border-transparent",
+                },
+            },
         },
         default_variants: {
             dragging: false,
+            glass: false,
         },
     }
 }

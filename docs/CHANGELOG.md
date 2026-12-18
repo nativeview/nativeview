@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Liquid Glass material primitive (`nv.glass`), `BlurMaterial` consolidation, and `nativeview-ui` glass chrome
+
+- **Core `Visual::backdrop_filter` material presets (`nativeview-tables`, `nativeview-style`, `nativeview-abi`)**: folded `BlurMaterial` (`UltraThin`, `Thin`, `Regular`, `Thick`, `Chrome`) into `Visual::backdrop_filter` with an encoded native material hint (`NV_BLUR_MATERIAL_*`) and `TypedStyle::backdrop_material` / `backdrop_material_intensity`, replacing the standalone `packages/modules/blur` silo across all hosts and packs.
+- **Liquid Glass primitive (`nativeview-tables::glass`, `packages/modules/glass/`)**: added analytical SDF + smooth-union merging math (`sdf`), sparse `nv.glass` table (`GlassVariant::{Regular, Clear, Tinted, Container}`, interactive/continuous flags, tint, refraction, specular, corner radius, merge group + spacing), single-source `GLASS_POLICY`, `GlassSpec`, `NodeGlassExt`, and `GlassEffectContainer`.
+- **All-platform rendering leaves**:
+  - **Apple (OS 26+ native + older-OS fallback)**: `UIGlassEffect` / `UIGlassContainerEffect` (UIKit), `NSGlassEffectView` / `NSGlassEffectContainerView` (AppKit), and `.glassEffect(...)` / `GlassEffectContainer` (SwiftUI).
+  - **Skia**: shared O(1) 3-level Dual-Kawase backdrop blur pyramid (rebuilt only on dirty backdrop generations, 0 warm Rust heap allocations) + SkSL SDF refraction, chromatic edge dispersion, smooth-union sibling merging, and dual specular rim.
+  - **Android 13+ Views & Jetpack Compose**: shared per-root O(1) 2-level `RenderNode` backdrop blur pyramid (0 Hz at rest) + AGSL `RuntimeShader` refraction/rim/merging, with graceful fallback on older APIs.
+  - **Flutter & Dart**: `BackdropKey` O(1) shared backdrop blur + Impeller `FragmentProgram` lens shader with Skia fallback.
+  - **Web**: Chromium SVG `feDisplacementMap` lens refraction + `backdrop-filter` + specular rim, with Safari/Firefox CSS `backdrop-filter` + rim fallback.
+  - **Windows Direct2D, GTK 4, Qt 6, and TUI**: shared 2-level D2D blur pyramid + `CLSID_D2D1DisplacementMap` (`nv_windows_glass_test`), GTK4 GSK blur + rim, Qt 6 blur + rim, and TUI frosted cell backdrop + rim.
+- **`nativeview-ui` glass chrome & Kitchen Sink showcase**: added `ChromeMaterial::{Platform, Glass, Flat}` on `Theme` / `ThemeConfig`, `ButtonVariant::Glass`, `ToolbarVariant::Glass`, `TabListVariant::Glass`, and `SheetVariant::Glass` (`Sheet` and `BottomSheet`), plus the interactive Liquid Glass showcase card in `examples/kitchen-sink`.
+
 ## Remove duplicate Rust hybrid codegen target (proc-macro is the single Rust path)
 
 - **Removed file-emitting Rust hybrid target (`nativeview-hybrid-spec`, `nativeview-codegen`, `nativeview-cli`, `nativeview-xtask`)**: removed `HybridTarget::Rust`, `GeneratedRust`, `generate_hybrid_rust`, `targets/rust/mod.rs::hybrid`, and `nv codegen hybrid --target rust`. `HybridTarget::ALL` now covers the 5 foreign targets (`cpp`, `swift`, `kotlin`, `dart`, `ts`), while Rust bindings expand exclusively in place through `#[nativeview_hybrid_spec]` (`nativeview_hybrid_spec::rust_emit`). Kept `targets/rust/import_rn` for React Native Fabric/TurboModule imports.

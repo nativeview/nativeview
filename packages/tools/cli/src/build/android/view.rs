@@ -240,6 +240,7 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/color-picker/android/src/main/java"),
         sdk.join("packages/modules/context-menu/android/src/main/java"),
         sdk.join("packages/modules/date-picker/android/src/main/java"),
+        sdk.join("packages/modules/glass/android/src/main/java"),
         sdk.join("packages/modules/image/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),
         sdk.join("packages/modules/media-fit/android/src/main/java"),

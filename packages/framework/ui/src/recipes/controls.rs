@@ -49,6 +49,12 @@ recipe! {
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },
+                Glass => {
+                    root: "bg-transparent border-transparent rounded-full hover:bg-accent/35 active:bg-accent/55",
+                    label: "text-foreground",
+                    icon: "text-foreground",
+                    spinner: "text-foreground",
+                },
             },
             size: crate::ButtonSize {
                 Sm => {
@@ -294,11 +300,17 @@ recipe! {
                     list: "flex-col flex-nowrap w-auto",
                 },
             },
+            glass: bool {
+                true => {
+                    list: "bg-transparent border-transparent rounded-full",
+                },
+            },
         },
         default_variants: {
             selected: false,
             disabled: false,
             vertical: false,
+            glass: false,
         },
     }
 }

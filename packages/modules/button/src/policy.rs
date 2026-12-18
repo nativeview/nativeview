@@ -42,53 +42,59 @@ nativeview_abi::nv_policy! {
     pub const BUTTON_RADIUS_PX: u16 = 8;
     /// Default stroke width for bordered variants (`Secondary`, `Outline`) in logical px.
     pub const BUTTON_BORDER_PX: u16 = 1;
-    /// Default background fill RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
-    pub const BUTTON_VARIANT_FILL_RGBA: [u64; 5] = [
+    /// Default background fill RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline, Glass]`).
+    pub const BUTTON_VARIANT_FILL_RGBA: [u64; 6] = [
         0xFFEB_6325, // Primary: #2563EB
         0xFFF0_E8E2, // Secondary: #E2E8F0
         0x0000_0000, // Ghost: transparent
         0xFF26_26DC, // Destructive: #DC2626
         0x0000_0000, // Outline: transparent
+        0x48FF_FFFF, // Glass: rgba(255, 255, 255, 72)
     ];
-    /// Default foreground label RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
-    pub const BUTTON_VARIANT_FG_RGBA: [u64; 5] = [
+    /// Default foreground label RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline, Glass]`).
+    pub const BUTTON_VARIANT_FG_RGBA: [u64; 6] = [
         0xFFFF_FFFF, // Primary: #FFFFFF
         0xFF2A_170F, // Secondary: #0F172A
         0xFF2A_170F, // Ghost: #0F172A
         0xFFFF_FFFF, // Destructive: #FFFFFF
         0xFF2A_170F, // Outline: #0F172A
+        0xFF2A_170F, // Glass: #0F172A
     ];
-    /// Default border stroke RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
-    pub const BUTTON_VARIANT_BORDER_RGBA: [u64; 5] = [
+    /// Default border stroke RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline, Glass]`).
+    pub const BUTTON_VARIANT_BORDER_RGBA: [u64; 6] = [
         0x0000_0000, // Primary: none
         0xFFE1_D5CB, // Secondary: #CBD5E1
         0x0000_0000, // Ghost: none
         0x0000_0000, // Destructive: none
         0xFFE1_D5CB, // Outline: #CBD5E1
+        0x82FF_FFFF, // Glass: rgba(255, 255, 255, 130)
     ];
-    /// Dark-scheme background fill RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
-    pub const BUTTON_VARIANT_FILL_DARK_RGBA: [u64; 5] = [
+    /// Dark-scheme background fill RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline, Glass]`).
+    pub const BUTTON_VARIANT_FILL_DARK_RGBA: [u64; 6] = [
         0xFFEB_6325, // Primary: #2563EB
         0xFF42_3127, // Secondary: #273142
         0x0000_0000, // Ghost: transparent
         0xFF26_26DC, // Destructive: #DC2626
         0x0000_0000, // Outline: transparent
+        0x2AFF_FFFF, // Glass: rgba(255, 255, 255, 42)
     ];
-    /// Dark-scheme foreground label RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
-    pub const BUTTON_VARIANT_FG_DARK_RGBA: [u64; 5] = [
+    /// Dark-scheme foreground label RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline, Glass]`).
+    pub const BUTTON_VARIANT_FG_DARK_RGBA: [u64; 6] = [
         0xFFFF_FFFF, // Primary: #FFFFFF
         0xFFF9_F5F1, // Secondary: #F1F5F9
         0xFFF9_F5F1, // Ghost: #F1F5F9
         0xFFFF_FFFF, // Destructive: #FFFFFF
         0xFFF9_F5F1, // Outline: #F1F5F9
+        0xFFF9_F5F1, // Glass: #F1F5F9
     ];
-    /// Dark-scheme border stroke RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
-    pub const BUTTON_VARIANT_BORDER_DARK_RGBA: [u64; 5] = [
+    /// Dark-scheme border stroke RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline, Glass]`).
+    pub const BUTTON_VARIANT_BORDER_DARK_RGBA: [u64; 6] = [
         0x0000_0000, // Primary: none
         0xFF58_443A, // Secondary: #3A4458
         0x0000_0000, // Ghost: none
         0x0000_0000, // Destructive: none
         0xFF69_5547, // Outline: #475569
+        0x54FF_FFFF, // Glass: rgba(255, 255, 255, 84)
     ];
 }
 
@@ -98,6 +104,7 @@ const _: () = {
     assert!(BUTTON_VARIANT_FILL_RGBA[2] == Rgba::TRANSPARENT.to_word() as u64);
     assert!(BUTTON_VARIANT_FILL_RGBA[3] == Rgba::rgb(0xDC, 0x26, 0x26).to_word() as u64);
     assert!(BUTTON_VARIANT_FILL_RGBA[4] == Rgba::TRANSPARENT.to_word() as u64);
+    assert!(BUTTON_VARIANT_FILL_RGBA[5] == Rgba::new(255, 255, 255, 72).to_word() as u64);
 
     assert!(BUTTON_VARIANT_FG_RGBA[0] == Rgba::WHITE.to_word() as u64);
     assert!(BUTTON_VARIANT_FG_RGBA[1] == Rgba::rgb(0x0F, 0x17, 0x2A).to_word() as u64);
@@ -115,6 +122,7 @@ const _: () = {
     assert!(BUTTON_VARIANT_FG_DARK_RGBA[1] == Rgba::rgb(0xF1, 0xF5, 0xF9).to_word() as u64);
     assert!(BUTTON_VARIANT_BORDER_DARK_RGBA[1] == Rgba::rgb(0x3A, 0x44, 0x58).to_word() as u64);
     assert!(BUTTON_VARIANT_BORDER_DARK_RGBA[4] == Rgba::rgb(0x47, 0x55, 0x69).to_word() as u64);
+    assert!(BUTTON_VARIANT_BORDER_DARK_RGBA[5] == Rgba::new(255, 255, 255, 84).to_word() as u64);
 };
 
 /// Default logical height in px for `size`.

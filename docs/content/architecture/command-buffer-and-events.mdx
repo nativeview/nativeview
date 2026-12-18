@@ -13,7 +13,7 @@ In-process UI mutations in Native View Engine write directly into a single-owner
 Defined in `packages/core/store/src/wire/` (`NV02` v3):
 
 - **Header**: `magic = b"NV02"`, `version: u16 = 3`, `flags: u16`, `frame: u64`, `op_count: u32`, `words: u32`, followed by compact little-endian table-delta and structural opcodes (`DeclareTables` carries declarative `realization_priority`).
-- **Bit-packed word tables (`#[derive(NvTable)]`)**: Every UI domain (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`, plus opt-in module tables such as `nv.canvas`, `nv.svg`, `nv.blur`, `nv.motion`) packs into dense `u32` word rows with compile-time first-fit bit packing and per-table `EventSet<E>` subscriptions.
+- **Bit-packed word tables (`#[derive(NvTable)]`)**: Every UI domain (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`, plus opt-in module tables such as `nv.canvas`, `nv.svg`, `nv.glass`, `nv.motion`) packs into dense `u32` word rows with compile-time first-fit bit packing and per-table `EventSet<E>` subscriptions.
 - **Flat resources (`FlatResource` / `ResourceStore`)**: Variable-length structured payloads (`ImageSrc`, `DrawList`, `BoxShadows`, `BackgroundFill`, `SvgPicture`, `AriaRelations`) live in flat 4-byte-aligned arenas indexed by generational `ResourceId` (`24-bit slot | 8-bit gen`).
 
 ```rust title="Direct Transaction write + NV02 v3 wire encode/decode" highlight="4-14,17-19"

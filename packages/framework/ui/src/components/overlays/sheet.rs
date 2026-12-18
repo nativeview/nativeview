@@ -50,6 +50,17 @@ impl SheetSide {
     }
 }
 
+/// Visual surface style for [`Sheet`] and [`crate::BottomSheet`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SheetVariant {
+    /// Standard popover sheet surface (default; automatically upgrades to Liquid Glass when
+    /// `Theme::prefers_glass_chrome()` is `true`).
+    #[default]
+    Surface,
+    /// Translucent Liquid Glass sheet (`nv.glass`) over backdrop content.
+    Glass,
+}
+
 /// Accessible side-anchored modal sheet/drawer (`Left` or `Right`) sharing top-layer `<dialog>`
 /// semantics on Web and [`FocusTrap`] + `OverlayLayer::Modal` on Skia/Headless.
 #[component]
@@ -57,6 +68,7 @@ impl SheetSide {
 pub fn Sheet(
     open: Prop<bool>,
     #[prop(default)] side: Prop<SheetSide>,
+    #[prop(default)] variant: Prop<SheetVariant>,
     #[prop(default = 300.0)] width_px: Prop<f32>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] title: OptTextProp,
@@ -81,6 +93,7 @@ pub fn Sheet(
 ) -> impl View {
     let open_copy = open.into_copy();
     let side_copy = side.into_copy();
+    let variant_copy = variant.into_copy();
     let width_copy = width_px.into_copy();
     let title_copy = title.into_copy();
     let close_copy = close_label.into_copy();
@@ -103,9 +116,14 @@ pub fn Sheet(
         content: slot_content,
     } = slots;
 
+    let is_glass = move || {
+        variant_copy.get() == SheetVariant::Glass
+            || (variant_copy.get() == SheetVariant::Surface && use_theme().prefers_glass_chrome())
+    };
     let resolve_sheet = move || {
         let props = SheetRecipeProps {
             side: side_copy.get(),
+            glass: is_glass(),
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_sheet(&props)),
@@ -297,11 +315,17 @@ pub fn Sheet(
 
         let sr = slot_root.clone();
         let scontent = slot_content.clone();
+        let mut root_mods = ModifierList::new();
+        root_mods.push(sheet_mod);
+        #[cfg(feature = "glass")]
+        root_mods.push(nativeview_glass::glass_modifier(move || {
+            is_glass().then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
+        }));
         Node::new()
             .debug_id(dlg_id)
             .test_id(b_id)
             .data_slot("sheet")
-            .with(sheet_mod)
+            .with(root_mods)
             .aria(
                 AriaProps::new()
                     .role(AriaRole::Dialog)

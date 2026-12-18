@@ -32,6 +32,18 @@ use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, TabsRecipe, TabsRecipeProps, TabsSlots,
 };
+use crate::theme::use_theme;
+
+/// Visual surface style for [`TabList`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabListVariant {
+    /// Standard subtle tab bar surface (default; automatically upgrades to Liquid Glass when
+    /// `Theme::prefers_glass_chrome()` is `true`).
+    #[default]
+    Surface,
+    /// Translucent Liquid Glass tab bar (`nv.glass`) over backdrop content.
+    Glass,
+}
 
 #[derive(Clone)]
 struct TabsContext {
@@ -215,6 +227,7 @@ pub fn TabsRoot(
             selected: false,
             disabled: false,
             vertical: is_vertical,
+            glass: false,
         };
         let resolved = match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
@@ -236,6 +249,7 @@ pub fn TabsRoot(
 /// Container for [`TabTrigger`] items (`accessibilityRole="tablist"`).
 #[component]
 pub fn TabList(
+    #[prop(default)] variant: Prop<TabListVariant>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -249,14 +263,20 @@ pub fn TabList(
         .map(|c| c.orientation)
         .unwrap_or(Orientation::Horizontal);
     let slot_list = ctx.map(|c| c.slots.list).unwrap_or_default();
+    let variant = variant.into_copy();
     let class = class.into_copy();
     let recipe_theme = try_use_recipe_theme();
     let is_vertical = orientation == Orientation::Vertical;
+    let is_glass = move || {
+        variant.get() == TabListVariant::Glass
+            || (variant.get() == TabListVariant::Surface && use_theme().prefers_glass_chrome())
+    };
     let list_class = Prop::Derived(Box::new(move || {
         let props = TabsRecipeProps {
             selected: false,
             disabled: false,
             vertical: is_vertical,
+            glass: is_glass(),
         };
         let resolved = match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
@@ -265,10 +285,17 @@ pub fn TabList(
         merge_slot_and_class(resolved.list, slot_list.clone(), class.get())
     }));
 
+    let mut mods = ModifierList::new();
+    #[cfg(feature = "glass")]
+    mods.push(nativeview_glass::glass_modifier(move || {
+        is_glass().then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
+    }));
+    mods.extend_list(with);
+
     Node::new()
         .test_id(test_id)
         .data_slot("tabs-list")
-        .with(with)
+        .with(mods)
         .aria(
             // `aria-orientation`: assistive tech and TV spatial navigation (arrow ownership)
             // hand the matching arrows to the tabs.
@@ -401,6 +428,7 @@ pub fn TabTrigger(
             selected: is_sel_style(),
             disabled: disabled.get(),
             vertical: is_vertical,
+            glass: false,
         };
         let resolved = match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
@@ -416,6 +444,7 @@ pub fn TabTrigger(
                 selected: is_sel_text(),
                 disabled: disabled.get(),
                 vertical: is_vertical,
+                glass: false,
             };
             let resolved = match recipe_theme {
                 Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
@@ -517,6 +546,7 @@ pub fn TabPanel(
                     selected: true,
                     disabled: false,
                     vertical: is_vertical,
+                    glass: false,
                 };
                 let resolved = match recipe_theme {
                     Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),

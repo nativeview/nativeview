@@ -111,6 +111,13 @@ pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool,
             border: theme.border.default,
             ..ControlColors::BASE
         },
+        ButtonVariant::Glass => ControlColors {
+            bg: ColorRgba::TRANSPARENT,
+            fg: theme.text.primary,
+            border_width: if hc { 2.0 } else { 1.0 },
+            border: theme.border.subtle,
+            ..ControlColors::BASE
+        },
     };
     if focused && !disabled { base.focused(theme) } else { base }
 }

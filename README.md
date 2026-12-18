@@ -203,7 +203,7 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | Module | Lvl | ABI / FFI | Web | Skia | TUI | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | [`accessibility`](packages/modules/accessibility) | L2 | Bridge | — | — | — | — | — | ◐ | — | — | — | — |
-| [`blur`](packages/modules/blur) | L2 | `NvTable` | ✓ | — | ✓ | ✓ | — | ◐ | — | — | — | ◐ |
+| [`glass`](packages/modules/glass) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | [`canvas`](packages/modules/canvas) | L2 | `NvTable` | ✓ | ✓ | ✓ | — | — | — | — | — | — | — |
 | [`charts`](packages/modules/charts) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
 | [`date-text`](packages/modules/date-text) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |

@@ -10,7 +10,7 @@ use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
-use super::platform_look::{NeutralTint, PlatformLook};
+use super::platform_look::{ChromeMaterial, NeutralTint, PlatformLook};
 use super::scale::{Accent, Polarity, Scale, Tone};
 use super::tokens::{
     Border, Elevation, Motion, Radius, Spacing, StateLayer, Status, Surface, Syntax, Text,
@@ -142,6 +142,8 @@ pub struct ThemeConfig {
     pub accent: Option<Accent>,
     /// Spacing density preset.
     pub density: UiDensity,
+    /// Floating chrome surface material preference (`Platform` / `Glass` / `Flat`).
+    pub chrome_material: ChromeMaterial,
 }
 
 impl ThemeConfig {
@@ -153,6 +155,7 @@ impl ThemeConfig {
             brand,
             accent: None,
             density: UiDensity::Comfortable,
+            chrome_material: ChromeMaterial::Platform,
         }
     }
 
@@ -163,7 +166,8 @@ impl ThemeConfig {
             None => os.contrast,
         };
         let theme = Theme::preset(Polarity::new(self.mode.resolve(os.scheme), contrast), self.brand)
-            .with_density(self.density);
+            .with_density(self.density)
+            .with_chrome_material(self.chrome_material);
         match self.accent {
             Some(accent) => theme.with_accent(accent),
             None => theme,
@@ -193,6 +197,8 @@ pub struct Theme {
     pub brand: AppBrand,
     /// Operating-system design language applied by [`Self::with_platform_look`].
     pub look: PlatformLook,
+    /// Material preference for floating chrome surfaces (`Platform`, `Glass`, or `Flat`).
+    pub chrome_material: ChromeMaterial,
     /// Active accent hue specification.
     pub accent: Accent,
     /// Background and surface elevation colors.
@@ -323,6 +329,7 @@ impl Theme {
             polarity,
             brand,
             look: PlatformLook::Auto,
+            chrome_material: ChromeMaterial::Platform,
             accent: brand.accent(),
             surface: Surface { canvas: n.step::<1>(), base, raised, overlay, sunken, subtle },
             state: StateLayer {
@@ -432,6 +439,7 @@ impl Theme {
             polarity,
             brand: AppBrand::Editorial,
             look: PlatformLook::Auto,
+            chrome_material: ChromeMaterial::Platform,
             accent: AppBrand::Editorial.accent(),
             surface,
             state,

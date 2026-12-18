@@ -47,6 +47,51 @@ pub enum PlatformLook {
     Terminal = 5,
 }
 
+/// Surface material preference for floating navigation chrome (`Toolbar`, `TabList`, `Sheet`,
+/// `BottomSheet`) across platforms.
+///
+/// Individual components can still opt in explicitly via their `Glass` variant, and any generic
+/// `Node` can attach `nv.glass` via `NodeGlassExt` / `glass_modifier`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[repr_enum(fallback = Platform)]
+pub enum ChromeMaterial {
+    /// Follow the active [`PlatformLook`]: enables Liquid Glass automatically on
+    /// [`PlatformLook::Apple`] (in standard contrast) and keeps opaque surfaces elsewhere.
+    #[default]
+    Platform = 0,
+    /// Opt in to Liquid Glass chrome on every supported platform (disabled automatically in
+    /// high-contrast mode to preserve WCAG AAA contrast).
+    Glass = 1,
+    /// Keep standard opaque surfaces on every platform, including Apple.
+    Flat = 2,
+}
+
+impl ChromeMaterial {
+    /// Short control label (`Platform` / `Glass` / `Flat`).
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Platform => "Platform",
+            Self::Glass => "Glass",
+            Self::Flat => "Flat",
+        }
+    }
+
+    /// Stable lowercase token for persistence, URLs, and DOM attributes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Platform => "platform",
+            Self::Glass => "glass",
+            Self::Flat => "flat",
+        }
+    }
+
+    /// Inverse of [`Self::as_str`].
+    pub fn parse(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.as_str() == token)
+    }
+}
+
 /// Neutral scale tint: `chroma = base_chroma × scale + add` at `hue`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NeutralTint {
@@ -318,6 +363,27 @@ impl Theme {
         t.spacing = t.base_spacing().scaled(t.text_scale);
         t.with_radius(spec.radius).with_accent(spec.accent)
     }
+
+    /// Sets the theme-wide [`ChromeMaterial`] preference (`Platform`, `Glass`, or `Flat`).
+    pub const fn with_chrome_material(mut self, material: ChromeMaterial) -> Self {
+        self.chrome_material = material;
+        self
+    }
+
+    /// Returns `true` when floating chrome (`Toolbar`, `TabList`, `Sheet`, `BottomSheet`) should
+    /// use Liquid Glass material by default for this theme.
+    ///
+    /// Always returns `false` in high-contrast polarities so WCAG AAA legibility is preserved.
+    pub const fn prefers_glass_chrome(self) -> bool {
+        if self.polarity.is_high_contrast() {
+            return false;
+        }
+        match self.chrome_material {
+            ChromeMaterial::Platform => matches!(self.look, PlatformLook::Apple),
+            ChromeMaterial::Glass => true,
+            ChromeMaterial::Flat => false,
+        }
+    }
 }
 
 /// The light neutral halfway (in OKLCH) between Radix steps 2 and 3 tinted by `tint`: one tone
@@ -368,5 +434,86 @@ mod tests {
 
         let restored = compact.with_platform_look(PlatformLook::Auto);
         assert_eq!(restored.spacing, Spacing::for_density(UiDensity::Compact));
+    }
+
+    #[test]
+    fn chrome_material_prefers_glass_on_apple_or_explicit_opt_in_only() {
+        let auto = Theme::LIGHT;
+        assert_eq!(auto.chrome_material, ChromeMaterial::Platform);
+        assert!(!auto.prefers_glass_chrome());
+        assert!(auto.with_platform_look(PlatformLook::Apple).prefers_glass_chrome());
+        assert!(!auto.with_platform_look(PlatformLook::Material).prefers_glass_chrome());
+        assert!(auto.with_chrome_material(ChromeMaterial::Glass).prefers_glass_chrome());
+        assert!(!auto
+            .with_platform_look(PlatformLook::Apple)
+            .with_chrome_material(ChromeMaterial::Flat)
+            .prefers_glass_chrome());
+        assert!(!Theme::HIGH_CONTRAST_DARK
+            .with_platform_look(PlatformLook::Apple)
+            .with_chrome_material(ChromeMaterial::Glass)
+            .prefers_glass_chrome());
+    }
+
+    #[cfg(all(feature = "glass", feature = "button", feature = "overlays"))]
+    #[test]
+    fn reactive_chrome_material_attaches_and_detaches_nv_glass_rows() {
+        use nativeview_abi::{FrameId, SurfaceId};
+        use nativeview_backend_headless::HeadlessBackend;
+        use nativeview_glass::Glass;
+        use nativeview_reactive::LocalSignal;
+        use nativeview_view::{view, ReactiveSurface};
+
+        use crate::{
+            Button, ButtonVariant, Sheet, SheetVariant, TabList, TabTrigger, TabsRoot,
+            ThemeProvider, Toolbar, ToolbarVariant,
+        };
+
+        let handle: std::rc::Rc<core::cell::Cell<Option<LocalSignal<ChromeMaterial>>>> =
+            std::rc::Rc::new(core::cell::Cell::new(None));
+        let handle_in = std::rc::Rc::clone(&handle);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let material = LocalSignal::new(ChromeMaterial::Glass);
+            let sheet_open = LocalSignal::new(true);
+            handle_in.set(Some(material));
+            view! {
+                ThemeProvider(theme: move || Theme::DARK.with_chrome_material(material.get())) {
+                    Toolbar(test_id: "tb", variant: ToolbarVariant::Surface) {
+                        Button(test_id: "gbtn", variant: ButtonVariant::Glass) { "Action" }
+                    }
+                    TabsRoot(default_value: "a") {
+                        TabList(test_id: "tl") {
+                            TabTrigger(value: "a") { "A" }
+                        }
+                    }
+                    Sheet(
+                        open: move || sheet_open.get(),
+                        test_id: "sh",
+                        variant: SheetVariant::Surface,
+                        title: "Info",
+                    ) {
+                        "Body"
+                    }
+                }
+            }
+        });
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).unwrap();
+        let glass_count_on = surface
+            .store()
+            .live_nodes()
+            .filter(|&id| surface.store().has::<Glass>(id))
+            .count();
+        assert_eq!(glass_count_on, 4, "Toolbar, Button::Glass, TabList, and Sheet should all carry nv.glass");
+
+        surface
+            .runtime()
+            .run(|| handle.get().unwrap().set(ChromeMaterial::Flat));
+        surface.commit_to(FrameId(2), &mut backend).unwrap();
+        let glass_count_flat = surface
+            .store()
+            .live_nodes()
+            .filter(|&id| surface.store().has::<Glass>(id))
+            .count();
+        assert_eq!(glass_count_flat, 1, "Only explicit ButtonVariant::Glass remains when ChromeMaterial::Flat");
     }
 }

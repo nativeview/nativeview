@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["core-controls", "web-html", "web-dom"]
 
 # Ergonomic widget group features
-core-controls = ["button", "text-input", "icons", "linking", "shortcuts"]
+core-controls = ["button", "text-input", "icons", "linking", "shortcuts", "glass"]
 forms = [
     "checkbox",
     "toggle",
@@ -46,6 +46,7 @@ all-widgets = [
 
 # Individual opt-in widget / capability features
 button = ["dep:nativeview-button", "nativeview-primitives/button"]
+glass = ["dep:nativeview-glass"]
 text-input = ["dep:nativeview-text-input", "nativeview-primitives/text-input"]
 ai = ["dep:nativeview-ai", "text-input"]
 icons = ["dep:nativeview-icons", "svg"]
@@ -104,6 +105,7 @@ nativeview-context-menu = { workspace = true, optional = true }
 nativeview-date-picker = { workspace = true, optional = true }
 nativeview-date-text = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true, optional = true }
+nativeview-glass = { workspace = true, features = ["view"], optional = true }
 nativeview-haptics = { workspace = true, features = ["view"], optional = true }
 nativeview-icons = { workspace = true, optional = true }
 nativeview-image = { workspace = true, optional = true }
