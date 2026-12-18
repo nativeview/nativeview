@@ -8,7 +8,7 @@ use nativeview_store::{
     ChangeSet, NodeId, NodeStore, Rgba, SemanticColorBindings, SemanticColorSlot, TokenPaletteId,
     SEMANTIC_COLOR_COUNT,
 };
-use nativeview_tables::style::semantic::SemanticColor;
+use nativeview_abi::SemanticColor;
 use nativeview_tables::tables::{Typography, Visual};
 
 fn test_palette(base_r: u8, primary: ColorRgba) -> [ColorRgba; SEMANTIC_COLOR_COUNT] {

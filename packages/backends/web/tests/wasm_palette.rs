@@ -10,7 +10,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeStore, SEMANTIC_COLOR_COUNT};
-use nativeview_tables::style::semantic::SemanticColor;
+use nativeview_abi::SemanticColor;
 use nativeview_tables::tables::register_core_tables;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 

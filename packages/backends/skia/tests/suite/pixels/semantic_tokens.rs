@@ -12,7 +12,7 @@ use nativeview_store::{
     ChangeSet, Length, NodeId, NodeStore, Rgba, SemanticColorBindings, SemanticColorSlot,
     TokenPaletteId, SEMANTIC_COLOR_COUNT,
 };
-use nativeview_tables::style::semantic::SemanticColor;
+use nativeview_abi::SemanticColor;
 use nativeview_tables::tables::{FlexDirection, Layout, Visual};
 
 fn make_palette(bg: ColorRgba, primary: ColorRgba) -> [ColorRgba; SEMANTIC_COLOR_COUNT] {

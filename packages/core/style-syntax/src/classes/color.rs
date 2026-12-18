@@ -8,7 +8,7 @@ use crate::css::CssColorExpr;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
-pub use nativeview_tables::style::semantic::SemanticColor;
+pub use nativeview_abi::SemanticColor;
 
 /// Color specification parsed from `bg-*`, `text-*`, `border-*`, `outline-*`, or `ring-*`.
 #[derive(Debug, Clone, PartialEq)]

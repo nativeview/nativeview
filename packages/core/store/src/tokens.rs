@@ -15,8 +15,8 @@ use crate::store::NodeStore;
 use crate::tx::{touch, TxCore};
 use nativeview_abi::table::effect;
 
-/// Number of built-in semantic color roles (`nativeview_tables::style::SemanticColor::COUNT`).
-pub const SEMANTIC_COLOR_COUNT: usize = 45;
+/// Number of built-in semantic color roles (`nativeview_abi::SemanticColor::COUNT`).
+pub use nativeview_abi::SEMANTIC_COLOR_COUNT;
 
 /// Maximum byte length of a sanitized `data-nv-theme` identifier.
 pub const MAX_THEME_ATTR_ID_LEN: usize = 64;

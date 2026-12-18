@@ -102,6 +102,7 @@ pub mod policy;
 pub mod reveal;
 pub mod runtime;
 pub mod schema;
+pub mod semantic_color;
 pub mod sink;
 pub mod style_types;
 pub mod table;
@@ -113,6 +114,7 @@ pub use keyboard::{
     effective_bottom_inset, AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets, KeyboardMode,
 };
 pub use reveal::reveal_delta;
+pub use semantic_color::{SemanticColor, TokenId, SEMANTIC_COLOR_COUNT};
 pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
     DragFileHandle,

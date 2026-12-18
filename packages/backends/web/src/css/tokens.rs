@@ -9,7 +9,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{
     sanitize_theme_attr_id, NodeStore, SemanticColorSlot, SEMANTIC_COLOR_COUNT,
 };
-use nativeview_tables::style::semantic::SemanticColor;
+use nativeview_abi::SemanticColor;
 
 use super::{format_content_class_with, CssClassNaming, WriteCss};
 use crate::stylesheet::StyleSheetCache;

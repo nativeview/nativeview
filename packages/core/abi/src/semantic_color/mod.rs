@@ -1,8 +1,11 @@
 //! Single-sourced design-token identifier ([`TokenId`]) and built-in semantic color roles
-//! ([`SemanticColor`]) shared across `nativeview-style`, `nativeview-style-syntax`, and
-//! `nativeview-style-macros`.
+//! ([`SemanticColor`]) shared across `nativeview-store`, `nativeview-style`,
+//! `nativeview-style-syntax`, `nativeview-style-macros`, and backends.
 
-use nativeview_abi::Key64;
+use crate::Key64;
+
+/// Number of built-in semantic color roles ([`SemanticColor::COUNT`]).
+pub const SEMANTIC_COLOR_COUNT: usize = 45;
 
 /// Stable 64-bit compile-time design-token identifier backed by `const fn xxh64` ([`Key64`]).
 #[repr(transparent)]
@@ -136,7 +139,7 @@ pub enum SemanticColor {
 
 impl SemanticColor {
     /// Total number of built-in semantic color roles.
-    pub const COUNT: usize = 45;
+    pub const COUNT: usize = SEMANTIC_COLOR_COUNT;
 
     /// All built-in semantic color roles in index order.
     pub const ALL: [Self; Self::COUNT] = [
@@ -268,11 +271,6 @@ impl SemanticColor {
         TokenId::of(self.as_str())
     }
 }
-
-const _: () = assert!(
-    SemanticColor::COUNT == nativeview_store::SEMANTIC_COLOR_COUNT,
-    "SemanticColor::COUNT must match nativeview_store::SEMANTIC_COLOR_COUNT"
-);
 
 #[inline]
 fn eq_kebab_or_snake(canonical_kebab: &str, input: &str) -> bool {

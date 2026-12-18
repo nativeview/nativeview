@@ -19,7 +19,7 @@ pub use env::{
     PlatformKind, RuntimePlatformKindGuard, StyleEnv,
 };
 pub use expr::{ColorExpr, ColorRef, IntoColorExpr, LengthExpr};
-pub use nativeview_tables::style::semantic::{SemanticColor, TokenId};
+pub use nativeview_abi::{SemanticColor, TokenId};
 pub use pack::{CssThemePack, IntoTokenValue};
 pub use semantic::{SafeAreaEdge, SemanticRadius, SemanticShadow, SemanticTextSize};
 pub use theme::{radii_from_base, ThemeOverride, ThemeValues, DEFAULT_TEXT_SIZES};

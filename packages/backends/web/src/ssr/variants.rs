@@ -462,7 +462,7 @@ pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut
 mod snapshot_tests {
     use nativeview_abi::ColorRgba;
     use nativeview_store::{ChangeSet, Rgba};
-    use nativeview_tables::style::semantic::SemanticColor;
+    use nativeview_abi::SemanticColor;
     use nativeview_tables::tables::{Typography, Visual};
 
     use super::*;
