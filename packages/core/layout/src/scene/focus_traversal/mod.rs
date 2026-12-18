@@ -21,7 +21,7 @@ use nativeview_engine::{
     is_tabbable_self,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::semantics::{
+use nativeview_engine::semantics::{
     SemanticStyleOracle, resolve_effective_disabled, resolve_effective_visibility_hidden,
 };
 use nativeview_tables::tables::{Overlay, OverlayFlags, Visibility};

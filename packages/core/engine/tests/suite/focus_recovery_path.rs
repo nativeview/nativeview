@@ -2,7 +2,7 @@ use nativeview_abi::NodeId;
 use nativeview_engine::{resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor, FocusRecoveryResult};
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 use nativeview_tables::interaction::FocusModality;
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_tables::tables::{register_core_tables, Interaction};
 
 /// A keyless re-render replaces the focused node's whole document subtree (a Markdown task

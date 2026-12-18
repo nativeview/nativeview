@@ -119,6 +119,8 @@ pub mod persistence;
 /// 6-stage microsecond frame profiler with Chrome/Perfetto trace export.
 pub mod profiler;
 pub mod runtime_app;
+pub mod semantics;
+pub use semantics::query as semantics_query;
 pub mod store_backend;
 pub mod wake;
 pub mod tracker;

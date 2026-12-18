@@ -6,7 +6,7 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
-use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{Direction, Display};
 
 use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};

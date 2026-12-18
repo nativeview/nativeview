@@ -1,13 +1,13 @@
-//! Exhaustive [`ResolvedRole`](nativeview_tables::semantics::ResolvedRole) /
+//! Exhaustive [`ResolvedRole`](nativeview_engine::semantics::ResolvedRole) /
 //! [`AriaRole`](nativeview_tables::tables::AriaRole) projection to [`accesskit::Role`].
 //!
 //! Delegates all explicit and implicit node role resolution directly to
-//! [`nativeview_tables::semantics::resolve_node_role`] (`[INV:semantic-query-a11y-parity]`) so AccessKit
+//! [`nativeview_engine::semantics::resolve_node_role`] (`[INV:semantic-query-a11y-parity]`) so AccessKit
 //! and semantic UI testing queries share a single source of truth.
 
 use accesskit::Role;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::semantics::{self, NativeRole, ResolvedRole};
+use nativeview_engine::semantics::{self, NativeRole, ResolvedRole};
 use nativeview_tables::tables::AriaRole;
 use nativeview_text_input::{InputKind, TextInput, TextInputRef};
 
@@ -106,7 +106,7 @@ pub fn text_input_role(ti: TextInputRef<'_>) -> Role {
 }
 
 /// Resolves the final [`accesskit::Role`] for `id` in `store`, combining
-/// [`nativeview_tables::semantics::resolve_node_role`] with `nv.text_input` role refinement.
+/// [`nativeview_engine::semantics::resolve_node_role`] with `nv.text_input` role refinement.
 #[inline]
 pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> Role {
     let resolved = semantics::resolve_node_role(store, id);

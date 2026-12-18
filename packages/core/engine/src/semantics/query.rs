@@ -2,7 +2,7 @@
 //! `find_by_label`, `find_by_text`, zero-alloc `visit_by_role`) over `&NodeStore`.
 //!
 //! Structural `test_id` lookups are not accessibility queries; they live on
-//! [`crate::TestIdExt`].
+//! [`nativeview_tables::TestIdExt`].
 
 use core::fmt::Write as _;
 use core::ops::ControlFlow;
@@ -19,7 +19,7 @@ use crate::semantics::{
     node_matches_role, resolve_effective_disabled, resolve_effective_visibility_hidden,
     resolve_node_role, resolve_semantic_role, topmost_open_modal,
 };
-use crate::tables::{Accessibility, AriaRelations, AriaRole, DebugId, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaRelations, AriaRole, DebugId, TextContent};
 
 const FLAG_VIS_HIDDEN: u8 = 1 << 0;
 const FLAG_DISABLED: u8 = 1 << 1;

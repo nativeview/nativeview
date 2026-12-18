@@ -2,8 +2,8 @@
 
 use nativeview_abi::NodeId;
 use nativeview_store::NodeStore;
-use nativeview_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
-pub use nativeview_tables::semantics::{
+use crate::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
+pub use crate::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_subtree_disabled, is_within_subtree,
     topmost_open_modal,
 };
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn button_role_is_a_focus_target_like_the_native_button_it_renders_as() {
-        use nativeview_tables::semantics::StaticSemanticOracle;
+        use crate::semantics::StaticSemanticOracle;
 
         let mut store = NodeStore::new();
         let mut changes = nativeview_store::ChangeSet::default();
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn detached_live_node_is_not_focusable_until_connected() {
-        use nativeview_tables::semantics::StaticSemanticOracle;
+        use crate::semantics::StaticSemanticOracle;
 
         let mut store = NodeStore::new();
         let mut changes = nativeview_store::ChangeSet::default();
@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn a11y_target_reachable_respects_visibility_override_aria_hidden_and_closed_overlay() {
-        use nativeview_tables::semantics::StaticSemanticOracle;
+        use crate::semantics::StaticSemanticOracle;
         use nativeview_tables::tables::{OverlayLayer, Visibility, Visual};
 
         let mut store = NodeStore::new();

@@ -27,7 +27,7 @@ use nativeview_backend_tui::{
 use nativeview_engine::{LayoutRect, StoreBackend, StoreWireReplica};
 use nativeview_host_conformance::{cases, run, A11y, CaseVector, Event, Host, Probe, Rect};
 use nativeview_store::RealizationOrder;
-use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_tables::FocusModality;
 use nv_runtime::{classify_unconsumed_key, dispatch_with_close_request, RetainedKeyDirective};

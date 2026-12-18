@@ -7,7 +7,7 @@
 use nativeview_engine::LayoutRect;
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::layout_ext::compute_sticky_offset;
-use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{Interaction, Layout as NvLayout, Overlay, Position};
 use nativeview_tables::transform::Transform2D;
 

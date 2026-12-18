@@ -9,7 +9,7 @@ use crate::semantics::{
     precedes_in_document,
 };
 use super::role::resolve_node_role;
-use crate::tables::{Accessibility, AriaRelations, DebugId, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, TextContent};
 
 const LABELLED_BY_VISITED_INLINE: usize = 16;
 

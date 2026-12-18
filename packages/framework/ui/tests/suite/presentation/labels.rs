@@ -8,7 +8,7 @@ use std::rc::Rc;
 use nativeview_interop::traits::{HostToolkit, PlatformOs, RealizedTables, TraitOverrides};
 use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
-use nativeview_tables::semantics::query::SemanticTree;
+use nativeview_engine::semantics::query::SemanticTree;
 use nativeview_tables::tables::{Accessibility, AriaRole};
 use nativeview_ui::prelude::*;
 use nativeview_ui::{

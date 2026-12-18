@@ -13,7 +13,7 @@ use nativeview_engine::{
 use nativeview_reactive::LocalSignal;
 use nativeview_store::{NodeId, NvTable, TableValue};
 use nativeview_tables::interaction::FocusModality;
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
 use nativeview_ui::prelude::*;

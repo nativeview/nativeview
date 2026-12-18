@@ -15,7 +15,7 @@ use nativeview_store::Word;
 use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_cascade};
 pub(crate) use nativeview_tables::interaction::state_rules_of;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
-use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
 use nativeview_tables::tables::ListStylePosition;
 use nativeview_tables::tables::{

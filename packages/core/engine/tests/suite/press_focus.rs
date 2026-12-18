@@ -1,7 +1,7 @@
 use nativeview_abi::NodeId;
 use nativeview_engine::press_focus_target;
 use nativeview_store::{ChangeSet, NodeStore};
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_tables::tables::{register_core_tables, Interaction};
 
 /// `root -> editor`, `root -> toolbar -> [keeper_button -> label, plain_button -> label]`,

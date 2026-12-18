@@ -1,4 +1,4 @@
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 
 use nativeview_abi::NodeId;
 use nativeview_engine::{

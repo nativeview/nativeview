@@ -9,7 +9,5 @@ mod filter;
 mod interaction;
 mod layout_ext_transform;
 mod media;
-mod semantics;
-mod semantics_edge;
 mod zero_alloc;
 mod list_marker;

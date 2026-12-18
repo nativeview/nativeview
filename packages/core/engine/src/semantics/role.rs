@@ -5,7 +5,7 @@
 use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::NodeStore;
 
-use crate::tables::{
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Interaction, Scroll, TextContent, is_node_display_none,
 };
 

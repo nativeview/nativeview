@@ -8,7 +8,7 @@ use nativeview_layout::{
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::interaction::FocusModality;
-use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
+use nativeview_engine::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
 
 #[cfg(doc)]
 use nativeview_engine::InteractionTracker;

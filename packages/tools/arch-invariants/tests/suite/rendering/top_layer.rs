@@ -9,7 +9,7 @@ use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
 use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::semantics::topmost_open_modal;
+use nativeview_engine::semantics::topmost_open_modal;
 use nativeview_tables::tables::{
     Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
 };

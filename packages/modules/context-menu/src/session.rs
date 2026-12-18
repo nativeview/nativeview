@@ -3,7 +3,7 @@
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_store::NodeStore;
-use nativeview_tables::semantics::is_subtree_disabled;
+use nativeview_engine::semantics::is_subtree_disabled;
 
 use crate::tree::{MenuNode, MenuRowKind, active_level, build_menu_nodes, flatten_menu_level};
 use crate::{ContextMenu, ContextMenuEventBufExt, read_context_menu_deferred, read_context_menu_spec};

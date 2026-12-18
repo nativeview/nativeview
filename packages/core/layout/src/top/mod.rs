@@ -17,7 +17,7 @@
 //! Steady-state and open/close frames allocate nothing once the scratch buffers are warm.
 
 use nativeview_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NvTable, TableStorage};
-use nativeview_tables::semantics::walk_top_layer_chain;
+use nativeview_engine::semantics::walk_top_layer_chain;
 use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, TopLayerState};
 
 use crate::DisplayEnv;
@@ -433,7 +433,7 @@ impl TopLayerIndex {
     }
 
     /// Appends `id`'s root-first ancestor chain to `chains` when `id` is a top-layer root of
-    /// `root` under `env` (`nativeview_tables::semantics::walk_top_layer_chain`, the single predicate
+    /// `root` under `env` (`nativeview_engine::semantics::walk_top_layer_chain`, the single predicate
     /// focus, semantic queries and accessibility share).
     fn hoist_chain(
         &mut self,

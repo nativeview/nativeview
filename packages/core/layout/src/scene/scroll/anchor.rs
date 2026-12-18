@@ -14,7 +14,7 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, NvTable};
-use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
+use nativeview_engine::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
 use nativeview_tables::tables::{Display, OverflowAnchor, Scroll};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};

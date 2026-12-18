@@ -11,7 +11,7 @@ use nativeview_layout::overlay::{
     Placement, PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
-use nativeview_tables::semantics::is_subtree_closed_overlay;
+use nativeview_engine::semantics::is_subtree_closed_overlay;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_test_support::count_allocs;

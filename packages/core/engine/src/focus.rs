@@ -4,7 +4,7 @@
 use nativeview_abi::NodeId;
 use nativeview_store::{NodeStore, NvTable, TableStorage};
 use nativeview_tables::interaction::{resolve_focus_visible, FocusModality};
-use nativeview_tables::semantics::SemanticStyleOracle;
+use crate::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{DebugId, Interaction, Overlay};
 
 pub use crate::focus_query::{
@@ -381,7 +381,7 @@ fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
         }
         // `anc`'s own subtree checks ran above; still guard visibility and inertness.
         if is_focusable_self(store, anc)
-            && !nativeview_tables::semantics::resolve_effective_visibility_hidden(store, oracle, anc)
+            && !crate::semantics::resolve_effective_visibility_hidden(store, oracle, anc)
             && !oracle.is_inert(store, anc)
         {
             return Some(anc);

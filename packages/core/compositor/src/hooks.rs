@@ -368,7 +368,7 @@ pub fn is_node_display_none_effective<L: StoreLayoutEngine>(
     layout_scene: &LaidOutScene<L>,
     id: NodeId,
 ) -> bool {
-    nativeview_tables::semantics::SemanticStyleOracle::is_display_none(
+    nativeview_engine::semantics::SemanticStyleOracle::is_display_none(
         &layout_scene.style_cascade(),
         store,
         id,
@@ -382,7 +382,7 @@ pub fn is_node_display_contents_effective<L: StoreLayoutEngine>(
     layout_scene: &LaidOutScene<L>,
     id: NodeId,
 ) -> bool {
-    nativeview_tables::semantics::SemanticStyleOracle::is_display_contents(
+    nativeview_engine::semantics::SemanticStyleOracle::is_display_contents(
         &layout_scene.style_cascade(),
         store,
         id,
@@ -396,7 +396,7 @@ pub fn is_subtree_display_none_effective<L: StoreLayoutEngine>(
     layout_scene: &LaidOutScene<L>,
     id: NodeId,
 ) -> bool {
-    nativeview_tables::semantics::SemanticStyleOracle::is_subtree_display_none(
+    nativeview_engine::semantics::SemanticStyleOracle::is_subtree_display_none(
         &layout_scene.style_cascade(),
         store,
         id,

@@ -1,4 +1,4 @@
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};

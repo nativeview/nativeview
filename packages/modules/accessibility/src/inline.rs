@@ -3,7 +3,7 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-pub(crate) use nativeview_tables::semantics::{is_semantic_inline_node, walk_inline_descendants};
+pub(crate) use nativeview_engine::semantics::{is_semantic_inline_node, walk_inline_descendants};
 use nativeview_tables::tables::{Accessibility, TextContent};
 use nativeview_text_input::TextInput;
 

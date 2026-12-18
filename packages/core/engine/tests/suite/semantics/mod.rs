@@ -1,14 +1,16 @@
 //! Comprehensive WAI-ARIA role resolution, W3C AccName 1.2 computation, visibility/exclusion,
 //! modal inertness, and ergonomic semantic query tests over `NodeStore`.
 
+mod edge;
+
 use nativeview_abi::InteractionEvent;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::TestIdExt;
-use nativeview_tables::semantics::{
+use nativeview_engine::semantics::{
     ResolvedRole, SemanticScratch, StaticSemanticOracle, compute_accessible_name_into,
     resolve_node_role, resolve_semantic_role,
 };
-use nativeview_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
+use nativeview_engine::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
 use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Interaction,
     Layout, Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent, Visibility,

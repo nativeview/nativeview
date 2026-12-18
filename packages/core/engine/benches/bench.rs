@@ -193,7 +193,149 @@ mod native {
     #[cfg(not(feature = "dynamic-loader"))]
     fn bench_loader_staging(_c: &mut Criterion) {}
 
-    criterion_group!(benches, bench_persistence, bench_input_chain, bench_loader_staging);
+    fn build_semantic_bench_tree(node_count: usize) -> (nativeview_store::NodeStore, String) {
+        use nativeview_abi::NodeId;
+        use nativeview_store::{ChangeSet, NodeStore};
+        use nativeview_tables::tables::{
+            Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, TextContent,
+            register_core_tables,
+        };
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let target_label = format!("Action Label {}", (node_count / 10 - 1) * 10);
+        {
+            let mut tx = store.tx();
+            let mut children = Vec::with_capacity(node_count);
+            for i in 0..node_count {
+                let n = tx.create();
+                if i % 10 == 0 {
+                    tx.edit::<DebugId>(n).id(&format!("lbl-{i}"));
+                    tx.edit::<Layout>(n).display(Display::None);
+                    tx.edit::<TextContent>(n).text(&format!("Action Label {i}"));
+                } else if i % 10 == 1 {
+                    tx.edit::<Accessibility>(n)
+                        .role(Some(AriaRole::Button))
+                        .relations(Some(&AriaRelations {
+                            labelled_by: format!("lbl-{}", i - 1),
+                            ..Default::default()
+                        }));
+                } else {
+                    tx.edit::<TextContent>(n).text("Body copy");
+                }
+                children.push(n);
+            }
+            tx.set_children(NodeId::ROOT, &children);
+            tx.commit_into(&mut changes);
+        }
+        (store, target_label)
+    }
+
+    fn build_nested_paragraph_tree(paragraphs: usize, depth: usize) -> nativeview_store::NodeStore {
+        use nativeview_abi::NodeId;
+        use nativeview_store::{ChangeSet, NodeStore};
+        use nativeview_tables::tables::{Display, Layout, TextContent, register_core_tables};
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            let mut roots = Vec::with_capacity(paragraphs);
+            for _ in 0..paragraphs {
+                let para = tx.create();
+                tx.edit::<TextContent>(para).text("Paragraph ");
+                let mut parent = para;
+                for _ in 0..depth {
+                    let span = tx.create();
+                    tx.edit::<Layout>(span).display(Display::Inline);
+                    tx.edit::<TextContent>(span).text("styled ");
+                    tx.set_children(parent, &[span]);
+                    parent = span;
+                }
+                roots.push(para);
+            }
+            tx.set_children(NodeId::ROOT, &roots);
+            tx.commit_into(&mut changes);
+        }
+        store
+    }
+
+    fn bench_semantics_queries(c: &mut Criterion) {
+        use core::ops::ControlFlow;
+        use nativeview_engine::semantics::SemanticScratch;
+        use nativeview_engine::semantics_query::{RoleQuery, SemanticTree, TextMatch};
+        use nativeview_tables::tables::AriaRole;
+
+        let (store_1k, label_1k) = build_semantic_bench_tree(1_000);
+        let mut scratch_1k = SemanticScratch::with_capacity(1_000);
+        let query_1k = RoleQuery::new(AriaRole::Button).name(TextMatch::Exact(&label_1k));
+        c.bench_function("semantics_visit_by_role_1k_labelledby", |b| {
+            b.iter(|| {
+                let mut found = None;
+                SemanticTree::new(black_box(&store_1k)).visit_by_role(
+                    black_box(query_1k),
+                    &mut scratch_1k,
+                    |id| {
+                        found = Some(id);
+                        ControlFlow::Break(())
+                    },
+                );
+                black_box(found)
+            });
+        });
+
+        c.bench_function("semantics_find_by_role_1k_labelledby", |b| {
+            b.iter(|| {
+                black_box(
+                    SemanticTree::new(black_box(&store_1k))
+                        .find_by_role(AriaRole::Button, black_box(label_1k.as_str())),
+                )
+            });
+        });
+
+        let (store_10k, label_10k) = build_semantic_bench_tree(10_000);
+        let mut scratch_10k = SemanticScratch::with_capacity(10_000);
+        let query_10k = RoleQuery::new(AriaRole::Button).name(TextMatch::Exact(&label_10k));
+        c.bench_function("semantics_visit_by_role_10k_labelledby", |b| {
+            b.iter(|| {
+                let mut found = None;
+                SemanticTree::new(black_box(&store_10k)).visit_by_role(
+                    black_box(query_10k),
+                    &mut scratch_10k,
+                    |id| {
+                        found = Some(id);
+                        ControlFlow::Break(())
+                    },
+                );
+                black_box(found)
+            });
+        });
+
+        let store_para = build_nested_paragraph_tree(200, 20);
+        let mut scratch_para = SemanticScratch::with_capacity(5_000);
+        c.bench_function("semantics_visit_by_role_200_nested_paragraphs", |b| {
+            b.iter(|| {
+                let mut count = 0usize;
+                SemanticTree::new(black_box(&store_para)).visit_by_role(
+                    RoleQuery::new(AriaRole::Text),
+                    &mut scratch_para,
+                    |_| {
+                        count += 1;
+                        ControlFlow::Continue(())
+                    },
+                );
+                black_box(count)
+            });
+        });
+    }
+
+    criterion_group!(
+        benches,
+        bench_persistence,
+        bench_input_chain,
+        bench_loader_staging,
+        bench_semantics_queries
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]

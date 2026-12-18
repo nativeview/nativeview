@@ -10,7 +10,7 @@ use nativeview_engine::{is_focusable_node, StoreBackend, Viewport};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::FocusModality;
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::TestIdExt;
 use nativeview_view::prelude::*;

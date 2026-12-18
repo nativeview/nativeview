@@ -15,7 +15,7 @@ use nativeview_host_conformance::{
     A11y, CaseVector, DirectPackProbe, Event, Host, MenuItemDump, Probe, Rect, ThemeSnapshotDump,
     cases, pack_cases, run, run_direct_pack,
 };
-use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 

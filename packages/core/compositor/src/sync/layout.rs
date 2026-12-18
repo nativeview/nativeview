@@ -3,7 +3,7 @@
 use nativeview_abi::NodeId;
 use nativeview_layout::{InspectorHeatTracker, StackingNodeRole, StoreLayoutEngine};
 use nativeview_store::ChangeSet;
-use nativeview_tables::semantics::is_subtree_closed_overlay;
+use nativeview_engine::semantics::is_subtree_closed_overlay;
 
 use super::CompositorStackingStyleSource;
 use crate::chunks::NodeChunkMeta;

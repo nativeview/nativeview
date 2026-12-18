@@ -1,7 +1,7 @@
 //! Architectural invariant guards for Tier-1 focus recovery, `:focus-visible` modality,
 //! store-backed declarative keyboard shortcuts, and Web `preventDefault()` discipline.
 
-use nativeview_tables::semantics::StaticSemanticOracle;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};

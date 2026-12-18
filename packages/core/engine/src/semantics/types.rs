@@ -5,7 +5,7 @@ use core::fmt;
 
 use nativeview_abi::NodeId;
 
-use crate::tables::{AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 
 /// Zero-allocation text/name matcher for semantic queries (zero regex dependency).
 ///

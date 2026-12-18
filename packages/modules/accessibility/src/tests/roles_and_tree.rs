@@ -64,7 +64,7 @@ fn all_aria_roles_map_exhaustively_and_deterministically() {
 
 #[test]
 fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_roles() {
-    use nativeview_tables::semantics::resolve_semantic_role;
+    use nativeview_engine::semantics::resolve_semantic_role;
 
     // Explicit expectations: (`accesskit::Role` emitted, ARIA role seen by semantic queries).
     let explicit: [(AriaRole, Role, Option<AriaRole>); 52] = [

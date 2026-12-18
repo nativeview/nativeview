@@ -12,7 +12,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, ResourceId, Rgba, Span};
 use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
-use nativeview_tables::semantics::resolve_effective_visibility_hidden;
+use nativeview_engine::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent,
     TextTransform, Visual, WhiteSpace,

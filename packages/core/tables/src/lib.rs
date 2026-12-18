@@ -86,8 +86,6 @@ pub mod interaction;
 pub mod layout_ext;
 pub mod media;
 pub mod paint;
-pub mod semantics;
-pub use semantics::query as semantics_query;
 pub mod shape;
 pub mod test_id;
 pub mod snapshots;
@@ -145,7 +143,7 @@ pub use snapshots::{
     transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 pub use style_ext::StylePatchExt;
-pub use test_id::TestIdExt;
+pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
     Alignment, ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,

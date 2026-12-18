@@ -15,7 +15,7 @@ use nativeview_reactive::{
 };
 use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
+use nativeview_engine::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
 use nativeview_tables::tables::{
     Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, Interaction, Layout,
     Visibility, Visual,

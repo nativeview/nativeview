@@ -2,9 +2,9 @@
 //! case-insensitive matching, and AccName name-from-content recursion.
 
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::TestIdExt;
-use nativeview_tables::semantics::{StaticSemanticOracle, topmost_open_modal};
-use nativeview_tables::semantics_query::{SemanticQueryError, SemanticTree, TextMatch};
+use nativeview_tables::{TestIdError, TestIdExt};
+use nativeview_engine::semantics::{StaticSemanticOracle, topmost_open_modal};
+use nativeview_engine::semantics_query::{SemanticTree, TextMatch};
 use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, Overlay, OverlayFlags,
     OverlayLayer, TextContent, Visibility, Visual, register_core_tables,
@@ -69,11 +69,11 @@ fn test_id_lookup_is_structural_document_order_and_strict_get_reports_errors() {
     assert_eq!(tree.get_by_test_id("invisible"), Ok(invisible));
     assert!(matches!(
         tree.get_by_test_id("dup"),
-        Err(SemanticQueryError::MultipleMatches { matches, .. }) if matches == [first_dup, second_dup]
+        Err(TestIdError::MultipleMatches { matches, .. }) if matches == [first_dup, second_dup]
     ));
     assert!(matches!(
         tree.get_by_test_id("missing"),
-        Err(SemanticQueryError::NotFound { .. })
+        Err(TestIdError::NotFound { .. })
     ));
 }
 
@@ -290,4 +290,88 @@ fn open_overlay_inside_paragraph_never_joins_its_text_or_accessible_name() {
     let tree = SemanticTree::new(&store);
     assert_eq!(tree.find_by_text("and MemoryCameraBackendQuick doc, without"), Some(para));
     assert_eq!(tree.accessible_name(link), "MemoryCameraBackendQuick doc");
+}
+
+#[test]
+fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
+    use core::hint::black_box;
+    use core::ops::ControlFlow;
+    use nativeview_engine::semantics::SemanticScratch;
+    use nativeview_engine::semantics_query::{RoleQuery, SemanticTree, TextMatch};
+    use nativeview_tables::tables::{
+        Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout as LayoutTable, TextContent,
+    };
+    use nativeview_test_support::count_allocs;
+
+    register_core_tables();
+
+    let (_, probe_allocs) = count_allocs(|| black_box(vec![42u8; 64]));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control probe must record real allocations"
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let target_btn = {
+        let mut tx = store.tx();
+        let mut children = Vec::with_capacity(2_000);
+        let mut target = NodeId::NULL;
+        for i in 0..2_000usize {
+            let n = tx.create();
+            if i % 10 == 0 {
+                tx.edit::<DebugId>(n).id(&format!("lbl-{i}"));
+                tx.edit::<LayoutTable>(n).display(Display::None);
+                tx.edit::<TextContent>(n).text(&format!("Action Label {i}"));
+            } else if i % 10 == 1 {
+                let lbl_ref = format!("lbl-{}", i - 1);
+                tx.edit::<Accessibility>(n)
+                    .role(Some(AriaRole::Button))
+                    .relations(Some(&AriaRelations {
+                        labelled_by: lbl_ref,
+                        ..Default::default()
+                    }));
+                if i == 1_991 {
+                    target = n;
+                }
+            } else {
+                tx.edit::<TextContent>(n).text("Filler text");
+            }
+            children.push(n);
+        }
+        tx.set_children(NodeId::ROOT, &children);
+        tx.commit_into(&mut changes);
+        target
+    };
+    assert!(!target_btn.is_null());
+
+    let mut scratch = SemanticScratch::new();
+    let query = RoleQuery::new(AriaRole::Button).name(TextMatch::Exact("Action Label 1990"));
+    let mut warmed = None;
+    SemanticTree::new(&store).visit_by_role(query, &mut scratch, |id| {
+        warmed = Some(id);
+        ControlFlow::Break(())
+    });
+    assert_eq!(warmed, Some(target_btn));
+
+    let (matched, allocs) = count_allocs(|| {
+        let mut found = None;
+        for _ in 0..8 {
+            found = None;
+            SemanticTree::new(black_box(&store)).visit_by_role(
+                black_box(query),
+                &mut scratch,
+                |id| {
+                    found = Some(id);
+                    ControlFlow::Break(())
+                },
+            );
+        }
+        found
+    });
+    assert_eq!(matched, Some(target_btn));
+    assert_eq!(
+        allocs, 0,
+        "steady-state visit_by_role over 2,000 nodes with aria-labelledby must allocate 0 bytes"
+    );
 }

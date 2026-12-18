@@ -11,7 +11,7 @@ use nativeview_engine::{
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::interaction::{conditional_patches, has_conditional_display_none, FocusModality};
-use nativeview_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
+use nativeview_engine::semantics::{SemanticStyleOracle, StaticSemanticOracle};
 use nativeview_tables::tables::{Interaction, Visibility, Visual};
 use wasm_bindgen::JsCast;
 
@@ -191,7 +191,7 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_subtree_display_none(store, id)
         && !nativeview_engine::is_subtree_closed_overlay(store, id)
         && !nativeview_engine::is_subtree_disabled(store, id)
-        && !nativeview_tables::semantics::resolve_effective_visibility_hidden(store, oracle, id)
+        && !nativeview_engine::semantics::resolve_effective_visibility_hidden(store, oracle, id)
         && !oracle.is_inert(store, id)
 }
 

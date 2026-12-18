@@ -7,7 +7,7 @@ use nativeview_arch_invariants::repo_index;
 use nativeview_golden::GoldenArtifactDir;
 
 /// Enforces [INV:semantic-query-a11y-parity]: AccessKit roles are a projection of the canonical
-/// `nativeview_tables::semantics` resolution, never a second implicit-role lookup.
+/// `nativeview_engine::semantics` resolution, never a second implicit-role lookup.
 #[test]
 fn semantic_query_a11y_parity_is_single_sourced_in_nv_tables() {
     let idx = repo_index();
@@ -17,9 +17,9 @@ fn semantic_query_a11y_parity_is_single_sourced_in_nv_tables() {
 
     assert!(
         role_src.contains("semantics::resolve_node_role"),
-        "[INV:semantic-query-a11y-parity] packages/modules/accessibility/src/role.rs must delegate directly to nativeview_tables::semantics::resolve_node_role"
+        "[INV:semantic-query-a11y-parity] packages/modules/accessibility/src/role.rs must delegate directly to nativeview_engine::semantics::resolve_node_role"
     );
-    // Core table role lookups remain single-sourced in `nativeview_tables::semantics::resolve_node_role`;
+    // Core table role lookups remain single-sourced in `nativeview_engine::semantics::resolve_node_role`;
     // `TextInput` lives in `packages/modules/text-input` (core cannot depend on modules).
     for forbidden_dup in [
         "store.has::<",

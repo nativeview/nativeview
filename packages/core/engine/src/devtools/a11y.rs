@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use nativeview_abi::NodeId;
 use nativeview_store::{NodeStore, NvTable, Rgba, MAX_TREE_DEPTH};
-use nativeview_tables::semantics::resolve_semantic_role;
+use crate::semantics::resolve_semantic_role;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, TextContent, Typography,
     Visual,

@@ -1,6 +1,6 @@
 //! One modal rule across consumers (`[INV:top-layer-single-definition]`): for a visible modal, a
 //! modal under a `StateRules`-hidden ancestor, and a modal under an `aria-hidden` ancestor, the
-//! shared predicate (`nativeview_tables::semantics::topmost_open_modal` with the scene's `DisplayEnv`),
+//! shared predicate (`nativeview_engine::semantics::topmost_open_modal` with the scene's `DisplayEnv`),
 //! focus recovery, semantic queries, the accessibility tree (`A11yGeometryProvider::topmost_modal`),
 //! hit-testing and scroll-latching inertness (`LaidOutScene::is_inert_under_modal`) agree.
 
@@ -12,8 +12,8 @@ use nativeview_layout::{
     LaidOutScene, ResolvedOverlay, TaffyStoreLayout,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::semantics_query::SemanticTree;
-use nativeview_tables::semantics::{SemanticStyleOracle, topmost_open_modal};
+use nativeview_engine::semantics_query::SemanticTree;
+use nativeview_engine::semantics::{SemanticStyleOracle, topmost_open_modal};
 use nativeview_tables::interaction::{InteractionState, StateStyleRule};
 use nativeview_tables::tables::{
     Accessibility, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,

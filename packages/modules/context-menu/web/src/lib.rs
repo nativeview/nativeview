@@ -30,7 +30,7 @@ use nativeview_context_menu::{
     ContextMenu, read_context_menu_deferred, read_context_menu_spec,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::semantics::is_subtree_disabled;
+use nativeview_engine::semantics::is_subtree_disabled;
 use nativeview_tables::tables::{Accessibility, Interaction};
 
 pub use menu::{

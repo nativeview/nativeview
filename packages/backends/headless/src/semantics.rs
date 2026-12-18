@@ -2,7 +2,7 @@
 
 use nativeview_layout::{StoreLayoutEngine, StyleCascade};
 use nativeview_store::NodeStore;
-use nativeview_tables::semantics_query::SemanticTree;
+use nativeview_engine::semantics_query::SemanticTree;
 
 use crate::HeadlessBackend;
 

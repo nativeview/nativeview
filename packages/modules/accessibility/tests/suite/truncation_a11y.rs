@@ -9,7 +9,7 @@ use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout, paragraph_text_str};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
-use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{
     Layout, TextContent, TextOverflow, Typography, WhiteSpace, core_realization_order,
 };

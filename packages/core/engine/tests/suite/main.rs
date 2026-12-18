@@ -14,6 +14,7 @@ mod loader;
 mod loader_host;
 mod persistence;
 mod press_focus;
+mod semantics;
 mod tracker_alloc;
 mod unit;
 mod wasm_guest;

@@ -22,7 +22,7 @@ pub use role::{
     walk_inline_descendants,
 };
 
-use crate::tables::{
+use nativeview_tables::tables::{
     Accessibility, Interaction, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual,
     is_display_contents, is_node_display_none, is_open_overlay,
 };

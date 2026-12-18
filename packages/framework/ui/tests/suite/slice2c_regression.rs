@@ -189,7 +189,7 @@ fn calendar_single_step_nav_range_hover_leave_and_nested_escape_isolation() {
     assert_eq!(
         nativeview_engine::press_focus_target(
             h.surface.store(),
-            &nativeview_tables::semantics::StaticSemanticOracle,
+            &nativeview_engine::semantics::StaticSemanticOracle,
             Some(lb),
             Some(cb_input),
         ),
