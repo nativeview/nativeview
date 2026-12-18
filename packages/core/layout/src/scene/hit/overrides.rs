@@ -193,9 +193,7 @@ impl<O: HitOverrides + ?Sized> StackingOverrides for HitStackingOverrides<'_, O>
     }
 
     #[inline]
-    fn has_clip_override(&self, id: NodeId) -> bool {
-        self.0
-            .resolve_clip_rect(id)
-            .is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
+    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
+        self.0.resolve_clip_rect(id)
     }
 }

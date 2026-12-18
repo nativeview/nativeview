@@ -61,6 +61,23 @@ pub const fn finite_non_neg_f32(v: f32) -> f32 {
     }
 }
 
+/// Narrows `v` to the nearest finite `f32` (saturating at `f32::MIN` / `f32::MAX`; non-finite and
+/// `-0.0` become `0.0`).
+#[inline]
+pub fn saturating_f32(v: f64) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    canonical_f32(v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32)
+}
+
+/// Folds `-0.0` to `+0.0` (keeping every other value, NaN and infinities included) so hashes and
+/// cache keys never split across signed zeros.
+#[inline(always)]
+pub const fn canonical_f32(v: f32) -> f32 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
 /// Canonicalizes an `f32` to deterministic IEEE-754 bits (folding `-0.0` and non-finite to `0`).
 #[inline(always)]
 pub const fn canonical_f32_bits(v: f32) -> u32 {

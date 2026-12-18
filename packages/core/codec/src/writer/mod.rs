@@ -7,6 +7,26 @@ pub use slice::{try_write_fixed, write_fixed, write_fixed_into, SliceWriter};
 
 use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NvEncode};
 
+/// Longest unsigned LEB128 encoding of a `u64` (10 bytes).
+pub const MAX_VAR_U64_LEN: usize = 10;
+
+/// Unsigned LEB128 encoding of `v` (1–10 bytes) into `buf`, returning the written prefix. A `u32`
+/// encodes identically after widening (1–5 bytes).
+#[inline]
+pub fn encode_var_u64(mut v: u64, buf: &mut [u8; MAX_VAR_U64_LEN]) -> &[u8] {
+    let mut len = 0;
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            buf[len] = byte;
+            return &buf[..=len];
+        }
+        buf[len] = byte | 0x80;
+        len += 1;
+    }
+}
+
 /// Shared little-endian primitive writing sink implemented by [`ByteWriter`], [`SliceWriter`], and
 /// [`crate::StackWriter`], enabling wire types to share one zero-alloc serialization path.
 pub trait ByteSink {
@@ -72,28 +92,14 @@ pub trait ByteSink {
 
     /// Writes an unsigned LEB128 varint-encoded `u32` (1–5 bytes).
     #[inline]
-    fn put_var_u32(&mut self, mut v: u32) -> Result<(), CodecError> {
-        loop {
-            let byte = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                return self.put_u8(byte);
-            }
-            self.put_u8(byte | 0x80)?;
-        }
+    fn put_var_u32(&mut self, v: u32) -> Result<(), CodecError> {
+        self.put_var_u64(u64::from(v))
     }
 
     /// Writes an unsigned LEB128 varint-encoded `u64` (1–10 bytes).
     #[inline]
-    fn put_var_u64(&mut self, mut v: u64) -> Result<(), CodecError> {
-        loop {
-            let byte = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                return self.put_u8(byte);
-            }
-            self.put_u8(byte | 0x80)?;
-        }
+    fn put_var_u64(&mut self, v: u64) -> Result<(), CodecError> {
+        self.put_raw(encode_var_u64(v, &mut [0; MAX_VAR_U64_LEN]))
     }
 
     /// Writes a canonical little-endian `f32` (`-0.0` -> `+0.0`, NaN -> canonical quiet NaN).
@@ -381,30 +387,14 @@ impl ByteWriter {
 
     /// Writes an unsigned LEB128 varint-encoded `u32` (1–5 bytes).
     #[inline]
-    pub fn write_var_u32(&mut self, mut v: u32) {
-        loop {
-            let byte = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                self.buf.push(byte);
-                return;
-            }
-            self.buf.push(byte | 0x80);
-        }
+    pub fn write_var_u32(&mut self, v: u32) {
+        self.write_var_u64(u64::from(v));
     }
 
     /// Writes an unsigned LEB128 varint-encoded `u64` (1–10 bytes).
     #[inline]
-    pub fn write_var_u64(&mut self, mut v: u64) {
-        loop {
-            let byte = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                self.buf.push(byte);
-                return;
-            }
-            self.buf.push(byte | 0x80);
-        }
+    pub fn write_var_u64(&mut self, v: u64) {
+        self.buf.extend_from_slice(encode_var_u64(v, &mut [0; MAX_VAR_U64_LEN]));
     }
 
     /// Writes a canonical little-endian `f32` (`-0.0` -> `+0.0`, NaN -> canonical quiet NaN).

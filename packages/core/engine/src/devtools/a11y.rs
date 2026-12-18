@@ -397,24 +397,9 @@ fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
     Rgba::new(r, g, b, 255)
 }
 
-/// Computes WCAG 2.x relative luminance contrast ratio (`1.0..=21.0`).
-pub(crate) fn wcag_contrast_ratio(fg: Rgba, bg: Rgba) -> f32 {
-    let l1 = relative_luminance(fg);
-    let l2 = relative_luminance(bg);
-    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
-fn relative_luminance(c: Rgba) -> f32 {
-    fn channel(v: u8) -> f32 {
-        let s = f32::from(v) / 255.0;
-        if s <= 0.03928 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+/// WCAG 2.x contrast ratio (`1.0..=21.0`) between two opaque store colors.
+fn wcag_contrast_ratio(fg: Rgba, bg: Rgba) -> f32 {
+    nativeview_abi::wcag_contrast_ratio(fg.into(), bg.into())
 }
 
 fn fmt_hex(c: Rgba) -> String {

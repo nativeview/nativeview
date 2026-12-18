@@ -9,7 +9,7 @@ use nativeview_reactive::{
 use nativeview_style::{IntoStyleSpec, StyleSpec};
 
 use super::into::markers::*;
-use super::{OptProp, Prop};
+use super::{IntoProp, OptProp, Prop};
 
 /// Additional marker types used exclusively by [`IntoStyleSpecProp`].
 pub mod style_markers {
@@ -91,11 +91,7 @@ impl IntoStyleSpecProp<FieldSignalMarker> for FieldSignal<StyleSpec> {
 impl IntoStyleSpecProp<CopyPropMarker> for CopyProp<StyleSpec> {
     #[inline]
     fn into_style_spec_prop(self) -> Prop<StyleSpec> {
-        if self.is_reactive() {
-            Prop::Derived(Box::new(move || self.get()))
-        } else {
-            Prop::Static(self.get())
-        }
+        IntoProp::<StyleSpec, CopyPropMarker>::into_prop(self)
     }
 }
 

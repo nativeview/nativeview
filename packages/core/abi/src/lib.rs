@@ -128,7 +128,7 @@ pub use event::{
     NV_GESTURE_POINTERS_SHIFT, NV_GESTURE_SLOT_MASK, NV_GESTURE_TOUCH_SHIFT, NV_GESTURE_TOUCH_SIZE,
     NV_PAN_EXT_SIZE, NV_TABLE_GESTURE,
 };
-pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
+pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport, PendingMemoryPressure};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
 pub use num::{
     alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
@@ -158,6 +158,7 @@ pub use ffi::{
 pub use guest::{
     clear_guest_timer_driver, clear_runtime_color_scheme, clear_runtime_dpr,
     clear_runtime_platform_kind_raw, clear_runtime_platform_os_raw, decode_pointer_captures,
+    is_valid_chunk_id, MAX_CHUNK_ID_LEN,
     decode_pointer_captures_with, decode_publish_overrides, decode_publish_overrides_with,
     encode_pointer_captures, encode_publish_overrides, is_guest_timer_driver_registered,
     next_registered_guest_timer_delay_ms, pack_wasm_slice, poll_registered_guest_timers,
@@ -338,7 +339,10 @@ pub use sink::{
     NV_DIRECT_METHOD_SUBMIT_BATCH, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED, NV_IFACE_DIRECT_HOST,
     WASM_HOST_REQ_ID_BIT, WASM_HOST_SCRATCH_BYTES,
 };
-pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+pub use style_types::{
+    wcag_contrast_ratio, wcag_relative_luminance, ColorRgba, Dimension, EdgeInsets, FlexAlign,
+    FlexDirection, FlexJustify, HexRgb,
+};
 #[cfg(feature = "wire")]
 pub use value::{
     encode_bin_value, encode_bin_value_to_vec, BinArrayIter, BinArrayWriter, BinMapIter,

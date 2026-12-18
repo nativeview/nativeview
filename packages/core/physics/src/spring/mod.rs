@@ -7,10 +7,12 @@
 //! live velocity.
 
 mod closed_form;
+mod preset;
 
 use std::f64::consts::TAU;
 
 pub(crate) use closed_form::Trajectory;
+pub use preset::SpringPreset;
 
 use crate::{finite_or, non_negative_or, positive_or};
 

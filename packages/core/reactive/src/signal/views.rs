@@ -1,7 +1,6 @@
 //! Polymorphic owner-qualified `Copy` read/write views: `ReadSignal<T>` and `WriteSignal<T>`.
 
 use core::fmt;
-use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
 
@@ -52,30 +51,7 @@ pub struct ReadSignal<T: 'static> {
     pub(crate) _marker: PhantomData<fn() -> T>,
 }
 
-impl<T: 'static> Clone for ReadSignal<T> {
-    #[inline(always)]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T: 'static> Copy for ReadSignal<T> {}
-impl<T: 'static> PartialEq for ReadSignal<T> {
-    #[inline(always)]
-    fn eq(&self, other: &Self) -> bool {
-        self.runtime_id == other.runtime_id
-            && self.tagged_index == other.tagged_index
-            && self.generation == other.generation
-    }
-}
-impl<T: 'static> Eq for ReadSignal<T> {}
-impl<T: 'static> Hash for ReadSignal<T> {
-    #[inline(always)]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.runtime_id.hash(state);
-        self.tagged_index.0.hash(state);
-        self.generation.hash(state);
-    }
-}
+slot_handle_identity!(ReadSignal);
 impl<T: 'static> fmt::Debug for ReadSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
@@ -259,30 +235,7 @@ pub struct WriteSignal<T: 'static> {
     pub(crate) _marker: PhantomData<fn(T)>,
 }
 
-impl<T: 'static> Clone for WriteSignal<T> {
-    #[inline(always)]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T: 'static> Copy for WriteSignal<T> {}
-impl<T: 'static> PartialEq for WriteSignal<T> {
-    #[inline(always)]
-    fn eq(&self, other: &Self) -> bool {
-        self.runtime_id == other.runtime_id
-            && self.tagged_index == other.tagged_index
-            && self.generation == other.generation
-    }
-}
-impl<T: 'static> Eq for WriteSignal<T> {}
-impl<T: 'static> Hash for WriteSignal<T> {
-    #[inline(always)]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.runtime_id.hash(state);
-        self.tagged_index.0.hash(state);
-        self.generation.hash(state);
-    }
-}
+slot_handle_identity!(WriteSignal);
 impl<T: 'static> fmt::Debug for WriteSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);

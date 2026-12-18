@@ -3,9 +3,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
-use nativeview_abi::MemoryPressureLevel;
+use nativeview_abi::{MemoryPressureLevel, PendingMemoryPressure};
 use nativeview_reactive::{
     current_scope_id, is_scope_alive, on_cleanup_in_scope, try_use_context, ScopeId, SurfaceWaker,
 };
@@ -13,7 +12,7 @@ use nativeview_reactive::{
 /// Lock-free `Send + Sync` bridge storing the highest pending [`MemoryPressureLevel`] and waking
 /// the surface's [`SurfaceWaker`].
 pub struct MemoryPressureBridge {
-    pending: AtomicU8,
+    pending: PendingMemoryPressure,
     waker: SurfaceWaker,
 }
 
@@ -21,7 +20,7 @@ impl MemoryPressureBridge {
     #[inline]
     pub(crate) fn new(waker: SurfaceWaker) -> Self {
         Self {
-            pending: AtomicU8::new(0),
+            pending: PendingMemoryPressure::new(),
             waker,
         }
     }
@@ -29,26 +28,20 @@ impl MemoryPressureBridge {
     /// Records `level` (preserving the highest pending severity until drained) and wakes the surface.
     #[inline]
     pub fn notify(&self, level: MemoryPressureLevel) {
-        let encoded = (level as u8).saturating_add(1);
-        self.pending.fetch_max(encoded, Ordering::AcqRel);
+        self.pending.raise(level);
         self.waker.wake();
     }
 
     /// Returns `true` if a memory-pressure level is queued for delivery on the UI thread.
     #[inline]
     pub fn has_pending(&self) -> bool {
-        self.pending.load(Ordering::Acquire) != 0
+        self.pending.is_pending()
     }
 
     /// Atomically takes the highest pending [`MemoryPressureLevel`], if any.
     #[inline]
     pub(crate) fn take_pending(&self) -> Option<MemoryPressureLevel> {
-        let raw = self.pending.swap(0, Ordering::AcqRel);
-        if raw == 0 {
-            None
-        } else {
-            MemoryPressureLevel::try_from_u8(raw - 1)
-        }
+        self.pending.take()
     }
 }
 

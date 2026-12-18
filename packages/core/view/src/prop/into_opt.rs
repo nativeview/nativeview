@@ -12,7 +12,7 @@ use nativeview_store::{NodeId, Transaction};
 use crate::node::FastOp;
 
 use super::into::markers::*;
-use super::OptProp;
+use super::{IntoProp, OptProp};
 
 /// Converts `T`, `Option<T>` (including bare `None`), any reactive handle (`T` or `Option<T>`),
 /// or a closure into [`OptProp<T>`].
@@ -395,8 +395,7 @@ impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalOwnedOptMarker
     where
         T: Copy,
     {
-        let handle = OnceCell::new();
-        FastOp::fn_copy(move || handle.get_or_init(|| self.subscribe()).get(), write)
+        IntoProp::<Option<T>, SharedSignalOwnedMarker>::into_fast_op(self, write)
     }
 }
 

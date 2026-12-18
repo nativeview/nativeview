@@ -1,7 +1,7 @@
 //! Shared box-shadow geometry for the Skia renderer: CTM-aware physical blur sigma and CSS inset
 //! `box-shadow` padding-box / cutout-hole resolution.
 
-use nativeview_compositor::canonical_f32;
+use nativeview_abi::num::canonical_f32;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::CornerCurve;
 

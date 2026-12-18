@@ -93,7 +93,9 @@ pub use scroll_timeline::{
     evaluate_keyframes, KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange,
 };
 pub use smooth_wheel::{SmoothWheelSpec, DEFAULT_SMOOTH_WHEEL_EPS};
-pub use spring::{SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY};
+pub use spring::{
+    SpringPreset, SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY,
+};
 pub use stylus::{
     pressure_to_stroke_width, tilt_to_azimuth_altitude, PalmRejectionConfig, PalmRejectionFilter,
     PredictedStylusSample, StylusPredictorConfig, StylusSample, StylusStrokePredictor,

@@ -112,6 +112,7 @@ pub mod focus;
 pub mod focus_query;
 /// Unified 2-tier binary hot-reload wire protocol (`HotPatchMsg`).
 pub mod hotreload;
+pub mod launch_props;
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 pub mod loader;
 pub mod persistence;
@@ -171,6 +172,7 @@ pub use persistence::{
     StateSaveOutcome, DEFAULT_FRAME0_FILE_NAME, DEFAULT_STATE_FILE_NAME, FRAME0_FOOTER_SIZE,
     MAX_FRAME0_FILE_BYTES, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE, STATE_FILE_MAGIC,
 };
+pub use launch_props::LaunchProps;
 pub use profiler::{FrameProfiler, FrameTiming};
 
 /// Logical surface viewport dimensions and display scale factor.

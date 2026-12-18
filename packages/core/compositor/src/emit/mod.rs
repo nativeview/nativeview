@@ -1,5 +1,6 @@
 //! Node-local paint-chunk emission and property-node population for [`super::CompositorScene`].
 
+use nativeview_abi::num::canonical_f32;
 use nativeview_abi::{xxh64, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
@@ -21,7 +22,7 @@ pub use promote::{resolve_border_shape, resolve_clip_shape, resolve_filters};
 use self::helpers::{push_outline_op, push_shadow_op, NodeShape};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use crate::hooks::{
-    canonical_f32, normalize_text_align, CompositorFrameHooks, CompositorPlugins, NoFrameHooks,
+    normalize_text_align, CompositorFrameHooks, CompositorPlugins, NoFrameHooks,
     NoPlugins, PluginPaintPhase,
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};

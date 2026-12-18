@@ -43,8 +43,7 @@ pub const SPLIT_HOST_FN: &str = "loadWasmChunk";
 /// Filename prefix for emitted WASM split chunks (`chunk_<chunk_id>.<hash>.wasm`).
 pub const SPLIT_CHUNK_FILE_PREFIX: &str = "chunk_";
 
-/// Maximum byte length of a valid WASM split `chunk_id`.
-pub const MAX_CHUNK_ID_LEN: usize = 128;
+pub use nativeview_abi::{is_valid_chunk_id, MAX_CHUNK_ID_LEN};
 
 /// Validation error returned when a WASM split `chunk_id` violates the canonical naming rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,27 +82,6 @@ impl fmt::Display for SplitChunkError {
 }
 
 impl std::error::Error for SplitChunkError {}
-
-/// Returns `true` iff `id` is a valid non-empty WASM split chunk identifier:
-/// ASCII lowercase alphanumeric (`a-z`, `0-9`), `_`, or `-`, and at most [`MAX_CHUNK_ID_LEN`] bytes.
-#[inline]
-#[must_use]
-pub const fn is_valid_chunk_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    if bytes.is_empty() || bytes.len() > MAX_CHUNK_ID_LEN {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let ok = b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
-        if !ok {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
 
 /// Validates `id` against the canonical WASM split chunk naming contract.
 pub const fn validate_chunk_id(id: &str) -> Result<(), SplitChunkError> {

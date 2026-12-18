@@ -7,6 +7,7 @@ use nativeview_layout::intersect_rects;
 use nativeview_store::NodeStore;
 
 use crate::chunks::LocalPaintOp;
+use crate::frame_ring::BufferAgeRing;
 use crate::property_tree::ChunkIdx;
 use crate::CompositorScene;
 
@@ -225,9 +226,7 @@ impl DamageRegion {
 /// `buffer_age` queries.
 #[derive(Debug, Clone, Copy)]
 pub struct DamageHistory {
-    ring: [DamageRegion; DAMAGE_HISTORY_LEN],
-    head: u8,
-    count: u8,
+    ring: BufferAgeRing<DamageRegion>,
 }
 
 impl Default for DamageHistory {
@@ -241,56 +240,37 @@ impl DamageHistory {
     /// Creates an empty damage history ring.
     #[inline]
     pub const fn new() -> Self {
-        Self {
-            ring: [DamageRegion::empty(); DAMAGE_HISTORY_LEN],
-            head: 0,
-            count: 0,
-        }
+        Self { ring: BufferAgeRing::new(DamageRegion::empty()) }
     }
 
     /// Clears all recorded frame damage entries.
     #[inline]
     pub fn clear(&mut self) {
-        self.head = 0;
-        self.count = 0;
+        self.ring.clear();
     }
 
     /// Records the damage region for the most recent commit.
     #[inline]
     pub fn push(&mut self, region: DamageRegion) {
-        if self.count == 0 {
-            self.head = 0;
-            self.ring[0] = region;
-            self.count = 1;
-        } else {
-            self.head = (self.head + 1) % (DAMAGE_HISTORY_LEN as u8);
-            self.ring[self.head as usize] = region;
-            if self.count < DAMAGE_HISTORY_LEN as u8 {
-                self.count += 1;
-            }
-        }
+        self.ring.push(region);
     }
 
     /// Number of commits currently recorded in the ring (`0..=4`).
     #[inline]
     pub const fn len(&self) -> u8 {
-        self.count
+        self.ring.len()
     }
 
     /// Returns `true` when no commits have been recorded yet.
     #[inline]
     pub const fn is_empty(&self) -> bool {
-        self.count == 0
+        self.ring.is_empty()
     }
 
     /// Returns the damage region of the most recent commit (or empty if none).
     #[inline]
     pub fn last(&self) -> DamageRegion {
-        if self.count == 0 {
-            DamageRegion::empty()
-        } else {
-            self.ring[self.head as usize]
-        }
+        self.ring.at_age(1).unwrap_or_else(DamageRegion::empty)
     }
 
     /// Returns the combined damage region for a backbuffer of `age` frames.
@@ -298,13 +278,12 @@ impl DamageHistory {
     /// - `age == 0` or `age > self.len()` returns [`DamageRegion::full(viewport)`].
     /// - `age == 1..=4` unions the last `age` recorded commits' damage regions.
     pub fn damage_for_buffer_age(&self, age: u8, viewport: LayoutRect) -> DamageRegion {
-        if age == 0 || age > self.count {
+        if age == 0 || age > self.ring.len() {
             return DamageRegion::full(viewport);
         }
         let mut acc = DamageRegion::empty();
-        for i in 0..age {
-            let idx = (self.head + DAMAGE_HISTORY_LEN as u8 - i) % (DAMAGE_HISTORY_LEN as u8);
-            acc.union_with(&self.ring[idx as usize], viewport);
+        for region in (1..=age).filter_map(|a| self.ring.at_age(a)) {
+            acc.union_with(&region, viewport);
             if acc.is_full() {
                 break;
             }

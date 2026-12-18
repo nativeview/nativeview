@@ -157,7 +157,7 @@ impl FastOp {
         sig: ReadSignal<T>,
         write: fn(&mut Transaction<'_>, NodeId, T),
     ) -> Self {
-        Self::from_payload(SignalCopy(sig, write))
+        Self::from_payload(SourceCopy(sig, write))
     }
 
     #[inline]
@@ -165,7 +165,7 @@ impl FastOp {
         memo: Memo<T>,
         write: fn(&mut Transaction<'_>, NodeId, T),
     ) -> Self {
-        Self::from_payload(MemoCopy(memo, write))
+        Self::from_payload(SourceCopy(memo, write))
     }
 
     #[inline]
@@ -192,7 +192,7 @@ impl FastOp {
         sig: ReadSignal<Option<T>>,
         write: fn(&mut Transaction<'_>, NodeId, Option<T>),
     ) -> Self {
-        Self::from_payload(SignalOptCopy(sig, write))
+        Self::from_payload(SourceCopy(sig, write))
     }
 
     #[inline]
@@ -200,7 +200,7 @@ impl FastOp {
         sig: ReadSignal<T>,
         write: fn(&mut Transaction<'_>, NodeId, Option<T>),
     ) -> Self {
-        Self::from_payload(SignalSomeCopy(sig, write))
+        Self::from_payload(SourceSomeCopy(sig, write))
     }
 
     #[inline]
@@ -208,7 +208,7 @@ impl FastOp {
         memo: Memo<Option<T>>,
         write: fn(&mut Transaction<'_>, NodeId, Option<T>),
     ) -> Self {
-        Self::from_payload(MemoOptCopy(memo, write))
+        Self::from_payload(SourceCopy(memo, write))
     }
 
     #[inline]
@@ -216,7 +216,7 @@ impl FastOp {
         memo: Memo<T>,
         write: fn(&mut Transaction<'_>, NodeId, Option<T>),
     ) -> Self {
-        Self::from_payload(MemoSomeCopy(memo, write))
+        Self::from_payload(SourceSomeCopy(memo, write))
     }
 
     #[inline]

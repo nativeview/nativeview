@@ -8,7 +8,7 @@ use nativeview_tables::filter::{FilterList, FilterListRes};
 use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     AnchorFlags, BackgroundFillRes, BoxShadows,
-    Interaction, Overflow, Responsive, Scroll, ScrollAxes, Transform, Visual,
+    Interaction, Overflow, Responsive, Scroll, ScrollAxes, Visual,
 };
 
 use crate::mask::S_BG;
@@ -230,7 +230,7 @@ impl TypedStyle {
             if let Some(tf) = e.transform
                 && overrides.is_none_or(|o| !o.has_transform())
             {
-                write_transform(tx, node, tf);
+                tf.write(tx, node);
             }
         }
         if self.cursor.is_some()
@@ -425,20 +425,4 @@ impl TypedStyle {
             write_anchor_fields(a, tx, node, allow_decl, allow_pos);
         }
     }
-}
-
-#[inline(never)]
-fn write_transform(
-    tx: &mut Transaction<'_>,
-    node: NodeId,
-    tf: nativeview_tables::transform::Transform2D,
-) {
-    tx.edit::<Transform>(node)
-        .translate_x(tf.translate_x)
-        .translate_y(tf.translate_y)
-        .scale_x(tf.scale_x)
-        .scale_y(tf.scale_y)
-        .rotate_deg(tf.rotate_deg)
-        .origin_x(tf.origin_x)
-        .origin_y(tf.origin_y);
 }

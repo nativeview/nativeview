@@ -64,7 +64,9 @@
 
 mod flat_op;
 mod flat_op_str;
+pub mod base64;
 pub mod json;
+pub mod media_type;
 mod reader;
 mod traits;
 pub mod transport;
@@ -200,7 +202,10 @@ pub use transport::{
     try_with_stack_writer, with_stack_writer, ByteTransport, StackWriter, TransportDoneFn,
     TransportError,
 };
-pub use writer::{try_write_fixed, write_fixed, write_fixed_into, ByteSink, ByteWriter, SliceWriter};
+pub use writer::{
+    encode_var_u64, try_write_fixed, write_fixed, write_fixed_into, ByteSink, ByteWriter, SliceWriter,
+    MAX_VAR_U64_LEN,
+};
 
 /// Default upper bound on element counts encoded/decoded by `NvEncode`/`NvDecode` for `Vec<T>`.
 pub const DEFAULT_MAX_ITEMS: usize = 65_536;
@@ -236,6 +241,27 @@ pub const fn canonical_f64_bits(v: f64) -> u64 {
     } else {
         v.to_bits()
     }
+}
+
+/// `true` for an ASCII identifier byte (`[A-Za-z0-9_]`).
+#[inline]
+pub const fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Lowercase hexadecimal encoding of `bytes` (two digits per byte).
+///
+/// ```
+/// assert_eq!(nativeview_codec::encode_hex(&[0x0f, 0xa0]), "0fa0");
+/// ```
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0f)]));
+    }
+    out
 }
 
 /// Decodes one ASCII hexadecimal digit (`0-9`, `a-f`, `A-F`) into its 4-bit value `0..=15`.

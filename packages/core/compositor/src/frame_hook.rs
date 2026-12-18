@@ -512,9 +512,8 @@ impl StackingOverrides for CompositorFrameHookList {
     }
 
     #[inline]
-    fn has_clip_override(&self, id: NodeId) -> bool {
+    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
         self.resolve_clip_rect(id)
-            .is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
     }
 }
 
@@ -530,9 +529,8 @@ impl StackingOverrides for &CompositorFrameHookList {
     }
 
     #[inline]
-    fn has_clip_override(&self, id: NodeId) -> bool {
+    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
         self.resolve_clip_rect(id)
-            .is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
     }
 }
 

@@ -2,7 +2,6 @@
 //! scope-owned derived closures.
 
 use core::fmt;
-use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use std::any::Any;
 use std::rc::Rc;
@@ -57,30 +56,7 @@ pub struct CopyProp<T: 'static> {
     _marker: PhantomData<fn() -> T>,
 }
 
-impl<T: 'static> Clone for CopyProp<T> {
-    #[inline(always)]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T: 'static> Copy for CopyProp<T> {}
-impl<T: 'static> PartialEq for CopyProp<T> {
-    #[inline(always)]
-    fn eq(&self, other: &Self) -> bool {
-        self.runtime_id == other.runtime_id
-            && self.tagged_index == other.tagged_index
-            && self.generation == other.generation
-    }
-}
-impl<T: 'static> Eq for CopyProp<T> {}
-impl<T: 'static> Hash for CopyProp<T> {
-    #[inline(always)]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.runtime_id.hash(state);
-        self.tagged_index.0.hash(state);
-        self.generation.hash(state);
-    }
-}
+slot_handle_identity!(CopyProp);
 impl<T: 'static> fmt::Debug for CopyProp<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (k, idx) = unpack_copy_prop(self.tagged_index);

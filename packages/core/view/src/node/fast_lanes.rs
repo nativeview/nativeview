@@ -20,7 +20,7 @@ use nativeview_style::{
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     DebugId, Display, DragDrop, Interaction, Layout, MaintainVisibleContentPosition, Responsive,
-    Scroll, Transform, Typography, Visual,
+    Scroll, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -37,17 +37,6 @@ use super::{
 #[inline]
 fn color_to_rgba(c: ColorRgba) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)
-}
-
-fn write_transform(tx: &mut Transaction<'_>, node: NodeId, tf: Transform2D) {
-    tx.edit::<Transform>(node)
-        .translate_x(tf.translate_x)
-        .translate_y(tf.translate_y)
-        .scale_x(tf.scale_x)
-        .scale_y(tf.scale_y)
-        .rotate_deg(tf.rotate_deg)
-        .origin_x(tf.origin_x)
-        .origin_y(tf.origin_y);
 }
 
 fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) {
@@ -202,7 +191,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn transform<M>(mut self, value: impl IntoProp<Transform2D, M>) -> Self {
                 self.core.override_mask.mark_transform();
-                self.core.push_fast(value.into_fast_op(write_transform));
+                self.core.push_fast(value.into_fast_op(|tx, node, tf: Transform2D| tf.write(tx, node)));
                 self
             }
 

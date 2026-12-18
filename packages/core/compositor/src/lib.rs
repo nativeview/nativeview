@@ -79,6 +79,7 @@ pub mod damage;
 pub mod devtools;
 pub mod emit;
 pub mod frame_hook;
+mod frame_ring;
 pub mod hooks;
 pub mod paint_op;
 pub mod paragraph_arena;
@@ -90,6 +91,7 @@ pub mod table_registry;
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use damage::{DamageHistory, DamageRegion, DAMAGE_HISTORY_LEN, MAX_DAMAGE_RECTS};
+pub use frame_ring::BufferAgeRing;
 #[cfg(feature = "devtools")]
 pub use devtools::{
     compositor_devtools_plugin, CompositorDebugFlags, CompositorDevToolsCollector,
@@ -104,7 +106,7 @@ pub use frame_hook::{
     TargetsOf,
 };
 pub use hooks::{
-    canonical_f32, for_each_scrollbar_thumb, is_node_display_contents_effective,
+    for_each_scrollbar_thumb, is_node_display_contents_effective,
     is_node_display_none_effective, is_subtree_display_none_effective, normalize_text_align,
     resolve_node_text_style, sanitize_scale, CompositorFrameHooks, CompositorPlugins,
     HookOverrides, NoFrameHooks, NoPlugins, PluginPaintPhase,

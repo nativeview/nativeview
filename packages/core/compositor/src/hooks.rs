@@ -2,6 +2,7 @@
 //! traits, zero-cost ZST defaults ([`NoFrameHooks`], [`NoPlugins`]), and shared display-list /
 //! typography helpers used by [`crate::CompositorScene`].
 
+use nativeview_abi::num::canonical_f32;
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
@@ -146,10 +147,8 @@ impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H
     }
 
     #[inline]
-    fn has_clip_override(&self, id: NodeId) -> bool {
-        self.0
-            .resolve_clip_rect(id)
-            .is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
+    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
+        self.0.resolve_clip_rect(id)
     }
 
     #[inline]
@@ -323,16 +322,6 @@ impl CompositorPlugins for NoPlugins {
     #[inline]
     fn suppresses_text_mask(&self) -> u128 {
         0
-    }
-}
-
-/// Canonicalizes `-0.0` to `+0.0` so hashes and cache keys never split across signed zeros.
-#[inline]
-pub fn canonical_f32(v: f32) -> f32 {
-    if v == 0.0 {
-        0.0
-    } else {
-        v
     }
 }
 

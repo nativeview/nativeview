@@ -1,6 +1,37 @@
 //! 8-byte `Copy` reactive handles: `Signal<T: FlatState>`, `ReadSignal<T>`, `WriteSignal<T>`,
 //! `LocalSignal<T>`, `StoredValue<T>`, `Trigger`, `CopyProp<T>`, and `Callback<In, Out>`.
 
+/// `Clone` + `Copy` + identity `PartialEq` / `Eq` / `Hash` (runtime, tagged slot, generation) for a
+/// generic slot handle, without requiring `T: Clone + Eq + Hash` like `#[derive]` would.
+macro_rules! slot_handle_identity {
+    ($handle:ident) => {
+        impl<T: 'static> Clone for $handle<T> {
+            #[inline(always)]
+            fn clone(&self) -> Self {
+                *self
+            }
+        }
+        impl<T: 'static> Copy for $handle<T> {}
+        impl<T: 'static> PartialEq for $handle<T> {
+            #[inline(always)]
+            fn eq(&self, other: &Self) -> bool {
+                self.runtime_id == other.runtime_id
+                    && self.tagged_index == other.tagged_index
+                    && self.generation == other.generation
+            }
+        }
+        impl<T: 'static> Eq for $handle<T> {}
+        impl<T: 'static> core::hash::Hash for $handle<T> {
+            #[inline(always)]
+            fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+                core::hash::Hash::hash(&self.runtime_id, state);
+                core::hash::Hash::hash(&self.tagged_index.0, state);
+                core::hash::Hash::hash(&self.generation, state);
+            }
+        }
+    };
+}
+
 mod collections;
 mod copy_prop;
 mod handles;

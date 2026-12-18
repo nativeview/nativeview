@@ -57,6 +57,27 @@ impl ColorScheme {
     pub const fn is_light(self) -> bool {
         matches!(self, Self::Light)
     }
+
+    /// Canonical lowercase keyword (`"light"` / `"dark"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// Parses [`Self::as_str`] (ASCII case-insensitive, trimmed).
+    ///
+    /// ```
+    /// use nativeview_abi::ColorScheme;
+    /// assert_eq!(ColorScheme::parse(" Dark "), Some(ColorScheme::Dark));
+    /// assert_eq!(ColorScheme::parse("sepia"), None);
+    /// ```
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        Self::ALL.into_iter().find(|s| s.as_str().eq_ignore_ascii_case(raw))
+    }
 }
 
 /// Canonical display contrast accessibility preference (`Standard = 0`, `High = 1`).

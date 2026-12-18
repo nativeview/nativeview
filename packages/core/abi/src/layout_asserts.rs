@@ -35,10 +35,6 @@ use crate::value::{
 const PTR_SIZE: usize = size_of::<*const ()>();
 const PTR_ALIGN: usize = align_of::<*const ()>();
 
-const fn align_up(value: usize, align: usize) -> usize {
-    (value + align - 1) & !(align - 1)
-}
-
 // Pointer-width-aware assertions (compile-checked on both 32-bit and 64-bit targets).
 const _: () = {
     // ---- Repr enums ----
@@ -143,20 +139,14 @@ const _: () = {
     assert!(offset_of!(NvValue, data) == align_of::<NvValueData>());
     assert!(
         size_of::<NvValue>()
-            == align_up(
-                align_of::<NvValueData>() + size_of::<NvValueData>(),
-                align_of::<NvValue>()
-            )
+            == (align_of::<NvValueData>() + size_of::<NvValueData>()).next_multiple_of(align_of::<NvValue>())
     );
 
     assert!(offset_of!(NvMapEntry, key) == 0);
-    assert!(offset_of!(NvMapEntry, value) == align_up(size_of::<NvStrSlice>(), align_of::<NvValue>()));
+    assert!(offset_of!(NvMapEntry, value) == size_of::<NvStrSlice>().next_multiple_of(align_of::<NvValue>()));
     assert!(
         size_of::<NvMapEntry>()
-            == align_up(
-                offset_of!(NvMapEntry, value) + size_of::<NvValue>(),
-                align_of::<NvMapEntry>()
-            )
+            == (offset_of!(NvMapEntry, value) + size_of::<NvValue>()).next_multiple_of(align_of::<NvMapEntry>())
     );
 
     assert!(size_of::<RawEventBytes>() == 8);
@@ -201,7 +191,7 @@ const _: () = {
     assert!(offset_of!(crate::table::NvTableView, row_index_pages) == 40 + 5 * PTR_SIZE);
     assert!(
         size_of::<crate::table::NvTableView>()
-            == align_up(40 + 6 * PTR_SIZE, align_of::<crate::table::NvTableView>())
+            == (40 + 6 * PTR_SIZE).next_multiple_of(align_of::<crate::table::NvTableView>())
     );
 
     // ---- Zero-copy runtime ABI types (runtime.rs) ----

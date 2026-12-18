@@ -2,6 +2,7 @@
 //! ([`NvMemoryTrimReport`]).
 
 use core::fmt;
+use core::sync::atomic::{AtomicU8, Ordering};
 use core::mem::{align_of, offset_of, size_of};
 
 use nativeview_abi_macros::{NvAbi, ReprEnum};
@@ -50,6 +51,37 @@ impl MemoryPressureLevel {
 impl fmt::Display for MemoryPressureLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// Lock-free `Send + Sync` slot holding the highest [`MemoryPressureLevel`] raised since it was last
+/// taken: an OS notification thread raises, the surface's owner thread drains.
+#[derive(Debug, Default)]
+pub struct PendingMemoryPressure(AtomicU8);
+
+impl PendingMemoryPressure {
+    /// An empty slot.
+    #[inline]
+    pub const fn new() -> Self {
+        Self(AtomicU8::new(0))
+    }
+
+    /// Records `level`, keeping the highest severity raised until [`Self::take`].
+    #[inline]
+    pub fn raise(&self, level: MemoryPressureLevel) {
+        self.0.fetch_max(level as u8, Ordering::AcqRel);
+    }
+
+    /// Returns `true` while a raised level awaits [`Self::take`].
+    #[inline]
+    pub fn is_pending(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+
+    /// Atomically takes the highest raised level, if any.
+    #[inline]
+    pub fn take(&self) -> Option<MemoryPressureLevel> {
+        MemoryPressureLevel::try_from_u8(self.0.swap(0, Ordering::AcqRel))
     }
 }
 

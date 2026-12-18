@@ -114,7 +114,7 @@ impl FrameProfiler {
                 }
                 first = false;
                 out.push_str("  {\n    \"name\": \"");
-                write_json_escaped(&mut out, name);
+                nativeview_codec::json::push_escaped(&mut out, name);
                 let _ = write!(
                     out,
                     "\",\n    \"cat\": \"nv.frame\",\n    \"ph\": \"X\",\n    \"ts\": {cursor_ts},\n    \"dur\": {dur},\n    \"pid\": 1,\n    \"tid\": {tid}\n  }}"
@@ -125,21 +125,5 @@ impl FrameProfiler {
         }
         out.push_str("\n]");
         out
-    }
-}
-
-fn write_json_escaped(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
     }
 }

@@ -10,7 +10,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::transform::Transform2D;
 
-use crate::MAX_TREE_DEPTH;
+use crate::{LayoutRect, MAX_TREE_DEPTH};
 
 use super::StackingBucket;
 use super::super::style_cascade::{ResponsivePatches, StackingStyle, StyleCascade};
@@ -71,11 +71,17 @@ pub trait StackingOverrides {
         base
     }
 
+    /// Returns the live clip override (`OVERRIDE_CLIP_RECT`) of `id`: its rect and corner radius.
+    #[inline]
+    fn clip_override(&self, _id: NodeId) -> Option<(LayoutRect, f32)> {
+        None
+    }
+
     /// Returns `true` when a live clip override (`OVERRIDE_CLIP_RECT`) clips `id` like an
     /// authored `clip-path`.
     #[inline]
-    fn has_clip_override(&self, _id: NodeId) -> bool {
-        false
+    fn has_clip_override(&self, id: NodeId) -> bool {
+        self.clip_override(id).is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
     }
 
     /// Returns `true` when an in-flight filter transition paints a non-empty `filter` or

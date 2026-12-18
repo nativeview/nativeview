@@ -16,7 +16,8 @@ pub const LINE_HEIGHT_MULTIPLIER: f32 = 1.35;
 /// Upper finite bound for text layout widths so `f32::MAX`/`INFINITY` never produce `inf` positions.
 const MAX_LAYOUT_WIDTH: f32 = 1_000_000.0;
 
-pub(crate) use nativeview_compositor::{canonical_f32, normalize_text_align};
+pub(crate) use nativeview_abi::num::canonical_f32;
+pub(crate) use nativeview_compositor::normalize_text_align;
 pub use nativeview_tables::tables::TextAlign;
 
 /// Parses a CSS `font-weight` value (`100..=900` or keywords `thin`, `light`, `normal`,

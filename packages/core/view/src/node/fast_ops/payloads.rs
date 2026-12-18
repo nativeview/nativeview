@@ -23,27 +23,46 @@ impl<T: Copy + 'static> FastPayload for StaticCopy<T> {
     }
 }
 
-pub(super) struct SignalCopy<T: Copy + 'static>(
-    pub(super) ReadSignal<T>,
-    pub(super) fn(&mut Transaction<'_>, NodeId, T),
-);
-impl<T: Copy + 'static> FastPayload for SignalCopy<T> {
-    const IS_REACTIVE: bool = true;
-    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|val| *val);
-        (self.1)(tx, node, v);
+/// A reactive cell a payload reads a `Copy` value out of: [`ReadSignal`] or [`Memo`].
+pub(super) trait CopySource<T: Copy + 'static>: 'static {
+    fn read(&self) -> T;
+}
+
+impl<T: Copy + 'static> CopySource<T> for ReadSignal<T> {
+    #[inline]
+    fn read(&self) -> T {
+        self.with(|val| *val)
     }
 }
 
-pub(super) struct MemoCopy<T: Copy + 'static>(
-    pub(super) Memo<T>,
+impl<T: Copy + 'static> CopySource<T> for Memo<T> {
+    #[inline]
+    fn read(&self) -> T {
+        self.with(|val| *val)
+    }
+}
+
+/// Writes the current value of a reactive [`CopySource`].
+pub(super) struct SourceCopy<S, T: Copy + 'static>(
+    pub(super) S,
     pub(super) fn(&mut Transaction<'_>, NodeId, T),
 );
-impl<T: Copy + 'static> FastPayload for MemoCopy<T> {
+impl<S: CopySource<T>, T: Copy + 'static> FastPayload for SourceCopy<S, T> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|val| *val);
-        (self.1)(tx, node, v);
+        (self.1)(tx, node, self.0.read());
+    }
+}
+
+/// Writes the current value of a reactive [`CopySource`] into an optional field as `Some`.
+pub(super) struct SourceSomeCopy<S, T: Copy + 'static>(
+    pub(super) S,
+    pub(super) fn(&mut Transaction<'_>, NodeId, Option<T>),
+);
+impl<S: CopySource<T>, T: Copy + 'static> FastPayload for SourceSomeCopy<S, T> {
+    const IS_REACTIVE: bool = true;
+    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        (self.1)(tx, node, Some(self.0.read()));
     }
 }
 
@@ -67,54 +86,6 @@ impl<T: Copy + 'static> FastPayload for PropCopy<T> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
         let v = self.0.get_reactive();
-        (self.1)(tx, node, v);
-    }
-}
-
-pub(super) struct SignalOptCopy<T: Copy + 'static>(
-    pub(super) ReadSignal<Option<T>>,
-    pub(super) fn(&mut Transaction<'_>, NodeId, Option<T>),
-);
-impl<T: Copy + 'static> FastPayload for SignalOptCopy<T> {
-    const IS_REACTIVE: bool = true;
-    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|opt| *opt);
-        (self.1)(tx, node, v);
-    }
-}
-
-pub(super) struct SignalSomeCopy<T: Copy + 'static>(
-    pub(super) ReadSignal<T>,
-    pub(super) fn(&mut Transaction<'_>, NodeId, Option<T>),
-);
-impl<T: Copy + 'static> FastPayload for SignalSomeCopy<T> {
-    const IS_REACTIVE: bool = true;
-    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|val| Some(*val));
-        (self.1)(tx, node, v);
-    }
-}
-
-pub(super) struct MemoOptCopy<T: Copy + 'static>(
-    pub(super) Memo<Option<T>>,
-    pub(super) fn(&mut Transaction<'_>, NodeId, Option<T>),
-);
-impl<T: Copy + 'static> FastPayload for MemoOptCopy<T> {
-    const IS_REACTIVE: bool = true;
-    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|opt| *opt);
-        (self.1)(tx, node, v);
-    }
-}
-
-pub(super) struct MemoSomeCopy<T: Copy + 'static>(
-    pub(super) Memo<T>,
-    pub(super) fn(&mut Transaction<'_>, NodeId, Option<T>),
-);
-impl<T: Copy + 'static> FastPayload for MemoSomeCopy<T> {
-    const IS_REACTIVE: bool = true;
-    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|val| Some(*val));
         (self.1)(tx, node, v);
     }
 }

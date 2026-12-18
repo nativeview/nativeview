@@ -3,6 +3,7 @@
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Sub};
 
+use nativeview_abi::num::finite_non_neg_f32;
 use nativeview_abi::{EdgeInsets, NvAbi};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -134,15 +135,6 @@ impl Sub for SafeAreaEdges {
     }
 }
 
-#[inline]
-const fn sanitize_inset(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        0.0
-    }
-}
-
 /// Safe-area insets (in logical points/dp) propagated from host windows into child surfaces.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
@@ -196,10 +188,10 @@ impl SafeAreaInsets {
     #[must_use]
     pub const fn sanitized(self) -> Self {
         Self {
-            top: sanitize_inset(self.top),
-            right: sanitize_inset(self.right),
-            bottom: sanitize_inset(self.bottom),
-            left: sanitize_inset(self.left),
+            top: finite_non_neg_f32(self.top),
+            right: finite_non_neg_f32(self.right),
+            bottom: finite_non_neg_f32(self.bottom),
+            left: finite_non_neg_f32(self.left),
         }
     }
 
@@ -266,10 +258,10 @@ impl SafeAreaInsets {
     pub const fn add_to_edge_insets(self, base: EdgeInsets) -> EdgeInsets {
         let s = self.sanitized();
         EdgeInsets {
-            top: sanitize_inset(base.top) + s.top,
-            right: sanitize_inset(base.right) + s.right,
-            bottom: sanitize_inset(base.bottom) + s.bottom,
-            left: sanitize_inset(base.left) + s.left,
+            top: finite_non_neg_f32(base.top) + s.top,
+            right: finite_non_neg_f32(base.right) + s.right,
+            bottom: finite_non_neg_f32(base.bottom) + s.bottom,
+            left: finite_non_neg_f32(base.left) + s.left,
         }
     }
 

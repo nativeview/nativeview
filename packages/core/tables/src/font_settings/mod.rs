@@ -16,6 +16,7 @@ use core::fmt;
 use core::marker::PhantomData;
 use std::sync::Arc;
 
+use nativeview_abi::num::canonical_f32;
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, ValidatedWords};
 
@@ -24,11 +25,6 @@ pub const MAX_FONT_SETTINGS: usize = 32;
 
 /// Largest feature value (OpenType alternate indices are 16-bit).
 pub const MAX_FONT_FEATURE_VALUE: u32 = u16::MAX as u32;
-
-#[inline]
-const fn canonical_f32(value: f32) -> f32 {
-    if value == 0.0 { 0.0 } else { value }
-}
 
 /// Validated 4-byte OpenType tag (big-endian FourCC, printable ASCII `0x20..=0x7E`) naming a
 /// variation axis or a layout feature.

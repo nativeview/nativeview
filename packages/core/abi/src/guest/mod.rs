@@ -354,3 +354,27 @@ pub const fn pack_wasm_slice(ptr: u32, len: u32) -> u64 {
 pub const fn unpack_wasm_slice(packed: u64) -> (u32, u32) {
     (packed as u32, (packed >> 32) as u32)
 }
+
+/// Maximum byte length of a valid WASM split `chunk_id`.
+pub const MAX_CHUNK_ID_LEN: usize = 128;
+
+/// Returns `true` iff `id` is a valid non-empty WASM split chunk identifier: ASCII lowercase
+/// alphanumeric (`a-z`, `0-9`), `_`, or `-`, and at most [`MAX_CHUNK_ID_LEN`] bytes. Shared by the
+/// guest's `lazy_split!` loader and the `nv build` splitter so both accept exactly the same ids.
+#[inline]
+#[must_use]
+pub const fn is_valid_chunk_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_CHUNK_ID_LEN {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

@@ -130,40 +130,10 @@ pub fn infer_ghost_label(store: &NodeStore, source: NodeId, drag_data: &str) -> 
 
 /// Infers a standard MIME type from a file extension for OS file drops.
 pub fn infer_mime_from_path(path: &Path) -> &'static str {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return "application/octet-stream";
-    };
-    let bytes = ext.as_bytes();
-    if bytes.is_empty() || bytes.len() > 16 {
-        return "application/octet-stream";
-    }
-    let mut lower = [0u8; 16];
-    for (dst, &src) in lower.iter_mut().zip(bytes) {
-        *dst = src.to_ascii_lowercase();
-    }
-    match &lower[..bytes.len()] {
-        b"txt" | b"log" => "text/plain",
-        b"md" | b"markdown" => "text/markdown",
-        b"csv" => "text/csv",
-        b"html" | b"htm" => "text/html",
-        b"css" => "text/css",
-        b"js" | b"mjs" => "text/javascript",
-        b"ts" | b"tsx" => "text/typescript",
-        b"json" => "application/json",
-        b"xml" => "application/xml",
-        b"rs" => "text/x-rust",
-        b"png" => "image/png",
-        b"jpg" | b"jpeg" => "image/jpeg",
-        b"gif" => "image/gif",
-        b"webp" => "image/webp",
-        b"svg" => "image/svg+xml",
-        b"pdf" => "application/pdf",
-        b"zip" => "application/zip",
-        b"mp3" => "audio/mpeg",
-        b"wav" => "audio/wav",
-        b"mp4" => "video/mp4",
-        _ => "application/octet-stream",
-    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(nativeview_codec::media_type::for_extension)
+        .unwrap_or("application/octet-stream")
 }
 
 /// Finds the first connected, enabled node in document order that accepts OS file drops
