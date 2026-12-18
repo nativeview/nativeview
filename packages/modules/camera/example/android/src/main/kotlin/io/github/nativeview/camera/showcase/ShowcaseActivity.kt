@@ -1,14 +1,11 @@
 package io.github.nativeview.camera.showcase
 
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -22,41 +19,8 @@ import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
 import io.github.nativeview.hybrid.NvCameraPolicy
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
-
-internal data class ShowcasePalette(
-    val isDark: Boolean,
-    val rootBg: Int,
-    val cardBg: Int,
-    val cardBorder: Int,
-    val primaryText: Int,
-    val secondaryText: Int,
-    val buttonBg: Int,
-    val buttonText: Int,
-) {
-    companion object {
-        val Light = ShowcasePalette(
-            isDark = false,
-            rootBg = Color.parseColor("#F5F7FB"),
-            cardBg = Color.parseColor("#FFFFFF"),
-            cardBorder = Color.parseColor("#D6DCE8"),
-            primaryText = Color.parseColor("#111827"),
-            secondaryText = Color.parseColor("#4B5563"),
-            buttonBg = Color.parseColor("#E2E8F0"),
-            buttonText = Color.parseColor("#0F172A"),
-        )
-
-        val Dark = ShowcasePalette(
-            isDark = true,
-            rootBg = Color.parseColor("#0F172A"),
-            cardBg = Color.parseColor("#1E293B"),
-            cardBorder = Color.parseColor("#334155"),
-            primaryText = Color.parseColor("#F8FAFC"),
-            secondaryText = Color.parseColor("#CBD5E1"),
-            buttonBg = Color.parseColor("#334155"),
-            buttonText = Color.parseColor("#F8FAFC"),
-        )
-    }
-}
+import io.github.nativeview.showcase.ShowcaseTheme
+import io.github.nativeview.showcase.ShowcaseViews
 
 /**
  * Standalone Android SDK Views showcase Activity driving live [io.github.nativeview.camera.AndroidCameraHost]
@@ -72,8 +36,10 @@ class ShowcaseActivity : ComponentActivity() {
     internal lateinit var previewSurfaceView: NvCameraPreviewView
         private set
 
-    internal lateinit var palette: ShowcasePalette
+    internal lateinit var palette: ShowcaseTheme
         private set
+
+    private lateinit var ui: ShowcaseViews
 
     private lateinit var audioCheck: CheckBox
     private lateinit var statusText: TextView
@@ -83,9 +49,8 @@ class ShowcaseActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
+        ui = ShowcaseViews(this)
+        palette = ui.theme
 
         cameraDelegate = ActivityCameraDelegate(this)
         controller = ShowcaseController(context = applicationContext)
@@ -139,7 +104,7 @@ class ShowcaseActivity : ComponentActivity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val p = dp(16)
+            val p = ui.dp(16)
             setPadding(p, p, p, p)
         }
         scroll.addView(
@@ -166,11 +131,11 @@ class ShowcaseActivity : ComponentActivity() {
                     "${CameraPolicySupport.maxZoomRampRate}x/s, snapQ=${NvCameraPolicy.CAMERA_DEFAULT_SNAPSHOT_QUALITY}"
                 textSize = 12f
                 setTextColor(palette.secondaryText)
-                setPadding(0, dp(4), 0, dp(12))
+                setPadding(0, ui.dp(4), 0, ui.dp(12))
             },
         )
 
-        val hwCard = makeCard("Hardware, Permissions & Session")
+        val hwCard = ui.card("Hardware, Permissions & Session")
         statusText = TextView(this).apply {
             contentDescription = TAG_STATUS
             textSize = 12f
@@ -191,7 +156,7 @@ class ShowcaseActivity : ComponentActivity() {
         }
         hwCard.addView(audioCheck)
         hwCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Refresh Hardware" to { controller.refreshHardware() },
                     "Request Permission" to { controller.requestPermission() },
@@ -200,7 +165,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         hwCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Open Session" to { controller.openSession() },
                     "Close Session" to { controller.closeSession() },
@@ -209,15 +174,15 @@ class ShowcaseActivity : ComponentActivity() {
         )
         column.addView(hwCard)
 
-        val previewCard = makeCard("Preview Presentation (NvCameraTables)")
+        val previewCard = ui.card("Preview Presentation (NvCameraTables)")
         previewSurfaceView = NvCameraPreviewView(this).apply {
             contentDescription = TAG_PREVIEW_SURFACE
             setBackgroundColor(Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(200),
+                ui.dp(200),
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = ui.dp(8)
             }
         }
         previewCard.addView(previewSurfaceView)
@@ -226,11 +191,11 @@ class ShowcaseActivity : ComponentActivity() {
             textSize = 12f
             setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 0, 0, dp(6))
+            setPadding(0, 0, 0, ui.dp(6))
         }
         previewCard.addView(previewText)
         previewCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Fit Cover" to { controller.setFit(NvCameraTables.Values.CameraResizeMode.COVER) },
                     "Fit Contain" to { controller.setFit(NvCameraTables.Values.CameraResizeMode.CONTAIN) },
@@ -239,7 +204,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         previewCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Mirror Auto" to { controller.setMirror(NvCameraTables.Values.CameraMirrorMode.AUTO) },
                     "Mirror Never" to { controller.setMirror(NvCameraTables.Values.CameraMirrorMode.NEVER) },
@@ -248,7 +213,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         previewCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Orient Auto" to { controller.setOrientationLock(NvCameraTables.Values.CameraOrientationLock.AUTO) },
                     "Orient Portrait" to { controller.setOrientationLock(NvCameraTables.Values.CameraOrientationLock.PORTRAIT) },
@@ -257,7 +222,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         previewCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Sample Auto" to { controller.setSampling(NvMediaFitValues.ImageSampling.AUTO) },
                     "Sample Linear" to { controller.setSampling(NvMediaFitValues.ImageSampling.LINEAR) },
@@ -267,17 +232,17 @@ class ShowcaseActivity : ComponentActivity() {
         )
         column.addView(previewCard)
 
-        val opticsCard = makeCard("Optics, White Balance & 3A Policy Controls")
+        val opticsCard = ui.card("Optics, White Balance & 3A Policy Controls")
         opticsText = TextView(this).apply {
             contentDescription = TAG_OPTICS
             textSize = 12f
             setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 0, 0, dp(6))
+            setPadding(0, 0, 0, ui.dp(6))
         }
         opticsCard.addView(opticsText)
         opticsCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Zoom 1x" to { controller.setZoom(1.0f) },
                     "Zoom 2x" to { controller.setZoom(2.0f) },
@@ -287,7 +252,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         opticsCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Torch Off" to { controller.setTorch(CameraTorchMode.Off) },
                     "Torch On" to { controller.setTorch(CameraTorchMode.On) },
@@ -296,7 +261,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         opticsCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "WB Auto" to { controller.setWhiteBalance(CameraWhiteBalanceMode.Auto) },
                     "WB 5600K" to { controller.setWhiteBalance(CameraWhiteBalanceMode.Manual, 5600f, 0f) },
@@ -305,7 +270,7 @@ class ShowcaseActivity : ComponentActivity() {
             ),
         )
         opticsCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Lock 3A" to { controller.set3aLock(af = true, ae = true, awb = true) },
                     "Unlock 3A" to { controller.set3aLock(af = false, ae = false, awb = false) },
@@ -314,9 +279,9 @@ class ShowcaseActivity : ComponentActivity() {
         )
         column.addView(opticsCard)
 
-        val probeCard = makeCard("Policy Validation Probes")
+        val probeCard = ui.card("Policy Validation Probes")
         probeCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Run All ${ValidationProbe.entries.size} Probes" to { controller.runAllValidationProbes() },
                 ),
@@ -324,7 +289,7 @@ class ShowcaseActivity : ComponentActivity() {
         )
         for (chunk in ValidationProbe.entries.chunked(3)) {
             probeCard.addView(
-                makeButtonRow(
+                ui.actionRow(
                     chunk.map { probe ->
                         probe.label to { controller.runValidationProbe(probe) }
                     },
@@ -333,86 +298,19 @@ class ShowcaseActivity : ComponentActivity() {
         }
         column.addView(probeCard)
 
-        val logCard = makeCard("Event & Operation Log")
-        logCard.addView(makeButton("Clear Log") { controller.clearLog() })
+        val logCard = ui.card("Event & Operation Log")
+        logCard.addView(ui.button("Clear Log") { controller.clearLog() })
         logText = TextView(this).apply {
             contentDescription = TAG_LOG
             textSize = 12f
             setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, ui.dp(6), 0, 0)
         }
         logCard.addView(logText)
         column.addView(logCard)
 
         return scroll
-    }
-
-    private fun makeCard(heading: String): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = dp(12)
-            setPadding(p, p, p, p)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(palette.cardBg)
-                setStroke(dp(1), palette.cardBorder)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-        card.addView(
-            TextView(this).apply {
-                text = heading
-                textSize = 14f
-                setTextColor(palette.primaryText)
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, dp(6))
-            },
-        )
-        return card
-    }
-
-    private fun makeButton(label: String, handler: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            contentDescription = "btn:$label"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(palette.buttonText)
-            val hPad = dp(8)
-            val vPad = dp(6)
-            setPadding(hPad, vPad, hPad, vPad)
-            minHeight = dp(36)
-            minimumHeight = dp(36)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(palette.buttonBg)
-                setStroke(dp(1), palette.cardBorder)
-            }
-            setOnClickListener { handler() }
-        }
-    }
-
-    private fun makeButtonRow(actions: List<Pair<String, () -> Unit>>): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        for ((label, handler) in actions) {
-            row.addView(
-                makeButton(label, handler).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(4)
-                    }
-                },
-            )
-        }
-        return row
     }
 
     fun renderState() {
@@ -444,8 +342,6 @@ class ShowcaseActivity : ComponentActivity() {
             "#${ev.sequence} [${ev.action}] ${ev.status}: ${ev.detail}"
         }.ifEmpty { "(no events)" }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     companion object {
         const val TAG_ROOT = "camera_root"

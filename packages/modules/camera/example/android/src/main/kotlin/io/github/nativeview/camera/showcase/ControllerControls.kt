@@ -5,6 +5,7 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraPermissionState
 import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
+import io.github.nativeview.showcase.record
 
 private inline fun ShowcaseController.commitIfAlive(block: () -> Unit): Boolean {
     val updated = synchronized(stateLock) {
@@ -38,7 +39,7 @@ fun ShowcaseController.requestPermission(onDone: ((CameraPermissionState?) -> Un
                     _lastError = null
                     _lastStatusCode = status
                     _lastOperation = "Permission: ${state.name}"
-                    recordLocked("requestPermission", state.name, "OK")
+                    log.record("requestPermission", state.name, "OK")
                     true
                 }
             }
@@ -63,7 +64,7 @@ fun ShowcaseController.requestPermission(onDone: ((CameraPermissionState?) -> Un
 
 fun ShowcaseController.clearLog() {
     commitIfAlive {
-        _events.clear()
+        log.clear()
         _lastError = null
         _lastOperation = "Cleared log"
     }
@@ -73,7 +74,7 @@ fun ShowcaseController.setFit(fit: Int) {
     commitIfAlive {
         _previewSpec = _previewSpec.copy(fit = fit)
         _lastOperation = "Preview fit: ${ShowcaseProbes.fitLabel(fit)} (${_previewSpec.toPreviewViewScaleType().name})"
-        recordLocked("previewFit", ShowcaseProbes.fitLabel(fit), "OK")
+        log.record("previewFit", ShowcaseProbes.fitLabel(fit), "OK")
     }
 }
 
@@ -81,7 +82,7 @@ fun ShowcaseController.setMirror(mirror: Int) {
     commitIfAlive {
         _previewSpec = _previewSpec.copy(mirror = mirror)
         _lastOperation = "Preview mirror: ${ShowcaseProbes.mirrorLabel(mirror)}"
-        recordLocked("previewMirror", ShowcaseProbes.mirrorLabel(mirror), "OK")
+        log.record("previewMirror", ShowcaseProbes.mirrorLabel(mirror), "OK")
     }
 }
 
@@ -89,7 +90,7 @@ fun ShowcaseController.setOrientationLock(lock: Int) {
     commitIfAlive {
         _previewSpec = _previewSpec.copy(orientationLock = lock)
         _lastOperation = "Orientation lock: ${ShowcaseProbes.orientationLabel(lock)}"
-        recordLocked("previewOrientation", ShowcaseProbes.orientationLabel(lock), "OK")
+        log.record("previewOrientation", ShowcaseProbes.orientationLabel(lock), "OK")
     }
 }
 
@@ -97,7 +98,7 @@ fun ShowcaseController.setSampling(sampling: Int) {
     commitIfAlive {
         _previewSpec = _previewSpec.copy(sampling = sampling)
         _lastOperation = "Preview sampling: ${ShowcaseProbes.samplingLabel(sampling)}"
-        recordLocked("previewSampling", ShowcaseProbes.samplingLabel(sampling), "OK")
+        log.record("previewSampling", ShowcaseProbes.samplingLabel(sampling), "OK")
     }
 }
 
@@ -126,7 +127,7 @@ fun ShowcaseController.setZoom(target: Float): Boolean {
             _lastError = null
             _lastStatusCode = WireCodec.ModStatus.OK.code
             _lastOperation = "Zoom set to ${"%.1f".format(actual)}x"
-            recordLocked("setZoom", "req=$target actual=$actual", "OK")
+            log.record("setZoom", "req=$target actual=$actual", "OK")
         }
     } catch (e: WireCodec.DirectException) {
         recordFailure("setZoom", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
@@ -146,7 +147,7 @@ fun ShowcaseController.setExposureBias(ev: Float): Boolean {
             _lastError = null
             _lastStatusCode = WireCodec.ModStatus.OK.code
             _lastOperation = "Exposure bias set to ${"%+.1f".format(ev)} EV"
-            recordLocked("setExposureBias", "ev=$ev", "OK")
+            log.record("setExposureBias", "ev=$ev", "OK")
         }
     } catch (e: WireCodec.DirectException) {
         recordFailure("setExposureBias", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
@@ -166,7 +167,7 @@ fun ShowcaseController.setTorch(mode: CameraTorchMode): Boolean {
             _lastError = null
             _lastStatusCode = WireCodec.ModStatus.OK.code
             _lastOperation = "Torch set to ${mode.name}"
-            recordLocked("setTorch", mode.name, "OK")
+            log.record("setTorch", mode.name, "OK")
         }
     } catch (e: WireCodec.DirectException) {
         recordFailure("setTorch", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
@@ -185,7 +186,7 @@ fun ShowcaseController.focusCenter(): Boolean {
             _lastError = null
             _lastStatusCode = WireCodec.ModStatus.OK.code
             _lastOperation = "Focused center (0.5, 0.5)"
-            recordLocked("focusPoint", "(0.5, 0.5)", "OK")
+            log.record("focusPoint", "(0.5, 0.5)", "OK")
         }
     } catch (e: WireCodec.DirectException) {
         recordFailure("focusPoint", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
@@ -213,7 +214,7 @@ fun ShowcaseController.setWhiteBalance(
             _lastError = null
             _lastStatusCode = WireCodec.ModStatus.OK.code
             _lastOperation = "White balance: ${mode.name} (${_wbTempK.toInt()}K)"
-            recordLocked("setWhiteBalance", "${mode.name} ${_wbTempK.toInt()}K", "OK")
+            log.record("setWhiteBalance", "${mode.name} ${_wbTempK.toInt()}K", "OK")
         }
     } catch (e: WireCodec.DirectException) {
         recordFailure("setWhiteBalance", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
@@ -235,7 +236,7 @@ fun ShowcaseController.set3aLock(af: Boolean, ae: Boolean, awb: Boolean): Boolea
             _lastError = null
             _lastStatusCode = WireCodec.ModStatus.OK.code
             _lastOperation = "3A Lock: AF=$af AE=$ae AWB=$awb"
-            recordLocked("set3aLock", "AF=$af AE=$ae AWB=$awb", "OK")
+            log.record("set3aLock", "AF=$af AE=$ae AWB=$awb", "OK")
         }
     } catch (e: WireCodec.DirectException) {
         recordFailure("set3aLock", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
@@ -251,11 +252,11 @@ fun ShowcaseController.runValidationProbe(probe: ValidationProbe): Int {
         if (code == probe.expectedStatus) {
             _lastError = null
             _lastOperation = "Probe PASS (${probe.label} -> ${ShowcaseProbes.statusName(code)})"
-            recordLocked("probe", "${probe.label} -> ${ShowcaseProbes.statusName(code)} ($code)", "PASS")
+            log.record("probe", "${probe.label} -> ${ShowcaseProbes.statusName(code)} ($code)", "PASS")
         } else {
             _lastError = "Probe ${probe.label} returned $code (expected ${probe.expectedStatus})"
             _lastOperation = "Probe FAIL (${probe.label})"
-            recordLocked("probe", "${probe.label} -> status=$code", "FAIL")
+            log.record("probe", "${probe.label} -> status=$code", "FAIL")
         }
     }
     return code

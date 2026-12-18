@@ -8,11 +8,13 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.StageFrame
+import io.github.nativeview.showcase.addChipRow
+import io.github.nativeview.showcase.chipButton
+import io.github.nativeview.showcase.safeDensity
 import kotlin.math.roundToInt
 
 /**
@@ -27,7 +29,7 @@ class MainActivity : Activity() {
     lateinit var stageHost: StageHost
         private set
 
-    lateinit var stageContainer: FrameLayout
+    lateinit var stageContainer: StageFrame
         private set
 
     lateinit var propsText: TextView
@@ -53,17 +55,8 @@ class MainActivity : Activity() {
 
     val accentButtons = LinkedHashMap<AccentPreset, Button>()
 
-    private val pendingResizeRunnable = Runnable {
-        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
-            applyState()
-        }
-    }
-
-    private fun safeDensity(): Float =
-        resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
-
     private fun dp(value: Float): Int =
-        (value * safeDensity()).roundToInt().coerceAtLeast(1)
+        (value * safeDensity(this)).roundToInt().coerceAtLeast(1)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,56 +95,28 @@ class MainActivity : Activity() {
         }
         root.addView(propsText)
 
-        fun addChipRow(label: String, populate: (LinearLayout) -> Unit) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(2f), 0, dp(4f))
-            }
-            val lbl = TextView(this).apply {
-                text = label
-                setTextColor(Color.rgb(148, 163, 184))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                layoutParams = LinearLayout.LayoutParams(dp(64f), ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            row.addView(lbl)
-            val hs = HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            populate(inner)
-            hs.addView(inner)
-            row.addView(hs)
-            root.addView(row)
-        }
-
-        fun makeButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
-            this.text = text
-            isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setOnClickListener { onClick() }
-        }
-
-        addChipRow("Props") { row ->
-            interactiveButton = makeButton("Interactive: On") { updateState(state.toggleInteractive()) }
-            variantButton = makeButton("Variant: detailed") { updateState(state.cycleVariant()) }
-            titleButton = makeButton("Cycle Title") { updateState(state.cycleTitle()) }
+        root.addChipRow("Props") { row ->
+            interactiveButton = chipButton("Interactive: On") { updateState(state.toggleInteractive()) }
+            variantButton = chipButton("Variant: detailed") { updateState(state.cycleVariant()) }
+            titleButton = chipButton("Cycle Title") { updateState(state.cycleTitle()) }
             row.addView(interactiveButton)
             row.addView(variantButton)
             row.addView(titleButton)
         }
 
-        addChipRow("Accent") { row ->
+        root.addChipRow("Accent") { row ->
             for (preset in AccentPreset.entries) {
-                val btn = makeButton(preset.label) { updateState(state.selectAccent(preset)) }
+                val btn = chipButton(preset.label) { updateState(state.selectAccent(preset)) }
                 accentButtons[preset] = btn
                 row.addView(btn)
             }
-            cycleAccentButton = makeButton("Cycle Accent") { updateState(state.cycleAccent()) }
+            cycleAccentButton = chipButton("Cycle Accent") { updateState(state.cycleAccent()) }
             row.addView(cycleAccentButton)
         }
 
-        stageContainer = FrameLayout(this).apply {
+        stageContainer = StageFrame(this, StageHost.DEFAULT_STAGE_WIDTH_DP, StageHost.DEFAULT_STAGE_HEIGHT_DP) {
+            if (::stageHost.isInitialized && !stageHost.isDisposed) applyState()
+        }.apply {
             setBackgroundColor(Color.rgb(11, 17, 32))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -159,12 +124,6 @@ class MainActivity : Activity() {
             ).apply {
                 topMargin = dp(10f)
                 bottomMargin = dp(10f)
-            }
-            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
-                    removeCallbacks(pendingResizeRunnable)
-                    post(pendingResizeRunnable)
-                }
             }
         }
         root.addView(stageContainer)
@@ -197,7 +156,7 @@ class MainActivity : Activity() {
         stageHost = StageHost(
             context = this,
             stageRoot = stageContainer,
-            rawDensity = safeDensity(),
+            rawDensity = safeDensity(this),
             onRate = { event -> updateState(state.onHostRate(event)) },
             onReset = { updateState(state.onHostReset()) },
         )
@@ -212,10 +171,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
-        val density = safeDensity()
-        val wDp = if (stageContainer.width > 0) stageContainer.width / density else StageHost.DEFAULT_STAGE_WIDTH_DP
-        val hDp = if (stageContainer.height > 0) stageContainer.height / density else StageHost.DEFAULT_STAGE_HEIGHT_DP
-        stageHost.apply(state, wDp, hDp)
+        stageHost.apply(state, stageContainer.widthDp, stageContainer.heightDp)
         refreshChrome()
     }
 
@@ -228,9 +184,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::stageContainer.isInitialized) {
-            stageContainer.removeCallbacks(pendingResizeRunnable)
-        }
         if (::stageHost.isInitialized) {
             stageHost.dispose()
         }

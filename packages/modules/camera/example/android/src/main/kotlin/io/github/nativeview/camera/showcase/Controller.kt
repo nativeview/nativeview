@@ -15,6 +15,9 @@ import io.github.nativeview.hybrid.CameraSessionState
 import io.github.nativeview.hybrid.CameraThermalState
 import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
+import io.github.nativeview.showcase.BoundedLog
+import io.github.nativeview.showcase.LogEntry
+import io.github.nativeview.showcase.record
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -27,8 +30,7 @@ class ShowcaseController(
     hostOverride: AndroidCameraHost? = null,
 ) {
     internal val stateLock = Any()
-    internal val _events = ArrayDeque<LogEntry>()
-    private var nextSeq = 1
+    internal val log = BoundedLog<LogEntry>(MAX_LOG_ENTRIES)
     private var nextRequestId = 1L
     internal var disposed = false
     private var initialized = false
@@ -136,7 +138,7 @@ class ShowcaseController(
         get() = synchronized(stateLock) { _lastStatusCode }
 
     val events: List<LogEntry>
-        get() = synchronized(stateLock) { _events.toList() }
+        get() = synchronized(stateLock) { log.snapshot }
 
     val isDisposed: Boolean
         get() = synchronized(stateLock) { disposed }
@@ -145,7 +147,7 @@ class ShowcaseController(
         override fun onDeviceListChanged() {
             val shouldRefresh = synchronized(stateLock) {
                 if (disposed) return
-                recordLocked("event", "deviceListChanged", "EVENT")
+                log.record("event", "deviceListChanged", "EVENT")
                 if (refreshingHardware || !initialized) {
                     refreshPending = true
                     false
@@ -171,7 +173,7 @@ class ShowcaseController(
                         _previewSpec = _previewSpec.copy(sessionId = 0)
                     }
                 }
-                recordLocked("event", "session #$sessionId -> ${state.name}", "EVENT")
+                log.record("event", "session #$sessionId -> ${state.name}", "EVENT")
             }
             notifyChanged()
         }
@@ -179,7 +181,7 @@ class ShowcaseController(
         override fun onInterrupted(targetToken: Long, sessionId: Int, reason: CameraInterruptionReason) {
             synchronized(stateLock) {
                 if (disposed) return
-                recordLocked("event", "session #$sessionId interrupted: ${reason.name}", "EVENT")
+                log.record("event", "session #$sessionId interrupted: ${reason.name}", "EVENT")
             }
             notifyChanged()
         }
@@ -187,7 +189,7 @@ class ShowcaseController(
         override fun onThermalStateChanged(state: CameraThermalState) {
             synchronized(stateLock) {
                 if (disposed) return
-                recordLocked("event", "thermal -> ${state.name}", "EVENT")
+                log.record("event", "thermal -> ${state.name}", "EVENT")
             }
             notifyChanged()
         }
@@ -195,7 +197,7 @@ class ShowcaseController(
         override fun onRecordingProgress(targetToken: Long, sessionId: Int, durationMs: Long, bytesWritten: Long) {
             synchronized(stateLock) {
                 if (disposed) return
-                recordLocked("event", "rec #$sessionId ${durationMs}ms ${bytesWritten}B", "EVENT")
+                log.record("event", "rec #$sessionId ${durationMs}ms ${bytesWritten}B", "EVENT")
             }
             notifyChanged()
         }
@@ -204,7 +206,7 @@ class ShowcaseController(
             synchronized(stateLock) {
                 if (disposed) return
                 _lastError = "Event error($code): $message"
-                recordLocked("event", "error #$sessionId code=$code $message", "ERR")
+                log.record("event", "error #$sessionId code=$code $message", "ERR")
             }
             notifyChanged()
         }
@@ -288,7 +290,7 @@ class ShowcaseController(
                             _lastError = null
                             _lastStatusCode = WireCodec.ModStatus.OK.code
                             _lastOperation = "Hardware: ${listed.size} device(s), ${fmts.size} format(s), perm=${perm.name}"
-                            recordLocked("refresh", "hasCam=${caps.hasCamera} devs=${listed.size} perm=${perm.name}", "OK")
+                            log.record("refresh", "hasCam=${caps.hasCamera} devs=${listed.size} perm=${perm.name}", "OK")
                             shouldNotify = true
                         }
                     }
@@ -374,7 +376,7 @@ class ShowcaseController(
                     _lastError = null
                     _lastStatusCode = WireCodec.ModStatus.OK.code
                     _lastOperation = "Selected ${nextDev.name} (${fmts.size} format(s))"
-                    recordLocked("switchDevice", "${nextDev.id} (${nextDev.position.name})", "OK")
+                    log.record("switchDevice", "${nextDev.id} (${nextDev.position.name})", "OK")
                     true
                 }
             }
@@ -408,7 +410,7 @@ class ShowcaseController(
                             _lastError = null
                             _lastStatusCode = status
                             _lastOperation = "Switched session #$activeSid to ${nextDev.name}"
-                            recordLocked("switchDevice", "sid=$activeSid dev=${nextDev.id}", "OK")
+                            log.record("switchDevice", "sid=$activeSid dev=${nextDev.id}", "OK")
                             true
                         }
                     }
@@ -492,7 +494,7 @@ class ShowcaseController(
                         _lastError = null
                         _lastStatusCode = status
                         _lastOperation = "Opened session #$sid"
-                        recordLocked("openSession", "sid=$sid dev=${dev?.id ?: "auto"}", "OK")
+                        log.record("openSession", "sid=$sid dev=${dev?.id ?: "auto"}", "OK")
                         opened = true
                     } else {
                         failed = true
@@ -545,7 +547,7 @@ class ShowcaseController(
                     _lastError = null
                     _lastStatusCode = WireCodec.ModStatus.OK.code
                     _lastOperation = "Closed session #$sid"
-                    recordLocked("closeSession", "sid=$sid", "OK")
+                    log.record("closeSession", "sid=$sid", "OK")
                     true
                 }
             }
@@ -596,16 +598,9 @@ class ShowcaseController(
             _lastStatusCode = code
             _lastError = "$action: ${ShowcaseProbes.statusName(code)} ($code) — $message"
             _lastOperation = "$action failed (${ShowcaseProbes.statusName(code)})"
-            recordLocked(action, "status=$code ($message)", "ERR")
+            log.record(action, "status=$code ($message)", "ERR")
         }
         notifyChanged()
-    }
-
-    internal fun recordLocked(action: String, detail: String, status: String) {
-        if (_events.size >= MAX_LOG_ENTRIES) {
-            _events.removeLast()
-        }
-        _events.addFirst(LogEntry(nextSeq++, action, detail, status))
     }
 
     companion object {

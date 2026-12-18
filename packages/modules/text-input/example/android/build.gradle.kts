@@ -49,6 +49,7 @@ kotlin {
 
 dependencies {
     implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-showcase-android")
     implementation("io.github.nativeview:nativeview-backend-android")
     implementation("io.github.nativeview:nativeview-text-input-android")
 

@@ -6,18 +6,15 @@ import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
+import io.github.nativeview.showcase.BoundedLog
+import io.github.nativeview.showcase.ResultLogEntry
+import io.github.nativeview.showcase.record
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-
-data class LogEntry(
-    val id: Int,
-    val message: String,
-    val isError: Boolean,
-)
 
 data class SandboxEntry(
     val relativePath: String,
@@ -42,8 +39,7 @@ class ShowcaseModel(
     val host: AndroidFilesystemHost,
 ) {
     private val resolvedDirectories = LinkedHashMap<StandardPathKind, String>()
-    private val logEntries = ArrayList<LogEntry>()
-    private var nextLogId = 1
+    private val logEntries = BoundedLog<ResultLogEntry>(MAX_LOG_ENTRIES)
     private var nextRequestId = 1L
 
     var statusText: String = "Ready"
@@ -72,8 +68,8 @@ class ShowcaseModel(
     val directories: Map<StandardPathKind, String>
         get() = LinkedHashMap(resolvedDirectories)
 
-    val logs: List<LogEntry>
-        get() = logEntries.toList()
+    val logs: List<ResultLogEntry>
+        get() = logEntries.snapshot
 
     fun sandboxRoot(): File {
         val dataPath = host.standardPath(SURFACE_TOKEN, StandardPathKind.Data)
@@ -93,7 +89,7 @@ class ShowcaseModel(
             resolvedDirectories[kind] = path
             clearError()
             statusText = "${kind.name} -> $path"
-            appendLog("DIR ${kind.name}: $path", isError = false)
+            logEntries.record("DIR ${kind.name}: $path", isError = false)
             path
         } catch (e: WireCodec.DirectException) {
             recordDirectError("standardPath(${kind.name})", e)
@@ -114,7 +110,7 @@ class ShowcaseModel(
         }
         clearError()
         statusText = "Resolved $count/${StandardPathKind.entries.size} standard directories"
-        appendLog("DIRS resolved $count standard paths", isError = false)
+        logEntries.record("DIRS resolved $count standard paths", isError = false)
         return directories
     }
 
@@ -126,7 +122,7 @@ class ShowcaseModel(
             lastExistsResult = true
             clearError()
             statusText = "Wrote text $relativePath (${bytes.size} B)"
-            appendLog("WRITE text $relativePath (${bytes.size} B)", isError = false)
+            logEntries.record("WRITE text $relativePath (${bytes.size} B)", isError = false)
             refreshSandboxListing()
             true
         } catch (e: WireCodec.DirectException) {
@@ -142,7 +138,7 @@ class ShowcaseModel(
             lastExistsResult = true
             clearError()
             statusText = "Wrote binary $relativePath (${payload.size} B)"
-            appendLog("WRITE bytes $relativePath (${payload.size} B)", isError = false)
+            logEntries.record("WRITE bytes $relativePath (${payload.size} B)", isError = false)
             refreshSandboxListing()
             true
         } catch (e: WireCodec.DirectException) {
@@ -172,7 +168,7 @@ class ShowcaseModel(
             lastExistsResult = true
             clearError()
             statusText = "Read $relativePath (${bytes.size} B)"
-            appendLog("READ $relativePath (${bytes.size} B)", isError = false)
+            logEntries.record("READ $relativePath (${bytes.size} B)", isError = false)
             bytes
         } catch (e: WireCodec.DirectException) {
             recordDirectError("read($relativePath)", e)
@@ -187,7 +183,7 @@ class ShowcaseModel(
             lastExistsResult = exists
             clearError()
             statusText = "Exists($relativePath) = $exists"
-            appendLog("EXISTS $relativePath -> $exists", isError = false)
+            logEntries.record("EXISTS $relativePath -> $exists", isError = false)
             exists
         } catch (e: WireCodec.DirectException) {
             recordDirectError("exists($relativePath)", e)
@@ -202,7 +198,7 @@ class ShowcaseModel(
                 lastExistsResult = false
                 clearError()
                 statusText = "Nothing to delete: $relativePath"
-                appendLog("DELETE $relativePath -> deleted=false", isError = false)
+                logEntries.record("DELETE $relativePath -> deleted=false", isError = false)
                 refreshSandboxListing()
                 return false
             }
@@ -224,7 +220,7 @@ class ShowcaseModel(
             lastExistsResult = false
             clearError()
             statusText = "Deleted $relativePath"
-            appendLog("DELETE $relativePath -> deleted=true", isError = false)
+            logEntries.record("DELETE $relativePath -> deleted=true", isError = false)
             refreshSandboxListing()
             true
         } catch (e: WireCodec.DirectException) {
@@ -298,13 +294,13 @@ class ShowcaseModel(
                 clearError()
                 lastPickerSummary = if (uri != null) "Saved: $uri" else "Save dismissed (no URI)"
                 statusText = lastPickerSummary
-                appendLog("SAF save #$reqId -> ${uri ?: "dismissed"}", isError = false)
+                logEntries.record("SAF save #$reqId -> ${uri ?: "dismissed"}", isError = false)
             } else {
                 lastErrorStatus = code
                 lastError = "${status.name} ($code)"
                 lastPickerSummary = "Save failed: ${status.name} ($code)"
                 statusText = lastPickerSummary
-                appendLog("SAF save #$reqId -> ${status.name} ($code)", isError = true)
+                logEntries.record("SAF save #$reqId -> ${status.name} ($code)", isError = true)
             }
             onCompleted?.invoke()
         }
@@ -339,11 +335,11 @@ class ShowcaseModel(
             lastErrorStatus = caught.statusCode()
             lastError = "Probe ${probe.label} returned unexpected ${status.name} (${caught.statusCode()})"
             statusText = lastError!!
-            appendLog("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
+            logEntries.record("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
         } else {
             clearError()
             statusText = "Probe ${probe.label}: rejected with ${status.name} (${caught.statusCode()})"
-            appendLog("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
+            logEntries.record("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
         }
         return status
     }
@@ -374,13 +370,13 @@ class ShowcaseModel(
                     "$label selected ${safePaths.size}: ${safePaths.joinToString(", ")}"
                 }
                 statusText = lastPickerSummary
-                appendLog("SAF $label #$reqId -> ${safePaths.size} URI(s)", isError = false)
+                logEntries.record("SAF $label #$reqId -> ${safePaths.size} URI(s)", isError = false)
             } else {
                 lastErrorStatus = code
                 lastError = "${status.name} ($code)"
                 lastPickerSummary = "$label failed: ${status.name} ($code)"
                 statusText = lastPickerSummary
-                appendLog("SAF $label #$reqId -> ${status.name} ($code)", isError = true)
+                logEntries.record("SAF $label #$reqId -> ${status.name} ($code)", isError = true)
             }
             onCompleted?.invoke()
         }
@@ -462,14 +458,7 @@ class ShowcaseModel(
         lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
         statusText = "$action failed: ${status.name}"
-        appendLog("ERR $action -> ${status.name} (${error.statusCode()})", isError = true)
-    }
-
-    private fun appendLog(message: String, isError: Boolean) {
-        logEntries.add(0, LogEntry(nextLogId++, message, isError))
-        while (logEntries.size > MAX_LOG_ENTRIES) {
-            logEntries.removeAt(logEntries.lastIndex)
-        }
+        logEntries.record("ERR $action -> ${status.name} (${error.statusCode()})", isError = true)
     }
 
     companion object {

@@ -12,6 +12,9 @@ import io.github.nativeview.hybrid.ScreenRect
 import io.github.nativeview.hybrid.SurfaceLifecycleKind
 import io.github.nativeview.hybrid.SurfaceOpenSpec
 import io.github.nativeview.hybrid.SurfaceRole
+import io.github.nativeview.showcase.BoundedLog
+import io.github.nativeview.showcase.LogEntry
+import io.github.nativeview.showcase.record
 
 /**
  * Interactive state holder driving the real [AndroidAppSceneHost] and single-source
@@ -22,11 +25,10 @@ class ShowcaseController(
     activity: Activity? = context as? Activity,
 ) {
     private val stateLock = Any()
-    private val _events = ArrayDeque<LogEntry>()
+    private val log = BoundedLog<LogEntry>(MAX_LOG_ENTRIES)
     private val _surfaces = LinkedHashMap<Int, TrackedSurface>()
     private val _lifecycleHistory = ArrayList<Pair<Int, SurfaceLifecycleKind>>()
     private val _stateHistory = ArrayList<Pair<Int, SceneState>>()
-    private var nextSeq = 1
     private var boundsBumpCount = 0
     private var disposed = false
 
@@ -86,7 +88,7 @@ class ShowcaseController(
         }
 
     val events: List<LogEntry>
-        get() = synchronized(stateLock) { _events.toList() }
+        get() = synchronized(stateLock) { log.snapshot }
 
     val lifecycleEvents: List<Pair<Int, SurfaceLifecycleKind>>
         get() = synchronized(stateLock) { _lifecycleHistory.toList() }
@@ -114,7 +116,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "Refreshed capabilities & ${disp.size} display(s)"
-                recordLocked(
+                log.record(
                     "refresh",
                     "multi=${caps.supportsMultiSurface} sheet=${caps.supportsSheet} pip=${caps.supportsPip} displays=${disp.size}",
                     "OK",
@@ -135,7 +137,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "setAppPresence(${presence.name})"
-                recordLocked("setAppPresence", presence.name, "OK")
+                log.record("setAppPresence", presence.name, "OK")
             }
             notifyChanged()
             true
@@ -157,7 +159,7 @@ class ShowcaseController(
                 } else {
                     "Set app badge '$normalized' (count=${host.lastBadgeCount})"
                 }
-                recordLocked("setAppBadge", "label=${normalized ?: "<clear>"} count=${host.lastBadgeCount}", "OK")
+                log.record("setAppBadge", "label=${normalized ?: "<clear>"} count=${host.lastBadgeCount}", "OK")
             }
             notifyChanged()
             true
@@ -196,7 +198,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "Opened ${spec.role.name} '${spec.surfaceKey}' (#$sid)"
-                recordLocked("openSurface", "sid=$sid role=${spec.role.name} key=${spec.surfaceKey}", "OK")
+                log.record("openSurface", "sid=$sid role=${spec.role.name} key=${spec.surfaceKey}", "OK")
             }
             notifyChanged()
             sid
@@ -217,10 +219,10 @@ class ShowcaseController(
                     upsertTrackedSurfaceLocked(sid, spec)
                     _selectedSurfaceId = sid
                     _lastOperation = "Toggled ON ${spec.role.name} '${spec.surfaceKey}' (#$sid)"
-                    recordLocked("toggleSurface", "ON sid=$sid key=${spec.surfaceKey}", "OK")
+                    log.record("toggleSurface", "ON sid=$sid key=${spec.surfaceKey}", "OK")
                 } else {
                     _lastOperation = "Toggled OFF ${spec.role.name} '${spec.surfaceKey}'"
-                    recordLocked("toggleSurface", "OFF key=${spec.surfaceKey}", "OK")
+                    log.record("toggleSurface", "OFF key=${spec.surfaceKey}", "OK")
                 }
                 _lastError = null
                 _lastErrorStatus = null
@@ -241,7 +243,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "Focused surface #$surfaceId"
-                recordLocked("focusSurface", "sid=$surfaceId", "OK")
+                log.record("focusSurface", "sid=$surfaceId", "OK")
             }
             notifyChanged()
             true
@@ -259,7 +261,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "Updated title of #$surfaceId"
-                recordLocked("setSurfaceTitle", "sid=$surfaceId title=$title", "OK")
+                log.record("setSurfaceTitle", "sid=$surfaceId title=$title", "OK")
             }
             notifyChanged()
             true
@@ -286,7 +288,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "Updated bounds of #$surfaceId"
-                recordLocked(
+                log.record(
                     "setSurfaceBounds",
                     "sid=$surfaceId ${bounds.width.toInt()}x${bounds.height.toInt()}",
                     "OK",
@@ -308,7 +310,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = "Set state of #$surfaceId to ${state.name}"
-                recordLocked("setSurfaceState", "sid=$surfaceId state=${state.name}", "OK")
+                log.record("setSurfaceState", "sid=$surfaceId state=${state.name}", "OK")
             }
             notifyChanged()
             true
@@ -320,7 +322,7 @@ class ShowcaseController(
 
     fun closeSurface(surfaceId: Int, force: Boolean): Boolean {
         synchronized(stateLock) {
-            recordLocked("closeSurface", "sid=$surfaceId force=$force", "REQ")
+            log.record("closeSurface", "sid=$surfaceId force=$force", "REQ")
         }
         return try {
             host.closeSurface(SURFACE_TOKEN, surfaceId, force)
@@ -356,7 +358,7 @@ class ShowcaseController(
                 _lastError = null
                 _lastErrorStatus = null
                 _lastOperation = if (allow) "Allowed close for #$surfaceId" else "Vetoed close for #$surfaceId"
-                recordLocked("respondCloseRequest", "sid=$surfaceId allow=$allow", "OK")
+                log.record("respondCloseRequest", "sid=$surfaceId allow=$allow", "OK")
             }
             notifyChanged()
             true
@@ -373,7 +375,7 @@ class ShowcaseController(
                 _lastErrorStatus = WireCodec.ModStatus.OK.code
                 _lastError = "Probe ${probe.label} unexpectedly succeeded"
                 _lastOperation = "Probe Failed: ${probe.label}"
-                recordLocked("probe", "${probe.label} -> unexpectedly accepted", "FAIL")
+                log.record("probe", "${probe.label} -> unexpectedly accepted", "FAIL")
             }
             notifyChanged()
             WireCodec.ModStatus.OK.code
@@ -384,11 +386,11 @@ class ShowcaseController(
                 if (code == WireCodec.ModStatus.INVALID_ARG.code) {
                     _lastError = null
                     _lastOperation = "Probe Rejected (${probe.label}: INVALID_ARG)"
-                    recordLocked("probe", "${probe.label} -> INVALID_ARG ($code)", "PASS")
+                    log.record("probe", "${probe.label} -> INVALID_ARG ($code)", "PASS")
                 } else {
                     _lastError = "Probe ${probe.label} returned unexpected status=$code"
                     _lastOperation = "Probe Unexpected ($code)"
-                    recordLocked("probe", "${probe.label} -> status=$code", "FAIL")
+                    log.record("probe", "${probe.label} -> status=$code", "FAIL")
                 }
             }
             notifyChanged()
@@ -412,7 +414,7 @@ class ShowcaseController(
 
     fun clearLog() {
         synchronized(stateLock) {
-            _events.clear()
+            log.clear()
             _lastError = null
             _lastErrorStatus = null
             _lastOperation = "Cleared log"
@@ -437,7 +439,7 @@ class ShowcaseController(
                 false
             } else {
                 _lifecycleHistory.add(surfaceId to kind)
-                recordLocked("lifecycle", "sid=$surfaceId kind=${kind.name}", "EVENT")
+                log.record("lifecycle", "sid=$surfaceId kind=${kind.name}", "EVENT")
                 when (kind) {
                     SurfaceLifecycleKind.CloseRequested -> {
                         _surfaces[surfaceId]?.let { _surfaces[surfaceId] = it.copy(closePending = true) }
@@ -476,7 +478,7 @@ class ShowcaseController(
             } else {
                 _stateHistory.add(surfaceId to state)
                 _surfaces[surfaceId]?.let { _surfaces[surfaceId] = it.copy(state = state) }
-                recordLocked("stateChanged", "sid=$surfaceId state=${state.name}", "EVENT")
+                log.record("stateChanged", "sid=$surfaceId state=${state.name}", "EVENT")
                 true
             }
         }
@@ -512,16 +514,9 @@ class ShowcaseController(
             _lastErrorStatus = code
             _lastError = "status=$code ($message)"
             _lastOperation = "$action Failed ($code)"
-            recordLocked(action, "status=$code: $message", "ERR($code)")
+            log.record(action, "status=$code: $message", "ERR($code)")
         }
         notifyChanged()
-    }
-
-    private fun recordLocked(action: String, detail: String, status: String) {
-        if (_events.size >= MAX_LOG_ENTRIES) {
-            _events.removeLast()
-        }
-        _events.addFirst(LogEntry(nextSeq++, action, detail, status))
     }
 
     companion object {

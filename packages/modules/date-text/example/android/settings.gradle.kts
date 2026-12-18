@@ -23,6 +23,9 @@ rootProject.name = "nativeview-date-text-example-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../../core/host-java")
+    includeBuild("../../../../tools/showcase-kit/android") {
+        name = "nativeview-showcase-android"
+    }
     includeBuild("../../../../backends/android") {
         name = "nativeview-backend-android"
     }

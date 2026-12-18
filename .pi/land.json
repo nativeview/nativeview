@@ -70,7 +70,7 @@
     { "match": ["hosts/ios-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only ios"] },
     { "match": ["packages/core/host-java/jni/**", "hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
     {
-      "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/modules/*/flutter/android/**", "packages/framework/*/android/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
+      "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/modules/*/example/android/**", "packages/tools/showcase-kit/android/**", "packages/modules/*/flutter/android/**", "packages/framework/*/android/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
       "run": ["scripts/check-all.sh --only android"]
     },
     {

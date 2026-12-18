@@ -1,5 +1,6 @@
 package io.github.nativeview.storage.showcase
 
+import io.github.nativeview.showcase.formatHex
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
@@ -51,11 +52,6 @@ object ShowcasePresets {
     fun decodeCounterBytes(raw: ByteArray): UInt? {
         if (raw.size != 4) return null
         return ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).int.toUInt()
-    }
-
-    fun formatHex(bytes: ByteArray): String {
-        if (bytes.isEmpty()) return "(empty)"
-        return bytes.joinToString(" ") { b -> String.format("%02X", b.toInt() and 0xFF) }
     }
 
     fun formatDisplayValue(bytes: ByteArray, key: String? = null): String {

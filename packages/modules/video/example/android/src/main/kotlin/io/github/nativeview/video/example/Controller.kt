@@ -10,6 +10,7 @@ import io.github.nativeview.hybrid.VideoCapabilities
 import io.github.nativeview.hybrid.VideoPlaybackSnapshot
 import io.github.nativeview.hybrid.VideoPlaybackState
 import io.github.nativeview.hybrid.VideoPlayerConfig
+import io.github.nativeview.showcase.formatDirectError
 import io.github.nativeview.video.AndroidMediaBackend
 import io.github.nativeview.video.AndroidVideoHost
 import io.github.nativeview.video.MediaBackendFactory
@@ -26,7 +27,6 @@ class ShowcaseController(
     private val surfaceToken: Long = DEFAULT_SURFACE_TOKEN,
     private val mediaFactoryOverride: MediaBackendFactory? = null,
 ) : VideoEventSink {
-
     private val appContext: Context = context.applicationContext ?: context
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -598,7 +598,7 @@ class ShowcaseController(
     }
 
     private fun recordFailure(operation: String, error: Exception) {
-        val formatted = Presets.formatError(error)
+        val formatted = formatDirectError(error)
         lastOperation = operation
         lastError = formatted
         lastErrorStatus = (error as? WireCodec.DirectException)?.statusCode()

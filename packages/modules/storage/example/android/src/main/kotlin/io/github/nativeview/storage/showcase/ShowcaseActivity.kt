@@ -1,15 +1,16 @@
 package io.github.nativeview.storage.showcase
 
 import android.app.Activity
-import android.graphics.Typeface
 import android.os.Bundle
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.formatHex
+import io.github.nativeview.showcase.monospaceBlock
+import io.github.nativeview.showcase.sectionTitle
+import io.github.nativeview.showcase.tagButtonRow
 import io.github.nativeview.storage.StorageCodec
 
 /**
@@ -105,7 +106,7 @@ class ShowcaseActivity : Activity() {
         }
         root.addView(namespaceInput)
 
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             listOf(
                 "Use Namespace" to TAG_BTN_APPLY_NS,
                 ShowcasePresets.DEFAULT_NAMESPACE to TAG_BTN_NS_DEFAULT,
@@ -130,7 +131,7 @@ class ShowcaseActivity : Activity() {
             render()
         })
 
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             listOf(
                 "Save theme_pref" to TAG_BTN_SAVE_THEME,
                 "Save draft_note" to TAG_BTN_SAVE_DRAFT,
@@ -163,7 +164,7 @@ class ShowcaseActivity : Activity() {
         }
         root.addView(valueInput)
 
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             listOf(
                 "Put UTF-8" to TAG_BTN_PUT,
                 "Put Binary (0x00)" to TAG_BTN_PUT_BINARY,
@@ -192,7 +193,7 @@ class ShowcaseActivity : Activity() {
         }
         root.addView(prefixInput)
 
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             listOf(
                 "Apply Prefix" to TAG_BTN_APPLY_PREFIX,
                 "Reset Prefix" to TAG_BTN_RESET_PREFIX,
@@ -213,7 +214,7 @@ class ShowcaseActivity : Activity() {
 
         // 4. Validation Probes
         root.addView(sectionTitle("4. Validation Probes (ModStatus.INVALID_ARG)", 16f))
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             ValidationProbe.entries.map { it.label to "btn_probe_${it.name.lowercase()}" },
         ) { tag ->
             val probe = ValidationProbe.entries.first { "btn_probe_${it.name.lowercase()}" == tag }
@@ -251,7 +252,7 @@ class ShowcaseActivity : Activity() {
             append("theme_pref: ").append(model.themePref ?: "(absent)").append('\n')
             append("draft_note: ").append(model.draftNote ?: "(absent)").append('\n')
             append("counter_bytes: ").append(
-                model.counterRaw?.let { "${model.counterValue} [${ShowcasePresets.formatHex(it)}]" } ?: "(absent)",
+                model.counterRaw?.let { "${model.counterValue} [${formatHex(it)}]" } ?: "(absent)",
             )
         }
 
@@ -271,45 +272,6 @@ class ShowcaseActivity : Activity() {
                 "#${entry.id} $prefix ${entry.message}"
             }
         }
-    }
-
-    private fun sectionTitle(text: String, sizeSp: Float): TextView = TextView(this).apply {
-        this.text = text
-        textSize = sizeSp
-        setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(12), 0, dp(4))
-    }
-
-    private fun monospaceBlock(viewTag: String): TextView = TextView(this).apply {
-        tag = viewTag
-        typeface = Typeface.MONOSPACE
-        textSize = 12f
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-    }
-
-    private fun buttonRow(
-        buttons: List<Pair<String, String>>,
-        onClick: (String) -> Unit,
-    ): HorizontalScrollView {
-        val hScroll = HorizontalScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        for ((label, viewTag) in buttons) {
-            val btn = Button(this).apply {
-                text = label
-                tag = viewTag
-                setOnClickListener { onClick(viewTag) }
-            }
-            row.addView(btn)
-        }
-        hScroll.addView(row)
-        return hScroll
     }
 
     private fun dp(value: Int): Int = Math.round(value * resources.displayMetrics.density)

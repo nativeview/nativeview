@@ -12,13 +12,6 @@ import io.github.nativeview.hybrid.Size2f
 import io.github.nativeview.hybrid.SurfaceOpenSpec
 import io.github.nativeview.hybrid.SurfaceRole
 
-data class LogEntry(
-    val sequence: Int,
-    val action: String,
-    val detail: String,
-    val status: String,
-)
-
 data class TrackedSurface(
     val id: Int,
     val key: String,

@@ -7,10 +7,11 @@ import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.addChipRow
+import io.github.nativeview.showcase.chipButton
 import kotlin.math.roundToInt
 
 /**
@@ -68,71 +69,41 @@ class MainActivity : Activity() {
         }
         root.addView(statusText)
 
-        fun addChipRow(label: String, populate: (LinearLayout) -> Unit) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(2f), 0, dp(4f))
-            }
-            val lbl = TextView(this).apply {
-                text = label
-                setTextColor(Color.rgb(148, 163, 184))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                layoutParams = LinearLayout.LayoutParams(dp(64f), ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            row.addView(lbl)
-            val hs = HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            populate(inner)
-            hs.addView(inner)
-            row.addView(hs)
-            root.addView(row)
-        }
-
-        fun makeButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
-            this.text = text
-            isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setOnClickListener { onClick() }
-        }
-
-        addChipRow("Preset") { row ->
+        root.addChipRow("Preset") { row ->
             for (p in ShowcasePreset.entries) {
-                val b = makeButton(p.label) { updateConfig(config.copy(preset = p)) }
+                val b = chipButton(p.label) { updateConfig(config.copy(preset = p)) }
                 presetButtons[p] = b
                 row.addView(b)
             }
         }
-        addChipRow("Fit") { row ->
+        root.addChipRow("Fit") { row ->
             for (f in ShowcaseFit.entries) {
-                val b = makeButton(f.label) { updateConfig(config.copy(fit = f)) }
+                val b = chipButton(f.label) { updateConfig(config.copy(fit = f)) }
                 fitButtons[f] = b
                 row.addView(b)
             }
         }
-        addChipRow("Sample") { row ->
+        root.addChipRow("Sample") { row ->
             for (s in ShowcaseSampling.entries) {
-                val b = makeButton(s.label) { updateConfig(config.copy(sampling = s)) }
+                val b = chipButton(s.label) { updateConfig(config.copy(sampling = s)) }
                 samplingButtons[s] = b
                 row.addView(b)
             }
         }
-        addChipRow("Tint") { row ->
+        root.addChipRow("Tint") { row ->
             for (t in ShowcaseTint.entries) {
-                val b = makeButton(t.label) { updateConfig(config.copy(tint = t)) }
+                val b = chipButton(t.label) { updateConfig(config.copy(tint = t)) }
                 tintButtons[t] = b
                 row.addView(b)
             }
         }
-        addChipRow("Stage") { row ->
+        root.addChipRow("Stage") { row ->
             for (st in ShowcaseStage.entries) {
-                val b = makeButton(st.label) { updateConfig(config.copy(stage = st)) }
+                val b = chipButton(st.label) { updateConfig(config.copy(stage = st)) }
                 stageButtons[st] = b
                 row.addView(b)
             }
-            roundedButton = makeButton("Rounded 18px") {
+            roundedButton = chipButton("Rounded 18px") {
                 updateConfig(config.copy(rounded = !config.rounded))
             }
             row.addView(roundedButton)

@@ -3,13 +3,11 @@ package io.github.nativeview.appscene.showcase
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -19,51 +17,9 @@ import io.github.nativeview.appscene.AndroidAppSceneHost
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.NvAppSceneSurfacePolicy
 import io.github.nativeview.hybrid.SceneState
+import io.github.nativeview.showcase.ShowcaseTheme
+import io.github.nativeview.showcase.ShowcaseViews
 import kotlin.math.roundToInt
-
-internal data class ShowcasePalette(
-    val isDark: Boolean,
-    val rootBg: Int,
-    val cardBg: Int,
-    val cardBorder: Int,
-    val primaryText: Int,
-    val secondaryText: Int,
-    val hintText: Int,
-    val inputBg: Int,
-    val inputBorder: Int,
-    val buttonBg: Int,
-    val buttonText: Int,
-) {
-    companion object {
-        val Light = ShowcasePalette(
-            isDark = false,
-            rootBg = Color.parseColor("#F5F7FB"),
-            cardBg = Color.parseColor("#FFFFFF"),
-            cardBorder = Color.parseColor("#D6DCE8"),
-            primaryText = Color.parseColor("#111827"),
-            secondaryText = Color.parseColor("#4B5563"),
-            hintText = Color.parseColor("#6B7280"),
-            inputBg = Color.parseColor("#F9FAFB"),
-            inputBorder = Color.parseColor("#CBD5E1"),
-            buttonBg = Color.parseColor("#E2E8F0"),
-            buttonText = Color.parseColor("#0F172A"),
-        )
-
-        val Dark = ShowcasePalette(
-            isDark = true,
-            rootBg = Color.parseColor("#0F172A"),
-            cardBg = Color.parseColor("#1E293B"),
-            cardBorder = Color.parseColor("#334155"),
-            primaryText = Color.parseColor("#F8FAFC"),
-            secondaryText = Color.parseColor("#CBD5E1"),
-            hintText = Color.parseColor("#94A3B8"),
-            inputBg = Color.parseColor("#0F172A"),
-            inputBorder = Color.parseColor("#475569"),
-            buttonBg = Color.parseColor("#334155"),
-            buttonText = Color.parseColor("#F8FAFC"),
-        )
-    }
-}
 
 /**
  * Standalone zero-AndroidX Android showcase Activity driving [io.github.nativeview.appscene.AndroidAppSceneHost].
@@ -72,8 +28,10 @@ class ShowcaseActivity : Activity() {
     lateinit var controller: ShowcaseController
         private set
 
-    internal lateinit var palette: ShowcasePalette
+    internal lateinit var palette: ShowcaseTheme
         private set
+
+    private lateinit var ui: ShowcaseViews
 
     var launchedSurfaceId: Int? = null
         private set
@@ -93,9 +51,8 @@ class ShowcaseActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
+        ui = ShowcaseViews(this)
+        palette = ui.theme
 
         val extraId = try {
             intent?.getIntExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_ID, 0) ?: 0
@@ -175,7 +132,7 @@ class ShowcaseActivity : Activity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val p = dp(16)
+            val p = ui.dp(16)
             setPadding(p, p, p, p)
         }
         scroll.addView(
@@ -198,7 +155,7 @@ class ShowcaseActivity : Activity() {
         launchedSurfaceId?.let { sid ->
             val keyLabel = launchedSurfaceKey ?: "secondary"
             val titleLabel = launchedSurfaceTitle ?: "Secondary #$sid"
-            val bannerCard = makeCard("Adjacent Secondary Surface Identity")
+            val bannerCard = ui.card("Adjacent Secondary Surface Identity")
             bannerCard.addView(
                 TextView(this).apply {
                     contentDescription = TAG_SECONDARY_BANNER
@@ -217,11 +174,11 @@ class ShowcaseActivity : Activity() {
                     "badge=${NvAppSceneSurfacePolicy.MAX_APP_BADGE_BYTES}B"
                 textSize = 12f
                 setTextColor(palette.secondaryText)
-                setPadding(0, dp(4), 0, dp(12))
+                setPadding(0, ui.dp(4), 0, ui.dp(12))
             },
         )
 
-        val statusCard = makeCard("Capabilities & Displays")
+        val statusCard = ui.card("Capabilities & Displays")
         statusText = TextView(this).apply {
             contentDescription = TAG_STATUS
             textSize = 12f
@@ -233,12 +190,12 @@ class ShowcaseActivity : Activity() {
             textSize = 12f
             setTextColor(palette.secondaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(6), 0, dp(4))
+            setPadding(0, ui.dp(6), 0, ui.dp(4))
         }
         statusCard.addView(statusText)
         statusCard.addView(displaysText)
         statusCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Refresh Caps & Displays" to { controller.refreshCapabilitiesAndDisplays() },
                 ),
@@ -246,11 +203,11 @@ class ShowcaseActivity : Activity() {
         )
         column.addView(statusCard)
 
-        val badgeCard = makeCard("App Badge & Presence")
-        badgeInput = makeInput(TAG_BADGE_INPUT, initialBadge, "Badge label")
+        val badgeCard = ui.card("App Badge & Presence")
+        badgeInput = ui.input(TAG_BADGE_INPUT, initialBadge, "Badge label")
         badgeCard.addView(badgeInput)
         badgeCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Set Badge" to { controller.setAppBadge(badgeInput.text.toString()) },
                     "Clear Badge" to { controller.setAppBadge(null) },
@@ -258,7 +215,7 @@ class ShowcaseActivity : Activity() {
             ),
         )
         badgeCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Standard" to { controller.setAppPresence(AppPresence.Standard) },
                     "Accessory" to { controller.setAppPresence(AppPresence.Accessory) },
@@ -268,9 +225,9 @@ class ShowcaseActivity : Activity() {
         )
         column.addView(badgeCard)
 
-        val surfaceCard = makeCard("Surfaces (Primary, Secondary, Sheet, PiP)")
+        val surfaceCard = ui.card("Surfaces (Primary, Secondary, Sheet, PiP)")
         surfaceCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Open Primary" to { controller.openPrimary() },
                     "Open Secondary" to { controller.openSecondary() },
@@ -278,7 +235,7 @@ class ShowcaseActivity : Activity() {
             ),
         )
         surfaceCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Open Sheet" to { controller.openSheet(hibernateOnDismiss = false) },
                     "Toggle Sheet" to { controller.toggleSheet(hibernateOnDismiss = true) },
@@ -303,7 +260,7 @@ class ShowcaseActivity : Activity() {
             textSize = 12f
             setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(0, ui.dp(4), 0, ui.dp(4))
         }
         surfaceCard.addView(surfacesText)
         surfacesListContainer = LinearLayout(this).apply {
@@ -313,11 +270,11 @@ class ShowcaseActivity : Activity() {
         surfaceCard.addView(surfacesListContainer)
         column.addView(surfaceCard)
 
-        val controlCard = makeCard("Selected Surface Controls")
-        titleInput = makeInput(TAG_TITLE_INPUT, initialTitle, "Surface title")
+        val controlCard = ui.card("Selected Surface Controls")
+        titleInput = ui.input(TAG_TITLE_INPUT, initialTitle, "Surface title")
         controlCard.addView(titleInput)
         controlCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Set Title" to {
                         controller.selectedSurface?.let { controller.setSurfaceTitle(it.id, titleInput.text.toString()) }
@@ -332,7 +289,7 @@ class ShowcaseActivity : Activity() {
             ),
         )
         controlCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Normal" to {
                         controller.selectedSurface?.let { controller.setSurfaceState(it.id, SceneState.Normal) }
@@ -347,7 +304,7 @@ class ShowcaseActivity : Activity() {
             ),
         )
         controlCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Request Close" to {
                         controller.selectedSurface?.let { controller.closeSurface(it.id, force = false) }
@@ -360,9 +317,9 @@ class ShowcaseActivity : Activity() {
         )
         column.addView(controlCard)
 
-        val probeCard = makeCard("Policy Validation Probes (expect INVALID_ARG)")
+        val probeCard = ui.card("Policy Validation Probes (expect INVALID_ARG)")
         probeCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Run All ${ValidationProbe.entries.size} Probes" to { controller.runAllValidationProbes() },
                 ),
@@ -370,7 +327,7 @@ class ShowcaseActivity : Activity() {
         )
         for (chunk in ValidationProbe.entries.chunked(3)) {
             probeCard.addView(
-                makeButtonRow(
+                ui.actionRow(
                     chunk.map { probe ->
                         probe.label to { controller.runValidationProbe(probe) }
                     },
@@ -379,111 +336,19 @@ class ShowcaseActivity : Activity() {
         }
         column.addView(probeCard)
 
-        val logCard = makeCard("Event & Operation Log")
-        logCard.addView(makeButton("Clear Log") { controller.clearLog() })
+        val logCard = ui.card("Event & Operation Log")
+        logCard.addView(ui.button("Clear Log") { controller.clearLog() })
         logText = TextView(this).apply {
             contentDescription = TAG_LOG
             textSize = 12f
             setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, ui.dp(6), 0, 0)
         }
         logCard.addView(logText)
         column.addView(logCard)
 
         return scroll
-    }
-
-    private fun makeInput(desc: String, initialValue: String, hintText: String): EditText {
-        return EditText(this).apply {
-            contentDescription = desc
-            setText(initialValue)
-            hint = hintText
-            setSingleLine(true)
-            setTextColor(palette.primaryText)
-            setHintTextColor(palette.hintText)
-            val hPad = dp(10)
-            val vPad = dp(8)
-            setPadding(hPad, vPad, hPad, vPad)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(palette.inputBg)
-                setStroke(dp(1), palette.inputBorder)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(8)
-            }
-        }
-    }
-
-    private fun makeCard(heading: String): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = dp(12)
-            setPadding(p, p, p, p)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(palette.cardBg)
-                setStroke(dp(1), palette.cardBorder)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-        card.addView(
-            TextView(this).apply {
-                text = heading
-                textSize = 14f
-                setTextColor(palette.primaryText)
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, dp(6))
-            },
-        )
-        return card
-    }
-
-    private fun makeButton(label: String, handler: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            contentDescription = "btn:$label"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(palette.buttonText)
-            val hPad = dp(8)
-            val vPad = dp(6)
-            setPadding(hPad, vPad, hPad, vPad)
-            minHeight = dp(36)
-            minimumHeight = dp(36)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(palette.buttonBg)
-                setStroke(dp(1), palette.cardBorder)
-            }
-            setOnClickListener { handler() }
-        }
-    }
-
-    private fun makeButtonRow(actions: List<Pair<String, () -> Unit>>): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        for ((label, handler) in actions) {
-            row.addView(
-                makeButton(label, handler).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(4)
-                    }
-                },
-            )
-        }
-        return row
     }
 
     fun renderState() {
@@ -513,7 +378,7 @@ class ShowcaseActivity : Activity() {
         for (s in controller.surfaces) {
             val isSelected = s.id == selectedId
             val prefix = if (isSelected) "* " else ""
-            val rowBtn = makeButton("$prefix#${s.id} [${s.role.name}] ${s.title}") {
+            val rowBtn = ui.button("$prefix#${s.id} [${s.role.name}] ${s.title}") {
                 controller.selectedSurfaceId = s.id
                 titleInput.setText(s.title)
                 renderState()
@@ -521,15 +386,15 @@ class ShowcaseActivity : Activity() {
                 contentDescription = "$TAG_SURFACE_ROW_PREFIX${s.id}"
                 typeface = Typeface.create(Typeface.MONOSPACE, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(6).toFloat()
+                    cornerRadius = ui.dp(6).toFloat()
                     setColor(palette.buttonBg)
-                    setStroke(dp(if (isSelected) 2 else 1), if (isSelected) palette.primaryText else palette.cardBorder)
+                    setStroke(ui.dp(if (isSelected) 2 else 1), if (isSelected) palette.primaryText else palette.cardBorder)
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    topMargin = dp(4)
+                    topMargin = ui.dp(4)
                 }
             }
             surfacesListContainer.addView(rowBtn)
@@ -539,8 +404,6 @@ class ShowcaseActivity : Activity() {
             "#${ev.sequence} [${ev.action}] ${ev.status}: ${ev.detail}"
         }.ifEmpty { "(no events)" }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     companion object {
         const val TAG_ROOT = "app_scene_root"

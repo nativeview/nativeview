@@ -14,6 +14,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.statusName
 import io.github.nativeview.webview.AndroidWebViewHost
 
 class MainActivity : Activity() {
@@ -339,7 +340,7 @@ class MainActivity : Activity() {
         }
         controller.lastEvalStatusCode?.let { code ->
             lines.add(
-                "Last Eval (#${controller.lastEvalRequestId}): ${Presets.statusName(code)} " +
+                "Last Eval (#${controller.lastEvalRequestId}): ${statusName(code)} " +
                     "result=${controller.lastEvalResult ?: "<null>"}"
             )
         }

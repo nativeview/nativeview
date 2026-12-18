@@ -1,6 +1,5 @@
 package io.github.nativeview.webview.example
 
-import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.NvWebviewPolicy
 
 data class UrlPreset(
@@ -121,16 +120,4 @@ object Presets {
 
     fun oversizedMessage(fillChar: Char = 'm'): String =
         fillChar.toString().repeat(NvWebviewPolicy.WEBVIEW_MAX_MESSAGE_BYTES + 1)
-
-    fun statusName(code: Int): String =
-        WireCodec.ModStatus.entries.firstOrNull { it.code == code }?.name ?: "STATUS_$code"
-
-    fun formatDirectError(error: Throwable): String {
-        if (error is WireCodec.DirectException) {
-            val status = statusName(error.statusCode())
-            val detail = error.message?.takeIf { it.isNotBlank() }
-            return if (detail != null) "$status: $detail" else status
-        }
-        return error.message ?: error.javaClass.simpleName
-    }
 }

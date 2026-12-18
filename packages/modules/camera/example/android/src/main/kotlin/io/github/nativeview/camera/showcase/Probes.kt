@@ -12,13 +12,6 @@ import io.github.nativeview.hybrid.PhotoCaptureOptions
 import io.github.nativeview.hybrid.RecordingOptions
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
 
-data class LogEntry(
-    val sequence: Int,
-    val action: String,
-    val detail: String,
-    val status: String,
-)
-
 enum class ValidationProbe(val label: String, val expectedStatus: Int) {
     NegativeZoom("Zoom -1x", WireCodec.ModStatus.INVALID_ARG.code),
     NanZoom("Zoom NaN", WireCodec.ModStatus.INVALID_ARG.code),

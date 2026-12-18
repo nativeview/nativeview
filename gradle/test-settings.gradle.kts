@@ -160,6 +160,8 @@ val testProjects = linkedMapOf(
     "nativeview-webview-example-android" to "packages/modules/webview/example/android",
     "nativeview-webview-flutter-android" to "packages/modules/webview/flutter/android",
     "nativeview-widgets-android" to "packages/modules/widgets/android",
+    // Showcase kit shared by the module example apps
+    "nativeview-showcase-android" to "packages/tools/showcase-kit/android",
     // Standard Pack
     "nativeview-standard-android" to "packages/packs/standard-android",
 )

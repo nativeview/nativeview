@@ -1,7 +1,7 @@
 package io.github.nativeview.canvas.example
 
+import io.github.nativeview.host.BinWriter
 import io.github.nativeview.modules.canvas.DrawList
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -19,78 +19,69 @@ data class EncodedDrawList(
 
 /** Flat little-endian `u32`-word `nv.res.draw_list` encoder using single-source [DrawList] opcodes. */
 class DrawListEncoder {
-    private val out = ByteArrayOutputStream(512)
-    private val scratch = ByteArray(4)
+    private val out = BinWriter(512)
     private var opCount = 0
 
     init {
-        u32(0)
-    }
-
-    private fun u32(v: Int) {
-        scratch[0] = (v and 0xFF).toByte()
-        scratch[1] = ((v ushr 8) and 0xFF).toByte()
-        scratch[2] = ((v ushr 16) and 0xFF).toByte()
-        scratch[3] = ((v ushr 24) and 0xFF).toByte()
-        out.write(scratch)
+        out.u32(0)
     }
 
     private fun f32(v: Float) {
-        u32(java.lang.Float.floatToRawIntBits(if (v.isFinite()) v else 0f))
+        out.f32(if (v.isFinite()) v else 0f)
     }
 
     fun clear(rgba: Int) {
-        u32(DrawList.OP_CLEAR)
-        u32(rgba)
+        out.u32(DrawList.OP_CLEAR)
+        out.u32(rgba)
         opCount++
     }
 
     fun fillRect(x: Float, y: Float, w: Float, h: Float, rgba: Int) {
-        u32(DrawList.OP_FILL_RECT)
+        out.u32(DrawList.OP_FILL_RECT)
         f32(x)
         f32(y)
         f32(w)
         f32(h)
-        u32(rgba)
+        out.u32(rgba)
         opCount++
     }
 
     fun fillRoundedRect(x: Float, y: Float, w: Float, h: Float, radius: Float, rgba: Int) {
-        u32(DrawList.OP_FILL_ROUNDED_RECT)
+        out.u32(DrawList.OP_FILL_ROUNDED_RECT)
         f32(x)
         f32(y)
         f32(w)
         f32(h)
         f32(max(0f, radius))
-        u32(rgba)
+        out.u32(rgba)
         opCount++
     }
 
     fun fillCircle(cx: Float, cy: Float, radius: Float, rgba: Int) {
-        u32(DrawList.OP_FILL_CIRCLE)
+        out.u32(DrawList.OP_FILL_CIRCLE)
         f32(cx)
         f32(cy)
         f32(max(0f, radius))
-        u32(rgba)
+        out.u32(rgba)
         opCount++
     }
 
     fun strokeLine(x0: Float, y0: Float, x1: Float, y1: Float, width: Float, rgba: Int) {
-        u32(DrawList.OP_STROKE_LINE)
+        out.u32(DrawList.OP_STROKE_LINE)
         f32(x0)
         f32(y0)
         f32(x1)
         f32(y1)
         f32(max(0f, width))
-        u32(rgba)
+        out.u32(rgba)
         opCount++
     }
 
     fun strokePolyline(points: List<Pair<Float, Float>>, width: Float, rgba: Int) {
-        u32(DrawList.OP_STROKE_POLYLINE)
+        out.u32(DrawList.OP_STROKE_POLYLINE)
         f32(max(0f, width))
-        u32(rgba)
-        u32(points.size)
+        out.u32(rgba)
+        out.u32(points.size)
         for ((px, py) in points) {
             f32(px)
             f32(py)
@@ -99,7 +90,7 @@ class DrawListEncoder {
     }
 
     fun clipRect(x: Float, y: Float, w: Float, h: Float) {
-        u32(DrawList.OP_CLIP_RECT)
+        out.u32(DrawList.OP_CLIP_RECT)
         f32(x)
         f32(y)
         f32(w)
@@ -108,7 +99,7 @@ class DrawListEncoder {
     }
 
     fun restoreClip() {
-        u32(DrawList.OP_RESTORE_CLIP)
+        out.u32(DrawList.OP_RESTORE_CLIP)
         opCount++
     }
 

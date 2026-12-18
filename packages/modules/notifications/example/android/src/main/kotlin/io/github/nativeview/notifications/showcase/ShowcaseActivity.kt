@@ -3,14 +3,10 @@ package io.github.nativeview.notifications.showcase
 import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -19,50 +15,8 @@ import android.widget.TextView
 import io.github.nativeview.hybrid.NotificationUrgency
 import io.github.nativeview.notifications.AndroidNotificationsHost
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy
-
-internal data class ShowcasePalette(
-    val isDark: Boolean,
-    val rootBg: Int,
-    val cardBg: Int,
-    val cardBorder: Int,
-    val primaryText: Int,
-    val secondaryText: Int,
-    val hintText: Int,
-    val inputBg: Int,
-    val inputBorder: Int,
-    val buttonBg: Int,
-    val buttonText: Int,
-) {
-    companion object {
-        val Light = ShowcasePalette(
-            isDark = false,
-            rootBg = Color.parseColor("#F5F7FB"),
-            cardBg = Color.parseColor("#FFFFFF"),
-            cardBorder = Color.parseColor("#D6DCE8"),
-            primaryText = Color.parseColor("#111827"),
-            secondaryText = Color.parseColor("#4B5563"),
-            hintText = Color.parseColor("#6B7280"),
-            inputBg = Color.parseColor("#F9FAFB"),
-            inputBorder = Color.parseColor("#CBD5E1"),
-            buttonBg = Color.parseColor("#E2E8F0"),
-            buttonText = Color.parseColor("#0F172A"),
-        )
-
-        val Dark = ShowcasePalette(
-            isDark = true,
-            rootBg = Color.parseColor("#0F172A"),
-            cardBg = Color.parseColor("#1E293B"),
-            cardBorder = Color.parseColor("#334155"),
-            primaryText = Color.parseColor("#F8FAFC"),
-            secondaryText = Color.parseColor("#CBD5E1"),
-            hintText = Color.parseColor("#94A3B8"),
-            inputBg = Color.parseColor("#0F172A"),
-            inputBorder = Color.parseColor("#475569"),
-            buttonBg = Color.parseColor("#334155"),
-            buttonText = Color.parseColor("#F8FAFC"),
-        )
-    }
-}
+import io.github.nativeview.showcase.ShowcaseTheme
+import io.github.nativeview.showcase.ShowcaseViews
 
 /**
  * Standalone zero-AndroidX Android showcase Activity exercising [AndroidNotificationsHost]
@@ -72,8 +26,10 @@ class ShowcaseActivity : Activity() {
     lateinit var controller: ShowcaseController
         private set
 
-    internal lateinit var palette: ShowcasePalette
+    internal lateinit var palette: ShowcaseTheme
         private set
+
+    private lateinit var ui: ShowcaseViews
 
     private var skipInitialResumeRefresh = true
 
@@ -88,9 +44,8 @@ class ShowcaseActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
+        ui = ShowcaseViews(this)
+        palette = ui.theme
 
         val host = AndroidNotificationsHost(
             context = applicationContext,
@@ -174,7 +129,7 @@ class ShowcaseActivity : Activity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val p = dp(16)
+            val p = ui.dp(16)
             setPadding(p, p, p, p)
         }
         scroll.addView(
@@ -199,11 +154,11 @@ class ShowcaseActivity : Activity() {
                     "actions=${NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS}"
                 textSize = 12f
                 setTextColor(palette.secondaryText)
-                setPadding(0, dp(4), 0, dp(12))
+                setPadding(0, ui.dp(4), 0, ui.dp(12))
             },
         )
 
-        val statusCard = makeCard("Permission & Status")
+        val statusCard = ui.card("Permission & Status")
         statusText = TextView(this).apply {
             contentDescription = TAG_STATUS
             textSize = 13f
@@ -212,7 +167,7 @@ class ShowcaseActivity : Activity() {
         }
         statusCard.addView(statusText)
         statusCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Check Perm" to { controller.refreshPermission() },
                     "Request Perm" to { controller.requestPermission() },
@@ -230,10 +185,10 @@ class ShowcaseActivity : Activity() {
         statusCard.addView(capsText)
         column.addView(statusCard)
 
-        val composeCard = makeCard("Post & Cancel Notifications")
-        idInput = makeInput(TAG_ID_INPUT, initialId, "Notification ID")
-        titleInput = makeInput(TAG_TITLE_INPUT, initialTitle, "Title")
-        bodyInput = makeInput(TAG_BODY_INPUT, initialBody, "Body")
+        val composeCard = ui.card("Post & Cancel Notifications")
+        idInput = ui.input(TAG_ID_INPUT, initialId, "Notification ID")
+        titleInput = ui.input(TAG_TITLE_INPUT, initialTitle, "Title")
+        bodyInput = ui.input(TAG_BODY_INPUT, initialBody, "Body")
         silentCheck = CheckBox(this).apply {
             contentDescription = TAG_SILENT_CHECK
             text = "Silent delivery"
@@ -250,7 +205,7 @@ class ShowcaseActivity : Activity() {
         composeCard.addView(bodyInput)
         composeCard.addView(silentCheck)
         composeCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 NotificationUrgency.entries.map { level ->
                     "Urgency: ${level.name}" to {
                         controller.urgency = level
@@ -260,7 +215,7 @@ class ShowcaseActivity : Activity() {
             ),
         )
         composeCard.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Post" to {
                         controller.postNotification(
@@ -276,9 +231,9 @@ class ShowcaseActivity : Activity() {
         )
         column.addView(composeCard)
 
-        val v2Card = makeCard("Replies, Channels, Scheduling & Badges")
+        val v2Card = ui.card("Replies, Channels, Scheduling & Badges")
         v2Card.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Reply Demo" to { controller.postReplyDemo() },
                     "In 10 s" to { controller.scheduleIn(10) },
@@ -287,7 +242,7 @@ class ShowcaseActivity : Activity() {
             ),
         )
         v2Card.addView(
-            makeButtonRow(
+            ui.actionRow(
                 listOf(
                     "Pending" to { controller.listPending() },
                     "Delivered" to { controller.listDelivered() },
@@ -298,10 +253,10 @@ class ShowcaseActivity : Activity() {
         )
         column.addView(v2Card)
 
-        val probeCard = makeCard("Single-Source Validation Probes (expect INVALID_ARG)")
+        val probeCard = ui.card("Single-Source Validation Probes (expect INVALID_ARG)")
         for (chunk in ValidationProbe.entries.chunked(2)) {
             probeCard.addView(
-                makeButtonRow(
+                ui.actionRow(
                     chunk.map { probe ->
                         probe.label to { controller.runValidationProbe(probe) }
                     },
@@ -310,7 +265,7 @@ class ShowcaseActivity : Activity() {
         }
         column.addView(probeCard)
 
-        val polledCard = makeCard("Drained Notification Events (pollEvents)")
+        val polledCard = ui.card("Drained Notification Events (pollEvents)")
         polledText = TextView(this).apply {
             contentDescription = TAG_POLLED
             textSize = 12f
@@ -320,113 +275,21 @@ class ShowcaseActivity : Activity() {
         polledCard.addView(polledText)
         column.addView(polledCard)
 
-        val logCard = makeCard("Operation Log")
+        val logCard = ui.card("Operation Log")
         logCard.addView(
-            makeButton("Clear Log") { controller.clearLog() },
+            ui.button("Clear Log") { controller.clearLog() },
         )
         logText = TextView(this).apply {
             contentDescription = TAG_LOG
             textSize = 12f
             setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, ui.dp(6), 0, 0)
         }
         logCard.addView(logText)
         column.addView(logCard)
 
         return scroll
-    }
-
-    private fun makeInput(desc: String, initialValue: String, hintText: String): EditText {
-        return EditText(this).apply {
-            contentDescription = desc
-            setText(initialValue)
-            hint = hintText
-            setSingleLine(true)
-            setTextColor(palette.primaryText)
-            setHintTextColor(palette.hintText)
-            val hPad = dp(10)
-            val vPad = dp(8)
-            setPadding(hPad, vPad, hPad, vPad)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(palette.inputBg)
-                setStroke(dp(1), palette.inputBorder)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(8)
-            }
-        }
-    }
-
-    private fun makeCard(heading: String): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = dp(12)
-            setPadding(p, p, p, p)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(palette.cardBg)
-                setStroke(dp(1), palette.cardBorder)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-        card.addView(
-            TextView(this).apply {
-                text = heading
-                textSize = 14f
-                setTextColor(palette.primaryText)
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, dp(6))
-            },
-        )
-        return card
-    }
-
-    private fun makeButton(label: String, handler: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            contentDescription = "btn:$label"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(palette.buttonText)
-            val hPad = dp(8)
-            val vPad = dp(6)
-            setPadding(hPad, vPad, hPad, vPad)
-            minHeight = dp(36)
-            minimumHeight = dp(36)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(palette.buttonBg)
-                setStroke(dp(1), palette.cardBorder)
-            }
-            setOnClickListener { handler() }
-        }
-    }
-
-    private fun makeButtonRow(actions: List<Pair<String, () -> Unit>>): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        for ((label, handler) in actions) {
-            row.addView(
-                makeButton(label, handler).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(4)
-                    }
-                },
-            )
-        }
-        return row
     }
 
     fun renderState() {
@@ -451,8 +314,6 @@ class ShowcaseActivity : Activity() {
             "#${ev.sequence} [${ev.action}] ${ev.status}: ${ev.detail}"
         }.ifEmpty { "(no events)" }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     companion object {
         const val TAG_ROOT = "notifications_root"

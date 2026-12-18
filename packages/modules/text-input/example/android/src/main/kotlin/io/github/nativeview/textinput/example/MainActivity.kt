@@ -8,11 +8,13 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.StageFrame
+import io.github.nativeview.showcase.addChipRow
+import io.github.nativeview.showcase.chipButton
+import io.github.nativeview.showcase.safeDensity
 import kotlin.math.roundToInt
 
 /**
@@ -26,7 +28,7 @@ class MainActivity : Activity() {
     lateinit var stageHost: StageHost
         private set
 
-    lateinit var stageContainer: FrameLayout
+    lateinit var stageContainer: StageFrame
         private set
 
     lateinit var modeText: TextView
@@ -52,17 +54,8 @@ class MainActivity : Activity() {
     lateinit var clearButton: Button
         private set
 
-    private val pendingResizeRunnable = Runnable {
-        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
-            applyState()
-        }
-    }
-
-    private fun safeDensity(): Float =
-        resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
-
     private fun dp(value: Float): Int =
-        (value * safeDensity()).roundToInt().coerceAtLeast(1)
+        (value * safeDensity(this)).roundToInt().coerceAtLeast(1)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,63 +94,35 @@ class MainActivity : Activity() {
         }
         root.addView(modeText)
 
-        fun addChipRow(label: String, populate: (LinearLayout) -> Unit) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(2f), 0, dp(4f))
-            }
-            val lbl = TextView(this).apply {
-                text = label
-                setTextColor(Color.rgb(148, 163, 184))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                layoutParams = LinearLayout.LayoutParams(dp(64f), ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            row.addView(lbl)
-            val hs = HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            populate(inner)
-            hs.addView(inner)
-            row.addView(hs)
-            root.addView(row)
-        }
-
-        fun makeButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
-            this.text = text
-            isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setOnClickListener { onClick() }
-        }
-
-        addChipRow("Preset") { row ->
+        root.addChipRow("Preset") { row ->
             for (preset in FieldPreset.entries) {
-                val btn = makeButton(preset.label) { updateState(state.selectPreset(preset)) }
+                val btn = chipButton(preset.label) { updateState(state.selectPreset(preset)) }
                 presetButtons[preset] = btn
                 row.addView(btn)
             }
         }
 
-        addChipRow("Options") { row ->
-            secureButton = makeButton("Secure: Off") { updateState(state.toggleSecure()) }
-            multilineButton = makeButton("Multiline: Off") { updateState(state.toggleMultiline()) }
-            readOnlyButton = makeButton("Read Only: Off") { updateState(state.toggleReadOnly()) }
-            spansButton = makeButton("Styled Spans: Off") { updateState(state.toggleSpans()) }
+        root.addChipRow("Options") { row ->
+            secureButton = chipButton("Secure: Off") { updateState(state.toggleSecure()) }
+            multilineButton = chipButton("Multiline: Off") { updateState(state.toggleMultiline()) }
+            readOnlyButton = chipButton("Read Only: Off") { updateState(state.toggleReadOnly()) }
+            spansButton = chipButton("Styled Spans: Off") { updateState(state.toggleSpans()) }
             row.addView(secureButton)
             row.addView(multilineButton)
             row.addView(readOnlyButton)
             row.addView(spansButton)
         }
 
-        addChipRow("Value") { row ->
-            resetButton = makeButton("Reset") { updateState(state.resetToPreset()) }
-            clearButton = makeButton("Clear") { updateState(state.clearValue()) }
+        root.addChipRow("Value") { row ->
+            resetButton = chipButton("Reset") { updateState(state.resetToPreset()) }
+            clearButton = chipButton("Clear") { updateState(state.clearValue()) }
             row.addView(resetButton)
             row.addView(clearButton)
         }
 
-        stageContainer = FrameLayout(this).apply {
+        stageContainer = StageFrame(this, StageHost.DEFAULT_STAGE_WIDTH_DP, StageHost.DEFAULT_STAGE_HEIGHT_DP) {
+            if (::stageHost.isInitialized && !stageHost.isDisposed) applyState()
+        }.apply {
             setBackgroundColor(Color.rgb(11, 17, 32))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -165,12 +130,6 @@ class MainActivity : Activity() {
             ).apply {
                 topMargin = dp(10f)
                 bottomMargin = dp(10f)
-            }
-            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
-                    removeCallbacks(pendingResizeRunnable)
-                    post(pendingResizeRunnable)
-                }
             }
         }
         root.addView(stageContainer)
@@ -203,7 +162,7 @@ class MainActivity : Activity() {
         stageHost = StageHost(
             context = this,
             stageRoot = stageContainer,
-            rawDensity = safeDensity(),
+            rawDensity = safeDensity(this),
             onChange = { nextValue ->
                 state = state.onUserChange(nextValue)
                 applyState()
@@ -224,10 +183,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
-        val density = safeDensity()
-        val wDp = if (stageContainer.width > 0) stageContainer.width / density else StageHost.DEFAULT_STAGE_WIDTH_DP
-        val hDp = if (stageContainer.height > 0) stageContainer.height / density else StageHost.DEFAULT_STAGE_HEIGHT_DP
-        stageHost.apply(state, wDp, hDp)
+        stageHost.apply(state, stageContainer.widthDp, stageContainer.heightDp)
         refreshChrome()
     }
 
@@ -244,9 +200,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::stageContainer.isInitialized) {
-            stageContainer.removeCallbacks(pendingResizeRunnable)
-        }
         if (::stageHost.isInitialized) {
             stageHost.dispose()
         }

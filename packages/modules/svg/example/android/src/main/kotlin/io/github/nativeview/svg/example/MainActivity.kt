@@ -1,56 +1,16 @@
 package io.github.nativeview.svg.example
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.ShowcaseViews
+import io.github.nativeview.showcase.StageFrame
 import java.util.Locale
-
-private data class UiTheme(
-    val rootBg: Int,
-    val cardBg: Int,
-    val cardBorder: Int,
-    val primaryText: Int,
-    val secondaryText: Int,
-    val buttonBg: Int,
-    val buttonSelectedBg: Int,
-    val buttonText: Int,
-    val buttonSelectedText: Int,
-) {
-    companion object {
-        val Light = UiTheme(
-            rootBg = Color.parseColor("#F5F7FB"),
-            cardBg = Color.parseColor("#FFFFFF"),
-            cardBorder = Color.parseColor("#D6DCE8"),
-            primaryText = Color.parseColor("#111827"),
-            secondaryText = Color.parseColor("#4B5563"),
-            buttonBg = Color.parseColor("#E2E8F0"),
-            buttonSelectedBg = Color.parseColor("#0284C7"),
-            buttonText = Color.parseColor("#0F172A"),
-            buttonSelectedText = Color.parseColor("#FFFFFF"),
-        )
-        val Dark = UiTheme(
-            rootBg = Color.parseColor("#0F172A"),
-            cardBg = Color.parseColor("#1E293B"),
-            cardBorder = Color.parseColor("#334155"),
-            primaryText = Color.parseColor("#F8FAFC"),
-            secondaryText = Color.parseColor("#CBD5E1"),
-            buttonBg = Color.parseColor("#334155"),
-            buttonSelectedBg = Color.parseColor("#38BDF8"),
-            buttonText = Color.parseColor("#F8FAFC"),
-            buttonSelectedText = Color.parseColor("#0F172A"),
-        )
-    }
-}
 
 /**
  * Standalone Android Views showcase exercising [io.github.nativeview.modules.svg.NvSvgAndroidComponent]
@@ -64,8 +24,8 @@ class MainActivity : Activity() {
     lateinit var stageHost: StageHost
         private set
 
-    private lateinit var theme: UiTheme
-    private lateinit var stageFrame: FrameLayout
+    private lateinit var ui: ShowcaseViews
+    private lateinit var stageFrame: StageFrame
     private lateinit var statusText: TextView
     private lateinit var subtitleText: TextView
     private val sceneButtons = LinkedHashMap<ShowcaseScene, Button>()
@@ -74,17 +34,10 @@ class MainActivity : Activity() {
     private val fitButtons = LinkedHashMap<ShowcaseFitMode, Button>()
     private lateinit var rtlButton: Button
     private lateinit var mirrorButton: Button
-    private val pendingResizeRunnable = Runnable {
-        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
-            applyConfig()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        theme = if (isDark) UiTheme.Dark else UiTheme.Light
+        ui = ShowcaseViews(this)
 
         savedInstanceState?.let { state ->
             config = ShowcaseConfig(
@@ -98,8 +51,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(buildUi())
-        val density = resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
-        stageHost = StageHost(this, stageFrame, density)
+        stageHost = StageHost(this, stageFrame, ui.density)
         applyConfig()
     }
 
@@ -114,9 +66,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::stageFrame.isInitialized) {
-            stageFrame.removeCallbacks(pendingResizeRunnable)
-        }
         if (::stageHost.isInitialized) {
             stageHost.dispose()
         }
@@ -129,31 +78,28 @@ class MainActivity : Activity() {
     }
 
     private fun applyConfig() {
-        val density = resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
-        val widthDp = if (stageFrame.width > 0) stageFrame.width / density else StageHost.DEFAULT_STAGE_WIDTH_DP
-        val heightDp = if (stageFrame.height > 0) stageFrame.height / density else StageHost.DEFAULT_STAGE_HEIGHT_DP
-        stageHost.apply(config, widthDp, heightDp)
+        stageHost.apply(config, stageFrame.widthDp, stageFrame.heightDp)
         refreshUi()
     }
 
     private fun refreshUi() {
         for ((scene, button) in sceneButtons) {
-            styleButton(button, scene == config.scene)
+            ui.styleToggle(button, scene == config.scene)
         }
         for ((tint, button) in tintButtons) {
-            styleButton(button, tint == config.tint)
+            ui.styleToggle(button, tint == config.tint)
         }
         for ((zoom, button) in zoomButtons) {
-            styleButton(button, zoom == config.zoom)
+            ui.styleToggle(button, zoom == config.zoom)
         }
         for ((fit, button) in fitButtons) {
-            styleButton(button, fit == config.fitMode)
+            ui.styleToggle(button, fit == config.fitMode)
         }
         rtlButton.text = if (config.isRtl) "Direction: RTL" else "Direction: LTR"
-        styleButton(rtlButton, config.isRtl)
+        ui.styleToggle(rtlButton, config.isRtl)
 
         mirrorButton.text = if (config.mirrorDirectional) "Mirror: ON" else "Mirror: OFF"
-        styleButton(mirrorButton, config.mirrorDirectional)
+        ui.styleToggle(mirrorButton, config.mirrorDirectional)
 
         val m = stageHost.lastMetrics
         val r = stageHost.lastSvgRect
@@ -174,82 +120,44 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi(): View {
-        val scroll = ScrollView(this).apply {
-            tag = TAG_ROOT
-            setBackgroundColor(theme.rootBg)
-        }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-        }
-        scroll.addView(
-            column,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        val page = ui.page(
+            TAG_ROOT,
+            "NativeView SVG Showcase",
+            "NvSvgAndroidComponent + NvSceneRenderer (nv.res.svg_picture, currentColor, RTL mirror)",
         )
+        val column = page.column
 
-        column.addView(
-            TextView(this).apply {
-                text = "NativeView SVG Showcase"
-                textSize = 20f
-                setTextColor(theme.primaryText)
-                setTypeface(null, Typeface.BOLD)
-            },
-        )
-        column.addView(
-            TextView(this).apply {
-                text = "NvSvgAndroidComponent + NvSceneRenderer (nv.res.svg_picture, currentColor, RTL mirror)"
-                textSize = 12f
-                setTextColor(theme.secondaryText)
-                setPadding(0, dp(4), 0, dp(12))
-            },
-        )
-
-        val stageCard = makeCard("Live SVG Stage")
-        stageFrame = FrameLayout(this).apply {
+        val stageCard = ui.card("Live SVG Stage")
+        stageFrame = StageFrame(this, StageHost.DEFAULT_STAGE_WIDTH_DP, StageHost.DEFAULT_STAGE_HEIGHT_DP) {
+            if (::stageHost.isInitialized && !stageHost.isDisposed) applyConfig()
+        }.apply {
             tag = TAG_STAGE
             setBackgroundColor(Color.parseColor("#0B1120"))
-            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
-                    stageFrame.removeCallbacks(pendingResizeRunnable)
-                    stageFrame.post(pendingResizeRunnable)
-                }
-            }
         }
         stageCard.addView(
             stageFrame,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(180)),
         )
-        statusText = TextView(this).apply {
-            tag = TAG_STATUS
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-            setTextColor(theme.primaryText)
-            setPadding(0, dp(8), 0, dp(4))
-        }
-        subtitleText = TextView(this).apply {
-            tag = TAG_SUBTITLE
-            textSize = 11f
-            setTextColor(theme.secondaryText)
-        }
+        statusText = ui.statusText(TAG_STATUS)
+        subtitleText = ui.captionText(TAG_SUBTITLE)
         stageCard.addView(statusText)
         stageCard.addView(subtitleText)
         column.addView(stageCard)
 
-        val sceneCard = makeCard("Scenes")
+        val sceneCard = ui.card("Scenes")
         sceneCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseScene.entries.take(2).map { scene ->
-                    makeControlButton(scene.label, scene.tag) {
+                    ui.toggleButton(scene.label, scene.tag) {
                         updateConfig(config.selectScene(scene))
                     }.also { sceneButtons[scene] = it }
                 },
             ),
         )
         sceneCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseScene.entries.drop(2).map { scene ->
-                    makeControlButton(scene.label, scene.tag) {
+                    ui.toggleButton(scene.label, scene.tag) {
                         updateConfig(config.selectScene(scene))
                     }.also { sceneButtons[scene] = it }
                 },
@@ -257,39 +165,39 @@ class MainActivity : Activity() {
         )
         column.addView(sceneCard)
 
-        val tintCard = makeCard("currentColor Tint & RTL Mirroring")
+        val tintCard = ui.card("currentColor Tint & RTL Mirroring")
         tintCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseTint.entries.map { tint ->
-                    makeControlButton(tint.label, tint.tag) {
+                    ui.toggleButton(tint.label, tint.tag) {
                         updateConfig(config.copy(tint = tint))
                     }.also { tintButtons[tint] = it }
                 },
             ),
         )
-        rtlButton = makeControlButton("Direction: LTR", TAG_BTN_RTL) {
+        rtlButton = ui.toggleButton("Direction: LTR", TAG_BTN_RTL) {
             updateConfig(config.toggleRtl())
         }
-        mirrorButton = makeControlButton("Mirror: OFF", TAG_BTN_MIRROR) {
+        mirrorButton = ui.toggleButton("Mirror: OFF", TAG_BTN_MIRROR) {
             updateConfig(config.toggleMirrorDirectional())
         }
-        tintCard.addView(makeButtonRow(listOf(rtlButton, mirrorButton)))
+        tintCard.addView(ui.buttonRow(listOf(rtlButton, mirrorButton)))
         column.addView(tintCard)
 
-        val fitCard = makeCard("Container Fit & ViewBox Zoom")
+        val fitCard = ui.card("Container Fit & ViewBox Zoom")
         fitCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseFitMode.entries.map { fit ->
-                    makeControlButton(fit.label, fit.tag) {
+                    ui.toggleButton(fit.label, fit.tag) {
                         updateConfig(config.copy(fitMode = fit))
                     }.also { fitButtons[fit] = it }
                 },
             ),
         )
         fitCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseZoom.entries.map { zoom ->
-                    makeControlButton(zoom.label, zoom.tag) {
+                    ui.toggleButton(zoom.label, zoom.tag) {
                         updateConfig(config.copy(zoom = zoom))
                     }.also { zoomButtons[zoom] = it }
                 },
@@ -297,74 +205,8 @@ class MainActivity : Activity() {
         )
         column.addView(fitCard)
 
-        return scroll
+        return page.root
     }
-
-    private fun makeCard(title: String): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(12)
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(theme.cardBg)
-                setStroke(dp(1), theme.cardBorder)
-                cornerRadius = dp(10).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
-        }
-        card.addView(
-            TextView(this).apply {
-                text = title
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(theme.primaryText)
-                setPadding(0, 0, 0, dp(8))
-            },
-        )
-        return card
-    }
-
-    private fun makeButtonRow(buttons: List<Button>): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(6) }
-        }
-        for ((index, btn) in buttons.withIndex()) {
-            row.addView(
-                btn,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (index > 0) marginStart = dp(6)
-                },
-            )
-        }
-        return row
-    }
-
-    private fun makeControlButton(label: String, viewTag: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            tag = viewTag
-            isAllCaps = false
-            textSize = 12f
-            styleButton(this, selected = false)
-            setOnClickListener { onClick() }
-        }
-
-    private fun styleButton(button: Button, selected: Boolean) {
-        button.setTextColor(if (selected) theme.buttonSelectedText else theme.buttonText)
-        button.background = GradientDrawable().apply {
-            setColor(if (selected) theme.buttonSelectedBg else theme.buttonBg)
-            cornerRadius = dp(8).toFloat()
-        }
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     companion object {
         const val TAG_ROOT = "svg_showcase_root"

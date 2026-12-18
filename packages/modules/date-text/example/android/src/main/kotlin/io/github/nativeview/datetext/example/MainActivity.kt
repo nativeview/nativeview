@@ -1,56 +1,17 @@
 package io.github.nativeview.datetext.example
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.ShowcaseViews
+import io.github.nativeview.showcase.StageFrame
 import java.util.Locale
-
-private data class UiTheme(
-    val rootBg: Int,
-    val cardBg: Int,
-    val cardBorder: Int,
-    val primaryText: Int,
-    val secondaryText: Int,
-    val buttonBg: Int,
-    val buttonSelectedBg: Int,
-    val buttonText: Int,
-    val buttonSelectedText: Int,
-) {
-    companion object {
-        val Light = UiTheme(
-            rootBg = Color.parseColor("#F5F7FB"),
-            cardBg = Color.parseColor("#FFFFFF"),
-            cardBorder = Color.parseColor("#D6DCE8"),
-            primaryText = Color.parseColor("#111827"),
-            secondaryText = Color.parseColor("#4B5563"),
-            buttonBg = Color.parseColor("#E2E8F0"),
-            buttonSelectedBg = Color.parseColor("#0284C7"),
-            buttonText = Color.parseColor("#0F172A"),
-            buttonSelectedText = Color.parseColor("#FFFFFF"),
-        )
-        val Dark = UiTheme(
-            rootBg = Color.parseColor("#0F172A"),
-            cardBg = Color.parseColor("#1E293B"),
-            cardBorder = Color.parseColor("#334155"),
-            primaryText = Color.parseColor("#F8FAFC"),
-            secondaryText = Color.parseColor("#CBD5E1"),
-            buttonBg = Color.parseColor("#334155"),
-            buttonSelectedBg = Color.parseColor("#38BDF8"),
-            buttonText = Color.parseColor("#F8FAFC"),
-            buttonSelectedText = Color.parseColor("#0F172A"),
-        )
-    }
-}
 
 /**
  * Standalone zero-AndroidX Android Views showcase exercising
@@ -66,8 +27,8 @@ class MainActivity : Activity() {
     lateinit var stageHost: StageHost
         private set
 
-    private lateinit var theme: UiTheme
-    private lateinit var stageFrame: FrameLayout
+    private lateinit var ui: ShowcaseViews
+    private lateinit var stageFrame: StageFrame
     private lateinit var statusText: TextView
     private lateinit var metadataText: TextView
     private lateinit var compareLegendText: TextView
@@ -75,17 +36,10 @@ class MainActivity : Activity() {
     private val modeButtons = LinkedHashMap<ShowcaseMode, Button>()
     private val presetButtons = LinkedHashMap<ShowcasePreset, Button>()
     private val epochButtons = LinkedHashMap<ShowcaseEpoch, Button>()
-    private val pendingResizeRunnable = Runnable {
-        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
-            applyConfig()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        theme = if (isDark) UiTheme.Dark else UiTheme.Light
+        ui = ShowcaseViews(this)
 
         savedInstanceState?.let { state ->
             config = ShowcaseConfig(
@@ -97,7 +51,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(buildUi())
-        stageHost = StageHost(this, stageFrame, safeDensity())
+        stageHost = StageHost(this, stageFrame, ui.density)
         applyConfig()
     }
 
@@ -110,9 +64,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::stageFrame.isInitialized) {
-            stageFrame.removeCallbacks(pendingResizeRunnable)
-        }
         if (::stageHost.isInitialized) {
             stageHost.dispose()
         }
@@ -125,22 +76,19 @@ class MainActivity : Activity() {
     }
 
     private fun applyConfig() {
-        val density = safeDensity()
-        val widthDp = if (stageFrame.width > 0) stageFrame.width / density else StageHost.DEFAULT_STAGE_WIDTH_DP
-        val heightDp = if (stageFrame.height > 0) stageFrame.height / density else StageHost.DEFAULT_STAGE_HEIGHT_DP
-        stageHost.apply(config, widthDp, heightDp)
+        stageHost.apply(config, stageFrame.widthDp, stageFrame.heightDp)
         refreshUi()
     }
 
     private fun refreshUi() {
         for ((mode, button) in modeButtons) {
-            styleButton(button, mode == config.mode)
+            ui.styleToggle(button, mode == config.mode)
         }
         for ((preset, button) in presetButtons) {
-            styleButton(button, preset == config.preset)
+            ui.styleToggle(button, preset == config.preset)
         }
         for ((epoch, button) in epochButtons) {
-            styleButton(button, epoch == config.epoch)
+            ui.styleToggle(button, epoch == config.epoch)
         }
 
         val anchor = config.epoch.epochS
@@ -173,98 +121,60 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi(): View {
-        val scroll = ScrollView(this).apply {
-            tag = TAG_ROOT
-            setBackgroundColor(theme.rootBg)
-        }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-        }
-        scroll.addView(
-            column,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        val page = ui.page(
+            TAG_ROOT,
+            "NativeView DateText Showcase",
+            "NvDateTextAndroidComponent + NvSceneRenderer (6 DateTextModes, DateTextCanvasPainter)",
         )
+        val column = page.column
 
-        column.addView(
-            TextView(this).apply {
-                text = "NativeView DateText Showcase"
-                textSize = 20f
-                setTextColor(theme.primaryText)
-                setTypeface(null, Typeface.BOLD)
-            },
-        )
-        column.addView(
-            TextView(this).apply {
-                text = "NvDateTextAndroidComponent + NvSceneRenderer (6 DateTextModes, DateTextCanvasPainter)"
-                textSize = 12f
-                setTextColor(theme.secondaryText)
-                setPadding(0, dp(4), 0, dp(12))
-            },
-        )
-
-        val stageCard = makeCard("Primary DateText & 6-Mode Live Strip")
-        stageFrame = FrameLayout(this).apply {
+        val stageCard = ui.card("Primary DateText & 6-Mode Live Strip")
+        stageFrame = StageFrame(this, StageHost.DEFAULT_STAGE_WIDTH_DP, StageHost.DEFAULT_STAGE_HEIGHT_DP) {
+            if (::stageHost.isInitialized && !stageHost.isDisposed) applyConfig()
+        }.apply {
             tag = TAG_STAGE
             setBackgroundColor(Color.parseColor("#0F172A"))
-            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
-                    stageFrame.removeCallbacks(pendingResizeRunnable)
-                    stageFrame.post(pendingResizeRunnable)
-                }
-            }
         }
         stageCard.addView(
             stageFrame,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(168)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(168)),
         )
-        statusText = TextView(this).apply {
-            tag = TAG_STATUS
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-            setTextColor(theme.primaryText)
-            setPadding(0, dp(8), 0, dp(4))
-        }
+        statusText = ui.statusText(TAG_STATUS)
         metadataText = TextView(this).apply {
             tag = TAG_METADATA
             textSize = 11f
             typeface = Typeface.MONOSPACE
-            setTextColor(theme.secondaryText)
-            setPadding(0, 0, 0, dp(4))
+            setTextColor(ui.theme.secondaryText)
+            setPadding(0, 0, 0, ui.dp(4))
         }
         compareLegendText = TextView(this).apply {
             tag = TAG_COMPARE_LEGEND
             textSize = 11f
             typeface = Typeface.MONOSPACE
-            setTextColor(theme.secondaryText)
-            setPadding(0, 0, 0, dp(4))
+            setTextColor(ui.theme.secondaryText)
+            setPadding(0, 0, 0, ui.dp(4))
         }
-        descriptionText = TextView(this).apply {
-            tag = TAG_DESCRIPTION
-            textSize = 11f
-            setTextColor(theme.secondaryText)
-        }
+        descriptionText = ui.captionText(TAG_DESCRIPTION)
         stageCard.addView(statusText)
         stageCard.addView(metadataText)
         stageCard.addView(compareLegendText)
         stageCard.addView(descriptionText)
         column.addView(stageCard)
 
-        val modeCard = makeCard("DateText Mode (All 6)")
+        val modeCard = ui.card("DateText Mode (All 6)")
         modeCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseMode.entries.take(3).map { mode ->
-                    makeControlButton(mode.label, mode.tag) {
+                    ui.toggleButton(mode.label, mode.tag) {
                         updateConfig(config.selectMode(mode))
                     }.also { modeButtons[mode] = it }
                 },
             ),
         )
         modeCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseMode.entries.drop(3).map { mode ->
-                    makeControlButton(mode.label, mode.tag) {
+                    ui.toggleButton(mode.label, mode.tag) {
                         updateConfig(config.selectMode(mode))
                     }.also { modeButtons[mode] = it }
                 },
@@ -272,20 +182,20 @@ class MainActivity : Activity() {
         )
         column.addView(modeCard)
 
-        val presetCard = makeCard("Timestamp Preset (All 5)")
+        val presetCard = ui.card("Timestamp Preset (All 5)")
         presetCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcasePreset.entries.take(3).map { preset ->
-                    makeControlButton(preset.label, preset.tag) {
+                    ui.toggleButton(preset.label, preset.tag) {
                         updateConfig(config.selectPreset(preset))
                     }.also { presetButtons[preset] = it }
                 },
             ),
         )
         presetCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcasePreset.entries.drop(3).map { preset ->
-                    makeControlButton(preset.label, preset.tag) {
+                    ui.toggleButton(preset.label, preset.tag) {
                         updateConfig(config.selectPreset(preset))
                     }.also { presetButtons[preset] = it }
                 },
@@ -293,26 +203,26 @@ class MainActivity : Activity() {
         )
         column.addView(presetCard)
 
-        val epochAndNudgeCard = makeCard("Reference UTC Epoch & Target Nudge")
+        val epochAndNudgeCard = ui.card("Reference UTC Epoch & Target Nudge")
         epochAndNudgeCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 ShowcaseEpoch.entries.map { epoch ->
-                    makeControlButton(epoch.label, epoch.tag) {
+                    ui.toggleButton(epoch.label, epoch.tag) {
                         updateConfig(config.selectEpoch(epoch))
                     }.also { epochButtons[epoch] = it }
                 },
             ),
         )
         epochAndNudgeCard.addView(
-            makeButtonRow(
+            ui.buttonRow(
                 listOf(
-                    makeControlButton("-60s", TAG_BTN_NUDGE_MINUS) {
+                    ui.toggleButton("-60s", TAG_BTN_NUDGE_MINUS) {
                         updateConfig(config.nudgeBy(-NUDGE_STEP_S))
                     },
-                    makeControlButton("+60s", TAG_BTN_NUDGE_PLUS) {
+                    ui.toggleButton("+60s", TAG_BTN_NUDGE_PLUS) {
                         updateConfig(config.nudgeBy(NUDGE_STEP_S))
                     },
-                    makeControlButton("Reset", TAG_BTN_NUDGE_RESET) {
+                    ui.toggleButton("Reset", TAG_BTN_NUDGE_RESET) {
                         updateConfig(config.resetNudge())
                     },
                 ),
@@ -320,77 +230,8 @@ class MainActivity : Activity() {
         )
         column.addView(epochAndNudgeCard)
 
-        return scroll
+        return page.root
     }
-
-    private fun makeCard(title: String): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(12)
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(theme.cardBg)
-                setStroke(dp(1), theme.cardBorder)
-                cornerRadius = dp(10).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
-        }
-        card.addView(
-            TextView(this).apply {
-                text = title
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(theme.primaryText)
-                setPadding(0, 0, 0, dp(8))
-            },
-        )
-        return card
-    }
-
-    private fun makeButtonRow(buttons: List<Button>): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(6) }
-        }
-        for ((index, btn) in buttons.withIndex()) {
-            row.addView(
-                btn,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (index > 0) marginStart = dp(6)
-                },
-            )
-        }
-        return row
-    }
-
-    private fun makeControlButton(label: String, viewTag: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            tag = viewTag
-            isAllCaps = false
-            textSize = 12f
-            styleButton(this, selected = false)
-            setOnClickListener { onClick() }
-        }
-
-    private fun styleButton(button: Button, selected: Boolean) {
-        button.setTextColor(if (selected) theme.buttonSelectedText else theme.buttonText)
-        button.background = GradientDrawable().apply {
-            setColor(if (selected) theme.buttonSelectedBg else theme.buttonBg)
-            cornerRadius = dp(8).toFloat()
-        }
-    }
-
-    private fun safeDensity(): Float =
-        resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
-
-    private fun dp(value: Int): Int = (value * safeDensity()).toInt().coerceAtLeast(1)
 
     companion object {
         const val TAG_ROOT = "datetext_showcase_root"

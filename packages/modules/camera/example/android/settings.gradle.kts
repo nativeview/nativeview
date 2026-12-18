@@ -24,6 +24,9 @@ rootProject.name = "nativeview-camera-example-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../../core/host-java")
+    includeBuild("../../../../tools/showcase-kit/android") {
+        name = "nativeview-showcase-android"
+    }
     includeBuild("../../../media-fit/android") {
         name = "nativeview-media-fit-android"
     }

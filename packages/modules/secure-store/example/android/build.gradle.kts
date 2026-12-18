@@ -48,6 +48,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-showcase-android")
     implementation("io.github.nativeview:nativeview-secure-store-android")
 
     testImplementation("junit:junit:4.13.2")

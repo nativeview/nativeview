@@ -8,6 +8,8 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.WebViewCapabilities
 import io.github.nativeview.hybrid.WebViewConfig
 import io.github.nativeview.hybrid.WebViewNavigationState
+import io.github.nativeview.showcase.formatDirectError
+import io.github.nativeview.showcase.statusName
 import io.github.nativeview.webview.AndroidWebViewHost
 import io.github.nativeview.webview.UrlPolicy
 import io.github.nativeview.webview.WebViewEventSink
@@ -391,7 +393,7 @@ class ShowcaseController(
             }
             lastEvalStatusCode = statusCode
             lastEvalResult = result
-            val status = Presets.statusName(statusCode)
+            val status = statusName(statusCode)
             if (statusCode == WireCodec.ModStatus.OK.code) {
                 lastOperation = "Eval #$reqId -> $result"
                 appendLog("#${nextLogId++} OK: Eval #$reqId ($status) => ${result ?: "<null>"}")
@@ -419,9 +421,9 @@ class ShowcaseController(
                     lastEvalStatusCode = statusCode
                     lastEvalResult = result
                     lastErrorStatusCode = statusCode
-                    lastError = "${Presets.statusName(statusCode)} (pre-cancelled eval #$preCancelId)"
+                    lastError = "${statusName(statusCode)} (pre-cancelled eval #$preCancelId)"
                     lastOperation = "Pre-cancelled eval #$preCancelId"
-                    appendLog("#${nextLogId++} ERR: Pre-cancelled eval #$preCancelId -> ${Presets.statusName(statusCode)}")
+                    appendLog("#${nextLogId++} ERR: Pre-cancelled eval #$preCancelId -> ${statusName(statusCode)}")
                     notifyChanged()
                 }
             } else {
@@ -598,7 +600,7 @@ class ShowcaseController(
     }
 
     private fun recordFailure(operation: String, error: Exception) {
-        val formatted = Presets.formatDirectError(error)
+        val formatted = formatDirectError(error)
         lastOperation = operation
         lastError = formatted
         lastErrorStatusCode = (error as? WireCodec.DirectException)?.statusCode()

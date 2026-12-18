@@ -1,9 +1,9 @@
 package io.github.nativeview.svg.example
 
+import io.github.nativeview.host.BinWriter
 import io.github.nativeview.host.Xxh64
 import io.github.nativeview.modules.svg.SvgPicture
 import io.github.nativeview.modules.svg.generated.NvSvgPicture
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -24,50 +24,41 @@ class PictureEncoder(
     viewBoxWidth: Float,
     viewBoxHeight: Float,
 ) {
-    private val out = ByteArrayOutputStream(512)
-    private val scratch = ByteArray(4)
+    private val out = BinWriter(512)
     private var opCount = 0
     private var shapeCount = 0
     private var hasCurrentColor = false
 
     init {
-        u32(0) // opCount placeholder
-        u32(0) // contentHashLo placeholder
-        u32(0) // contentHashHi placeholder
+        out.u32(0) // opCount placeholder
+        out.u32(0) // contentHashLo placeholder
+        out.u32(0) // contentHashHi placeholder
         f32(viewBoxX)
         f32(viewBoxY)
         f32(max(1e-3f, viewBoxWidth))
         f32(max(1e-3f, viewBoxHeight))
     }
 
-    private fun u32(v: Int) {
-        scratch[0] = (v and 0xFF).toByte()
-        scratch[1] = ((v ushr 8) and 0xFF).toByte()
-        scratch[2] = ((v ushr 16) and 0xFF).toByte()
-        scratch[3] = ((v ushr 24) and 0xFF).toByte()
-        out.write(scratch)
-    }
-
     private fun f32(v: Float) {
-        u32(java.lang.Float.floatToRawIntBits(if (v.isFinite()) v else 0f))
+        out.f32(if (v.isFinite()) v else 0f)
     }
 
     fun moveTo(x: Float, y: Float) {
-        u32(NvSvgPicture.OP_MOVE_TO)
+        out.u32(NvSvgPicture.OP_MOVE_TO)
         f32(x)
         f32(y)
         opCount++
     }
 
     fun lineTo(x: Float, y: Float) {
-        u32(NvSvgPicture.OP_LINE_TO)
+        out.u32(NvSvgPicture.OP_LINE_TO)
         f32(x)
         f32(y)
         opCount++
     }
 
     fun quadTo(cx: Float, cy: Float, x: Float, y: Float) {
-        u32(NvSvgPicture.OP_QUAD_TO)
+        out.u32(NvSvgPicture.OP_QUAD_TO)
         f32(cx)
         f32(cy)
         f32(x)
@@ -76,7 +67,7 @@ class PictureEncoder(
     }
 
     fun cubicTo(c1x: Float, c1y: Float, c2x: Float, c2y: Float, x: Float, y: Float) {
-        u32(NvSvgPicture.OP_CUBIC_TO)
+        out.u32(NvSvgPicture.OP_CUBIC_TO)
         f32(c1x)
         f32(c1y)
         f32(c2x)
@@ -87,7 +78,7 @@ class PictureEncoder(
     }
 
     fun close() {
-        u32(NvSvgPicture.OP_CLOSE)
+        out.u32(NvSvgPicture.OP_CLOSE)
         opCount++
     }
 
@@ -98,10 +89,10 @@ class PictureEncoder(
         }
         val cleanFill = if ((masked and SvgPicture.PAINT_FILL) != 0) fillRgba else 0
         val cleanStroke = if ((masked and SvgPicture.PAINT_STROKE) != 0) strokeRgba else 0
-        u32(NvSvgPicture.OP_PAINT_PATH)
-        u32(masked)
-        u32(cleanFill)
-        u32(cleanStroke)
+        out.u32(NvSvgPicture.OP_PAINT_PATH)
+        out.u32(masked)
+        out.u32(cleanFill)
+        out.u32(cleanStroke)
         f32(max(0f, strokeWidth))
         opCount++
         shapeCount++

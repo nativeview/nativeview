@@ -1,18 +1,19 @@
 package io.github.nativeview.securestore.showcase
 
 import android.app.Activity
-import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.showcase.formatHex
+import io.github.nativeview.showcase.monospaceBlock
+import io.github.nativeview.showcase.sectionTitle
+import io.github.nativeview.showcase.tagButtonRow
 
 /**
  * Pure Android SDK (`android.app.Activity`) showcase for `AndroidSecureStoreHost`: driver switcher
@@ -91,7 +92,7 @@ class ShowcaseActivity : Activity() {
         }
         root.addView(driverView)
 
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             listOf(
                 "AndroidKeyStore" to TAG_BTN_DRIVER_KEYSTORE,
                 "Ephemeral AES-256-GCM" to TAG_BTN_DRIVER_EPHEMERAL,
@@ -124,7 +125,7 @@ class ShowcaseActivity : Activity() {
 
         // 1. Secret Presets
         root.addView(sectionTitle("1. Secret Presets", 16f))
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             SecretPreset.entries.map { it.label to "btn_preset_${it.name.lowercase()}" },
         ) { tag ->
             val preset = SecretPreset.entries.first { "btn_preset_${it.name.lowercase()}" == tag }
@@ -161,7 +162,7 @@ class ShowcaseActivity : Activity() {
         }
         root.addView(secretInput)
 
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             listOf(
                 "Set" to TAG_BTN_SET,
                 "Get" to TAG_BTN_GET,
@@ -195,7 +196,7 @@ class ShowcaseActivity : Activity() {
 
         // 3. Validation Probes
         root.addView(sectionTitle("3. Validation Probes (Host Key Rules & Showcase UI Bounds)", 16f))
-        root.addView(buttonRow(
+        root.addView(tagButtonRow(
             ValidationProbe.entries.map { it.label to "btn_probe_${it.name.lowercase()}" },
         ) { tag ->
             val probe = ValidationProbe.entries.first { "btn_probe_${it.name.lowercase()}" == tag }
@@ -229,7 +230,7 @@ class ShowcaseActivity : Activity() {
         updatingSecretInput = true
         try {
             secretInput.setText(
-                preset.utf8Text ?: "[binary: ${ShowcaseModel.formatHex(preset.payloadBytes())}]",
+                preset.utf8Text ?: "[binary: ${formatHex(preset.payloadBytes())}]",
             )
         } finally {
             updatingSecretInput = false
@@ -273,45 +274,6 @@ class ShowcaseActivity : Activity() {
                 "#${entry.id} $prefix ${entry.message}"
             }
         }
-    }
-
-    private fun sectionTitle(text: String, sizeSp: Float): TextView = TextView(this).apply {
-        this.text = text
-        textSize = sizeSp
-        setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(12), 0, dp(4))
-    }
-
-    private fun monospaceBlock(viewTag: String): TextView = TextView(this).apply {
-        tag = viewTag
-        typeface = Typeface.MONOSPACE
-        textSize = 12f
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-    }
-
-    private fun buttonRow(
-        buttons: List<Pair<String, String>>,
-        onClick: (String) -> Unit,
-    ): HorizontalScrollView {
-        val hScroll = HorizontalScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        for ((label, viewTag) in buttons) {
-            val btn = Button(this).apply {
-                text = label
-                tag = viewTag
-                setOnClickListener { onClick(viewTag) }
-            }
-            row.addView(btn)
-        }
-        hScroll.addView(row)
-        return hScroll
     }
 
     private fun dp(value: Int): Int = Math.round(value * resources.displayMetrics.density)

@@ -2,6 +2,9 @@ package io.github.nativeview.storage.showcase
 
 import android.content.Context
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.showcase.BoundedLog
+import io.github.nativeview.showcase.ResultLogEntry
+import io.github.nativeview.showcase.record
 import io.github.nativeview.storage.AndroidStorageHost
 import io.github.nativeview.storage.StorageCodec
 import io.github.nativeview.storage.StorageWriteOp
@@ -12,12 +15,6 @@ data class ShowcaseEntryRow(
     val rawKey: ByteArray,
     val rawValue: ByteArray,
     val displayValue: String,
-)
-
-data class LogEntry(
-    val id: Int,
-    val message: String,
-    val isError: Boolean,
 )
 
 /**
@@ -33,8 +30,7 @@ class ShowcaseModel(
     var host: AndroidStorageHost = AndroidStorageHost(appContext, prefsName = prefsName)
         private set
 
-    private val logEntries = ArrayList<LogEntry>()
-    private var nextLogId = 1
+    private val logEntries = BoundedLog<ResultLogEntry>(MAX_LOG_ENTRIES)
 
     var namespace: String = ShowcasePresets.DEFAULT_NAMESPACE
         private set
@@ -63,8 +59,8 @@ class ShowcaseModel(
     var lastProbeStatus: WireCodec.ModStatus? = null
         private set
 
-    val logs: List<LogEntry>
-        get() = logEntries.toList()
+    val logs: List<ResultLogEntry>
+        get() = logEntries.snapshot
 
     val keyCount: Int
         get() = entries.size
@@ -131,7 +127,7 @@ class ShowcaseModel(
             clearError()
             lastOp = label
             statusText = "Status: OK (${entries.size} keys in '$namespace')"
-            appendLog("$label [SharedPreferences] ns=$namespace keys=${entries.size}", isError = false)
+            logEntries.record("$label [SharedPreferences] ns=$namespace keys=${entries.size}", isError = false)
         } catch (e: WireCodec.DirectException) {
             recordDirectError(label, e)
         }
@@ -229,10 +225,10 @@ class ShowcaseModel(
             lastOp = "Get"
             if (value != null) {
                 statusText = "Status: read ${value.size} B for '$keyLabel'"
-                appendLog("GET $namespace/$keyLabel -> ${value.size} B", isError = false)
+                logEntries.record("GET $namespace/$keyLabel -> ${value.size} B", isError = false)
             } else {
                 statusText = "Status: key '$keyLabel' not found"
-                appendLog("GET $namespace/$keyLabel -> <not found>", isError = false)
+                logEntries.record("GET $namespace/$keyLabel -> <not found>", isError = false)
             }
             value
         } catch (e: WireCodec.DirectException) {
@@ -301,12 +297,12 @@ class ShowcaseModel(
             lastErrorStatus = caught.statusCode()
             lastError = "Probe ${probe.label} returned unexpected ${status.name} (${caught.statusCode()})"
             statusText = lastError!!
-            appendLog("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
+            logEntries.record("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
         } else {
             clearError()
             lastOp = "Probe OK"
             statusText = "Probe ${probe.label}: rejected with ${status.name} (${caught.statusCode()})"
-            appendLog("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
+            logEntries.record("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
         }
         return status
     }
@@ -338,14 +334,7 @@ class ShowcaseModel(
         lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
         statusText = "$action failed: ${status.name}"
-        appendLog("ERR $action -> ${status.name} (${error.statusCode()})", isError = true)
-    }
-
-    private fun appendLog(message: String, isError: Boolean) {
-        logEntries.add(0, LogEntry(nextLogId++, message, isError))
-        while (logEntries.size > MAX_LOG_ENTRIES) {
-            logEntries.removeAt(logEntries.lastIndex)
-        }
+        logEntries.record("ERR $action -> ${status.name} (${error.statusCode()})", isError = true)
     }
 
     companion object {

@@ -22,6 +22,9 @@ rootProject.name = "nativeview-linking-example-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../../core/host-java")
+    includeBuild("../../../../tools/showcase-kit/android") {
+        name = "nativeview-showcase-android"
+    }
     includeBuild("../../android") {
         name = "nativeview-linking-android"
     }

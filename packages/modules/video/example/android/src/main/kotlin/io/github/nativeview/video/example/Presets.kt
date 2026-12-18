@@ -1,6 +1,5 @@
 package io.github.nativeview.video.example
 
-import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.NvVideoPolicy
 import io.github.nativeview.video.UriPolicy
 import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
@@ -136,17 +135,5 @@ object Presets {
         VideoResizeMode.COVER -> "COVER"
         VideoResizeMode.FILL -> "FILL"
         else -> "UNKNOWN($mode)"
-    }
-
-    fun statusName(code: Int): String =
-        WireCodec.ModStatus.entries.firstOrNull { it.code == code }?.name ?: "STATUS_$code"
-
-    fun formatError(error: Exception): String {
-        if (error is WireCodec.DirectException) {
-            val status = statusName(error.statusCode())
-            val detail = error.message?.takeIf { it.isNotBlank() }
-            return if (detail != null) "$status: $detail" else status
-        }
-        return error.message ?: error.javaClass.simpleName
     }
 }

@@ -5,6 +5,10 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.securestore.AndroidKeyStoreProvider
 import io.github.nativeview.securestore.AndroidSecureStoreHost
 import io.github.nativeview.securestore.SecureStoreKeyProvider
+import io.github.nativeview.showcase.BoundedLog
+import io.github.nativeview.showcase.ResultLogEntry
+import io.github.nativeview.showcase.formatHex
+import io.github.nativeview.showcase.record
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -20,12 +24,6 @@ enum class DriverMode(val label: String) {
     ANDROID_KEYSTORE("AndroidKeyStore (Hardware)"),
     EPHEMERAL_AES_GCM("Ephemeral AES-256-GCM"),
 }
-
-data class LogEntry(
-    val id: Int,
-    val message: String,
-    val isError: Boolean,
-)
 
 /**
  * In-memory AES-256 [SecureStoreKeyProvider] injected into [AndroidSecureStoreHost] so the
@@ -70,8 +68,7 @@ class ShowcaseModel(
         storeDir = ephemeralDir,
     )
 
-    private val logEntries = ArrayList<LogEntry>()
-    private var nextLogId = 1
+    private val logEntries = BoundedLog<ResultLogEntry>(MAX_LOG_ENTRIES)
 
     var driverMode: DriverMode = initialMode
         private set
@@ -104,8 +101,8 @@ class ShowcaseModel(
             DriverMode.EPHEMERAL_AES_GCM -> ephemeralDir
         }
 
-    val logs: List<LogEntry>
-        get() = logEntries.toList()
+    val logs: List<ResultLogEntry>
+        get() = logEntries.snapshot
 
     fun entryCount(): Int {
         if (!activeStoreDir.isDirectory) return 0
@@ -119,7 +116,7 @@ class ShowcaseModel(
         lastExistsResult = null
         clearError()
         statusText = "Switched driver to ${mode.label}"
-        appendLog("DRIVER -> ${mode.label}", isError = false)
+        logEntries.record("DRIVER -> ${mode.label}", isError = false)
     }
 
     fun selectPreset(preset: SecretPreset) {
@@ -127,7 +124,7 @@ class ShowcaseModel(
         pendingBinaryPayload = if (preset.isBinary) preset.payloadBytes() else null
         clearError()
         statusText = "Loaded preset '${preset.label}'"
-        appendLog("PRESET ${preset.label} (${preset.account})", isError = false)
+        logEntries.record("PRESET ${preset.label} (${preset.account})", isError = false)
     }
 
     fun clearBinaryOverride() {
@@ -165,7 +162,7 @@ class ShowcaseModel(
             lastExistsResult = true
             clearError()
             statusText = "Stored ${secret.size} B for ($service, $account)"
-            appendLog("SET [${driverMode.label}] $service/$account (${secret.size} B)", isError = false)
+            logEntries.record("SET [${driverMode.label}] $service/$account (${secret.size} B)", isError = false)
             true
         } catch (e: WireCodec.DirectException) {
             recordDirectError("set", e)
@@ -183,10 +180,10 @@ class ShowcaseModel(
             clearError()
             if (result != null) {
                 statusText = "Read ${result.size} B for ($service, $account)"
-                appendLog("GET [${driverMode.label}] $service/$account -> ${result.size} B", isError = false)
+                logEntries.record("GET [${driverMode.label}] $service/$account -> ${result.size} B", isError = false)
             } else {
                 statusText = "No secret stored for ($service, $account)"
-                appendLog("GET [${driverMode.label}] $service/$account -> <not found>", isError = false)
+                logEntries.record("GET [${driverMode.label}] $service/$account -> <not found>", isError = false)
             }
             result
         } catch (e: WireCodec.DirectException) {
@@ -207,7 +204,7 @@ class ShowcaseModel(
             lastExistsResult = exists
             clearError()
             statusText = "Exists($service, $account) = $exists"
-            appendLog("EXISTS [${driverMode.label}] $service/$account -> $exists", isError = false)
+            logEntries.record("EXISTS [${driverMode.label}] $service/$account -> $exists", isError = false)
             exists
         } catch (e: WireCodec.DirectException) {
             recordDirectError("exists", e)
@@ -229,7 +226,7 @@ class ShowcaseModel(
             } else {
                 "No entry existed for ($service, $account)"
             }
-            appendLog("DELETE [${driverMode.label}] $service/$account -> deleted=$deleted", isError = false)
+            logEntries.record("DELETE [${driverMode.label}] $service/$account -> deleted=$deleted", isError = false)
             deleted
         } catch (e: WireCodec.DirectException) {
             recordDirectError("delete", e)
@@ -278,11 +275,11 @@ class ShowcaseModel(
             lastErrorStatus = caught.statusCode()
             lastError = "Probe ${probe.label} returned unexpected ${status.name} (${caught.statusCode()})"
             statusText = lastError!!
-            appendLog("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
+            logEntries.record("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
         } else {
             clearError()
             statusText = "Probe ${probe.label}: rejected with ${status.name} (${caught.statusCode()})"
-            appendLog("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
+            logEntries.record("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
         }
         return status
     }
@@ -324,14 +321,7 @@ class ShowcaseModel(
         lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
         statusText = "$action failed: ${status.name}"
-        appendLog("ERR [${driverMode.label}] $action -> ${status.name} (${error.statusCode()})", isError = true)
-    }
-
-    private fun appendLog(message: String, isError: Boolean) {
-        logEntries.add(0, LogEntry(nextLogId++, message, isError))
-        while (logEntries.size > MAX_LOG_ENTRIES) {
-            logEntries.removeAt(logEntries.lastIndex)
-        }
+        logEntries.record("ERR [${driverMode.label}] $action -> ${status.name} (${error.statusCode()})", isError = true)
     }
 
     companion object {
@@ -404,11 +394,6 @@ class ShowcaseModel(
             } catch (_: CharacterCodingException) {
                 "<non-UTF-8 binary, ${bytes.size} B>"
             }
-        }
-
-        fun formatHex(bytes: ByteArray): String {
-            if (bytes.isEmpty()) return "(empty)"
-            return bytes.joinToString(" ") { b -> String.format("%02X", b.toInt() and 0xFF) }
         }
     }
 }

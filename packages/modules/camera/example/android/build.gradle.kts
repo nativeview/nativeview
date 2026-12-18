@@ -49,6 +49,7 @@ kotlin {
 
 dependencies {
     implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-showcase-android")
     implementation("io.github.nativeview:nativeview-media-fit-android")
     implementation("io.github.nativeview:nativeview-camera-android")
     implementation("androidx.activity:activity:1.10.0")

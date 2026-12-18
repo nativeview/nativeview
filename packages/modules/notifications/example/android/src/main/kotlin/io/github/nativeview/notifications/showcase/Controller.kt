@@ -17,13 +17,9 @@ import io.github.nativeview.hybrid.PendingNotificationInfo
 import io.github.nativeview.notifications.AndroidNotificationsHost
 import io.github.nativeview.notifications.NotificationEvents
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy
-
-data class LogEntry(
-    val sequence: Int,
-    val action: String,
-    val detail: String,
-    val status: String,
-)
+import io.github.nativeview.showcase.BoundedLog
+import io.github.nativeview.showcase.LogEntry
+import io.github.nativeview.showcase.record
 
 enum class ValidationProbe(val label: String) {
     EMPTY_ID("Empty ID"),
@@ -70,9 +66,8 @@ class ShowcaseController(
     val host: AndroidNotificationsHost,
 ) {
     private val stateLock = Any()
-    private val _events = ArrayDeque<LogEntry>()
+    private val log = BoundedLog<LogEntry>(MAX_LOG_ENTRIES)
     private val _polledRecords = ArrayDeque<NotificationEventRecord>()
-    private var nextSeq = 1
     private var nextRequestId = 1L
     private var disposed = false
 
@@ -130,7 +125,7 @@ class ShowcaseController(
         get() = synchronized(stateLock) { _capabilities }
 
     val events: List<LogEntry>
-        get() = synchronized(stateLock) { _events.toList() }
+        get() = synchronized(stateLock) { log.snapshot }
 
     val polledRecords: List<NotificationEventRecord>
         get() = synchronized(stateLock) { _polledRecords.toList() }
@@ -142,7 +137,7 @@ class ShowcaseController(
                     if (!disposed) {
                         _pushWakeCount += 1
                         val reply = rec.replyText?.let { " reply=\"$it\"" } ?: ""
-                        recordLocked(
+                        log.record(
                             "push",
                             "kind=${rec.kind} id=${rec.id} action=${rec.actionId ?: rec.actionIndex}$reply",
                             "EVENT",
@@ -314,7 +309,7 @@ class ShowcaseController(
             _lastErrorStatus = code
             _lastError = if (pass) null else "Probe ${probe.label} returned unexpected status=$code"
             _lastOperation = if (pass) "Probe Rejected (${probe.label}: INVALID_ARG)" else "Probe Failed: ${probe.label}"
-            recordLocked("probe", "${probe.label} -> status=$code", if (pass) "PASS" else "FAIL")
+            log.record("probe", "${probe.label} -> status=$code", if (pass) "PASS" else "FAIL")
         }
         notifyChanged()
         return code
@@ -322,7 +317,7 @@ class ShowcaseController(
 
     fun clearLog() {
         synchronized(stateLock) {
-            _events.clear()
+            log.clear()
             _polledRecords.clear()
             _lastError = null
             _lastErrorStatus = null
@@ -368,7 +363,7 @@ class ShowcaseController(
             _lastError = null
             _lastErrorStatus = null
             _lastOperation = "$action: $detail"
-            recordLocked(action, detail, "OK")
+            log.record(action, detail, "OK")
         }
         notifyChanged()
         return value
@@ -385,16 +380,9 @@ class ShowcaseController(
             _lastErrorStatus = code
             _lastError = "status=$code ($message)"
             _lastOperation = "$action Failed ($code)"
-            recordLocked(action, "status=$code: $message", "ERR($code)")
+            log.record(action, "status=$code: $message", "ERR($code)")
         }
         notifyChanged()
-    }
-
-    private fun recordLocked(action: String, detail: String, status: String) {
-        if (_events.size >= MAX_LOG_ENTRIES) {
-            _events.removeLast()
-        }
-        _events.addFirst(LogEntry(nextSeq++, action, detail, status))
     }
 
     companion object {
