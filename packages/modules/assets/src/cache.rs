@@ -12,9 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use nativeview_hash::{hex_lower, is_sha256_hex, sha256_bytes};
 use nativeview_resources::AssetError;
-
-use crate::manifest::{format_sha256_hex, sha256_bytes};
 
 /// Default disk cache byte budget (`64 MiB`).
 pub const DEFAULT_ASSET_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -61,7 +60,7 @@ impl CacheIndex {
                 }
                 continue;
             }
-            if !is_valid_sha256_hex(name) {
+            if !is_sha256_hex(name) {
                 continue;
             }
             let Ok(meta) = entry.metadata() else {
@@ -162,7 +161,7 @@ impl AssetDiskCache {
     /// Returns `Ok(None)` on cache miss or if the on-disk file is corrupted (the corrupt file is
     /// evicted so the caller can re-fetch cleanly).
     pub fn get(&self, sha256: &[u8; 32], max_asset_bytes: usize) -> Result<Option<Vec<u8>>, AssetError> {
-        let key = format_sha256_hex(sha256);
+        let key = hex_lower(sha256);
         let path = self.dir.join(&key);
         let meta = match fs::metadata(&path) {
             Ok(m) if m.is_file() => m,
@@ -231,7 +230,7 @@ impl AssetDiskCache {
         fs::create_dir_all(&self.dir)
             .map_err(|e| AssetError::Io(format!("cache mkdir failed: {e}")))?;
 
-        let key = format_sha256_hex(sha256);
+        let key = hex_lower(sha256);
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_path = self.dir.join(format!(".tmp.{key}.{}.{seq}", std::process::id()));
         let final_path = self.dir.join(&key);
@@ -302,8 +301,4 @@ fn should_sweep_tmp(name: &str, entry: &fs::DirEntry) -> bool {
         .and_then(|m| m.modified().ok())
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age >= Duration::from_secs(60))
-}
-
-fn is_valid_sha256_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

@@ -28,7 +28,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use crate::util::{fail, git, io, read, sha256_hex, write, Res};
+use nativeview_hash::sha256_hex;
+
+use crate::util::{fail, git, io, read, write, Res};
 
 const PROFILE: &str = "debug";
 const PARTS: [&str; 3] = [".fingerprint", "build", "deps"];

@@ -12,8 +12,10 @@ use flate2::read::GzDecoder;
 use regex::{Captures, Regex};
 use serde_json::Value;
 
+use nativeview_hash::is_sha256_hex;
+
 use super::RELEASE_BASE_URL;
-use crate::util::{copy_tree, fail, io, is_sha256, read, sorted_dir, usage, walk_files, write, Fail, Res};
+use crate::util::{copy_tree, fail, io, read, sorted_dir, usage, walk_files, write, Fail, Res};
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -326,7 +328,7 @@ fn stamp_podspecs(dir: &Path, version: &str, sha: &str) -> Res<()> {
 
 /// `npm stage-kit`: a publishable copy of a native kit in `dst` (the source tree stays untouched).
 pub fn stage_kit(repo: &Path, pkg_name: &str, src: &Path, dst: &Path, version: &str, sha: &str) -> Res<()> {
-    if !is_sha256(sha) {
+    if !is_sha256_hex(sha) {
         return usage(format!("invalid NV_XCFRAMEWORK_SHA256 '{sha}' (expected 64 lowercase hex characters)"));
     }
     if dst.exists() {

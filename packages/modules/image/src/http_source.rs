@@ -13,7 +13,7 @@ use nativeview_http::{
     HttpClient, HttpClientConfig, HttpError, HttpHeader, HttpMethod, HttpRequest,
 };
 use nativeview_resources::{AssetError, AssetPayload, AssetSource, DEFAULT_MAX_ASSET_BYTES};
-use nativeview_store::strip_prefix_ascii_ci;
+use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 use crate::policy::{HTTP_CONNECT_TIMEOUT_MS, HTTP_READ_TIMEOUT_MS, MAX_HTTP_REDIRECTS, MAX_IMAGE_URL_BYTES};
 
@@ -144,7 +144,7 @@ fn map_http_error(err: HttpError) -> AssetError {
 
 fn is_non_image_error_content_type(ct: &str) -> bool {
     let mime = ct.split(';').next().unwrap_or(ct).trim();
-    strip_prefix_ascii_ci(mime, "text/html").is_some()
+    strip_prefix_ignore_ascii_case(mime, "text/html").is_some()
 }
 
 /// [`AssetSource`] loading `http://` and `https://` image URLs over an [`HttpImageTransport`].
@@ -181,8 +181,8 @@ impl AssetSource for HttpImageAssetSource {
     #[inline]
     fn can_load(&self, uri: &str) -> bool {
         let trimmed = uri.trim();
-        strip_prefix_ascii_ci(trimmed, "http://").is_some()
-            || strip_prefix_ascii_ci(trimmed, "https://").is_some()
+        strip_prefix_ignore_ascii_case(trimmed, "http://").is_some()
+            || strip_prefix_ignore_ascii_case(trimmed, "https://").is_some()
     }
 
     fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {

@@ -5,10 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_assets::{
-    format_sha256_hex, sha256_bytes, validate_manifest_rel_path, AssetManifest, AssetManifestEntry,
+    validate_manifest_rel_path, AssetManifest, AssetManifestEntry,
     ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE, ASSET_MANIFEST_FILENAME,
 };
 use nativeview_cli::manifest::{AssetDeliveryMode, AssetsSection};
+use nativeview_hash::{hex_lower, sha256_bytes};
 use nativeview_resources::APP_ASSET_DIR;
 
 #[cfg(test)]
@@ -283,7 +284,7 @@ pub(crate) fn stage_assets(spec: &AssetStageSpec<'_>) -> Result<StagedAssetsRepo
             report.bundled_paths.push(asset.rel_path.clone());
             ASSET_FLAG_BUNDLED
         } else {
-            let hex = format_sha256_hex(&asset.sha256);
+            let hex = hex_lower(&asset.sha256);
             let cdn_dst = cdn_root.join(&hex).join(&asset.rel_path);
             copy_asset_file(&asset.src_path, &cdn_dst)?;
             report.remote_paths.push(asset.rel_path.clone());

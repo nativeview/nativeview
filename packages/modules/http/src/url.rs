@@ -1,5 +1,7 @@
 //! Strict HTTP/HTTPS URL parsing, redirect resolution, origin comparison, and header validation.
 
+use nativeview_abi::{starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case};
+
 use crate::error::HttpError;
 
 /// Parsed HTTP or HTTPS URL components used for DNS resolution, `Host` header, TLS SNI, and
@@ -35,18 +37,6 @@ impl ParsedUrl {
     }
 }
 
-/// ASCII case-insensitive prefix strip (zero extra crate deps).
-#[inline]
-pub(crate) fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    let bytes = s.as_bytes();
-    let pbytes = prefix.as_bytes();
-    if bytes.len() >= pbytes.len() && bytes[..pbytes.len()].eq_ignore_ascii_case(pbytes) {
-        Some(&s[pbytes.len()..])
-    } else {
-        None
-    }
-}
-
 /// Parses and validates an `http://` or `https://` URL within `max_url_bytes`.
 pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError> {
     let url = raw.trim();
@@ -62,9 +52,9 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
     if url.bytes().any(|b| b <= 0x1F || b == 0x7F) {
         return Err(HttpError::InvalidUrl("URL contains ASCII control characters".into()));
     }
-    let (is_https, rest) = if let Some(r) = strip_prefix_ascii_ci(url, "https://") {
+    let (is_https, rest) = if let Some(r) = strip_prefix_ignore_ascii_case(url, "https://") {
         (true, r)
-    } else if let Some(r) = strip_prefix_ascii_ci(url, "http://") {
+    } else if let Some(r) = strip_prefix_ignore_ascii_case(url, "http://") {
         (false, r)
     } else if let Some((scheme, _)) = url.split_once(':') {
         return Err(HttpError::SchemeBlocked(format!("unsupported scheme '{scheme}'")));
@@ -181,8 +171,8 @@ pub fn resolve_redirect(
     if loc.is_empty() {
         return Err(HttpError::MalformedResponse("HTTP redirect Location header is empty".into()));
     }
-    if strip_prefix_ascii_ci(loc, "http://").is_some()
-        || strip_prefix_ascii_ci(loc, "https://").is_some()
+    if starts_with_ignore_ascii_case(loc, "http://")
+        || starts_with_ignore_ascii_case(loc, "https://")
     {
         return parse_url(loc, max_url_bytes);
     }

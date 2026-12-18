@@ -5,7 +5,7 @@
 use nativeview_codec::ByteReader;
 use nativeview_media_fit::ImageFit;
 use nativeview_resources::AssetPayload;
-use nativeview_store::strip_prefix_ascii_ci;
+use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 use crate::loader::ImagePipeline;
 use crate::policy::{compute_decode_bucket, quantize_decode_bucket};
@@ -23,7 +23,7 @@ pub(crate) fn is_tiny_inline_source(src: &str, inline_bytes: Option<&[u8]>) -> b
         return is_tiny_encoded(bytes);
     }
     let trimmed = nativeview_resources::trim_uri_ascii(src);
-    let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") else {
+    let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "data:") else {
         return false;
     };
     // Base64 expands 3 bytes -> 4 chars plus short header (~40 bytes).

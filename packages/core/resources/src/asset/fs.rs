@@ -4,7 +4,7 @@
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use nativeview_store::strip_prefix_ascii_ci;
+use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 use super::path::{decode_relative_asset_path, percent_decode_path, strip_uri_scheme};
 use super::{AssetError, AssetPayload, AssetSource, DEFAULT_MAX_ASSET_BYTES};
@@ -134,7 +134,7 @@ impl FileAssetSource {
         let path = if rest.starts_with('/') {
             rest
         } else {
-            match strip_prefix_ascii_ci(rest, "localhost") {
+            match strip_prefix_ignore_ascii_case(rest, "localhost") {
                 Some(after) if after.starts_with('/') => after,
                 _ => return Some(Err(AssetError::InvalidUri(format!("unsupported file URI authority in '{uri}'")))),
             }

@@ -3,7 +3,7 @@ name = "nativeview-hash"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Zero-dependency no_std const-fn XXH64 and compile-time identity keys shared by every NV crate and host."
+description = "no_std const-fn XXH64 and compile-time identity keys shared by every NV crate and host."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
@@ -14,7 +14,12 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+alloc = []
+sha256 = ["alloc", "dep:sha2"]
+
 [dependencies]
+sha2 = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

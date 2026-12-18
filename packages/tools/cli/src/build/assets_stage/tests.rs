@@ -2,8 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use nativeview_assets::{
-    format_sha256_hex, sha256_bytes, AssetManifest, ASSET_MANIFEST_FILENAME,
+    AssetManifest, ASSET_MANIFEST_FILENAME,
 };
+use nativeview_hash::{hex_lower, sha256_bytes};
 use nativeview_cli::manifest::{AssetDeliveryMode, AssetsSection};
 
 use super::{
@@ -80,7 +81,7 @@ fn stage_assets_bundle_hybrid_remote_and_stale_manifest_cleanup() {
     assert!(bundle_root.join("assets/icons/home.svg").is_file());
     assert!(!bundle_root.join("assets/media/hero.mp4").exists());
 
-    let hero_hex = format_sha256_hex(&sha256_bytes(b"hero-video-payload"));
+    let hero_hex = hex_lower(&sha256_bytes(b"hero-video-payload"));
     let cdn_hero = out_dir.join(CDN_ASSETS_DIR).join(&hero_hex).join("media/hero.mp4");
     assert_eq!(fs::read(&cdn_hero).unwrap(), b"hero-video-payload");
 

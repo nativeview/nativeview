@@ -360,7 +360,7 @@ fn dcb_path_traversal_is_rejected_and_falls_back_cleanly() {
     fs::write(root.join(format!("{wasm_rel}.br")), &wasm_br).expect("wasm.br");
 
     let dict_bytes = b"prior-wasm-dict";
-    let dict_sha = nativeview_web_pack::dictionary::sha256_hex(dict_bytes);
+    let dict_sha = nativeview_hash::sha256_hex(dict_bytes);
     let avail_dict = available_dictionary_header(dict_bytes);
 
     let addr = spawn_test_server(&root, ServeMode::Release);

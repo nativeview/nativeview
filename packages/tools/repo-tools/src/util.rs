@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
+use nativeview_hash::hex_lower;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -78,10 +79,6 @@ pub fn semver_core(v: &str) -> Option<String> {
 /// The unanchored release-version pattern, for embedding into larger regexes.
 pub const SEMVER_CORE: &str = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?";
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
 pub fn sha256_file(path: &Path) -> Res<String> {
     let mut file = io(fs::File::open(path), path)?;
     let mut hasher = Sha256::new();
@@ -93,20 +90,12 @@ pub fn sha256_file(path: &Path) -> Res<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hex(&hasher.finalize()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    Ok(hex_lower(&hasher.finalize()))
 }
 
 /// ASCII-lowercased copy (hex digests, names).
 pub fn lower(s: &str) -> String {
     s.chars().map(|c| c.to_ascii_lowercase()).collect()
-}
-
-pub fn is_sha256(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 static SHA_LINE: LazyLock<Regex> =

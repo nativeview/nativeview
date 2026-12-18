@@ -3,7 +3,7 @@
 //! Native ports (`path.h`, `NvAssetPath.java`, Dart `NvAssetPath`) mirror these rules
 //! exactly; `packages/modules/assets/tests/fixtures/*.tsv` holds the shared parity vectors.
 
-use nativeview_store::strip_prefix_ascii_ci;
+use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 use super::AssetError;
 
@@ -30,7 +30,7 @@ pub fn trim_uri_ascii(uri: &str) -> &str {
 /// [`trim_uri_ascii`]-trimmed `uri`, or `None` for any other URI.
 #[inline]
 pub fn strip_uri_scheme<'a>(uri: &'a str, scheme: &str) -> Option<&'a str> {
-    strip_prefix_ascii_ci(trim_uri_ascii(uri), scheme)
+    strip_prefix_ignore_ascii_case(trim_uri_ascii(uri), scheme)
 }
 
 /// `true` for a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,

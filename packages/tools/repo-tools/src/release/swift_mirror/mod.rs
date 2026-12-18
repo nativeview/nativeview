@@ -13,9 +13,11 @@ use regex::Regex;
 
 pub use targets::{target_specs, TargetSpec, CNV_ABI_HEADERS, WAVE1_LIBRARY_PRODUCTS};
 
+use nativeview_hash::is_sha256_hex;
+
 use super::RELEASE_BASE_URL;
 use crate::util::{
-    copy_tree, fail, io, is_semver, is_sha256, lower, read, rel_posix, sha256_file, sorted_dir, walk_files, write, Res,
+    copy_tree, fail, io, is_semver, lower, read, rel_posix, sha256_file, sorted_dir, walk_files, write, Res,
 };
 
 const CNV_ABI_HOST_HEADERS: &[&str] = &["api.h", "table_word.h"];
@@ -276,7 +278,7 @@ pub fn run(a: &Args) -> Res<()> {
     let Some(url) = url.filter(|u| u.starts_with("https://")) else {
         return fail("provide an https:// --xcframework-url (or --xcframework-zip)");
     };
-    let Some(checksum) = checksum.filter(|c| is_sha256(c)) else {
+    let Some(checksum) = checksum.filter(|c| is_sha256_hex(c)) else {
         return fail("provide a valid 64-hex --xcframework-checksum (or --xcframework-zip)");
     };
     let parent = a.out.parent().unwrap_or(Path::new("."));

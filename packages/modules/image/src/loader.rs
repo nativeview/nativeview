@@ -10,7 +10,7 @@ use nativeview_resources::{
     strip_uri_scheme, trim_uri_ascii, ResourceDecoder, DEFAULT_MAX_ASSET_BYTES,
 };
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
-use nativeview_store::strip_prefix_ascii_ci;
+use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 use crate::cache::state::RegisteredSource;
 use crate::cache::data_uri::{decode_base64, parse_media_type};
@@ -97,7 +97,7 @@ impl DataUriAssetSource {
         if !base64 {
             return Err(AssetError::InvalidUri("data: URI must be base64-encoded".into()));
         }
-        if strip_prefix_ascii_ci(meta.mime, "image/").is_none() {
+        if strip_prefix_ignore_ascii_case(meta.mime, "image/").is_none() {
             return Err(AssetError::Unsupported);
         }
         if meta.mime.eq_ignore_ascii_case("image/rgba") && meta.raw_dims().is_none() {

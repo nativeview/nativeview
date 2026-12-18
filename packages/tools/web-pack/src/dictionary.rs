@@ -20,7 +20,7 @@ use brotli::interface::{PredictionModeContextMap, StaticCommand};
 use brotli::{
     BrotliCompressCustomIoCustomDict, Decompressor, InputPair, InputReferenceMut, IntoIoReader,
 };
-use sha2::{Digest, Sha256};
+use nativeview_hash::{hex_lower, sha256_bytes, sha256_hex};
 
 use crate::cache::{BuildCache, CacheStats, step_cache_key, write_atomic};
 use crate::compress::BROTLI_LGWIN;
@@ -75,21 +75,6 @@ impl DictionaryOptions {
     }
 }
 
-/// Computes the raw 32-byte SHA-256 digest of `bytes`.
-#[must_use]
-pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    let digest = Sha256::digest(bytes);
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
-}
-
-/// Computes the lowercase 64-character hex SHA-256 digest of `bytes`.
-#[must_use]
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    encode_hex(&sha256_bytes(bytes))
-}
-
 /// Formats an RFC 9842 §2.2 `Available-Dictionary` Structured Field Byte Sequence header value
 /// (`:<base64(sha256)>:`) for `dict_bytes`.
 #[must_use]
@@ -115,7 +100,7 @@ pub fn parse_available_dictionary_header(raw: &str) -> Option<String> {
         if decoded.len() == 32 {
             let mut arr = [0u8; 32];
             arr.copy_from_slice(&decoded);
-            return Some(encode_hex(&arr));
+            return Some(hex_lower(&arr));
         }
         return None;
     }
@@ -190,7 +175,7 @@ fn valid_sf_parameters(mut rest: &str) -> bool {
 /// `(dcb_bytes, dict_sha256_hex)`.
 pub fn encode_dcb(target: &[u8], dictionary: &[u8], quality: u32) -> io::Result<(Vec<u8>, String)> {
     let dict_hash = sha256_bytes(dictionary);
-    let dict_hex = encode_hex(&dict_hash);
+    let dict_hex = hex_lower(&dict_hash);
 
     let mut out = Vec::with_capacity(DCB_HEADER_LEN + target.len() / 2);
     out.extend_from_slice(&DCB_MAGIC);
@@ -456,16 +441,6 @@ fn record_history_entry(
         let _ = fs::remove_file(&stale.path);
     }
     Ok(())
-}
-
-fn encode_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }
 
 #[cfg(test)]

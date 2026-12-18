@@ -96,7 +96,7 @@ mod tx;
 mod value;
 pub mod wire;
 
-pub use ascii::{strip_prefix_ascii_ci, StackStr};
+pub use ascii::StackStr;
 pub use changes::{ChangeSet, TableChanges};
 pub use events::SurfaceEventTracker;
 pub use id::{next_nonzero_u64, Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};

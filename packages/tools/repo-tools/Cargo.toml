@@ -19,6 +19,7 @@ web-pack = ["nativeview-web-pack/bundle", "nativeview-web-pack/bindgen"]
 
 [dependencies]
 clap = { workspace = true }
+nativeview-hash = { workspace = true, features = ["sha256"] }
 nativeview-progress-schema = { workspace = true }
 nativeview-web-pack = { workspace = true, features = ["wasm-opt"] }
 serde_json = { workspace = true }

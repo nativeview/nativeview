@@ -46,12 +46,24 @@
 //!   (`0` maps to `1`; [`AnchorKey::NONE`] marks unkeyed patches).
 //! - [`Xxh64Hasher`] — Streaming `const`-capable hasher implementing [`core::hash::Hasher`] with
 //!   canonical float hashing ([`Xxh64Hasher::update_f32`]).
+//! - `is_sha256_hex`, `hex_lower` (feature `alloc`) and `sha256_bytes` / `sha256_hex` (feature
+//!   `sha256`) — the one lowercase-hex encoder and SHA-256 entry point for content-addressed bytes.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 #![no_std]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
+mod digest;
+#[cfg(feature = "alloc")]
+pub use digest::hex_lower;
+pub use digest::is_sha256_hex;
+#[cfg(feature = "sha256")]
+pub use digest::{sha256_bytes, sha256_hex};
 
 use core::fmt;
 use core::hash::Hasher;

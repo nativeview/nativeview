@@ -12,7 +12,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use nativeview_web_pack::dictionary::{decode_dcb, sha256_hex};
+use nativeview_hash::sha256_hex;
+use nativeview_web_pack::dictionary::decode_dcb;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::wasm_opt::WasmOptOptions;
 use nativeview_web_pack::{BundleInput, ExtraAssetInput, PackOptions, pack_web_bundle};

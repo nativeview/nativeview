@@ -14,9 +14,10 @@ use nativeview_assets::c_api::{
     nv_assets_hybrid_create, nv_assets_hybrid_destroy, nv_assets_hybrid_load,
 };
 use nativeview_assets::{
-    asset_path_hash, format_sha256_hex, sha256_bytes, AssetManifest, AssetManifestEntry,
+    asset_path_hash, AssetManifest, AssetManifestEntry,
     ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE, ASSET_MANIFEST_FILENAME,
 };
+use nativeview_hash::{hex_lower, sha256_bytes};
 
 struct TempDir(PathBuf);
 
@@ -139,7 +140,7 @@ fn c_abi_hybrid_create_load_caches_remote_and_enforces_policy() {
 
     let mut routes = HashMap::new();
     routes.insert(
-        format!("/cdn/{}/hero.png", format_sha256_hex(&remote_sha)),
+        format!("/cdn/{}/hero.png", hex_lower(&remote_sha)),
         remote_bytes.clone(),
     );
     let server = LoopbackServer::start(routes);

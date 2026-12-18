@@ -11,11 +11,12 @@ use std::thread;
 use std::time::Duration;
 
 use nativeview_assets::{
-    asset_path_hash, format_sha256_hex, sha256_bytes, AssetDiskCache, AssetManifest,
+    asset_path_hash, AssetDiskCache, AssetManifest,
     AssetManifestEntry, AssetManifestError, BundleAssetSource, HybridAssetSource,
     RemoteAssetConfig, RemoteAssetSource, ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE,
     ASSET_MANIFEST_ENTRY_STRIDE, ASSET_MANIFEST_HEADER_LEN, ASSET_MANIFEST_MAGIC,
 };
+use nativeview_hash::{hex_lower, sha256_bytes};
 use nativeview_resources::{AssetError, AssetSource};
 
 struct TempDir(PathBuf);
@@ -189,7 +190,7 @@ fn manifest_round_trip_lookup_and_url_derivation() {
         decoded.remote_url(found_video),
         format!(
             "https://cdn.example.com/assets/{}/media/hero.mp4",
-            format_sha256_hex(&sha256_bytes(video))
+            hex_lower(&sha256_bytes(video))
         )
     );
     assert_eq!(
@@ -197,7 +198,7 @@ fn manifest_round_trip_lookup_and_url_derivation() {
         Some(
             format!(
                 "https://cdn.example.com/assets/{}/docs/a%20b.txt",
-                format_sha256_hex(&sha256_bytes(spaced))
+                hex_lower(&sha256_bytes(spaced))
             )
             .as_str()
         )
@@ -267,7 +268,7 @@ fn manifest_rejects_corrupt_truncated_and_traversal_inputs() {
 fn remote_source_fetches_verifies_sha256_and_hits_disk_cache() {
     let payload = b"hello remote nativeview asset payload!".to_vec();
     let digest = sha256_bytes(&payload);
-    let hex = format_sha256_hex(&digest);
+    let hex = hex_lower(&digest);
 
     let mut routes = HashMap::new();
     routes.insert(format!("/assets/{hex}/images/hero.png"), payload.clone());
@@ -301,7 +302,7 @@ fn remote_source_rejects_tampered_bytes_and_never_caches() {
     let expected = b"authentic bytes".to_vec();
     let tampered = b"tampered! bytes".to_vec();
     let digest = sha256_bytes(&expected);
-    let hex = format_sha256_hex(&digest);
+    let hex = hex_lower(&digest);
 
     let mut routes = HashMap::new();
     routes.insert(format!("/assets/{hex}/data/config.bin"), tampered);
@@ -332,7 +333,7 @@ fn remote_source_rejects_tampered_bytes_and_never_caches() {
 fn remote_source_enforces_ssrf_by_default() {
     let payload = b"loopback-secret".to_vec();
     let digest = sha256_bytes(&payload);
-    let hex = format_sha256_hex(&digest);
+    let hex = hex_lower(&digest);
 
     let mut routes = HashMap::new();
     routes.insert(format!("/assets/{hex}/secret.bin"), payload.clone());
@@ -361,9 +362,9 @@ fn remote_source_evicts_lru_entries_when_exceeding_budget() {
     let dc = sha256_bytes(&c);
 
     let mut routes = HashMap::new();
-    routes.insert(format!("/assets/{}/a.bin", format_sha256_hex(&da)), a.clone());
-    routes.insert(format!("/assets/{}/b.bin", format_sha256_hex(&db)), b.clone());
-    routes.insert(format!("/assets/{}/c.bin", format_sha256_hex(&dc)), c.clone());
+    routes.insert(format!("/assets/{}/a.bin", hex_lower(&da)), a.clone());
+    routes.insert(format!("/assets/{}/b.bin", hex_lower(&db)), b.clone());
+    routes.insert(format!("/assets/{}/c.bin", hex_lower(&dc)), c.clone());
     let server = LoopbackServer::start(routes);
 
     let manifest = Arc::new(
@@ -396,9 +397,9 @@ fn remote_source_evicts_lru_entries_when_exceeding_budget() {
     assert_eq!(&*source.load("asset://c.bin").unwrap().unwrap().bytes, c.as_slice());
     assert_eq!(server.hits(), 3);
     assert!(source.cache().total_bytes() <= 80);
-    assert!(cache_dir.0.join(format_sha256_hex(&da)).exists());
-    assert!(!cache_dir.0.join(format_sha256_hex(&db)).exists());
-    assert!(cache_dir.0.join(format_sha256_hex(&dc)).exists());
+    assert!(cache_dir.0.join(hex_lower(&da)).exists());
+    assert!(!cache_dir.0.join(hex_lower(&db)).exists());
+    assert!(cache_dir.0.join(hex_lower(&dc)).exists());
 }
 
 #[test]
@@ -410,7 +411,7 @@ fn hybrid_source_serves_bundled_locally_and_remote_from_network() {
 
     let mut routes = HashMap::new();
     routes.insert(
-        format!("/assets/{}/media/banner.png", format_sha256_hex(&remote_sha)),
+        format!("/assets/{}/media/banner.png", hex_lower(&remote_sha)),
         remote_bytes.clone(),
     );
     let server = LoopbackServer::start(routes);

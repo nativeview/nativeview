@@ -4551,7 +4551,6 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-workspace-hack",
- "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5180,6 +5179,7 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-codegen",
  "nativeview-engine",
+ "nativeview-hash",
  "nativeview-hot-reload",
  "nativeview-icons",
  "nativeview-image",
@@ -6406,6 +6406,7 @@ dependencies = [
  "criterion",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -7356,6 +7357,7 @@ dependencies = [
  "clap",
  "flate2",
  "libc",
+ "nativeview-hash",
  "nativeview-progress-schema",
  "nativeview-web-pack",
  "nativeview-workspace-hack",

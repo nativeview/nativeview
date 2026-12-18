@@ -52,8 +52,9 @@
 use std::fmt::{self, Write as _};
 use std::net::Ipv6Addr;
 
+use nativeview_abi::strip_prefix_ignore_ascii_case;
+use nativeview_hash::hex_lower;
 use nativeview_resources::{validate_relative_asset_path, AssetError};
-use sha2::{Digest, Sha256};
 
 /// 8-byte magic header identifying an `assets.nvmanifest` binary table (`NVAM0001`).
 pub const ASSET_MANIFEST_MAGIC: &[u8; 8] = b"NVAM0001";
@@ -148,25 +149,6 @@ pub const fn asset_path_hash(rel_path: &str) -> u64 {
     nativeview_hash::xxh64(rel_path.as_bytes(), 0)
 }
 
-/// Computes the SHA-256 digest of raw asset bytes.
-#[must_use]
-pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    let digest = Sha256::digest(bytes);
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
-}
-
-/// Formats a 32-byte SHA-256 digest as 64 lowercase hexadecimal ASCII characters.
-#[must_use]
-pub fn format_sha256_hex(digest: &[u8; 32]) -> String {
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
 /// Validates a normalized relative asset path (no leading `/`, no `..`, no `\`, no empty segments).
 pub fn validate_manifest_rel_path(rel_path: &str) -> Result<(), AssetManifestError> {
     if rel_path.is_empty() || rel_path.len() > MAX_PATH_BYTES || rel_path.starts_with('/') {
@@ -205,8 +187,8 @@ fn validate_base_url(
     if reject_trailing_slash && base_url.ends_with('/') {
         return Err(AssetManifestError::InvalidBaseUrl("base_url must not end with '/'".into()));
     }
-    let rest = strip_scheme_ci(base_url, "https://")
-        .or_else(|| strip_scheme_ci(base_url, "http://"))
+    let rest = strip_prefix_ignore_ascii_case(base_url, "https://")
+        .or_else(|| strip_prefix_ignore_ascii_case(base_url, "http://"))
         .ok_or_else(|| AssetManifestError::InvalidBaseUrl("base_url must start with 'http://' or 'https://'".into()))?;
     let authority = rest.split('/').next().unwrap_or("");
     if authority.is_empty() || authority.contains('\\') {
@@ -246,16 +228,6 @@ fn validate_port(port_str: &str) -> Result<(), AssetManifestError> {
         return Err(AssetManifestError::InvalidBaseUrl(format!("invalid port '{port_str}' in base_url")));
     }
     Ok(())
-}
-
-fn strip_scheme_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    let b = s.as_bytes();
-    let p = prefix.as_bytes();
-    if b.len() >= p.len() && b[..p.len()].eq_ignore_ascii_case(p) {
-        Some(&s[p.len()..])
-    } else {
-        None
-    }
 }
 
 #[inline]
@@ -315,7 +287,7 @@ impl AssetManifestEntry {
     /// Returns the lowercase 64-character hexadecimal SHA-256 string for content-addressed URLs.
     #[must_use]
     pub fn sha256_hex(&self) -> String {
-        format_sha256_hex(&self.sha256)
+        hex_lower(&self.sha256)
     }
 }
 

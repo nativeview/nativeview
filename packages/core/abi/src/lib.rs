@@ -132,8 +132,7 @@ pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
 pub use num::{
     alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
-    lookup_ignore_ascii_case,
-    starts_with_ignore_ascii_case,
+    lookup_ignore_ascii_case, starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case,
 };
 pub use nativeview_codec as codec;
 pub use nativeview_codec::hex_nibble;

@@ -36,6 +36,7 @@ tungstenite = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-assets = { workspace = true }
 nativeview-cargo = { workspace = true }
+nativeview-hash = { workspace = true, features = ["sha256"] }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true, features = ["devtools"] }
 nativeview-style = { workspace = true }

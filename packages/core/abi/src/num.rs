@@ -131,6 +131,14 @@ pub fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
+/// ASCII case-insensitive [`str::strip_prefix`] (URI schemes, MIME types), without allocation.
+#[must_use]
+#[inline]
+pub fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
+}
+
 /// ASCII case-insensitive substring test without allocation.
 #[must_use]
 #[inline]

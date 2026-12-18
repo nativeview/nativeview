@@ -6,13 +6,14 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nativeview_hash::sha256_bytes;
 use nativeview_http::{HttpClient, HttpClientConfig, HttpRequest, SchemePolicy, SsrfPolicy};
 use nativeview_resources::{
     decode_relative_asset_path, AssetError, AssetPayload, AssetSource, DEFAULT_MAX_ASSET_BYTES,
 };
 
 use crate::cache::{AssetDiskCache, DEFAULT_ASSET_CACHE_MAX_BYTES};
-use crate::manifest::{sha256_bytes, AssetManifest, ASSET_MANIFEST_FILENAME};
+use crate::manifest::{AssetManifest, ASSET_MANIFEST_FILENAME};
 use crate::source::BundleAssetSource;
 use crate::strip_asset_scheme;
 

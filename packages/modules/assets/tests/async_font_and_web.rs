@@ -11,12 +11,13 @@ use std::thread;
 use std::time::Duration;
 
 use nativeview_assets::{
-    asset_web_url, asset_web_url_with_base, format_sha256_hex, is_loopback_base_url,
-    load_web_asset_manifest_bytes, register_assets_from_dir, set_web_asset_manifest, sha256_bytes,
+    asset_web_url, asset_web_url_with_base, is_loopback_base_url,
+    load_web_asset_manifest_bytes, register_assets_from_dir, set_web_asset_manifest,
     AssetManifest, AssetManifestEntry, AsyncFontLoader, AsyncFontStatus, BundleAssetSource,
     HybridAssetSource, RemoteAssetConfig, ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE,
     ASSET_MANIFEST_FILENAME, HYBRID_ASSET_SOURCE_NAME, WEB_ASSET_BASE,
 };
+use nativeview_hash::{hex_lower, sha256_bytes};
 use nativeview_resources::{AssetError, AssetSourceChain};
 
 struct TempDir(PathBuf);
@@ -157,7 +158,7 @@ fn register_assets_from_dir_auto_mounts_hybrid_manifest_beside_assets() {
 
     let mut routes = HashMap::new();
     routes.insert(
-        format!("/cdn/{}/hero.png", format_sha256_hex(&remote_sha)),
+        format!("/cdn/{}/hero.png", hex_lower(&remote_sha)),
         remote_bytes.clone(),
     );
     let server = LoopbackServer::start(routes);
@@ -212,7 +213,7 @@ fn web_url_with_base_routes_remote_entries_to_cdn_and_bundled_to_assets() {
     let bundled_bytes = b"icon-bytes";
     let remote_bytes = b"remote-banner-bytes";
     let remote_sha = sha256_bytes(remote_bytes);
-    let remote_hex = format_sha256_hex(&remote_sha);
+    let remote_hex = hex_lower(&remote_sha);
 
     let manifest = AssetManifest::new(
         "https://cdn.nativeview.dev/v1",
@@ -326,7 +327,7 @@ fn async_font_loader_fetches_remote_font_off_thread_registers_and_wakes() {
 
     let mut routes = HashMap::new();
     routes.insert(
-        format!("/cdn/{}/fonts/inter-remote.ttf", format_sha256_hex(&remote_sha)),
+        format!("/cdn/{}/fonts/inter-remote.ttf", hex_lower(&remote_sha)),
         remote_ttf.clone(),
     );
     let server = LoopbackServer::start(routes);

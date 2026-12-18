@@ -1,12 +1,4 @@
-//! Small string helpers: ASCII prefix matching for URI/scheme parsers and a fixed-capacity
-//! stack string for allocation-free formatting.
-
-/// Strips an ASCII case-insensitive `prefix` (URI scheme, MIME type) from `s`.
-#[inline]
-pub fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = s.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
-}
+//! Fixed-capacity stack string for allocation-free formatting.
 
 /// Fixed-capacity UTF-8 string on the stack for allocation-free `write!` formatting. Output past
 /// `N` bytes is dropped at a char boundary, so the contents always stay valid UTF-8.

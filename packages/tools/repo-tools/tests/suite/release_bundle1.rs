@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::common::{get, nv_repo, put, repo_root, run_cmd, script, tmp, Run};
-use nativeview_repo_tools::util::sha256_hex;
+use nativeview_hash::sha256_hex;
 use regex::Regex;
 
 const CNV_ABI_HEADERS: [&str; 4] = [
