@@ -272,15 +272,17 @@ impl KitchenSinkModule {
         })
     }
 
-    /// Applies an incoming host [`ThemeSnapshot`] (both OS appearance polarity and Dynamic Type
-    /// `TextScale`) in place without rebuilding the surface. Returns `true` when either changed.
+    /// Applies an incoming host [`ThemeSnapshot`] (OS appearance polarity, Dynamic Type
+    /// `TextScale`, and `ReducedMotion`) in place without rebuilding the surface. Returns `true`
+    /// when any trait changed.
     pub fn apply_os_theme(&mut self, theme: ThemeSnapshot) -> bool {
         let appearance_changed = self.set_os_appearance(Appearance {
             scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
             contrast: theme.contrast,
         });
         let scale_changed = self.app.set_text_scale(theme.font_scale());
-        appearance_changed || scale_changed
+        let motion_changed = self.app.set_reduced_motion(theme.reduced_motion);
+        appearance_changed || scale_changed || motion_changed
     }
 
     /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, Dynamic Type

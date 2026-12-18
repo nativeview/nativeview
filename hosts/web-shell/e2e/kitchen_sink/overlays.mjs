@@ -330,14 +330,14 @@ export async function runOverlaysSection({
   await waitForCondition(
     cdp,
     "Stacked Nested Sheet open and presenter scale compounded",
-    () => {
+    `() => {
       const n = document.querySelector('[data-testid="ks-edge-sheet-nested"]');
       const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
       if (!n || !n.matches(":modal") || !p) return false;
-      const m = getComputedStyle(p).transform.match(/matrix\(([^,]+)/);
+      const m = getComputedStyle(p).transform.match(/matrix\\(([^,]+)/);
       const scale = m ? parseFloat(m[1]) : 1;
-      return scale < bottomPres.scale - 0.015;
-    }
+      return scale < ${bottomPres.scale - 0.015};
+    }`
   );
   await capturePng(cdp, qaDir, "desktop-04j-edge-sheet-stacked");
   await clickElement(cdp, findByTestId("ks-edge-sheet-nested-close"), "Close Stacked Nested Sheet");

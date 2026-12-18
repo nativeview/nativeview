@@ -16,6 +16,7 @@ import { runCoreControlsSuite } from "./controls/core.mjs";
 import { runGesturesWebSuite } from "./platform/gestures.mjs";
 import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
+import { runOverlaysSection } from "./kitchen_sink/overlays.mjs";
 import { runLinkingWebSuite } from "./platform/linking.mjs";
 import { runNativeComponentWebSuite } from "./platform/native_component.mjs";
 import { runNativeControlsSuite } from "./controls/native.mjs";
@@ -36,6 +37,13 @@ const navigate = (ctx, testId, label) =>
 
 const ONLY_SUITES = {
   "kitchen-sink": { ...KITCHEN_SINK, bundles: ["kitchen-sink", "dev"], run: (ctx) => runKitchenSinkBehavioralSuite(ctx) },
+  overlays: {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await setViewport(ctx.cdp, 1280, 840, false);
+      await runOverlaysSection({ ...ctx, qaDir: process.env.NV_KS_QA_DIR || ctx.qaDir });
+    },
+  },
   "native-controls": {
     ...KITCHEN_SINK,
     async run(ctx) {

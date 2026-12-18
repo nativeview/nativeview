@@ -20,8 +20,8 @@ use nativeview_interop::traits::reactive::{
     dispatch_window_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
 };
 use nativeview_interop::traits::{
-    ContainerSize, HighContrast, HostToolkit, KeyboardInsets, RealizedTables, SafeAreaInsets,
-    ScaleFactor, TextScale, TraitStore, WindowEventSink,
+    ContainerSize, HighContrast, HostToolkit, KeyboardInsets, RealizedTables, ReducedMotion,
+    SafeAreaInsets, ScaleFactor, TextScale, TraitStore, WindowEventSink,
 };
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
@@ -419,6 +419,13 @@ impl ReactiveRuntimeApp {
         let sanitized = TextScale::sanitize(scale);
         self.surface
             .run_in_runtime(|| traits.set::<TextScale>(sanitized))
+    }
+
+    /// Updates the root [`ReducedMotion`] trait surgically from OS/browser appearance events.
+    pub fn set_reduced_motion(&mut self, reduced: bool) -> bool {
+        let traits = &self.traits;
+        self.surface
+            .run_in_runtime(|| traits.set::<ReducedMotion>(reduced))
     }
 
     /// Dumps every live `StateSlab` slot verbatim into the internal scratch buffer (reusing capacity).
