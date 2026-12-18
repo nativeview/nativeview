@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use nativeview_abi::{MemoryPressureLevel, xxh64};
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use wasm_bindgen::prelude::*;
-use web_sys::{DocumentFragment, Element};
+use web_sys::Element;
 
 use super::shadow::TagKey;
 
@@ -16,7 +16,7 @@ const MAX_BYTES: usize = 256 * 1024;
 
 struct Fragment {
     source: Box<str>,
-    prototype: DocumentFragment,
+    prototype: Prototype,
 }
 
 type Cache = SlabLru<(TagKey, u64), Fragment, FastBuildHasher>;
@@ -36,7 +36,9 @@ impl Default for Fragments {
 
 impl Fragments {
     pub(super) fn trim(&self, level: MemoryPressureLevel) {
-        self.0.borrow_mut().trim_to_bytes(level.trim_target_bytes(MAX_BYTES));
+        self.0
+            .borrow_mut()
+            .trim_to_bytes(level.trim_target_bytes(MAX_BYTES));
     }
 
     pub(super) fn write(&self, tag: Option<TagKey>, el: &Element, html: &str) {
@@ -52,9 +54,12 @@ impl Fragments {
             .get_mut(&key)
             .filter(|entry| &*entry.source == html)
             .map(|entry| entry.prototype.clone());
-        if let Some(prototype) = hit {
-            nv_clone_fragment(el, &prototype);
-        } else if let Some(prototype) = nv_parse_fragment(el, html) {
+        if let Some(prototype) = hit
+            && nv_clone_fragment(el, &prototype)
+        {
+            return;
+        }
+        if let Some(prototype) = nv_parse_fragment(el, html) {
             self.0.borrow_mut().insert(
                 key,
                 Fragment {
@@ -72,27 +77,58 @@ impl Fragments {
 // native setter for contexts that depend on ancestors, scripting, a changing encoding
 // attribute, a template's separate content tree, or a Trusted Types conversion policy.
 #[wasm_bindgen(inline_js = r#"
+function canReuse(el) {
+  const doc = el.ownerDocument;
+  return doc.contentType === "text/html" && doc.defaultView &&
+         !doc.defaultView.trustedTypes?.defaultPolicy;
+}
+function mount(el, fragment) {
+  el.replaceChildren(el.ownerDocument.importNode(fragment, true));
+}
 export function nv_parse_fragment(el, html) {
-  if (el.localName === "annotation-xml" || el.localName === "template" ||
+  const doc = el.ownerDocument;
+  if (!canReuse(el) || el.localName === "annotation-xml" || el.localName === "template" ||
       el.localName === "noscript" || el.localName === "form" ||
-      /<(?:form|noscript|script)\b/i.test(html) || globalThis.trustedTypes?.defaultPolicy) {
+      el.localName === "script" || el.localName === "style" ||
+      /<(?:form|noscript|script)\b/i.test(html) ||
+      (doc.compatMode === "BackCompat" && /<table\b/i.test(html))) {
     el.innerHTML = html;
     return;
   }
-  const fragment = el.ownerDocument.createElement("template").content;
+  const fragment = doc.createElement("template").content;
   const context = fragment.ownerDocument.importNode(el, false);
   context.innerHTML = html;
   while (context.firstChild) fragment.appendChild(context.firstChild);
-  nv_clone_fragment(el, fragment);
-  return fragment;
+  mount(el, fragment);
+  return { fragment, name: context.localName, ns: context.namespaceURI, doc };
 }
-export function nv_clone_fragment(el, fragment) {
-  el.replaceChildren(el.ownerDocument.importNode(fragment, true));
+const policyProbes = new WeakMap();
+export function nv_clone_fragment(el, prototype) {
+  // A tag hash is a lookup hint. Verify the actual parser context, including
+  // fallback elements and documents adopted into another realm.
+  const doc = el.ownerDocument;
+  if (prototype.doc !== doc || prototype.name !== el.localName ||
+      prototype.ns !== el.namespaceURI || !canReuse(el)) return false;
+  // A meta CSP can enable Trusted Types even after parsing. There is no
+  // isEnforced API. A detached iframe checks the same TrustedHTML sink group
+  // without parsing a document. A default policy always sees the real setter.
+  if (doc.defaultView.trustedTypes) {
+    let policyProbe = policyProbes.get(doc);
+    if (!policyProbe) policyProbes.set(doc, policyProbe = doc.createElement("iframe"));
+    policyProbe.srcdoc = "";
+  }
+  mount(el, prototype.fragment);
+  return true;
 }
 "#)]
 extern "C" {
-    fn nv_parse_fragment(el: &Element, html: &str) -> Option<DocumentFragment>;
-    fn nv_clone_fragment(el: &Element, fragment: &DocumentFragment);
+    #[derive(Clone)]
+    type Prototype;
+    fn nv_parse_fragment(el: &Element, html: &str) -> Option<Prototype>;
+    fn nv_clone_fragment(el: &Element, prototype: &Prototype) -> bool;
+    #[cfg(test)]
+    #[wasm_bindgen(catch, js_name = nv_clone_fragment)]
+    fn try_clone(el: &Element, prototype: &Prototype) -> Result<bool, JsValue>;
 }
 
 #[cfg(test)]
@@ -130,7 +166,12 @@ mod tests {
             (Some(SVG), "foreignObject", ICON),
             (None, "table", "<tr><td>A &amp; B</td></tr>"),
             (None, "div", "<tr><td>A &amp; B</td></tr>"),
-            (None, "select", "<option>one</option><option selected>two</option>"),
+            (
+                None,
+                "select",
+                "<option>one</option><option selected>two</option>",
+            ),
+            (None, "textarea", "&amp; <strong>text</strong>"),
             (None, "div", "a<!--comment--><i>👋</i>b"),
         ] {
             let tag = Some(shadow.tag_key(ns, name));
@@ -138,11 +179,19 @@ mod tests {
             expected.set_inner_html(html);
             let first = element(ns, name);
             shadow.fragments.write(tag, &first, html);
-            assert!(expected.is_equal_node(Some(&first)), "{name}: {}", first.outer_html());
+            assert!(
+                expected.is_equal_node(Some(&first)),
+                "{name}: {}",
+                first.outer_html()
+            );
             first.set_text_content(Some("edited"));
             let second = element(ns, name);
             shadow.fragments.write(tag, &second, html);
-            assert!(expected.is_equal_node(Some(&second)), "{name}: {}", second.outer_html());
+            assert!(
+                expected.is_equal_node(Some(&second)),
+                "{name}: {}",
+                second.outer_html()
+            );
             if html == ICON {
                 let path = second.first_element_child().unwrap();
                 assert_eq!(
@@ -153,7 +202,7 @@ mod tests {
                 assert_eq!(path.get_attribute("data-note").as_deref(), Some("a & b"));
             }
         }
-        assert_eq!(shadow.fragments.0.borrow().len(), 8);
+        assert_eq!(shadow.fragments.0.borrow().len(), 9);
     }
 
     #[wasm_bindgen_test]
@@ -161,6 +210,8 @@ mod tests {
         let shadow = DomShadow::new(3);
         for (ns, name, html) in [
             (None, "template", "<b>inert</b>"),
+            (None, "script", "let value = '<b>';"),
+            (None, "style", "b::before { content: '<i>' }"),
             (None, "div", "<script>throw 'must stay inert'</script>"),
             (None, "div", "<noscript><b>fallback</b></noscript>"),
             (None, "div", "<form><input></form>"),
@@ -169,10 +220,145 @@ mod tests {
             let el = element(ns, name);
             let expected = element(ns, name);
             expected.set_inner_html(html);
-            shadow.fragments.write(Some(shadow.tag_key(ns, name)), &el, html);
+            shadow
+                .fragments
+                .write(Some(shadow.tag_key(ns, name)), &el, html);
             assert_eq!(el.inner_html(), expected.inner_html());
         }
         assert!(shadow.fragments.0.borrow().is_empty());
+    }
+
+    #[wasm_bindgen(inline_js = r#"
+export function nv_test_frame(quirks) {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  if (quirks) {
+    doc.open();
+    doc.write("<html><head></head><body></body></html>");
+    doc.close();
+    if (doc.compatMode !== "BackCompat") throw new Error("expected quirks mode");
+  }
+  return doc.createElement("div");
+}
+export function nv_test_require_trusted_html(el) {
+  const doc = el.ownerDocument;
+  const meta = doc.createElement("meta");
+  meta.httpEquiv = "Content-Security-Policy";
+  meta.content = "require-trusted-types-for 'script'";
+  doc.head.append(meta);
+}
+export function nv_test_install_policy(el) {
+  const doc = el.ownerDocument;
+  doc.defaultView.trustedTypes.createPolicy("default", {createHTML: () => "<i>filtered</i>"});
+}
+export function nv_test_remove_frame(el) {
+  el.ownerDocument.defaultView.frameElement.remove();
+}
+"#)]
+    extern "C" {
+        fn nv_test_frame(quirks: bool) -> Element;
+        fn nv_test_require_trusted_html(el: &Element);
+        fn nv_test_install_policy(el: &Element);
+        fn nv_test_remove_frame(el: &Element);
+    }
+
+    #[wasm_bindgen_test]
+    fn tables_in_paragraphs_follow_document_quirks_mode() {
+        let shadow = DomShadow::new(1);
+        let el = nv_test_frame(true);
+        let html = "<p>A<table>B<tr><td>D</td></tr></table>";
+        el.set_inner_html(html);
+        let expected = el.inner_html();
+        shadow
+            .fragments
+            .write(Some(shadow.tag_key(None, "div")), &el, html);
+        let result = el.inner_html();
+        nv_test_remove_frame(&el);
+        assert_eq!(result, expected);
+    }
+
+    #[wasm_bindgen_test]
+    fn warm_entry_respects_a_new_policy_in_the_target_realm() {
+        let shadow = DomShadow::new(1);
+        let tag = Some(shadow.tag_key(None, "div"));
+        let el = nv_test_frame(false);
+        let html = "<b>source</b>";
+        shadow.fragments.write(tag, &el, html);
+        assert_eq!(el.inner_html(), html);
+        assert_eq!(shadow.fragments.0.borrow().len(), 1);
+        let key = (tag.unwrap(), xxh64(html.as_bytes(), 0));
+        let prototype = shadow
+            .fragments
+            .0
+            .borrow()
+            .peek(&key)
+            .unwrap()
+            .prototype
+            .clone();
+        nv_test_require_trusted_html(&el);
+        assert!(try_clone(&el, &prototype).is_err());
+        nv_test_install_policy(&el);
+        shadow.fragments.write(tag, &el, html);
+        let result = el.inner_html();
+        nv_test_remove_frame(&el);
+        assert_eq!(result, "<i>filtered</i>");
+    }
+
+    #[wasm_bindgen_test]
+    fn collisions_require_both_equal_source_and_exact_context() {
+        let shadow = DomShadow::new(1);
+        let tag = shadow.tag_key(None, "div");
+        let el = element(None, "div");
+        shadow.fragments.write(Some(tag), &el, ICON);
+        // Force a source collision with another entry under the same key.
+        let key = (tag, xxh64(ICON.as_bytes(), 0));
+        let other = "<b>other</b>";
+        let prototype = nv_parse_fragment(&el, other).unwrap();
+        shadow.fragments.0.borrow_mut().insert(
+            key,
+            Fragment {
+                source: other.into(),
+                prototype,
+            },
+            other.len(),
+        );
+        shadow.fragments.write(Some(tag), &el, ICON);
+        assert_eq!(el.first_element_child().unwrap().local_name(), "path");
+
+        // Force an identical tag key for a different namespace, then a different tag.
+        let svg = element(Some(SVG), "svg");
+        shadow.fragments.write(Some(tag), &svg, ICON);
+        assert_eq!(
+            svg.first_element_child()
+                .unwrap()
+                .namespace_uri()
+                .as_deref(),
+            Some(SVG)
+        );
+        let textarea = element(None, "textarea");
+        shadow.fragments.write(Some(tag), &textarea, ICON);
+        assert!(textarea.first_element_child().is_none());
+    }
+
+    #[wasm_bindgen_test]
+    fn surface_lifetimes_and_pressure_are_independent() {
+        let mut a = DomShadow::new(1);
+        let b = DomShadow::new(1);
+        let el = element(None, "div");
+        for shadow in [&a, &b] {
+            let tag = Some(shadow.tag_key(None, "div"));
+            for c in ["a", "b", "c", "d"] {
+                shadow.fragments.write(tag, &el, &c.repeat(MAX_BYTES / 4));
+            }
+        }
+        a.fragments.trim(MemoryPressureLevel::Moderate);
+        assert_eq!(a.fragments.0.borrow().len(), 2);
+        a.fragments.trim(MemoryPressureLevel::Background);
+        assert_eq!(a.fragments.0.borrow().len(), 1);
+        a.clear();
+        assert!(a.fragments.0.borrow().is_empty());
+        assert_eq!(b.fragments.0.borrow().len(), 4);
     }
 
     #[wasm_bindgen_test]

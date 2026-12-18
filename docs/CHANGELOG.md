@@ -6,7 +6,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Web plugins reuse parsed markup
 
-- Repeated markup such as inline SVG icons now crosses from Wasm to the browser once per cached tag, namespace and source. Each instance gets independent DOM children. Matching server-rendered children keep their identity on hydration.
+- Repeated markup such as inline SVG icons crosses from Wasm to the browser once per cached tag, namespace and source on a surface. Each instance gets independent DOM children. Matching server-rendered children keep their identity on hydration. Context-sensitive markup and Trusted Types default policies use the browser’s native setter.
 - Clearing plugin markup restores the node's current text and retained children even when the child list did not change.
 
 ## Native buttons use the dark palette; host policies read by every listed host

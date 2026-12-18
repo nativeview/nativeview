@@ -24,7 +24,9 @@ uniformly in live DOM commits, SSR, streaming SSR, and hydration.
 
 Plugins can use `WebSystemCommitCtx::set_inner_html` for trusted or sanitized markup.
 The browser backend reuses parsed fragments across matching tags and namespaces on
-the same surface. Each target gets independent children. Matching server-rendered
+the same surface when the parser context and browser policy allow it. Each target
+gets independent children. The backend preserves IDs in your markup, so give each
+instance distinct IDs and update local references. Matching server-rendered
 children stay in place during hydration. Use `clear_inner_html` to return the node's
 text and children to the renderer.
 
