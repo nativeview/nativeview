@@ -89,6 +89,28 @@ CGFloat backing_scale(NvPlatformView *_Nullable view) {
 #endif
 }
 
+void apply_layout_direction(NvPlatformView *_Nullable view, bool is_rtl) {
+  if (view == nil) return;
+#if TARGET_OS_OSX
+  const NSUserInterfaceLayoutDirection dir =
+      is_rtl ? NSUserInterfaceLayoutDirectionRightToLeft : NSUserInterfaceLayoutDirectionLeftToRight;
+  if (view.userInterfaceLayoutDirection != dir) view.userInterfaceLayoutDirection = dir;
+#else
+  const UISemanticContentAttribute attr =
+      is_rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+  if (view.semanticContentAttribute != attr) {
+    view.semanticContentAttribute = attr;
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
+      if (is_rtl) {
+        view.traitOverrides.layoutDirection = UITraitEnvironmentLayoutDirectionRightToLeft;
+      } else if ([view.traitOverrides containsTrait:[UITraitLayoutDirection class]]) {
+        [view.traitOverrides removeTrait:[UITraitLayoutDirection class]];
+      }
+    }
+  }
+#endif
+}
+
 CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
   return [NvAppleTextLayout cachedLayoutForText:text width:limit maxLines:max_lines].size;
 }

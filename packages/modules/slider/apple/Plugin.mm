@@ -83,11 +83,25 @@
   return self;
 }
 
+- (void)setSemanticContentAttribute:(UISemanticContentAttribute)semanticContentAttribute {
+  [super setSemanticContentAttribute:semanticContentAttribute];
+  _slider.semanticContentAttribute =
+      _nvVertical ? UISemanticContentAttributeForceLeftToRight : semanticContentAttribute;
+  [_slider setNeedsLayout];
+}
+
 - (void)setNvVertical:(BOOL)nvVertical {
   if (_nvVertical == nvVertical) return;
   _nvVertical = nvVertical;
   _slider.semanticContentAttribute =
-      nvVertical ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeUnspecified;
+      nvVertical ? UISemanticContentAttributeForceLeftToRight : self.semanticContentAttribute;
+  if (@available(iOS 17.0, tvOS 17.0, *)) {
+    if (nvVertical) {
+      _slider.traitOverrides.layoutDirection = UITraitEnvironmentLayoutDirectionLeftToRight;
+    } else {
+      [_slider.traitOverrides removeTrait:[UITraitLayoutDirection class]];
+    }
+  }
   [self setNeedsLayout];
   [self layoutIfNeeded];
 }

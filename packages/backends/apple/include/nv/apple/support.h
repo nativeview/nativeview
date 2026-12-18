@@ -365,6 +365,8 @@ bool box_shape_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSi
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
+/// Applies resolved RTL/LTR layout direction to a native Apple view (`userInterfaceLayoutDirection` / `semanticContentAttribute`).
+void apply_layout_direction(NvPlatformView *_Nullable view, bool is_rtl);
 /// Clears cached accessibility semantics for `view` (call on unmount/recycle).
 void clear_node_accessibility_cache(NvPlatformView *_Nullable view);
 /// Resets applied accessibility properties back to pristine defaults if any were written, then clears the cache.

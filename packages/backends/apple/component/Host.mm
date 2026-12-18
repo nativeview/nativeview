@@ -547,6 +547,9 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     }
     _reportedSceneFailure = failure;
     if (!guard) { if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns(); return; }
+    // Apply color scheme before reconciling so native controls and popovers see the updated
+    // `overrideUserInterfaceStyle` / `appearance` on the same frame.
+    [self _applyColorScheme:guard->reader().facts().color_scheme()];
     // Hiding a closed overlay moves platform focus: record the focus before the sync.
     focusedBefore = [self _focusedNodeId];
     _reconciling = YES;
@@ -555,7 +558,6 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [_reconciler syncFromScene:guard->reader()];
     _activeScene = nullptr;
     _reconciling = NO;
-    [self _applyColorScheme:guard->reader().facts().color_scheme()];
   }
   ++_syncGeneration;
   [self _settleOverlayFocusFrom:focusedBefore];
@@ -576,13 +578,32 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 }
 #endif
 
-/// Records the app's colour scheme and, on iOS, asks the view controller that owns the root view to
-/// re-query `preferredStatusBarStyle` (UIKit then asks the window's root controller chain).
+/// Records the app's colour scheme, applies the matching interface style to the host root view so
+/// native AppKit/UIKit controls and popovers follow dark/light mode (without overriding the window
+/// traits that `system-env` reads), and on iOS asks the owning view controller to re-query
+/// `preferredStatusBarStyle`.
 - (void)_applyColorScheme:(uint32_t)scheme {
   if (scheme == _colorScheme) return;
   _colorScheme = scheme;
-#if !TARGET_OS_OSX
-  for (UIResponder *r = [_adapter nvHostRootView]; r != nil; r = r.nextResponder) {
+  NvPlatformView *rootView = [_adapter nvHostRootView];
+#if TARGET_OS_OSX
+  if (rootView != nil) {
+    NSAppearance *appearance = nil;
+    if (scheme == NV_COLOR_SCHEME_DARK) {
+      appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    } else if (scheme == NV_COLOR_SCHEME_LIGHT) {
+      appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    }
+    if (rootView.appearance != appearance) rootView.appearance = appearance;
+  }
+#else
+  if (rootView != nil) {
+    UIUserInterfaceStyle style = UIUserInterfaceStyleUnspecified;
+    if (scheme == NV_COLOR_SCHEME_DARK) style = UIUserInterfaceStyleDark;
+    else if (scheme == NV_COLOR_SCHEME_LIGHT) style = UIUserInterfaceStyleLight;
+    if (rootView.overrideUserInterfaceStyle != style) rootView.overrideUserInterfaceStyle = style;
+  }
+  for (UIResponder *r = rootView; r != nil; r = r.nextResponder) {
     if ([r isKindOfClass:[UIViewController class]]) {
       [(UIViewController *)r setNeedsStatusBarAppearanceUpdate];
       break;

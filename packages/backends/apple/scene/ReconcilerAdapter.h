@@ -266,6 +266,7 @@ struct NvAppleAdapter {
       *m.handle = AppleView{
           .view = view, .node_id = m.id, .native_plugin = nv, .batch_mounted = true, .last_subtag = nv->subtag(m.index)};
       chrome_synced_nodes.insert(m.id);
+      apple::apply_layout_direction(view, s.is_rtl(m.index));
       apply_plugin_chrome(*m.handle, chrome.view);
       apply_z_and_place(*m.handle, chrome.view.style.z_index, chrome.geometry);
     }
@@ -327,6 +328,7 @@ struct NvAppleAdapter {
     resolve_style_resources(chrome.view);
     const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
     chrome_synced_nodes.insert(h.node_id);
+    apple::apply_layout_direction(h.view, s.is_rtl(index));
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, chrome.view);
       apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
@@ -339,9 +341,7 @@ struct NvAppleAdapter {
       h.border_radius = chrome.view.style.border_shape_bytes.empty() ? chrome.view.style.border_radius : 0.0f;
       apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
     }
-    if (!from_mount && h.paint_plugin && (h.paint_plugin->watches_typography() || h.paint_plugin->invalidates_on_children())) {
-      extra_paint_dirty.push_back(h.node_id);
-    }
+    if (!from_mount && h.paint_plugin && (h.paint_plugin->watches_typography() || h.paint_plugin->invalidates_on_children())) extra_paint_dirty.push_back(h.node_id);
     note_parent_children_changed(chrome.geometry.parent);
     if (radius_changed && [h.view isKindOfClass:[NvApplePaintHostView class]]) {
       NvApplePaintHostView *pv = (NvApplePaintHostView *)h.view;
