@@ -60,7 +60,7 @@ class LinuxNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
  private:
   NvNotificationsLinuxHost* raw_ = nullptr;
   nv::notifications_detail::PendingEventRing events_;
-  nv::notifications_detail::PermCancelTracker cancel_tracker_;
+  nv::host::CancelTracker cancel_tracker_;
 };
 
 }  // namespace nv::notifications::linux_host

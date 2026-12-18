@@ -254,7 +254,7 @@ class AndroidJavaWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
   }
 
   JavaWebAuthBridge java;
-  nv::web_auth_detail::AuthCancelTracker cancel_tracker;
+  nv::host::CancelTracker cancel_tracker;
 
  private:
   std::mutex pending_mu_;

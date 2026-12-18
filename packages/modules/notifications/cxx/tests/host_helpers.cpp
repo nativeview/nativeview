@@ -1,5 +1,5 @@
 // Portable tests for `host_helpers.hpp`: validation / sanitization parity with `contract.rs`, the
-// `PendingEventRing` sink barrier and backlog replay, and `PermCancelTracker`.
+// `PendingEventRing` sink barrier and backlog replay, and `nv::host::CancelTracker`.
 #undef NDEBUG  // `assert` is the check: keep it in every build type.
 #include <nv/notifications/host_helpers.hpp>
 
@@ -578,8 +578,8 @@ int main() {
   assert(rctx.calls == 1);
   (void)ring.drain();
 
-  // 3. PermCancelTracker active + tombstone + duplicate-id superseding + mark_destroyed.
-  PermCancelTracker tracker;
+  // 3. nv::host::CancelTracker active + tombstone + duplicate-id superseding + mark_destroyed.
+  nv::host::CancelTracker tracker;
   tracker.cancel(77u);
   assert(tracker.register_or_suppress(77u) == nullptr);
   auto tok = tracker.register_or_suppress(88u);
@@ -596,7 +596,7 @@ int main() {
 
   // run_sync_request_permission honors in-flight cancel() triggered during checkPermission (P1-5).
   struct CancellingSyncHost {
-    PermCancelTracker* tr = nullptr;
+    nv::host::CancelTracker* tr = nullptr;
     uint64_t cancel_id = 0u;
     NotificationPermission checkPermission(NvSurfaceToken) {
       if (tr != nullptr) tr->cancel(cancel_id);

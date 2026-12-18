@@ -19,7 +19,7 @@ static_assert(NV_CLIP_APPLE_CODEC == NV_MOD_CODEC, "Apple clipboard CODEC mismat
 namespace {
 
 using nv::clipboard_detail::collect_utf8_bytes;
-using nv::clipboard_detail::throw_if_status_error;
+using nv::host::throw_if_status_error;
 
 struct PasteboardSlice {
   const uint8_t* ptr = nullptr;

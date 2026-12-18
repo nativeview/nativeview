@@ -64,13 +64,13 @@ class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
 
  private:
   NvNotificationsAppleHost* ensure_raw() noexcept;
-  std::shared_ptr<nv::notifications_detail::PermCancelTracker> ensure_cancel_tracker();
+  std::shared_ptr<nv::host::CancelTracker> ensure_cancel_tracker();
 
   std::mutex raw_mu_;
   std::atomic<NvNotificationsAppleHost*> raw_{nullptr};
   bool destroyed_ = false;
   nv::notifications_detail::PendingEventRing events_;
-  std::shared_ptr<nv::notifications_detail::PermCancelTracker> cancel_tracker_;
+  std::shared_ptr<nv::host::CancelTracker> cancel_tracker_;
   /// `request_id` -> core sequence number of in-flight async requests (bounded), for `cancel`.
   std::mutex seq_mu_;
   std::vector<std::pair<uint64_t, uint64_t>> core_seqs_;

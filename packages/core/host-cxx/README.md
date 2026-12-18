@@ -30,6 +30,9 @@ keys, and field specs.
 | `nv/host/demo_counter_app.hpp` | C++20 | Built-in counter demo app (`nv_get_interface`) shared by every native shell and fixture |
 | `tests/support/include/nv/host/testing/scripted_app.hpp` | C++20 (tests) | `ScriptedApp`: a C ABI app whose frames a test writes, recording dispatched events (shared by every host suite) |
 | `tests/support/include/nv/host/testing/loopback_pair_server.hpp` | C++20 (tests) | `LoopbackPairServer`: in-process `ws://` pairing server (handshake, HelloAck, queued `NV02` keyframes) for live paired round trips (POSIX + Winsock) |
+| `nv/host/surface_sessions.hpp` | C++20 | `surface_matches`, the thread-safe `SessionTable<Session, kNotFound>` (`require` / `take_required` throw `NV_MOD_NOT_FOUND`), and `SessionRegistryOps` (close / tear down a surface's sessions) of surface-scoped Direct-FFI modules (video, web view) |
+| `nv/host/session_view.hpp` | C++20 | `SessionViewComponent<Handle, Ctx, Traits>`: the `NativeViewComponent` binding a row's Direct-FFI session to a per-node native container (GTK4 / Qt 6 aliases live in the backends' `session_view.hpp`) |
+| `nv/host/cancel_tracker.hpp` | C++20 | `CancelTracker`: bounded tracker of in-flight and pre-cancelled async requests (tombstones), shared by share, web-auth and notification hosts |
 | `nv/host/jni.hpp` | C++20 (+ `<jni.h>`) | CheckJNI-clean helpers of the generated JNI glue: `throw_java_exception`, strict `direct_buffer_span`, `to_jbyte_array`, and UTF-16 (never Modified UTF-8) `utf8_of` / `java_string` |
 | `nv/host/jni_frame_packer.hpp` | C++20 (+ `<jni.h>`) | Shared `CachedDirectBuffer` and `JniFramePacker` packing validated `(SceneReader, NvSceneView)` frames into the generated `NvJniFrame` layout (`hosts/android-shell` and `NvWidgetsAndroid`) |
 

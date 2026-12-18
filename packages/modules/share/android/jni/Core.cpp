@@ -272,7 +272,7 @@ class AndroidJavaShareHost final : public nv::hybrid::HybridShareHost {
   }
 
   JavaShareBridge java;
-  nv::share_detail::ShareCancelTracker cancel_tracker;
+  nv::host::CancelTracker cancel_tracker;
 
  private:
   std::mutex pending_mu_;

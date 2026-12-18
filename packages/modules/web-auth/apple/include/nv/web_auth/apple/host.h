@@ -34,12 +34,12 @@ class AppleWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
 
  private:
   NvWebAuthAppleHost* ensure_raw() noexcept;
-  std::shared_ptr<nv::web_auth_detail::AuthCancelTracker> ensure_cancel_tracker();
+  std::shared_ptr<nv::host::CancelTracker> ensure_cancel_tracker();
 
   std::mutex mu_;
   std::atomic<NvWebAuthAppleHost*> raw_{nullptr};
   bool destroyed_ = false;
-  std::shared_ptr<nv::web_auth_detail::AuthCancelTracker> cancel_tracker_;
+  std::shared_ptr<nv::host::CancelTracker> cancel_tracker_;
 };
 
 }  // namespace nv::web_auth::apple

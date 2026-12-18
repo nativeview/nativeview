@@ -30,8 +30,7 @@ static_assert(NV_NOTIF_ACTION_TEXT_INPUT ==
 namespace {
 
 using nv::notifications_detail::PendingEventRing;
-using nv::notifications_detail::PermCancelTracker;
-using nv::notifications_detail::throw_if_status_error;
+using nv::host::throw_if_status_error;
 
 NvNotificationsAppleStr slice(std::string_view s) noexcept {
   return NvNotificationsAppleStr{reinterpret_cast<const uint8_t*>(s.data()), s.size()};
@@ -121,7 +120,7 @@ void on_apple_push_message(void* ctx, const NvNotificationsApplePushMessage* msg
 template <typename T>
 struct CallbackState {
   uint64_t request_id = 0u;
-  std::shared_ptr<PermCancelTracker> tracker;
+  std::shared_ptr<nv::host::CancelTracker> tracker;
   std::shared_ptr<std::atomic<bool>> cancelled;
   std::function<void(int32_t, T)> on_done;
 
@@ -135,7 +134,7 @@ struct CallbackState {
 };
 
 template <typename T>
-std::unique_ptr<CallbackState<T>> track(const std::shared_ptr<PermCancelTracker>& tracker,
+std::unique_ptr<CallbackState<T>> track(const std::shared_ptr<nv::host::CancelTracker>& tracker,
                                         uint64_t request_id,
                                         std::function<void(int32_t, T)> on_done) {
   auto flag = tracker->register_or_suppress(request_id);
@@ -166,7 +165,7 @@ AppleNotificationsHost::AppleNotificationsHost() = default;
 AppleNotificationsHost::~AppleNotificationsHost() {
   events_.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   NvNotificationsAppleHost* raw = nullptr;
-  std::shared_ptr<PermCancelTracker> tracker;
+  std::shared_ptr<nv::host::CancelTracker> tracker;
   {
     std::lock_guard<std::mutex> lock(raw_mu_);
     destroyed_ = true;
@@ -198,9 +197,9 @@ NvNotificationsAppleHost* AppleNotificationsHost::ensure_raw() noexcept {
   return created;
 }
 
-std::shared_ptr<PermCancelTracker> AppleNotificationsHost::ensure_cancel_tracker() {
+std::shared_ptr<nv::host::CancelTracker> AppleNotificationsHost::ensure_cancel_tracker() {
   std::lock_guard<std::mutex> lock(raw_mu_);
-  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<PermCancelTracker>();
+  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<nv::host::CancelTracker>();
   return cancel_tracker_;
 }
 

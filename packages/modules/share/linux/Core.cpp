@@ -21,14 +21,13 @@ static_assert(NV_SHARE_LINUX_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 
 namespace {
 
-using nv::share_detail::bytes_or_null;
-using nv::share_detail::ShareCancelTracker;
-using nv::share_detail::throw_if_status_error;
+using nv::host::bytes_or_null;
+using nv::host::throw_if_status_error;
 using nv::share_detail::validate_payload_or_throw;
 
 struct LinuxShareCallbackState {
   uint64_t request_id = 0u;
-  std::shared_ptr<ShareCancelTracker> tracker;
+  std::shared_ptr<nv::host::CancelTracker> tracker;
   std::shared_ptr<std::atomic<bool>> cancelled;
   std::function<void(int32_t, nv::hybrid::ShareResult)> on_done;
 };
@@ -64,7 +63,7 @@ void on_linux_share_done(void* ctx,
 
 }  // namespace
 
-LinuxShareHost::LinuxShareHost() : cancel_tracker_(std::make_shared<ShareCancelTracker>()) {
+LinuxShareHost::LinuxShareHost() : cancel_tracker_(std::make_shared<nv::host::CancelTracker>()) {
   raw_ = nv_share_linux_create();
 }
 

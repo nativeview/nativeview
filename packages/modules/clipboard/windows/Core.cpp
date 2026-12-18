@@ -18,7 +18,7 @@ static_assert(NV_CLIP_WIN_CODEC == NV_MOD_CODEC, "Win32 clipboard CODEC mismatch
 static_assert(sizeof(char16_t) == sizeof(uint16_t), "char16_t must match uint16_t");
 
 using nv::clipboard_detail::collect_utf8_bytes;
-using nv::clipboard_detail::throw_if_status_error;
+using nv::host::throw_if_status_error;
 
 std::vector<char16_t> encode_cf_unicodetext(std::string_view utf8) {
   const uint8_t* ptr = utf8.empty() ? nullptr : reinterpret_cast<const uint8_t*>(utf8.data());

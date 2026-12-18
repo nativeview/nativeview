@@ -88,7 +88,7 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
  private:
   NvNotificationsWinHost* raw_ = nullptr;
   nv::notifications_detail::PendingEventRing events_;
-  nv::notifications_detail::PermCancelTracker cancel_tracker_;
+  nv::host::CancelTracker cancel_tracker_;
   void invalidatePushRegistration();
 
   std::mutex push_thread_mu_;

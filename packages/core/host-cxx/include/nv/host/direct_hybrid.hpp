@@ -51,6 +51,17 @@ class DirectError : public std::runtime_error {
   int32_t code_;
 };
 
+/// Throws `DirectError` for an OS core status other than `NV_MOD_OK` (a non-negative non-OK
+/// status is not an error code a client understands, so it surfaces as `NV_MOD_INTERNAL_ERROR`).
+inline void throw_if_status_error(int32_t rc, const char* context) {
+  if (rc != NV_MOD_OK) throw DirectError(rc < 0 ? rc : NV_MOD_INTERNAL_ERROR, context);
+}
+
+/// `s` as a C `(ptr, len)` byte pointer: `nullptr` for an empty view.
+[[nodiscard]] inline const uint8_t* bytes_or_null(std::string_view s) noexcept {
+  return s.empty() ? nullptr : reinterpret_cast<const uint8_t*>(s.data());
+}
+
 /// Decodes a raw `uint8_t` boolean across FFI, rejecting values `> 1`.
 [[nodiscard]] inline bool decode_bool_abi(uint8_t raw) {
   if (raw > 1u) {

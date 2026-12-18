@@ -30,7 +30,7 @@ class LinuxShareHost final : public nv::hybrid::HybridShareHost {
 
  private:
   NvShareLinuxHost* raw_ = nullptr;
-  std::shared_ptr<nv::share_detail::ShareCancelTracker> cancel_tracker_;
+  std::shared_ptr<nv::host::CancelTracker> cancel_tracker_;
 };
 
 }  // namespace nv::share::linux_host

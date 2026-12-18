@@ -29,7 +29,7 @@ class WindowsShareHost final : public nv::hybrid::HybridShareHost {
 
  private:
   NvShareWinHost* raw_ = nullptr;
-  nv::share_detail::ShareCancelTracker cancel_tracker_;
+  nv::host::CancelTracker cancel_tracker_;
 };
 
 }  // namespace nv::share::windows

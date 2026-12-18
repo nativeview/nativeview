@@ -254,12 +254,6 @@ inline std::optional<std::vector<std::string>> decode_uri_list_utf8(std::span<co
   return out;
 }
 
-inline void throw_if_status_error(int32_t rc, const char* op) {
-  if (rc != NV_MOD_OK) {
-    throw nv::host::DirectError(rc < 0 ? rc : NV_MOD_INTERNAL_ERROR, op);
-  }
-}
-
 /// Bounded FIFO set of pre-cancelled async `request_id` tombstones (max 256 entries).
 class CancelTombstones final {
  public:

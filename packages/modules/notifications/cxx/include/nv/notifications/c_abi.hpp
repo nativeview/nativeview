@@ -180,4 +180,15 @@ class CShowRequest final {
   return rec;
 }
 
+/// `NvNotifCPushMessageCb` that copies each push message into `Sink::push_message` (`ctx` is the
+/// `Sink`); exceptions never cross the C callback boundary.
+template <class Sink>
+void push_message_to(void* ctx, const NvNotifCPushMessage* msg) noexcept {
+  if (ctx == nullptr || msg == nullptr) return;
+  try {
+    static_cast<Sink*>(ctx)->push_message(push_message_record(*msg));
+  } catch (...) {
+  }
+}
+
 }  // namespace nv::notifications_detail

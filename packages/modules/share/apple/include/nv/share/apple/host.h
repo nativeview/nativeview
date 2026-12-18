@@ -32,12 +32,12 @@ class AppleShareHost final : public nv::hybrid::HybridShareHost {
 
  private:
   NvShareAppleHost* ensure_raw() noexcept;
-  std::shared_ptr<nv::share_detail::ShareCancelTracker> ensure_cancel_tracker();
+  std::shared_ptr<nv::host::CancelTracker> ensure_cancel_tracker();
 
   std::mutex mu_;
   std::atomic<NvShareAppleHost*> raw_{nullptr};
   bool destroyed_ = false;
-  std::shared_ptr<nv::share_detail::ShareCancelTracker> cancel_tracker_;
+  std::shared_ptr<nv::host::CancelTracker> cancel_tracker_;
 };
 
 }  // namespace nv::share::apple

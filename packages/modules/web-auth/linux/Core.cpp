@@ -24,45 +24,14 @@ static_assert(NV_WEB_AUTH_LINUX_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 
 namespace {
 
-using nv::web_auth_detail::AuthCancelTracker;
-using nv::web_auth_detail::bytes_or_null;
-using nv::web_auth_detail::throw_if_status_error;
+using nv::host::bytes_or_null;
+using nv::host::throw_if_status_error;
 using nv::web_auth_detail::validate_request;
-
-struct AuthCallbackState {
-  uint64_t request_id = 0u;
-  std::shared_ptr<AuthCancelTracker> tracker;
-  std::shared_ptr<std::atomic<bool>> cancelled;
-  std::function<void(int32_t, nv::hybrid::WebAuthResult)> on_done;
-};
-
-void on_linux_auth_done(void* ctx, int32_t status, uint8_t outcome_raw,
-                        const uint8_t* cb_url, size_t cb_url_len) {
-  if (ctx == nullptr) return;
-  std::unique_ptr<AuthCallbackState> state(static_cast<AuthCallbackState*>(ctx));
-  if (state->tracker->finish_and_check_suppressed(state->request_id, state->cancelled)) {
-    return;
-  }
-  nv::hybrid::WebAuthResult result{};
-  result.outcome = nv::hybrid::is_valid_WebAuthOutcome(outcome_raw)
-                       ? static_cast<nv::hybrid::WebAuthOutcome>(outcome_raw)
-                       : nv::hybrid::WebAuthOutcome::Cancelled;
-  if (status == NV_MOD_OK && result.outcome == nv::hybrid::WebAuthOutcome::Completed &&
-      cb_url != nullptr && cb_url_len > 0u) {
-    result.callbackUrl = std::string(reinterpret_cast<const char*>(cb_url), cb_url_len);
-  }
-  try {
-    if (state->on_done) {
-      state->on_done(status, std::move(result));
-    }
-  } catch (...) {
-  }
-}
 
 }  // namespace
 
 LinuxWebAuthHost::LinuxWebAuthHost()
-    : cancel_tracker_(std::make_shared<AuthCancelTracker>()) {
+    : cancel_tracker_(std::make_shared<nv::host::CancelTracker>()) {
   raw_ = nv_web_auth_linux_create();
 }
 
@@ -91,7 +60,7 @@ void LinuxWebAuthHost::authenticate(
     }
     return;
   }
-  auto state = std::make_unique<AuthCallbackState>();
+  auto state = std::make_unique<nv::web_auth_detail::AuthCallbackState>();
   state->request_id = request_id;
   state->tracker = cancel_tracker_;
   state->cancelled = flag;
@@ -103,7 +72,7 @@ void LinuxWebAuthHost::authenticate(
       bytes_or_null(request.callbackScheme),
       request.callbackScheme.size(),
       request.ephemeralSession ? 1u : 0u,
-      &on_linux_auth_done,
+      &nv::web_auth_detail::on_auth_done,
       state.get());
   if (rc == NV_WEB_AUTH_LINUX_OK) {
     (void)state.release();

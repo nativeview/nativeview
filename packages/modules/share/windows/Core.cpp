@@ -18,8 +18,8 @@ static_assert(NV_SHARE_WIN_IO_ERROR == NV_MOD_IO_ERROR, "Windows share IO_ERROR 
 static_assert(NV_SHARE_WIN_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
               "Windows share INTERNAL_ERROR mismatch");
 
-using nv::share_detail::bytes_or_null;
-using nv::share_detail::throw_if_status_error;
+using nv::host::bytes_or_null;
+using nv::host::throw_if_status_error;
 using nv::share_detail::validate_payload_or_throw;
 
 WindowsShareHost::WindowsShareHost() {

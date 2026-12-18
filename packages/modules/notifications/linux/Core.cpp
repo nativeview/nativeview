@@ -26,11 +26,10 @@ static_assert(NV_NOTIFICATIONS_LINUX_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 
 namespace {
 
-using nv::notifications_detail::bytes_or_null;
+using nv::host::bytes_or_null;
 using nv::notifications_detail::CShowRequest;
 using nv::notifications_detail::PendingEventRing;
-using nv::notifications_detail::PermCancelTracker;
-using nv::notifications_detail::throw_if_status_error;
+using nv::host::throw_if_status_error;
 using nv::notifications_detail::validate_id;
 using nv::notifications_detail::view;
 
@@ -50,15 +49,6 @@ void on_event(void* ctx, const NvNotifCEvent* ev) {
   }
 }
 
-void on_push_message(void* ctx, const NvNotifCPushMessage* msg) {
-  if (ctx == nullptr || msg == nullptr) return;
-  try {
-    static_cast<PendingEventRing*>(ctx)->push_message(
-        nv::notifications_detail::push_message_record(*msg));
-  } catch (...) {
-  }
-}
-
 void on_push_endpoint(void* ctx, int32_t status, const uint8_t* endpoint, size_t len) {
   if (ctx == nullptr || status != NV_MOD_OK || endpoint == nullptr || len == 0u) return;
   try {
@@ -70,7 +60,7 @@ void on_push_endpoint(void* ctx, int32_t status, const uint8_t* endpoint, size_t
 /// Heap state of one async push request; freed by the C completion callback.
 template <class Done>
 struct PushRequest {
-  PermCancelTracker* tracker;
+  nv::host::CancelTracker* tracker;
   uint64_t request_id;
   std::shared_ptr<std::atomic<bool>> flag;
   Done on_done;
@@ -104,7 +94,9 @@ void on_unregister_done(void* ctx, int32_t status, const uint8_t*, size_t) {
 }  // namespace
 
 LinuxNotificationsHost::LinuxNotificationsHost() {
-  const NvNotifCHostCallbacks cbs{&events_, &on_event, &on_push_message, &on_push_endpoint};
+  const NvNotifCHostCallbacks cbs{&events_, &on_event,
+                                  &nv::notifications_detail::push_message_to<PendingEventRing>,
+                                  &on_push_endpoint};
   raw_ = nv_notifications_linux_create(&cbs);
 }
 

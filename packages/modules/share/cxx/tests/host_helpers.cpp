@@ -37,7 +37,7 @@ void test_payload_validation() {
 }
 
 void test_cancel_tracker() {
-  nv::share_detail::ShareCancelTracker tracker;
+  nv::host::CancelTracker tracker;
   tracker.cancel(42u);
   assert(tracker.register_or_suppress(42u) == nullptr);
 

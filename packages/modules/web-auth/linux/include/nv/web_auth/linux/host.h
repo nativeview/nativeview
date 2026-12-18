@@ -32,7 +32,7 @@ class LinuxWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
 
  private:
   NvWebAuthLinuxHost* raw_ = nullptr;
-  std::shared_ptr<nv::web_auth_detail::AuthCancelTracker> cancel_tracker_;
+  std::shared_ptr<nv::host::CancelTracker> cancel_tracker_;
 };
 
 }  // namespace nv::web_auth::linux_host

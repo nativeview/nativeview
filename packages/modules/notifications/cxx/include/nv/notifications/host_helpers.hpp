@@ -1,5 +1,6 @@
 #pragma once
 
+#include <nv/host/cancel_tracker.hpp>
 #include <nv/notifications/NotificationsHybridSpec.generated.hpp>
 #include <nv/notifications/nv_notifications_policy.generated.h>
 #include <nv/notifications/validation.h>
@@ -25,16 +26,6 @@
 
 namespace nv::notifications_detail {
 
-inline void throw_if_status_error(int32_t rc, const char* context) {
-  if (rc != NV_MOD_OK) {
-    throw nv::host::DirectError(rc, context);
-  }
-}
-
-[[nodiscard]] inline const uint8_t* bytes_or_null(std::string_view s) noexcept {
-  return s.empty() ? nullptr : reinterpret_cast<const uint8_t*>(s.data());
-}
-
 using PendingList = std::vector<nv::hybrid::PendingNotificationInfo>;
 
 /// Appends the entry `make()` builds to the `PendingList` behind a C `list_pending` callback's
@@ -59,25 +50,25 @@ inline void require_valid(bool ok, const char* message) {
 
 inline void validate_id(std::string_view id) {
   require_valid(
-      nv_notif_validate_id(bytes_or_null(id), id.size()) != 0,
+      nv_notif_validate_id(host::bytes_or_null(id), id.size()) != 0,
       "notification id must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
 }
 
 inline void validate_tag(std::string_view tag) {
   require_valid(
-      nv_notif_validate_tag(bytes_or_null(tag), tag.size()) != 0,
+      nv_notif_validate_tag(host::bytes_or_null(tag), tag.size()) != 0,
       "notification tag must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
 }
 
 inline void validate_channel_id(std::string_view id) {
   require_valid(
-      nv_notif_validate_channel_id(bytes_or_null(id), id.size()) != 0,
+      nv_notif_validate_channel_id(host::bytes_or_null(id), id.size()) != 0,
       "notification channel id must be 1..=64 valid UTF-8 bytes without whitespace/control/bidi");
 }
 
 [[nodiscard]] inline bool is_valid_text(std::string_view text, size_t max_bytes,
                                         bool require_visible) noexcept {
-  return nv_notif_validate_text(bytes_or_null(text), text.size(), max_bytes,
+  return nv_notif_validate_text(host::bytes_or_null(text), text.size(), max_bytes,
                                 require_visible ? 1 : 0) != 0;
 }
 
@@ -108,7 +99,7 @@ inline void validate_trigger(const nv::hybrid::NotificationTrigger& trigger) {
   std::string out(input.size(), '\0');
   size_t out_len = 0u;
   if (!nv_notif_sanitize_single_line(
-          bytes_or_null(input), input.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
+          host::bytes_or_null(input), input.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
           &out_len)) {
     throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid UTF-8 notification text");
   }
@@ -120,7 +111,7 @@ inline void validate_trigger(const nv::hybrid::NotificationTrigger& trigger) {
   std::string out(input.size(), '\0');
   size_t out_len = 0u;
   if (!nv_notif_sanitize_body(
-          bytes_or_null(input), input.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
+          host::bytes_or_null(input), input.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
           &out_len)) {
     throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid UTF-8 notification body");
   }
@@ -133,7 +124,7 @@ inline void validate_trigger(const nv::hybrid::NotificationTrigger& trigger) {
     const std::optional<std::string>& input) {
   if (!input.has_value()) return std::nullopt;
   std::string clean = sanitize_single_line_str(*input);
-  if (!nv_notif_has_visible_content(bytes_or_null(clean), clean.size())) return std::nullopt;
+  if (!nv_notif_has_visible_content(host::bytes_or_null(clean), clean.size())) return std::nullopt;
   return clean;
 }
 
@@ -149,7 +140,7 @@ struct ActionSlicePack {
     ActionSlicePack out{};
     out.count = actions.size();
     for (size_t i = 0u; i < out.count; ++i) {
-      out.ptrs[i] = bytes_or_null(actions[i].label);
+      out.ptrs[i] = host::bytes_or_null(actions[i].label);
       out.lens[i] = actions[i].label.size();
     }
     return out;
@@ -160,7 +151,7 @@ struct ActionSlicePack {
 /// its sanitized copy with blank placeholder/submit label normalized to `nullopt`.
 [[nodiscard]] inline nv::hybrid::NotificationAction sanitize_action(
     const nv::hybrid::NotificationAction& action) {
-  require_valid(nv_notif_validate_action_id(bytes_or_null(action.id), action.id.size()) != 0,
+  require_valid(nv_notif_validate_action_id(host::bytes_or_null(action.id), action.id.size()) != 0,
                 "invalid notification action id");
   require_valid(is_valid_text(action.label, NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, true),
                 "invalid notification action label");
@@ -180,10 +171,10 @@ struct ActionSlicePack {
 }
 
 inline void validate_attachment(const nv::hybrid::NotificationAttachment& att) {
-  require_valid(nv_notif_validate_attachment_uri(bytes_or_null(att.uri), att.uri.size()) != 0,
+  require_valid(nv_notif_validate_attachment_uri(host::bytes_or_null(att.uri), att.uri.size()) != 0,
                 "attachment uri must be a non-empty file://, asset://, or https:// URI");
   require_valid(!att.mimeType.has_value() ||
-                    nv_notif_validate_mime_type(bytes_or_null(*att.mimeType),
+                    nv_notif_validate_mime_type(host::bytes_or_null(*att.mimeType),
                                                 att.mimeType->size()) != 0,
                 "invalid notification attachment mimeType");
 }
@@ -196,8 +187,8 @@ inline void validate_attachment(const nv::hybrid::NotificationAttachment& att) {
   std::vector<nv::hybrid::NotificationDataEntry> out;
   out.reserve(entries.size());
   for (const auto& entry : entries) {
-    require_valid(nv_notif_validate_data_entry(bytes_or_null(entry.key), entry.key.size(),
-                                               bytes_or_null(entry.value), entry.value.size()) != 0,
+    require_valid(nv_notif_validate_data_entry(host::bytes_or_null(entry.key), entry.key.size(),
+                                               host::bytes_or_null(entry.value), entry.value.size()) != 0,
                   "invalid notification data entry");
     out.push_back({entry.key, sanitize_body_str(entry.value)});
   }
@@ -236,7 +227,7 @@ struct SanitizedShowRequest {
   if (request.tag.has_value()) validate_tag(*request.tag);
   if (request.channelId.has_value()) validate_channel_id(*request.channelId);
   require_valid(!request.url.has_value() ||
-                    nv_notif_validate_url(bytes_or_null(*request.url), request.url->size()) != 0,
+                    nv_notif_validate_url(host::bytes_or_null(*request.url), request.url->size()) != 0,
                 "notification url must be a non-empty URI without control characters, edge "
                 "whitespace, or javascript:/vbscript:/data: schemes");
   if (request.trigger.has_value()) validate_trigger(*request.trigger);
@@ -291,11 +282,11 @@ struct SanitizedShowRequest {
 /// Mirrors Rust `validate_push_register_config` (VAPID key and Service Worker path).
 inline void validate_push_register_config(const nv::hybrid::PushRegisterConfig& config) {
   require_valid(!config.vapidPublicKey.has_value() ||
-                    nv_notif_validate_push_key(bytes_or_null(*config.vapidPublicKey),
+                    nv_notif_validate_push_key(host::bytes_or_null(*config.vapidPublicKey),
                                                config.vapidPublicKey->size()) != 0,
                 "invalid push VAPID public key");
   require_valid(!config.serviceWorkerPath.has_value() ||
-                    nv_notif_validate_uri(bytes_or_null(*config.serviceWorkerPath),
+                    nv_notif_validate_uri(host::bytes_or_null(*config.serviceWorkerPath),
                                           config.serviceWorkerPath->size(),
                                           (size_t)NV_MAX_NOTIFICATION_URL_BYTES) != 0,
                 "invalid push service worker path");
@@ -372,7 +363,7 @@ class PendingEventRing final {
   /// `foreground`; out-of-range action indices are dropped; body clicks are always `foreground`),
   /// queues it for `drain()`, and emits it.
   void push_record(nv::hybrid::NotificationEventRecord rec) noexcept {
-    if (!nv_notif_validate_id(bytes_or_null(rec.id), rec.id.size())) return;
+    if (!nv_notif_validate_id(host::bytes_or_null(rec.id), rec.id.size())) return;
     try {
       if (rec.kind == nv::hybrid::NotificationEventKind::Dismissed) {
         rec.actionId.reset();
@@ -392,7 +383,7 @@ class PendingEventRing final {
       // Mirrors `queues.rs`: replies only on `Replied`, validated, then control/Bidi-stripped.
       if (rec.kind != nv::hybrid::NotificationEventKind::Replied ||
           (rec.replyText.has_value() &&
-           !nv_notif_validate_reply(bytes_or_null(*rec.replyText), rec.replyText->size()))) {
+           !nv_notif_validate_reply(host::bytes_or_null(*rec.replyText), rec.replyText->size()))) {
         rec.replyText.reset();
       }
       if (rec.replyText.has_value()) rec.replyText = sanitize_body_str(*rec.replyText);
@@ -408,7 +399,7 @@ class PendingEventRing final {
   /// Queues a remote push for `drain_push()` and emits `push_received`. Title and body are
   /// sanitized like notification text and must fit the title/body caps.
   void push_message(nv::hybrid::PushMessageRecord msg) noexcept {
-    if (!nv_notif_validate_id(bytes_or_null(msg.id), msg.id.size())) return;
+    if (!nv_notif_validate_id(host::bytes_or_null(msg.id), msg.id.size())) return;
     try {
       if ((msg.title.has_value() && !is_valid_text(*msg.title, NV_MAX_NOTIFICATION_TITLE_BYTES, false)) ||
           (msg.body.has_value() && !is_valid_text(*msg.body, NV_MAX_NOTIFICATION_BODY_BYTES, false))) {
@@ -545,79 +536,13 @@ class PendingEventRing final {
   std::optional<nv::hybrid::PushRegistration> registration_;
 };
 
-/// Bounded cancellation tracker for in-flight and pre-cancelled `requestPermission` calls.
-class PermCancelTracker final {
- public:
-  static constexpr size_t kMaxTombstones = 256u;
-
-  /// Registers `request_id` and returns a cancellation token, or `nullptr` if already cancelled or
-  /// the host is being destroyed. Superseding a duplicate active `request_id` cancels the prior token.
-  [[nodiscard]] std::shared_ptr<std::atomic<bool>> register_or_suppress(uint64_t request_id) {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (destroyed_) return nullptr;
-    if (tombstones_.erase(request_id) > 0u) return nullptr;
-    if (auto existing = active_.find(request_id); existing != active_.end()) {
-      existing->second->store(true, std::memory_order_release);
-    }
-    auto flag = std::make_shared<std::atomic<bool>>(false);
-    active_[request_id] = flag;
-    return flag;
-  }
-
-  /// Removes an active request token on completion and returns `true` if suppressed.
-  [[nodiscard]] bool finish_and_check_suppressed(uint64_t request_id,
-                                                 const std::shared_ptr<std::atomic<bool>>& flag) {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = active_.find(request_id);
-    if (it != active_.end() && it->second == flag) {
-      active_.erase(it);
-    }
-    return destroyed_ || (flag != nullptr && flag->load(std::memory_order_acquire));
-  }
-
-  void cancel(uint64_t request_id) {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = active_.find(request_id);
-    if (it != active_.end()) {
-      it->second->store(true, std::memory_order_release);
-      active_.erase(it);
-      return;
-    }
-    if (tombstones_.insert(request_id).second) {
-      tombstone_order_.push_back(request_id);
-      if (tombstone_order_.size() > kMaxTombstones) {
-        tombstones_.erase(tombstone_order_.front());
-        tombstone_order_.pop_front();
-      }
-    }
-  }
-
-  void mark_destroyed() {
-    std::lock_guard<std::mutex> lock(mu_);
-    destroyed_ = true;
-    for (auto& [_, flag] : active_) {
-      flag->store(true, std::memory_order_release);
-    }
-    active_.clear();
-    tombstones_.clear();
-    tombstone_order_.clear();
-  }
-
- private:
-  std::mutex mu_;
-  bool destroyed_ = false;
-  std::unordered_map<uint64_t, std::shared_ptr<std::atomic<bool>>> active_;
-  std::unordered_set<uint64_t> tombstones_;
-  std::deque<uint64_t> tombstone_order_;
-};
-
 /// Shared synchronous permission-request helper for OS backends whose permission check is sync.
 /// Registers `request_id` before invoking `checkPermission` so an in-flight `cancel()` suppresses
 /// `on_done`.
 template <typename Host>
 inline void run_sync_request_permission(
     Host& host,
-    PermCancelTracker& tracker,
+    nv::host::CancelTracker& tracker,
     NvSurfaceToken surface,
     uint64_t request_id,
     std::function<void(int32_t, nv::hybrid::NotificationPermission)> on_done) {

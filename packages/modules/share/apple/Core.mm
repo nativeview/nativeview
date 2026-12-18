@@ -21,14 +21,13 @@ static_assert(NV_SHARE_APPLE_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 
 namespace {
 
-using nv::share_detail::bytes_or_null;
-using nv::share_detail::ShareCancelTracker;
-using nv::share_detail::throw_if_status_error;
+using nv::host::bytes_or_null;
+using nv::host::throw_if_status_error;
 using nv::share_detail::validate_payload_or_throw;
 
 struct ShareCallbackState {
   uint64_t request_id = 0u;
-  std::shared_ptr<ShareCancelTracker> tracker;
+  std::shared_ptr<nv::host::CancelTracker> tracker;
   std::shared_ptr<std::atomic<bool>> cancelled;
   std::function<void(int32_t, nv::hybrid::ShareResult)> on_done;
 };
@@ -68,7 +67,7 @@ AppleShareHost::AppleShareHost() = default;
 
 AppleShareHost::~AppleShareHost() {
   NvShareAppleHost* raw = nullptr;
-  std::shared_ptr<ShareCancelTracker> tracker;
+  std::shared_ptr<nv::host::CancelTracker> tracker;
   {
     std::lock_guard<std::mutex> lock(mu_);
     destroyed_ = true;
@@ -93,9 +92,9 @@ NvShareAppleHost* AppleShareHost::ensure_raw() noexcept {
   return created;
 }
 
-std::shared_ptr<ShareCancelTracker> AppleShareHost::ensure_cancel_tracker() {
+std::shared_ptr<nv::host::CancelTracker> AppleShareHost::ensure_cancel_tracker() {
   std::lock_guard<std::mutex> lock(mu_);
-  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<ShareCancelTracker>();
+  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<nv::host::CancelTracker>();
   return cancel_tracker_;
 }
 

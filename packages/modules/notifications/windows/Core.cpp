@@ -9,10 +9,10 @@ namespace nv::notifications::windows {
 
 namespace {
 
-using nv::notifications_detail::bytes_or_null;
+using nv::host::bytes_or_null;
 using nv::notifications_detail::PendingEventRing;
 using nv::notifications_detail::sanitize_show_request;
-using nv::notifications_detail::throw_if_status_error;
+using nv::host::throw_if_status_error;
 using nv::notifications_detail::validate_id;
 
 std::string to_string(NvNotificationsWinStr s) {
@@ -49,20 +49,11 @@ void on_win_event(void* ctx, const NvNotificationsWinEvent* ev) {
   }
 }
 
-void on_win_push(void* ctx, const NvNotifCPushMessage* msg) {
-  if (ctx == nullptr || msg == nullptr) return;
-  try {
-    static_cast<PendingEventRing*>(ctx)->push_message(
-        nv::notifications_detail::push_message_record(*msg));
-  } catch (...) {
-    // Never propagate C++ exceptions across the C callback boundary.
-  }
-}
-
 }  // namespace
 
 WindowsNotificationsHost::WindowsNotificationsHost() {
-  raw_ = nv_notifications_win_create(&on_win_event, &on_win_push, &events_);
+  raw_ = nv_notifications_win_create(
+      &on_win_event, &nv::notifications_detail::push_message_to<PendingEventRing>, &events_);
 }
 
 WindowsNotificationsHost::~WindowsNotificationsHost() {
