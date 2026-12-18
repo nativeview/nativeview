@@ -114,6 +114,25 @@ Auditing `packages/core/hybrid-spec` and `packages/core/codegen` shows that `bin
 | **EXT-5** | **Tagged unions (`#[nv_hybrid_tagged_enum]`)** *(optional, high ergonomic value)* | Only C-like integer `#[nv_hybrid_enum]` and flat `#[nv_hybrid_struct]` exist (no payload-bearing sum types). Without `EXT-5`, small sum types flatten to `(kind_enum, optional_fields...)` and deep ASTs (`mdx`) use flat node arenas or CBOR bytes. With `EXT-5`, targets emit Swift `enum`, Kotlin/Dart `sealed class`, C++ `std::variant`, TS discriminated union. | `mdx`, `sync`, `i18n`, `shortcuts`, `tv`, `motion` |
 | **EXT-6** | **Callbacks as events / two-phase commands (policy pattern, no sync re-entrant FFI closures)** | `HybridType` intentionally has no caller-closure parameters. Replace Rust callbacks with: (1) push `#[event]` for wake/change listeners (`WakeCallback`, `UiWakeCb`), (2) data allowlists for pure predicates (`allowed_edge_kinds: Vec<u32>` in `graph-layout`), (3) built-in `nativeview-http`/wire transport for `query`, and (4) declarative rules or two-phase `prepare`/`commit` for `router` guards. | `graph-layout`, `query`, `router`, `sync`, `document-extract` |
 
+### 3.1 EXT-6 Pattern: Expressing Rust Callbacks Across FFI Without Re-Entrant Closures
+
+`HybridType` intentionally excludes synchronous foreign closure parameters (`Fn` / `FnMut` across C ABI, JNI, Dart FFI, and WASM). Re-entrant foreign callbacks across language boundaries invite deadlocks (Rust lock held while re-entering a foreign runtime), GC/isolate affinity violations (Dart isolate / JVM thread attachment), and unwind hazards.
+
+When a Rust crate's native API accepts a closure or trait callback, Phase 5 specs replace it using one of four composable patterns:
+
+1. **Change / wake callbacks → Push `#[event]` (EXT-3):**
+   - *Rust API*: `set_wake_callback(cb: Arc<dyn Fn() + Send + Sync>)` (`query`, `sync`, `router`).
+   - *Spec pattern*: Declare `#[event]` (or `#[event(retained)]` when late subscribers need the latest snapshot) on the `#[nv_hybrid_module]` trait. The Rust service emits typed frames via `nativeview_abi::rust_module_event_sink()` into `DirectEventHub` (native) or `DirectWasmHost` (WASM), reaching Swift `AsyncSequence`, Kotlin `Flow`, Dart `Stream`, TS `AsyncIterable`, and C++ RAII `EventSubscription`.
+2. **Pure filter / predicate callbacks → Declarative data parameters:**
+   - *Rust API*: `shortest_path(..., allow_edge: impl Fn(EdgeIndex, EdgeKind) -> bool)` (`graph-layout`).
+   - *Spec pattern*: Pass a serializable filter value instead of a closure (e.g., `allowed_edge_kinds: Vec<u32>` where empty means allow all, or a tagged-union filter expression via EXT-5). Zero cross-FFI round-trips per element.
+3. **Pluggable I/O / provider traits → Built-in engine service + config struct:**
+   - *Rust API*: `QueryClient<T: Transport>` (`query`), `extract_bytes_with_ocr(..., ocr: &dyn DocumentOcrBackend)` (`document-extract`).
+   - *Spec pattern*: Bind the engine's standard platform implementation inside Rust (`nativeview-http` configured from `QueryClientConfig`, or default OS OCR in `document-extract`), plus optional explicit-bytes escape hatches (`ingest_sync_frame` / `pop_sync_outbound` in `sync`) when foreign hosts drive custom transports.
+4. **Synchronous decision / guard callbacks → Declarative rules or two-phase `prepare`/`commit`:**
+   - *Rust API*: `add_navigation_guard(guard: impl Fn(&Route) -> GuardDecision)` (`router`).
+   - *Spec pattern*: Either register declarative redirect/block rules up front in Rust, or split the transition into two non-re-entrant calls: `prepare_navigation(handle, target) -> PendingNavigation` (foreign caller inspects and decides in its own language) followed by `commit_navigation(handle, pending_id)` / `cancel_navigation(handle, pending_id)`.
+
 ---
 
 ## 4. Proposed Spec Surfaces for Every `(b)` Crate (15 total)

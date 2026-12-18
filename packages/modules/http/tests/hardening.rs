@@ -404,8 +404,10 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
     // 2. Wire cancel (`method_id == 0`, 8-byte LE cancel_id) cancels an in-flight request,
     //    and invalid payload length returns TransportError::Invalid.
     let (bad_cancel_tx, bad_cancel_rx) = mpsc::channel();
+    let mut engine_ref = &*engine;
     dispatch_http_wire_async(
-        &*engine,
+        &mut engine_ref,
+        1,
         0,
         &[1, 2, 3],
         Box::new(move |r| {
@@ -436,7 +438,8 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
 
     let (wire_ok_tx, wire_ok_rx) = mpsc::channel();
     dispatch_http_wire_async(
-        &*engine,
+        &mut engine_ref,
+        2,
         0,
         &cancel_id.to_le_bytes(),
         Box::new(move |r| {

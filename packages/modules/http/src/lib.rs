@@ -94,7 +94,8 @@ pub use devtools::{
     DevToolsHttpClient, HttpDevToolsRecorder, HttpFaultConfig, HttpTraceEntry, HttpTraceInput,
     http_devtools_plugin,
 };
-pub use direct::{DirectHttpEngine, HttpAsyncBackend, HttpDoneFn, dispatch_http_wire_async};
+pub use direct::{DirectHttpEngine, HttpAsyncBackend, HttpDoneFn};
+pub use spec::wire::dispatch_http_wire_async;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_service::{
     http_runtime_service_with_config, http_runtime_service_with_engine, http_service_config,

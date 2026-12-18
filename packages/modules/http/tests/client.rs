@@ -375,8 +375,11 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
         }
     });
 
-    // 1. DirectHttpEngine + WireHttpClient round-trip through dispatch_http_wire_async.
-    struct DirectWireTransport(Arc<DirectHttpEngine>);
+    // 1. DirectHttpEngine + WireHttpClient round-trip through generated dispatch_http_wire_async.
+    struct DirectWireTransport {
+        engine: Arc<DirectHttpEngine>,
+        next_id: std::sync::atomic::AtomicU64,
+    }
     impl ByteTransport for DirectWireTransport {
         fn call_sync(
             &self,
@@ -388,7 +391,9 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
             Err(TransportError::Unsupported)
         }
         fn call_async(&self, _s: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-            let _ = dispatch_http_wire_async(&*self.0, method_id, req, on_done);
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut engine_ref = &*self.engine;
+            dispatch_http_wire_async(&mut engine_ref, id, method_id, req, on_done);
         }
         fn call_async_cancellable(
             &self,
@@ -397,17 +402,23 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
             req: &[u8],
             on_done: TransportDoneFn,
         ) -> Option<u64> {
-            dispatch_http_wire_async(&*self.0, method_id, req, on_done)
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut engine_ref = &*self.engine;
+            dispatch_http_wire_async(&mut engine_ref, id, method_id, req, on_done);
+            Some(id)
         }
         fn cancel_async(&self, call_id: u64) {
-            self.0.cancel(call_id);
+            self.engine.cancel(call_id);
         }
     }
 
     let engine = Arc::new(DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(
         SsrfPolicy::AllowLoopback,
     )));
-    let wire_client = WireHttpClient::new(DirectWireTransport(Arc::clone(&engine)));
+    let wire_client = WireHttpClient::new(DirectWireTransport {
+        engine: Arc::clone(&engine),
+        next_id: std::sync::atomic::AtomicU64::new(1),
+    });
 
     let (tx, rx) = mpsc::channel();
     wire_client.send(

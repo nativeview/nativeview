@@ -1,5 +1,6 @@
-//! Asynchronous [`HttpAsyncBackend`] trait, wire dispatcher ([`dispatch_http_wire_async`]),
-//! [`WireHttpClient`] adapter, and bounded-pool [`DirectHttpEngine`] (`impl = "rust"`).
+//! Asynchronous [`HttpAsyncBackend`] trait, [`WireHttpClient`] adapter, and bounded-pool
+//! [`DirectHttpEngine`] (`impl = "rust"`). Wire dispatch is generated in
+//! [`crate::spec::wire::dispatch_http_wire_async`].
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, VecDeque};
@@ -11,11 +12,11 @@ use std::sync::{Condvar, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread::{self, JoinHandle};
 
-use nativeview_abi::codec::{ByteTransport, NvDecode, NvEncode, TransportDoneFn, TransportError};
+use nativeview_abi::codec::ByteTransport;
 use nativeview_abi::NvModStatus;
 
 use crate::spec::wire::WireHttpClient;
-use crate::spec::{HttpHybrid, HttpRequest, HttpResponse, NV_MOD_HTTP_METHOD_SEND};
+use crate::spec::{HttpHybrid, HttpRequest, HttpResponse};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::client::HttpClient;
 #[cfg(not(target_arch = "wasm32"))]
@@ -60,50 +61,6 @@ impl<T: ByteTransport> HttpAsyncBackend for WireHttpClient<T> {
     fn cancel(&self, request_id: u64) {
         self.transport().cancel_async(request_id);
     }
-}
-
-/// Decodes a `NV_MOD_HTTP_METHOD_SEND` wire request or wire cancel sentinel (`method_id == 0`,
-/// 8-byte little-endian `cancel_id`) and dispatches it to `backend`.
-pub fn dispatch_http_wire_async<B: HttpAsyncBackend + ?Sized>(
-    backend: &B,
-    method_id: u32,
-    req: &[u8],
-    on_done: TransportDoneFn,
-) -> Option<u64> {
-    if method_id == 0 {
-        let Ok(bytes): Result<[u8; 8], _> = req.try_into() else {
-            on_done(Err(TransportError::Invalid(
-                "HTTP wire cancel payload must be an 8-byte little-endian request_id".into(),
-            )));
-            return None;
-        };
-        let cancel_id = u64::from_le_bytes(bytes);
-        backend.cancel(cancel_id);
-        on_done(Ok(&[]));
-        return None;
-    }
-    if method_id != NV_MOD_HTTP_METHOD_SEND {
-        on_done(Err(TransportError::Unsupported));
-        return None;
-    }
-    let decoded = match HttpRequest::decode_exact(req) {
-        Ok(r) => r,
-        Err(e) => {
-            on_done(Err(TransportError::Codec(e)));
-            return None;
-        }
-    };
-    backend.send(
-        decoded,
-        Box::new(move |res: Result<HttpResponse, NvModStatus>| {
-            nativeview_abi::wire_dispatch_async_reply(
-                res,
-                on_done,
-                TransportError::from,
-                |ok, w| NvEncode::encode(&ok, w),
-            );
-        }),
-    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -418,6 +375,22 @@ impl HttpHybrid for DirectHttpEngine {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl HttpHybrid for &DirectHttpEngine {
+    fn send(
+        &mut self,
+        request_id: u64,
+        req: HttpRequest,
+        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
+    ) {
+        let _ = self.enqueue(request_id, req, Box::new(on_done));
+    }
+
+    fn send_cancel(&mut self, request_id: u64) {
+        self.cancel_request(request_id);
+    }
+}
+
 /// On `wasm32`, Direct-FFI HTTP requests are served via [`WireHttpClient`] (WASM guest host bridge)
 /// or the browser fetch leaf (`nativeview-http-browser`); [`DirectHttpEngine`] fails cleanly with
 /// [`NvModStatus::Unsupported`].
@@ -450,6 +423,18 @@ impl HttpAsyncBackend for DirectHttpEngine {
 
 #[cfg(target_arch = "wasm32")]
 impl HttpHybrid for DirectHttpEngine {
+    fn send(
+        &mut self,
+        _request_id: u64,
+        _req: HttpRequest,
+        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
+    ) {
+        on_done(Err(NvModStatus::Unsupported));
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl HttpHybrid for &DirectHttpEngine {
     fn send(
         &mut self,
         _request_id: u64,

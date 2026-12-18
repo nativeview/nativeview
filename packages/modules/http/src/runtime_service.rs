@@ -6,17 +6,15 @@
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::codec::{NvDecode, NvEncode, TransportError};
 use nativeview_abi::{
     dispatch_rust_async_wire, InterfaceId, NvAsyncBytesDone, NvModStatus, RustServiceHandle,
     RustServiceOps, SurfaceToken,
 };
 
 use crate::client::{HttpClient, HttpClientConfig};
-use crate::direct::{DirectHttpEngine, HttpAsyncBackend};
-use crate::spec::{
-    HttpRequest, NV_MOD_HTTP_METHOD_SEND, NV_MOD_HTTP_SCHEMA_HASH, NV_MOD_HTTP_SERVICE_ID,
-};
+use crate::direct::DirectHttpEngine;
+use crate::spec::wire::dispatch_http_wire_async;
+use crate::spec::{NV_MOD_HTTP_SCHEMA_HASH, NV_MOD_HTTP_SERVICE_ID};
 use crate::{SchemePolicy, SsrfPolicy};
 
 /// Shared [`RustServiceOps`] layout used when registering [`DirectHttpEngine`] on `libnv_runtime`.
@@ -91,42 +89,8 @@ pub unsafe extern "C" fn wire_to_direct_http_service(
             done_ctx,
             InterfaceId(NV_MOD_HTTP_SERVICE_ID.0),
             NV_MOD_HTTP_SCHEMA_HASH,
-            |engine, req_id, mid, req, responder| {
-                if mid == 0 {
-                    let Ok(bytes): Result<[u8; 8], _> = req.try_into() else {
-                        responder.err(NvModStatus::InvalidArg);
-                        return NvModStatus::Ok;
-                    };
-                    engine.cancel(u64::from_le_bytes(bytes));
-                    responder.ok(&[]);
-                    return NvModStatus::Ok;
-                }
-                if mid != NV_MOD_HTTP_METHOD_SEND {
-                    responder.err(NvModStatus::Unsupported);
-                    return NvModStatus::Ok;
-                }
-                let decoded = match HttpRequest::decode_exact(req) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        responder.err(NvModStatus::from(TransportError::Codec(e)));
-                        return NvModStatus::Ok;
-                    }
-                };
-                let _ = engine.send_with_id(
-                    req_id,
-                    decoded,
-                    Box::new(move |res| {
-                        nativeview_abi::wire_dispatch_async_reply(
-                            res,
-                            Box::new(move |wire_res| match wire_res {
-                                Ok(bytes) => responder.ok(&bytes),
-                                Err(err) => responder.err(NvModStatus::from(err)),
-                            }),
-                            TransportError::from,
-                            |ok, w| NvEncode::encode(&ok, w),
-                        );
-                    }),
-                );
+            |mut engine, req_id, mid, req, responder| {
+                dispatch_http_wire_async(&mut engine, req_id, mid, req, responder.into_transport_done());
                 NvModStatus::Ok
             },
         )

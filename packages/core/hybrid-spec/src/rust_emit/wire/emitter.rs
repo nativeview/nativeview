@@ -114,7 +114,7 @@ fn emit_module_wire_bindings(
     if !sync_methods.is_empty() {
         emit_wire_sync_dispatcher(out, m, &sync_methods, &pascal, &snake, spec);
     }
-    if !async_methods.is_empty() && m.implementation == HybridImpl::Host {
+    if !async_methods.is_empty() {
         emit_wire_async_dispatcher(out, m, &async_methods, &pascal, &snake, spec);
     }
 }
@@ -361,12 +361,43 @@ fn emit_wire_async_dispatcher(
     snake: &str,
     spec: &HybridFileSpec,
 ) {
-    let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
-    writeln!(
-        out,
-        "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}AsyncBackend + ?Sized>(backend: &B{surf_sig}, method_id: u32, req: &[u8], on_done: nativeview_abi::codec::TransportDoneFn) {{"
-    );
+    let is_host = m.implementation == HybridImpl::Host;
+    if is_host {
+        let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
+        writeln!(
+            out,
+            "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}AsyncBackend + ?Sized>(backend: &B{surf_sig}, method_id: u32, req: &[u8], on_done: nativeview_abi::codec::TransportDoneFn) {{"
+        );
+    } else if m.stateless {
+        writeln!(
+            out,
+            "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}Hybrid>(request_id: u64, method_id: u32, req: &[u8], on_done: nativeview_abi::codec::TransportDoneFn) {{"
+        );
+    } else {
+        writeln!(
+            out,
+            "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}Hybrid + ?Sized>(backend: &mut B, request_id: u64, method_id: u32, req: &[u8], on_done: nativeview_abi::codec::TransportDoneFn) {{"
+        );
+    }
     writeln!(out, "        match method_id {{");
+    if !is_host {
+        writeln!(out, "            0 => {{");
+        writeln!(out, "                let {RESULT}::Ok(_nv_cancel_bytes): {RESULT}<[u8; 8], _> = req.try_into() else {{");
+        writeln!(out, "                    on_done({RESULT}::Err(nativeview_abi::codec::TransportError::Invalid(::std::string::String::from(\"wire cancel payload must be an 8-byte little-endian request_id\"))));");
+        writeln!(out, "                    return;");
+        writeln!(out, "                }};");
+        writeln!(out, "                let _nv_cancel_id = u64::from_le_bytes(_nv_cancel_bytes);");
+        for method in async_methods {
+            let mn = rust_ident(&method.name);
+            if m.stateless {
+                writeln!(out, "                <B as super::{pascal}Hybrid>::{mn}_cancel(_nv_cancel_id);");
+            } else {
+                writeln!(out, "                <B as super::{pascal}Hybrid>::{mn}_cancel(backend, _nv_cancel_id);");
+            }
+        }
+        writeln!(out, "                on_done({RESULT}::Ok(&[]));");
+        writeln!(out, "            }}");
+    }
     for method in async_methods {
         let mid = format!("super::{}", mod_method_id_const(&m.name, &method.name));
         let mn = rust_ident(&method.name);
@@ -376,27 +407,45 @@ fn emit_wire_async_dispatcher(
         let reply_shape = classify_wire_single(ok_ty, spec);
         writeln!(out, "            {mid} => {{");
         let args = emit_async_dispatch_req_decode(out, "                ", &method.params, &req_shape, "super::");
-        let map_e = map_backend_err_to_transport(&ret.err);
+        let (res_expr, map_e) = if ret.err == DirectErrKind::None {
+            (
+                format!("{RESULT}::<_, nativeview_abi::codec::TransportError>::Ok(_nv_res)"),
+                "|_e| _e",
+            )
+        } else {
+            ("_nv_res".to_owned(), map_backend_err_to_transport(&ret.err))
+        };
         let ret_ty = qualify_super_type(&method.return_type);
         let cb_body = match &reply_shape {
-            WirePayloadShape::Empty => format!("nativeview_abi::wire_dispatch_async_void(_nv_res, on_done, {map_e})"),
+            WirePayloadShape::Empty => format!("nativeview_abi::wire_dispatch_async_void({res_expr}, on_done, {map_e})"),
             WirePayloadShape::RawStr | WirePayloadShape::RawBytes => {
-                format!("nativeview_abi::wire_dispatch_async_raw(_nv_res, on_done, {map_e})")
+                format!("nativeview_abi::wire_dispatch_async_raw({res_expr}, on_done, {map_e})")
             }
             WirePayloadShape::OptRawStr | WirePayloadShape::OptRawBytes => {
-                format!("nativeview_abi::wire_dispatch_async_opt_raw(_nv_res, on_done, {map_e})")
+                format!("nativeview_abi::wire_dispatch_async_opt_raw({res_expr}, on_done, {map_e})")
             }
             _ => format!(
-                "nativeview_abi::wire_dispatch_async_reply(_nv_res, on_done, {map_e}, |_nv_ok, _nv_w| nativeview_abi::codec::NvEncode::encode(&_nv_ok, _nv_w))"
+                "nativeview_abi::wire_dispatch_async_reply({res_expr}, on_done, {map_e}, |_nv_ok, _nv_w| nativeview_abi::codec::NvEncode::encode(&_nv_ok, _nv_w))"
             ),
         };
-        let mut call_a = Vec::new();
-        if m.surface_scoped {
-            call_a.push("surface".to_owned());
+        if is_host {
+            let mut call_a = Vec::new();
+            if m.surface_scoped {
+                call_a.push("surface".to_owned());
+            }
+            call_a.extend(args);
+            call_a.push(format!("::std::boxed::Box::new(move |_nv_res: {ret_ty}| {cb_body})"));
+            writeln!(out, "                let _ = backend.{mn}({});", call_a.join(", "));
+        } else {
+            let mut call_a = Vec::new();
+            if !m.stateless {
+                call_a.push("backend".to_owned());
+            }
+            call_a.push("request_id".to_owned());
+            call_a.extend(args);
+            call_a.push(format!("move |_nv_res: {ret_ty}| {cb_body}"));
+            writeln!(out, "                <B as super::{pascal}Hybrid>::{mn}({});", call_a.join(", "));
         }
-        call_a.extend(args);
-        call_a.push(format!("::std::boxed::Box::new(move |_nv_res: {ret_ty}| {cb_body})"));
-        writeln!(out, "                let _ = backend.{mn}({});", call_a.join(", "));
         writeln!(out, "            }}");
     }
     writeln!(out, "            _ => on_done({RESULT}::Err(nativeview_abi::codec::TransportError::Unsupported)),");

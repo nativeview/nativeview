@@ -375,6 +375,17 @@ impl RustWireResponder {
     pub fn err(&self, status: NvModStatus) {
         self.finish(status, &[]);
     }
+
+    /// Converts this responder into a [`nativeview_codec::TransportDoneFn`] suitable for passing
+    /// directly to generated `wire::dispatch_<snake>_wire_async` functions.
+    #[inline]
+    #[must_use]
+    pub fn into_transport_done(self) -> nativeview_codec::TransportDoneFn {
+        Box::new(move |res| match res {
+            Ok(bytes) => self.ok(bytes),
+            Err(err) => self.err(NvModStatus::from(err)),
+        })
+    }
 }
 
 /// Shared asynchronous wire-to-direct dispatcher for `impl = "rust"` runtime services.
