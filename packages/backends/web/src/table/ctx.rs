@@ -20,7 +20,7 @@ pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 #[cfg(any(target_arch = "wasm32", all(test, feature = "hydrate", feature = "ssr")))]
 #[inline]
 pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash: Option<u64>, html: &str) -> bool {
-    is_retagged || (mirror != Some(html) && ssr_hash != Some(nativeview_abi::xxh64(html.as_bytes(), 0)))
+    is_retagged || (mirror != Some(html) && ssr_hash.is_none_or(|hash| hash != nativeview_abi::xxh64(html.as_bytes(), 0)))
 }
 
 /// The `data-nv-html-hash` value of an adopted SSR element; malformed hex maps to 0, which
@@ -325,6 +325,8 @@ impl<'a> WebSystemCommitCtx<'a> {
     }
 
     /// Sets plugin-owned `innerHTML` on `node` (synced to live DOM on `wasm32` and mirrored natively).
+    /// Only pass trusted or sanitized markup. A live surface can clone a previously parsed
+    /// fragment for the same tag and namespace. Each node owns its own copy of the DOM.
     pub fn set_inner_html(&mut self, node: NodeId, html: String) {
         let seq = self.next_seq();
         let mirror = self.slot_data.inner_html(node);
@@ -335,7 +337,7 @@ impl<'a> WebSystemCommitCtx<'a> {
         {
             let ssr_hash = self.dom_shadow.ssr_inner_hash(node);
             if should_write_inner_html(self.is_retagged, mirror, ssr_hash, &html) {
-                el.set_inner_html(&html);
+                self.dom_shadow.write_inner_html(node, el, &html);
                 self.dom_shadow.invalidate_text(node);
             }
             if ssr_hash.is_some() {
@@ -370,6 +372,7 @@ impl<'a> WebSystemCommitCtx<'a> {
             if _owned || (ssr && !self.slot_data.has_inner_html_owner(node)) {
                 el.set_inner_html("");
                 self.dom_shadow.invalidate_text(node);
+                self.dom_shadow.released_children.push(node);
             }
             if ssr {
                 let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
@@ -450,7 +453,7 @@ impl<'a> WebSystemCommitCtx<'a> {
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) trait RetagElementSink {
     fn set_attr(&self, name: &str, value: &str);
-    fn set_inner_html(&self, html: &str);
+    fn set_inner_html(&self, renderer: &WebStoreRenderer, node: NodeId, html: &str);
     #[cfg(target_arch = "wasm32")]
     fn append_decoration_el(&self, _el: &web_sys::Element) {}
     #[cfg(not(target_arch = "wasm32"))]
@@ -465,8 +468,8 @@ impl RetagElementSink for web_sys::Element {
     }
 
     #[inline]
-    fn set_inner_html(&self, html: &str) {
-        web_sys::Element::set_inner_html(self, html);
+    fn set_inner_html(&self, renderer: &WebStoreRenderer, node: NodeId, html: &str) {
+        renderer.dom_shadow.write_inner_html(node, self, html);
     }
 
     #[inline]
@@ -504,7 +507,7 @@ impl crate::table_system::WebStoreRenderer {
             if let Some((html, _, seq)) = d.inner_html.as_ref()
                 && *seq <= written_after
             {
-                el.set_inner_html(html);
+                el.set_inner_html(self, nid, html);
             }
             for deco in &d.decorations {
                 #[cfg(target_arch = "wasm32")]

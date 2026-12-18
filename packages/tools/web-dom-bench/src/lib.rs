@@ -19,8 +19,10 @@ use std::fmt::Write as _;
 
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
-use nativeview_tables::tables::{Accessibility, DebugId, TextContent, Visual};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_svg_web::SvgWebSystem;
+use nativeview_tables::tables::{Accessibility, DebugId, FlexDirection, FlexWrap, Layout, TextContent, Visual};
 use nativeview_web_element::WebElement;
 use nativeview_web_element_web::WebElementWebSystem;
 use wasm_bindgen::prelude::*;
@@ -60,15 +62,33 @@ pub fn nv_dom_bench_scenarios() -> String {
 /// Mounts a fresh backend into a new `<div>` and prepares the initial mount of `n` rows (commit
 /// it with [`nv_dom_bench_commit`] to time the mount).
 #[wasm_bindgen]
-pub fn nv_dom_bench_setup(n: u32) {
+pub fn nv_dom_bench_setup(n: u32, icons: bool) {
     nv_dom_bench_teardown();
     let host = fixture::append_host().expect("bench host");
     let mut web = WebBackend::mount_into(host.clone());
-    web.register_table_system(WebElementWebSystem);
+    if icons {
+        web.register_table_system(SvgWebSystem);
+    } else {
+        web.register_table_system(WebElementWebSystem);
+    }
     let mut store = fixture::new_store();
     let mut rows = Vec::with_capacity(n as usize);
     let pending = fixture::transact(&mut store, |tx| {
         let _ = tx.create_at(NodeId::ROOT);
+        if icons {
+            let picture = SvgPicture::from_stroked_paths(24., 24., 1.75, &[
+                "M3 5 L21 5 L21 19 L3 19 Z", "M3 9 L21 9", "M7 12 L9 14 L7 16", "M12 16 L16 16",
+            ]);
+            tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Row).flex_wrap(FlexWrap::Wrap);
+            for i in 0..n {
+                let id = tx.create();
+                tx.edit::<Layout>(id).width(Length::points(32.)).height(Length::points(32.));
+                tx.edit::<Svg>(id).picture(Some(&picture)).tint(Some(if i % 2 == 0 { BG_A } else { BG_B }));
+                rows.push(id);
+            }
+            tx.set_children(NodeId::ROOT, &rows);
+            return;
+        }
         for i in 0..n as usize {
             let row = tx.create();
             tx.edit::<TextContent>(row).text(&format!("row {i}"));

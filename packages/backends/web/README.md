@@ -22,6 +22,12 @@ The backend has **zero dependencies** on optional capability modules: any capabi
 registers a [`WebTableSystem`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebTableSystem) onto [`WebBackend::register_table_system`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebBackend%3A%3Aregister_table_system) to participate
 uniformly in live DOM commits, SSR, streaming SSR, and hydration.
 
+Plugins can use `WebSystemCommitCtx::set_inner_html` for trusted or sanitized markup.
+The browser backend reuses parsed fragments across matching tags and namespaces on
+the same surface. Each target gets independent children. Matching server-rendered
+children stay in place during hydration. Use `clear_inner_html` to return the node's
+text and children to the renderer.
+
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate with `features = ["web"]` or `features = ["ssr"]` (re-exported as `nativeview::web`).
 

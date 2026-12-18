@@ -24,7 +24,7 @@ impl RetagElementSink for MockEl {
             .borrow_mut()
             .push((name.to_owned(), value.to_owned()));
     }
-    fn set_inner_html(&self, html: &str) {
+    fn set_inner_html(&self, _: &WebStoreRenderer, _: NodeId, html: &str) {
         self.inner_html.borrow_mut().push(html.to_owned());
     }
     #[cfg(not(target_arch = "wasm32"))]

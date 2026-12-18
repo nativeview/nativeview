@@ -42,6 +42,7 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("text transitions", text_transitions),
         ("void tag", void_tag),
         ("plugin inner html", plugin_inner_html),
+        ("scoped SVG definitions", state::scoped_defs),
         ("svg class", svg_class),
         ("retag", retag),
         ("node index reuse", node_index_reuse),
@@ -190,7 +191,22 @@ fn plugin_inner_html() -> Probe {
     live.commit(|tx| { tx.edit::<TextContent>(ids[0]).text("other own text"); })?;
     check(html(&live)? == "<b>hi</b>", || format!("own text clobbered inner html: {:?}", html(&live)))?;
     live.commit(|tx| { tx.edit::<WebHtml>(ids[0]).html("<i>yo</i>"); })?;
-    check(html(&live)? == "<i>yo</i>", || format!("inner html update {:?}", html(&live)))
+    check(html(&live)? == "<i>yo</i>", || format!("inner html update {:?}", html(&live)))?;
+    live.commit(|tx| { tx.detach::<WebHtml>(ids[0]); })?;
+    check(live.web.renderer().plugin_inner_html(ids[0]).is_none(), || "stale plugin owner".into())?;
+    live.check_text(ids[0])?;
+    let mut child = NodeId::NULL;
+    live.commit(|tx| {
+        child = tx.create();
+        tx.edit::<TextContent>(child).text("retained");
+        tx.set_children(ids[0], &[child]);
+    })?;
+    let original = live.el(child)?;
+    live.commit(|tx| { tx.edit::<WebHtml>(ids[0]).html("<b>hi</b>"); })?;
+    check(!original.is_connected(), || "plugin did not replace children".into())?;
+    live.commit(|tx| { tx.detach::<WebHtml>(ids[0]); })?;
+    check(live.el(child)? == original, || "lost retained child".into())?;
+    live.check_text(ids[0])
 }
 
 fn svg_class() -> Probe {
@@ -326,23 +342,31 @@ fn overlay_fallback_exit() -> Probe {
 /// SSR adoption compares once: values that match the server markup keep their DOM nodes, values
 /// that differ are written.
 fn hydration() -> Probe {
+    let markup = NodeId::new(4, 0);
+    let changed = NodeId::new(5, 0);
+    let inner = "<b>preserve me</b>";
     let build = |text: &'static str, label: &'static str, bg: Rgba| {
         move |tx: &mut Transaction<'_>| {
             let (same, differs) = (NodeId::new(2, 0), NodeId::new(3, 0));
             let _ = tx.create_at(NodeId::ROOT);
             let _ = tx.create_at(same);
             let _ = tx.create_at(differs);
+            let _ = tx.create_at(markup);
+            let _ = tx.create_at(changed);
             tx.edit::<TextContent>(same).text("same text");
             tx.edit::<Accessibility>(same).label("same label");
             tx.edit::<TextContent>(differs).text(text);
             tx.edit::<Accessibility>(differs).label(label);
             tx.edit::<Visual>(differs).background(bg);
-            tx.set_children(NodeId::ROOT, &[same, differs]);
+            tx.edit::<WebHtml>(markup).html(inner);
+            tx.edit::<WebHtml>(changed).html(&format!("<i>{text}</i>"));
+            tx.set_children(NodeId::ROOT, &[same, differs, markup, changed]);
         }
     };
     let (same, differs) = (NodeId::new(2, 0), NodeId::new(3, 0));
     let mut server_store = new_store();
     let mut server = WebBackend::new();
+    nativeview_web_html_web::register_web_html_systems(server.table_registry_mut());
     commit(&mut server, &mut server_store, build("server", "server label", Rgba::rgb(200, 0, 0)))?;
     let ssr = server.render_ssr(&server_store);
 
@@ -358,6 +382,7 @@ fn hydration() -> Probe {
     let ssr_root = staging.query_selector("[data-nv-id=\"1\"]").ok().flatten().ok_or("missing SSR root")?;
     let _ = host.set_attribute("data-nv-id", "1");
     host.set_inner_html(&ssr_root.inner_html());
+    let original = host.query_selector("b").ok().flatten().ok_or("missing SSR plugin child")?;
     let same_text_node = host
         .query_selector(&format!("[data-nv-id=\"{}\"]", same.raw()))
         .ok()
@@ -369,6 +394,10 @@ fn hydration() -> Probe {
     live.commit(build("client", "client label", Rgba::rgb(0, 0, 200)))?;
 
     check(live.web.hydration_report().mismatches.is_empty(), || "SSR elements were not adopted".to_owned())?;
+    check(live.el(markup)?.first_element_child() == Some(original), || "matching plugin child replaced".into())?;
+    check(live.web.renderer().plugin_inner_html(markup) == Some(inner), || "SSR mirror not claimed".into())?;
+    check(live.attr(markup, "data-nv-html-hash")?.is_none(), || "SSR hash not consumed".into())?;
+    check(live.el(changed)?.inner_html() == "<i>client</i>", || "stale server fragment".into())?;
     live.check_text(same)?;
     live.check_text(differs)?;
     let kept = live.el(same)?.first_child();

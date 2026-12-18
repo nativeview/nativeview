@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web plugins reuse parsed markup
+
+- Repeated markup such as inline SVG icons now crosses from Wasm to the browser once per cached tag, namespace and source. Each instance gets independent DOM children. Matching server-rendered children keep their identity on hydration.
+- Clearing plugin markup restores the node's current text and retained children even when the child list did not change.
+
 ## Native buttons use the dark palette; host policies read by every listed host
 
 - `nv.button` defaults now follow the color scheme on every native host, not only the web: the C++ desktop leaves (`resolve_button_state`, from the inherited `Visual.color_scheme` or the host default), AppKit (outline border re-resolved on `viewDidChangeEffectiveAppearance`), UIKit (dynamic `strokeColor`), SwiftUI (`@Environment(\.colorScheme)`), Android Views (scheme or night mode, `SceneSemantics.isDark`), Compose (`isSystemInDarkTheme()` for `Auto`) and Dart/Flutter (explicit scheme) pick `BUTTON_VARIANT_*_DARK_RGBA`. Before, a Ghost or Outline label stayed `#0F172A` on dark surfaces.

@@ -330,15 +330,17 @@ impl WebBackend {
 
         // 5. Reconcile element children order (skipping plugin-owned inner HTML and plugin-owned
         //    children); own text keeps its shape through `sync_own_text_node`.
-        for &parent in &changes.children {
+        // A plugin can return ownership without a store-side text or child-list edit.
+        let mut released = std::mem::take(&mut self.renderer.dom_shadow.released_children);
+        for &parent in changes.children.iter().chain(&released) {
+            let Some(parent_el) = self.live_elements.get(&parent).cloned() else {
+                continue;
+            };
             if self.renderer.plugin_inner_html(parent).is_some()
                 || self.renderer.registry().owns_children(store, parent)
             {
                 continue;
             }
-            let Some(parent_el) = self.live_elements.get(&parent).cloned() else {
-                continue;
-            };
             let wanted = store.children(parent);
             let has_decos = self.renderer.has_plugin_decorations(parent);
             let has_shape_chrome = self.box_shapes.has_chrome_element(parent);
@@ -389,6 +391,9 @@ impl WebBackend {
                 self.renderer.queue_connected_sync_node(store, id);
             }
         }
+
+        released.clear();
+        self.renderer.dom_shadow.released_children = released;
 
         // 6. Flush compiled CSS rules BEFORE Step-6 measurements (`getBoundingClientRect`),
         //    `showModal()`/`showPopover()`, and `scrollLeft`/`scrollTop` writes so newly mounted

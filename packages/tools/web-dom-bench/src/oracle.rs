@@ -48,6 +48,13 @@ pub(crate) fn check_against_ssr(host: &web_sys::Element, web: &WebBackend, store
         check(live_el.tag_name().eq_ignore_ascii_case(&ssr_el.tag_name()), || {
             what(&format!("tag != SSR <{}>", ssr_el.tag_name()))
         })?;
+        if ssr_el.has_attribute("data-nv-html-hash") {
+            let expected = ssr_el.child_nodes();
+            let actual = live_el.child_nodes();
+            check(actual.length() == expected.length() && (0..actual.length()).all(|i| {
+                actual.item(i).is_some_and(|node| node.is_equal_node(expected.item(i).as_ref()))
+            }), || what("plugin children differ from SSR"))?;
+        }
         // A `<canvas>`'s `width` / `height` are its backing store (layout x devicePixelRatio) and
         // its `style` carries the measured auto-size lock: runtime state on both sides.
         let canvas = live_el.tag_name().eq_ignore_ascii_case("canvas");

@@ -431,7 +431,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
         fn set_attr(&self, name: &str, value: &str) {
             self.attrs.borrow_mut().push((name.to_owned(), value.to_owned()));
         }
-        fn set_inner_html(&self, html: &str) {
+        fn set_inner_html(&self, _: &WebStoreRenderer, _: NodeId, html: &str) {
             *self.inner_html.borrow_mut() = Some(html.to_owned());
         }
     }

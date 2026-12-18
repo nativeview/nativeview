@@ -111,8 +111,8 @@ pub(crate) enum TextWrite {
     Canonicalize,
 }
 
-/// A tag key: the namespace and the ASCII-lowercased tag (`tagName` is upper case for HTML).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Namespace and tag. Only HTML folds case (`tagName` is upper case for HTML).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TagKey(u64);
 
 const CLASS_KNOWN: u8 = 1;
@@ -167,6 +167,11 @@ impl AriaKeys {
 #[derive(Default)]
 pub(crate) struct DomShadow {
     seed: u64,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fragments: super::fragments::Fragments,
+    /// Parents whose plugin cleared the DOM even though the store's child list may be unchanged.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) released_children: Vec<NodeId>,
     rows: Vec<Row>,
     /// Per-attribute ARIA keys of the rows that ever had ARIA, reused through `aria_free`.
     aria: Vec<AriaKeys>,
@@ -209,6 +214,9 @@ impl DomShadow {
 
     /// The key of `<tag>` in namespace `ns` (`None` = HTML).
     pub(crate) fn tag_key(&self, ns: Option<&str>, tag: &str) -> TagKey {
+        if let Some(ns) = ns {
+            return TagKey(self.key(tag.as_bytes()) ^ self.key(ns.as_bytes()).rotate_left(1));
+        }
         let mut buf = [0u8; 64];
         let mut long = Vec::new();
         let lower: &mut [u8] = if tag.len() > buf.len() {
@@ -219,7 +227,7 @@ impl DomShadow {
             &mut buf[..tag.len()]
         };
         lower.make_ascii_lowercase();
-        TagKey(self.key(lower) ^ ns.map_or(0, |ns| self.key(ns.as_bytes()).rotate_left(1)))
+        TagKey(self.key(lower))
     }
 
     fn get(&self, id: NodeId) -> Option<&Row> {
@@ -421,6 +429,11 @@ impl DomShadow {
             self.aria.push(AriaKeys::filled(fill));
             (self.aria.len() - 1) as u32
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn write_inner_html(&self, id: NodeId, el: &web_sys::Element, html: &str) {
+        self.fragments.write(self.get(id).map(|row| row.tag), el, html);
     }
 
     /// Whether `id`'s element is known to be `tag`.

@@ -8,6 +8,7 @@ the CDP plumbing is shared with the web E2E suite in `hosts/web-shell/e2e/cdp.mj
 node packages/tools/web-dom-bench/run.mjs --check   # edge cases + 1 verified frame per scenario (dev profile)
 node packages/tools/web-dom-bench/run.mjs           # 1k / 10k rows, `wasm-bench` profile
 node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.json
+node packages/tools/web-dom-bench/run.mjs --icons --sizes 120 --cpu 20 --frames 30
 ```
 
 - **Scenarios**: `idle` (empty commit), `text-one`, `text-all`, `class-all`, `aria-all`,
@@ -15,10 +16,16 @@ node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.j
   half of a 256-token list on one row. Every fourth row is a container with a leading text
   node before a child element. Each frame is prepared in Rust untimed; only the commit is timed
   (median, p95, and commit + forced style/layout); mounts are sampled 7 times after 2 warmups.
+- `--icons` measures fresh mounts of one four-path SVG picture at alternating tints.
+  `--sizes` sets icon counts and `--frames` sets measured mounts after two warmups.
+  `--cpu` sets Chrome's CPU slowdown factor. A separate counted mount records bytes
+  decoded from Wasm and actual `innerHTML` setter calls. `--check` requires one parse
+  for 64 icons.
 - **Oracle**: after each scenario and for edge cases that project only store state, the mounted tree is compared with
   `WebBackend::render_ssr` of the same store (the single source of core and plugin attributes),
   parsed into an inert document: per `data-nv-id`, the tag, the full attribute set and values
-  (`class` as a token set, `style` by its CSSOM serialization), own text and child order.
+  (`class` as a token set, `style` by its CSSOM serialization), own text, child order and
+  the full subtree of each plugin that emits inner HTML.
 - **Crossings**: counting runs load an instrumented copy of the wasm-bindgen glue (`counted/`)
   that counts `getStringFromWasm0` (wasm -> JS string decodes), `passStringToWasm0` (JS -> wasm
   string copies) and every imported JS call per name; timed runs load the untouched glue.

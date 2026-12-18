@@ -9171,6 +9171,8 @@ dependencies = [
  "nativeview-canvas-web",
  "nativeview-engine",
  "nativeview-store",
+ "nativeview-svg",
+ "nativeview-svg-web",
  "nativeview-tables",
  "nativeview-web-element",
  "nativeview-web-element-web",

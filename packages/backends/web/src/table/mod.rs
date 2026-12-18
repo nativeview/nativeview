@@ -26,6 +26,8 @@ pub mod css_lock;
 mod ctx;
 mod decoration;
 mod entry;
+#[cfg(target_arch = "wasm32")]
+mod fragments;
 mod overlay;
 mod registry;
 mod role_tag;
@@ -150,6 +152,8 @@ impl WebStoreRenderer {
 
     /// Trims registered [`WebTableSystem`] plugin caches under OS/browser memory pressure.
     pub fn trim_memory(&self, level: nativeview_abi::MemoryPressureLevel) {
+        #[cfg(target_arch = "wasm32")]
+        self.dom_shadow.fragments.trim(level);
         self.registry.trim_memory(level);
     }
 

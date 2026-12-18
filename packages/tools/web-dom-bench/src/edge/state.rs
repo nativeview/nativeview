@@ -122,3 +122,30 @@ pub(super) fn canvas_css_lock_survives_style_writes() -> Probe {
     }
     Ok(())
 }
+
+/// Identical pictures with definitions still need distinct local references on each mount.
+pub(super) fn scoped_defs() -> Probe {
+    use nativeview_svg::{FillRule, Paint, Svg, SvgItem, SvgPicture, VectorShape, parse_svg_path_data};
+
+    let mut live = Live::mount()?;
+    live.web.register_table_system(nativeview_svg_web::SvgWebSystem);
+    let path = parse_svg_path_data("M1 1L12 1L12 12Z");
+    let picture = SvgPicture::from_items((0., 0., 24., 24.), vec![SvgItem::Clip {
+        path: path.clone().into(),
+        fill_rule: FillRule::NonZero,
+        children: vec![SvgItem::Shape(VectorShape::filled(path, Paint::CURRENT_COLOR))].into(),
+    }]);
+    let ids = mount_nodes(&mut live, 2, |tx, id, _| {
+        tx.edit::<Svg>(id).picture(Some(&picture));
+    })?;
+    let mut previous = String::new();
+    for id in ids {
+        let svg = live.el(id)?;
+        let clip = svg.query_selector("defs clipPath").ok().flatten().ok_or("missing clipPath")?;
+        let group = svg.query_selector("g").ok().flatten().ok_or("missing clipped group")?;
+        check(!clip.id().is_empty() && clip.id() != previous, || "clipPath id reused".into())?;
+        previous = clip.id();
+        check(group.get_attribute("clip-path") == Some(format!("url(#{previous})")), || "clip reference not local".into())?;
+    }
+    Ok(())
+}
