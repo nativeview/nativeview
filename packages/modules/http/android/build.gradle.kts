@@ -33,6 +33,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all { test ->
+                test.environment("NV_HTTP_ALLOW_LOOPBACK", "1")
                 test.testLogging {
                     events("passed", "skipped", "failed")
                     showStandardStreams = false

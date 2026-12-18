@@ -15,11 +15,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
-internal object StorageRuntimeBridge {
-    @JvmStatic external fun nativeRegister(regOpsPtr: Long, regBridgePtr: Long): Long
-    @JvmStatic external fun nativeUnregister(unregOpsPtr: Long, handle: Long)
-}
-
 private fun findRepoRoot(): File? {
     var cur: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
     while (cur != null) {
@@ -134,27 +129,23 @@ class StorageClientTest {
     @Test
     fun storageClientOverLiveJniNvTransportCallsRustDirectStorageEngine() {
         val repo = findRepoRoot()
+        val rtPath = System.getenv("NV_RUNTIME_LIB")
+            ?: repo?.let { File(it, "target/debug/${dylibName("nv_runtime")}").path }
         val jniPath = System.getenv("NV_ANDROID_SHELL_LIB")
         val storagePath = System.getenv("NV_STORAGE_DYLIB")
-            ?: repo?.let { File(it, "packages/modules/storage/example/cxx/ffi/target/debug/${dylibName("nv_storage_cxx_example")}").path }
+            ?: repo?.let { File(it, "target/debug/${dylibName("nativeview_storage")}").path }
         assumeTrue(
-            "Set NV_ANDROID_SHELL_LIB and build storage/example/cxx/ffi to run live JniNvTransport test",
-            !jniPath.isNullOrEmpty() && File(jniPath).isFile &&
+            "Set NV_ANDROID_SHELL_LIB and run `cargo xtask module build storage` to run live JniNvTransport test",
+            !rtPath.isNullOrEmpty() && File(rtPath).isFile &&
+                !jniPath.isNullOrEmpty() && File(jniPath).isFile &&
                 !storagePath.isNullOrEmpty() && File(storagePath).isFile,
         )
 
-        System.load(jniPath!!)
-        System.load(storagePath!!)
-
-        val regOps = NativeRuntime.registerHostOpsPtr()
-        val unregOps = NativeRuntime.unregisterHostOpsPtr()
-        val regBridge = NativeRuntime.registerWireBridgePtr()
-        assertTrue(regOps != 0L && unregOps != 0L && regBridge != 0L)
+        // Loading `libnativeview_storage` dynamically links `libnv_runtime` and auto-registers on load.
+        StorageModule.loadFromPaths(rtPath!!, jniPath!!, storagePath!!)
 
         val handle = NativeRuntime.create(1, 390f, 844f, 2f)
         assertTrue("NativeRuntime.create failed", handle != 0L)
-        val svc = StorageRuntimeBridge.nativeRegister(regOps, regBridge)
-        assertTrue("StorageRuntimeBridge.nativeRegister failed", svc != 0L)
 
         try {
             JniNvTransport(handle).use { tx ->
@@ -180,7 +171,6 @@ class StorageClientTest {
                 }
             }
         } finally {
-            StorageRuntimeBridge.nativeUnregister(unregOps, svc)
             NativeRuntime.destroy(handle)
         }
     }

@@ -16,7 +16,7 @@ dart test
 To also run the live Rust WAL `dart:ffi` round-trip test:
 
 ```bash
-cargo build --manifest-path packages/modules/storage/example/cxx/ffi/Cargo.toml
-NV_STORAGE_DYLIB="$PWD/packages/modules/storage/example/cxx/ffi/target/debug/libnv_storage_cxx_example.dylib" \
+cargo xtask module build storage
+NV_STORAGE_DYLIB="$PWD/target/debug/libnativeview_storage.dylib" \
   dart test packages/modules/storage/dart/test/verification_test.dart
 ```

@@ -25,11 +25,6 @@ import java.net.ServerSocket
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal object HttpRuntimeBridge {
-    @JvmStatic external fun nativeRegister(regOpsPtr: Long, regBridgePtr: Long, allowLoopback: Byte): Long
-    @JvmStatic external fun nativeUnregister(unregOpsPtr: Long, handle: Long)
-}
-
 private fun findRepoRoot(): File? {
     var cur: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
     while (cur != null) {
@@ -292,27 +287,23 @@ class HttpClientTest {
     @Test
     fun httpClientOverLiveJniNvTransportCallsRustDirectHttpEngine() {
         val repo = findRepoRoot()
+        val rtPath = System.getenv("NV_RUNTIME_LIB")
+            ?: repo?.let { File(it, "target/debug/${dylibName("nv_runtime")}").path }
         val jniPath = System.getenv("NV_ANDROID_SHELL_LIB")
         val httpPath = System.getenv("NV_HTTP_DYLIB")
-            ?: repo?.let { File(it, "packages/modules/http/cxx/ffi/target/debug/${dylibName("nv_http_ffi")}").path }
+            ?: repo?.let { File(it, "target/debug/${dylibName("nativeview_http")}").path }
         assumeTrue(
-            "Set NV_ANDROID_SHELL_LIB and build http/cxx/ffi to run live JniNvTransport test",
-            !jniPath.isNullOrEmpty() && File(jniPath).isFile &&
+            "Set NV_ANDROID_SHELL_LIB and run `cargo xtask module build http` to run live JniNvTransport test",
+            !rtPath.isNullOrEmpty() && File(rtPath).isFile &&
+                !jniPath.isNullOrEmpty() && File(jniPath).isFile &&
                 !httpPath.isNullOrEmpty() && File(httpPath).isFile,
         )
 
-        System.load(jniPath!!)
-        System.load(httpPath!!)
-
-        val regOps = NativeRuntime.registerHostOpsPtr()
-        val unregOps = NativeRuntime.unregisterHostOpsPtr()
-        val regBridge = NativeRuntime.registerWireBridgePtr()
-        assertTrue(regOps != 0L && unregOps != 0L && regBridge != 0L)
+        // Loading `libnativeview_http` dynamically links `libnv_runtime` and auto-registers on load.
+        HttpModule.loadFromPaths(rtPath!!, jniPath!!, httpPath!!)
 
         val handle = NativeRuntime.create(1, 390f, 844f, 2f)
         assertTrue("NativeRuntime.create failed", handle != 0L)
-        val svc = HttpRuntimeBridge.nativeRegister(regOps, regBridge, 1)
-        assertTrue("HttpRuntimeBridge.nativeRegister failed", svc != 0L)
 
         try {
             LoopbackHttpServer().use { server ->
@@ -367,7 +358,6 @@ class HttpClientTest {
                 }
             }
         } finally {
-            HttpRuntimeBridge.nativeUnregister(unregOps, svc)
             NativeRuntime.destroy(handle)
         }
     }

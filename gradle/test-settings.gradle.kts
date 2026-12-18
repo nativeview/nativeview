@@ -134,6 +134,7 @@ val testProjects = linkedMapOf(
     "nativeview-splash-android" to "packages/modules/splash/android",
     "nativeview-stepper-android" to "packages/modules/stepper/android",
     "nativeview-stepper-compose" to "packages/modules/stepper/compose",
+    "nativeview-http-android" to "packages/modules/http/android",
     "nativeview-storage-android" to "packages/modules/storage/android",
     "nativeview-storage-example-android" to "packages/modules/storage/example/android",
     "nativeview-svg-android" to "packages/modules/svg/android",

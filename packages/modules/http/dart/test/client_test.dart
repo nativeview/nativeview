@@ -1,32 +1,12 @@
 import 'dart:convert';
-import 'dart:ffi' as ffi;
 import 'dart:io' hide HttpRequest;
 import 'dart:io' as io show HttpRequest;
 import 'dart:typed_data';
 
 import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_http_dart/nativeview_http_dart.dart';
+import 'package:nativeview_http_dart/ffi.dart';
 import 'package:test/test.dart';
-
-typedef _RegisterHttpServiceNative = ffi.Pointer<ffi.Void> Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-  ffi.Uint8,
-);
-typedef _RegisterHttpServiceDart = ffi.Pointer<ffi.Void> Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-  int,
-);
-typedef _UnregisterHttpServiceNative = ffi.Void Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-);
-typedef _UnregisterHttpServiceDart = void Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-);
 
 String? _findRepoRoot() {
   for (var dir = Directory.current.absolute; dir.parent.path != dir.path; dir = dir.parent) {
@@ -45,7 +25,7 @@ void main() {
   final rtPath = Platform.environment['NV_RUNTIME_LIB'] ??
       (repoRoot != null ? '$repoRoot/target/debug/${_dylibName('nv_runtime')}' : null);
   final httpLibPath = Platform.environment['NV_HTTP_DYLIB'] ??
-      (repoRoot != null ? '$repoRoot/packages/modules/http/cxx/ffi/target/debug/${_dylibName('nv_http_ffi')}' : null);
+      (repoRoot != null ? '$repoRoot/target/debug/${_dylibName('nativeview_http')}' : null);
   final liveReady = rtPath != null &&
       File(rtPath).existsSync() &&
       httpLibPath != null &&
@@ -74,23 +54,11 @@ void main() {
         await req.response.close();
       });
 
-      final rtLib = ffi.DynamicLibrary.open(rtPath!);
-      final httpLib = ffi.DynamicLibrary.open(httpLibPath!);
-      final api = RuntimeApi.open(rtPath);
+      final api = RuntimeApi.open(rtPath!);
+      // Opening `libnativeview_http` dynamically links `libnv_runtime` and auto-registers on load.
+      final httpMod = HttpModule.load(httpLibPath!);
+      httpMod.setAllowLoopback(true);
       final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 2);
-
-      final regOpsSym = rtLib.lookup<ffi.Void>('nv_runtime_register_host_ops');
-      final unregOpsSym = rtLib.lookup<ffi.Void>('nv_runtime_unregister_host_ops');
-      final regBridgeSym = rtLib.lookup<ffi.Void>('nv_runtime_register_wire_bridge');
-      final regHttp = httpLib
-          .lookupFunction<_RegisterHttpServiceNative, _RegisterHttpServiceDart>(
-              'nv_http_runtime_service_register');
-      final unregHttp = httpLib
-          .lookupFunction<_UnregisterHttpServiceNative, _UnregisterHttpServiceDart>(
-              'nv_http_runtime_service_unregister');
-
-      final svcHandle = regHttp(regOpsSym, regBridgeSym, 1);
-      expect(svcHandle, isNot(ffi.nullptr));
       final router = NvRuntimeRouterTransport(api, session.rawHandle);
       final client = HttpClient.transport(router);
 
@@ -148,13 +116,13 @@ void main() {
         );
       } finally {
         router.dispose();
-        unregHttp(unregOpsSym, svcHandle);
+        httpMod.unregister();
         session.dispose();
         await server.close(force: true);
       }
     },
     skip: liveReady
         ? false
-        : 'build nativeview-runtime-cdylib and http/cxx/ffi to run live libnv_runtime test',
+        : 'run `cargo xtask module build http` to run live libnv_runtime test',
   );
 }

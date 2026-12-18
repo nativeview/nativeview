@@ -1,33 +1,11 @@
 import 'dart:convert';
-import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_storage_dart/nativeview_storage_dart.dart';
+import 'package:nativeview_storage_dart/ffi.dart';
 import 'package:test/test.dart';
-
-typedef _RegisterStorageServiceNative = ffi.Pointer<ffi.Void> Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Uint8>,
-  ffi.Size,
-);
-typedef _RegisterStorageServiceDart = ffi.Pointer<ffi.Void> Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Uint8>,
-  int,
-);
-typedef _UnregisterStorageServiceNative = ffi.Void Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-);
-typedef _UnregisterStorageServiceDart = void Function(
-  ffi.Pointer<ffi.Void>,
-  ffi.Pointer<ffi.Void>,
-);
 
 Uint8List _utf8(String text) => Uint8List.fromList(utf8.encode(text));
 
@@ -120,7 +98,7 @@ void main() {
       (repoRoot != null ? '$repoRoot/target/debug/${_dylibName('nv_runtime')}' : null);
   final storageLibPath = Platform.environment['NV_STORAGE_DYLIB'] ??
       (repoRoot != null
-          ? '$repoRoot/packages/modules/storage/example/cxx/ffi/target/debug/${_dylibName('nv_storage_cxx_example')}'
+          ? '$repoRoot/target/debug/${_dylibName('nativeview_storage')}'
           : null);
   final liveReady = rtPath != null &&
       File(rtPath).existsSync() &&
@@ -130,32 +108,25 @@ void main() {
   test(
     'StorageClient.transport(NvRuntimeRouterTransport) calls live Rust DirectStorageEngine in libnv_runtime',
     () {
-      final rtLib = ffi.DynamicLibrary.open(rtPath!);
-      final stLib = ffi.DynamicLibrary.open(storageLibPath!);
-      final api = RuntimeApi.open(rtPath);
+      final api = RuntimeApi.open(rtPath!);
+      // Opening `libnativeview_storage` dynamically links `libnv_runtime` and auto-registers on load.
+      final storageMod = StorageModule.load(storageLibPath!);
       final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 2);
-
-      final regOpsSym = rtLib.lookup<ffi.Void>('nv_runtime_register_host_ops');
-      final unregOpsSym = rtLib.lookup<ffi.Void>('nv_runtime_unregister_host_ops');
-      final regBridgeSym = rtLib.lookup<ffi.Void>('nv_runtime_register_wire_bridge');
-      final regStorage = stLib
-          .lookupFunction<_RegisterStorageServiceNative, _RegisterStorageServiceDart>(
-              'nv_storage_runtime_service_register');
-      final unregStorage = stLib
-          .lookupFunction<_UnregisterStorageServiceNative, _UnregisterStorageServiceDart>(
-              'nv_storage_runtime_service_unregister');
-
-      final walDir = Directory.systemTemp.createTempSync('nv_dart_storage_router_');
-      final dirBytes = _utf8(walDir.path);
-      final dirPtr = NativeHeap.zeroed<ffi.Uint8>(dirBytes.length);
-      dirPtr.asTypedList(dirBytes.length).setAll(0, dirBytes);
-
-      var svcHandle = regStorage(regOpsSym, regBridgeSym, dirPtr, dirBytes.length);
-      expect(svcHandle, isNot(ffi.nullptr));
       final router = NvRuntimeRouterTransport(api, session.rawHandle);
       final client = StorageClient.transport(router);
 
+      final walDir = Directory.systemTemp.createTempSync('nv_dart_storage_router_');
+
       try {
+        // 1. Verify load-time auto-registration works immediately with zero manual register calls.
+        final autoKey = _utf8('dart_autoload');
+        final autoVal = _utf8('ok');
+        client.put('autoload_ns', autoKey, autoVal);
+        expect(client.getValue('autoload_ns', autoKey), autoVal);
+
+        // 2. Point the auto-registered module at a fresh WAL directory and verify persistence.
+        storageMod.setDataDir(walDir.path);
+
         final key = _utf8('dart_router_wal_key');
         final val = Uint8List.fromList(<int>[0x00, 0xCA, 0xFE, 0xBA, 0xBE, 0x7F]);
 
@@ -168,10 +139,8 @@ void main() {
           throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
         );
 
-        // Unregister & re-register fresh DirectStorageEngine on same WAL dir to verify disk durability.
-        unregStorage(unregOpsSym, svcHandle);
-        svcHandle = regStorage(regOpsSym, regBridgeSym, dirPtr, dirBytes.length);
-        expect(svcHandle, isNot(ffi.nullptr));
+        // Re-open a fresh DirectStorageEngine on the same WAL dir to verify disk durability.
+        storageMod.reregister();
 
         expect(client.getValue('dart_ns', key), val);
         expect(client.delete('dart_ns', key), isTrue);
@@ -179,14 +148,13 @@ void main() {
         expect(client.getValue('dart_ns', key), isNull);
       } finally {
         router.dispose();
-        unregStorage(unregOpsSym, svcHandle);
-        NativeHeap.free(dirPtr);
+        storageMod.unregister();
         session.dispose();
         walDir.deleteSync(recursive: true);
       }
     },
     skip: liveReady
         ? false
-        : 'build nativeview-runtime-cdylib and storage/example/cxx/ffi to run live libnv_runtime test',
+        : 'run `cargo xtask module build storage` to run live libnv_runtime test',
   );
 }

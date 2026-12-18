@@ -7,16 +7,6 @@ import NativeViewStorageDirect
 import XCTest
 
 private typealias NvRuntimeGetInterfaceFn = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
-private typealias NvRegisterStorageServiceFn = @convention(c) (
-    UnsafeMutableRawPointer,
-    UnsafeMutableRawPointer,
-    UnsafePointer<UInt8>?,
-    Int
-) -> UnsafeMutableRawPointer?
-private typealias NvUnregisterStorageServiceFn = @convention(c) (
-    UnsafeMutableRawPointer,
-    UnsafeMutableRawPointer?
-) -> Void
 
 private func findRepoRoot(from file: String = #filePath) -> URL? {
     var cur = URL(fileURLWithPath: file).deletingLastPathComponent()
@@ -105,38 +95,27 @@ final class StorageClientTests: XCTestCase {
         let runtimePath = env["NV_RUNTIME_LIB"].flatMap { $0.isEmpty ? nil : $0 }
             ?? repoRoot?.appendingPathComponent("target/debug/libnv_runtime.dylib").path
         let storageLibPath = env["NV_STORAGE_DYLIB"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? repoRoot?.appendingPathComponent("packages/modules/storage/example/cxx/ffi/target/debug/libnv_storage_cxx_example.dylib").path
+            ?? repoRoot?.appendingPathComponent("target/debug/libnativeview_storage.dylib").path
 
         guard let runtimePath, FileManager.default.fileExists(atPath: runtimePath),
               let storageLibPath, FileManager.default.fileExists(atPath: storageLibPath)
         else {
-            throw XCTSkip("Build nativeview-runtime-cdylib and storage/example/cxx/ffi to run live libnv_runtime StorageClient test")
+            throw XCTSkip("Run `cargo xtask module build storage` to run live libnv_runtime StorageClient test")
         }
 
-        guard let rtLib = dlopen(runtimePath, RTLD_NOW | RTLD_LOCAL) else {
+        guard let rtLib = dlopen(runtimePath, RTLD_NOW | RTLD_GLOBAL) else {
             XCTFail("dlopen(\(runtimePath)) failed: \(dlerror().map { String(cString: $0) } ?? "unknown")")
             return
         }
-        guard let stLib = dlopen(storageLibPath, RTLD_NOW | RTLD_LOCAL) else {
-            XCTFail("dlopen(\(storageLibPath)) failed: \(dlerror().map { String(cString: $0) } ?? "unknown")")
+        // Loading `libnativeview_storage.dylib` dynamically links `@rpath/libnv_runtime.dylib`
+        // and auto-registers the storage service on `libnv_runtime`'s router at load time.
+        let storageMod = try StorageModule.load(path: storageLibPath)
+
+        guard let getApiSym = dlsym(rtLib, "nv_runtime_get_interface") else {
+            XCTFail("nv_runtime_get_interface missing from libnv_runtime")
             return
         }
-
-        guard let getApiSym = dlsym(rtLib, "nv_runtime_get_interface"),
-              let regOpsSym = dlsym(rtLib, "nv_runtime_register_host_ops"),
-              let unregOpsSym = dlsym(rtLib, "nv_runtime_unregister_host_ops"),
-              let regBridgeSym = dlsym(rtLib, "nv_runtime_register_wire_bridge"),
-              let regStorageSym = dlsym(stLib, "nv_storage_runtime_service_register"),
-              let unregStorageSym = dlsym(stLib, "nv_storage_runtime_service_unregister")
-        else {
-            XCTFail("Required runtime/storage symbols missing from loaded dylibs")
-            return
-        }
-
         let getApi = unsafeBitCast(getApiSym, to: NvRuntimeGetInterfaceFn.self)
-        let regStorage = unsafeBitCast(regStorageSym, to: NvRegisterStorageServiceFn.self)
-        let unregStorage = unsafeBitCast(unregStorageSym, to: NvUnregisterStorageServiceFn.self)
-
         guard let api = getApi(NV_RUNTIME_ABI_VERSION) else {
             XCTFail("nv_runtime_get_interface returned nil")
             return
@@ -159,14 +138,21 @@ final class StorageClientTests: XCTestCase {
         }
         defer { api.pointee.destroy(runtimeHandle) }
 
-        let dirBytes = Array(walDir.path.utf8)
-        let serviceHandle = dirBytes.withUnsafeBufferPointer { buf in
-            regStorage(regOpsSym, regBridgeSym, buf.baseAddress, buf.count)
-        }
-        XCTAssertNotNil(serviceHandle, "nv_storage_runtime_service_register failed")
-
         let router = NvRuntimeRouterTransport(api: api, handle: runtimeHandle)
+        defer {
+            router.shutdown()
+            storageMod.unregister()
+        }
         let client = StorageClient(transport: router)
+
+        // 1. Verify load-time auto-registration works immediately with zero manual register calls.
+        let autoKey = Array("swift_autoload".utf8)
+        let autoVal = Array("ok".utf8)
+        try client.put(namespace: "autoload_ns", key: autoKey, value: autoVal)
+        XCTAssertEqual(try client.get(namespace: "autoload_ns", key: autoKey), autoVal)
+
+        // 2. Point the auto-registered module at a fresh WAL directory and verify persistence.
+        try storageMod.setDataDir(walDir.path)
 
         let key = Array("swift_router_key".utf8)
         let val: [UInt8] = [0x00, 0xDE, 0xAD, 0xBE, 0xEF, 0x42]
@@ -183,17 +169,8 @@ final class StorageClientTests: XCTestCase {
             XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
         }
 
-        // Unregister and re-register fresh DirectStorageEngine against the same WAL directory
-        // to prove real crash-safe disk WAL durability through libnv_runtime.
-        unregStorage(unregOpsSym, serviceHandle)
-        let reopenedHandle = dirBytes.withUnsafeBufferPointer { buf in
-            regStorage(regOpsSym, regBridgeSym, buf.baseAddress, buf.count)
-        }
-        XCTAssertNotNil(reopenedHandle)
-        defer {
-            router.shutdown()
-            unregStorage(unregOpsSym, reopenedHandle)
-        }
+        // Reopen fresh DirectStorageEngine against the same WAL directory to prove durability.
+        try storageMod.reregister()
 
         XCTAssertEqual(try client.get(namespace: "swift_ns", key: key), val)
         XCTAssertTrue(try client.delete(namespace: "swift_ns", key: key))

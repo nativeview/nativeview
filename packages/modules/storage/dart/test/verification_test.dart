@@ -68,7 +68,7 @@ void main() {
     final dylibPath = Platform.environment['NV_STORAGE_DYLIB'];
 
     test(
-      'executes put, getValue, delete, and atomic StorageBatch against libnv_storage_cxx_example',
+      'executes put, getValue, delete, and atomic StorageBatch against libnativeview_storage',
       () {
         final lib = ffi.DynamicLibrary.open(dylibPath!);
         final client = StorageClient.resolve(lib);
@@ -101,7 +101,7 @@ void main() {
         }
       },
       skip: (dylibPath == null || dylibPath.isEmpty)
-          ? 'set NV_STORAGE_DYLIB to libnv_storage_cxx_example to run live Rust WAL FFI test'
+          ? 'set NV_STORAGE_DYLIB to libnativeview_storage to run live Rust WAL FFI test'
           : false,
     );
   });

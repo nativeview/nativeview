@@ -7,15 +7,6 @@ import NativeViewHttpDirect
 import XCTest
 
 private typealias NvRuntimeGetInterfaceFn = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
-private typealias NvRegisterHttpServiceFn = @convention(c) (
-    UnsafeMutableRawPointer,
-    UnsafeMutableRawPointer,
-    UInt8
-) -> UnsafeMutableRawPointer?
-private typealias NvUnregisterHttpServiceFn = @convention(c) (
-    UnsafeMutableRawPointer,
-    UnsafeMutableRawPointer?
-) -> Void
 
 private func findRepoRoot(from file: String = #filePath) -> URL? {
     var cur = URL(fileURLWithPath: file).deletingLastPathComponent()
@@ -142,37 +133,30 @@ final class HttpClientTests: XCTestCase {
         let runtimePath = env["NV_RUNTIME_LIB"].flatMap { $0.isEmpty ? nil : $0 }
             ?? repoRoot?.appendingPathComponent("target/debug/libnv_runtime.dylib").path
         let httpLibPath = env["NV_HTTP_DYLIB"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? repoRoot?.appendingPathComponent("packages/modules/http/cxx/ffi/target/debug/libnv_http_ffi.dylib").path
+            ?? repoRoot?.appendingPathComponent("target/debug/libnativeview_http.dylib").path
 
         guard let runtimePath, FileManager.default.fileExists(atPath: runtimePath),
               let httpLibPath, FileManager.default.fileExists(atPath: httpLibPath)
         else {
-            throw XCTSkip("Build nativeview-runtime-cdylib and http/cxx/ffi to run live libnv_runtime HttpClient test")
+            throw XCTSkip("Run `cargo xtask module build http` to run live libnv_runtime HttpClient test")
         }
 
         let server = try LocalLoopbackHttpServer()
         defer { server.stop() }
 
-        guard let rtLib = dlopen(runtimePath, RTLD_NOW | RTLD_LOCAL),
-              let httpLib = dlopen(httpLibPath, RTLD_NOW | RTLD_LOCAL)
-        else {
-            XCTFail("dlopen failed")
+        guard let rtLib = dlopen(runtimePath, RTLD_NOW | RTLD_GLOBAL) else {
+            XCTFail("dlopen(\(runtimePath)) failed")
             return
         }
-        guard let getApiSym = dlsym(rtLib, "nv_runtime_get_interface"),
-              let regOpsSym = dlsym(rtLib, "nv_runtime_register_host_ops"),
-              let unregOpsSym = dlsym(rtLib, "nv_runtime_unregister_host_ops"),
-              let regBridgeSym = dlsym(rtLib, "nv_runtime_register_wire_bridge"),
-              let regHttpSym = dlsym(httpLib, "nv_http_runtime_service_register"),
-              let unregHttpSym = dlsym(httpLib, "nv_http_runtime_service_unregister")
-        else {
-            XCTFail("Required runtime/http symbols missing")
-            return
-        }
+        // Loading `libnativeview_http.dylib` dynamically links `@rpath/libnv_runtime.dylib`
+        // and auto-registers the HTTP service on `libnv_runtime`'s router at load time.
+        let httpMod = try HttpModule.load(path: httpLibPath)
 
+        guard let getApiSym = dlsym(rtLib, "nv_runtime_get_interface") else {
+            XCTFail("nv_runtime_get_interface missing from libnv_runtime")
+            return
+        }
         let getApi = unsafeBitCast(getApiSym, to: NvRuntimeGetInterfaceFn.self)
-        let regHttp = unsafeBitCast(regHttpSym, to: NvRegisterHttpServiceFn.self)
-        let unregHttp = unsafeBitCast(unregHttpSym, to: NvUnregisterHttpServiceFn.self)
         guard let api = getApi(NV_RUNTIME_ABI_VERSION) else {
             XCTFail("nv_runtime_get_interface returned nil")
             return
@@ -190,12 +174,11 @@ final class HttpClientTests: XCTestCase {
         }
         defer { api.pointee.destroy(runtimeHandle) }
 
-        let svcHandle = regHttp(regOpsSym, regBridgeSym, 1)
-        XCTAssertNotNil(svcHandle)
+        try httpMod.setAllowLoopback(true)
         let router = NvRuntimeRouterTransport(api: api, handle: runtimeHandle)
         defer {
             router.shutdown()
-            unregHttp(unregOpsSym, svcHandle)
+            httpMod.unregister()
         }
 
         let client = HttpClient(transport: router)

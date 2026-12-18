@@ -87,12 +87,12 @@ cargo xtask codegen abi
 
 ## Flutter Showcase (`flutter/`)
 
-Standalone Flutter showcase in `packages/modules/storage/example/flutter/` wired to `nativeview_storage_dart` (`packages/modules/storage/dart`), exercising `StorageClient` and coalesced atomic `StorageBatch` directly against `libnv_storage_cxx_example` via `dart:ffi` (with `InMemoryStorageStore` fallback when `NV_STORAGE_DYLIB` is unset).
+Standalone Flutter showcase in `packages/modules/storage/example/flutter/` wired to `nativeview_storage_dart` (`packages/modules/storage/dart`), exercising `StorageClient` and coalesced atomic `StorageBatch` directly against `libnativeview_storage` via `dart:ffi` (with `InMemoryStorageStore` fallback when `NV_STORAGE_DYLIB` is unset).
 
 ```bash
 cargo xtask codegen abi
-cargo build --manifest-path packages/modules/storage/example/cxx/ffi/Cargo.toml
-DYLIB="$PWD/packages/modules/storage/example/cxx/ffi/target/debug/libnv_storage_cxx_example.dylib"
+cargo xtask module build storage
+DYLIB="$PWD/target/debug/libnativeview_storage.dylib"
 (cd packages/modules/storage/dart && dart analyze && NV_STORAGE_DYLIB="$DYLIB" dart test)
 (cd packages/modules/storage/example/flutter && flutter pub get && flutter analyze && NV_STORAGE_DYLIB="$DYLIB" flutter test)
 ```
