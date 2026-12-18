@@ -201,7 +201,7 @@ final class HttpClientTests: XCTestCase {
         let client = HttpClient(transport: router)
 
         // 1. Live GET against local loopback server
-        let getResp = try await client.send(req: HttpRequest(
+        let getResp = try await client.send(HttpRequest(
             method: .get,
             url: "http://127.0.0.1:\(server.port)/hello",
             headers: [HttpHeader(name: "X-Caller", value: "swift")],
@@ -215,7 +215,7 @@ final class HttpClientTests: XCTestCase {
         XCTAssertTrue(getResp.headers.contains(where: { $0.name.lowercased() == "x-test-server" && $0.value == "swift-loopback" }))
 
         // 2. Live POST echoing request body
-        let postResp = try await client.send(req: HttpRequest(
+        let postResp = try await client.send(HttpRequest(
             method: .post,
             url: "http://127.0.0.1:\(server.port)/echo",
             headers: [HttpHeader(name: "Content-Type", value: "text/plain")],
@@ -228,7 +228,7 @@ final class HttpClientTests: XCTestCase {
         XCTAssertEqual(String(decoding: postResp.body, as: UTF8.self), "echo:swift-payload")
 
         // 3. 404 response
-        let notFound = try await client.send(req: HttpRequest(
+        let notFound = try await client.send(HttpRequest(
             method: .get,
             url: "http://127.0.0.1:\(server.port)/nope",
             headers: [],
@@ -241,7 +241,7 @@ final class HttpClientTests: XCTestCase {
 
         // 4. SSRF / invalid scheme error from Rust DirectHttpEngine propagates cleanly
         do {
-            _ = try await client.send(req: HttpRequest(
+            _ = try await client.send(HttpRequest(
                 method: .get,
                 url: "file:///etc/passwd",
                 headers: [],

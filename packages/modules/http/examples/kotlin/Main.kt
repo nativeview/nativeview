@@ -1,5 +1,6 @@
 package io.github.nativeview.http.example
 
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HttpClient
@@ -7,15 +8,11 @@ import io.github.nativeview.hybrid.HttpHeader
 import io.github.nativeview.hybrid.HttpMethod
 import io.github.nativeview.hybrid.HttpRequest
 import io.github.nativeview.hybrid.HttpResponse
+import kotlinx.coroutines.runBlocking
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
 
 /**
  * Wire [NvTransport] backed by [HttpURLConnection] for standalone execution.
@@ -23,7 +20,7 @@ import kotlin.coroutines.startCoroutine
  */
 private class UrlConnectionHttpTransport : NvTransport {
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray =
-        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "async only")
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "async only")
 
     override fun invokeAsync(
         serviceId: Int,
@@ -73,12 +70,10 @@ fun main() {
     }.apply { isDaemon = true; start() }
 
     try {
-        val latch = CountDownLatch(1)
-        var outcome: Result<HttpResponse>? = null
-        // #region quickstart
-        HttpClient(UrlConnectionHttpTransport()).use { http ->
-            suspend {
-                http.send(
+        runBlocking {
+            // #region quickstart
+            HttpClient(UrlConnectionHttpTransport()).use { http ->
+                val response = http.send(
                     HttpRequest(
                         method = HttpMethod.Get,
                         url = "http://127.0.0.1:$port/hello",
@@ -89,19 +84,11 @@ fun main() {
                         followRedirects = true,
                     ),
                 )
-            }.startCoroutine(object : Continuation<HttpResponse> {
-                override val context = EmptyCoroutineContext
-                override fun resumeWith(result: Result<HttpResponse>) {
-                    outcome = result
-                    latch.countDown()
-                }
-            })
-            check(latch.await(10, TimeUnit.SECONDS))
-            val response = requireNotNull(outcome).getOrThrow()
-            val body = response.body.toString(Charsets.UTF_8)
-            check(response.status == 200 && body == "hello-from-kotlin-example-server")
-            // #endregion quickstart
-            println("Kotlin HttpClient example passed (${response.status}): $body")
+                val body = response.body.toString(Charsets.UTF_8)
+                check(response.status == 200 && body == "hello-from-kotlin-example-server")
+                // #endregion quickstart
+                println("Kotlin HttpClient example passed (${response.status}): $body")
+            }
         }
     } finally {
         server.close()

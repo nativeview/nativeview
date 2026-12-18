@@ -50,6 +50,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

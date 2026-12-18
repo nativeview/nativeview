@@ -4,8 +4,8 @@
 //! `<stem>_hybrid_types.generated.dart`, with an optional native `Hybrid<Pascal>Host.toClient()`
 //! adapter emitted in `<stem>_hybrid.generated.dart`.
 
-use crate::naming::dart_ident;
-use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
+use crate::naming::{dart_ident, to_pascal_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_triple_slash_doc};
 use crate::schema::hybrid::HybridFileSpec;
 use crate::targets::direct_model::{
     DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
@@ -16,10 +16,18 @@ use super::super::type_helpers::{dart_key64_const, dart_type};
 use super::codec::{emit_dart_wire_read, emit_dart_wire_write};
 use super::host::async_request_id_param;
 
-/// Renders the idiomatic Dart client method signature (`Future<T>` for async, `T` for sync).
+fn dart_cancel_token_param(cm: &DirectClientMethod<'_>) -> &'static str {
+    if cm.spec.params.iter().any(|p| dart_ident(&p.name) == "cancelToken") {
+        "nvCancelToken"
+    } else {
+        "cancelToken"
+    }
+}
+
+/// Renders the idiomatic Dart client method signature (`Future<T>` with optional `{NvCancelToken? cancelToken}` for async, `T` for sync).
 pub(crate) fn dart_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
     let mname = dart_ident(&cm.camel_name);
-    let params: Vec<String> = cm
+    let mut params: Vec<String> = cm
         .spec
         .params
         .iter()
@@ -27,6 +35,8 @@ pub(crate) fn dart_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
         .collect();
     let ok_ty = dart_type(cm.ok_ty);
     if cm.is_async {
+        let tok = dart_cancel_token_param(cm);
+        params.push(format!("{{NvCancelToken? {tok}}}"));
         format!("Future<{ok_ty}> {mname}({})", params.join(", "))
     } else {
         format!("{ok_ty} {mname}({})", params.join(", "))
@@ -54,10 +64,10 @@ pub(crate) fn emit_dart_unified_client(
         dart_key64_const(model.schema_hash)
     );
     for cm in &model.methods {
-        writeln!(out, "  static const int method_{} = {};", cm.camel_name, cm.method_id);
+        writeln!(out, "  static const int method{} = {};", to_pascal_case(&cm.spec.name), cm.method_id);
     }
     for ev in &model.events {
-        writeln!(out, "  static const int event_{} = {};", ev.camel_name, ev.event_id);
+        writeln!(out, "  static const int event{} = {};", to_pascal_case(&ev.spec.name), ev.event_id);
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -75,7 +85,7 @@ pub(crate) fn emit_dart_unified_client(
         writeln!(out);
     }
 
-    write_triple_slash_doc(out, "", model.module.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "", model.module.doc.as_deref(), "dart");
     writeln!(out, "final class {client} {{");
     api.push(
         client,
@@ -227,6 +237,9 @@ pub(crate) fn emit_dart_host_to_client_adapter(
     writeln!(out, "  _{pascal}HostClientAdapter(this._host, this._surface);");
     writeln!(out, "  final {host} _host;");
     writeln!(out, "  final NvSurfaceToken _surface;");
+    if model.methods.iter().any(|cm| cm.is_async) {
+        writeln!(out, "  int _nextReqId = 1;");
+    }
     for cm in &model.methods {
         let mname = dart_ident(&cm.camel_name);
         let sig = dart_client_method_sig(cm);
@@ -234,12 +247,28 @@ pub(crate) fn emit_dart_host_to_client_adapter(
         for p in &cm.spec.params {
             args.push(dart_ident(&p.name));
         }
+        writeln!(out, "  @override");
         if cm.is_async {
             let req_param = async_request_id_param(cm.spec);
-            args.push(format!("{req_param}: 0"));
+            let tok = dart_cancel_token_param(cm);
+            args.push(format!("{req_param}: _reqId"));
+            writeln!(out, "  {sig} async {{");
+            writeln!(out, "    if ({tok}?.isCancelled ?? false) throw DirectException(ModStatus.cancelled.code, 'cancelled');");
+            writeln!(out, "    final _reqId = _nextReqId++;");
+            writeln!(out, "    final _detach = {tok}?.onCancel(() => _host.cancel(_reqId));");
+            writeln!(out, "    try {{");
+            if cm.is_void_ok {
+                writeln!(out, "      await _host.{mname}({});", args.join(", "));
+            } else {
+                writeln!(out, "      return await _host.{mname}({});", args.join(", "));
+            }
+            writeln!(out, "    }} finally {{");
+            writeln!(out, "      _detach?.call();");
+            writeln!(out, "    }}");
+            writeln!(out, "  }}");
+        } else {
+            writeln!(out, "  {sig} => _host.{mname}({});", args.join(", "));
         }
-        writeln!(out, "  @override");
-        writeln!(out, "  {sig} => _host.{mname}({});", args.join(", "));
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -272,7 +301,7 @@ fn emit_dart_client_method(
     let mname = dart_ident(&cm.camel_name);
     let sig = dart_client_method_sig(cm);
 
-    write_triple_slash_doc(out, "  ", cm.spec.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "  ", cm.spec.doc.as_deref(), "dart");
     let async_kw = if cm.is_async { " async" } else { "" };
     writeln!(out, "  {sig}{async_kw} {{");
     api.push_member(
@@ -288,11 +317,14 @@ fn emit_dart_client_method(
         writeln!(out, "    final _h = _inProcess;");
         writeln!(out, "    if (_h != null) {{");
         if cm.is_async {
+            let tok = dart_cancel_token_param(cm);
+            let mut in_proc_args = call_args.clone();
+            in_proc_args.push(format!("{tok}: {tok}"));
             if cm.is_void_ok {
-                writeln!(out, "      await _h.{mname}({});", call_args.join(", "));
+                writeln!(out, "      await _h.{mname}({});", in_proc_args.join(", "));
                 writeln!(out, "      return;");
             } else {
-                writeln!(out, "      return await _h.{mname}({});", call_args.join(", "));
+                writeln!(out, "      return await _h.{mname}({});", in_proc_args.join(", "));
             }
         } else if cm.is_void_ok {
             writeln!(out, "      _h.{mname}({});", call_args.join(", "));
@@ -307,6 +339,8 @@ fn emit_dart_client_method(
         writeln!(out, "    final _d = _directFfi;");
         writeln!(out, "    if (_d != null) {{");
         if cm.is_async {
+            let tok = dart_cancel_token_param(cm);
+            writeln!(out, "      if ({tok}?.isCancelled ?? false) throw DirectException(ModStatus.cancelled.code, 'cancelled');");
             if cm.is_void_ok {
                 writeln!(out, "      await _d.{mname}({});", call_args.join(", "));
                 writeln!(out, "      return;");
@@ -328,17 +362,17 @@ fn emit_dart_client_method(
         "    if (_t == null) throw DirectException(ModStatus.nullHandle.code, '{client} has no transport');"
     );
     emit_dart_req_encode(out, "    ", cm, spec);
+    let m_pascal = to_pascal_case(&cm.spec.name);
     if cm.is_async {
+        let tok = dart_cancel_token_param(cm);
         writeln!(
             out,
-            "    final _reply = await _t.invokeAsync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method_{}, _req);",
-            cm.camel_name
+            "    final _reply = await _t.invokeAsync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req, cancelToken: {tok});"
         );
     } else {
         writeln!(
             out,
-            "    final _reply = _t.invokeSync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method_{}, _req);",
-            cm.camel_name
+            "    final _reply = _t.invokeSync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req);"
         );
     }
     emit_dart_reply_decode(out, "    ", cm, spec);
@@ -366,13 +400,11 @@ fn emit_dart_req_encode(
         }
         WirePayloadShape::OptRawStr => {
             let pn = dart_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}final Uint8List _req;");
-            writeln!(out, "{ind}if ({pn} == null) {{ _req = Uint8List.fromList(const <int>[0]); }} else {{ final _b = encodeUtf8Strict({pn}); _req = Uint8List(1 + _b.length)..[0] = 1..setRange(1, 1 + _b.length, _b); }}");
+            writeln!(out, "{ind}final _req = nvEncodeOptRawStr({pn});");
         }
         WirePayloadShape::OptRawBytes => {
             let pn = dart_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}final Uint8List _req;");
-            writeln!(out, "{ind}if ({pn} == null) {{ _req = Uint8List.fromList(const <int>[0]); }} else {{ _req = Uint8List(1 + {pn}.length)..[0] = 1..setRange(1, 1 + {pn}.length, {pn}); }}");
+            writeln!(out, "{ind}final _req = nvEncodeOptRawBytes({pn});");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -398,22 +430,16 @@ fn emit_dart_reply_decode(
             writeln!(out, "{ind}if (_reply.isNotEmpty) throw DirectException(ModStatus.codec.code, 'expected empty reply');");
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{ind}return decodeUtf8PreserveBom(_reply);");
+            writeln!(out, "{ind}return nvDecodeRawStr(_reply);");
         }
         WirePayloadShape::RawBytes => {
             writeln!(out, "{ind}return _reply;");
         }
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{ind}if (_reply.isEmpty) throw DirectException(ModStatus.codec.code, 'empty Option<String> reply');");
-            writeln!(out, "{ind}if (_reply[0] == 0) {{ if (_reply.length != 1) throw DirectException(ModStatus.codec.code, 'trailing bytes'); return null; }}");
-            writeln!(out, "{ind}if (_reply[0] != 1) throw DirectException(ModStatus.codec.code, 'invalid Option tag');");
-            writeln!(out, "{ind}return decodeUtf8PreserveBom(Uint8List.sublistView(_reply, 1));");
+            writeln!(out, "{ind}return nvDecodeOptRawStr(_reply);");
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}if (_reply.isEmpty) throw DirectException(ModStatus.codec.code, 'empty Option<Bytes> reply');");
-            writeln!(out, "{ind}if (_reply[0] == 0) {{ if (_reply.length != 1) throw DirectException(ModStatus.codec.code, 'trailing bytes'); return null; }}");
-            writeln!(out, "{ind}if (_reply[0] != 1) throw DirectException(ModStatus.codec.code, 'invalid Option tag');");
-            writeln!(out, "{ind}return Uint8List.fromList(Uint8List.sublistView(_reply, 1));");
+            writeln!(out, "{ind}return nvDecodeOptRawBytes(_reply);");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -440,7 +466,7 @@ fn emit_dart_client_event(
     let ev_struct = &ev.event_struct_name;
     let sig = format!("Stream<{ev_struct}> get {ename}");
 
-    write_triple_slash_doc(out, "  ", ev.spec.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "  ", ev.spec.doc.as_deref(), "dart");
     writeln!(out, "  {sig} {{");
     api.push_member(
         client,
@@ -453,11 +479,13 @@ fn emit_dart_client_event(
     writeln!(out, "    if (_t == null) return const Stream<{ev_struct}>.empty();");
     writeln!(
         out,
-        "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event_{}).expand((_e) {{",
-        ev.camel_name
+        "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event{}).expand((_e) {{",
+        to_pascal_case(&ev.spec.name)
     );
     writeln!(out, "      try {{");
     writeln!(out, "        return <{ev_struct}>[{ev_struct}.decodeWire(_e.payload)];");
+    writeln!(out, "      }} on DirectException {{");
+    writeln!(out, "        return const <{ev_struct}>[];");
     writeln!(out, "      }} on WireCodecException {{");
     writeln!(out, "        return const <{ev_struct}>[];");
     writeln!(out, "      }} on ArgumentError {{");

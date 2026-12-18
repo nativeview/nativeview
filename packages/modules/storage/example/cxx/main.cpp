@@ -111,7 +111,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
     const auto tok_get2 = batch.get("batch_ns", alpha_key);
     const auto tok_del2 = batch.delete_("batch_ns", alpha_key);
 
-    const auto replies = client.submitBatch(batch);
+    const auto replies = client.submit_batch(batch);
     const auto got1 = replies.read(tok_get1);
     const bool del1 = replies.read(tok_del1);
     const auto got2 = replies.read(tok_get2);
@@ -129,7 +129,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 
     bool caught_bad_batch = false;
     try {
-      (void)client.submitBatch(bad_batch);
+      (void)client.submit_batch(bad_batch);
     } catch (const BatchError& err) {
       caught_bad_batch = (err.code() == NV_MOD_INVALID_ARG && err.op_index() == 1u);
     }
@@ -216,7 +216,7 @@ int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
         StorageBatch batch;
         batch.put("demo", to_bytes("greeting"), to_bytes("hello from C++20 StorageBatch"));
         const auto tok = batch.get("demo", to_bytes("greeting"));
-        const auto replies = client.submitBatch(batch);
+        const auto replies = client.submit_batch(batch);
         const auto val = replies.read(tok);
         std::cout << "batch reply: " << (val.has_value() ? to_string(*val) : "<none>") << "\n";
       } else {

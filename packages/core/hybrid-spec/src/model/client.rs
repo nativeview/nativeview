@@ -6,24 +6,11 @@ use crate::model::batch::DirectBatchSpec;
 use crate::model::direct::{
     DirectErrKind, DirectReturnSpec, WirePayloadShape, classify_wire_params, classify_wire_single,
 };
-use crate::naming::{to_camel_case, to_pascal_case, to_snake_case};
+use crate::naming::{strip_on_prefix, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::{
     HybridBinding, HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec,
     HybridType,
 };
-
-/// Transport mechanisms supported by a generated `<Pascal>Client`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DirectTransportKind {
-    /// Direct in-process call to a same-language `Hybrid<Pascal>Host` implementation (zero FFI hop).
-    InProcess,
-    /// Cross-language / host-runtime call routed through `NvRuntimeApi::invoke_host_service`.
-    RuntimeRouter,
-    /// Direct WASM export call through `DirectWasmHost` (`impl = "rust"` on TypeScript).
-    WasmExports,
-    /// Direct C ABI call to statically/dynamically linked Rust `nv_mod_*` symbols (`impl = "rust"`).
-    DirectC,
-}
 
 /// Lowered description of one callable method on `<Pascal>Client`.
 #[derive(Debug, Clone)]
@@ -141,13 +128,16 @@ impl<'a> DirectClientModel<'a> {
             .events
             .iter()
             .enumerate()
-            .map(|(idx, ev)| DirectClientEvent {
-                spec: ev,
-                event_id: (idx + 1) as u32,
-                camel_name: to_camel_case(&ev.name),
-                snake_name: to_snake_case(&ev.name),
-                event_struct_name: format!("{pascal}{}Event", to_pascal_case(&ev.name)),
-                wire_shape: classify_wire_params(&ev.params, spec),
+            .map(|(idx, ev)| {
+                let stripped = strip_on_prefix(&ev.name);
+                DirectClientEvent {
+                    spec: ev,
+                    event_id: (idx + 1) as u32,
+                    camel_name: stripped.clone(),
+                    snake_name: to_snake_case(&stripped),
+                    event_struct_name: format!("{pascal}{}Event", to_pascal_case(&ev.name)),
+                    wire_shape: classify_wire_params(&ev.params, spec),
+                }
             })
             .collect();
         Some(Self {

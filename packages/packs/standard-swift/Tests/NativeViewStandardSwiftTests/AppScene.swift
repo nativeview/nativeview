@@ -96,7 +96,7 @@ final class NvAppSceneTests: XCTestCase {
         host.notifyScreenParametersChangedForTesting()
         XCTAssertTrue(captured.records.contains {
             $0.serviceId == AppSceneDirectConstants.serviceId &&
-            $0.eventId == AppSceneDirectConstants.event_displaysChanged
+            $0.eventId == AppSceneDirectConstants.eventDisplaysChanged
         })
 
         let spec = SurfaceOpenSpec(

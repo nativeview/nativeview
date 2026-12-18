@@ -46,16 +46,16 @@ private final class MemoryStorageTransport: NvServiceTransport, @unchecked Senda
                 throw DirectError.status(ModStatus.invalidArg.rawValue)
             }
             switch methodId {
-            case StorageDirectConstants.method_get:
+            case StorageDirectConstants.methodGet:
                 try r.requireEnd()
                 guard let val = state[ns]?[Data(key)] else { return [0] }
                 return [1] + val
-            case StorageDirectConstants.method_put:
+            case StorageDirectConstants.methodPut:
                 let val = try r.readBytes()
                 try r.requireEnd()
                 state[ns, default: [:]][Data(key)] = val
                 return []
-            case StorageDirectConstants.method_delete:
+            case StorageDirectConstants.methodDelete:
                 try r.requireEnd()
                 let existed = state[ns]?.removeValue(forKey: Data(key)) != nil
                 var w = WireWriter()

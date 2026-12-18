@@ -9,6 +9,15 @@ use crate::writer::CodeWriter;
 use super::super::TsImports;
 use super::super::bin_emitter::{ts_param_ident, ts_type};
 
+/// Parameter name for the optional trailing `DirectCallOptions` argument on async TS methods.
+pub(crate) fn ts_async_options_param(m: &HybridMethodSpec) -> &'static str {
+    if m.params.iter().any(|p| ts_param_ident(&p.name) == "options") {
+        "callOptions"
+    } else {
+        "options"
+    }
+}
+
 /// `name(params): Ok` (`Promise<Ok>` for async methods when `async_promise`).
 pub(crate) fn ts_direct_method_sig(
     m: &HybridMethodSpec,
@@ -24,7 +33,8 @@ pub(crate) fn ts_direct_method_sig(
     let ok_ty = ts_ok_type(m, imports);
     let mut params = params;
     let ret = if m.is_async && async_promise {
-        params.push("nvCallOptions?: _nv.DirectCallOptions".to_owned());
+        let opt = ts_async_options_param(m);
+        params.push(format!("{opt}?: _nv.DirectCallOptions"));
         format!("Promise<{ok_ty}>")
     } else {
         ok_ty

@@ -44,7 +44,7 @@ final class NativeViewAppSceneAppleTests: XCTestCase {
         // Initial retained displays_changed emitted on create.
         XCTAssertTrue(captured.records.contains {
             $0.serviceId == AppSceneDirectConstants.serviceId &&
-            $0.eventId == AppSceneDirectConstants.event_displaysChanged &&
+            $0.eventId == AppSceneDirectConstants.eventDisplaysChanged &&
             ($0.flags & UInt32(NV_DIRECT_EVENT_FLAG_RETAINED)) != 0
         })
 
@@ -304,7 +304,7 @@ final class NativeViewAppSceneAppleTests: XCTestCase {
         try host.closeSurface(surface: zero, surfaceId: sid, force: false)
         try host.closeSurface(surface: zero, surfaceId: sid, force: false)
         let closeReqCount = captured.records.filter {
-            $0.eventId == AppSceneDirectConstants.event_surfaceLifecycle
+            $0.eventId == AppSceneDirectConstants.eventSurfaceLifecycle
         }.count
         XCTAssertEqual(closeReqCount, 1, "duplicate graceful closeSurface emitted multiple closeRequested events")
         try host.respondCloseRequest(surface: zero, surfaceId: sid, allow: true)

@@ -160,7 +160,7 @@ final class CameraShowcaseControllerTests: XCTestCase {
     func testEventDecodingAllEventsAndMalformedPayloads() throws {
         // 1. deviceListChanged
         XCTAssertEqual(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_deviceListChanged, payload: []),
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventDeviceListChanged, payload: []),
             .deviceListChanged
         )
 
@@ -168,7 +168,7 @@ final class CameraShowcaseControllerTests: XCTestCase {
         var w = WireWriter()
         try CameraSessionStateChangedEvent(sessionId: 7, state: .active).encodeWire(into: &w)
         XCTAssertEqual(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_sessionStateChanged, payload: w.bytes),
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventSessionStateChanged, payload: w.bytes),
             .sessionStateChanged(CameraSessionStateChangedEvent(sessionId: 7, state: .active))
         )
 
@@ -176,7 +176,7 @@ final class CameraShowcaseControllerTests: XCTestCase {
         w = WireWriter()
         try CameraInterruptedEvent(sessionId: 7, reason: .inUseByAnotherClient).encodeWire(into: &w)
         XCTAssertEqual(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_interrupted, payload: w.bytes),
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventInterrupted, payload: w.bytes),
             .interrupted(CameraInterruptedEvent(sessionId: 7, reason: .inUseByAnotherClient))
         )
 
@@ -184,7 +184,7 @@ final class CameraShowcaseControllerTests: XCTestCase {
         w = WireWriter()
         try CameraThermalStateChangedEvent(state: .serious).encodeWire(into: &w)
         XCTAssertEqual(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_thermalStateChanged, payload: w.bytes),
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventThermalStateChanged, payload: w.bytes),
             .thermalStateChanged(CameraThermalStateChangedEvent(state: .serious))
         )
 
@@ -193,7 +193,7 @@ final class CameraShowcaseControllerTests: XCTestCase {
         let prog = CameraRecordingProgressEvent(sessionId: 7, durationMs: 2500, bytesWritten: 65_536)
         try prog.encodeWire(into: &w)
         XCTAssertEqual(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_recordingProgress, payload: w.bytes),
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventRecordingProgress, payload: w.bytes),
             .recordingProgress(prog)
         )
 
@@ -201,7 +201,7 @@ final class CameraShowcaseControllerTests: XCTestCase {
         w = WireWriter()
         let errEv = CameraErrorEvent(sessionId: 7, code: CameraErrorCode.diskFull.rawValue, message: "disk full")
         try errEv.encodeWire(into: &w)
-        let decodedErr = try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_error, payload: w.bytes)
+        let decodedErr = try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventError, payload: w.bytes)
         XCTAssertEqual(decodedErr, .error(errEv))
         XCTAssertTrue(decodedErr.summary.contains("DiskFull(1001)"))
 
@@ -213,19 +213,19 @@ final class CameraShowcaseControllerTests: XCTestCase {
         )
         try fx.encodeWire(into: &w)
         XCTAssertEqual(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_videoEffectsChanged, payload: w.bytes),
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventVideoEffectsChanged, payload: w.bytes),
             .videoEffectsChanged(fx)
         )
 
         // Malformed payloads: truncated, trailing garbage, invalid enum, unknown event ID.
         XCTAssertThrowsError(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_sessionStateChanged, payload: [1, 2])
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventSessionStateChanged, payload: [1, 2])
         )
         XCTAssertThrowsError(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_deviceListChanged, payload: [0xFF])
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventDeviceListChanged, payload: [0xFF])
         )
         XCTAssertThrowsError(
-            try decodeDirectCameraEvent(eventId: CameraDirectConstants.event_thermalStateChanged, payload: [99])
+            try decodeDirectCameraEvent(eventId: CameraDirectConstants.eventThermalStateChanged, payload: [99])
         )
         XCTAssertThrowsError(try decodeDirectCameraEvent(eventId: 9999, payload: [])) { err in
             XCTAssertEqual(err as? DirectError, .status(ModStatus.unsupported.rawValue))

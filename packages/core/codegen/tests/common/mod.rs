@@ -180,6 +180,46 @@ pub fn tool_available(tool: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// Locates `kotlinx-coroutines-core-jvm` JAR from env override or local Gradle/Maven caches.
+pub fn find_kotlinx_coroutines_jar() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("NV_KOTLINX_COROUTINES_JAR") {
+        let pb = std::path::PathBuf::from(p);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)?;
+    let roots = [
+        home.join(".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm"),
+        home.join(".m2/repository/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm"),
+    ];
+    fn walk(dir: &Path, best: &mut Option<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                walk(&p, best);
+            } else if let Some(name) = p.file_name().and_then(|s| s.to_str())
+                && name.starts_with("kotlinx-coroutines-core-jvm-")
+                && name.ends_with(".jar")
+                && !name.ends_with("-sources.jar")
+                && !name.ends_with("-javadoc.jar")
+            {
+                if name.contains("1.8.1") || best.is_none() {
+                    *best = Some(p);
+                }
+            }
+        }
+    }
+    let mut best = None;
+    for r in &roots {
+        walk(r, &mut best);
+    }
+    best
+}
+
 pub fn msvc_cl_available() -> bool {
     cfg!(windows)
         && Command::new("cl")

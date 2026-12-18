@@ -84,7 +84,11 @@ pub(super) fn emit_dart_struct(
     write!(out, "  const {}({open}", s.name);
     for f in &s.fields {
         let fname = dart_ident(&f.name);
-        write!(out, "required this.{fname}, ");
+        if matches!(f.ty, crate::schema::hybrid::HybridType::Optional(_)) {
+            write!(out, "this.{fname}, ");
+        } else {
+            write!(out, "required this.{fname}, ");
+        }
     }
     writeln!(out, "{close});");
 

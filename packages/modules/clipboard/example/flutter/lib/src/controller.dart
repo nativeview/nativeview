@@ -28,82 +28,12 @@ enum ClipboardValidationProbe {
   final String label;
 }
 
-/// Bridges any [ClipboardPlatformAdapter] (including [FlutterClipboardAdapter] and
-/// [InMemoryClipboardAdapter]) to the web-safe [ClipboardInProcessHost] consumed by [ClipboardClient].
-final class _AdapterInProcessHost implements ClipboardInProcessHost {
-  _AdapterInProcessHost(this._adapter);
-  final ClipboardPlatformAdapter _adapter;
-
-  @override
-  String? readText() => _adapter.readTextSync();
-  @override
-  void writeText(String text) {
-    validateClipboardText(text);
-    _adapter.writeTextSync(text);
-  }
-  @override
-  bool hasText() => _adapter.hasTextSync();
-  @override
-  void clear() => _adapter.clearSync();
-  @override
-  Future<String?> readTextAsync() => _adapter.readTextAsync();
-  @override
-  Future<void> writeTextAsync(String text) {
-    validateClipboardText(text);
-    return _adapter.writeTextAsync(text);
-  }
-  @override
-  RichClipboardPayload? readRich() => _adapter.readRichSync();
-  @override
-  void writeRich(RichClipboardPayload payload) {
-    validateRichClipboardPayload(payload);
-    _adapter.writeRichSync(payload);
-  }
-  @override
-  bool hasFormat(ClipboardFormat format) => _adapter.hasFormatSync(format);
-  @override
-  Future<RichClipboardPayload?> readRichAsync() => _adapter.readRichAsync();
-  @override
-  Future<void> writeRichAsync(RichClipboardPayload payload) {
-    validateRichClipboardPayload(payload);
-    return _adapter.writeRichAsync(payload);
-  }
-  @override
-  Uint8List? readImagePng() => _adapter.readImagePngSync();
-  @override
-  void writeImagePng(Uint8List png) {
-    validateClipboardPng(png);
-    _adapter.writeImagePngSync(png);
-  }
-  @override
-  Future<Uint8List?> readImagePngAsync() => _adapter.readImagePngAsync();
-  @override
-  Future<void> writeImagePngAsync(Uint8List png) {
-    validateClipboardPng(png);
-    return _adapter.writeImagePngAsync(png);
-  }
-  @override
-  List<String>? readFiles() => _adapter.readFilesSync();
-  @override
-  void writeFiles(List<String> paths) {
-    validateClipboardFiles(paths);
-    _adapter.writeFilesSync(paths);
-  }
-  @override
-  Future<List<String>?> readFilesAsync() => _adapter.readFilesAsync();
-  @override
-  Future<void> writeFilesAsync(List<String> paths) {
-    validateClipboardFiles(paths);
-    return _adapter.writeFilesAsync(paths);
-  }
-}
-
 /// Testable [ChangeNotifier] driving the Flutter clipboard showcase over [ClipboardClient].
 final class ClipboardShowcaseController extends ChangeNotifier {
   ClipboardShowcaseController({
     ClipboardPlatformAdapter? adapter,
   }) : _adapter = adapter ?? FlutterClipboardAdapter() {
-    _client = ClipboardClient.inProcess(_AdapterInProcessHost(_adapter));
+    _client = _adapter.toClient();
   }
 
   final ClipboardPlatformAdapter _adapter;

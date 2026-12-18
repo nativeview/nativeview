@@ -1,9 +1,8 @@
 import * as _nv from '@nativeview/host';
+import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
 import {
   StorageClient,
   StorageMethods,
-  type NvRawHostEvent,
-  type NvServiceTransport,
 } from '../../js/index.ts';
 
 /**
@@ -15,7 +14,7 @@ class LocalStorageTransport implements NvServiceTransport {
 
   invokeSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array {
     if (serviceId !== StorageClient.SERVICE_ID) {
-      throw _nv.DirectError.fromCode(_nv.ModStatus.Unsupported, 'unknown service');
+      throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'unknown service');
     }
     const r = new _nv.WireReader(request);
     const ns = r.readStr();
@@ -47,7 +46,7 @@ class LocalStorageTransport implements NvServiceTransport {
       w.putBool(removed);
       return w.toBytes();
     }
-    throw _nv.DirectError.fromCode(_nv.ModStatus.Unsupported, 'unknown method');
+    throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'unknown method');
   }
 
   async invokeAsync(serviceId: number, methodId: number, request: Uint8Array): Promise<Uint8Array> {

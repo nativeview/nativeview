@@ -84,7 +84,7 @@ final class BarcodeTests: XCTestCase {
             host.rawCore, sid, UInt8(NV_HYBRID_BARCODE_FORMAT_QR), url, -0.2, 0.5, 1.5, 0.8, 1250
         ))
 
-        let barcodeEvents = evBox.snapshot().filter { $0.2 == CameraDirectConstants.event_barcodeDetected }
+        let barcodeEvents = evBox.snapshot().filter { $0.2 == CameraDirectConstants.eventBarcodeDetected }
         XCTAssertEqual(barcodeEvents.count, 2)
 
         var r0 = WireReader(barcodeEvents[0].3)
@@ -133,7 +133,7 @@ final class BarcodeTests: XCTestCase {
             UnsafeMutableRawPointer?, NvSurfaceToken, NvHostServiceId, UInt32, UInt32,
             UnsafePointer<UInt8>?, Int
         ) -> Int32 = { rawCtx, _, _, eventId, _, _, _ in
-            guard let rawCtx, eventId == CameraDirectConstants.event_barcodeDetected else {
+            guard let rawCtx, eventId == CameraDirectConstants.eventBarcodeDetected else {
                 return ModStatus.ok.rawValue
             }
             let c = Unmanaged<ReentrantCloseCtx>.fromOpaque(rawCtx).takeUnretainedValue()

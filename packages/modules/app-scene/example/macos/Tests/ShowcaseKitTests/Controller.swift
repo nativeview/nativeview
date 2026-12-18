@@ -210,7 +210,7 @@ final class AppSceneShowcaseTests: XCTestCase {
         var w1 = WireWriter()
         try AppSceneSurfaceLifecycleEvent(surfaceId: 9, kind: .focused).encodeWire(into: &w1)
         XCTAssertEqual(
-            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.event_surfaceLifecycle, payload: w1.bytes),
+            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.eventSurfaceLifecycle, payload: w1.bytes),
             .surfaceLifecycle(surfaceId: 9, kind: .focused)
         )
 
@@ -218,14 +218,14 @@ final class AppSceneShowcaseTests: XCTestCase {
         let boundsUpdate = SurfaceBoundsUpdate(surfaceId: 9, x: 10, y: 20, width: 300, height: 200, scaleFactor: 2.0)
         try AppSceneSurfaceBoundsChangedEvent(update: boundsUpdate).encodeWire(into: &w2)
         XCTAssertEqual(
-            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.event_surfaceBoundsChanged, payload: w2.bytes),
+            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.eventSurfaceBoundsChanged, payload: w2.bytes),
             .surfaceBoundsChanged(boundsUpdate)
         )
 
         var w3 = WireWriter()
         try AppSceneSurfaceStateChangedEvent(surfaceId: 9, state: .hibernated).encodeWire(into: &w3)
         XCTAssertEqual(
-            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.event_surfaceStateChanged, payload: w3.bytes),
+            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.eventSurfaceStateChanged, payload: w3.bytes),
             .surfaceStateChanged(surfaceId: 9, state: .hibernated)
         )
 
@@ -236,35 +236,35 @@ final class AppSceneShowcaseTests: XCTestCase {
         )
         try AppSceneDisplaysChangedEvent(displays: [sampleDisplay]).encodeWire(into: &w4)
         XCTAssertEqual(
-            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.event_displaysChanged, payload: w4.bytes),
+            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.eventDisplaysChanged, payload: w4.bytes),
             .displaysChanged([sampleDisplay])
         )
 
         var w5 = WireWriter()
         try AppScenePresenceChangedEvent(presence: .adaptive).encodeWire(into: &w5)
         XCTAssertEqual(
-            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.event_presenceChanged, payload: w5.bytes),
+            AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.eventPresenceChanged, payload: w5.bytes),
             .presenceChanged(.adaptive)
         )
 
         // P2-6: corrupt/truncated payloads and trailing bytes produce .decodeError (not .unknown).
         let truncated = AppSceneEventDecoder.decode(
-            eventId: AppSceneDirectConstants.event_surfaceLifecycle,
+            eventId: AppSceneDirectConstants.eventSurfaceLifecycle,
             payload: [0x01]
         )
         if case let .decodeError(eventId, detail) = truncated {
-            XCTAssertEqual(eventId, AppSceneDirectConstants.event_surfaceLifecycle)
+            XCTAssertEqual(eventId, AppSceneDirectConstants.eventSurfaceLifecycle)
             XCTAssertFalse(detail.isEmpty)
         } else {
             XCTFail("Expected .decodeError for truncated payload, got \(truncated)")
         }
 
         let trailing = AppSceneEventDecoder.decode(
-            eventId: AppSceneDirectConstants.event_presenceChanged,
+            eventId: AppSceneDirectConstants.eventPresenceChanged,
             payload: w5.bytes + [0xFF]
         )
         if case let .decodeError(eventId, detail) = trailing {
-            XCTAssertEqual(eventId, AppSceneDirectConstants.event_presenceChanged)
+            XCTAssertEqual(eventId, AppSceneDirectConstants.eventPresenceChanged)
             XCTAssertFalse(detail.isEmpty)
         } else {
             XCTFail("Expected .decodeError for trailing bytes, got \(trailing)")

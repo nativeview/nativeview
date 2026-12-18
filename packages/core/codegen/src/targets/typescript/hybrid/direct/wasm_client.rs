@@ -19,7 +19,7 @@ use super::super::TsImports;
 use super::super::bin_emitter::{ts_param_ident, ts_type};
 use super::batch::{emit_ts_direct_wasm_submit_batch, emit_ts_wasm_submit_batch_export};
 use super::codec::{emit_ts_wire_read, emit_ts_wire_write};
-use super::host::ts_direct_method_sig;
+use super::host::{ts_async_options_param, ts_direct_method_sig};
 
 /// True when a parameter crosses as one typed wasm value.
 fn is_wasm_scalar(ty: &HybridType, spec: &HybridFileSpec) -> bool {
@@ -431,7 +431,8 @@ fn emit_async_body(
 ) {
     let ok_ts = ts_type(ret.ok_hybrid_type(method), imports);
     writeln!(out, "    return await new Promise<{ok_ts}>((resolve, reject) => {{");
-    writeln!(out, "        const _signal = nvCallOptions?.signal;");
+    let opt = ts_async_options_param(method);
+    writeln!(out, "        const _signal = {opt}?.signal;");
     writeln!(out, "        if (_signal?.aborted) {{ reject(new _nv.DirectError(_nv.ModStatus.Cancelled, 'aborted before start')); return; }}");
     writeln!(out, "        let _settled = false;");
     writeln!(out, "        let _unwatch = (): void => {{}};");

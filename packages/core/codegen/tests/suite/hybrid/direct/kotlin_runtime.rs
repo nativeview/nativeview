@@ -631,7 +631,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
     // 1. Compile & run generated Kotlin with `kotlinc -Werror` on the JVM (including live System.load!).
     if common::require_tool("kotlinc") && common::require_tool("javac") && common::require_tool("java") {
         let host_classes = dir.join("host-java");
-        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main"), "java");
+        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main/java"), "java");
         let jc = Command::new("javac")
             .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
             .arg(&host_classes)
@@ -640,12 +640,16 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
             .expect("run javac");
         assert!(jc.status.success(), "javac host-java failed:\n{}", String::from_utf8_lossy(&jc.stderr));
 
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let coro_jar = common::find_kotlinx_coroutines_jar()
+            .expect("kotlinx-coroutines-core-jvm jar required for kotlinc direct_runtime test");
+        let kt_cp = format!("{}{sep}{}", host_classes.display(), coro_jar.display());
+
         let main_kt = dir.join("DirectKotlinMain.kt");
         std::fs::write(&main_kt, KOTLIN_DIRECT_MAIN_KT).unwrap();
         let jar = dir.join("direct-kotlin.jar");
         let kc = Command::new("kotlinc")
-            .args(["-Werror", "-jvm-target", "11", "-cp"])
-            .arg(&host_classes)
+            .args(["-Werror", "-jvm-target", "11", "-cp", &kt_cp])
             .arg(dir.join("DirectServicesHybridSpec.generated.kt"))
             .arg(dir.join("FixedKotlinHybridSpec.generated.kt"))
             .arg(&main_kt)
@@ -660,12 +664,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
             String::from_utf8_lossy(&kc.stderr)
         );
 
-        let cp = format!(
-            "{}{}{}",
-            jar.display(),
-            if cfg!(windows) { ";" } else { ":" },
-            host_classes.display()
-        );
+        let cp = format!("{}{sep}{kt_cp}", jar.display());
         let mut java_cmd = Command::new("java");
         java_cmd.args(["-Xcheck:jni", "-cp", &cp, "io.github.nativeview.hybrid.DirectKotlinMainKt"]);
         if let Some(ref dylib) = real_jni_dylib {

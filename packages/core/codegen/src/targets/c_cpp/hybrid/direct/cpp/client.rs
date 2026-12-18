@@ -3,8 +3,8 @@
 //! `nv::host::Expected<T, DirectError>` (`std::expected` on C++23) + RAII `EventSubscription` +
 //! structured [`GeneratedApi`] recording.
 
-use crate::naming::{cpp_ident, to_camel_case};
-use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
+use crate::naming::{cpp_ident, cpp_snake_ident, to_camel_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_triple_slash_doc};
 use crate::schema::hybrid::HybridFileSpec;
 use crate::targets::direct_model::{
     DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
@@ -15,16 +15,16 @@ use crate::writer::CodeWriter;
 use super::super::codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 use super::super::super::type_helpers::{cpp_owned_type, cpp_param_type};
 
-/// Renders the idiomatic C++20/23 client method signature (`Expected<T, DirectError>` for sync,
-/// `AsyncCallHandle` + `std::function<void(Expected<T, DirectError>)>` for async).
+/// Renders the idiomatic C++20/23 client method signature (`snake_case`, matching `nv::host`,
+/// returning `Expected<T, DirectError>` for sync or `AsyncCallHandle` for async).
 pub(crate) fn cpp_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
-    let mname = cpp_ident(&cm.snake_name);
+    let mname = cpp_snake_ident(&cm.snake_name);
     let ok_ty = cpp_owned_type(cm.ok_ty);
     let mut params: Vec<String> = cm
         .spec
         .params
         .iter()
-        .map(|p| format!("{} {}", cpp_param_type(&p.ty), cpp_ident(&p.name)))
+        .map(|p| format!("{} {}", cpp_param_type(&p.ty), cpp_snake_ident(&p.name)))
         .collect();
     if cm.is_async {
         params.push(format!(
@@ -53,7 +53,7 @@ pub(crate) fn emit_cpp_unified_client(
     let svc_const = mod_service_id_const(&model.module.name);
     let hash_const = mod_schema_hash_const(&model.module.name);
 
-    write_triple_slash_doc(out, "", model.module.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "", model.module.doc.as_deref(), "cpp");
     writeln!(out, "class {client} final {{");
     writeln!(out, " public:");
     writeln!(out, "  static constexpr uint32_t kServiceId = {svc_const};");
@@ -137,15 +137,15 @@ pub(crate) fn emit_cpp_unified_client(
 
     if model.is_rust_impl && model.batch.is_some() {
         let batch_ty = format!("{pascal}Batch");
-        let sig = format!("[[nodiscard]] OwnedBatchReplies submitBatch(const {batch_ty}& batch) const");
+        let sig = format!("[[nodiscard]] OwnedBatchReplies submit_batch(const {batch_ty}& batch) const");
         writeln!(out, "  {sig} {{");
-        writeln!(out, "    if (!submit_batch_) throw BatchError(NV_MOD_UNSUPPORTED, std::nullopt, \"submitBatch requires direct C-ABI backend\");");
+        writeln!(out, "    if (!submit_batch_) throw BatchError(NV_MOD_UNSUPPORTED, std::nullopt, \"submit_batch requires direct C-ABI backend\");");
         writeln!(out, "    return submit_batch_(batch);");
         writeln!(out, "  }}");
         writeln!(out);
         api.push_member(
             client,
-            "submitBatch",
+            "submit_batch",
             GeneratedApiKind::Method,
             sig,
             Some("Submits a coalesced batch directly to the linked Rust module."),
@@ -160,15 +160,15 @@ pub(crate) fn emit_cpp_unified_client(
     if model.has_in_process_host {
         writeln!(out, "  std::shared_ptr<{host}> host_;");
         writeln!(out, "  NvSurfaceToken surface_{{0u, 0u}};");
-        if model.methods.iter().any(|m| m.is_async) {
-            writeln!(out, "  mutable std::atomic<uint64_t> next_req_id_{{1u}};");
-        }
     }
     if model.is_rust_impl {
         writeln!(out, "  std::shared_ptr<Hybrid{pascal}Spec> direct_;");
         if model.batch.is_some() {
             writeln!(out, "  std::function<OwnedBatchReplies(const {pascal}Batch&)> submit_batch_;");
         }
+    }
+    if (model.has_in_process_host || model.is_rust_impl) && model.methods.iter().any(|m| m.is_async) {
+        writeln!(out, "  mutable std::atomic<uint64_t> next_req_id_{{1u}};");
     }
     writeln!(out, "  std::shared_ptr<nv::host::ServiceTransport> transport_;");
     writeln!(out, "}};");
@@ -183,13 +183,13 @@ fn emit_cpp_client_method(
     spec: &HybridFileSpec,
 ) {
     let client = &model.client_name;
-    let mname = cpp_ident(&cm.snake_name);
+    let mname = cpp_snake_ident(&cm.snake_name);
     let sig = cpp_client_method_sig(cm);
     let ok_ty = cpp_owned_type(cm.ok_ty);
     let host_mname = cpp_ident(&to_camel_case(&cm.spec.name));
     let mid_const = mod_method_id_const(&model.module.name, &cm.spec.name);
 
-    write_triple_slash_doc(out, "  ", cm.spec.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "  ", cm.spec.doc.as_deref(), "cpp");
     writeln!(out, "  {sig} {{");
     api.push_member(
         client,
@@ -206,7 +206,7 @@ fn emit_cpp_client_method(
             writeln!(out, "      const uint64_t _req_id = next_req_id_.fetch_add(1u, std::memory_order_relaxed);");
             let mut args = vec!["surface_".to_owned(), "_req_id".to_owned()];
             for p in &cm.spec.params {
-                args.push(cpp_ident(&p.name));
+                args.push(cpp_snake_ident(&p.name));
             }
             if cm.is_void_ok {
                 args.push("[cb = std::move(on_done)](int32_t _st) mutable { if (!cb) return; if (_st == NV_MOD_OK) cb(nv::host::Expected<void, DirectError>{}); else cb(nv::host::Unexpected<DirectError>(DirectError(_st < 0 ? _st : NV_MOD_INTERNAL_ERROR, \"host async call failed\"))); }".to_owned());
@@ -220,7 +220,7 @@ fn emit_cpp_client_method(
             writeln!(out, "      try {{");
             let mut args = vec!["surface_".to_owned()];
             for p in &cm.spec.params {
-                args.push(cpp_ident(&p.name));
+                args.push(cpp_snake_ident(&p.name));
             }
             if cm.is_void_ok {
                 writeln!(out, "        host_->{host_mname}({});", args.join(", "));
@@ -238,9 +238,10 @@ fn emit_cpp_client_method(
     if model.is_rust_impl {
         writeln!(out, "    if (direct_) {{");
         if cm.is_async {
-            let mut args = vec!["1u".to_owned()];
+            writeln!(out, "      const uint64_t _req_id = next_req_id_.fetch_add(1u, std::memory_order_relaxed);");
+            let mut args = vec!["_req_id".to_owned()];
             for p in &cm.spec.params {
-                args.push(cpp_ident(&p.name));
+                args.push(cpp_snake_ident(&p.name));
             }
             if cm.is_void_ok {
                 args.push("[cb = std::move(on_done)](int32_t _st) mutable { if (!cb) return; if (_st == NV_MOD_OK) cb(nv::host::Expected<void, DirectError>{}); else cb(nv::host::Unexpected<DirectError>(DirectError(_st < 0 ? _st : NV_MOD_INTERNAL_ERROR, \"direct async call failed\"))); }".to_owned());
@@ -248,10 +249,11 @@ fn emit_cpp_client_method(
                 args.push(format!("[cb = std::move(on_done)](int32_t _st, {ok_ty} _v) mutable {{ if (!cb) return; if (_st == NV_MOD_OK || _st == NV_MOD_OK_NONE) cb(std::move(_v)); else cb(nv::host::Unexpected<DirectError>(DirectError(_st < 0 ? _st : NV_MOD_INTERNAL_ERROR, \"direct async call failed\"))); }}"));
             }
             writeln!(out, "      direct_->{host_mname}({});", args.join(", "));
-            writeln!(out, "      return {{}};");
+            writeln!(out, "      auto _d = direct_;");
+            writeln!(out, "      return nv::host::AsyncCallHandle([_d = std::move(_d), _req_id]() {{ _d->{host_mname}Cancel(_req_id); }});");
         } else {
             writeln!(out, "      try {{");
-            let args: Vec<String> = cm.spec.params.iter().map(|p| cpp_ident(&p.name)).collect();
+            let args: Vec<String> = cm.spec.params.iter().map(|p| cpp_snake_ident(&p.name)).collect();
             if cm.is_void_ok {
                 writeln!(out, "        direct_->{host_mname}({});", args.join(", "));
                 writeln!(out, "        return {{}};");
@@ -315,23 +317,21 @@ fn emit_cpp_req_encode(
             writeln!(out, "{ind}std::span<const uint8_t> _req{{}};");
         }
         WirePayloadShape::RawStr => {
-            let pn = cpp_ident(&cm.spec.params[0].name);
+            let pn = cpp_snake_ident(&cm.spec.params[0].name);
             writeln!(out, "{ind}const std::span<const uint8_t> _req(reinterpret_cast<const uint8_t*>({pn}.data()), {pn}.size());");
         }
         WirePayloadShape::RawBytes => {
-            let pn = cpp_ident(&cm.spec.params[0].name);
+            let pn = cpp_snake_ident(&cm.spec.params[0].name);
             writeln!(out, "{ind}const std::span<const uint8_t> _req({pn}.data(), {pn}.size());");
         }
         WirePayloadShape::OptRawStr => {
-            let pn = cpp_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}std::vector<uint8_t> _req_buf;");
-            writeln!(out, "{ind}if (!{pn}.has_value()) {{ _req_buf.push_back(0u); }} else {{ _req_buf.reserve(1u + {pn}->size()); _req_buf.push_back(1u); _req_buf.insert(_req_buf.end(), reinterpret_cast<const uint8_t*>({pn}->data()), reinterpret_cast<const uint8_t*>({pn}->data()) + {pn}->size()); }}");
+            let pn = cpp_snake_ident(&cm.spec.params[0].name);
+            writeln!(out, "{ind}const std::vector<uint8_t> _req_buf = nv::host::encode_opt_raw_str({pn});");
             writeln!(out, "{ind}const std::span<const uint8_t> _req(_req_buf.data(), _req_buf.size());");
         }
         WirePayloadShape::OptRawBytes => {
-            let pn = cpp_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}std::vector<uint8_t> _req_buf;");
-            writeln!(out, "{ind}if (!{pn}.has_value()) {{ _req_buf.push_back(0u); }} else {{ _req_buf.reserve(1u + {pn}->size()); _req_buf.push_back(1u); _req_buf.insert(_req_buf.end(), {pn}->begin(), {pn}->end()); }}");
+            let pn = cpp_snake_ident(&cm.spec.params[0].name);
+            writeln!(out, "{ind}const std::vector<uint8_t> _req_buf = nv::host::encode_opt_raw_bytes({pn});");
             writeln!(out, "{ind}const std::span<const uint8_t> _req(_req_buf.data(), _req_buf.size());");
         }
         WirePayloadShape::FixedScalar(_)
@@ -339,7 +339,7 @@ fn emit_cpp_req_encode(
         | WirePayloadShape::Positional => {
             writeln!(out, "{ind}WireWriter _w;");
             for p in &cm.spec.params {
-                let pn = cpp_ident(&p.name);
+                let pn = cpp_snake_ident(&p.name);
                 emit_cpp_wire_write(out, ind, "_w", &pn, &p.ty, spec);
             }
             writeln!(out, "{ind}const std::span<const uint8_t> _req = _w.bytes();");
@@ -372,24 +372,23 @@ fn emit_cpp_reply_decode(
             writeln!(out, "{ind}{finish_void}");
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{ind}std::string _s(reinterpret_cast<const char*>(_reply.data()), _reply.size());");
+            writeln!(out, "{ind}std::string _s;");
+            writeln!(out, "{ind}if (!nv::host::decode_raw_str(_reply, _s)) throw DirectError(NV_MOD_CODEC, \"invalid UTF-8 reply\");");
             writeln!(out, "{ind}{}", finish_val("std::move(_s)"));
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "{ind}std::vector<uint8_t> _b = _reply;");
-            writeln!(out, "{ind}{}", finish_val("std::move(_b)"));
+            writeln!(out, "{ind}(void)_reply;");
+            writeln!(out, "{ind}{}", finish_val("std::move(*_raw)"));
         }
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{ind}if (_reply.empty()) throw DirectError(NV_MOD_CODEC, \"empty Option<String> reply\");");
-            writeln!(out, "{ind}if (_reply[0] == 0u) {{ if (_reply.size() != 1u) throw DirectError(NV_MOD_CODEC, \"trailing bytes\"); {} }}", finish_val("std::optional<std::string>{std::nullopt}"));
-            writeln!(out, "{ind}else if (_reply[0] == 1u) {{ std::optional<std::string> _s(std::in_place, reinterpret_cast<const char*>(_reply.data() + 1u), _reply.size() - 1u); {} }}", finish_val("std::move(_s)"));
-            writeln!(out, "{ind}else {{ throw DirectError(NV_MOD_CODEC, \"invalid Option tag\"); }}");
+            writeln!(out, "{ind}std::optional<std::string> _s;");
+            writeln!(out, "{ind}if (!nv::host::decode_opt_raw_str(_reply, _s)) throw DirectError(NV_MOD_CODEC, \"invalid Option<String> reply\");");
+            writeln!(out, "{ind}{}", finish_val("std::move(_s)"));
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}if (_reply.empty()) throw DirectError(NV_MOD_CODEC, \"empty Option<Bytes> reply\");");
-            writeln!(out, "{ind}if (_reply[0] == 0u) {{ if (_reply.size() != 1u) throw DirectError(NV_MOD_CODEC, \"trailing bytes\"); {} }}", finish_val("std::optional<std::vector<uint8_t>>{std::nullopt}"));
-            writeln!(out, "{ind}else if (_reply[0] == 1u) {{ std::optional<std::vector<uint8_t>> _b(std::in_place, _reply.begin() + 1, _reply.end()); {} }}", finish_val("std::move(_b)"));
-            writeln!(out, "{ind}else {{ throw DirectError(NV_MOD_CODEC, \"invalid Option tag\"); }}");
+            writeln!(out, "{ind}std::optional<std::vector<uint8_t>> _b;");
+            writeln!(out, "{ind}if (!nv::host::decode_opt_raw_bytes(_reply, _b)) throw DirectError(NV_MOD_CODEC, \"invalid Option<Bytes> reply\");");
+            writeln!(out, "{ind}{}", finish_val("std::move(_b)"));
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -418,7 +417,7 @@ fn emit_cpp_client_event(
         "[[nodiscard]] nv::host::EventSubscription {fn_name}(std::function<void(const {ev_struct}&)> on_event) const"
     );
 
-    write_triple_slash_doc(out, "  ", ev.spec.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "  ", ev.spec.doc.as_deref(), "cpp");
     writeln!(out, "  {sig} {{");
     api.push_member(
         client,
@@ -440,7 +439,7 @@ fn emit_cpp_client_event(
         }
         WirePayloadShape::RawStr => {
             let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}}; _v.{f}.assign(reinterpret_cast<const char*>(_payload.data()), _payload.size()); cb(_v);");
+            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_raw_str(_payload, _v.{f})) cb(_v);");
         }
         WirePayloadShape::RawBytes => {
             let f = cpp_ident(&ev.spec.params[0].name);
@@ -448,15 +447,11 @@ fn emit_cpp_client_event(
         }
         WirePayloadShape::OptRawStr => {
             let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}};");
-            writeln!(out, "      if (_payload.size() == 1u && _payload[0] == 0u) {{ _v.{f} = std::nullopt; cb(_v); }}");
-            writeln!(out, "      else if (!_payload.empty() && _payload[0] == 1u) {{ _v.{f}.emplace(reinterpret_cast<const char*>(_payload.data() + 1u), _payload.size() - 1u); cb(_v); }}");
+            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_opt_raw_str(_payload, _v.{f})) cb(_v);");
         }
         WirePayloadShape::OptRawBytes => {
             let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}};");
-            writeln!(out, "      if (_payload.size() == 1u && _payload[0] == 0u) {{ _v.{f} = std::nullopt; cb(_v); }}");
-            writeln!(out, "      else if (!_payload.empty() && _payload[0] == 1u) {{ _v.{f}.emplace(_payload.begin() + 1, _payload.end()); cb(_v); }}");
+            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_opt_raw_bytes(_payload, _v.{f})) cb(_v);");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }

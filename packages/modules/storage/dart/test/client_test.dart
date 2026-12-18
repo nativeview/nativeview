@@ -61,19 +61,19 @@ final class _MemoryStorageTransport implements NvServiceTransport {
     }
     final keyHex = key.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     switch (methodId) {
-      case StorageDirectConstants.method_get:
+      case StorageDirectConstants.methodGet:
         r.requireEnd();
         final found = _data[ns]?[keyHex];
         if (found == null) return Uint8List.fromList(const <int>[0]);
         return Uint8List(1 + found.length)
           ..[0] = 1
           ..setRange(1, 1 + found.length, found);
-      case StorageDirectConstants.method_put:
+      case StorageDirectConstants.methodPut:
         final val = r.readBytes();
         r.requireEnd();
         _data.putIfAbsent(ns, () => <String, Uint8List>{})[keyHex] = Uint8List.fromList(val);
         return Uint8List(0);
-      case StorageDirectConstants.method_delete:
+      case StorageDirectConstants.methodDelete:
         r.requireEnd();
         final existed = _data[ns]?.remove(keyHex) != null;
         return (WireWriter()..putBool(existed)).toBytes();

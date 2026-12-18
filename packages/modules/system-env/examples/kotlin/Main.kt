@@ -1,5 +1,6 @@
 package io.github.nativeview.systemenv.example
 
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.generated.NvAbi
@@ -11,6 +12,10 @@ import io.github.nativeview.hybrid.SystemEnvClient
 import io.github.nativeview.hybrid.SystemEnvDirectConstants
 import io.github.nativeview.hybrid.SystemEnvThemeChangedEvent
 import io.github.nativeview.hybrid.TextDirection
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Minimal standalone `NvTransport` so this example runs on desktop JVM without Android resources.
@@ -39,7 +44,7 @@ private class ExampleSystemEnvTransport : NvTransport {
         when (methodId) {
             SystemEnvDirectConstants.METHOD_GET_THEME -> theme.encodeWire(w)
             SystemEnvDirectConstants.METHOD_GET_LOCALE -> locale.encodeWire(w)
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown")
         }
         return w.toByteArray()
     }
@@ -74,7 +79,7 @@ private class ExampleSystemEnvTransport : NvTransport {
     }
 }
 
-fun main() {
+fun main() = runBlocking {
     val transport = ExampleSystemEnvTransport()
     val sys = SystemEnvClient(transport)
 
@@ -83,12 +88,16 @@ fun main() {
     check(locale.tag == "en-US")
 
     val seen = mutableListOf<RawColorScheme>()
-    sys.themeChangedEvents().subscribe { event ->
-        seen.add(event.snapshot.colorScheme)
-    }.use {
-        transport.pushTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Light, fontScaleX1000 = 1250, scaleFactorX100 = 200))
+    val job = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+        sys.themeChanged.collect { event ->
+            seen.add(event.snapshot.colorScheme)
+        }
     }
-    // Unsubscribed on `.use {}` exit.
+    transport.pushTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Light, fontScaleX1000 = 1250, scaleFactorX100 = 200))
+    job.cancel()
+    job.join()
+
+    // Unsubscribed on coroutine cancellation (`awaitClose { sub.close() }`).
     transport.pushTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Dark))
 
     check(seen == listOf(RawColorScheme.Light))

@@ -84,19 +84,19 @@ func makeSink(_ capture: SinkCapture) -> NvDirectEventSink {
         c.lock.lock()
         defer { c.lock.unlock() }
         switch evId {
-        case NotificationsDirectConstants.event_clicked:
+        case NotificationsDirectConstants.eventClicked:
             if let ev = try? NotificationsClickedEvent.decodeWire(from: &reader) { c.clicked.append(ev.event) }
-        case NotificationsDirectConstants.event_dismissed:
+        case NotificationsDirectConstants.eventDismissed:
             c.dismissedIds.append(String(decoding: bytes, as: UTF8.self))
-        case NotificationsDirectConstants.event_pushReceived:
+        case NotificationsDirectConstants.eventPushReceived:
             if let ev = try? NotificationsPushReceivedEvent.decodeWire(from: &reader) { c.pushes.append(ev.message) }
-        case NotificationsDirectConstants.event_pushTokenChanged:
+        case NotificationsDirectConstants.eventPushTokenChanged:
             if let ev = try? NotificationsPushTokenChangedEvent.decodeWire(from: &reader) { c.tokens.append(ev.registration) }
-        case NotificationsDirectConstants.event_livePushToken:
+        case NotificationsDirectConstants.eventLivePushToken:
             if let ev = try? NotificationsLivePushTokenEvent.decodeWire(from: &reader) {
                 c.liveTokens.append((id: ev.id, tokenHex: ev.tokenHex))
             }
-        case NotificationsDirectConstants.event_livePushToStartToken:
+        case NotificationsDirectConstants.eventLivePushToStartToken:
             c.livePushToStartTokens.append(String(decoding: bytes, as: UTF8.self))
         default:
             return ModStatus.invalidArg.rawValue

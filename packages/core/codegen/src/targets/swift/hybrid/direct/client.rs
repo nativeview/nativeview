@@ -2,8 +2,8 @@
 //! `Hybrid<Pascal>Host`, or direct C ABI for `impl = "rust"`) + structured [`GeneratedApi`]
 //! recording. Shared across every `binding = "direct"` module regardless of `impl`.
 
-use crate::naming::{swift_ident, to_camel_case};
-use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
+use crate::naming::{swift_ident, to_pascal_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_triple_slash_doc};
 use crate::schema::hybrid::HybridFileSpec;
 use crate::targets::direct_model::{
     DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
@@ -15,13 +15,23 @@ use super::super::swift_label;
 use super::codec::{emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw};
 
 /// Renders the idiomatic Swift client method signature (`async throws` for async, `throws` for sync).
+/// Single-parameter methods omit the redundant external label (e.g. `writeText(_ text: String)`).
 pub(crate) fn swift_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
     let mname = swift_ident(&cm.camel_name);
+    let unlabeled_single = cm.spec.params.len() == 1;
     let params: Vec<String> = cm
         .spec
         .params
         .iter()
-        .map(|p| format!("{}: {}", swift_ident(&p.name), swift_type(&p.ty)))
+        .map(|p| {
+            let pn = swift_ident(&p.name);
+            let pty = swift_type(&p.ty);
+            if unlabeled_single {
+                format!("_ {pn}: {pty}")
+            } else {
+                format!("{pn}: {pty}")
+            }
+        })
         .collect();
     let ok_ty = swift_type(cm.ok_ty);
     let ret_part = if cm.is_void_ok {
@@ -44,8 +54,10 @@ pub(crate) fn emit_swift_unified_client(
     let pascal = &model.pascal;
     let client = &model.client_name;
     let host = &model.host_name;
+    let needs_req_id = (model.has_in_process_host || model.is_rust_impl)
+        && model.methods.iter().any(|m| m.is_async);
 
-    write_triple_slash_doc(out, "", model.module.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "", model.module.doc.as_deref(), "swift");
     writeln!(out, "public final class {client}: Sendable {{");
     api.push(
         client,
@@ -70,7 +82,7 @@ pub(crate) fn emit_swift_unified_client(
     if !model.events.is_empty() {
         writeln!(out, "    private let _eventTransport: (any NvServiceTransport)?");
     }
-    if model.has_in_process_host && model.methods.iter().any(|m| m.is_async) {
+    if needs_req_id {
         writeln!(out, "    private let _nextReqId = NvLockedState<UInt64>(1)");
     }
     writeln!(out);
@@ -79,11 +91,11 @@ pub(crate) fn emit_swift_unified_client(
         let has_events = !model.events.is_empty();
         let sig = if has_events {
             format!(
-                "public init(inProcess host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0), events: (any NvServiceTransport)? = nil)"
+                "public init(host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0), events: (any NvServiceTransport)? = nil)"
             )
         } else {
             format!(
-                "public init(inProcess host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
+                "public init(host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
             )
         };
         writeln!(out, "    /// Uses an implementation registered in this app.");
@@ -97,9 +109,9 @@ pub(crate) fn emit_swift_unified_client(
         api.push_member(
             client,
             if has_events {
-                "init(inProcess:surface:events:)"
+                "init(host:surface:events:)"
             } else {
-                "init(inProcess:surface:)"
+                "init(host:surface:)"
             },
             GeneratedApiKind::Method,
             sig,
@@ -145,7 +157,7 @@ pub(crate) fn emit_swift_unified_client(
         Some("Calls through the Native View runtime."),
     );
 
-    if model.has_in_process_host && model.methods.iter().any(|m| m.is_async) {
+    if needs_req_id {
         writeln!(out, "    private func _allocReqId() -> UInt64 {{");
         writeln!(out, "        _nextReqId.withLock {{ v in let id = v; v &+= 1; if v == 0 {{ v = 1 }}; return id }}");
         writeln!(out, "    }}");
@@ -200,7 +212,7 @@ fn emit_swift_client_method(
     let sig = swift_client_method_sig(cm);
     let ok_ty = swift_type(cm.ok_ty);
 
-    write_triple_slash_doc(out, "    ", cm.spec.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "    ", cm.spec.doc.as_deref(), "swift");
     writeln!(out, "    {sig} {{");
     api.push_member(
         client,
@@ -218,6 +230,7 @@ fn emit_swift_client_method(
         let mut call_args = vec!["surface: _surface".to_owned()];
         if cm.is_async {
             writeln!(out, "            let _reqId = _allocReqId()");
+            writeln!(out, "            let _cancelState = NvLockedState<(started: Bool, cancelled: Bool)>((false, false))");
             call_args.push("requestId: _reqId".to_owned());
         }
         for p in &cm.spec.params {
@@ -228,11 +241,21 @@ fn emit_swift_client_method(
         if cm.is_async {
             writeln!(out, "            return try await withTaskCancellationHandler {{");
             writeln!(out, "                try await withCheckedThrowingContinuation {{ (_cont: CheckedContinuation<{ok_ty}, Error>) in");
+            writeln!(out, "                    let _preCancelled = _cancelState.withLock {{ s -> Bool in");
+            writeln!(out, "                        if s.cancelled || Task.isCancelled {{ s.cancelled = true; return true }}");
+            writeln!(out, "                        s.started = true");
+            writeln!(out, "                        return false");
+            writeln!(out, "                    }}");
+            writeln!(out, "                    if _preCancelled {{");
+            writeln!(out, "                        _cont.resume(throwing: DirectError.status(ModStatus.cancelled.rawValue))");
+            writeln!(out, "                        return");
+            writeln!(out, "                    }}");
             call_args.push("completion: { _res in _cont.resume(with: _res) }".to_owned());
             writeln!(out, "                    _host.{mname}({})", call_args.join(", "));
             writeln!(out, "                }}");
             writeln!(out, "            }} onCancel: {{");
-            writeln!(out, "                _host.cancel(surface: _surface, requestId: _reqId)");
+            writeln!(out, "                let _shouldCancel = _cancelState.withLock {{ s -> Bool in s.cancelled = true; return s.started }}");
+            writeln!(out, "                if _shouldCancel {{ _host.cancel(surface: _surface, requestId: _reqId) }}");
             writeln!(out, "            }}");
         } else if cm.is_void_ok {
             writeln!(out, "            try _host.{mname}({})", call_args.join(", "));
@@ -247,7 +270,9 @@ fn emit_swift_client_method(
         writeln!(out, "        case .directC(let _direct):");
         let mut call_args = Vec::new();
         if cm.is_async {
-            call_args.push("requestId: 1".to_owned());
+            writeln!(out, "            let _reqId = _allocReqId()");
+            writeln!(out, "            let _cancelState = NvLockedState<(started: Bool, cancelled: Bool)>((false, false))");
+            call_args.push("requestId: _reqId".to_owned());
         }
         for p in &cm.spec.params {
             let label = swift_label(&p.name);
@@ -255,9 +280,23 @@ fn emit_swift_client_method(
             call_args.push(format!("{label}: {pn}"));
         }
         if cm.is_async {
-            writeln!(out, "            return try await withCheckedThrowingContinuation {{ (_cont: CheckedContinuation<{ok_ty}, Error>) in");
+            writeln!(out, "            return try await withTaskCancellationHandler {{");
+            writeln!(out, "                try await withCheckedThrowingContinuation {{ (_cont: CheckedContinuation<{ok_ty}, Error>) in");
+            writeln!(out, "                    let _preCancelled = _cancelState.withLock {{ s -> Bool in");
+            writeln!(out, "                        if s.cancelled || Task.isCancelled {{ s.cancelled = true; return true }}");
+            writeln!(out, "                        s.started = true");
+            writeln!(out, "                        return false");
+            writeln!(out, "                    }}");
+            writeln!(out, "                    if _preCancelled {{");
+            writeln!(out, "                        _cont.resume(throwing: DirectError.status(ModStatus.cancelled.rawValue))");
+            writeln!(out, "                        return");
+            writeln!(out, "                    }}");
             call_args.push("completion: { _res in _cont.resume(with: _res) }".to_owned());
-            writeln!(out, "                _direct.{mname}({})", call_args.join(", "));
+            writeln!(out, "                    _direct.{mname}({})", call_args.join(", "));
+            writeln!(out, "                }}");
+            writeln!(out, "            }} onCancel: {{");
+            writeln!(out, "                let _shouldCancel = _cancelState.withLock {{ s -> Bool in s.cancelled = true; return s.started }}");
+            writeln!(out, "                if _shouldCancel {{ _direct.{mname}Cancel(requestId: _reqId) }}");
             writeln!(out, "            }}");
         } else if cm.is_void_ok {
             writeln!(out, "            try _direct.{mname}({})", call_args.join(", "));
@@ -270,7 +309,7 @@ fn emit_swift_client_method(
     // 3. Transport router branch (canonical wire format matching `wire_to_direct_<snake>`)
     writeln!(out, "        case .router(let _router):");
     emit_swift_req_encode(out, "            ", cm, spec);
-    let method_const = format!("{pascal}DirectConstants.method_{}", to_camel_case(&cm.spec.name));
+    let method_const = format!("{pascal}DirectConstants.method{}", to_pascal_case(&cm.spec.name));
     if cm.is_async {
         writeln!(
             out,
@@ -308,11 +347,11 @@ fn emit_swift_req_encode(
         }
         WirePayloadShape::OptRawStr => {
             let pn = swift_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}let _req: [UInt8] = {pn}.map {{ [UInt8(1)] + Array($0.utf8) }} ?? [UInt8(0)]");
+            writeln!(out, "{ind}let _req = nvEncodeOptRawStr({pn})");
         }
         WirePayloadShape::OptRawBytes => {
             let pn = swift_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}let _req: [UInt8] = {pn}.map {{ [UInt8(1)] + $0 }} ?? [UInt8(0)]");
+            writeln!(out, "{ind}let _req = nvEncodeOptRawBytes({pn})");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -344,24 +383,16 @@ fn emit_swift_reply_decode(
             writeln!(out, "{ind}_ = _reply");
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{ind}guard let _s = String(bytes: _reply, encoding: .utf8) else {{ throw DirectError.codec(\"invalid UTF-8 reply\") }}");
-            writeln!(out, "{ind}return _s");
+            writeln!(out, "{ind}return try nvDecodeRawStr(_reply)");
         }
         WirePayloadShape::RawBytes => {
             writeln!(out, "{ind}return _reply");
         }
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{ind}if _reply.isEmpty {{ throw DirectError.codec(\"empty Option<String> reply\") }}");
-            writeln!(out, "{ind}if _reply[0] == 0 {{ if _reply.count != 1 {{ throw DirectError.codec(\"trailing bytes\") }}; return nil }}");
-            writeln!(out, "{ind}if _reply[0] != 1 {{ throw DirectError.codec(\"invalid Option tag\") }}");
-            writeln!(out, "{ind}guard let _s = String(bytes: _reply.dropFirst(), encoding: .utf8) else {{ throw DirectError.codec(\"invalid UTF-8 reply\") }}");
-            writeln!(out, "{ind}return _s");
+            writeln!(out, "{ind}return try nvDecodeOptRawStr(_reply)");
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}if _reply.isEmpty {{ throw DirectError.codec(\"empty Option<Bytes> reply\") }}");
-            writeln!(out, "{ind}if _reply[0] == 0 {{ if _reply.count != 1 {{ throw DirectError.codec(\"trailing bytes\") }}; return nil }}");
-            writeln!(out, "{ind}if _reply[0] != 1 {{ throw DirectError.codec(\"invalid Option tag\") }}");
-            writeln!(out, "{ind}return Array(_reply.dropFirst())");
+            writeln!(out, "{ind}return try nvDecodeOptRawBytes(_reply)");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -389,10 +420,10 @@ fn emit_swift_client_event(
     let client = &model.client_name;
     let ev_prop = swift_ident(&ev.camel_name);
     let ev_struct = &ev.event_struct_name;
-    let ev_const = format!("{pascal}DirectConstants.event_{}", to_camel_case(&ev.spec.name));
+    let ev_const = format!("{pascal}DirectConstants.event{}", to_pascal_case(&ev.spec.name));
     let sig = format!("public var {ev_prop}: AsyncStream<{ev_struct}>");
 
-    write_triple_slash_doc(out, "    ", ev.spec.doc.as_deref());
+    write_sdk_triple_slash_doc(out, "    ", ev.spec.doc.as_deref(), "swift");
     writeln!(out, "    {sig} {{");
     api.push_member(
         client,
@@ -426,7 +457,7 @@ fn emit_swift_event_decode(out: &mut CodeWriter, ind: &str, ev: &DirectClientEve
         }
         WirePayloadShape::RawStr => {
             let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}if let _s = String(bytes: _item.payload, encoding: .utf8) {{ _cont.yield({ev_struct}({field}: _s)) }}");
+            writeln!(out, "{ind}if let _s = try? nvDecodeRawStr(_item.payload) {{ _cont.yield({ev_struct}({field}: _s)) }}");
         }
         WirePayloadShape::RawBytes => {
             let field = swift_label(&ev.spec.params[0].name);
@@ -434,13 +465,11 @@ fn emit_swift_event_decode(out: &mut CodeWriter, ind: &str, ev: &DirectClientEve
         }
         WirePayloadShape::OptRawStr => {
             let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}if _item.payload.count == 1 && _item.payload[0] == 0 {{ _cont.yield({ev_struct}({field}: nil)) }}");
-            writeln!(out, "{ind}else if _item.payload.first == 1, let _s = String(bytes: _item.payload.dropFirst(), encoding: .utf8) {{ _cont.yield({ev_struct}({field}: _s)) }}");
+            writeln!(out, "{ind}if let _s = try? nvDecodeOptRawStr(_item.payload) {{ _cont.yield({ev_struct}({field}: _s)) }}");
         }
         WirePayloadShape::OptRawBytes => {
             let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}if _item.payload.count == 1 && _item.payload[0] == 0 {{ _cont.yield({ev_struct}({field}: nil)) }}");
-            writeln!(out, "{ind}else if _item.payload.first == 1 {{ _cont.yield({ev_struct}({field}: Array(_item.payload.dropFirst()))) }}");
+            writeln!(out, "{ind}if let _b = try? nvDecodeOptRawBytes(_item.payload) {{ _cont.yield({ev_struct}({field}: _b)) }}");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }

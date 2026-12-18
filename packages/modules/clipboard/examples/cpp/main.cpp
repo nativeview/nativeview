@@ -82,14 +82,14 @@ int main() {
   // #region quickstart
   nv::hybrid::ClipboardClient clipboard(host);
 
-  auto wrote = clipboard.writeText("Hello from C++");
-  auto text = clipboard.readText();
+  auto wrote = clipboard.write_text("Hello from C++");
+  auto text = clipboard.read_text();
 
   nv::hybrid::RichClipboardPayload rich{};
   rich.plainText = "Native View";
   rich.html = "<strong>Native View</strong>";
-  auto wrote_rich = clipboard.writeRich(rich);
-  auto has_html = clipboard.hasFormat(nv::hybrid::ClipboardFormat::Html);
+  auto wrote_rich = clipboard.write_rich(rich);
+  auto has_html = clipboard.has_format(nv::hybrid::ClipboardFormat::Html);
   // #endregion quickstart
 
   assert(wrote.has_value());
@@ -98,7 +98,7 @@ int main() {
   assert(has_html.value() == true);
 
   std::optional<std::string> async_text;
-  (void)clipboard.readTextAsync([&](auto res) {
+  (void)clipboard.read_text_async([&](auto res) {
     assert(res.has_value());
     async_text = res.value();
   });

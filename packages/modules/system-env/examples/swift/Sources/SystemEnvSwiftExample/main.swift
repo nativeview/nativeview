@@ -27,7 +27,7 @@ private final class ExampleSystemEnvTransport: NvServiceTransport, @unchecked Se
         try SystemEnvThemeChangedEvent(snapshot: snapshot).encodeWire(into: &w)
         let ev = NvRawHostEvent(
             serviceId: SystemEnvDirectConstants.serviceId,
-            eventId: SystemEnvDirectConstants.event_themeChanged,
+            eventId: SystemEnvDirectConstants.eventThemeChanged,
             flags: nvDirectEventFlagRetained,
             payload: w.bytes
         )
@@ -39,7 +39,7 @@ private final class ExampleSystemEnvTransport: NvServiceTransport, @unchecked Se
 struct SystemEnvSwiftExample {
     static func main() async throws {
         // 1. In-process Apple host reads live OS theme & locale with zero FFI hop.
-        let local = SystemEnvClient(inProcess: AppleSystemEnvHost())
+        let local = SystemEnvClient(host: AppleSystemEnvHost())
         let theme = try local.getTheme()
         let locale = try local.getLocale()
         precondition(!locale.language.isEmpty, "expected OS locale")

@@ -67,19 +67,19 @@ public func decodeWebViewWireEvent(eventId: UInt32, bytes: [UInt8]) -> DecodedWe
     var reader = WireReader(bytes)
     do {
         switch eventId {
-        case WebViewDirectConstants.event_loadStart:
+        case WebViewDirectConstants.eventLoadStart:
             let ev = try WebViewLoadStartEvent.decodeWire(from: &reader)
             try reader.requireEnd()
             return .loadStart(ev)
-        case WebViewDirectConstants.event_loadEnd:
+        case WebViewDirectConstants.eventLoadEnd:
             let ev = try WebViewLoadEndEvent.decodeWire(from: &reader)
             try reader.requireEnd()
             return .loadEnd(ev)
-        case WebViewDirectConstants.event_error:
+        case WebViewDirectConstants.eventError:
             let ev = try WebViewErrorEvent.decodeWire(from: &reader)
             try reader.requireEnd()
             return .error(ev)
-        case WebViewDirectConstants.event_message:
+        case WebViewDirectConstants.eventMessage:
             let ev = try WebViewMessageEvent.decodeWire(from: &reader)
             try reader.requireEnd()
             return .message(ev)

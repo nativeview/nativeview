@@ -69,6 +69,7 @@ android {
 
 dependencies {
     implementation("io.github.nativeview:nativeview-host-java")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("io.github.nativeview:nativeview-adaptive-paint-android")
     implementation("io.github.nativeview:nativeview-media-fit-android")
     implementation("io.github.nativeview:nativeview-image-android")

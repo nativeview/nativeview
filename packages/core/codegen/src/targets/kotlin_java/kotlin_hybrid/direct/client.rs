@@ -2,11 +2,11 @@
 //! `Hybrid<Pascal>Host`, or direct JNI for `impl = "rust"`) + structured [`GeneratedApi`]
 //! recording. Shared across every `binding = "direct"` module regardless of `impl`.
 
-use crate::naming::{kotlin_ident, to_pascal_case, to_snake_case};
-use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_block_doc};
+use crate::naming::{kotlin_ident, to_snake_case};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_block_doc};
 use crate::schema::hybrid::HybridFileSpec;
 use crate::targets::direct_model::{
-    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape, enum_repr,
+    DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
 };
 use crate::writer::CodeWriter;
 
@@ -45,7 +45,7 @@ pub(crate) fn emit_kotlin_unified_client(
     let host = &model.host_name;
     let has_async = model.methods.iter().any(|m| m.is_async);
 
-    write_block_doc(out, "", model.module.doc.as_deref());
+    write_sdk_block_doc(out, "", model.module.doc.as_deref(), "kotlin");
     writeln!(out, "class {client} private constructor(");
     if model.has_in_process_host {
         writeln!(out, "    private val inProcessHost: {host}?,");
@@ -70,10 +70,6 @@ pub(crate) fn emit_kotlin_unified_client(
             "    private val nextRequestId = java.util.concurrent.atomic.AtomicLong(1L)"
         );
         writeln!(out);
-    }
-
-    if !model.events.is_empty() {
-        emit_kotlin_event_flow_class(out);
     }
 
     if model.has_in_process_host {
@@ -179,87 +175,6 @@ pub(crate) fn emit_kotlin_unified_client(
     writeln!(out);
 }
 
-fn emit_kotlin_event_flow_class(out: &mut CodeWriter) {
-    writeln!(
-        out,
-        "    /** Zero-dependency cold event stream supporting callback subscription, bounded buffering, and `suspend fun collect`. */"
-    );
-    writeln!(
-        out,
-        "    class EventFlow<T> private constructor(private val maxBuffer: Int, private val subscribeFn: ((T) -> Unit) -> NvTransport.EventSubscription) {{"
-    );
-    writeln!(
-        out,
-        "        constructor(subscribeFn: ((T) -> Unit) -> NvTransport.EventSubscription) : this(0, subscribeFn)"
-    );
-    writeln!(out);
-    writeln!(
-        out,
-        "        fun buffered(capacity: Int): EventFlow<T> = EventFlow(capacity.coerceAtLeast(0), subscribeFn)"
-    );
-    writeln!(out);
-    writeln!(
-        out,
-        "        fun subscribe(listener: (T) -> Unit): NvTransport.EventSubscription = subscribeFn(listener)"
-    );
-    writeln!(out);
-    writeln!(
-        out,
-        "        suspend fun collect(collector: suspend (T) -> Unit) {{"
-    );
-    writeln!(out, "            val lock = Any()");
-    writeln!(out, "            val queue = ArrayDeque<T>()");
-    writeln!(
-        out,
-        "            var waiter: kotlin.coroutines.Continuation<Unit>? = null"
-    );
-    writeln!(out, "            val sub = subscribeFn {{ item ->");
-    writeln!(out, "                val cont: kotlin.coroutines.Continuation<Unit>?");
-    writeln!(out, "                synchronized(lock) {{");
-    writeln!(out, "                    if (maxBuffer > 0 && queue.size >= maxBuffer) {{");
-    writeln!(out, "                        queue.removeFirst()");
-    writeln!(out, "                    }}");
-    writeln!(out, "                    queue.addLast(item)");
-    writeln!(out, "                    cont = waiter");
-    writeln!(out, "                    waiter = null");
-    writeln!(out, "                }}");
-    writeln!(out, "                cont?.resumeWith(Result.success(Unit))");
-    writeln!(out, "            }}");
-    writeln!(out, "            try {{");
-    writeln!(out, "                while (true) {{");
-    writeln!(out, "                    val next: T? = synchronized(lock) {{");
-    writeln!(out, "                        if (queue.isEmpty()) null else queue.removeFirst()");
-    writeln!(out, "                    }}");
-    writeln!(out, "                    if (next != null) {{");
-    writeln!(out, "                        collector(next)");
-    writeln!(out, "                    }} else {{");
-    writeln!(
-        out,
-        "                        kotlin.coroutines.suspendCoroutine<Unit> {{ c ->"
-    );
-    writeln!(out, "                            val ready = synchronized(lock) {{");
-    writeln!(out, "                                if (queue.isEmpty()) {{");
-    writeln!(out, "                                    waiter = c");
-    writeln!(out, "                                    false");
-    writeln!(out, "                                }} else {{");
-    writeln!(out, "                                    true");
-    writeln!(out, "                                }}");
-    writeln!(out, "                            }}");
-    writeln!(
-        out,
-        "                            if (ready) c.resumeWith(Result.success(Unit))"
-    );
-    writeln!(out, "                        }}");
-    writeln!(out, "                    }}");
-    writeln!(out, "                }}");
-    writeln!(out, "            }} finally {{");
-    writeln!(out, "                sub.close()");
-    writeln!(out, "            }}");
-    writeln!(out, "        }}");
-    writeln!(out, "    }}");
-    writeln!(out);
-}
-
 fn emit_kotlin_client_method(
     out: &mut CodeWriter,
     api: &mut GeneratedApi,
@@ -273,7 +188,7 @@ fn emit_kotlin_client_method(
     let ok_kt = kotlin_type(cm.ok_ty);
     let sig = kotlin_client_method_sig(cm);
 
-    write_block_doc(out, "    ", cm.spec.doc.as_deref());
+    write_sdk_block_doc(out, "    ", cm.spec.doc.as_deref(), "kotlin");
     writeln!(out, "    {sig} {{");
     api.push_member(
         &model.client_name,
@@ -299,8 +214,17 @@ fn emit_kotlin_client_method(
             );
             writeln!(
                 out,
-                "            return kotlin.coroutines.suspendCoroutine {{ _nvCont ->"
+                "            return suspendCancellableCoroutine {{ _nvCont ->"
             );
+            writeln!(
+                out,
+                "                val _nvDone = java.util.concurrent.atomic.AtomicBoolean(false)"
+            );
+            writeln!(out, "                _nvCont.invokeOnCancellation {{");
+            writeln!(out, "                    if (_nvDone.compareAndSet(false, true)) {{");
+            writeln!(out, "                        _nvHost.cancel(surfaceToken, _nvReqId)");
+            writeln!(out, "                    }}");
+            writeln!(out, "                }}");
             let mut call_args = vec!["surfaceToken".to_owned(), "_nvReqId".to_owned()];
             call_args.extend(args);
             if cm.is_void_ok {
@@ -309,14 +233,16 @@ fn emit_kotlin_client_method(
                     "                _nvHost.{mname}({}) {{ _nvStatus ->",
                     call_args.join(", ")
                 );
+                writeln!(out, "                    if (_nvDone.compareAndSet(false, true)) {{");
                 writeln!(
                     out,
-                    "                    if (_nvStatus == 0) _nvCont.resumeWith(Result.success(Unit))"
+                    "                        if (_nvStatus == 0) _nvCont.resumeWith(Result.success(Unit))"
                 );
                 writeln!(
                     out,
-                    "                    else _nvCont.resumeWith(Result.failure(WireCodec.DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
+                    "                        else _nvCont.resumeWith(Result.failure(DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
                 );
+                writeln!(out, "                    }}");
                 writeln!(out, "                }}");
             } else {
                 writeln!(
@@ -324,27 +250,29 @@ fn emit_kotlin_client_method(
                     "                _nvHost.{mname}({}) {{ _nvStatus, _nvVal ->",
                     call_args.join(", ")
                 );
-                writeln!(out, "                    if (_nvStatus == 0) {{");
+                writeln!(out, "                    if (_nvDone.compareAndSet(false, true)) {{");
+                writeln!(out, "                        if (_nvStatus == 0) {{");
                 if ok_kt.ends_with('?') {
                     writeln!(
                         out,
-                        "                        _nvCont.resumeWith(Result.success(_nvVal))"
+                        "                            _nvCont.resumeWith(Result.success(_nvVal))"
                     );
                 } else {
                     writeln!(
                         out,
-                        "                        if (_nvVal != null) _nvCont.resumeWith(Result.success(_nvVal))"
+                        "                            if (_nvVal != null) _nvCont.resumeWith(Result.success(_nvVal))"
                     );
                     writeln!(
                         out,
-                        "                        else _nvCont.resumeWith(Result.failure(WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, \"missing async result\")))"
+                        "                            else _nvCont.resumeWith(Result.failure(DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, \"missing async result\")))"
                     );
                 }
-                writeln!(out, "                    }} else {{");
+                writeln!(out, "                        }} else {{");
                 writeln!(
                     out,
-                    "                        _nvCont.resumeWith(Result.failure(WireCodec.DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
+                    "                            _nvCont.resumeWith(Result.failure(DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
                 );
+                writeln!(out, "                        }}");
                 writeln!(out, "                    }}");
                 writeln!(out, "                }}");
             }
@@ -390,29 +318,40 @@ fn emit_kotlin_client_method(
 
     writeln!(
         out,
-        "        val _nvTx = transport ?: throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"{pascal}Client has no active transport\")"
+        "        val _nvTx = transport ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"{pascal}Client has no active transport\")"
     );
     emit_kotlin_encode_req(out, "        ", cm, spec);
 
     if cm.is_async {
         writeln!(
             out,
-            "        val _nvReply: ByteArray = kotlin.coroutines.suspendCoroutine {{ _nvCont ->"
+            "        val _nvReply: ByteArray = suspendCancellableCoroutine {{ _nvCont ->"
         );
         writeln!(
             out,
-            "            _nvTx.invokeAsync({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes) {{ _nvStatus, _nvPayload ->"
+            "            val _nvDone = java.util.concurrent.atomic.AtomicBoolean(false)"
         );
-        writeln!(out, "                if (_nvStatus == 0) {{");
         writeln!(
             out,
-            "                    _nvCont.resumeWith(Result.success(_nvPayload ?: ByteArray(0)))"
+            "            val _nvHandle = _nvTx.invokeAsync({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes) {{ _nvStatus, _nvPayload ->"
         );
-        writeln!(out, "                }} else {{");
+        writeln!(out, "                if (_nvDone.compareAndSet(false, true)) {{");
+        writeln!(out, "                    if (_nvStatus == 0) {{");
         writeln!(
             out,
-            "                    _nvCont.resumeWith(Result.failure(WireCodec.DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
+            "                        _nvCont.resumeWith(Result.success(_nvPayload ?: ByteArray(0)))"
         );
+        writeln!(out, "                    }} else {{");
+        writeln!(
+            out,
+            "                        _nvCont.resumeWith(Result.failure(DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
+        );
+        writeln!(out, "                    }}");
+        writeln!(out, "                }}");
+        writeln!(out, "            }}");
+        writeln!(out, "            _nvCont.invokeOnCancellation {{");
+        writeln!(out, "                if (_nvDone.compareAndSet(false, true)) {{");
+        writeln!(out, "                    _nvHandle.cancel()");
         writeln!(out, "                }}");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
@@ -429,40 +368,6 @@ fn emit_kotlin_client_method(
     }
     writeln!(out, "    }}");
     writeln!(out);
-
-    // Idiomatic Result<T>-returning wrapper alongside the throwing method.
-    let result_name = format!("{mname}Result");
-    let params_decl: Vec<String> = cm
-        .spec
-        .params
-        .iter()
-        .map(|p| format!("{}: {}", kotlin_ident(&p.name), kotlin_type(&p.ty)))
-        .collect();
-    let args_call: Vec<String> = cm
-        .spec
-        .params
-        .iter()
-        .map(|p| kotlin_ident(&p.name))
-        .collect();
-    let suspend_kw = if cm.is_async { "suspend " } else { "" };
-    let res_type = if cm.is_void_ok { "Unit" } else { ok_kt.as_str() };
-    let result_sig = format!(
-        "{suspend_kw}fun {result_name}({}): Result<{res_type}>",
-        params_decl.join(", ")
-    );
-    writeln!(
-        out,
-        "    {result_sig} = runCatching {{ {mname}({}) }}",
-        args_call.join(", ")
-    );
-    writeln!(out);
-    api.push_member(
-        &model.client_name,
-        &result_name,
-        GeneratedApiKind::Method,
-        result_sig,
-        cm.spec.doc.as_deref(),
-    );
 }
 
 fn emit_kotlin_client_event(
@@ -473,64 +378,55 @@ fn emit_kotlin_client_event(
     spec: &HybridFileSpec,
 ) {
     let pascal = &model.pascal;
-    let ev_fn = format!("{}Events", kotlin_ident(&ev.camel_name));
+    let ev_prop = kotlin_ident(&ev.camel_name);
     let ev_type = &ev.event_struct_name;
     let e_upper = to_snake_case(&ev.spec.name).to_ascii_uppercase();
-    let sig = format!("fun {ev_fn}(): EventFlow<{ev_type}>");
+    let sig = format!("val {ev_prop}: Flow<{ev_type}>");
 
-    write_block_doc(out, "    ", ev.spec.doc.as_deref());
-    writeln!(out, "    {sig} = EventFlow<{ev_type}> {{ _nvListener ->");
+    write_sdk_block_doc(out, "    ", ev.spec.doc.as_deref(), "kotlin");
+    writeln!(out, "    {sig}");
+    writeln!(out, "        get() {{");
+    writeln!(out, "            val _nvTx = transport ?: return emptyFlow()");
+    writeln!(out, "            return callbackFlow {{");
     writeln!(
         out,
-        "        val _nvTx = transport ?: throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"events require an NvTransport\")"
+        "                val _nvSub = _nvTx.subscribeEvents({pascal}DirectConstants.SERVICE_ID) {{ _nvEventId, _, _nvPayload ->"
     );
     writeln!(
         out,
-        "        _nvTx.subscribeEvents({pascal}DirectConstants.SERVICE_ID) {{ _nvEventId, _, _nvPayload ->"
+        "                    if (_nvEventId == {pascal}DirectConstants.EVENT_{e_upper}) {{"
     );
-    writeln!(
-        out,
-        "            if (_nvEventId == {pascal}DirectConstants.EVENT_{e_upper}) {{"
-    );
-    writeln!(out, "                try {{");
+    writeln!(out, "                        try {{");
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "                    if (_nvPayload.isEmpty()) _nvListener({ev_type}())");
+            writeln!(out, "                            if (_nvPayload.isEmpty()) trySend({ev_type}())");
         }
         WirePayloadShape::RawStr => {
             let pname = kotlin_ident(&ev.spec.params[0].name);
             writeln!(
                 out,
-                "                    _nvListener({ev_type}({pname} = String(_nvPayload, Charsets.UTF_8)))"
+                "                            trySend({ev_type}({pname} = WireCodec.decodeRawStr(_nvPayload)))"
             );
         }
         WirePayloadShape::RawBytes => {
             let pname = kotlin_ident(&ev.spec.params[0].name);
             writeln!(
                 out,
-                "                    _nvListener({ev_type}({pname} = _nvPayload))"
+                "                            trySend({ev_type}({pname} = _nvPayload))"
             );
         }
         WirePayloadShape::OptRawStr => {
             let pname = kotlin_ident(&ev.spec.params[0].name);
             writeln!(
                 out,
-                "                    if (_nvPayload.size == 1 && _nvPayload[0].toInt() == 0) _nvListener({ev_type}({pname} = null))"
-            );
-            writeln!(
-                out,
-                "                    else if (_nvPayload.isNotEmpty() && _nvPayload[0].toInt() == 1) _nvListener({ev_type}({pname} = String(_nvPayload, 1, _nvPayload.size - 1, Charsets.UTF_8)))"
+                "                            trySend({ev_type}({pname} = WireCodec.decodeOptRawStr(_nvPayload)))"
             );
         }
         WirePayloadShape::OptRawBytes => {
             let pname = kotlin_ident(&ev.spec.params[0].name);
             writeln!(
                 out,
-                "                    if (_nvPayload.size == 1 && _nvPayload[0].toInt() == 0) _nvListener({ev_type}({pname} = null))"
-            );
-            writeln!(
-                out,
-                "                    else if (_nvPayload.isNotEmpty() && _nvPayload[0].toInt() == 1) _nvListener({ev_type}({pname} = _nvPayload.copyOfRange(1, _nvPayload.size)))"
+                "                            trySend({ev_type}({pname} = WireCodec.decodeOptRawBytes(_nvPayload)))"
             );
         }
         WirePayloadShape::FixedScalar(_)
@@ -538,28 +434,30 @@ fn emit_kotlin_client_event(
         | WirePayloadShape::Positional => {
             writeln!(
                 out,
-                "                    val _nvR = WireCodec.Reader(_nvPayload)"
+                "                            val _nvR = WireCodec.Reader(_nvPayload)"
             );
             writeln!(
                 out,
-                "                    val _nvEv = {ev_type}.decodeWire(_nvR)"
+                "                            val _nvEv = {ev_type}.decodeWire(_nvR)"
             );
-            writeln!(out, "                    _nvR.requireEnd()");
-            writeln!(out, "                    _nvListener(_nvEv)");
+            writeln!(out, "                            _nvR.requireEnd()");
+            writeln!(out, "                            trySend(_nvEv)");
         }
     }
-    writeln!(out, "                }} catch (_: WireCodec.DirectException) {{");
-    writeln!(out, "                }} catch (_: IllegalArgumentException) {{");
+    writeln!(out, "                        }} catch (_: DirectException) {{");
+    writeln!(out, "                        }} catch (_: IllegalArgumentException) {{");
+    writeln!(out, "                        }}");
+    writeln!(out, "                    }}");
     writeln!(out, "                }}");
+    writeln!(out, "                awaitClose {{ _nvSub.close() }}");
     writeln!(out, "            }}");
     writeln!(out, "        }}");
-    writeln!(out, "    }}");
     writeln!(out);
 
     let _ = spec;
     api.push_member(
         &model.client_name,
-        &ev_fn,
+        &ev_prop,
         GeneratedApiKind::Event,
         sig,
         ev.spec.doc.as_deref(),
@@ -580,7 +478,7 @@ fn emit_kotlin_encode_req(
             let p = kotlin_ident(&cm.spec.params[0].name);
             writeln!(
                 out,
-                "{indent}val _nvReqBytes = {p}.toByteArray(Charsets.UTF_8)"
+                "{indent}val _nvReqBytes = WireCodec.utf8BytesStrict({p})"
             );
         }
         WirePayloadShape::RawBytes => {
@@ -589,20 +487,17 @@ fn emit_kotlin_encode_req(
         }
         WirePayloadShape::OptRawStr => {
             let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(out, "{indent}val _nvReqBytes = if ({p} == null) {{");
-            writeln!(out, "{indent}    byteArrayOf(0)");
-            writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}    val _nvB = {p}.toByteArray(Charsets.UTF_8)");
-            writeln!(out, "{indent}    ByteArray(1 + _nvB.size).also {{ it[0] = 1; System.arraycopy(_nvB, 0, it, 1, _nvB.size) }}");
-            writeln!(out, "{indent}}}");
+            writeln!(
+                out,
+                "{indent}val _nvReqBytes = WireCodec.encodeOptRawStr({p})"
+            );
         }
         WirePayloadShape::OptRawBytes => {
             let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(out, "{indent}val _nvReqBytes = if ({p} == null) {{");
-            writeln!(out, "{indent}    byteArrayOf(0)");
-            writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}    ByteArray(1 + {p}.size).also {{ it[0] = 1; System.arraycopy({p}, 0, it, 1, {p}.size) }}");
-            writeln!(out, "{indent}}}");
+            writeln!(
+                out,
+                "{indent}val _nvReqBytes = WireCodec.encodeOptRawBytes({p})"
+            );
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -629,7 +524,7 @@ fn emit_kotlin_decode_reply(
         WirePayloadShape::RawStr => {
             writeln!(
                 out,
-                "{indent}val _nvOut: {ok_kt} = String(_nvReply, Charsets.UTF_8)"
+                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeRawStr(_nvReply)"
             );
         }
         WirePayloadShape::RawBytes => {
@@ -638,13 +533,13 @@ fn emit_kotlin_decode_reply(
         WirePayloadShape::OptRawStr => {
             writeln!(
                 out,
-                "{indent}val _nvOut: {ok_kt} = if (_nvReply.isEmpty() || _nvReply[0].toInt() == 0) null else String(_nvReply, 1, _nvReply.size - 1, Charsets.UTF_8)"
+                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawStr(_nvReply)"
             );
         }
         WirePayloadShape::OptRawBytes => {
             writeln!(
                 out,
-                "{indent}val _nvOut: {ok_kt} = if (_nvReply.isEmpty() || _nvReply[0].toInt() == 0) null else _nvReply.copyOfRange(1, _nvReply.size)"
+                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawBytes(_nvReply)"
             );
         }
         WirePayloadShape::FixedScalar(_)
@@ -656,5 +551,4 @@ fn emit_kotlin_decode_reply(
             writeln!(out, "{indent}_nvR.requireEnd()");
         }
     }
-    let _ = (enum_repr, to_pascal_case);
 }

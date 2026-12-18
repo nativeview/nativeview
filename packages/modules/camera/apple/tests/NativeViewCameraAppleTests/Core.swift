@@ -83,7 +83,7 @@ final class NativeViewCameraAppleTests: XCTestCase {
             UnsafeRawPointer(host.opsPointer),
             rootSurface,
             42,
-            CameraDirectConstants.method_capabilities,
+            CameraDirectConstants.methodCapabilities,
             nil,
             0,
             cameraTestCollectAsync,
@@ -196,7 +196,7 @@ final class NativeViewCameraAppleTests: XCTestCase {
 
         let stateEvents = eventBox.snapshot().compactMap { target, svc, evId, bytes -> (UInt32, UInt32, UInt32, UInt8)? in
             guard svc == CameraDirectConstants.serviceId,
-                  evId == CameraDirectConstants.event_sessionStateChanged,
+                  evId == CameraDirectConstants.eventSessionStateChanged,
                   bytes.count == 5
             else { return nil }
             let sid = UInt32(bytes[0])

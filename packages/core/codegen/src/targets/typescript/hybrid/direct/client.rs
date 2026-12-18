@@ -3,7 +3,7 @@
 //! [`GeneratedApi`] recording. Replaces and merges `<Pascal>DirectWasmClient` for every
 //! `binding = "direct"` module regardless of `impl`.
 
-use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_block_doc};
+use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_block_doc};
 use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec};
 use crate::targets::direct_model::{
     DirectClientEvent, DirectClientMethod, DirectClientModel, WirePayloadShape,
@@ -14,7 +14,7 @@ use crate::writer::CodeWriter;
 use super::super::TsImports;
 use super::super::bin_emitter::{ts_param_ident, ts_type};
 use super::codec::{emit_ts_wire_read, emit_ts_wire_write};
-use super::host::ts_direct_method_sig;
+use super::host::{ts_async_options_param, ts_direct_method_sig};
 
 /// Emits typed event interfaces (`<Pascal><Event>Event`) for a direct module.
 pub(crate) fn emit_ts_module_events(
@@ -35,7 +35,7 @@ fn emit_ts_module_event(
     ev_name: &str,
     ev: &HybridEventSpec,
 ) {
-    write_block_doc(out, "", ev.doc.as_deref());
+    write_sdk_block_doc(out, "", ev.doc.as_deref(), "typescript");
     writeln!(out, "export interface {ev_name} {{");
     api.push(
         ev_name,
@@ -92,7 +92,7 @@ pub(crate) fn emit_ts_unified_client(
     }
     writeln!(out);
 
-    write_block_doc(out, "", model.module.doc.as_deref());
+    write_sdk_block_doc(out, "", model.module.doc.as_deref(), "typescript");
     writeln!(out, "export class {client} {{");
     writeln!(out, "  static readonly SERVICE_ID = {svc_const};");
     writeln!(out, "  static readonly SCHEMA_HASH = {hash_const};");
@@ -263,7 +263,8 @@ fn emit_ts_client_method(
     let sig = ts_direct_method_sig(cm.spec, imports, true);
     let async_kw = if cm.is_async { "async " } else { "" };
 
-    write_block_doc(out, "  ", cm.spec.doc.as_deref());
+    let opt = ts_async_options_param(cm.spec);
+    write_sdk_block_doc(out, "  ", cm.spec.doc.as_deref(), "typescript");
     writeln!(out, "  {async_kw}{sig} {{");
     api.push_member(
         client,
@@ -284,7 +285,7 @@ fn emit_ts_client_method(
             .collect();
         args.extend(cm.spec.params.iter().map(|p| ts_param_ident(&p.name)));
         if cm.is_async {
-            writeln!(out, "      const _sig = nvCallOptions?.signal;");
+            writeln!(out, "      const _sig = {opt}?.signal;");
             writeln!(out, "      if (_sig?.aborted) throw new _nv.DirectError(_nv.ModStatus.Cancelled, 'aborted');");
             writeln!(out, "      const _reqId = this._nextReqId++;");
             args.push("_reqId".to_owned());
@@ -321,7 +322,7 @@ fn emit_ts_client_method(
         writeln!(out, "    if (this._wasm) {{");
         let mut args: Vec<String> = cm.spec.params.iter().map(|p| ts_param_ident(&p.name)).collect();
         if cm.is_async {
-            args.push("nvCallOptions".to_owned());
+            args.push(opt.to_owned());
             writeln!(out, "      return await this._wasm.{mname}({});", args.join(", "));
         } else if cm.is_void_ok {
             writeln!(out, "      this._wasm.{mname}({});", args.join(", "));
@@ -339,7 +340,7 @@ fn emit_ts_client_method(
     if cm.is_async {
         writeln!(
             out,
-            "    const _reply = await _t.invokeAsync({client}.SERVICE_ID, {pascal}Methods.{mname}, _req, nvCallOptions);"
+            "    const _reply = await _t.invokeAsync({client}.SERVICE_ID, {pascal}Methods.{mname}, _req, {opt});"
         );
     } else {
         writeln!(
@@ -373,13 +374,11 @@ fn emit_ts_req_encode(
         }
         WirePayloadShape::OptRawStr => {
             let pn = ts_param_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}let _req: Uint8Array;");
-            writeln!(out, "{ind}if ({pn} === null || {pn} === void 0) {{ _req = new Uint8Array([0]); }} else {{ const _b = _nv.encodeUtf8Strict({pn}); _req = new Uint8Array(1 + _b.length); _req[0] = 1; _req.set(_b, 1); }}");
+            writeln!(out, "{ind}const _req = _nv.encodeOptRawStr({pn});");
         }
         WirePayloadShape::OptRawBytes => {
             let pn = ts_param_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}let _req: Uint8Array;");
-            writeln!(out, "{ind}if ({pn} === null || {pn} === void 0) {{ _req = new Uint8Array([0]); }} else {{ _req = new Uint8Array(1 + {pn}.length); _req[0] = 1; _req.set({pn}, 1); }}");
+            writeln!(out, "{ind}const _req = _nv.encodeOptRawBytes({pn});");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -406,22 +405,16 @@ fn emit_ts_reply_decode(
             writeln!(out, "{ind}void _reply;");
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{ind}return _nv.decodeUtf8Strict(_reply);");
+            writeln!(out, "{ind}return _nv.decodeRawStr(_reply);");
         }
         WirePayloadShape::RawBytes => {
             writeln!(out, "{ind}return _reply;");
         }
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{ind}if (_reply.length === 0) throw new _nv.DirectError(_nv.ModStatus.Codec, 'empty Option<String> reply');");
-            writeln!(out, "{ind}if (_reply[0] === 0) {{ if (_reply.length !== 1) throw new _nv.DirectError(_nv.ModStatus.Codec, 'trailing bytes'); return null; }}");
-            writeln!(out, "{ind}if (_reply[0] !== 1) throw new _nv.DirectError(_nv.ModStatus.Codec, 'invalid Option tag');");
-            writeln!(out, "{ind}return _nv.decodeUtf8Strict(_reply.subarray(1));");
+            writeln!(out, "{ind}return _nv.decodeOptRawStr(_reply);");
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}if (_reply.length === 0) throw new _nv.DirectError(_nv.ModStatus.Codec, 'empty Option<Bytes> reply');");
-            writeln!(out, "{ind}if (_reply[0] === 0) {{ if (_reply.length !== 1) throw new _nv.DirectError(_nv.ModStatus.Codec, 'trailing bytes'); return null; }}");
-            writeln!(out, "{ind}if (_reply[0] !== 1) throw new _nv.DirectError(_nv.ModStatus.Codec, 'invalid Option tag');");
-            writeln!(out, "{ind}return _reply.slice(1);");
+            writeln!(out, "{ind}return _nv.decodeOptRawBytes(_reply);");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -450,7 +443,7 @@ fn emit_ts_client_event(
     let ev_struct = &ev.event_struct_name;
     let sig = format!("{ename}(signal?: AbortSignal): AsyncIterable<{ev_struct}>");
 
-    write_block_doc(out, "  ", ev.spec.doc.as_deref());
+    write_sdk_block_doc(out, "  ", ev.spec.doc.as_deref(), "typescript");
     writeln!(out, "  async *{sig} {{");
     api.push_member(
         client,
@@ -471,7 +464,7 @@ fn emit_ts_client_event(
         WirePayloadShape::RawStr => {
             let f = ts_param_ident(&ev.spec.params[0].name);
             writeln!(out, "      let _ev: {ev_struct};");
-            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeUtf8Strict(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeRawStr(_item.payload) }}; }} catch {{ continue; }}");
             writeln!(out, "      yield _ev;");
         }
         WirePayloadShape::RawBytes => {
@@ -480,13 +473,15 @@ fn emit_ts_client_event(
         }
         WirePayloadShape::OptRawStr => {
             let f = ts_param_ident(&ev.spec.params[0].name);
-            writeln!(out, "      if (_item.payload.length === 1 && _item.payload[0] === 0) {{ yield {{ {f}: null }}; }}");
-            writeln!(out, "      else if (_item.payload[0] === 1) {{ let _ev: {ev_struct}; try {{ _ev = {{ {f}: _nv.decodeUtf8Strict(_item.payload.subarray(1)) }}; }} catch {{ continue; }} yield _ev; }}");
+            writeln!(out, "      let _ev: {ev_struct};");
+            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeOptRawStr(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      yield _ev;");
         }
         WirePayloadShape::OptRawBytes => {
             let f = ts_param_ident(&ev.spec.params[0].name);
-            writeln!(out, "      if (_item.payload.length === 1 && _item.payload[0] === 0) {{ yield {{ {f}: null }}; }}");
-            writeln!(out, "      else if (_item.payload[0] === 1) {{ yield {{ {f}: _item.payload.slice(1) }}; }}");
+            writeln!(out, "      let _ev: {ev_struct};");
+            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeOptRawBytes(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      yield _ev;");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }

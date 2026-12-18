@@ -217,6 +217,37 @@ if(NOT ANDROID)
         HINTS "${_nv_kotlin_home}/lib" "${_nv_kotlin_home}/libexec/lib"
         NO_DEFAULT_PATH)
       if(NV_KOTLIN_STDLIB_JAR)
+        if(WIN32)
+          set(_nv_cp_sep ";")
+        else()
+          set(_nv_cp_sep ":")
+        endif()
+        set(NV_KOTLINX_COROUTINES_JAR "$ENV{NV_KOTLINX_COROUTINES_JAR}")
+        if(NOT EXISTS "${NV_KOTLINX_COROUTINES_JAR}")
+          file(GLOB_RECURSE _nv_coro_candidates
+            "$ENV{HOME}/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.8.1/*/kotlinx-coroutines-core-jvm-1.8.1.jar"
+            "$ENV{HOME}/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/*/kotlinx-coroutines-core-jvm-*.jar"
+            "$ENV{HOME}/.m2/repository/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/*/kotlinx-coroutines-core-jvm-*.jar")
+          foreach(_c IN LISTS _nv_coro_candidates)
+            if(NOT _c MATCHES "-(sources|javadoc)\\.jar$")
+              set(NV_KOTLINX_COROUTINES_JAR "${_c}")
+              break()
+            endif()
+          endforeach()
+        endif()
+        if(NOT EXISTS "${NV_KOTLINX_COROUTINES_JAR}")
+          set(NV_KOTLINX_COROUTINES_JAR "${CMAKE_CURRENT_BINARY_DIR}/deps/kotlinx-coroutines-core-jvm-1.8.1.jar")
+          if(NOT EXISTS "${NV_KOTLINX_COROUTINES_JAR}")
+            file(DOWNLOAD
+              "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar"
+              "${NV_KOTLINX_COROUTINES_JAR}"
+              STATUS _nv_dl_status)
+            list(GET _nv_dl_status 0 _nv_dl_code)
+            if(NOT _nv_dl_code EQUAL 0)
+              message(FATAL_ERROR "Failed to download kotlinx-coroutines-core-jvm-1.8.1.jar: ${_nv_dl_status}")
+            endif()
+          endif()
+        endif()
         set(_nv_kotlin_direct_sources
           ${NV_ANDROID_DIRECT_KOTLIN_SPECS}
           "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectFfiJniTest.kt"
@@ -224,20 +255,15 @@ if(NOT ANDROID)
         set(NV_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nv-direct-ffi-jni-test.jar")
         add_custom_command(
           OUTPUT "${NV_KOTLIN_JAR}"
-          COMMAND "${NV_KOTLINC}" -jvm-target 11 -cp "${NV_JVM_CLASSES}" ${_nv_kotlin_direct_sources} -d "${NV_KOTLIN_JAR}"
+          COMMAND "${NV_KOTLINC}" -jvm-target 11 -cp "${NV_JVM_CLASSES}${_nv_cp_sep}${NV_KOTLINX_COROUTINES_JAR}" ${_nv_kotlin_direct_sources} -d "${NV_KOTLIN_JAR}"
           DEPENDS nv_jvm_suites ${_nv_kotlin_direct_sources}
           COMMENT "Compiling the Kotlin Direct-FFI JNI suite"
           VERBATIM)
         add_custom_target(nv_kotlin_direct_ffi_suite ALL DEPENDS "${NV_KOTLIN_JAR}")
-        if(WIN32)
-          set(_nv_cp_sep ";")
-        else()
-          set(_nv_cp_sep ":")
-        endif()
         add_test(NAME android_direct_ffi_jni_test
           COMMAND "${Java_JAVA_EXECUTABLE}" -Xcheck:jni
             -Djava.library.path=$<TARGET_FILE_DIR:nv_android_shell>
-            -cp "${NV_KOTLIN_JAR}${_nv_cp_sep}${NV_JVM_CLASSES}${_nv_cp_sep}${NV_KOTLIN_STDLIB_JAR}"
+            -cp "${NV_KOTLIN_JAR}${_nv_cp_sep}${NV_JVM_CLASSES}${_nv_cp_sep}${NV_KOTLIN_STDLIB_JAR}${_nv_cp_sep}${NV_KOTLINX_COROUTINES_JAR}"
             io.github.nativeview.android.jni.DirectFfiJniTestKt
             $<TARGET_FILE:nv_mock_direct_ffi>)
         set_tests_properties(android_direct_ffi_jni_test PROPERTIES TIMEOUT 60)

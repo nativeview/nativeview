@@ -1,6 +1,7 @@
 package io.github.nativeview.android.jni
 
 import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
@@ -8,6 +9,11 @@ import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.WireCodec
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.hybrid.AppPresence
@@ -520,38 +526,54 @@ fun main(args: Array<String>) {
                 require(sysClient.getTheme().accentRgba == 0xAABBCCFF.toInt(), "JniNvTransport getTheme failed")
                 require(sysClient.getLocale().tag == "en-US", "JniNvTransport getLocale failed")
 
-                val seenA = AtomicInteger(0)
-                val seenB = AtomicInteger(0)
-                val subA = sysClient.themeChangedEvents().subscribe { seenA.incrementAndGet() }
-                val subB = sysClient.themeChangedEvents().subscribe { seenB.incrementAndGet() }
-                require(seenA.get() >= 1 && seenB.get() >= 1, "JniNvTransport retained replay missing: A=${seenA.get()} B=${seenB.get()}")
-                require(SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme) >= 0, "live emit failed")
-                subA.close()
-                val aAfter = seenA.get()
-                require(SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme) >= 0, "live emit 2 failed")
-                require(seenA.get() == aAfter && seenB.get() > aAfter, "JniNvTransport unsubscribe isolation failed")
-                subB.close()
+                runBlocking {
+                    val seenA = AtomicInteger(0)
+                    val seenB = AtomicInteger(0)
+                    val jobA = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                        sysClient.themeChanged.collect { seenA.incrementAndGet() }
+                    }
+                    val jobB = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                        sysClient.themeChanged.collect { seenB.incrementAndGet() }
+                    }
+                    require(seenA.get() >= 1 && seenB.get() >= 1, "JniNvTransport retained replay missing: A=${seenA.get()} B=${seenB.get()}")
+                    require(SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme) >= 0, "live emit failed")
+                    jobA.cancel()
+                    jobA.join()
+                    val aAfter = seenA.get()
+                    require(SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme) >= 0, "live emit 2 failed")
+                    require(seenA.get() == aAfter && seenB.get() > aAfter, "JniNvTransport unsubscribe isolation failed")
+                    jobB.cancel()
+                    jobB.join()
 
-                // Re-entrant unsubscribe during retained replay must not deadlock.
-                val selfRef = AtomicReference<NvTransport.EventSubscription?>(null)
-                val selfHits = AtomicInteger(0)
-                val selfSub = sysClient.themeChangedEvents().subscribe {
-                    selfHits.incrementAndGet()
-                    selfRef.get()?.close()
+                    // Re-entrant unsubscribe during retained replay must not deadlock.
+                    val selfHits = AtomicInteger(0)
+                    val selfRef = AtomicReference<Job?>(null)
+                    val selfJob = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                        sysClient.themeChanged.collect {
+                            selfHits.incrementAndGet()
+                            selfRef.get()?.cancel()
+                        }
+                    }
+                    selfRef.set(selfJob)
+                    selfJob.cancel()
+                    selfJob.join()
+                    require(selfHits.get() >= 1, "re-entrant JNI retained replay did not fire")
                 }
-                selfRef.set(selfSub)
-                selfSub.close()
-                require(selfHits.get() >= 1, "re-entrant JNI retained replay did not fire")
 
                 // Multi-threaded subscribe/unsubscribe + emit race stress under `-Xcheck:jni`.
                 val stopStress = AtomicBoolean(false)
                 val stressHits = AtomicInteger(0)
                 val workers = List(4) {
                     Thread {
-                        repeat(60) {
-                            val s = sysClient.themeChangedEvents().subscribe { stressHits.incrementAndGet() }
-                            Thread.yield()
-                            s.close()
+                        runBlocking {
+                            repeat(60) {
+                                val j = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                                    sysClient.themeChanged.collect { stressHits.incrementAndGet() }
+                                }
+                                Thread.yield()
+                                j.cancel()
+                                j.join()
+                            }
                         }
                     }.apply { start() }
                 }

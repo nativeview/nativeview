@@ -4,9 +4,7 @@
 //! zero-waste `wire` payload shapes.
 
 use crate::naming::{to_pascal_case, to_snake_case};
-pub use super::client::{
-    DirectClientEvent, DirectClientMethod, DirectClientModel, DirectTransportKind,
-};
+pub use super::client::{DirectClientEvent, DirectClientMethod, DirectClientModel};
 use crate::schema::{
     HybridBinding, HybridEnumSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec,
     HybridParamSpec, HybridType,

@@ -42,15 +42,15 @@ public func decodeDirectVideoEvent(eventId: UInt32, payload: [UInt8]) throws -> 
     var reader = WireReader(payload)
     let decoded: DecodedVideoEvent
     switch eventId {
-    case VideoDirectConstants.event_ready:
+    case VideoDirectConstants.eventReady:
         decoded = .ready(try VideoReadyEvent.decodeWire(from: &reader))
-    case VideoDirectConstants.event_stateChanged:
+    case VideoDirectConstants.eventStateChanged:
         decoded = .stateChanged(try VideoStateChangedEvent.decodeWire(from: &reader))
-    case VideoDirectConstants.event_progress:
+    case VideoDirectConstants.eventProgress:
         decoded = .progress(try VideoProgressEvent.decodeWire(from: &reader))
-    case VideoDirectConstants.event_ended:
+    case VideoDirectConstants.eventEnded:
         decoded = .ended(try VideoEndedEvent.decodeWire(from: &reader))
-    case VideoDirectConstants.event_error:
+    case VideoDirectConstants.eventError:
         decoded = .error(try VideoErrorEvent.decodeWire(from: &reader))
     default:
         throw DirectError.status(ModStatus.unsupported.rawValue)

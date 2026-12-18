@@ -93,7 +93,7 @@ public final class ClipboardShowcaseController: ObservableObject {
             chosenHost = mode == .appleHost ? resolvedApple : memoryHost
         }
         self.activeHost = chosenHost
-        self.client = ClipboardClient(inProcess: chosenHost, surface: surface)
+        self.client = ClipboardClient(host: chosenHost, surface: surface)
         for fmt in allClipboardFormats {
             self.formatPresence[fmt] = false
         }
@@ -102,7 +102,7 @@ public final class ClipboardShowcaseController: ObservableObject {
     public func switchMode(_ newMode: ClipboardBackendMode) {
         mode = newMode
         activeHost = newMode == .appleHost ? appleHost : memoryHost
-        client = ClipboardClient(inProcess: activeHost, surface: surface)
+        client = ClipboardClient(host: activeHost, surface: surface)
         validationErrors = []
         lastError = nil
         lastPlainText = nil
@@ -131,7 +131,7 @@ public final class ClipboardShowcaseController: ObservableObject {
             validationErrors = [err]
         }
         do {
-            try client.writeText(text: text)
+            try client.writeText(text)
             lastError = nil
             lastOperation = "Wrote plain text (\(text.utf8.count) B)"
             operationCount += 1
@@ -177,7 +177,7 @@ public final class ClipboardShowcaseController: ObservableObject {
     public func writeRich(_ payload: RichClipboardPayload) {
         validationErrors = validateRichPayload(payload)
         do {
-            try client.writeRich(payload: payload)
+            try client.writeRich(payload)
             lastError = nil
             lastOperation = "Wrote rich payload"
             operationCount += 1
@@ -227,7 +227,7 @@ public final class ClipboardShowcaseController: ObservableObject {
             validationErrors = [err]
         }
         do {
-            try client.writeImagePng(png: bytes)
+            try client.writeImagePng(bytes)
             lastError = nil
             lastOperation = "Wrote PNG (\(bytes.count) B)"
             operationCount += 1
@@ -263,7 +263,7 @@ public final class ClipboardShowcaseController: ObservableObject {
             validationErrors = [err]
         }
         do {
-            try client.writeFiles(paths: paths)
+            try client.writeFiles(paths)
             lastError = nil
             lastOperation = "Wrote \(paths.count) file path(s)"
             operationCount += 1
@@ -324,7 +324,7 @@ public final class ClipboardShowcaseController: ObservableObject {
             hasText = try client.hasText()
             var next: [ClipboardFormat: Bool] = [:]
             for fmt in allClipboardFormats {
-                next[fmt] = try client.hasFormat(format: fmt)
+                next[fmt] = try client.hasFormat(fmt)
             }
             formatPresence = next
         } catch {

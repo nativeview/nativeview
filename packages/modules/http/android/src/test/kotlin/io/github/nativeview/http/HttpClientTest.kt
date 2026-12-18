@@ -1,5 +1,6 @@
 package io.github.nativeview.http
 
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
@@ -10,8 +11,10 @@ import io.github.nativeview.hybrid.HttpHeader
 import io.github.nativeview.hybrid.HttpMethod
 import io.github.nativeview.hybrid.HttpRequest
 import io.github.nativeview.hybrid.HttpResponse
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.BufferedInputStream
@@ -20,12 +23,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
 
 internal object HttpRuntimeBridge {
     @JvmStatic external fun nativeRegister(regOpsPtr: Long, regBridgePtr: Long, allowLoopback: Byte): Long
@@ -50,19 +48,7 @@ private fun dylibName(stem: String): String {
     }
 }
 
-private fun <T> runSuspendBlocking(block: suspend () -> T): T {
-    val latch = CountDownLatch(1)
-    var outcome: Result<T>? = null
-    block.startCoroutine(object : Continuation<T> {
-        override val context = EmptyCoroutineContext
-        override fun resumeWith(result: Result<T>) {
-            outcome = result
-            latch.countDown()
-        }
-    })
-    assertTrue("suspend block timed out", latch.await(15, TimeUnit.SECONDS))
-    return requireNotNull(outcome).getOrThrow()
-}
+private fun <T> runSuspendBlocking(block: suspend () -> T): T = runBlocking { block() }
 
 private fun methodName(method: HttpMethod): String = when (method) {
     HttpMethod.Get -> "GET"
@@ -285,17 +271,19 @@ class HttpClientTest {
                 }
                 assertEquals(404, notFound.status)
 
-                val badRes = runSuspendBlocking {
-                    client.sendResult(
-                        HttpRequest(
-                            method = HttpMethod.Get,
-                            url = "file:///etc/passwd",
-                        ),
-                    )
+                try {
+                    runSuspendBlocking {
+                        client.send(
+                            HttpRequest(
+                                method = HttpMethod.Get,
+                                url = "file:///etc/passwd",
+                            ),
+                        )
+                    }
+                    fail("expected DirectException")
+                } catch (err: DirectException) {
+                    assertEquals(WireCodec.ModStatus.INVALID_ARG.code, err.statusCode())
                 }
-                assertTrue(badRes.isFailure)
-                val err = badRes.exceptionOrNull() as WireCodec.DirectException
-                assertEquals(WireCodec.ModStatus.INVALID_ARG.code, err.statusCode())
             }
             assertEquals(4, tx.calls)
         }
@@ -362,15 +350,19 @@ class HttpClientTest {
                         assertEquals(200, postResp.status)
                         assertEquals("echo:kotlin-jni-payload", postResp.body.toString(Charsets.UTF_8))
 
-                        val badRes = runSuspendBlocking {
-                            client.sendResult(
-                                HttpRequest(
-                                    method = HttpMethod.Get,
-                                    url = "file:///etc/passwd",
-                                ),
-                            )
+                        try {
+                            runSuspendBlocking {
+                                client.send(
+                                    HttpRequest(
+                                        method = HttpMethod.Get,
+                                        url = "file:///etc/passwd",
+                                    ),
+                                )
+                            }
+                            fail("expected DirectException")
+                        } catch (_: DirectException) {
+                            // expected
                         }
-                        assertTrue(badRes.isFailure)
                     }
                 }
             }

@@ -164,7 +164,7 @@ final class DesktopMenuShowcaseTests: XCTestCase {
             .encodeWire(into: &menuWriter)
         XCTAssertEqual(
             DesktopMenuEventDecoder.decode(
-                eventId: DesktopMenuDirectConstants.event_menuAction,
+                eventId: DesktopMenuDirectConstants.eventMenuAction,
                 payload: menuWriter.bytes
             ),
             .menuAction(source: .contextMenu, surfaceId: 7, itemId: ShowcaseMenuIDs.contextResetItem)
@@ -174,7 +174,7 @@ final class DesktopMenuShowcaseTests: XCTestCase {
         try DesktopMenuContextMenuClosedEvent(requestId: 42).encodeWire(into: &closedWriter)
         XCTAssertEqual(
             DesktopMenuEventDecoder.decode(
-                eventId: DesktopMenuDirectConstants.event_contextMenuClosed,
+                eventId: DesktopMenuDirectConstants.eventContextMenuClosed,
                 payload: closedWriter.bytes
             ),
             .contextMenuClosed(requestId: 42)
@@ -186,7 +186,7 @@ final class DesktopMenuShowcaseTests: XCTestCase {
             .encodeWire(into: &trayWriter)
         XCTAssertEqual(
             DesktopMenuEventDecoder.decode(
-                eventId: DesktopMenuDirectConstants.event_trayActivated,
+                eventId: DesktopMenuDirectConstants.eventTrayActivated,
                 payload: trayWriter.bytes
             ),
             .trayActivated(trayId: ShowcaseMenuIDs.trayId, trigger: .rightClick, anchor: anchor)
@@ -196,7 +196,7 @@ final class DesktopMenuShowcaseTests: XCTestCase {
         try DesktopMenuTrayAvailabilityChangedEvent(available: true).encodeWire(into: &availWriter)
         XCTAssertEqual(
             DesktopMenuEventDecoder.decode(
-                eventId: DesktopMenuDirectConstants.event_trayAvailabilityChanged,
+                eventId: DesktopMenuDirectConstants.eventTrayAvailabilityChanged,
                 payload: availWriter.bytes
             ),
             .trayAvailabilityChanged(available: true)

@@ -202,6 +202,40 @@ _msdk_has_android_sdk() {
   return 1
 }
 
+# Resolves `kotlinx-coroutines-core-jvm` JAR (for standalone `kotlinc` module examples using
+# `Flow` / `suspendCancellableCoroutine`): checks env override, Gradle/Maven caches, and falls back
+# to downloading 1.8.1 into `$BUILD_ROOT/deps`.
+_msdk_find_coroutines_jar() {
+  if [ -n "${NV_KOTLINX_COROUTINES_JAR:-}" ] && [ -f "$NV_KOTLINX_COROUTINES_JAR" ]; then
+    echo "$NV_KOTLINX_COROUTINES_JAR"
+    return 0
+  fi
+  local found=""
+  local ver
+  for ver in 1.8.1 1.7.3 1.7.1 1.9.0 1.10.1; do
+    found="$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/$ver" \
+      -maxdepth 3 -name "kotlinx-coroutines-core-jvm-$ver.jar" -print -quit 2>/dev/null || true)"
+    if [ -n "$found" ] && [ -f "$found" ]; then
+      echo "$found"
+      return 0
+    fi
+  done
+  found="$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm" \
+    "$HOME/.m2/repository/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm" \
+    -name 'kotlinx-coroutines-core-jvm-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit 2>/dev/null || true)"
+  if [ -n "$found" ] && [ -f "$found" ]; then
+    echo "$found"
+    return 0
+  fi
+  local cached="$BUILD_ROOT/deps/kotlinx-coroutines-core-jvm-1.8.1.jar"
+  if [ ! -f "$cached" ]; then
+    mkdir -p "$(dirname "$cached")"
+    curl -fsSL -o "$cached" \
+      "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar" || return 1
+  fi
+  echo "$cached"
+}
+
 # Discovers and runs Kotlin/Android module client tests (one batched Gradle call) and standalone
 # desktop JVM Kotlin examples (`packages/modules/<cap>/examples/kotlin/Main.kt`).
 module_sdk_run_java() {
@@ -245,6 +279,8 @@ module_sdk_run_java() {
           < <(find "$MODULE_SDK_ROOT/packages/core/host-java/src/main/java" -name '*.java' -print0)
         javac --release 11 -Xlint:all -Werror -d "$host_out" "${java_sources[@]}" || return 1
       fi
+      local coroutines_jar
+      coroutines_jar="$(_msdk_find_coroutines_jar)" || return 1
       for cap in "${ex_caps[@]}"; do
         local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/kotlin/Main.kt"
         local kt_dir="$MODULE_SDK_ROOT/packages/modules/$cap/android/src/main/kotlin/io/github/nativeview/hybrid"
@@ -259,8 +295,8 @@ module_sdk_run_java() {
         pkg="$(sed -nE 's/^package[[:space:]]+([A-Za-z0-9_.]+).*/\1/p' "$ex" | head -n 1)"
         main_cls="${pkg:+${pkg}.}MainKt"
         echo "[module-sdk:java] example $cap ($main_cls)"
-        kotlinc -cp "$host_out" -include-runtime -d "$jar" "${kt_srcs[@]}" || return 1
-        java -cp "$host_out:$jar" "$main_cls" || return 1
+        kotlinc -cp "$host_out:$coroutines_jar" -include-runtime -d "$jar" "${kt_srcs[@]}" || return 1
+        java -cp "$host_out:$coroutines_jar:$jar" "$main_cls" || return 1
       done
     fi
   fi

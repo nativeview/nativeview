@@ -289,7 +289,7 @@ final class NativeViewCameraAppleContinuityEffectsTests: XCTestCase {
 
             let readyCountBefore = eventBox.snapshot().filter { _, svc, evId, bytes in
                 svc == CameraDirectConstants.serviceId
-                    && evId == CameraDirectConstants.event_sessionStateChanged
+                    && evId == CameraDirectConstants.eventSessionStateChanged
                     && bytes.count == 5
                     && bytes[4] == CameraSessionState.ready.rawValue
             }.count
@@ -327,7 +327,7 @@ final class NativeViewCameraAppleContinuityEffectsTests: XCTestCase {
 
             let readyCountAfter = eventBox.snapshot().filter { _, svc, evId, bytes in
                 svc == CameraDirectConstants.serviceId
-                    && evId == CameraDirectConstants.event_sessionStateChanged
+                    && evId == CameraDirectConstants.eventSessionStateChanged
                     && bytes.count == 5
                     && bytes[4] == CameraSessionState.ready.rawValue
             }.count
@@ -386,7 +386,7 @@ final class NativeViewCameraAppleContinuityEffectsTests: XCTestCase {
         let csOff = try queryEffects(0)
         XCTAssertFalse(csOff.centerStageEnabled)
         let fxEvents = eventBox.snapshot().filter { _, svc, evId, _ in
-            svc == CameraDirectConstants.serviceId && evId == CameraDirectConstants.event_videoEffectsChanged
+            svc == CameraDirectConstants.serviceId && evId == CameraDirectConstants.eventVideoEffectsChanged
         }
         XCTAssertGreaterThanOrEqual(fxEvents.count, 2, "toggling Center Stage must emit video_effects_changed")
 

@@ -84,7 +84,7 @@ struct HttpSwiftExample {
 
         // #region quickstart
         let http = HttpClient(transport: UrlSessionHttpTransport())
-        let response = try await http.send(req: HttpRequest(
+        let response = try await http.send(HttpRequest(
             method: .get,
             url: url,
             headers: [HttpHeader(name: "X-Client", value: "nativeview-swift")],

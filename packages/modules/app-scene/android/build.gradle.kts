@@ -31,4 +31,5 @@ android {
 
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 }

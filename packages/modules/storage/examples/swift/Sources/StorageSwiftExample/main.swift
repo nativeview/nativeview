@@ -17,16 +17,16 @@ private final class LocalStorageTransport: NvServiceTransport, @unchecked Sendab
         let ns = try r.readStr()
         let key = try r.readBytes()
         switch methodId {
-        case StorageDirectConstants.method_get:
+        case StorageDirectConstants.methodGet:
             try r.requireEnd()
             guard let found = try host.get(namespace: ns, key: key) else { return [0] }
             return [1] + found
-        case StorageDirectConstants.method_put:
+        case StorageDirectConstants.methodPut:
             let val = try r.readBytes()
             try r.requireEnd()
             try host.put(namespace: ns, key: key, value: val)
             return []
-        case StorageDirectConstants.method_delete:
+        case StorageDirectConstants.methodDelete:
             try r.requireEnd()
             let removed = try host.delete(namespace: ns, key: key)
             var w = WireWriter()

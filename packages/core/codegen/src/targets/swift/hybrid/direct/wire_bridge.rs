@@ -1,7 +1,7 @@
 //! Swift 6 `wireToDirect` bridge emitter for `<Pascal>HostRegistration` so native Swift hosts
 //! registering `NvMod<Name>HostOps` can also serve inbound `nv pair` wire RPCs.
 
-use crate::naming::{c_field_ident, to_camel_case, to_pascal_case};
+use crate::naming::{c_field_ident, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
@@ -109,13 +109,13 @@ fn emit_swift_wire_method_case(
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
 ) {
-    let mcamel = to_camel_case(&method.name);
+    let mpascal = to_pascal_case(&method.name);
     let slot = swift_member(&c_field_ident(&method.name));
     let ret = DirectReturnSpec::classify(method, spec);
     let req_shape = classify_wire_params(&method.params, spec);
     let throws = case_can_throw(method, &req_shape, &ret, spec);
 
-    writeln!(out, "        case {pascal}DirectConstants.method_{mcamel}:");
+    writeln!(out, "        case {pascal}DirectConstants.method{mpascal}:");
     writeln!(out, "            guard let _fn = ops.{slot} else {{ return ModStatus.unsupported.rawValue }}");
     if throws {
         writeln!(out, "            do {{");

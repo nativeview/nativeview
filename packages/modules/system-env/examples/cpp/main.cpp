@@ -63,9 +63,9 @@ int main() {
   auto transport = std::make_shared<ExampleSystemEnvTransport>();
   nv::hybrid::SystemEnvClient sys(transport);
 
-  auto theme = sys.getTheme();
+  auto theme = sys.get_theme();
   assert(theme.has_value() && theme->colorScheme == nv::hybrid::RawColorScheme::Dark);
-  auto locale = sys.getLocale();
+  auto locale = sys.get_locale();
   assert(locale.has_value() && locale->tag == "en-US");
 
   // Subscribe with an RAII handle; unsubscribes automatically on scope exit.

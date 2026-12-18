@@ -1,13 +1,12 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import * as _nv from '@nativeview/host';
+import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
 import {
   HttpClient,
   HttpMethod,
   decodeHttpRequestWire,
   encodeHttpResponseWire,
   type HttpHeader,
-  type NvRawHostEvent,
-  type NvServiceTransport,
 } from '../../js/index.ts';
 
 /**
@@ -16,7 +15,7 @@ import {
  */
 class FetchHttpTransport implements NvServiceTransport {
   invokeSync(): Uint8Array {
-    throw _nv.DirectError.fromCode(_nv.ModStatus.Unsupported, 'Http.send is async');
+    throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'Http.send is async');
   }
 
   async invokeAsync(_serviceId: number, _methodId: number, request: Uint8Array): Promise<Uint8Array> {
@@ -39,7 +38,7 @@ class FetchHttpTransport implements NvServiceTransport {
 }
 
 async function main(): Promise<void> {
-  const server = createServer((_req, res) => {
+  const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('hello-from-ts-example-server');
   });

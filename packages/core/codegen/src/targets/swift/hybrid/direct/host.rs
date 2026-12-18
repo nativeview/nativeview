@@ -135,7 +135,6 @@ pub(crate) fn emit_swift_direct_host(
 
     for ev in &m.events {
         let ev_pascal = to_pascal_case(&ev.name);
-        let ev_camel = to_camel_case(&ev.name);
         let flags = if ev.retained {
             "UInt32(NV_DIRECT_EVENT_FLAG_RETAINED)"
         } else {
@@ -151,36 +150,36 @@ pub(crate) fn emit_swift_direct_host(
         let shape = classify_wire_params(&ev.params, spec);
         match shape {
             WirePayloadShape::Empty => {
-                writeln!(out, "        return _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, nil, 0)");
+                writeln!(out, "        return _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, nil, 0)");
             }
             WirePayloadShape::RawStr => {
                 let pn = swift_ident(&ev.params[0].name);
                 writeln!(out, "        var _s = {pn}");
-                writeln!(out, "        return _s.withUTF8 {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return _s.withUTF8 {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
             }
             WirePayloadShape::RawBytes => {
                 let pn = swift_ident(&ev.params[0].name);
-                writeln!(out, "        return {pn}.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return {pn}.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
             }
             WirePayloadShape::OptRawStr => {
                 let pn = swift_ident(&ev.params[0].name);
                 writeln!(out, "        guard let _v = {pn} else {{");
                 writeln!(out, "            let _none: [UInt8] = [0]");
-                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, 1) }}");
+                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, 1) }}");
                 writeln!(out, "        }}");
                 writeln!(out, "        var _buf: [UInt8] = [1]");
                 writeln!(out, "        _buf.append(contentsOf: _v.utf8)");
-                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, _b.count) }}");
             }
             WirePayloadShape::OptRawBytes => {
                 let pn = swift_ident(&ev.params[0].name);
                 writeln!(out, "        guard let _v = {pn} else {{");
                 writeln!(out, "            let _none: [UInt8] = [0]");
-                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, 1) }}");
+                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, 1) }}");
                 writeln!(out, "        }}");
                 writeln!(out, "        var _buf: [UInt8] = [1]");
                 writeln!(out, "        _buf.append(contentsOf: _v)");
-                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, _b.count) }}");
             }
             _ => {
                 writeln!(out, "        var _w = WireWriter()");
@@ -196,7 +195,7 @@ pub(crate) fn emit_swift_direct_host(
                         emit_swift_wire_write(out, "        ", "_w", &swift_ident(&p.name), &p.ty, spec, 0);
                     }
                 }
-                writeln!(out, "        return _w.bytes.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return _w.bytes.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
             }
         }
         writeln!(out, "    }}");

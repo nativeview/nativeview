@@ -73,6 +73,28 @@ pub const fn hybrid_target_slug(target: HybridTarget) -> &'static str {
     }
 }
 
+/// Rewrites Rust-specific doc-comment tokens (`Ok(None)`, `None`, `InvalidArg`, etc.) into
+/// target-language idioms so generated SDK docs and [`GeneratedApi`] never leak Rust jargon.
+#[must_use]
+pub fn sanitize_sdk_doc(raw: &str, language: &str) -> String {
+    let (null_lit, invalid_arg) = match language {
+        "swift" => ("nil", "ModStatus.invalidArg"),
+        "kotlin" => ("null", "WireCodec.ModStatus.INVALID_ARG"),
+        "dart" => ("null", "ModStatus.invalidArg"),
+        "cpp" => ("std::nullopt", "NV_MOD_INVALID_ARG"),
+        "typescript" => ("null", "ModStatus.InvalidArg"),
+        _ => ("null", "InvalidArg"),
+    };
+    raw.replace("`Ok(None)`", &format!("`{null_lit}`"))
+        .replace("Ok(None)", &format!("`{null_lit}`"))
+        .replace("`Ok(())`", "succeeds")
+        .replace("Ok(())", "succeeds")
+        .replace("`Err(InvalidArg)`", &format!("`{invalid_arg}`"))
+        .replace("Err(InvalidArg)", &format!("`{invalid_arg}`"))
+        .replace("`InvalidArg`", &format!("`{invalid_arg}`"))
+        .replace("`None`", &format!("`{null_lit}`"))
+}
+
 impl GeneratedApi {
     /// Creates an empty [`GeneratedApi`] for `target` and `namespace`.
     #[must_use]
@@ -84,7 +106,7 @@ impl GeneratedApi {
         }
     }
 
-    /// Records a top-level public API item.
+    /// Records a top-level public API item (sanitizing Rust-specific doc jargon for `self.language`).
     pub fn push(
         &mut self,
         name: impl Into<String>,
@@ -97,7 +119,7 @@ impl GeneratedApi {
             parent: None,
             kind,
             signature: signature.into(),
-            doc: doc.map(str::to_owned),
+            doc: doc.map(|d| sanitize_sdk_doc(d, &self.language)),
         });
     }
 
@@ -115,7 +137,7 @@ impl GeneratedApi {
             parent: Some(parent.into()),
             kind,
             signature: signature.into(),
-            doc: doc.map(str::to_owned),
+            doc: doc.map(|d| sanitize_sdk_doc(d, &self.language)),
         });
     }
 }
@@ -134,6 +156,18 @@ pub(crate) fn write_triple_slash_doc(
             writeln!(out, "{indent}/// {line}");
         }
     }
+}
+
+/// Writes sanitized `/// ...` doc comments for `language` (Swift, Dart, C++).
+pub(crate) fn write_sdk_triple_slash_doc(
+    out: &mut crate::writer::CodeWriter,
+    indent: &str,
+    doc: Option<&str>,
+    language: &str,
+) {
+    let Some(text) = doc else { return };
+    let clean = sanitize_sdk_doc(text, language);
+    write_triple_slash_doc(out, indent, Some(&clean));
 }
 
 /// Writes `/** ... */` doc comments (TypeScript, Kotlin) when `doc` is present.
@@ -159,4 +193,16 @@ pub(crate) fn write_block_doc(
         }
         writeln!(out, "{indent} */");
     }
+}
+
+/// Writes sanitized `/** ... */` doc comments for `language` (TypeScript, Kotlin).
+pub(crate) fn write_sdk_block_doc(
+    out: &mut crate::writer::CodeWriter,
+    indent: &str,
+    doc: Option<&str>,
+    language: &str,
+) {
+    let Some(text) = doc else { return };
+    let clean = sanitize_sdk_doc(text, language);
+    write_block_doc(out, indent, Some(&clean));
 }

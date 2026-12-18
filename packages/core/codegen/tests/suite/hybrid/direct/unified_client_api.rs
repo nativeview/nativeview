@@ -43,21 +43,21 @@ fn clipboard_emits_unified_client_and_generated_api_for_all_five_languages() {
             "dart",
             "class ClipboardClient {",
             "readText",
-            "Future<String?> readTextAsync()",
+            "Future<String?> readTextAsync({NvCancelToken? cancelToken})",
         ),
         (
             HybridTarget::Cpp,
             "cpp",
             "class ClipboardClient final {",
-            "readText",
-            "nv::host::Expected<std::optional<std::string>, DirectError> readText() const",
+            "read_text",
+            "nv::host::Expected<std::optional<std::string>, DirectError> read_text() const",
         ),
         (
             HybridTarget::TypeScript,
             "typescript",
             "export class ClipboardClient {",
             "readText",
-            "async readTextAsync(",
+            "async readTextAsync(options?: _nv.DirectCallOptions)",
         ),
     ];
 
@@ -131,6 +131,37 @@ fn clipboard_emits_unified_client_and_generated_api_for_all_five_languages() {
             "{lang_slug}: missing documented RichClipboardPayload struct in GeneratedApi"
         );
 
+        // Ergonomic & soundness regression assertions (Findings 9, 10, 11, 17, 20, 21).
+        match target {
+            HybridTarget::Swift => {
+                assert!(combined_src.contains("public func writeText(_ text: String) throws"));
+                assert!(combined_src.contains("public init(host: any HybridClipboardHost"));
+                assert!(combined_src.contains("public static let methodReadText: UInt32"));
+                assert!(combined_src.contains("_cancelState"), "Swift in-process async must guard pre-cancel race");
+                assert!(!combined_src.contains("init(inProcess"));
+            }
+            HybridTarget::Kotlin => {
+                assert!(combined_src.contains("suspendCancellableCoroutine"));
+                assert!(!combined_src.contains("readTextResult("), "duplicate *Result() wrappers must be removed");
+                assert!(combined_src.contains("WireCodec.decodeOptRawStr("));
+                assert!(!combined_src.contains("`InvalidArg`"), "Rust doc jargon must be sanitized");
+            }
+            HybridTarget::Dart => {
+                assert!(combined_src.contains("static const int methodReadText ="));
+                assert!(combined_src.contains("const RichClipboardPayload({this.plainText, this.html, this.rtf, });"));
+                assert!(combined_src.contains("nvDecodeOptRawStr(_reply)"));
+            }
+            HybridTarget::Cpp => {
+                assert!(combined_src.contains("write_text(std::string_view text) const"));
+                assert!(combined_src.contains("nv::host::decode_opt_raw_str(_reply, _s)"));
+                assert!(!combined_src.contains("`InvalidArg`"));
+            }
+            HybridTarget::TypeScript => {
+                assert!(!combined_src.contains("nvCallOptions"), "TS async options param must be `options`");
+                assert!(combined_src.contains("_nv.decodeOptRawStr(_reply)"));
+            }
+        }
+
         // Structured serde round-trip for downstream ApiIndex consumers.
         let encoded = toml::to_string(api).expect("serialize GeneratedApi");
         let parsed: GeneratedApi = toml::from_str(&encoded).expect("deserialize GeneratedApi");
@@ -149,6 +180,8 @@ fn rust_impl_direct_module_emits_unified_client_with_events_and_no_legacy_ts_was
             pub trait PulseSpec {
                 /// Returns the next beat number.
                 fn beat(seed: u32) -> Result<u32, NvModStatus>;
+                /// Asynchronously computes the next beat.
+                async fn beat_async(seed: u32) -> Result<u32, NvModStatus>;
                 /// Fired on every heartbeat tick.
                 #[event]
                 fn on_tick(seq: u64);
@@ -187,5 +220,30 @@ fn rust_impl_direct_module_emits_unified_client_with_events_and_no_legacy_ts_was
                 && i.doc.as_deref().is_some_and(|d| d.contains("heartbeat tick"))),
             "{target:?}: missing documented on_tick event in GeneratedApi"
         );
+        match target {
+            HybridTarget::Cpp => {
+                assert!(combined.contains("on_tick("), "C++ must strip on_ prefix (never on_on_tick)");
+                assert!(!combined.contains("on_on_tick"), "C++ must not stutter on_on_tick");
+                assert!(combined.contains("beatAsyncCancel(_req_id)"), "C++ impl=rust async must cancel via monotonic reqId");
+                assert!(!combined.contains("direct_->beatAsync(1u,"), "C++ impl=rust async must not hardcode requestId=1");
+            }
+            HybridTarget::Swift => {
+                assert!(combined.contains("public var tick: AsyncStream<PulseOnTickEvent>"));
+                assert!(combined.contains("_direct.beatAsyncCancel(requestId: _reqId)"));
+                assert!(!combined.contains("requestId: 1"), "Swift impl=rust async must not hardcode requestId=1");
+            }
+            HybridTarget::Kotlin => {
+                assert!(combined.contains("val tick: Flow<PulseOnTickEvent>"), "Kotlin must expose real kotlinx.coroutines.flow.Flow");
+                assert!(combined.contains("callbackFlow {"), "Kotlin Flow must use callbackFlow + awaitClose");
+                assert!(!combined.contains("class EventFlow"), "custom EventFlow class must be removed");
+                assert!(!combined.contains("onTickEvents"), "Kotlin must strip on_ prefix and Events suffix");
+            }
+            HybridTarget::Dart => {
+                assert!(combined.contains("Stream<PulseOnTickEvent> get tick"));
+            }
+            HybridTarget::TypeScript => {
+                assert!(combined.contains("async *tick(signal?: AbortSignal)"));
+            }
+        }
     }
 }

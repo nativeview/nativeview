@@ -20,16 +20,16 @@ final class _MemoryClipboardTransport implements NvServiceTransport {
     }
     calls += 1;
     switch (methodId) {
-      case ClipboardDirectConstants.method_readText:
-      case ClipboardDirectConstants.method_readTextAsync:
+      case ClipboardDirectConstants.methodReadText:
+      case ClipboardDirectConstants.methodReadTextAsync:
         final t = _text;
         if (t == null) return Uint8List.fromList(const <int>[0]);
         final b = encodeUtf8Strict(t);
         return Uint8List(1 + b.length)
           ..[0] = 1
           ..setRange(1, 1 + b.length, b);
-      case ClipboardDirectConstants.method_writeText:
-      case ClipboardDirectConstants.method_writeTextAsync:
+      case ClipboardDirectConstants.methodWriteText:
+      case ClipboardDirectConstants.methodWriteTextAsync:
         final t = decodeUtf8PreserveBom(request);
         if (t.codeUnits.contains(0)) {
           throw DirectException(ModStatus.invalidArg.code, 'embedded NUL');
@@ -39,17 +39,17 @@ final class _MemoryClipboardTransport implements NvServiceTransport {
         _png = null;
         _files = null;
         return Uint8List(0);
-      case ClipboardDirectConstants.method_hasText:
+      case ClipboardDirectConstants.methodHasText:
         final w = WireWriter()..putBool(_text != null && _text!.isNotEmpty);
         return w.toBytes();
-      case ClipboardDirectConstants.method_clear:
+      case ClipboardDirectConstants.methodClear:
         _text = null;
         _rich = null;
         _png = null;
         _files = null;
         return Uint8List(0);
-      case ClipboardDirectConstants.method_readRich:
-      case ClipboardDirectConstants.method_readRichAsync:
+      case ClipboardDirectConstants.methodReadRich:
+      case ClipboardDirectConstants.methodReadRichAsync:
         final w = WireWriter();
         if (_rich == null) {
           w.putBool(false);
@@ -58,15 +58,15 @@ final class _MemoryClipboardTransport implements NvServiceTransport {
           _rich!.encodeWire(w);
         }
         return w.toBytes();
-      case ClipboardDirectConstants.method_writeRich:
-      case ClipboardDirectConstants.method_writeRichAsync:
+      case ClipboardDirectConstants.methodWriteRich:
+      case ClipboardDirectConstants.methodWriteRichAsync:
         final r = WireReader(request);
         final payload = RichClipboardPayload.decodeWire(r);
         r.requireEnd();
         _rich = payload;
         _text = payload.plainText;
         return Uint8List(0);
-      case ClipboardDirectConstants.method_hasFormat:
+      case ClipboardDirectConstants.methodHasFormat:
         final r = WireReader(request);
         final fmt = ClipboardFormat.fromRaw(r.readU8());
         r.requireEnd();
@@ -78,19 +78,19 @@ final class _MemoryClipboardTransport implements NvServiceTransport {
           ClipboardFormat.fileList => _files != null,
         };
         return (WireWriter()..putBool(ok)).toBytes();
-      case ClipboardDirectConstants.method_readImagePng:
-      case ClipboardDirectConstants.method_readImagePngAsync:
+      case ClipboardDirectConstants.methodReadImagePng:
+      case ClipboardDirectConstants.methodReadImagePngAsync:
         final p = _png;
         if (p == null) return Uint8List.fromList(const <int>[0]);
         return Uint8List(1 + p.length)
           ..[0] = 1
           ..setRange(1, 1 + p.length, p);
-      case ClipboardDirectConstants.method_writeImagePng:
-      case ClipboardDirectConstants.method_writeImagePngAsync:
+      case ClipboardDirectConstants.methodWriteImagePng:
+      case ClipboardDirectConstants.methodWriteImagePngAsync:
         _png = Uint8List.fromList(request);
         return Uint8List(0);
-      case ClipboardDirectConstants.method_readFiles:
-      case ClipboardDirectConstants.method_readFilesAsync:
+      case ClipboardDirectConstants.methodReadFiles:
+      case ClipboardDirectConstants.methodReadFilesAsync:
         final w = WireWriter();
         if (_files == null) {
           w.putBool(false);
@@ -102,8 +102,8 @@ final class _MemoryClipboardTransport implements NvServiceTransport {
           }
         }
         return w.toBytes();
-      case ClipboardDirectConstants.method_writeFiles:
-      case ClipboardDirectConstants.method_writeFilesAsync:
+      case ClipboardDirectConstants.methodWriteFiles:
+      case ClipboardDirectConstants.methodWriteFilesAsync:
         final r = WireReader(request);
         final n = r.readU32();
         final out = <String>[for (var i = 0; i < n; i++) r.readStr()];
@@ -117,8 +117,17 @@ final class _MemoryClipboardTransport implements NvServiceTransport {
   }
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
-      invokeSync(serviceId, methodId, request);
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async {
+    if (cancelToken?.isCancelled ?? false) {
+      throw DirectException(ModStatus.cancelled.code, 'cancelled');
+    }
+    return invokeSync(serviceId, methodId, request);
+  }
 
   @override
   Stream<NvRawHostEvent> events(int serviceId) => const Stream<NvRawHostEvent>.empty();

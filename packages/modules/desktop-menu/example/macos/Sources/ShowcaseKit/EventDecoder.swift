@@ -49,16 +49,16 @@ public enum DesktopMenuEventDecoder {
         do {
             let decoded: DecodedDesktopMenuEvent
             switch eventId {
-            case DesktopMenuDirectConstants.event_menuAction:
+            case DesktopMenuDirectConstants.eventMenuAction:
                 let ev = try DesktopMenuMenuActionEvent.decodeWire(from: &reader)
                 decoded = .menuAction(source: ev.source, surfaceId: ev.surfaceId, itemId: ev.itemId)
-            case DesktopMenuDirectConstants.event_contextMenuClosed:
+            case DesktopMenuDirectConstants.eventContextMenuClosed:
                 let ev = try DesktopMenuContextMenuClosedEvent.decodeWire(from: &reader)
                 decoded = .contextMenuClosed(requestId: ev.requestId)
-            case DesktopMenuDirectConstants.event_trayActivated:
+            case DesktopMenuDirectConstants.eventTrayActivated:
                 let ev = try DesktopMenuTrayActivatedEvent.decodeWire(from: &reader)
                 decoded = .trayActivated(trayId: ev.trayId, trigger: ev.trigger, anchor: ev.anchor)
-            case DesktopMenuDirectConstants.event_trayAvailabilityChanged:
+            case DesktopMenuDirectConstants.eventTrayAvailabilityChanged:
                 let ev = try DesktopMenuTrayAvailabilityChangedEvent.decodeWire(from: &reader)
                 decoded = .trayAvailabilityChanged(available: ev.available)
             default:

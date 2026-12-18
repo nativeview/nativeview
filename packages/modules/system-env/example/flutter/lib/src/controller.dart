@@ -73,7 +73,12 @@ final class _ShowcaseEventTransport implements host.NvServiceTransport {
       throw host.DirectException(host.ModStatus.unsupported.code, 'use in-process client');
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    host.NvCancelToken? cancelToken,
+  }) async =>
       invokeSync(serviceId, methodId, request);
 
   @override
@@ -86,7 +91,7 @@ final class _ShowcaseEventTransport implements host.NvServiceTransport {
       _ctrl.add(
         host.NvRawHostEvent(
           serviceId: nv.SystemEnvDirectConstants.serviceId,
-          eventId: nv.SystemEnvDirectConstants.event_themeChanged,
+          eventId: nv.SystemEnvDirectConstants.eventThemeChanged,
           flags: host.nvDirectEventFlagRetained,
           payload: bytes,
         ),
@@ -101,7 +106,7 @@ final class _ShowcaseEventTransport implements host.NvServiceTransport {
       _ctrl.add(
         host.NvRawHostEvent(
           serviceId: nv.SystemEnvDirectConstants.serviceId,
-          eventId: nv.SystemEnvDirectConstants.event_localeChanged,
+          eventId: nv.SystemEnvDirectConstants.eventLocaleChanged,
           flags: host.nvDirectEventFlagRetained,
           payload: bytes,
         ),

@@ -90,12 +90,28 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
     writeln!(out, "import io.github.nativeview.host.HybridRuntime");
     writeln!(out, "import io.github.nativeview.host.HybridRuntime.DynamicValue");
     if spec_has_direct_modules(spec) {
+        writeln!(out, "import io.github.nativeview.host.DirectException");
         writeln!(out, "import io.github.nativeview.host.NvTransport");
         writeln!(out, "import io.github.nativeview.host.WireCodec");
         if spec.modules.iter().any(|m| crate::targets::batch_model::DirectBatchSpec::from_module(m, spec).is_some()) {
             writeln!(out, "import io.github.nativeview.host.BatchRuntime");
         }
         writeln!(out, "import io.github.nativeview.host.generated.NvAbi");
+        let any_direct_async = spec.modules.iter().any(|m| {
+            m.binding == HybridBinding::Direct && m.methods.iter().any(|mt| mt.is_async)
+        });
+        let any_direct_events = spec.modules.iter().any(|m| {
+            m.binding == HybridBinding::Direct && !m.events.is_empty()
+        });
+        if any_direct_async {
+            writeln!(out, "import kotlinx.coroutines.suspendCancellableCoroutine");
+        }
+        if any_direct_events {
+            writeln!(out, "import kotlinx.coroutines.channels.awaitClose");
+            writeln!(out, "import kotlinx.coroutines.flow.Flow");
+            writeln!(out, "import kotlinx.coroutines.flow.callbackFlow");
+            writeln!(out, "import kotlinx.coroutines.flow.emptyFlow");
+        }
     }
     writeln!(out, "import java.nio.ByteBuffer");
     writeln!(out);

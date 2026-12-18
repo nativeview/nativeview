@@ -37,7 +37,7 @@ final class NvDesktopMenuTests: XCTestCase {
         // 0. Retained tray_availability_changed emitted on macOS host init.
         #if os(macOS)
         XCTAssertEqual(captured.records.count, 1)
-        XCTAssertEqual(captured.records[0].eventId, DesktopMenuDirectConstants.event_trayAvailabilityChanged)
+        XCTAssertEqual(captured.records[0].eventId, DesktopMenuDirectConstants.eventTrayAvailabilityChanged)
         captured.records.removeAll()
         #endif
 
@@ -118,7 +118,7 @@ final class NvDesktopMenuTests: XCTestCase {
 
         XCTAssertEqual(captured.records.count, 3)
         XCTAssertEqual(captured.records[0].serviceId, DesktopMenuDirectConstants.serviceId)
-        XCTAssertEqual(captured.records[0].eventId, DesktopMenuDirectConstants.event_menuAction)
+        XCTAssertEqual(captured.records[0].eventId, DesktopMenuDirectConstants.eventMenuAction)
 
         var r0 = WireReader(captured.records[0].payload)
         XCTAssertEqual(try r0.readU8(), MenuEventSource.appMenuBar.rawValue)
@@ -151,7 +151,7 @@ final class NvDesktopMenuTests: XCTestCase {
         XCTAssertTrue(host.hasTrayIconForTesting(trayId: 7))
         XCTAssertTrue(host.performTrayClickForTesting(trayId: 7, trigger: .leftClick))
         XCTAssertEqual(captured.records.count, 4)
-        XCTAssertEqual(captured.records[3].eventId, DesktopMenuDirectConstants.event_trayActivated)
+        XCTAssertEqual(captured.records[3].eventId, DesktopMenuDirectConstants.eventTrayActivated)
 
         try host.updateTrayIcon(surface: zeroSurface, patch: TrayIconPatch(
             trayId: 7, title: "99", tooltip: nil, visible: false

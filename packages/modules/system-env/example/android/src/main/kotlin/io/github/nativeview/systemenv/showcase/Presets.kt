@@ -15,6 +15,12 @@ import io.github.nativeview.hybrid.SystemEnvLocaleChangedEvent
 import io.github.nativeview.hybrid.SystemEnvThemeChangedEvent
 import io.github.nativeview.hybrid.TextDirection
 import io.github.nativeview.systemenv.AndroidSystemEnvHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -164,13 +170,14 @@ private class ShowcaseEventTransport : NvTransport {
 
 /**
  * Stateful model dogfooding [SystemEnvClient] over [AndroidSystemEnvHost] (zero-FFI reads) and
- * `themeChangedEvents()` / `localeChangedEvents()` streams for live OS configuration changes.
+ * `themeChanged` / `localeChanged` `Flow` streams for live OS configuration changes.
  */
 class ShowcaseModel(context: Context) {
     private val _events = ArrayDeque<EventRecord>()
     private var nextSeq = 1
     private var activeSource = "OS Live"
     private val eventTransport = ShowcaseEventTransport()
+    private val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
     var themeOverride: RawThemeSnapshot? = null
         private set
@@ -195,15 +202,16 @@ class ShowcaseModel(context: Context) {
 
     val client: SystemEnvClient = SystemEnvClient(host, SURFACE_TOKEN, eventTransport)
 
-    private val themeSub: NvTransport.EventSubscription
-    private val localeSub: NvTransport.EventSubscription
-
     init {
-        themeSub = client.themeChangedEvents().subscribe { ev ->
-            recordEvent("theme_changed", activeSource, formatThemeSummary(ev.snapshot), eventTransport.lastWireBytes)
+        eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.themeChanged.collect { ev ->
+                recordEvent("theme_changed", activeSource, formatThemeSummary(ev.snapshot), eventTransport.lastWireBytes)
+            }
         }
-        localeSub = client.localeChangedEvents().subscribe { ev ->
-            recordEvent("locale_changed", activeSource, formatLocaleSummary(ev.locale), eventTransport.lastWireBytes)
+        eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.localeChanged.collect { ev ->
+                recordEvent("locale_changed", activeSource, formatLocaleSummary(ev.locale), eventTransport.lastWireBytes)
+            }
         }
         currentTheme = client.getTheme()
         currentLocale = client.getLocale()
@@ -212,8 +220,7 @@ class ShowcaseModel(context: Context) {
     }
 
     fun close() {
-        themeSub.close()
-        localeSub.close()
+        eventScope.cancel()
     }
 
     fun refreshFromOs(config: Configuration? = null) {

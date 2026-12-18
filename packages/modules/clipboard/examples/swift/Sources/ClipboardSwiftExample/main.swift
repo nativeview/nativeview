@@ -11,14 +11,13 @@ struct ClipboardSwiftExample {
         // omit `pasteboardName` (or pass `nil`) to target the system general pasteboard.
         let pbName = "io.github.nativeview.example.clipboard.\(ProcessInfo.processInfo.processIdentifier)"
         let host = AppleClipboardHost(pasteboardName: pbName)
-
         // #region quickstart
-        let clipboard = ClipboardClient(inProcess: host)
+        let clipboard = ClipboardClient(host: host)
 
-        try clipboard.writeText(text: "Hello from Swift")
+        try clipboard.writeText("Hello from Swift")
         let text = try clipboard.readText()
 
-        try await clipboard.writeTextAsync(text: "Hello async")
+        try await clipboard.writeTextAsync("Hello async")
         let asyncText = try await clipboard.readTextAsync()
 
         let rich = RichClipboardPayload(
@@ -26,8 +25,8 @@ struct ClipboardSwiftExample {
             html: "<strong>Native View</strong>",
             rtf: nil
         )
-        try clipboard.writeRich(payload: rich)
-        let hasHtml = try clipboard.hasFormat(format: .html)
+        try clipboard.writeRich(rich)
+        let hasHtml = try clipboard.hasFormat(.html)
         let readRich = try clipboard.readRich()
         // #endregion quickstart
 

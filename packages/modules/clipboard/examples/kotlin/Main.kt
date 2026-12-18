@@ -1,15 +1,11 @@
 package io.github.nativeview.clipboard.example
 
-import io.github.nativeview.host.NvTransport
-import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ClipboardClient
-import io.github.nativeview.hybrid.ClipboardDirectConstants
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
 import io.github.nativeview.hybrid.RichClipboardPayload
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
+import kotlinx.coroutines.runBlocking
 
 /**
  * Minimal in-process [HybridClipboardHost] so this example runs standalone on desktop JVM
@@ -66,7 +62,7 @@ private class InMemoryClipboardHost : HybridClipboardHost {
     }
 }
 
-fun main() {
+fun main() = runBlocking {
     val host = InMemoryClipboardHost()
 
     // #region quickstart
@@ -81,26 +77,19 @@ fun main() {
         html = "<strong>Native View</strong>",
         rtf = null,
     )
-    val writeResult = clipboard.writeRichResult(rich)
+    clipboard.writeRich(rich)
     val hasHtml = clipboard.hasFormat(ClipboardFormat.Html)
     val readRich = clipboard.readRich()
     // #endregion quickstart
 
     check(hasText)
     check(text == "Hello from Kotlin")
-    check(writeResult.isSuccess)
     check(hasHtml)
     check(readRich == rich)
 
-    // Suspend API (works with standard Kotlin coroutines and zero external runtime deps).
-    var asyncText: String? = null
-    suspend {
-        clipboard.writeTextAsync("Hello suspend from Kotlin")
-        asyncText = clipboard.readTextAsync()
-    }.startCoroutine(object : Continuation<Unit> {
-        override val context = EmptyCoroutineContext
-        override fun resumeWith(result: Result<Unit>) { result.getOrThrow() }
-    })
+    // Suspend API with structured concurrency (`suspendCancellableCoroutine`).
+    clipboard.writeTextAsync("Hello suspend from Kotlin")
+    val asyncText = clipboard.readTextAsync()
     check(asyncText == "Hello suspend from Kotlin")
 
     clipboard.clear()

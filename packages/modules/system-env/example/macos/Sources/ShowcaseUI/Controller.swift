@@ -205,7 +205,7 @@ public final class SystemEnvShowcaseController: ObservableObject {
     ) {
         self.host = host
         self.surface = surface
-        self.client = SystemEnvClient(inProcess: host, surface: surface, events: sinkBridge)
+        self.client = SystemEnvClient(host: host, surface: surface, events: sinkBridge)
         self.hostDescription = host is AppleSystemEnvHost
             ? "SystemEnvClient -> AppleSystemEnvHost"
             : "SystemEnvClient -> \(type(of: host))"
@@ -424,7 +424,7 @@ public final class SystemEnvShowcaseController: ObservableObject {
 
         do {
             switch eventId {
-            case SystemEnvDirectConstants.event_themeChanged:
+            case SystemEnvDirectConstants.eventThemeChanged:
                 var reader = WireReader(bytes)
                 let decoded = try SystemEnvThemeChangedEvent.decodeWire(from: &reader)
                 if source == .liveOS {
@@ -438,7 +438,7 @@ public final class SystemEnvShowcaseController: ObservableObject {
                     wireBytesCount: bytes.count,
                     retained: retained
                 )
-            case SystemEnvDirectConstants.event_localeChanged:
+            case SystemEnvDirectConstants.eventLocaleChanged:
                 var reader = WireReader(bytes)
                 let decoded = try SystemEnvLocaleChangedEvent.decodeWire(from: &reader)
                 if source == .liveOS {

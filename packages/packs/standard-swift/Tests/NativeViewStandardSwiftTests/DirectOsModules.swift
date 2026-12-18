@@ -292,7 +292,7 @@ final class NvDirectOsModulesTests: XCTestCase {
         let wireProbe = Array("swift-wire-bridge-ok".utf8)
         let wireWriteRc = wireProbe.withUnsafeBufferPointer { buf in
             ClipboardHostRegistration.wireToDirect(
-                rawClip, emptySurface, 1, ClipboardDirectConstants.method_writeText,
+                rawClip, emptySurface, 1, ClipboardDirectConstants.methodWriteText,
                 buf.baseAddress, buf.count, wireTramp, Unmanaged.passUnretained(wireWriteBox).toOpaque()
             )
         }
@@ -301,7 +301,7 @@ final class NvDirectOsModulesTests: XCTestCase {
 
         let wireReadBox = WireReplyBox()
         let wireReadRc = ClipboardHostRegistration.wireToDirect(
-            rawClip, emptySurface, 2, ClipboardDirectConstants.method_readText,
+            rawClip, emptySurface, 2, ClipboardDirectConstants.methodReadText,
             nil, 0, wireTramp, Unmanaged.passUnretained(wireReadBox).toOpaque()
         )
         XCTAssertEqual(wireReadRc, ModStatus.ok.rawValue)

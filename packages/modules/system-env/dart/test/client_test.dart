@@ -41,9 +41,9 @@ final class _MemorySystemEnvTransport implements NvServiceTransport {
     }
     final w = WireWriter();
     switch (methodId) {
-      case SystemEnvDirectConstants.method_getTheme:
+      case SystemEnvDirectConstants.methodGetTheme:
         theme.encodeWire(w);
-      case SystemEnvDirectConstants.method_getLocale:
+      case SystemEnvDirectConstants.methodGetLocale:
         locale.encodeWire(w);
       default:
         throw DirectException(ModStatus.unsupported.code, 'unknown method');
@@ -52,7 +52,12 @@ final class _MemorySystemEnvTransport implements NvServiceTransport {
   }
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async =>
       invokeSync(serviceId, methodId, request);
 
   @override
@@ -93,7 +98,7 @@ final class _MemorySystemEnvTransport implements NvServiceTransport {
 
   void emitTheme(RawThemeSnapshot snap, {bool retained = true}) {
     emitRaw(
-      SystemEnvDirectConstants.event_themeChanged,
+      SystemEnvDirectConstants.eventThemeChanged,
       SystemEnvThemeChangedEvent(snapshot: snap).encodeWire(),
       retained: retained,
     );
@@ -101,7 +106,7 @@ final class _MemorySystemEnvTransport implements NvServiceTransport {
 
   void emitLocale(LocaleSnapshot loc, {bool retained = true}) {
     emitRaw(
-      SystemEnvDirectConstants.event_localeChanged,
+      SystemEnvDirectConstants.eventLocaleChanged,
       SystemEnvLocaleChangedEvent(locale: loc).encodeWire(),
       retained: retained,
     );
@@ -175,7 +180,7 @@ void main() {
 
     // Pause subB (backpressure), emit malformed frame + 3 valid events + 1 locale event.
     subB.pause();
-    tx.emitRaw(SystemEnvDirectConstants.event_themeChanged, Uint8List.fromList(<int>[99, 0]), retained: false);
+    tx.emitRaw(SystemEnvDirectConstants.eventThemeChanged, Uint8List.fromList(<int>[99, 0]), retained: false);
     for (var i = 1; i <= 3; i++) {
       tx.emitTheme(
         RawThemeSnapshot(
@@ -291,12 +296,12 @@ void main() {
       // `NvRuntimeRouterTransport` -> `SystemEnvClient` Dart Streams.
       session.pushHostEvent(
         SystemEnvDirectConstants.serviceId,
-        SystemEnvDirectConstants.event_themeChanged,
+        SystemEnvDirectConstants.eventThemeChanged,
         const SystemEnvThemeChangedEvent(snapshot: t1).encodeWire(),
       );
       session.pushHostEvent(
         SystemEnvDirectConstants.serviceId,
-        SystemEnvDirectConstants.event_localeChanged,
+        SystemEnvDirectConstants.eventLocaleChanged,
         const SystemEnvLocaleChangedEvent(locale: loc).encodeWire(),
       );
       await Future<void>.delayed(Duration.zero);
@@ -314,7 +319,7 @@ void main() {
       await sub1.cancel();
       session.pushHostEvent(
         SystemEnvDirectConstants.serviceId,
-        SystemEnvDirectConstants.event_themeChanged,
+        SystemEnvDirectConstants.eventThemeChanged,
         const SystemEnvThemeChangedEvent(snapshot: t2).encodeWire(),
       );
       await Future<void>.delayed(Duration.zero);
@@ -339,7 +344,7 @@ void main() {
       final hybridSub = hybridClient.themeChanged.listen((e) => hybridSeen.add(e.snapshot));
       session.pushHostEvent(
         SystemEnvDirectConstants.serviceId,
-        SystemEnvDirectConstants.event_themeChanged,
+        SystemEnvDirectConstants.eventThemeChanged,
         const SystemEnvThemeChangedEvent(snapshot: t1).encodeWire(),
       );
       await Future<void>.delayed(Duration.zero);
@@ -352,7 +357,7 @@ void main() {
         final s = client.themeChanged.listen((_) => stressHits += 1);
         session.pushHostEvent(
           SystemEnvDirectConstants.serviceId,
-          SystemEnvDirectConstants.event_themeChanged,
+          SystemEnvDirectConstants.eventThemeChanged,
           const SystemEnvThemeChangedEvent(snapshot: t1).encodeWire(),
         );
         await Future<void>.delayed(Duration.zero);

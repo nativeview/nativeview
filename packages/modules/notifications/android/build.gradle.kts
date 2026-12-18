@@ -44,6 +44,7 @@ android {
 
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("io.github.nativeview:nativeview-notifications-android-live")
 
     testImplementation("junit:junit:4.13.2")

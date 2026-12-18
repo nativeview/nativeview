@@ -3,36 +3,29 @@ package io.github.nativeview.clipboard
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ClipboardClient
 import io.github.nativeview.hybrid.ClipboardDirectConstants
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.RichClipboardPayload
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executor
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
-
-private fun <T> runSuspendBlocking(block: suspend () -> T): T {
-    var outcome: Result<T>? = null
-    block.startCoroutine(object : Continuation<T> {
-        override val context = EmptyCoroutineContext
-        override fun resumeWith(result: Result<T>) {
-            outcome = result
-        }
-    })
-    return requireNotNull(outcome) { "suspend block did not complete synchronously" }.getOrThrow()
-}
+import java.util.concurrent.atomic.AtomicBoolean
 
 private class MemoryClipboardTransport : NvTransport {
     var text: String? = null
@@ -173,22 +166,24 @@ class ClipboardClientTest {
         assertTrue(client.hasText())
         assertEquals("hello from Kotlin ClipboardClient", client.readText())
 
-        runSuspendBlocking {
+        runBlocking {
             client.writeTextAsync("async kotlin client")
             assertEquals("async kotlin client", client.readTextAsync())
         }
 
-        val res = client.writeTextResult("bad\u0000nul")
-        assertTrue(res.isFailure)
-        val ex = res.exceptionOrNull() as WireCodec.DirectException
-        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, ex.statusCode())
+        try {
+            client.writeText("bad\u0000nul")
+            fail("expected DirectException")
+        } catch (ex: DirectException) {
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, ex.statusCode())
+        }
 
         client.clear()
         assertFalse(client.hasText())
     }
 
     @Test
-    fun transportClientRoundTripsAllPayloadShapesAndSuspendApi() {
+    fun transportClientRoundTripsAllPayloadShapesAndSuspendCancellation() = runBlocking {
         val tx = MemoryClipboardTransport()
         val client = ClipboardClient(tx)
 
@@ -196,25 +191,55 @@ class ClipboardClientTest {
         client.writeText("wire-\uFEFF-kotlin")
         assertEquals("wire-\uFEFF-kotlin", client.readText())
 
-        runSuspendBlocking {
-            assertEquals("wire-\uFEFF-kotlin", client.readTextAsync())
+        assertEquals("wire-\uFEFF-kotlin", client.readTextAsync())
 
-            val rich = RichClipboardPayload(plainText = "p", html = "<b>h</b>", rtf = "{\\rtf1 r}")
-            client.writeRichAsync(rich)
-            assertTrue(client.hasFormat(ClipboardFormat.Rtf))
-            assertEquals(rich, client.readRichAsync())
+        val rich = RichClipboardPayload(plainText = "p", html = "<b>h</b>", rtf = "{\\rtf1 r}")
+        client.writeRichAsync(rich)
+        assertTrue(client.hasFormat(ClipboardFormat.Rtf))
+        assertEquals(rich, client.readRichAsync())
 
-            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3)
-            client.writeImagePngAsync(png)
-            assertArrayEquals(png, client.readImagePngAsync())
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3)
+        client.writeImagePngAsync(png)
+        assertArrayEquals(png, client.readImagePngAsync())
 
-            client.writeFilesAsync(listOf("/tmp/a.txt", "/tmp/b.png"))
-            assertEquals(listOf("/tmp/a.txt", "/tmp/b.png"), client.readFilesAsync())
+        client.writeFilesAsync(listOf("/tmp/a.txt", "/tmp/b.png"))
+        assertEquals(listOf("/tmp/a.txt", "/tmp/b.png"), client.readFilesAsync())
+
+        try {
+            client.writeText("bad\u0000nul")
+            fail("expected DirectException")
+        } catch (ex: DirectException) {
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, ex.statusCode())
         }
-
-        assertTrue(client.writeTextResult("bad\u0000nul").isFailure)
         client.clear()
         assertFalse(client.hasText())
         assertTrue(tx.calls > 10)
+
+        // Verify coroutine cancellation invokes NvTransport.CancelHandle and propagates CancellationException.
+        val cancelled = AtomicBoolean(false)
+        val hangingTx = object : NvTransport {
+            override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray = ByteArray(0)
+            override fun invokeAsync(
+                serviceId: Int,
+                methodId: Int,
+                request: ByteArray,
+                onComplete: NvTransport.Completion,
+            ): NvTransport.CancelHandle = NvTransport.CancelHandle { cancelled.set(true) }
+            override fun subscribeEvents(serviceId: Int, listener: NvTransport.EventListener) =
+                NvTransport.EventSubscription {}
+        }
+        val cancelClient = ClipboardClient(hangingTx)
+        var sawCancel = false
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                cancelClient.readTextAsync()
+            } catch (_: CancellationException) {
+                sawCancel = true
+            }
+        }
+        job.cancel()
+        job.join()
+        assertTrue("CancelHandle must fire on coroutine cancel", cancelled.get())
+        assertTrue("CancellationException must propagate", sawCancel)
     }
 }

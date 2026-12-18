@@ -176,9 +176,7 @@ pub fn rust_ident(raw: &str) -> String {
     }
 }
 
-/// Escapes reserved C++20 keywords.
-pub fn cpp_ident(raw: &str) -> String {
-    let mut ident = to_camel_case(raw);
+fn escape_cpp_keyword(mut ident: String) -> String {
     if ident.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         ident.insert(0, '_');
     }
@@ -196,6 +194,16 @@ pub fn cpp_ident(raw: &str) -> String {
         }
         _ => ident,
     }
+}
+
+/// Converts to camelCase and escapes reserved C++20 keywords.
+pub fn cpp_ident(raw: &str) -> String {
+    escape_cpp_keyword(to_camel_case(raw))
+}
+
+/// Converts to snake_case and escapes reserved C++20 keywords (matches `nv::host` C++ idioms).
+pub fn cpp_snake_ident(raw: &str) -> String {
+    escape_cpp_keyword(to_snake_case(raw))
 }
 
 fn escape_kotlin_keyword(mut ident: String) -> String {

@@ -415,3 +415,109 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
     return Future<void>.value();
   }
 }
+
+final class _AdapterInProcessHost implements ClipboardInProcessHost {
+  _AdapterInProcessHost(this._adapter);
+  final ClipboardPlatformAdapter _adapter;
+
+  @override
+  String? readText() => _adapter.readTextSync();
+  @override
+  void writeText(String text) {
+    validateClipboardText(text);
+    _adapter.writeTextSync(text);
+  }
+  @override
+  bool hasText() => _adapter.hasTextSync();
+  @override
+  void clear() => _adapter.clearSync();
+  @override
+  Future<String?> readTextAsync({NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<String?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    return _adapter.readTextAsync();
+  }
+  @override
+  Future<void> writeTextAsync(String text, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<void>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    validateClipboardText(text);
+    return _adapter.writeTextAsync(text);
+  }
+  @override
+  RichClipboardPayload? readRich() => _adapter.readRichSync();
+  @override
+  void writeRich(RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    _adapter.writeRichSync(payload);
+  }
+  @override
+  bool hasFormat(ClipboardFormat format) => _adapter.hasFormatSync(format);
+  @override
+  Future<RichClipboardPayload?> readRichAsync({NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<RichClipboardPayload?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    return _adapter.readRichAsync();
+  }
+  @override
+  Future<void> writeRichAsync(RichClipboardPayload payload, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<void>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    validateRichClipboardPayload(payload);
+    return _adapter.writeRichAsync(payload);
+  }
+  @override
+  Uint8List? readImagePng() => _adapter.readImagePngSync();
+  @override
+  void writeImagePng(Uint8List png) {
+    validateClipboardPng(png);
+    _adapter.writeImagePngSync(png);
+  }
+  @override
+  Future<Uint8List?> readImagePngAsync({NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<Uint8List?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    return _adapter.readImagePngAsync();
+  }
+  @override
+  Future<void> writeImagePngAsync(Uint8List png, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<void>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    validateClipboardPng(png);
+    return _adapter.writeImagePngAsync(png);
+  }
+  @override
+  List<String>? readFiles() => _adapter.readFilesSync();
+  @override
+  void writeFiles(List<String> paths) {
+    validateClipboardFiles(paths);
+    _adapter.writeFilesSync(paths);
+  }
+  @override
+  Future<List<String>?> readFilesAsync({NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<List<String>?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    return _adapter.readFilesAsync();
+  }
+  @override
+  Future<void> writeFilesAsync(List<String> paths, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<void>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    validateClipboardFiles(paths);
+    return _adapter.writeFilesAsync(paths);
+  }
+}
+
+/// Adapts any pure-Dart/Flutter [ClipboardPlatformAdapter] into a zero-FFI [ClipboardClient].
+extension ClipboardPlatformAdapterClientExt on ClipboardPlatformAdapter {
+  /// Returns an in-process [ClipboardClient] backed by this adapter (web-safe, zero FFI hop).
+  ClipboardClient toClient() => ClipboardClient.inProcess(_AdapterInProcessHost(this));
+}

@@ -66,9 +66,9 @@ private final class MemorySystemEnvTransport: NvServiceTransport, @unchecked Sen
         return try state.withLock { s in
             var w = WireWriter()
             switch methodId {
-            case SystemEnvDirectConstants.method_getTheme:
+            case SystemEnvDirectConstants.methodGetTheme:
                 try s.theme.encodeWire(into: &w)
-            case SystemEnvDirectConstants.method_getLocale:
+            case SystemEnvDirectConstants.methodGetLocale:
                 try s.locale.encodeWire(into: &w)
             default:
                 throw DirectError.status(ModStatus.unsupported.rawValue)
@@ -120,13 +120,13 @@ private final class MemorySystemEnvTransport: NvServiceTransport, @unchecked Sen
     func emitTheme(_ snap: RawThemeSnapshot) throws {
         var w = WireWriter()
         try SystemEnvThemeChangedEvent(snapshot: snap).encodeWire(into: &w)
-        emitRaw(eventId: SystemEnvDirectConstants.event_themeChanged, payload: w.bytes)
+        emitRaw(eventId: SystemEnvDirectConstants.eventThemeChanged, payload: w.bytes)
     }
 
     func emitLocale(_ loc: LocaleSnapshot) throws {
         var w = WireWriter()
         try SystemEnvLocaleChangedEvent(locale: loc).encodeWire(into: &w)
-        emitRaw(eventId: SystemEnvDirectConstants.event_localeChanged, payload: w.bytes)
+        emitRaw(eventId: SystemEnvDirectConstants.eventLocaleChanged, payload: w.bytes)
     }
 
     func finishAll() {
@@ -148,7 +148,7 @@ private final class MemorySystemEnvTransport: NvServiceTransport, @unchecked Sen
 final class SystemEnvClientTests: XCTestCase {
     func testInProcessAppleSystemEnvClientReadsRealOsThemeAndLocale() throws {
         let host = AppleSystemEnvHost()
-        let client = SystemEnvClient(inProcess: host)
+        let client = SystemEnvClient(host: host)
 
         let theme = try client.getTheme()
         XCTAssertTrue([.unspecified, .light, .dark].contains(theme.colorScheme))
@@ -203,7 +203,7 @@ final class SystemEnvClientTests: XCTestCase {
         XCTAssertEqual(transport.activeSubscribers, 3)
 
         // Emit malformed payload + two valid theme events + one locale event.
-        transport.emitRaw(eventId: SystemEnvDirectConstants.event_themeChanged, payload: [99, 0, 0])
+        transport.emitRaw(eventId: SystemEnvDirectConstants.eventThemeChanged, payload: [99, 0, 0])
         try transport.emitTheme(RawThemeSnapshot(colorScheme: .dark, accentRgba: 0x1122_33FF, fontScaleX1000: 1100, scaleFactorX100: 200))
         try transport.emitLocale(LocaleSnapshot(tag: "ar-EG", language: "ar", region: "EG", textDirection: .rtl, uses24hClock: true, timezone: "Africa/Cairo"))
         try transport.emitTheme(RawThemeSnapshot(colorScheme: .light, accentRgba: 0x4455_66FF, fontScaleX1000: 1200, scaleFactorX100: 200))
@@ -234,7 +234,7 @@ final class SystemEnvClientTests: XCTestCase {
         transport.finishAll()
 
         var scales: [UInt16] = []
-        for await item in rawStream where item.eventId == SystemEnvDirectConstants.event_themeChanged {
+        for await item in rawStream where item.eventId == SystemEnvDirectConstants.eventThemeChanged {
             var r = WireReader(item.payload)
             let ev = try SystemEnvThemeChangedEvent.decodeWire(from: &r)
             scales.append(ev.snapshot.fontScaleX1000)
@@ -413,7 +413,7 @@ final class SystemEnvClientTests: XCTestCase {
             return rt.api.pointee.push_host_event(
                 handle,
                 SystemEnvDirectConstants.serviceId,
-                SystemEnvDirectConstants.event_localeChanged,
+                SystemEnvDirectConstants.eventLocaleChanged,
                 slice
             )
         }
@@ -428,7 +428,7 @@ final class SystemEnvClientTests: XCTestCase {
         XCTAssertEqual(rLoc, [pushedLocale])
 
         // 3. In-process client with optional event transport supports both direct host reads and live streams.
-        let hybridClient = SystemEnvClient(inProcess: stubHost, events: router)
+        let hybridClient = SystemEnvClient(host: stubHost, events: router)
         XCTAssertEqual(try hybridClient.getTheme().accentRgba, 0x2244_66FF)
         let hybridStream = hybridClient.themeChanged
         var hybridFirst: UInt32?

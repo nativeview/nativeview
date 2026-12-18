@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.generated.NvAbi
@@ -16,6 +17,14 @@ import io.github.nativeview.hybrid.SystemEnvDirectConstants
 import io.github.nativeview.hybrid.SystemEnvLocaleChangedEvent
 import io.github.nativeview.hybrid.SystemEnvThemeChangedEvent
 import io.github.nativeview.hybrid.TextDirection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,11 +34,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
-
-private class StopCollect : RuntimeException()
 
 /** In-memory `NvTransport` mirroring `JniNvTransport` retained-event caching and multi-subscriber fan-out. */
 private class MemorySystemEnvTransport : NvTransport {
@@ -154,10 +158,6 @@ class SystemEnvClientTest {
         assertTrue(locale.language.isNotEmpty())
         assertTrue(locale.timezone.isNotEmpty())
 
-        // Verify Result wrapper succeeds cleanly.
-        assertTrue(client.getThemeResult().isSuccess)
-        assertTrue(client.getLocaleResult().isSuccess)
-
         // Verify AndroidSystemEnvHost emits updated theme snapshots on Configuration night toggle.
         val emitted = mutableListOf<RawThemeSnapshot>()
         val observingHost = AndroidSystemEnvHost(
@@ -170,19 +170,24 @@ class SystemEnvClientTest {
         assertEquals(0, observingHost.onConfigurationChanged(darkCfg))
         assertEquals(RawColorScheme.Dark, emitted.last().colorScheme)
 
-        // Verify in-process client with optional event transport delivers both direct reads and events.
-        val tx = MemorySystemEnvTransport()
-        val hybridClient = SystemEnvClient(host, events = tx)
-        assertTrue(hybridClient.getTheme().fontScaleX1000 in 500..3500)
-        val hybridEvents = mutableListOf<RawColorScheme>()
-        val sub = hybridClient.themeChangedEvents().subscribe { hybridEvents.add(it.snapshot.colorScheme) }
-        tx.emitTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Dark, fontScaleX1000 = 1100))
-        assertEquals(listOf(RawColorScheme.Dark), hybridEvents)
-        sub.close()
+        // Verify in-process client with optional event transport delivers both direct reads and Flow events.
+        runBlocking {
+            val tx = MemorySystemEnvTransport()
+            val hybridClient = SystemEnvClient(host, events = tx)
+            assertTrue(hybridClient.getTheme().fontScaleX1000 in 500..3500)
+            val hybridEvents = mutableListOf<RawColorScheme>()
+            val job = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                hybridClient.themeChanged.collect { hybridEvents.add(it.snapshot.colorScheme) }
+            }
+            tx.emitTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Dark, fontScaleX1000 = 1100))
+            assertEquals(listOf(RawColorScheme.Dark), hybridEvents)
+            job.cancel()
+            job.join()
+        }
     }
 
     @Test
-    fun eventFlowSupportsMultiSubscriberRetainedReplayUnsubscribeAndMalformedResilience() {
+    fun flowSupportsMultiSubscriberRetainedReplayUnsubscribeAndMalformedResilience() = runBlocking {
         val tx = MemorySystemEnvTransport()
         val client = SystemEnvClient(tx)
 
@@ -197,9 +202,15 @@ class SystemEnvClientTest {
         val seenB = mutableListOf<RawThemeSnapshot>()
         val seenLocales = mutableListOf<LocaleSnapshot>()
 
-        val subA = client.themeChangedEvents().subscribe { seenA.add(it.snapshot) }
-        val subB = client.themeChangedEvents().subscribe { seenB.add(it.snapshot) }
-        val subLoc = client.localeChangedEvents().subscribe { seenLocales.add(it.locale) }
+        val jobA = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            client.themeChanged.collect { seenA.add(it.snapshot) }
+        }
+        val jobB = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            client.themeChanged.collect { seenB.add(it.snapshot) }
+        }
+        val jobLoc = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            client.localeChanged.collect { seenLocales.add(it.locale) }
+        }
 
         // Both subscribers receive the retained snapshot immediately.
         assertEquals(1, seenA.size)
@@ -219,66 +230,55 @@ class SystemEnvClientTest {
         assertEquals(listOf(RawColorScheme.Dark, RawColorScheme.Light), seenB.map { it.colorScheme })
         assertEquals(listOf("ar-EG"), seenLocales.map { it.tag })
 
-        // Unsubscribing A stops A while B keeps receiving events.
-        subA.close()
+        // Cancelling A stops A while B keeps receiving events.
+        jobA.cancel()
+        jobA.join()
         assertEquals(2, tx.activeSubscribers)
         tx.emitTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Unspecified, fontScaleX1000 = 1300, scaleFactorX100 = 200))
         assertEquals(2, seenA.size)
         assertEquals(3, seenB.size)
 
-        subB.close()
-        subLoc.close()
+        jobB.cancel()
+        jobLoc.cancel()
+        jobB.join()
+        jobLoc.join()
         assertEquals(0, tx.activeSubscribers)
         assertEquals(3, tx.unsubscribeCount.get())
     }
 
     @Test
-    fun eventFlowCollectSupportsBoundedDropOldestBufferingAndCleanupOnExit() {
+    fun flowSupportsBoundedDropOldestBufferingAndCleanupOnCancellation() = runBlocking {
         val tx = MemorySystemEnvTransport()
         val client = SystemEnvClient(tx)
 
-        // Start collecting a bounded(2) flow; the coroutine suspends waiting for the first item.
         val collected = mutableListOf<Int>()
-        var collectFinished: Result<Unit>? = null
-        val flow = client.themeChangedEvents().buffered(2)
-
-        // Gate the collector on item #1 so we can burst 4 more events while collector is paused.
-        var resumeCollector: Continuation<Unit>? = null
-        val block: suspend () -> Unit = {
-            try {
-                flow.collect { ev ->
+        val gate = CompletableDeferred<Unit>()
+        val job = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            client.themeChanged
+                .buffer(capacity = 2, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+                .take(3)
+                .collect { ev ->
                     collected.add(ev.snapshot.fontScaleX1000)
                     if (collected.size == 1) {
-                        kotlin.coroutines.suspendCoroutine<Unit> { c -> resumeCollector = c }
-                    } else if (collected.size == 3) {
-                        throw StopCollect()
+                        gate.await()
                     }
                 }
-            } catch (_: StopCollect) {
-                // Clean exit from collect must run `finally { sub.close() }`.
-            }
         }
-        block.startCoroutine(object : Continuation<Unit> {
-            override val context = EmptyCoroutineContext
-            override fun resumeWith(result: Result<Unit>) {
-                collectFinished = result
-            }
-        })
 
         assertEquals(1, tx.activeSubscribers)
-        // Event 1 enters collector and pauses at `resumeCollector`.
+        // Event 1 enters collector and pauses at `gate.await()`.
         tx.emitTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Light, fontScaleX1000 = 1100), retainedFlag = false)
         assertEquals(listOf(1100), collected)
 
-        // Burst 4 events while collector is suspended -> bounded(2) keeps only the newest 2 (1400, 1500).
+        // Burst 4 events while collector is suspended -> buffer(2, DROP_OLDEST) keeps newest 2 (1400, 1500).
         for (scale in listOf(1200, 1300, 1400, 1500)) {
             tx.emitTheme(RawThemeSnapshot(colorScheme = RawColorScheme.Dark, fontScaleX1000 = scale), retainedFlag = false)
         }
-        requireNotNull(resumeCollector).resumeWith(Result.success(Unit))
+        gate.complete(Unit)
+        job.join()
 
-        assertTrue(collectFinished?.isSuccess == true)
         assertEquals(listOf(1100, 1400, 1500), collected)
-        // Subscription must be closed by `finally` when `collect` exits.
+        // Subscription must be closed by `awaitClose { sub.close() }` when `take(3)` completes.
         assertEquals(0, tx.activeSubscribers)
         assertFalse(tx.unsubscribeCount.get() == 0)
     }

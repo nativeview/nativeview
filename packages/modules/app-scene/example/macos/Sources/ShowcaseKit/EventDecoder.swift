@@ -43,19 +43,19 @@ public enum AppSceneEventDecoder {
         do {
             let decoded: DecodedAppSceneEvent
             switch eventId {
-            case AppSceneDirectConstants.event_surfaceLifecycle:
+            case AppSceneDirectConstants.eventSurfaceLifecycle:
                 let ev = try AppSceneSurfaceLifecycleEvent.decodeWire(from: &reader)
                 decoded = .surfaceLifecycle(surfaceId: ev.surfaceId, kind: ev.kind)
-            case AppSceneDirectConstants.event_surfaceBoundsChanged:
+            case AppSceneDirectConstants.eventSurfaceBoundsChanged:
                 let ev = try AppSceneSurfaceBoundsChangedEvent.decodeWire(from: &reader)
                 decoded = .surfaceBoundsChanged(ev.update)
-            case AppSceneDirectConstants.event_surfaceStateChanged:
+            case AppSceneDirectConstants.eventSurfaceStateChanged:
                 let ev = try AppSceneSurfaceStateChangedEvent.decodeWire(from: &reader)
                 decoded = .surfaceStateChanged(surfaceId: ev.surfaceId, state: ev.state)
-            case AppSceneDirectConstants.event_displaysChanged:
+            case AppSceneDirectConstants.eventDisplaysChanged:
                 let ev = try AppSceneDisplaysChangedEvent.decodeWire(from: &reader)
                 decoded = .displaysChanged(ev.displays)
-            case AppSceneDirectConstants.event_presenceChanged:
+            case AppSceneDirectConstants.eventPresenceChanged:
                 let ev = try AppScenePresenceChangedEvent.decodeWire(from: &reader)
                 decoded = .presenceChanged(ev.presence)
             default:

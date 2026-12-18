@@ -129,7 +129,9 @@ fn emit_cpp_direct_rust_client(
     writeln!(out, "  virtual ~Hybrid{pascal}Spec() = default;");
     for method in &m.methods {
         if method.is_async {
+            let mname = cpp_ident(&to_camel_case(&method.name));
             writeln!(out, "  virtual {} = 0;", cpp_direct_async_sig(method, false));
+            writeln!(out, "  virtual void {mname}Cancel(uint64_t /*request_id*/) noexcept {{}}");
         } else {
             writeln!(out, "  virtual {} = 0;", cpp_method_signature(method));
         }
@@ -186,7 +188,7 @@ fn emit_cpp_direct_client_method(
         emit_cpp_direct_async_client_body(out, m, method, &c_fn, &ret, spec);
         writeln!(out, "  }}");
         let mname = cpp_ident(&to_camel_case(&method.name));
-        writeln!(out, "  void {mname}Cancel(uint64_t request_id) noexcept {{");
+        writeln!(out, "  void {mname}Cancel(uint64_t request_id) noexcept override {{");
         if m.stateless {
             writeln!(out, "    {c_fn}_cancel(request_id);");
         } else {

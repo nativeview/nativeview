@@ -14,7 +14,12 @@ final class _ExampleSystemEnvTransport implements NvServiceTransport {
       throw DirectException(ModStatus.unsupported.code, 'use in-process host');
 
   @override
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async =>
       invokeSync(serviceId, methodId, request);
 
   @override
@@ -24,7 +29,7 @@ final class _ExampleSystemEnvTransport implements NvServiceTransport {
     _ctrl.add(
       NvRawHostEvent(
         serviceId: SystemEnvDirectConstants.serviceId,
-        eventId: SystemEnvDirectConstants.event_themeChanged,
+        eventId: SystemEnvDirectConstants.eventThemeChanged,
         flags: nvDirectEventFlagRetained,
         payload: SystemEnvThemeChangedEvent(snapshot: snapshot).encodeWire(),
       ),

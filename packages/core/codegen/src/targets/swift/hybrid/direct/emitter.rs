@@ -44,16 +44,16 @@ pub(crate) fn emit_swift_direct_module(
     for (idx, mt) in m.methods.iter().enumerate() {
         writeln!(
             out,
-            "    public static let method_{}: UInt32 = {}",
-            to_camel_case(&mt.name),
+            "    public static let method{}: UInt32 = {}",
+            to_pascal_case(&mt.name),
             idx + 1
         );
     }
     for (idx, ev) in m.events.iter().enumerate() {
         writeln!(
             out,
-            "    public static let event_{}: UInt32 = {}",
-            to_camel_case(&ev.name),
+            "    public static let event{}: UInt32 = {}",
+            to_pascal_case(&ev.name),
             idx + 1
         );
     }

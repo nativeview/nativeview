@@ -117,14 +117,12 @@ class StorageClientTest {
             assertArrayEquals(value, client.get("prefs", key))
             assertNull(client.get("other", key))
 
-            val getRes = client.getResult("prefs", key)
-            assertTrue(getRes.isSuccess)
-            assertArrayEquals(value, getRes.getOrThrow())
-
-            val badRes = client.putResult("prefs", ByteArray(0), value)
-            assertTrue(badRes.isFailure)
-            val err = badRes.exceptionOrNull() as WireCodec.DirectException
-            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, err.statusCode())
+            try {
+                client.put("prefs", ByteArray(0), value)
+                org.junit.Assert.fail("expected DirectException")
+            } catch (err: io.github.nativeview.host.DirectException) {
+                assertEquals(WireCodec.ModStatus.INVALID_ARG.code, err.statusCode())
+            }
 
             assertTrue(client.delete("prefs", key))
             assertFalse(client.delete("prefs", key))
@@ -169,10 +167,12 @@ class StorageClientTest {
                     assertArrayEquals(value, client.get("kotlin_ns", key))
                     assertNull(client.get("other_ns", key))
 
-                    val bad = client.putResult("../escape", key, value)
-                    assertTrue(bad.isFailure)
-                    val err = bad.exceptionOrNull() as WireCodec.DirectException
-                    assertEquals(WireCodec.ModStatus.INVALID_ARG.code, err.statusCode())
+                    try {
+                        client.put("../escape", key, value)
+                        org.junit.Assert.fail("expected DirectException")
+                    } catch (err: io.github.nativeview.host.DirectException) {
+                        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, err.statusCode())
+                    }
 
                     assertTrue(client.delete("kotlin_ns", key))
                     assertFalse(client.delete("kotlin_ns", key))

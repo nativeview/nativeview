@@ -1,5 +1,6 @@
 package io.github.nativeview.showcase
 
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 
 /** Space-separated uppercase hex bytes, `(empty)` for none. */
@@ -14,7 +15,7 @@ fun statusName(code: Int): String =
 
 /** `STATUS: detail` for a Direct-FFI failure, else the error's message or class name. */
 fun formatDirectError(error: Throwable): String {
-    if (error is WireCodec.DirectException) {
+    if (error is DirectException) {
         val status = statusName(error.statusCode())
         val detail = error.message?.takeIf { it.isNotBlank() }
         return if (detail != null) "$status: $detail" else status

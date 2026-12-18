@@ -158,12 +158,12 @@ void test_in_process_client() {
   auto host = std::make_shared<MemorySystemEnvHost>();
   SystemEnvClient client(host);
 
-  auto t = client.getTheme();
+  auto t = client.get_theme();
   assert(t.has_value());
   assert(t->colorScheme == RawColorScheme::Light);
   assert(t->scaleFactorX100 == 200u);
 
-  auto l = client.getLocale();
+  auto l = client.get_locale();
   assert(l.has_value());
   assert(l->tag == "en-US");
   assert(l->textDirection == TextDirection::Ltr);
@@ -175,9 +175,9 @@ void test_transport_events_raii_multi_subscriber_and_buffering() {
   SystemEnvClient client(tx);
 
   // Sync wire calls
-  auto t0 = client.getTheme();
+  auto t0 = client.get_theme();
   assert(t0.has_value() && t0->colorScheme == RawColorScheme::Dark && t0->accentRgba == 0xFF3366FFu);
-  auto l0 = client.getLocale();
+  auto l0 = client.get_locale();
   assert(l0.has_value() && l0->tag == "ar-EG" && l0->textDirection == TextDirection::Rtl && l0->uses24hClock);
 
   // Multiple subscribers + event-ID filtering + RAII scope unsubscribe + move semantics.
@@ -303,14 +303,14 @@ void test_live_runtime_router_transport() {
   SystemEnvClient client(transport);
 
   // 1. Live sync invoke across Rust RuntimeHostRouter -> NvHostCallbacks -> wire_to_direct -> C++ host.
-  auto live_theme = client.getTheme();
+  auto live_theme = client.get_theme();
   assert(live_theme.has_value());
   assert(live_theme->colorScheme == RawColorScheme::Dark);
   assert(live_theme->contrast == RawContrastLevel::High);
   assert(live_theme->accentRgba == 0x112233FFu);
   assert(live_theme->fontScaleX1000 == 1300u);
 
-  auto live_locale = client.getLocale();
+  auto live_locale = client.get_locale();
   assert(live_locale.has_value());
   assert(live_locale->tag == "de-DE");
   assert(live_locale->uses24hClock == true);
@@ -366,7 +366,7 @@ void test_live_runtime_router_transport() {
   auto local_host = std::make_shared<MemorySystemEnvHost>();
   local_host->theme = make_theme(RawColorScheme::Light, RawContrastLevel::Standard, 0xCAFEBABEu, 1000u, 100u);
   SystemEnvClient hybrid_client(local_host, {0u, 0u}, transport);
-  auto hybrid_t = hybrid_client.getTheme();
+  auto hybrid_t = hybrid_client.get_theme();
   assert(hybrid_t.has_value() && hybrid_t->accentRgba == 0xCAFEBABEu && local_host->calls == 1);
   int hybrid_ev_count = 0;
   auto hybrid_sub = hybrid_client.on_theme_changed([&](const SystemEnvThemeChangedEvent&) {

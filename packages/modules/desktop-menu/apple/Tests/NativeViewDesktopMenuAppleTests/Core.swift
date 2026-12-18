@@ -76,7 +76,7 @@ final class NativeViewDesktopMenuAppleTests: XCTestCase {
         // Initial retained tray_availability_changed(true) emitted upon host init.
         let initialEvents = captured.snapshot()
         XCTAssertEqual(initialEvents.count, 1)
-        XCTAssertEqual(initialEvents[0].eventId, DesktopMenuDirectConstants.event_trayAvailabilityChanged)
+        XCTAssertEqual(initialEvents[0].eventId, DesktopMenuDirectConstants.eventTrayAvailabilityChanged)
         captured.clear()
 
         // Modifierless F5 / Escape / Home / End / PageUp / PageDown / Insert must have modifierMask == 0 (not Command).

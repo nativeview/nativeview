@@ -236,22 +236,22 @@ void test_in_process_client() {
   auto host = std::make_shared<MemoryClipboardHost>();
   nv::hybrid::ClipboardClient client(host);
 
-  assert(client.hasText().value() == false);
-  assert(!client.readText().value().has_value());
+  assert(client.has_text().value() == false);
+  assert(!client.read_text().value().has_value());
 
-  assert(client.writeText("hello from C++ ClipboardClient").has_value());
-  assert(client.hasText().value() == true);
-  assert(client.readText().value() == "hello from C++ ClipboardClient");
+  assert(client.write_text("hello from C++ ClipboardClient").has_value());
+  assert(client.has_text().value() == true);
+  assert(client.read_text().value() == "hello from C++ ClipboardClient");
 
   std::optional<std::string> async_out;
-  (void)client.readTextAsync([&](auto res) {
+  (void)client.read_text_async([&](auto res) {
     assert(res.has_value());
     async_out = res.value();
   });
   assert(async_out == "hello from C++ ClipboardClient");
 
   std::string with_nul("bad\0nul", 7);
-  auto err = client.writeText(with_nul);
+  auto err = client.write_text(with_nul);
   assert(!err.has_value());
   assert(err.error().code() == NV_MOD_INVALID_ARG);
 
@@ -262,33 +262,33 @@ void test_transport_client() {
   auto tx = std::make_shared<MemoryClipboardTransport>();
   nv::hybrid::ClipboardClient client(tx);
 
-  assert(client.hasText().value() == false);
-  assert(client.writeText("wire-cpp-payload").has_value());
-  assert(client.readText().value() == "wire-cpp-payload");
+  assert(client.has_text().value() == false);
+  assert(client.write_text("wire-cpp-payload").has_value());
+  assert(client.read_text().value() == "wire-cpp-payload");
 
   nv::hybrid::RichClipboardPayload rich{};
   rich.plainText = "Rich C++";
   rich.html = "<b>Rich C++</b>";
-  assert(client.writeRich(rich).has_value());
-  assert(client.hasFormat(nv::hybrid::ClipboardFormat::Html).value() == true);
-  auto got_rich = client.readRich();
+  assert(client.write_rich(rich).has_value());
+  assert(client.has_format(nv::hybrid::ClipboardFormat::Html).value() == true);
+  auto got_rich = client.read_rich();
   assert(got_rich.has_value() && got_rich.value().has_value());
   assert(got_rich.value()->html == "<b>Rich C++</b>");
 
   const std::vector<uint8_t> png{0x89u, 0x50u, 0x4Eu, 0x47u, 1u, 2u, 3u};
-  assert(client.writeImagePng(png).has_value());
-  assert(client.hasFormat(nv::hybrid::ClipboardFormat::ImagePng).value() == true);
-  assert(client.readImagePng().value() == png);
+  assert(client.write_image_png(png).has_value());
+  assert(client.has_format(nv::hybrid::ClipboardFormat::ImagePng).value() == true);
+  assert(client.read_image_png().value() == png);
 
   bool async_ok = false;
-  (void)client.readTextAsync([&](auto res) {
+  (void)client.read_text_async([&](auto res) {
     assert(res.has_value() && res.value() == "Rich C++");
     async_ok = true;
   });
   assert(async_ok);
 
   assert(client.clear().has_value());
-  assert(client.hasText().value() == false);
+  assert(client.has_text().value() == false);
   assert(tx->wire_calls >= 10);
 }
 

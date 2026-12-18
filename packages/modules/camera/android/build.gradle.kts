@@ -77,6 +77,7 @@ android {
 
 dependencies {
     implementation("io.github.nativeview:nativeview-host-java")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("io.github.nativeview:nativeview-media-fit-android")
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)

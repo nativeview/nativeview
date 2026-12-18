@@ -345,22 +345,11 @@ pub(crate) fn emit_dart_module_event_class(
         }
         WirePayloadShape::OptRawStr => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    final _v = {f};");
-            writeln!(out, "    if (_v == null) return Uint8List.fromList(const <int>[0]);");
-            writeln!(out, "    final _raw = encodeUtf8Strict(_v);");
-            writeln!(out, "    final _w = WireWriter(1 + _raw.length);");
-            writeln!(out, "    _w.putU8(1);");
-            writeln!(out, "    _w.putRaw(_raw);");
-            writeln!(out, "    return _w.toBytes();");
+            writeln!(out, "    return nvEncodeOptRawStr({f});");
         }
         WirePayloadShape::OptRawBytes => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    final _v = {f};");
-            writeln!(out, "    if (_v == null) return Uint8List.fromList(const <int>[0]);");
-            writeln!(out, "    final _w = WireWriter(1 + _v.length);");
-            writeln!(out, "    _w.putU8(1);");
-            writeln!(out, "    _w.putRaw(_v);");
-            writeln!(out, "    return _w.toBytes();");
+            writeln!(out, "    return nvEncodeOptRawBytes({f});");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -384,8 +373,7 @@ pub(crate) fn emit_dart_module_event_class(
         }
         WirePayloadShape::RawStr => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    if (bytes.isNotEmpty && !isValidUtf8(bytes)) throw const WireCodecException('invalid UTF-8');");
-            writeln!(out, "    return {ev_class}({f}: bytes.isEmpty ? '' : decodeUtf8PreserveBom(bytes));");
+            writeln!(out, "    return {ev_class}({f}: nvDecodeRawStr(bytes));");
         }
         WirePayloadShape::RawBytes => {
             let f = dart_ident(&ev.params[0].name);
@@ -393,27 +381,11 @@ pub(crate) fn emit_dart_module_event_class(
         }
         WirePayloadShape::OptRawStr => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    if (bytes.isEmpty) throw const WireCodecException('truncated opt tag');");
-            writeln!(out, "    final _tag = bytes[0];");
-            writeln!(out, "    if (_tag == 0) {{");
-            writeln!(out, "      if (bytes.length != 1) throw WireCodecException('trailing bytes: ${{bytes.length - 1}}');");
-            writeln!(out, "      return const {ev_class}({f}: null);");
-            writeln!(out, "    }}");
-            writeln!(out, "    if (_tag != 1) throw WireCodecException('invalid opt tag: $_tag');");
-            writeln!(out, "    final _tail = Uint8List.sublistView(bytes, 1);");
-            writeln!(out, "    if (_tail.isNotEmpty && !isValidUtf8(_tail)) throw const WireCodecException('invalid UTF-8');");
-            writeln!(out, "    return {ev_class}({f}: _tail.isEmpty ? '' : decodeUtf8PreserveBom(_tail));");
+            writeln!(out, "    return {ev_class}({f}: nvDecodeOptRawStr(bytes));");
         }
         WirePayloadShape::OptRawBytes => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    if (bytes.isEmpty) throw const WireCodecException('truncated opt tag');");
-            writeln!(out, "    final _tag = bytes[0];");
-            writeln!(out, "    if (_tag == 0) {{");
-            writeln!(out, "      if (bytes.length != 1) throw WireCodecException('trailing bytes: ${{bytes.length - 1}}');");
-            writeln!(out, "      return const {ev_class}({f}: null);");
-            writeln!(out, "    }}");
-            writeln!(out, "    if (_tag != 1) throw WireCodecException('invalid opt tag: $_tag');");
-            writeln!(out, "    return {ev_class}({f}: Uint8List.fromList(Uint8List.sublistView(bytes, 1)));");
+            writeln!(out, "    return {ev_class}({f}: nvDecodeOptRawBytes(bytes));");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }

@@ -16,19 +16,19 @@ final class _LocalStorageTransport implements NvServiceTransport {
     final ns = r.readStr();
     final keyHex = r.readBytes().map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     switch (methodId) {
-      case StorageDirectConstants.method_get:
+      case StorageDirectConstants.methodGet:
         r.requireEnd();
         final v = _store[ns]?[keyHex];
         if (v == null) return Uint8List.fromList(const <int>[0]);
         return Uint8List(1 + v.length)
           ..[0] = 1
           ..setRange(1, 1 + v.length, v);
-      case StorageDirectConstants.method_put:
+      case StorageDirectConstants.methodPut:
         final v = r.readBytes();
         r.requireEnd();
         _store.putIfAbsent(ns, () => <String, Uint8List>{})[keyHex] = Uint8List.fromList(v);
         return Uint8List(0);
-      case StorageDirectConstants.method_delete:
+      case StorageDirectConstants.methodDelete:
         r.requireEnd();
         final removed = _store[ns]?.remove(keyHex) != null;
         return (WireWriter()..putBool(removed)).toBytes();

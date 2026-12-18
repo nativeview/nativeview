@@ -51,20 +51,20 @@ public func decodeDirectCameraEvent(eventId: UInt32, payload: [UInt8]) throws ->
     var reader = WireReader(payload)
     let decoded: DecodedCameraEvent
     switch eventId {
-    case CameraDirectConstants.event_deviceListChanged:
+    case CameraDirectConstants.eventDeviceListChanged:
         _ = try CameraDeviceListChangedEvent.decodeWire(from: &reader)
         decoded = .deviceListChanged
-    case CameraDirectConstants.event_sessionStateChanged:
+    case CameraDirectConstants.eventSessionStateChanged:
         decoded = .sessionStateChanged(try CameraSessionStateChangedEvent.decodeWire(from: &reader))
-    case CameraDirectConstants.event_interrupted:
+    case CameraDirectConstants.eventInterrupted:
         decoded = .interrupted(try CameraInterruptedEvent.decodeWire(from: &reader))
-    case CameraDirectConstants.event_thermalStateChanged:
+    case CameraDirectConstants.eventThermalStateChanged:
         decoded = .thermalStateChanged(try CameraThermalStateChangedEvent.decodeWire(from: &reader))
-    case CameraDirectConstants.event_recordingProgress:
+    case CameraDirectConstants.eventRecordingProgress:
         decoded = .recordingProgress(try CameraRecordingProgressEvent.decodeWire(from: &reader))
-    case CameraDirectConstants.event_error:
+    case CameraDirectConstants.eventError:
         decoded = .error(try CameraErrorEvent.decodeWire(from: &reader))
-    case CameraDirectConstants.event_videoEffectsChanged:
+    case CameraDirectConstants.eventVideoEffectsChanged:
         decoded = .videoEffectsChanged(try CameraVideoEffectsChangedEvent.decodeWire(from: &reader))
     default:
         throw DirectError.status(ModStatus.unsupported.rawValue)
