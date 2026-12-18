@@ -96,7 +96,7 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
 
   void teardown_all() noexcept {
     evals_.close_all();
-    for (auto& s : sessions_.take_all()) teardown_session(s);
+    nv::host::SessionRegistryOps::teardown_all(*this);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
     std::vector<std::shared_ptr<PartitionProfileState>> retired;
     {
@@ -240,10 +240,6 @@ void detach_session_widget(const std::shared_ptr<QtWebViewRegistry>& registry, u
   s->container.clear();
   s->attached = false;
 #endif
-}
-
-size_t registry_session_count(const std::shared_ptr<QtWebViewRegistry>& registry) noexcept {
-  return registry ? registry->sessions_.count() : 0u;
 }
 
 QtWebViewHost::QtWebViewHost() : QtWebViewHost(shared_registry()) {}
@@ -395,15 +391,12 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
 }
 
 void QtWebViewHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.take_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
-  registry_->teardown_session(s);
+  nv::host::SessionRegistryOps::close(*registry_, surface, sessionId);
 }
 
 void QtWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::string_view url) {
   const std::string clean = wv::validate_url_or_throw(url);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   s->last_url = clean;
   if (!s->view.isNull()) {
@@ -418,8 +411,7 @@ void QtWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::st
 void QtWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::string_view html,
                              const std::optional<std::string>& baseUrl) {
   const auto clean_base = wv::validate_base_url_or_throw(baseUrl);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   s->last_url = clean_base.value_or("about:blank");
   if (!s->view.isNull()) {
@@ -441,16 +433,14 @@ void QtWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::st
 }
 
 void QtWebViewHost::reload(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   if (!s->view.isNull()) s->view->reload();
 #endif
 }
 
 void QtWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   if (!s->view.isNull()) s->view->stop();
   s->is_loading = false;
@@ -458,8 +448,7 @@ void QtWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void QtWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   if (!s->allows_back_forward) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
@@ -471,8 +460,7 @@ void QtWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void QtWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   if (!s->allows_back_forward) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
@@ -484,15 +472,13 @@ void QtWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void QtWebViewHost::setAllowsBackForward(NvSurfaceToken surface, uint32_t sessionId, bool enabled) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->allows_back_forward = enabled;
 }
 
 hy::WebViewNavigationState QtWebViewHost::navigationState(NvSurfaceToken surface,
                                                           uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   hy::WebViewNavigationState st{};
   st.progressBps = s->progress_bps;
   st.isLoading = s->is_loading;
@@ -507,8 +493,7 @@ hy::WebViewNavigationState QtWebViewHost::navigationState(NvSurfaceToken surface
 }
 
 std::string QtWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   if (!s->view.isNull()) {
     const QString u = s->view->url().toString();
@@ -521,8 +506,7 @@ std::string QtWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionId
 void QtWebViewHost::postMessage(NvSurfaceToken surface, uint32_t sessionId,
                                 std::string_view message) {
   wv::validate_message_or_throw(message);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   if (!s->javascript_enabled) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "JavaScript is disabled");
   }
@@ -567,10 +551,11 @@ void QtWebViewHost::evaluateScript(NvSurfaceToken surface, uint64_t request_id, 
 }
 
 void QtWebViewHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  if (!registry_) return;
-  for (auto& s : registry_->sessions_.take_by_surface(surface)) {
-    registry_->teardown_session(s);
-  }
+  nv::host::SessionRegistryOps::teardown_surface(registry_, surface);
+}
+
+size_t QtWebViewHost::sessionCount() const noexcept {
+  return nv::host::SessionRegistryOps::count(registry_);
 }
 
 void QtWebViewHost::cancel(NvSurfaceToken, uint64_t request_id) {

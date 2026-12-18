@@ -27,9 +27,6 @@ bool attach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, u
 void detach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, uint32_t session_id,
                             GtkWidget* picture) noexcept;
 
-[[nodiscard]] size_t registry_session_count(
-    const std::shared_ptr<GtkVideoRegistry>& registry) noexcept;
-
 /// GTK4 Direct-FFI Video host (`interface_id = 0x001C`, `surface_scoped = true`).
 class GtkVideoHost final : public nv::hybrid::HybridVideoHost {
  public:
@@ -43,6 +40,9 @@ class GtkVideoHost final : public nv::hybrid::HybridVideoHost {
   [[nodiscard]] const std::shared_ptr<GtkVideoRegistry>& registry() const noexcept {
     return registry_;
   }
+
+  /// Number of live sessions in this host\'s registry.
+  [[nodiscard]] size_t sessionCount() const noexcept;
 
   void set_event_sink(NvDirectEventSink sink) noexcept;
 

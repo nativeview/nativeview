@@ -2,6 +2,7 @@
 // `packages/modules/webview/src/policy.rs`.
 #pragma once
 
+#include <nv/host/ascii.hpp>
 #include <nv/host/xxh64.h>
 #include <nv/webview/nv_webview_policy.generated.h>
 
@@ -17,27 +18,6 @@ inline constexpr size_t kMaxUrlBytes = static_cast<size_t>(NV_WEBVIEW_MAX_URL_BY
 inline constexpr size_t kMaxMessageBytes = static_cast<size_t>(NV_WEBVIEW_MAX_MESSAGE_BYTES);
 inline constexpr size_t kMaxDataPartitionBytes =
     static_cast<size_t>(NV_WEBVIEW_MAX_DATA_PARTITION_BYTES);
-
-[[nodiscard]] constexpr unsigned char ascii_lower(unsigned char c) noexcept {
-  return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
-}
-
-[[nodiscard]] inline bool starts_with_ignore_ascii_case(std::string_view s,
-                                                        std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    if (ascii_lower(static_cast<unsigned char>(s[i])) !=
-        ascii_lower(static_cast<unsigned char>(prefix[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
-
-[[nodiscard]] inline bool eq_ignore_ascii_case(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  return starts_with_ignore_ascii_case(a, b);
-}
 
 [[nodiscard]] inline bool has_valid_authority(std::string_view rest) noexcept {
   size_t end = 0u;
@@ -66,15 +46,15 @@ inline constexpr size_t kMaxDataPartitionBytes =
     if (b < 0x20u || b == 0x7Fu) return std::nullopt;
   }
   if (trimmed.size() >= 2u && trimmed[0] == '/' && trimmed[1] == '/') return std::nullopt;
-  if (starts_with_ignore_ascii_case(trimmed, "https://")) {
+  if (nv::host::ascii_starts_with_ci(trimmed, "https://")) {
     return has_valid_authority(trimmed.substr(8u)) ? std::optional<std::string_view>(trimmed)
                                                    : std::nullopt;
   }
-  if (starts_with_ignore_ascii_case(trimmed, "http://")) {
+  if (nv::host::ascii_starts_with_ci(trimmed, "http://")) {
     return has_valid_authority(trimmed.substr(7u)) ? std::optional<std::string_view>(trimmed)
                                                    : std::nullopt;
   }
-  if (eq_ignore_ascii_case(trimmed, "about:blank")) {
+  if (nv::host::ascii_iequals(trimmed, "about:blank")) {
     return trimmed;
   }
   return std::nullopt;
@@ -119,7 +99,7 @@ inline constexpr size_t kMaxDataPartitionBytes =
   out.reserve(8u + prefix_len + 1u + 16u);
   out += "nv_part_";
   for (size_t i = 0u; i < prefix_len; ++i) {
-    out.push_back(static_cast<char>(ascii_lower(static_cast<unsigned char>(partition[i]))));
+    out.push_back(nv::host::ascii_lower(partition[i]));
   }
   out.push_back('_');
   for (int shift = 60; shift >= 0; shift -= 4) {

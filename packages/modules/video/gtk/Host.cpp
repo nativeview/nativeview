@@ -116,7 +116,7 @@ class GtkVideoRegistry : public std::enable_shared_from_this<GtkVideoRegistry> {
   }
 
   void teardown_all() noexcept {
-    for (auto& s : sessions_.take_all()) teardown_session(s);
+    nv::host::SessionRegistryOps::teardown_all(*this);
   }
 
   vid::SessionTable<GtkVideoSession> sessions_;
@@ -134,16 +134,6 @@ bool ensure_gst_initialized() noexcept {
     return gst_init_check(nullptr, nullptr, nullptr) != FALSE;
   }();
   return kReady;
-}
-
-void emit_state(const std::shared_ptr<GtkVideoRegistry>& reg, GtkVideoSession& s,
-                hy::VideoPlaybackState next) noexcept {
-  if (s.snapshot.state == next) return;
-  s.snapshot.state = next;
-  const NvDirectEventSink sink = reg->sink();
-  if (sink.emit_fn != nullptr && s.owner.surface_id != 0u) {
-    (void)hy::VideoHostRegistration::pushStateChanged(sink, s.owner, s.session_id, next);
-  }
 }
 
 void query_live_metrics(GtkVideoSession& s) noexcept {
@@ -269,7 +259,7 @@ gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
                                                      s->snapshot.durationMs, s->snapshot.videoWidth,
                                                      s->snapshot.videoHeight);
         }
-        emit_state(reg, *s, s->autoplay ? hy::VideoPlaybackState::Playing
+        vid::transition_state(reg->sink(), *s, s->autoplay ? hy::VideoPlaybackState::Playing
                                         : hy::VideoPlaybackState::Ready);
       }
       break;
@@ -279,9 +269,9 @@ gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
         GstState new_state = GST_STATE_NULL;
         gst_message_parse_state_changed(msg, nullptr, &new_state, nullptr);
         if (new_state == GST_STATE_PLAYING) {
-          emit_state(reg, *s, hy::VideoPlaybackState::Playing);
+          vid::transition_state(reg->sink(), *s, hy::VideoPlaybackState::Playing);
         } else if (new_state == GST_STATE_PAUSED && s->ready_emitted) {
-          emit_state(reg, *s, hy::VideoPlaybackState::Paused);
+          vid::transition_state(reg->sink(), *s, hy::VideoPlaybackState::Paused);
         }
       }
       break;
@@ -290,7 +280,7 @@ gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
       gint pct = 100;
       gst_message_parse_buffering(msg, &pct);
       if (pct < 100) {
-        emit_state(reg, *s, hy::VideoPlaybackState::Buffering);
+        vid::transition_state(reg->sink(), *s, hy::VideoPlaybackState::Buffering);
       }
       break;
     }
@@ -300,7 +290,7 @@ gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
                        static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT));
         gst_element_set_state(s->pipeline, GST_STATE_PLAYING);
       } else {
-        emit_state(reg, *s, hy::VideoPlaybackState::Ended);
+        vid::transition_state(reg->sink(), *s, hy::VideoPlaybackState::Ended);
         const NvDirectEventSink sink = reg->sink();
         if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
           (void)hy::VideoHostRegistration::pushEnded(sink, s->owner, s->session_id);
@@ -311,7 +301,7 @@ gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
     case GST_MESSAGE_ERROR: {
       GError* err = nullptr;
       gst_message_parse_error(msg, &err, nullptr);
-      emit_state(reg, *s, hy::VideoPlaybackState::Failed);
+      vid::transition_state(reg->sink(), *s, hy::VideoPlaybackState::Failed);
       const NvDirectEventSink sink = reg->sink();
       if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
         const int32_t code = err != nullptr ? static_cast<int32_t>(err->code) : -1;
@@ -370,10 +360,6 @@ void detach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, u
     }
 #endif
   }
-}
-
-size_t registry_session_count(const std::shared_ptr<GtkVideoRegistry>& registry) noexcept {
-  return registry ? registry->sessions_.count() : 0u;
 }
 
 GtkVideoHost::GtkVideoHost() : GtkVideoHost(shared_registry()) {}
@@ -452,15 +438,12 @@ uint32_t GtkVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlay
 }
 
 void GtkVideoHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.take_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
-  registry_->teardown_session(s);
+  nv::host::SessionRegistryOps::close(*registry_, surface, sessionId);
 }
 
 void GtkVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::string_view uri) {
   const std::string clean = vid::validate_uri_or_throw(uri);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   gst_element_set_state(s->pipeline, GST_STATE_READY);
   s->ready_emitted = false;
@@ -470,7 +453,7 @@ void GtkVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::st
   s->snapshot.bufferedMs = 0u;
   s->snapshot.videoWidth = 0u;
   s->snapshot.videoHeight = 0u;
-  emit_state(registry_, *s, hy::VideoPlaybackState::Loading);
+  vid::transition_state(registry_->sink(), *s, hy::VideoPlaybackState::Loading);
   g_object_set(s->pipeline, "uri", clean.c_str(), nullptr);
   gst_element_set_state(s->pipeline, s->autoplay ? GST_STATE_PLAYING : GST_STATE_PAUSED);
 #else
@@ -479,24 +462,21 @@ void GtkVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::st
 }
 
 void GtkVideoHost::play(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   gst_element_set_state(s->pipeline, GST_STATE_PLAYING);
 #endif
 }
 
 void GtkVideoHost::pause(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   gst_element_set_state(s->pipeline, GST_STATE_PAUSED);
 #endif
 }
 
 void GtkVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t positionMs) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.positionMs = positionMs;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   const gint64 ns = vid::ms_to_clamped_ns(positionMs);
@@ -507,8 +487,7 @@ void GtkVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t p
 
 void GtkVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float volume) {
   const float clamped = vid::validate_volume_or_throw(volume);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.volume = clamped;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   g_object_set(s->pipeline, "volume", static_cast<gdouble>(clamped), nullptr);
@@ -516,8 +495,7 @@ void GtkVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float v
 }
 
 void GtkVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool muted) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.muted = muted;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   g_object_set(s->pipeline, "mute", muted ? TRUE : FALSE, nullptr);
@@ -525,15 +503,13 @@ void GtkVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool mut
 }
 
 void GtkVideoHost::setLooping(NvSurfaceToken surface, uint32_t sessionId, bool looping) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.looping = looping;
 }
 
 void GtkVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, float rate) {
   const float clamped = vid::validate_rate_or_throw(rate);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.playbackRate = clamped;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   gint64 pos = 0;
@@ -544,15 +520,13 @@ void GtkVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, f
 }
 
 void GtkVideoHost::setAllowBackgroundAudio(NvSurfaceToken surface, uint32_t sessionId, bool allow) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.allowBackgroundAudio = allow;
 }
 
 void GtkVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessionId,
                                          uint32_t intervalMs) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->progress_interval_ms = intervalMs;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   sync_progress_timer(s);
@@ -560,8 +534,7 @@ void GtkVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessio
 }
 
 hy::VideoPlaybackSnapshot GtkVideoHost::playbackState(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   query_live_metrics(*s);
 #endif
@@ -569,10 +542,11 @@ hy::VideoPlaybackSnapshot GtkVideoHost::playbackState(NvSurfaceToken surface, ui
 }
 
 void GtkVideoHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  if (!registry_) return;
-  for (auto& s : registry_->sessions_.take_by_surface(surface)) {
-    registry_->teardown_session(s);
-  }
+  nv::host::SessionRegistryOps::teardown_surface(registry_, surface);
+}
+
+size_t GtkVideoHost::sessionCount() const noexcept {
+  return nv::host::SessionRegistryOps::count(registry_);
 }
 
 }  // namespace nv::video_gtk

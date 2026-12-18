@@ -27,9 +27,6 @@ bool attach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uin
 void detach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uint32_t session_id,
                            QWidget* container) noexcept;
 
-[[nodiscard]] size_t registry_session_count(
-    const std::shared_ptr<QtVideoRegistry>& registry) noexcept;
-
 /// Qt 6 Direct-FFI Video host (`interface_id = 0x001C`, `surface_scoped = true`).
 class QtVideoHost final : public nv::hybrid::HybridVideoHost {
  public:
@@ -43,6 +40,9 @@ class QtVideoHost final : public nv::hybrid::HybridVideoHost {
   [[nodiscard]] const std::shared_ptr<QtVideoRegistry>& registry() const noexcept {
     return registry_;
   }
+
+  /// Number of live sessions in this host\'s registry.
+  [[nodiscard]] size_t sessionCount() const noexcept;
 
   void set_event_sink(NvDirectEventSink sink) noexcept;
 

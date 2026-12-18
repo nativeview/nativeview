@@ -34,18 +34,6 @@ abi::MfpCreateMediaPlayerFn get_mfplay_create_player() noexcept {
   return kFn;
 }
 
-std::wstring utf8_to_wide(std::string_view s) {
-  if (s.empty() || s.size() > static_cast<size_t>(INT_MAX)) return {};
-  const int slen = static_cast<int>(s.size());
-  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, nullptr, 0);
-  if (needed <= 0) return {};
-  std::wstring out(static_cast<size_t>(needed), L'\0');
-  const int written = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, out.data(), needed);
-  if (written <= 0) return {};
-  out.resize(static_cast<size_t>(written));
-  return out;
-}
-
 DWORD to_mf_aspect_mode(uint32_t fit) noexcept {
   switch (fit) {
     case NV_VIDEO_RESIZE_MODE_FILL: return abi::kMfVideoArModeNone;
@@ -99,11 +87,7 @@ namespace {
 
 void emit_state_unlocked(const std::shared_ptr<WinVideoRegistry>& reg, NvSurfaceToken owner,
                          uint32_t sid, hy::VideoPlaybackState next) noexcept {
-  if (!reg || owner.surface_id == 0u) return;
-  const NvDirectEventSink sink = reg->sink();
-  if (sink.emit_fn != nullptr) {
-    (void)hy::VideoHostRegistration::pushStateChanged(sink, owner, sid, next);
-  }
+  if (reg) vid::push_state(reg->sink(), owner, sid, next);
 }
 
 void CALLBACK on_progress_timer(PVOID param, BOOLEAN) {
@@ -471,7 +455,7 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
   (void)local_ref->lpVtbl->SetAspectRatioMode(local_ref, to_mf_aspect_mode(fit));
   (void)local_ref->lpVtbl->UpdateVideo(local_ref);
   if (!uri.empty()) {
-    const std::wstring wuri = utf8_to_wide(uri);
+    const std::wstring wuri = nv::host::utf8_to_wstring_lossy(uri);
     if (!wuri.empty()) {
       (void)local_ref->lpVtbl->CreateMediaItemFromURL(local_ref, wuri.c_str(), FALSE, 0u, nullptr);
     }

@@ -137,10 +137,6 @@ void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint
 #endif
 }
 
-size_t registry_session_count(const std::shared_ptr<WinVideoRegistry>& registry) noexcept {
-  return registry ? registry->sessions_.count() : 0u;
-}
-
 bool session_has_live_player(const std::shared_ptr<WinVideoRegistry>& registry,
                              uint32_t session_id) noexcept {
   if (!registry || session_id == 0u) return false;
@@ -197,15 +193,12 @@ uint32_t WinVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlay
 }
 
 void WinVideoHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.take_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
-  registry_->teardown_session(s);
+  nv::host::SessionRegistryOps::close(*registry_, surface, sessionId);
 }
 
 void WinVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::string_view uri) {
   const std::string clean = vid::validate_uri_or_throw(uri);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -224,7 +217,7 @@ void WinVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::st
     player = addref_player_locked(*s);
   }
   if (player != nullptr) {
-    const std::wstring wuri = utf8_to_wide(clean);
+    const std::wstring wuri = nv::host::utf8_to_wstring_lossy(clean);
     (void)player->lpVtbl->CreateMediaItemFromURL(player, wuri.c_str(), FALSE, 0u, nullptr);
     player->lpVtbl->Release(player);
   }
@@ -245,8 +238,7 @@ void WinVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::st
 }
 
 void WinVideoHost::play(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -265,8 +257,7 @@ void WinVideoHost::play(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void WinVideoHost::pause(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -285,8 +276,7 @@ void WinVideoHost::pause(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void WinVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t positionMs) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -316,8 +306,7 @@ void WinVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t p
 
 void WinVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float volume) {
   const float clamped = vid::validate_volume_or_throw(volume);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -336,8 +325,7 @@ void WinVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float v
 }
 
 void WinVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool muted) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -356,16 +344,14 @@ void WinVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool mut
 }
 
 void WinVideoHost::setLooping(NvSurfaceToken surface, uint32_t sessionId, bool looping) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   std::lock_guard<std::mutex> lock(s->mu);
   s->snapshot.looping = looping;
 }
 
 void WinVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, float rate) {
   const float clamped = vid::validate_rate_or_throw(rate);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -384,16 +370,14 @@ void WinVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, f
 }
 
 void WinVideoHost::setAllowBackgroundAudio(NvSurfaceToken surface, uint32_t sessionId, bool allow) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   std::lock_guard<std::mutex> lock(s->mu);
   s->snapshot.allowBackgroundAudio = allow;
 }
 
 void WinVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessionId,
                                          uint32_t intervalMs) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   {
     std::lock_guard<std::mutex> lock(s->mu);
     s->progress_throttle.set_interval(intervalMs);
@@ -404,8 +388,7 @@ void WinVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessio
 }
 
 hy::VideoPlaybackSnapshot WinVideoHost::playbackState(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
   {
@@ -425,10 +408,11 @@ hy::VideoPlaybackSnapshot WinVideoHost::playbackState(NvSurfaceToken surface, ui
 }
 
 void WinVideoHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  if (!registry_) return;
-  for (auto& s : registry_->sessions_.take_by_surface(surface)) {
-    registry_->teardown_session(s);
-  }
+  nv::host::SessionRegistryOps::teardown_surface(registry_, surface);
+}
+
+size_t WinVideoHost::sessionCount() const noexcept {
+  return nv::host::SessionRegistryOps::count(registry_);
 }
 
 }  // namespace nv::video_windows

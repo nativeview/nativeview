@@ -2,6 +2,7 @@
 // matching `packages/modules/video/src/policy.rs` (`MediaUriSchemePolicy::Native`).
 #pragma once
 
+#include <nv/host/ascii.hpp>
 #include <nv/video/nv_video_policy.generated.h>
 
 #include <algorithm>
@@ -20,20 +21,9 @@ inline constexpr float kMinPlaybackRate =
 inline constexpr float kMaxPlaybackRate =
     static_cast<float>(NV_VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS) / 10000.0f;
 
-[[nodiscard]] constexpr unsigned char ascii_lower(unsigned char c) noexcept {
-  return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
-}
-
-[[nodiscard]] inline bool has_prefix_with_tail(std::string_view s,
-                                               std::string_view lower_prefix) noexcept {
-  if (s.size() <= lower_prefix.size()) return false;
-  for (size_t i = 0u; i < lower_prefix.size(); ++i) {
-    if (ascii_lower(static_cast<unsigned char>(s[i])) !=
-        static_cast<unsigned char>(lower_prefix[i])) {
-      return false;
-    }
-  }
-  return true;
+/// `s` starts with `prefix` (ASCII case-insensitive) and has at least one byte after it.
+[[nodiscard]] constexpr bool has_prefix_with_tail(std::string_view s, std::string_view prefix) noexcept {
+  return s.size() > prefix.size() && nv::host::ascii_starts_with_ci(s, prefix);
 }
 
 [[nodiscard]] inline bool has_valid_authority(std::string_view rest) noexcept {

@@ -2,6 +2,7 @@
 // shared by `Host.cpp` and `Callbacks.cpp`.
 #pragma once
 
+#include <nv/host/utf16.hpp>
 #include <nv/video/helpers.hpp>
 #include <nv/video/nv_video_tables.generated.h>
 #include <nv/video/windows/host.hpp>
@@ -21,7 +22,6 @@ namespace nv::video_windows {
 
 #if defined(_WIN32)
 [[nodiscard]] abi::MfpCreateMediaPlayerFn get_mfplay_create_player() noexcept;
-[[nodiscard]] std::wstring utf8_to_wide(std::string_view s);
 [[nodiscard]] DWORD to_mf_aspect_mode(uint32_t fit) noexcept;
 
 struct PlayerMetrics {
@@ -92,7 +92,7 @@ class WinVideoRegistry : public std::enable_shared_from_this<WinVideoRegistry> {
   void teardown_session(const std::shared_ptr<WinVideoSession>& s) noexcept;
 
   void teardown_all() noexcept {
-    for (auto& s : sessions_.take_all()) teardown_session(s);
+    nv::host::SessionRegistryOps::teardown_all(*this);
   }
 
   nv::video_cxx::SessionTable<WinVideoSession> sessions_;

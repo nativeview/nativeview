@@ -66,7 +66,7 @@ HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreW
     BOOL user_init = TRUE;
     const HRESULT ui_hr = args->lpVtbl->get_IsUserInitiated(args, &user_init);
     if (SUCCEEDED(ui_hr) && user_init == FALSE &&
-        wv::starts_with_ignore_ascii_case(url, "data:text/html")) {
+        nv::host::ascii_starts_with_ci(url, "data:text/html")) {
       std::lock_guard<std::mutex> lock(s->mu);
       if (s->expected_html_navs > 0u) {
         s->expected_html_navs = 0u;
@@ -346,7 +346,7 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
         if (SUCCEEDED(settings->lpVtbl->QueryInterface(settings, abi::kIidSettings2,
                                                        reinterpret_cast<void**>(&s2))) &&
             s2 != nullptr) {
-          const std::wstring wua = utf8_to_wide(*user_agent);
+          const std::wstring wua = nv::host::utf8_to_wstring_lossy(*user_agent);
           (void)s2->lpVtbl->put_UserAgent(s2, wua.c_str());
           s2->lpVtbl->base.Release(reinterpret_cast<abi::ICoreWebView2Settings*>(s2));
         }
@@ -394,7 +394,7 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
       if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
       if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
     } else if (has_html) {
-      const std::wstring whtml = utf8_to_wide(pending_html);
+      const std::wstring whtml = nv::host::utf8_to_wstring_lossy(pending_html);
       {
         std::lock_guard<std::mutex> lock(s->mu);
         s->expected_html_navs = 1u;
@@ -405,7 +405,7 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
         s->expected_html_navs = 0u;
       }
     } else if (!initial_url.empty()) {
-      const std::wstring wurl = utf8_to_wide(initial_url);
+      const std::wstring wurl = nv::host::utf8_to_wstring_lossy(initial_url);
       (void)wv2->lpVtbl->Navigate(wv2, wurl.c_str());
     }
     wv2->lpVtbl->Release(wv2);
@@ -613,7 +613,7 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
 HRESULT execute_webview2_script(const std::shared_ptr<WinWebViewRegistry>& registry,
                                 abi::ICoreWebView2* webview, uint64_t request_id,
                                 std::string_view script) {
-  const std::wstring wjs = utf8_to_wide(script);
+  const std::wstring wjs = nv::host::utf8_to_wstring_lossy(script);
   auto* handler = new ExecScriptHandler{&kExecScriptVtbl, 1, registry, request_id};
   const HRESULT hr = webview->lpVtbl->ExecuteScript(webview, wjs.c_str(), handler);
   com_release(handler);

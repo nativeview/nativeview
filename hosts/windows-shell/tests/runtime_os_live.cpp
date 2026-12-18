@@ -97,7 +97,7 @@ void test_live_mfplay_video_com() {
   cfg.playbackRate = 1.0f;
   cfg.progressIntervalMs = 0u;
   const uint32_t sid = host.createSession(kLiveSurf, cfg);
-  NV_CHECK(sid != 0u && nv::video_windows::registry_session_count(reg) == 1u);
+  NV_CHECK(sid != 0u && host.sessionCount() == 1u);
   NV_CHECK(!nv::video_windows::session_has_live_player(reg, sid));
 
   // Attach to the real Win32 HWND -> instantiates live COM `IMFPMediaPlayer` via `MFPCreateMediaPlayer`.
@@ -118,7 +118,7 @@ void test_live_mfplay_video_com() {
 
   nv::video_windows::detach_session_hwnd(reg, sid, window.hwnd());
   host.onSurfaceTeardown(kLiveSurf);
-  NV_CHECK(nv::video_windows::registry_session_count(reg) == 0u);
+  NV_CHECK(host.sessionCount() == 0u);
   NV_CHECK(!nv::video_windows::session_has_live_player(reg, sid));
 
   window.close();
@@ -232,7 +232,7 @@ void test_live_webview2_com() {
   nv::webview_windows::update_session_bounds(reg, sid, 400, 300, true);
   nv::webview_windows::detach_session_hwnd(reg, sid, window.hwnd());
   host.onSurfaceTeardown(kLiveSurf);
-  NV_CHECK(nv::webview_windows::registry_session_count(reg) == 0u);
+  NV_CHECK(host.sessionCount() == 0u);
 
   window.close();
   pump_win_messages();

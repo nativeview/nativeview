@@ -116,7 +116,7 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
 
   void teardown_all() noexcept {
     evals_.close_all();
-    for (auto& s : sessions_.take_all()) teardown_session(s);
+    nv::host::SessionRegistryOps::teardown_all(*this);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
     {
       std::lock_guard<std::mutex> lock(partition_mu_);
@@ -231,10 +231,6 @@ void detach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
 #endif
 }
 
-size_t registry_session_count(const std::shared_ptr<GtkWebViewRegistry>& registry) noexcept {
-  return registry ? registry->sessions_.count() : 0u;
-}
-
 GtkWebViewHost::GtkWebViewHost() : GtkWebViewHost(shared_registry()) {}
 
 GtkWebViewHost::GtkWebViewHost(std::shared_ptr<GtkWebViewRegistry> registry)
@@ -322,15 +318,12 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
 }
 
 void GtkWebViewHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.take_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
-  registry_->teardown_session(s);
+  nv::host::SessionRegistryOps::close(*registry_, surface, sessionId);
 }
 
 void GtkWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::string_view url) {
   const std::string clean = wv::validate_url_or_throw(url);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   s->last_url = clean;
   webkit_web_view_load_uri(s->web_view, clean.c_str());
@@ -340,8 +333,7 @@ void GtkWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::s
 void GtkWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::string_view html,
                               const std::optional<std::string>& baseUrl) {
   const auto clean_base = wv::validate_base_url_or_throw(baseUrl);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   const std::string html_copy(html);
   s->last_url = clean_base.value_or("about:blank");
@@ -353,16 +345,14 @@ void GtkWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::s
 }
 
 void GtkWebViewHost::reload(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   webkit_web_view_reload(s->web_view);
 #endif
 }
 
 void GtkWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   webkit_web_view_stop_loading(s->web_view);
   s->is_loading = false;
@@ -370,8 +360,7 @@ void GtkWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void GtkWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   if (!s->allows_back_forward) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
@@ -381,8 +370,7 @@ void GtkWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void GtkWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   if (!s->allows_back_forward) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
@@ -393,15 +381,13 @@ void GtkWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
 
 void GtkWebViewHost::setAllowsBackForward(NvSurfaceToken surface, uint32_t sessionId,
                                           bool enabled) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->allows_back_forward = enabled;
 }
 
 hy::WebViewNavigationState GtkWebViewHost::navigationState(NvSurfaceToken surface,
                                                            uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   hy::WebViewNavigationState st{};
   st.progressBps = s->progress_bps;
   st.isLoading = s->is_loading;
@@ -418,8 +404,7 @@ hy::WebViewNavigationState GtkWebViewHost::navigationState(NvSurfaceToken surfac
 }
 
 std::string GtkWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   const char* live = webkit_web_view_get_uri(s->web_view);
   if (live != nullptr && live[0] != '\0') return std::string(live);
@@ -430,8 +415,7 @@ std::string GtkWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionI
 void GtkWebViewHost::postMessage(NvSurfaceToken surface, uint32_t sessionId,
                                  std::string_view message) {
   wv::validate_message_or_throw(message);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   if (!s->javascript_enabled) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "JavaScript is disabled");
   }
@@ -475,10 +459,11 @@ void GtkWebViewHost::evaluateScript(NvSurfaceToken surface, uint64_t request_id,
 }
 
 void GtkWebViewHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  if (!registry_) return;
-  for (auto& s : registry_->sessions_.take_by_surface(surface)) {
-    registry_->teardown_session(s);
-  }
+  nv::host::SessionRegistryOps::teardown_surface(registry_, surface);
+}
+
+size_t GtkWebViewHost::sessionCount() const noexcept {
+  return nv::host::SessionRegistryOps::count(registry_);
 }
 
 void GtkWebViewHost::cancel(NvSurfaceToken, uint64_t request_id) {

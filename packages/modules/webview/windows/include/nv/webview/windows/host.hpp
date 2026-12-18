@@ -33,9 +33,6 @@ void update_session_bounds(const std::shared_ptr<WinWebViewRegistry>& registry, 
 void detach_session_hwnd(const std::shared_ptr<WinWebViewRegistry>& registry, uint32_t session_id,
                          void* host_hwnd) noexcept;
 
-[[nodiscard]] size_t registry_session_count(
-    const std::shared_ptr<WinWebViewRegistry>& registry) noexcept;
-
 /// Windows Direct-FFI WebView host (`interface_id = 0x001B`, `surface_scoped = true`).
 class WinWebViewHost final : public nv::hybrid::HybridWebViewHost {
  public:
@@ -49,6 +46,9 @@ class WinWebViewHost final : public nv::hybrid::HybridWebViewHost {
   [[nodiscard]] const std::shared_ptr<WinWebViewRegistry>& registry() const noexcept {
     return registry_;
   }
+
+  /// Number of live sessions in this host\'s registry.
+  [[nodiscard]] size_t sessionCount() const noexcept;
 
   void set_event_sink(NvDirectEventSink sink) noexcept;
 

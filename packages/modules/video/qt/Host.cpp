@@ -92,7 +92,7 @@ class QtVideoRegistry : public std::enable_shared_from_this<QtVideoRegistry> {
   }
 
   void teardown_all() noexcept {
-    for (auto& s : sessions_.take_all()) teardown_session(s);
+    nv::host::SessionRegistryOps::teardown_all(*this);
   }
 
   vid::SessionTable<QtVideoSession> sessions_;
@@ -110,16 +110,6 @@ Qt::AspectRatioMode to_qt_aspect(uint32_t fit) noexcept {
     case NV_VIDEO_RESIZE_MODE_COVER: return Qt::KeepAspectRatioByExpanding;
     case NV_VIDEO_RESIZE_MODE_FILL: return Qt::IgnoreAspectRatio;
     default: return Qt::KeepAspectRatio;
-  }
-}
-
-void emit_state(const std::shared_ptr<QtVideoRegistry>& reg, QtVideoSession& s,
-                hy::VideoPlaybackState next) noexcept {
-  if (s.snapshot.state == next) return;
-  s.snapshot.state = next;
-  const NvDirectEventSink sink = reg->sink();
-  if (sink.emit_fn != nullptr && s.owner.surface_id != 0u) {
-    (void)hy::VideoHostRegistration::pushStateChanged(sink, s.owner, s.session_id, next);
   }
 }
 
@@ -200,10 +190,6 @@ void detach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uin
 #endif
 }
 
-size_t registry_session_count(const std::shared_ptr<QtVideoRegistry>& registry) noexcept {
-  return registry ? registry->sessions_.count() : 0u;
-}
-
 QtVideoHost::QtVideoHost() : QtVideoHost(shared_registry()) {}
 
 QtVideoHost::QtVideoHost(std::shared_ptr<QtVideoRegistry> registry)
@@ -261,11 +247,11 @@ uint32_t QtVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlaye
                      sync_metadata(*sess);
                      switch (st) {
                        case QMediaPlayer::LoadingMedia:
-                         emit_state(reg, *sess, hy::VideoPlaybackState::Loading);
+                         vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Loading);
                          break;
                        case QMediaPlayer::StalledMedia:
                        case QMediaPlayer::BufferingMedia:
-                         emit_state(reg, *sess, hy::VideoPlaybackState::Buffering);
+                         vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Buffering);
                          break;
                        case QMediaPlayer::LoadedMedia:
                        case QMediaPlayer::BufferedMedia:
@@ -277,14 +263,14 @@ uint32_t QtVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlaye
                                  sink, sess->owner, sess->session_id, sess->snapshot.durationMs,
                                  sess->snapshot.videoWidth, sess->snapshot.videoHeight);
                            }
-                           emit_state(reg, *sess,
+                           vid::transition_state(reg->sink(), *sess,
                                       sess->autoplay ? hy::VideoPlaybackState::Playing
                                                      : hy::VideoPlaybackState::Ready);
                          }
                          break;
                        case QMediaPlayer::EndOfMedia:
                          if (!sess->snapshot.looping) {
-                           emit_state(reg, *sess, hy::VideoPlaybackState::Ended);
+                           vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Ended);
                            const NvDirectEventSink sink = reg->sink();
                            if (sink.emit_fn != nullptr && sess->owner.surface_id != 0u) {
                              (void)hy::VideoHostRegistration::pushEnded(sink, sess->owner,
@@ -293,7 +279,7 @@ uint32_t QtVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlaye
                          }
                          break;
                        case QMediaPlayer::InvalidMedia:
-                         emit_state(reg, *sess, hy::VideoPlaybackState::Failed);
+                         vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Failed);
                          break;
                        default:
                          break;
@@ -307,9 +293,9 @@ uint32_t QtVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlaye
                      auto reg = sess->registry.lock();
                      if (!reg) return;
                      if (ps == QMediaPlayer::PlayingState) {
-                       emit_state(reg, *sess, hy::VideoPlaybackState::Playing);
+                       vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Playing);
                      } else if (ps == QMediaPlayer::PausedState) {
-                       emit_state(reg, *sess, hy::VideoPlaybackState::Paused);
+                       vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Paused);
                      }
                    });
 
@@ -319,7 +305,7 @@ uint32_t QtVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlaye
                      if (!sess) return;
                      auto reg = sess->registry.lock();
                      if (!reg) return;
-                     emit_state(reg, *sess, hy::VideoPlaybackState::Failed);
+                     vid::transition_state(reg->sink(), *sess, hy::VideoPlaybackState::Failed);
                      const NvDirectEventSink sink = reg->sink();
                      if (sink.emit_fn != nullptr && sess->owner.surface_id != 0u) {
                        const std::string text =
@@ -367,15 +353,12 @@ uint32_t QtVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlaye
 }
 
 void QtVideoHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.take_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
-  registry_->teardown_session(s);
+  nv::host::SessionRegistryOps::close(*registry_, surface, sessionId);
 }
 
 void QtVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::string_view uri) {
   const std::string clean = vid::validate_uri_or_throw(uri);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   s->ready_emitted = false;
   s->snapshot.positionMs = 0u;
@@ -383,7 +366,7 @@ void QtVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::str
   s->snapshot.bufferedMs = 0u;
   s->snapshot.videoWidth = 0u;
   s->snapshot.videoHeight = 0u;
-  emit_state(registry_, *s, hy::VideoPlaybackState::Loading);
+  vid::transition_state(registry_->sink(), *s, hy::VideoPlaybackState::Loading);
   if (!s->player.isNull()) {
     s->player->setSource(QUrl(QString::fromStdString(clean)));
     if (s->autoplay) s->player->play();
@@ -394,24 +377,21 @@ void QtVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::str
 }
 
 void QtVideoHost::play(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->player.isNull()) s->player->play();
 #endif
 }
 
 void QtVideoHost::pause(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->player.isNull()) s->player->pause();
 #endif
 }
 
 void QtVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t positionMs) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.positionMs = positionMs;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->player.isNull()) {
@@ -424,8 +404,7 @@ void QtVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t po
 
 void QtVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float volume) {
   const float clamped = vid::validate_volume_or_throw(volume);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.volume = clamped;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->audio.isNull()) s->audio->setVolume(clamped);
@@ -433,8 +412,7 @@ void QtVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float vo
 }
 
 void QtVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool muted) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.muted = muted;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->audio.isNull()) s->audio->setMuted(muted);
@@ -442,8 +420,7 @@ void QtVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool mute
 }
 
 void QtVideoHost::setLooping(NvSurfaceToken surface, uint32_t sessionId, bool looping) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.looping = looping;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->player.isNull()) s->player->setLoops(looping ? QMediaPlayer::Infinite : 1);
@@ -452,8 +429,7 @@ void QtVideoHost::setLooping(NvSurfaceToken surface, uint32_t sessionId, bool lo
 
 void QtVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, float rate) {
   const float clamped = vid::validate_rate_or_throw(rate);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.playbackRate = clamped;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->player.isNull()) s->player->setPlaybackRate(static_cast<qreal>(clamped));
@@ -461,21 +437,18 @@ void QtVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, fl
 }
 
 void QtVideoHost::setAllowBackgroundAudio(NvSurfaceToken surface, uint32_t sessionId, bool allow) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->snapshot.allowBackgroundAudio = allow;
 }
 
 void QtVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessionId,
                                         uint32_t intervalMs) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   s->progress_throttle.set_interval(intervalMs);
 }
 
 hy::VideoPlaybackSnapshot QtVideoHost::playbackState(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->player.isNull()) {
     const qint64 pos = s->player->position();
@@ -487,10 +460,11 @@ hy::VideoPlaybackSnapshot QtVideoHost::playbackState(NvSurfaceToken surface, uin
 }
 
 void QtVideoHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  if (!registry_) return;
-  for (auto& s : registry_->sessions_.take_by_surface(surface)) {
-    registry_->teardown_session(s);
-  }
+  nv::host::SessionRegistryOps::teardown_surface(registry_, surface);
+}
+
+size_t QtVideoHost::sessionCount() const noexcept {
+  return nv::host::SessionRegistryOps::count(registry_);
 }
 
 }  // namespace nv::video_qt

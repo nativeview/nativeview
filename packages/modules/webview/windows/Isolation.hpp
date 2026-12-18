@@ -61,7 +61,7 @@ namespace wv = nv::webview_cxx;
   if (!ensure_directory(parent) || !ensure_directory(leaf)) return {};
   if (partition_folder.has_value() && !partition_folder->empty()) {
     const std::wstring parts = leaf + L"\\partitions";
-    const std::wstring wpart = utf8_to_wide(*partition_folder);
+    const std::wstring wpart = nv::host::utf8_to_wstring_lossy(*partition_folder);
     if (wpart.empty() || !ensure_directory(parts)) return {};
     const std::wstring part_dir = parts + L"\\" + wpart;
     if (!ensure_directory(part_dir)) return {};
@@ -111,11 +111,11 @@ struct ControllerCreateResult {
   if (ephemeral) {
     cfg_hr = opts->lpVtbl->put_IsInPrivateModeEnabled(opts, TRUE);
     if (SUCCEEDED(cfg_hr)) {
-      const std::wstring wprof = utf8_to_wide(format_ephemeral_profile_name(session_id));
+      const std::wstring wprof = nv::host::utf8_to_wstring_lossy(format_ephemeral_profile_name(session_id));
       cfg_hr = wprof.empty() ? E_INVALIDARG : opts->lpVtbl->put_ProfileName(opts, wprof.c_str());
     }
   } else {
-    const std::wstring wprof = utf8_to_wide(format_partition_profile_name(*data_partition));
+    const std::wstring wprof = nv::host::utf8_to_wstring_lossy(format_partition_profile_name(*data_partition));
     cfg_hr = wprof.empty() ? E_INVALIDARG : opts->lpVtbl->put_ProfileName(opts, wprof.c_str());
   }
   if (FAILED(cfg_hr)) {

@@ -24,6 +24,32 @@ template <typename Fn>
   return cb;
 }
 
+/// Non-owning `GObject` pointer that GLib nulls when the object is finalized
+/// (`g_object_add_weak_pointer`). Pinned in memory: GLib keeps the address of the slot.
+template <class T>
+class GWeakPtr final {
+ public:
+  GWeakPtr() noexcept = default;
+  GWeakPtr(const GWeakPtr&) = delete;
+  GWeakPtr& operator=(const GWeakPtr&) = delete;
+  ~GWeakPtr() { reset(); }
+
+  /// Stops tracking the current object (if still alive) and starts tracking `obj`.
+  void reset(T* obj = nullptr) noexcept {
+    if (ptr_ != nullptr) g_object_remove_weak_pointer(G_OBJECT(ptr_), slot());
+    ptr_ = obj;
+    if (ptr_ != nullptr) g_object_add_weak_pointer(G_OBJECT(ptr_), slot());
+  }
+
+  /// The tracked object, or `nullptr` once it was finalized.
+  [[nodiscard]] T* get() const noexcept { return ptr_; }
+
+ private:
+  [[nodiscard]] gpointer* slot() noexcept { return reinterpret_cast<gpointer*>(&ptr_); }
+
+  T* ptr_ = nullptr;
+};
+
 /// `true` when a D-Bus session bus is reachable without autolaunching one:
 /// `DBUS_SESSION_BUS_ADDRESS` is set, or `$XDG_RUNTIME_DIR/bus` exists.
 [[nodiscard]] inline bool has_session_dbus_endpoint() noexcept {

@@ -32,10 +32,6 @@ bool attach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
 void detach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, uint32_t session_id,
                            GtkWidget* container_box) noexcept;
 
-/// Returns the number of live sessions currently open in `registry`.
-[[nodiscard]] size_t registry_session_count(
-    const std::shared_ptr<GtkWebViewRegistry>& registry) noexcept;
-
 /// GTK4 Direct-FFI WebView host (`interface_id = 0x001B`, `surface_scoped = true`).
 class GtkWebViewHost final : public nv::hybrid::HybridWebViewHost {
  public:
@@ -49,6 +45,9 @@ class GtkWebViewHost final : public nv::hybrid::HybridWebViewHost {
   [[nodiscard]] const std::shared_ptr<GtkWebViewRegistry>& registry() const noexcept {
     return registry_;
   }
+
+  /// Number of live sessions in this host\'s registry.
+  [[nodiscard]] size_t sessionCount() const noexcept;
 
   void set_event_sink(NvDirectEventSink sink) noexcept;
 

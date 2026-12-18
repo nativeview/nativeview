@@ -155,10 +155,6 @@ void detach_session_hwnd(const std::shared_ptr<WinWebViewRegistry>& registry, ui
 #endif
 }
 
-size_t registry_session_count(const std::shared_ptr<WinWebViewRegistry>& registry) noexcept {
-  return registry ? registry->sessions_.count() : 0u;
-}
-
 WinWebViewHost::WinWebViewHost() : WinWebViewHost(shared_registry()) {}
 
 WinWebViewHost::WinWebViewHost(std::shared_ptr<WinWebViewRegistry> registry)
@@ -204,15 +200,12 @@ uint32_t WinWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
 }
 
 void WinWebViewHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.take_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
-  registry_->teardown_session(s);
+  nv::host::SessionRegistryOps::close(*registry_, surface, sessionId);
 }
 
 void WinWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::string_view url) {
   const std::string clean = wv::validate_url_or_throw(url);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -224,7 +217,7 @@ void WinWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::s
     wv2 = addref_webview_locked(*s);
   }
   if (wv2 != nullptr) {
-    const std::wstring wurl = utf8_to_wide(clean);
+    const std::wstring wurl = nv::host::utf8_to_wstring_lossy(clean);
     (void)wv2->lpVtbl->Navigate(wv2, wurl.c_str());
     wv2->lpVtbl->Release(wv2);
   }
@@ -239,8 +232,7 @@ void WinWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::s
 void WinWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::string_view html,
                               const std::optional<std::string>& baseUrl) {
   const auto clean_base = wv::validate_base_url_or_throw(baseUrl);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -253,7 +245,7 @@ void WinWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::s
     }
   }
   if (wv2 != nullptr) {
-    const std::wstring whtml = utf8_to_wide(html);
+    const std::wstring whtml = nv::host::utf8_to_wstring_lossy(html);
     {
       std::lock_guard<std::mutex> lock(s->mu);
       s->expected_html_navs = 1u;
@@ -273,8 +265,7 @@ void WinWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::s
 }
 
 void WinWebViewHost::reload(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -289,8 +280,7 @@ void WinWebViewHost::reload(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void WinWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -307,8 +297,7 @@ void WinWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void WinWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -334,8 +323,7 @@ void WinWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
 }
 
 void WinWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -362,16 +350,14 @@ void WinWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
 
 void WinWebViewHost::setAllowsBackForward(NvSurfaceToken surface, uint32_t sessionId,
                                           bool enabled) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   std::lock_guard<std::mutex> lock(s->mu);
   s->allows_back_forward = enabled;
 }
 
 hy::WebViewNavigationState WinWebViewHost::navigationState(NvSurfaceToken surface,
                                                            uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   hy::WebViewNavigationState st{};
   bool allows_bf = false;
 #if defined(_WIN32)
@@ -404,8 +390,7 @@ hy::WebViewNavigationState WinWebViewHost::navigationState(NvSurfaceToken surfac
 }
 
 std::string WinWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
   std::string fallback;
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
@@ -435,8 +420,7 @@ std::string WinWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionI
 void WinWebViewHost::postMessage(NvSurfaceToken surface, uint32_t sessionId,
                                  std::string_view message) {
   wv::validate_message_or_throw(message);
-  auto s = registry_->sessions_.find_for_surface(surface, sessionId);
-  if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
+  auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -447,7 +431,7 @@ void WinWebViewHost::postMessage(NvSurfaceToken surface, uint32_t sessionId,
     wv2 = addref_webview_locked(*s);
   }
   if (wv2 != nullptr) {
-    const std::wstring wmsg = utf8_to_wide(message);
+    const std::wstring wmsg = nv::host::utf8_to_wstring_lossy(message);
     (void)wv2->lpVtbl->PostWebMessageAsString(wv2, wmsg.c_str());
     wv2->lpVtbl->Release(wv2);
   }
@@ -508,10 +492,11 @@ void WinWebViewHost::evaluateScript(NvSurfaceToken surface, uint64_t request_id,
 }
 
 void WinWebViewHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  if (!registry_) return;
-  for (auto& s : registry_->sessions_.take_by_surface(surface)) {
-    registry_->teardown_session(s);
-  }
+  nv::host::SessionRegistryOps::teardown_surface(registry_, surface);
+}
+
+size_t WinWebViewHost::sessionCount() const noexcept {
+  return nv::host::SessionRegistryOps::count(registry_);
 }
 
 void WinWebViewHost::cancel(NvSurfaceToken, uint64_t request_id) {

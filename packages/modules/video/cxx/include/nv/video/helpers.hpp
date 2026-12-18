@@ -7,6 +7,7 @@
 #include <nv/video/validation.hpp>
 
 #include <nv/host/scene_reader.hpp>
+#include <nv/host/surface_sessions.hpp>
 #include <nv/host/table_reader.hpp>
 
 #include <cstddef>
@@ -20,12 +21,6 @@
 #include <vector>
 
 namespace nv::video_cxx {
-
-/// Returns `true` when `caller` is authorized to access a session owned by `owner`.
-[[nodiscard]] constexpr bool surface_matches(NvSurfaceToken owner, NvSurfaceToken caller) noexcept {
-  if (caller.surface_id == 0u || owner.surface_id == 0u) return true;
-  return owner.surface_id == caller.surface_id && owner.reload_gen == caller.reload_gen;
-}
 
 /// Returns an honest all-false `VideoCapabilities` POD when no native media backend is available.
 [[nodiscard]] constexpr nv::hybrid::VideoCapabilities make_unsupported_capabilities() noexcept {
@@ -188,83 +183,27 @@ struct VideoPlayerRowState {
   return true;
 }
 
-/// Thread-safe surface-scoped session registry mapping non-zero `session_id` -> `std::shared_ptr<SessionT>`.
+/// Pushes `StateChanged` for a surface-owned session (unscoped sessions and a detached sink
+/// have no listener).
+inline void push_state(NvDirectEventSink sink, NvSurfaceToken owner, uint32_t session_id,
+                       nv::hybrid::VideoPlaybackState next) noexcept {
+  if (sink.emit_fn == nullptr || owner.surface_id == 0u) return;
+  (void)nv::hybrid::VideoHostRegistration::pushStateChanged(sink, owner, session_id, next);
+}
+
+/// Moves `s.snapshot.state` to `next` and pushes the change (a no-op when already there).
 template <class SessionT>
-class SessionTable final {
- public:
-  uint32_t insert(NvSurfaceToken owner, std::shared_ptr<SessionT> session) {
-    std::lock_guard<std::mutex> lock(mu_);
-    uint32_t id = next_id_++;
-    if (id == 0u) id = next_id_++;
-    while (sessions_.find(id) != sessions_.end()) {
-      id = next_id_++;
-      if (id == 0u) id = next_id_++;
-    }
-    session->session_id = id;
-    session->owner = owner;
-    sessions_.emplace(id, std::move(session));
-    return id;
-  }
+void transition_state(NvDirectEventSink sink, SessionT& s, nv::hybrid::VideoPlaybackState next) noexcept {
+  if (s.snapshot.state == next) return;
+  s.snapshot.state = next;
+  push_state(sink, s.owner, s.session_id, next);
+}
 
-  [[nodiscard]] std::shared_ptr<SessionT> find_any(uint32_t session_id) const {
-    if (session_id == 0u) return nullptr;
-    std::lock_guard<std::mutex> lock(mu_);
-    const auto it = sessions_.find(session_id);
-    return it != sessions_.end() ? it->second : nullptr;
-  }
+/// `NV_MOD_NOT_FOUND` message of every Video session lookup.
+inline constexpr char kSessionNotFound[] = "Video session not found";
 
-  [[nodiscard]] std::shared_ptr<SessionT> find_for_surface(NvSurfaceToken caller,
-                                                           uint32_t session_id) const {
-    auto s = find_any(session_id);
-    if (!s || !surface_matches(s->owner, caller)) return nullptr;
-    return s;
-  }
-
-  [[nodiscard]] std::shared_ptr<SessionT> take_for_surface(NvSurfaceToken caller,
-                                                           uint32_t session_id) {
-    if (session_id == 0u) return nullptr;
-    std::lock_guard<std::mutex> lock(mu_);
-    const auto it = sessions_.find(session_id);
-    if (it == sessions_.end() || !surface_matches(it->second->owner, caller)) return nullptr;
-    auto out = std::move(it->second);
-    sessions_.erase(it);
-    return out;
-  }
-
-  [[nodiscard]] std::vector<std::shared_ptr<SessionT>> take_by_surface(NvSurfaceToken surface) {
-    std::vector<std::shared_ptr<SessionT>> removed;
-    if (surface.surface_id == 0u) return removed;
-    std::lock_guard<std::mutex> lock(mu_);
-    for (auto it = sessions_.begin(); it != sessions_.end();) {
-      if (it->second->owner.surface_id == surface.surface_id &&
-          it->second->owner.reload_gen == surface.reload_gen) {
-        removed.push_back(std::move(it->second));
-        it = sessions_.erase(it);
-      } else {
-        ++it;
-      }
-    }
-    return removed;
-  }
-
-  [[nodiscard]] std::vector<std::shared_ptr<SessionT>> take_all() {
-    std::vector<std::shared_ptr<SessionT>> removed;
-    std::lock_guard<std::mutex> lock(mu_);
-    removed.reserve(sessions_.size());
-    for (auto& [_, s] : sessions_) removed.push_back(std::move(s));
-    sessions_.clear();
-    return removed;
-  }
-
-  [[nodiscard]] size_t count() const noexcept {
-    std::lock_guard<std::mutex> lock(mu_);
-    return sessions_.size();
-  }
-
- private:
-  mutable std::mutex mu_;
-  uint32_t next_id_ = 1u;
-  std::unordered_map<uint32_t, std::shared_ptr<SessionT>> sessions_;
-};
+/// Surface-scoped Video session registry.
+template <class SessionT>
+using SessionTable = nv::host::SessionTable<SessionT, kSessionNotFound>;
 
 }  // namespace nv::video_cxx

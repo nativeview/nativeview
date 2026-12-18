@@ -30,9 +30,6 @@ void update_session_video(const std::shared_ptr<WinVideoRegistry>& registry, uin
 void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
                          void* host_hwnd) noexcept;
 
-[[nodiscard]] size_t registry_session_count(
-    const std::shared_ptr<WinVideoRegistry>& registry) noexcept;
-
 /// Returns true iff `session_id` has an instantiated live COM `IMFPMediaPlayer` instance.
 [[nodiscard]] bool session_has_live_player(const std::shared_ptr<WinVideoRegistry>& registry,
                                            uint32_t session_id) noexcept;
@@ -50,6 +47,9 @@ class WinVideoHost final : public nv::hybrid::HybridVideoHost {
   [[nodiscard]] const std::shared_ptr<WinVideoRegistry>& registry() const noexcept {
     return registry_;
   }
+
+  /// Number of live sessions in this host\'s registry.
+  [[nodiscard]] size_t sessionCount() const noexcept;
 
   void set_event_sink(NvDirectEventSink sink) noexcept;
 

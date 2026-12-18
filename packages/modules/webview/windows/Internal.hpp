@@ -2,6 +2,7 @@
 // `Host.cpp` and `Handlers.cpp`.
 #pragma once
 
+#include <nv/host/utf16.hpp>
 #include <nv/webview/helpers.hpp>
 #include <nv/webview/windows/host.hpp>
 
@@ -42,18 +43,6 @@ namespace nv::webview_windows {
     return fn;
   }();
   return kFn;
-}
-
-[[nodiscard]] inline std::wstring utf8_to_wide(std::string_view s) {
-  if (s.empty() || s.size() > static_cast<size_t>(INT_MAX)) return {};
-  const int slen = static_cast<int>(s.size());
-  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, nullptr, 0);
-  if (needed <= 0) return {};
-  std::wstring out(static_cast<size_t>(needed), L'\0');
-  const int written = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, out.data(), needed);
-  if (written <= 0) return {};
-  out.resize(static_cast<size_t>(written));
-  return out;
 }
 
 [[nodiscard]] inline std::string wide_to_utf8(const wchar_t* ws) {
@@ -165,7 +154,7 @@ class WinWebViewRegistry : public std::enable_shared_from_this<WinWebViewRegistr
 
   void teardown_all() noexcept {
     evals_.close_all();
-    for (auto& s : sessions_.take_all()) teardown_session(s);
+    nv::host::SessionRegistryOps::teardown_all(*this);
   }
 
   nv::webview_cxx::SessionTable<WinWebViewSession> sessions_;

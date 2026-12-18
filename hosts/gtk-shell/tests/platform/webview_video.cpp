@@ -92,10 +92,10 @@ void test_gtk_webview_and_video_direct_ffi() {
           code = e.code();
         }
         NV_CHECK(code == NV_MOD_UNSUPPORTED);
-        NV_CHECK(nv::webview_gtk::registry_session_count(reg) == 0u);
+        NV_CHECK(host.sessionCount() == 0u);
       } else {
         const uint32_t sid = host.createSession(kSurfA, ok_cfg);
-        NV_CHECK(sid != 0u && nv::webview_gtk::registry_session_count(reg) == 1u);
+        NV_CHECK(sid != 0u && host.sessionCount() == 1u);
         int32_t wrong_surface = 0;
         try {
           host.closeSession(kSurfB, sid);
@@ -104,7 +104,7 @@ void test_gtk_webview_and_video_direct_ffi() {
         }
         NV_CHECK(wrong_surface == NV_MOD_NOT_FOUND);
         host.onSurfaceTeardown(kSurfA);
-        NV_CHECK(nv::webview_gtk::registry_session_count(reg) == 0u);
+        NV_CHECK(host.sessionCount() == 0u);
       }
     }
 
@@ -168,10 +168,10 @@ void test_gtk_webview_and_video_direct_ffi() {
           code = e.code();
         }
         NV_CHECK(code == NV_MOD_UNSUPPORTED);
-        NV_CHECK(nv::video_gtk::registry_session_count(reg) == 0u);
+        NV_CHECK(host.sessionCount() == 0u);
       } else {
         const uint32_t sid = host.createSession(kSurfA, ok_cfg);
-        NV_CHECK(sid != 0u && nv::video_gtk::registry_session_count(reg) == 1u);
+        NV_CHECK(sid != 0u && host.sessionCount() == 1u);
         int32_t wrong_surface = 0;
         try {
           host.closeSession(kSurfB, sid);
@@ -180,7 +180,7 @@ void test_gtk_webview_and_video_direct_ffi() {
         }
         NV_CHECK(wrong_surface == NV_MOD_NOT_FOUND);
         host.onSurfaceTeardown(kSurfA);
-        NV_CHECK(nv::video_gtk::registry_session_count(reg) == 0u);
+        NV_CHECK(host.sessionCount() == 0u);
       }
     }
   }
