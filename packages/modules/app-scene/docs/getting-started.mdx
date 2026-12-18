@@ -1,47 +1,134 @@
 ---
 title: "Getting Started"
-description: "Add nativeview-app-scene to your app or host, obtain a client, check runtime capabilities, subscribe to lifecycle events, and handle errors."
+description: "Install the AppScene SDK across all 6 languages, open and manage surfaces via AppSceneClient, and handle lifecycle events."
 order: 1
 ---
 
 # Getting Started
 
-This guide covers adding `nativeview-app-scene` to your crate, obtaining a client from either a UI component or a host runtime, subscribing to push events, and matching errors.
+This guide covers installing the AppScene SDK, opening and controlling surfaces across desktop, mobile, and Web hosts, and subscribing to lifecycle and display events.
 
 ## Installation
 
-<Steps>
-  <Step title="Add nativeview-app-scene to Cargo.toml">
-App crates and dynamically loaded UI libraries should use the default `spec` feature only. Enable the `native` feature exclusively in host binaries that link the OS platform core and [`HostAppScene`](testing-and-platforms#host-coordinator-hostappscene).
+<LangTabs>
 
-```toml
+```toml title="Cargo.toml" sdk=rust
 # In your app crate (default `spec` feature only):
 [dependencies]
-nativeview-app-scene = { workspace = true }
+nativeview-app-scene = "0.1"
 
 # In a native host binary that owns OS windows:
-[dependencies]
-nativeview-app-scene = { workspace = true, features = ["native"] }
+# nativeview-app-scene = { version = "0.1", features = ["native"] }
+#
+# In a wasm32 web host:
+# [target.'cfg(target_arch = "wasm32")'.dependencies]
+# nativeview-app-scene-web = "0.1"
 ```
-  </Step>
-  <Step title="Check target-specific web setup (optional)">
-When targeting `wasm32`, pair your web host with `nativeview-app-scene-web` (`WebAppScene`), which binds to `window.open`, Document Picture-in-Picture, DOM `[popover]`, and WebExtension popups.
 
-```toml
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-nativeview-app-scene-web = { workspace = true }
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/app-scene"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewAppSceneApple", package: "app-scene"),
+        ]
+    ),
+]
 ```
-  </Step>
-</Steps>
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/app-scene/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-app-scene-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_app_scene_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+target_link_libraries(my_app PRIVATE nv_host)
+target_include_directories(my_app PRIVATE ${NV_MODULES_DIR}/app-scene/cxx/include)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/app-scene": "^0.1.0",
+    "@nativeview/host": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quickstart: Opening and Controlling Surfaces
+
+Check host capabilities (`capabilities`), open a surface (`openSurface`), update its title or bounds, and close it with `closeSurface`.
+
+<LangTabs>
+
+```rust
+use std::sync::Arc;
+use nativeview_app_scene::{
+    AppSceneService, MemoryAppScene, SurfaceOpenSpec,
+};
+use nativeview_host_services::ServiceSlotsBuilder;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = Arc::new(MemoryAppScene::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set_value(AppSceneService::new(backend))
+        .build();
+
+    let scene = slots
+        .get::<AppSceneService>()
+        .expect("AppSceneService registered");
+
+    let caps = scene.capabilities()?;
+    assert!(caps.supports_multi_surface);
+
+    let sid = scene.open_surface(SurfaceOpenSpec::primary(
+        "main", "Workspace", 1200.0, 800.0,
+    ))?;
+    assert_ne!(sid, 0);
+    Ok(())
+}
+```
+
+```swift file=../examples/swift/Sources/AppSceneSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 <Callout kind="info" title="Keep the native feature out of app dylibs">
 Leaving `native` disabled on app crates avoids linking AppKit/UIKit into hot-reloaded UI libraries. Your app talks to the host through `DirectAppSceneClient` or `AppSceneService`.
 </Callout>
 
-## Obtaining a Client
+## Using `AppScene` in a `view!` Component
 
-<Tabs default="In a view! Component">
-  <Tab label="In a view! Component">
 Inside a `view!` component running under a Native View Engine host, obtain `DirectAppSceneClient` from `use_direct_host()` and subscribe to push events with `use_direct_event`:
 
 ```rust,ignore
@@ -81,39 +168,6 @@ pub fn Toolbar() -> impl View {
     }
 }
 ```
-  </Tab>
-  <Tab label="Via ServiceSlots">
-In-process hosts and tests register `AppSceneService` in `ServiceSlots` and retrieve it with zero serialization overhead:
-
-```rust
-use std::sync::Arc;
-use nativeview_app_scene::{
-    AppSceneService, MemoryAppScene, SurfaceOpenSpec,
-};
-use nativeview_host_services::ServiceSlotsBuilder;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = Arc::new(MemoryAppScene::new());
-    let slots = ServiceSlotsBuilder::new()
-        .set_value(AppSceneService::new(backend))
-        .build();
-
-    let scene = slots
-        .get::<AppSceneService>()
-        .expect("AppSceneService registered");
-
-    let caps = scene.capabilities()?;
-    assert!(caps.supports_multi_surface);
-
-    let sid = scene.open_surface(SurfaceOpenSpec::primary(
-        "main", "Workspace", 1200.0, 800.0,
-    ))?;
-    assert_ne!(sid, 0);
-    Ok(())
-}
-```
-  </Tab>
-</Tabs>
 
 ## Checking Runtime Capabilities
 
@@ -214,3 +268,5 @@ fn main() {
     assert_eq!(close_err, NvModStatus::InvalidArg);
 }
 ```
+
+</LangOnly>

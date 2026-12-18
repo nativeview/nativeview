@@ -30,7 +30,7 @@ pub mod ffi {
         /// Always-on-top Picture-in-Picture scene (Web, iOS, Android or a desktop floating window).
         PictureInPicture = 4,
         /// Popover attached to an anchor, such as a tray popover, an iPadOS popover or a Web
-        /// extension popup. Requires an `anchor_kind` other than `None`.
+        /// extension popup. Requires an `anchor_kind` other than `FlyoutAnchorKind::None`.
         AnchoredFlyout = 5,
         /// Modal sheet owned by a parent surface (macOS sheet, iOS sheet, Android bottom sheet).
         /// Requires a non-zero `parent_surface_id`.
@@ -325,10 +325,10 @@ pub mod ffi {
         /// Starting position and size in logical units, e.g. `x: 100.0, y: 80.0, width: 480.0,
         /// height: 320.0`. Width and height must be greater than `0`.
         pub initial_bounds: ScreenRect,
-        /// Smallest size the surface can have. `None` means no minimum. Must not exceed
+        /// Smallest size the surface can have. Omit for no minimum. Must not exceed
         /// `max_size`.
         pub min_size: Option<Size2f>,
-        /// Largest size the surface can have. `None` means no maximum.
+        /// Largest size the surface can have. Omit for no maximum.
         pub max_size: Option<Size2f>,
         /// Window option bits from `nativeview_interop::WindowFlags` (`RESIZABLE`, `DECORATED`,
         /// `ALWAYS_ON_TOP`, `MODAL`, ...). Unknown bits are rejected. `0` sets none of them.
@@ -369,7 +369,7 @@ pub mod ffi {
     pub struct FlyoutReanchorSpec {
         /// The flyout to move, as returned by `open_surface`. Must be non-zero.
         pub surface_id: u32,
-        /// New anchor type. `None` is rejected.
+        /// New anchor type. `FlyoutAnchorKind::None` is rejected.
         pub anchor_kind: FlyoutAnchorKind,
         /// Tray item id for a `StatusItem` anchor or target `surface_id` for a `SurfaceRect`
         /// anchor (both must be non-zero; passing `0` fails with `InvalidArg`), else `0`.
@@ -393,7 +393,7 @@ pub mod ffi {
         /// `AppPresence::Accessory`. Fires `presence_changed`.
         fn set_app_presence(&self, presence: AppPresence) -> Result<(), NvModStatus>;
         /// Sets the app badge (Dock, taskbar, launcher, Home Screen or extension icon) to `label`,
-        /// e.g. `Some("3")`. `None` clears it. At most 64 bytes, no control characters.
+        /// e.g. `"3"`. Omit (null/absent) to clear it. At most 64 bytes, no control characters.
         fn set_app_badge(&self, label: Option<String>) -> Result<(), NvModStatus>;
         /// Asks the app to quit.
         fn request_app_quit(&self) -> Result<(), NvModStatus>;
@@ -404,8 +404,8 @@ pub mod ffi {
         fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NvModStatus>;
         /// Opens the surface in `spec` if it is closed, or closes it if it is open; `spec` is
         /// treated as `singleton = true`. Repeated status-item clicks within a short time are
-        /// ignored. Returns `Some(surface_id)` if the surface was opened or shown, `None` if it
-        /// was closed or the click was ignored.
+        /// ignored. Returns the `surface_id` if the surface was opened or shown, or null/absent if
+        /// it was closed or the click was ignored.
         fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus>;
         /// Closes surface `surface_id`. With `force == false`, a surface opened with
         /// `hibernate_on_dismiss` is hidden; any other surface fires a `CloseRequested`

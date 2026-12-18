@@ -70,6 +70,7 @@ public final class AppSceneShowcaseController: ObservableObject {
     @Published public private(set) var events: [ShowcaseEventEntry] = []
 
     private let host: NvAppSceneAppleHost
+    private let client: AppSceneClient
     private let bridge: EventSinkBridge
     public let realizer: SurfaceRealizer
     private let surfaceToken = NvSurfaceToken(surface_id: ShowcasePresets.rootSurfaceId, reload_gen: 1)
@@ -83,6 +84,7 @@ public final class AppSceneShowcaseController: ObservableObject {
         self.bridge = bridge
         self.realizer = realizer
         self.host = NvAppSceneAppleHost(delegate: realizer)
+        self.client = AppSceneClient(provider: self.host, surface: self.surfaceToken)
 
         realizer.onUserCloseRequest = { [weak self] surfaceId in
             self?.closeSurface(surfaceId: surfaceId, force: false)
@@ -163,7 +165,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func refreshCapabilities() {
         do {
-            capabilities = try host.capabilities(surface: surfaceToken)
+            capabilities = try client.capabilities()
             lastError = nil
             statusMessage = "Loaded NvAppSceneAppleHost capabilities"
         } catch {
@@ -173,7 +175,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func refreshDisplays() {
         do {
-            displays = try host.listDisplays(surface: surfaceToken)
+            displays = try client.listDisplays()
             lastError = nil
             statusMessage = "Listed \(displays.count) display(s) via NSScreen"
         } catch {
@@ -183,7 +185,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func setPresence(_ next: AppPresence) {
         do {
-            try host.setAppPresence(surface: surfaceToken, presence: next)
+            try client.setAppPresence(next)
             presence = next
             refreshHostIntrospection()
             lastError = nil
@@ -196,7 +198,7 @@ public final class AppSceneShowcaseController: ObservableObject {
     public func applyBadge(_ label: String?) {
         let normalized: String? = (label?.isEmpty == true) ? nil : label
         do {
-            try host.setAppBadge(surface: surfaceToken, label: normalized)
+            try client.setAppBadge(normalized)
             activeBadge = normalized
             refreshHostIntrospection()
             lastError = nil
@@ -240,7 +242,7 @@ public final class AppSceneShowcaseController: ObservableObject {
     @discardableResult
     public func openSurface(_ spec: SurfaceOpenSpec) -> UInt32? {
         do {
-            let sid = try host.openSurface(surface: surfaceToken, spec: spec)
+            let sid = try client.openSurface(spec)
             let tracked = upsertTrackedSurface(surfaceId: sid, spec: spec)
             selectedSurfaceId = sid
             titleDraft = tracked.title
@@ -257,7 +259,7 @@ public final class AppSceneShowcaseController: ObservableObject {
     @discardableResult
     public func toggleSurface(_ spec: SurfaceOpenSpec) -> UInt32? {
         do {
-            let maybeId = try host.toggleSurface(surface: surfaceToken, spec: spec)
+            let maybeId = try client.toggleSurface(spec)
             if let sid = maybeId {
                 let tracked = upsertTrackedSurface(surfaceId: sid, spec: spec, singletonOverride: true)
                 selectedSurfaceId = sid
@@ -285,7 +287,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func focusSurface(_ surfaceId: UInt32) {
         do {
-            try host.focusSurface(surface: surfaceToken, surfaceId: surfaceId)
+            try client.focusSurface(surfaceId)
             selectedSurfaceId = surfaceId
             lastError = nil
             statusMessage = "Focused surface #\(surfaceId)"
@@ -296,7 +298,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func updateTitle(surfaceId: UInt32, title: String) {
         do {
-            try host.setSurfaceTitle(surface: surfaceToken, surfaceId: surfaceId, title: title)
+            try client.setSurfaceTitle(surfaceId: surfaceId, title: title)
             if let idx = surfaces.firstIndex(where: { $0.id == surfaceId }) {
                 surfaces[idx].title = title
             }
@@ -309,7 +311,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func updateBounds(surfaceId: UInt32, bounds: ScreenRect) {
         do {
-            try host.setSurfaceBounds(surface: surfaceToken, surfaceId: surfaceId, bounds: bounds)
+            try client.setSurfaceBounds(surfaceId: surfaceId, bounds: bounds)
             if let idx = surfaces.firstIndex(where: { $0.id == surfaceId }) {
                 surfaces[idx].bounds = bounds
             }
@@ -334,7 +336,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func setSurfaceState(surfaceId: UInt32, state: SceneState) {
         do {
-            try host.setSurfaceState(surface: surfaceToken, surfaceId: surfaceId, state: state)
+            try client.setSurfaceState(surfaceId: surfaceId, state: state)
             if let idx = surfaces.firstIndex(where: { $0.id == surfaceId }) {
                 surfaces[idx].state = state
             }
@@ -356,7 +358,7 @@ public final class AppSceneShowcaseController: ObservableObject {
             ? ScreenRect(x: 520, y: 24, width: 28, height: 24)
             : ScreenRect(x: 320, y: 24, width: 28, height: 24)
         do {
-            try host.reanchorFlyout(surface: surfaceToken, spec: ShowcasePresets.reanchorSpec(surfaceId: sid, anchor: rect))
+            try client.reanchorFlyout(ShowcasePresets.reanchorSpec(surfaceId: sid, anchor: rect))
             lastError = nil
             statusMessage = "Reanchored flyout #\(sid) to (\(Int(rect.x)), \(Int(rect.y)))"
         } catch {
@@ -366,7 +368,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func closeSurface(surfaceId: UInt32, force: Bool) {
         do {
-            try host.closeSurface(surface: surfaceToken, surfaceId: surfaceId, force: force)
+            try client.closeSurface(surfaceId: surfaceId, force: force)
             if let idx = surfaces.firstIndex(where: { $0.id == surfaceId }) {
                 if force {
                     surfaces.remove(at: idx)
@@ -389,7 +391,7 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public func respondCloseRequest(surfaceId: UInt32, allow: Bool) {
         do {
-            try host.respondCloseRequest(surface: surfaceToken, surfaceId: surfaceId, allow: allow)
+            try client.respondCloseRequest(surfaceId: surfaceId, allow: allow)
             if let idx = surfaces.firstIndex(where: { $0.id == surfaceId }) {
                 if allow {
                     surfaces.remove(at: idx)
@@ -415,53 +417,52 @@ public final class AppSceneShowcaseController: ObservableObject {
             case .emptySurfaceKey:
                 var spec = ShowcasePresets.secondarySpec(key: "", singleton: false)
                 spec.surfaceKey = ""
-                _ = try host.openSurface(surface: surfaceToken, spec: spec)
+                _ = try client.openSurface(spec)
             case .oversizedSurfaceKey:
                 let key = String(repeating: "k", count: Int(nv_app_scene_max_surface_key_bytes()) + 1)
-                _ = try host.openSurface(surface: surfaceToken, spec: ShowcasePresets.secondarySpec(key: key, singleton: false))
+                _ = try client.openSurface(ShowcasePresets.secondarySpec(key: key, singleton: false))
             case .controlCharSurfaceKey:
-                _ = try host.openSurface(surface: surfaceToken, spec: ShowcasePresets.secondarySpec(key: "bad\u{07}key", singleton: false))
+                _ = try client.openSurface(ShowcasePresets.secondarySpec(key: "bad\u{07}key", singleton: false))
             case .oversizedTitle:
                 let title = String(repeating: "t", count: Int(nv_app_scene_max_window_title_bytes()) + 1)
-                _ = try host.openSurface(surface: surfaceToken, spec: ShowcasePresets.secondarySpec(key: "probe-title", title: title, singleton: false))
+                _ = try client.openSurface(ShowcasePresets.secondarySpec(key: "probe-title", title: title, singleton: false))
             case .nulTitle:
-                _ = try host.openSurface(surface: surfaceToken, spec: ShowcasePresets.secondarySpec(key: "probe-nul", title: "a\0b", singleton: false))
+                _ = try client.openSurface(ShowcasePresets.secondarySpec(key: "probe-nul", title: "a\0b", singleton: false))
             case .unknownWindowFlags:
                 var spec = ShowcasePresets.secondarySpec(key: "probe-flags", singleton: false)
                 spec.flags = 1 << 16
-                _ = try host.openSurface(surface: surfaceToken, spec: spec)
+                _ = try client.openSurface(spec)
             case .zeroWidthBounds:
                 var spec = ShowcasePresets.secondarySpec(key: "probe-zero", singleton: false)
                 spec.initialBounds.width = 0
-                _ = try host.openSurface(surface: surfaceToken, spec: spec)
+                _ = try client.openSurface(spec)
             case .nanBounds:
                 var spec = ShowcasePresets.secondarySpec(key: "probe-nan", singleton: false)
                 spec.initialBounds.x = .nan
-                _ = try host.openSurface(surface: surfaceToken, spec: spec)
+                _ = try client.openSurface(spec)
             case .minExceedsMaxSize:
                 var spec = ShowcasePresets.secondarySpec(key: "probe-minmax", singleton: false)
                 spec.minSize = Size2f(width: 500, height: 400)
                 spec.maxSize = Size2f(width: 300, height: 300)
-                _ = try host.openSurface(surface: surfaceToken, spec: spec)
+                _ = try client.openSurface(spec)
             case .sheetMissingParent:
-                _ = try host.openSurface(surface: surfaceToken, spec: ShowcasePresets.sheetSpec(parentSurfaceId: 0, key: "probe-sheet"))
+                _ = try client.openSurface(ShowcasePresets.sheetSpec(parentSurfaceId: 0, key: "probe-sheet"))
             case .flyoutMissingAnchor:
                 var spec = ShowcasePresets.flyoutSpec(key: "probe-flyout")
                 spec.anchorKind = .none
-                _ = try host.openSurface(surface: surfaceToken, spec: spec)
+                _ = try client.openSurface(spec)
             case .oversizedAppBadge:
                 let badge = String(repeating: "9", count: Int(nv_app_scene_max_app_badge_bytes()) + 1)
-                try host.setAppBadge(surface: surfaceToken, label: badge)
+                try client.setAppBadge(badge)
             case .controlCharAppBadge:
-                try host.setAppBadge(surface: surfaceToken, label: "1\u{07}")
+                try client.setAppBadge("1\u{07}")
             case .zeroSurfaceIdFocus:
-                try host.focusSurface(surface: surfaceToken, surfaceId: 0)
+                try client.focusSurface(0)
             case .zeroSurfaceIdTitle:
-                try host.setSurfaceTitle(surface: surfaceToken, surfaceId: 0, title: "Title")
+                try client.setSurfaceTitle(surfaceId: 0, title: "Title")
             case .reanchorNoneAnchor:
-                try host.reanchorFlyout(
-                    surface: surfaceToken,
-                    spec: FlyoutReanchorSpec(surfaceId: 2, anchorKind: .none, anchorId: 0, anchorRect: nil, preferredEdge: .auto)
+                try client.reanchorFlyout(
+                    FlyoutReanchorSpec(surfaceId: 2, anchorKind: .none, anchorId: 0, anchorRect: nil, preferredEdge: .auto)
                 )
             }
             lastError = "Probe \(probe.label) unexpectedly succeeded"
@@ -511,14 +512,14 @@ public final class AppSceneShowcaseController: ObservableObject {
     public func shutdown() {
         bridge.setHandler(nil)
         for surface in surfaces {
-            try? host.closeSurface(surface: surfaceToken, surfaceId: surface.id, force: true)
+            try? client.closeSurface(surfaceId: surface.id, force: true)
         }
         realizer.onUserCloseRequest = nil
         realizer.onPopoverClosed = nil
         realizer.teardownAll()
         host.setDelegate(nil)
-        try? host.setAppBadge(surface: surfaceToken, label: nil)
-        try? host.setAppPresence(surface: surfaceToken, presence: .standard)
+        try? client.setAppBadge(nil)
+        try? client.setAppPresence(.standard)
         surfaces.removeAll()
         selectedSurfaceId = nil
         activeBadge = nil

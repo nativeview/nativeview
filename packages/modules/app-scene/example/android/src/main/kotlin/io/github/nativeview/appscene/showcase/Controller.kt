@@ -6,6 +6,7 @@ import io.github.nativeview.appscene.AndroidAppSceneHost
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.AppSceneCapabilities
+import io.github.nativeview.hybrid.AppSceneClient
 import io.github.nativeview.hybrid.DisplayInfo
 import io.github.nativeview.hybrid.SceneState
 import io.github.nativeview.hybrid.ScreenRect
@@ -33,6 +34,7 @@ class ShowcaseController(
     private var disposed = false
 
     val host: AndroidAppSceneHost
+    val client: AppSceneClient
 
     private var _onChanged: (() -> Unit)? = null
     var onChanged: (() -> Unit)?
@@ -103,13 +105,14 @@ class ShowcaseController(
             lifecycleEmitter = { _, surfaceId, kind -> onHostLifecycle(surfaceId, kind) },
             stateEmitter = { _, surfaceId, state -> onHostState(surfaceId, state) },
         )
+        client = AppSceneClient(host, SURFACE_TOKEN)
         refreshCapabilitiesAndDisplays()
     }
 
     fun refreshCapabilitiesAndDisplays() {
         try {
-            val caps = host.capabilities(SURFACE_TOKEN)
-            val disp = host.listDisplays(SURFACE_TOKEN)
+            val caps = client.capabilities()
+            val disp = client.listDisplays()
             synchronized(stateLock) {
                 _capabilities = caps
                 _displays = disp
@@ -132,7 +135,7 @@ class ShowcaseController(
 
     fun setAppPresence(presence: AppPresence): Boolean {
         return try {
-            host.setAppPresence(SURFACE_TOKEN, presence)
+            client.setAppPresence(presence)
             synchronized(stateLock) {
                 _lastError = null
                 _lastErrorStatus = null
@@ -150,7 +153,7 @@ class ShowcaseController(
     fun setAppBadge(label: String?): Boolean {
         val normalized = if (label.isNullOrEmpty()) null else label
         return try {
-            host.setAppBadge(SURFACE_TOKEN, normalized)
+            client.setAppBadge(normalized)
             synchronized(stateLock) {
                 _lastError = null
                 _lastErrorStatus = null
@@ -191,7 +194,7 @@ class ShowcaseController(
 
     fun openSurface(spec: SurfaceOpenSpec): Int? {
         return try {
-            val sid = host.openSurface(SURFACE_TOKEN, spec)
+            val sid = client.openSurface(spec)
             synchronized(stateLock) {
                 upsertTrackedSurfaceLocked(sid, spec)
                 _selectedSurfaceId = sid
@@ -213,7 +216,7 @@ class ShowcaseController(
 
     fun toggleSurface(spec: SurfaceOpenSpec): Int? {
         return try {
-            val sid = host.toggleSurface(SURFACE_TOKEN, spec)
+            val sid = client.toggleSurface(spec)
             synchronized(stateLock) {
                 if (sid != null) {
                     upsertTrackedSurfaceLocked(sid, spec)
@@ -237,7 +240,7 @@ class ShowcaseController(
 
     fun focusSurface(surfaceId: Int): Boolean {
         return try {
-            host.focusSurface(SURFACE_TOKEN, surfaceId)
+            client.focusSurface(surfaceId)
             synchronized(stateLock) {
                 _selectedSurfaceId = surfaceId
                 _lastError = null
@@ -255,7 +258,7 @@ class ShowcaseController(
 
     fun setSurfaceTitle(surfaceId: Int, title: String): Boolean {
         return try {
-            host.setSurfaceTitle(SURFACE_TOKEN, surfaceId, title)
+            client.setSurfaceTitle(surfaceId, title)
             synchronized(stateLock) {
                 _surfaces[surfaceId]?.let { _surfaces[surfaceId] = it.copy(title = title) }
                 _lastError = null
@@ -282,7 +285,7 @@ class ShowcaseController(
 
     fun setSurfaceBounds(surfaceId: Int, bounds: ScreenRect): Boolean {
         return try {
-            host.setSurfaceBounds(SURFACE_TOKEN, surfaceId, bounds)
+            client.setSurfaceBounds(surfaceId, bounds)
             synchronized(stateLock) {
                 _surfaces[surfaceId]?.let { _surfaces[surfaceId] = it.copy(bounds = bounds) }
                 _lastError = null
@@ -304,7 +307,7 @@ class ShowcaseController(
 
     fun setSurfaceState(surfaceId: Int, state: SceneState): Boolean {
         return try {
-            host.setSurfaceState(SURFACE_TOKEN, surfaceId, state)
+            client.setSurfaceState(surfaceId, state)
             synchronized(stateLock) {
                 _surfaces[surfaceId]?.let { _surfaces[surfaceId] = it.copy(state = state) }
                 _lastError = null
@@ -325,7 +328,7 @@ class ShowcaseController(
             log.record("closeSurface", "sid=$surfaceId force=$force", "REQ")
         }
         return try {
-            host.closeSurface(SURFACE_TOKEN, surfaceId, force)
+            client.closeSurface(surfaceId, force)
             synchronized(stateLock) {
                 _lastError = null
                 _lastErrorStatus = null
@@ -350,7 +353,7 @@ class ShowcaseController(
 
     fun respondCloseRequest(surfaceId: Int, allow: Boolean): Boolean {
         return try {
-            host.respondCloseRequest(SURFACE_TOKEN, surfaceId, allow)
+            client.respondCloseRequest(surfaceId, allow)
             synchronized(stateLock) {
                 if (!allow) {
                     _surfaces[surfaceId]?.let { _surfaces[surfaceId] = it.copy(closePending = false) }
@@ -370,7 +373,7 @@ class ShowcaseController(
 
     fun runValidationProbe(probe: ValidationProbe): Int {
         return try {
-            probe.invoke(host, SURFACE_TOKEN)
+            probe.invoke(client)
             synchronized(stateLock) {
                 _lastErrorStatus = WireCodec.ModStatus.OK.code
                 _lastError = "Probe ${probe.label} unexpectedly succeeded"

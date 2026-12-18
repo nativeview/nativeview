@@ -1,6 +1,6 @@
 package io.github.nativeview.appscene.showcase
 
-import io.github.nativeview.appscene.AndroidAppSceneHost
+import io.github.nativeview.hybrid.AppSceneClient
 import io.github.nativeview.hybrid.DismissPolicy
 import io.github.nativeview.hybrid.FlyoutAnchorKind
 import io.github.nativeview.hybrid.FlyoutEdge
@@ -43,53 +43,43 @@ enum class ValidationProbe(val label: String) {
     INVALID_SET_BOUNDS("Invalid bounds"),
     REANCHOR_NONE("Reanchor None");
 
-    fun invoke(host: AndroidAppSceneHost, surfaceToken: Long) {
+    fun invoke(client: AppSceneClient) {
         when (this) {
-            EMPTY_KEY -> host.openSurface(surfaceToken, ShowcasePresets.primarySpec(key = ""))
-            OVERSIZED_KEY -> host.openSurface(
-                surfaceToken,
+            EMPTY_KEY -> client.openSurface(ShowcasePresets.primarySpec(key = ""))
+            OVERSIZED_KEY -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "k".repeat(NvAppSceneSurfacePolicy.MAX_SURFACE_KEY_BYTES + 1)),
             )
-            CONTROL_CHAR_KEY -> host.openSurface(
-                surfaceToken,
+            CONTROL_CHAR_KEY -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "bad\u0007key"),
             )
-            OVERSIZED_TITLE -> host.openSurface(
-                surfaceToken,
+            OVERSIZED_TITLE -> client.openSurface(
                 ShowcasePresets.primarySpec(
                     key = "probe-title",
                     title = "t".repeat(NvAppSceneSurfacePolicy.MAX_WINDOW_TITLE_BYTES + 1),
                 ),
             )
-            NUL_TITLE -> host.openSurface(
-                surfaceToken,
+            NUL_TITLE -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "probe-nul", title = "a\u0000b"),
             )
-            UNKNOWN_FLAGS -> host.openSurface(
-                surfaceToken,
+            UNKNOWN_FLAGS -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "probe-flags").copy(flags = 1 shl 16),
             )
-            ZERO_WIDTH_BOUNDS -> host.openSurface(
-                surfaceToken,
+            ZERO_WIDTH_BOUNDS -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "probe-zero").copy(initialBounds = ScreenRect(0f, 0f, 0f, 200f)),
             )
-            NAN_BOUNDS -> host.openSurface(
-                surfaceToken,
+            NAN_BOUNDS -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "probe-nan").copy(initialBounds = ScreenRect(Float.NaN, 0f, 200f, 200f)),
             )
-            MIN_EXCEEDS_MAX -> host.openSurface(
-                surfaceToken,
+            MIN_EXCEEDS_MAX -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "probe-minmax").copy(
                     minSize = Size2f(500f, 400f),
                     maxSize = Size2f(300f, 300f),
                 ),
             )
-            SHEET_NO_PARENT -> host.openSurface(
-                surfaceToken,
+            SHEET_NO_PARENT -> client.openSurface(
                 ShowcasePresets.sheetSpec(parentSurfaceId = 0, key = "probe-sheet"),
             )
-            FLYOUT_NO_ANCHOR -> host.openSurface(
-                surfaceToken,
+            FLYOUT_NO_ANCHOR -> client.openSurface(
                 SurfaceOpenSpec(
                     surfaceKey = "probe-flyout",
                     role = SurfaceRole.AnchoredFlyout,
@@ -98,22 +88,19 @@ enum class ValidationProbe(val label: String) {
                     anchorKind = FlyoutAnchorKind.None,
                 ),
             )
-            OVERSIZED_BADGE -> host.setAppBadge(
-                surfaceToken,
+            OVERSIZED_BADGE -> client.setAppBadge(
                 "9".repeat(NvAppSceneSurfacePolicy.MAX_APP_BADGE_BYTES + 1),
             )
-            CONTROL_CHAR_BADGE -> host.setAppBadge(surfaceToken, "1\u0007")
-            OVERSIZED_PROPS -> host.openSurface(
-                surfaceToken,
+            CONTROL_CHAR_BADGE -> client.setAppBadge("1\u0007")
+            OVERSIZED_PROPS -> client.openSurface(
                 ShowcasePresets.primarySpec(key = "probe-props").copy(
                     initialProps = ByteArray(NvAppSceneSurfacePolicy.MAX_INITIAL_PROPS_BYTES + 1),
                 ),
             )
-            ZERO_ID_FOCUS -> host.focusSurface(surfaceToken, 0)
-            ZERO_ID_TITLE -> host.setSurfaceTitle(surfaceToken, 0, "Title")
-            INVALID_SET_BOUNDS -> host.setSurfaceBounds(surfaceToken, 1, ScreenRect(0f, 0f, 0f, 100f))
-            REANCHOR_NONE -> host.reanchorFlyout(
-                surfaceToken,
+            ZERO_ID_FOCUS -> client.focusSurface(0)
+            ZERO_ID_TITLE -> client.setSurfaceTitle(0, "Title")
+            INVALID_SET_BOUNDS -> client.setSurfaceBounds(1, ScreenRect(0f, 0f, 0f, 100f))
+            REANCHOR_NONE -> client.reanchorFlyout(
                 FlyoutReanchorSpec(
                     surfaceId = 1,
                     anchorKind = FlyoutAnchorKind.None,
