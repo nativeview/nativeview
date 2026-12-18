@@ -303,6 +303,7 @@ pub const KNOWN_UTILITIES: &[&str] = &[
     "cursor-grab",
     "cursor-grabbing",
     "pointer-events-none",
+    "hit-outset-2",
     "pointer-events-auto",
     "touch-auto",
     "touch-none",

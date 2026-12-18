@@ -216,6 +216,10 @@ pub(crate) fn classify_state_rules(
             || pv.has_table::<Scroll>()
             || pv.get_prop(Interaction::POINTER_EVENTS).is_some()
             || pv.get_prop(Interaction::CAPTURES_TEXT_KEYS).is_some()
+            || pv.get_prop(Interaction::HIT_OUTSET_TOP).is_some()
+            || pv.get_prop(Interaction::HIT_OUTSET_RIGHT).is_some()
+            || pv.get_prop(Interaction::HIT_OUTSET_BOTTOM).is_some()
+            || pv.get_prop(Interaction::HIT_OUTSET_LEFT).is_some()
         {
             fx.stacking = true;
         }

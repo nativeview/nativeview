@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use nativeview_abi::NodeId;
 use nativeview_store::{NodeStore, NvTable, Rgba, MAX_TREE_DEPTH};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, AriaTriState, DebugId, Interaction, TextContent, Typography, Visual,
+    Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, TextContent, Typography,
+    Visual,
 };
 
 use super::agent::DevToolsContext;
@@ -19,6 +20,30 @@ use super::diagnostics::{A11yAuditSnapshot, A11yIssueWire, A11yNodeWire, A11ySev
 const MIN_TARGET_EXTENT_PT: f32 = 24.0;
 const MIN_CONTRAST_NORMAL: f32 = 4.5;
 const MIN_CONTRAST_LARGE: f32 = 3.0;
+
+/// The `SMALL_TOUCH_TARGET` message for a `w x h` box grown by `outset`, or `None` when the
+/// effective hit area meets the minimum. Suggests the smallest uniform `hit_outset` that does.
+fn small_target_message(w: f32, h: f32, outset: HitOutset) -> Option<String> {
+    let hit_w = w + f32::from(outset.left) + f32::from(outset.right);
+    let hit_h = h + f32::from(outset.top) + f32::from(outset.bottom);
+    if hit_w >= MIN_TARGET_EXTENT_PT && hit_h >= MIN_TARGET_EXTENT_PT {
+        return None;
+    }
+    let min = MIN_TARGET_EXTENT_PT as u32;
+    let short = (MIN_TARGET_EXTENT_PT - w.min(h)).max(0.0);
+    let need = (short / 2.0).ceil() as u32;
+    let size = if outset.is_zero() {
+        format!("{w:.0}×{h:.0}pt")
+    } else {
+        format!("{w:.0}×{h:.0}pt with a {hit_w:.0}×{hit_h:.0}pt hit area")
+    };
+    // The utility class scale is 4px per step: round up to the next class that covers `need`.
+    let class = need.div_ceil(4);
+    Some(format!(
+        "interactive target is {size} (minimum {min}×{min}pt); grow its hit area without \
+         changing layout with `.hit_outset({need}.0)` or `hit-outset-{class}`"
+    ))
+}
 
 /// Builds a semantic Accessibility tree projection and runs automated WCAG checks against `store`.
 pub(crate) fn compute_a11y_audit(store: &NodeStore, ctx: &DevToolsContext<'_>) -> A11yAuditSnapshot {
@@ -153,22 +178,20 @@ fn walk_a11y(
             });
         }
 
-        // Check 3: Small touch target (< 24x24 pt) on interactive controls.
+        // Check 3: Small pointer target (< 24x24 pt) on interactive controls, counting the hit
+        // area a `hit_outset` adds around the box.
         if interactive
             && !disabled
             && let Some(r) = rect
             && r.width > 0.0
             && r.height > 0.0
-            && (r.width < MIN_TARGET_EXTENT_PT || r.height < MIN_TARGET_EXTENT_PT)
+            && let Some(message) = small_target_message(r.width, r.height, HitOutset::read(store, id))
         {
             issues.push(A11yIssueWire {
                 node_id: id.raw(),
                 severity: A11ySeverity::Warning,
                 code: "SMALL_TOUCH_TARGET".to_owned(),
-                message: format!(
-                    "interactive target is {:.0}×{:.0}pt (minimum {}×{}pt)",
-                    r.width, r.height, MIN_TARGET_EXTENT_PT as u32, MIN_TARGET_EXTENT_PT as u32
-                ),
+                message,
             });
         }
 
@@ -556,7 +579,13 @@ mod tests {
 
         let audit = compute_a11y_audit(&store, &ctx);
         assert!(audit.issues.iter().any(|i| i.node_id == btn_id.raw() && i.code == "MISSING_NAME"));
-        assert!(audit.issues.iter().any(|i| i.node_id == btn_id.raw() && i.code == "SMALL_TOUCH_TARGET"));
+        let small = audit
+            .issues
+            .iter()
+            .find(|i| i.node_id == btn_id.raw() && i.code == "SMALL_TOUCH_TARGET")
+            .expect("16x16 button is too small");
+        assert!(small.message.contains("16×16pt"), "{}", small.message);
+        assert!(small.message.contains("`.hit_outset(4.0)` or `hit-outset-1`"), "{}", small.message);
         assert!(audit.issues.iter().any(|i| i.node_id == h3_id.raw() && i.code == "HEADING_SKIP"));
         assert!(audit.issues.iter().any(|i| i.node_id == txt_id.raw() && i.code == "LOW_CONTRAST"));
         assert!(audit.error_count >= 2);
@@ -569,5 +598,19 @@ mod tests {
         };
         let audit = compute_a11y_audit(&store, &dark_background);
         assert!(!audit.issues.iter().any(|i| i.node_id == txt_id.raw() && i.code == "LOW_CONTRAST"));
+    }
+
+    #[test]
+    fn small_target_counts_the_hit_outset_and_suggests_one() {
+        assert_eq!(small_target_message(24.0, 24.0, HitOutset::ZERO), None);
+        assert_eq!(small_target_message(16.0, 16.0, HitOutset::all(4.0)), None);
+        assert_eq!(small_target_message(16.0, 40.0, HitOutset::xy(4.0, 0.0)), None);
+        let partial = small_target_message(16.0, 16.0, HitOutset::all(2.0)).expect("still small");
+        assert!(partial.contains("16×16pt with a 20×20pt hit area"), "{partial}");
+        assert!(partial.contains("`.hit_outset(4.0)` or `hit-outset-1`"), "{partial}");
+        let tiny = small_target_message(10.0, 30.0, HitOutset::ZERO).expect("narrow");
+        assert!(tiny.contains("`.hit_outset(7.0)` or `hit-outset-2`"), "{tiny}");
+        // A one-sided outset that leaves the other axis short still reports.
+        assert!(small_target_message(16.0, 16.0, HitOutset::xy(4.0, 0.0)).is_some());
     }
 }

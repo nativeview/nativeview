@@ -231,6 +231,14 @@ pub enum UtilityDecl {
     PointerEvents(bool),
     /// Touch gesture action (`touch-*`).
     TouchAction(TouchActionKind),
+    /// Pointer hit area grown past the box without changing layout (`hit-outset-*`,
+    /// `hit-outset-x-*`, `hit-outset-y-*`), in logical px.
+    HitOutset {
+        /// Sides: `Both` (all four), `X` (left/right) or `Y` (top/bottom).
+        axis: Axis2D,
+        /// Outset in logical px (`hit-outset-2` -> `8.0`, `hit-outset-px` -> `1.0`).
+        px: f32,
+    },
     /// 2D scale transform (`scale-*`, `scale-x-*`, `scale-y-*`, `-scale-*`).
     Scale {
         /// Target axis (`Both`, `X`, or `Y`).

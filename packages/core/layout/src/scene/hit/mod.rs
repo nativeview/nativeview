@@ -13,7 +13,9 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
+mod chain;
 pub(crate) mod helpers;
+mod outset;
 mod overrides;
 mod walk;
 
@@ -24,10 +26,12 @@ pub use overrides::{
 pub(crate) use helpers::HitScratch;
 use helpers::{HitScratchGuard, bubble_dom_ancestors};
 use overrides::HitStackingOverrides;
+pub(crate) use outset::{HIT_OUTSET_WORDS, scene_has_hit_outsets};
+use outset::hit_pads_of;
 use walk::PlanHitWalk;
 use super::scroll::extent::intersects_clip;
 use super::stacking::{
-    BAND_CULL_MIN_ITEMS, ItemOutsetPads, ItemPaintPhase, SceneStackingStyleSource, StackingPlan,
+    BAND_CULL_MIN_ITEMS, ItemPaintPhase, SceneStackingStyleSource, StackingPlan,
     store_has_state_rules, store_stacking_epoch, visible_item_band,
 };
 use super::{LaidOutScene, StackingOverrideState};
@@ -137,6 +141,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().effective_transform(store, id)
     }
 
+    /// Whether any node of `store` has a base or rule-patched hit outset (O(1) steady state). A
+    /// caller-supplied paint plan ([`Self::hit_test_with_plan`]) pads its bands for paint only, so
+    /// with outsets it must hit-test on the scene's own plan instead.
+    #[inline]
+    pub fn has_hit_outsets(&self, store: &NodeStore) -> bool {
+        scene_has_hit_outsets(self, store)
+    }
+
     /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table.
     #[inline]
     pub fn is_event_target(store: &NodeStore, id: NodeId) -> bool {
@@ -234,7 +246,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             plan.build_scope_bands(
                 BAND_CULL_MIN_ITEMS,
                 |id| self.layout.layout_of(id),
-                |_| ItemOutsetPads::ZERO,
+                hit_pads_of(self, store),
             );
             self.stacking_bands_epoch.set(self.layout_epoch);
         }
@@ -459,7 +471,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         ov: impl HitOverrides,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let walk = PlanHitWalk { scene: self, store, plan, ov };
+        let walk = PlanHitWalk { scene: self, store, plan, ov, outsets: scene_has_hit_outsets(self, store) };
         for tl in plan.top_layers.iter().rev() {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
                 let stop_at = (!tl.is_promoted).then_some(tl.node_id);
@@ -536,7 +548,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             plan.build_scope_bands(
                 BAND_CULL_MIN_ITEMS,
                 |id| self.layout.layout_of(id),
-                |_| ItemOutsetPads::ZERO,
+                hit_pads_of(self, store),
             );
             self.stacking_bands_epoch.set(self.layout_epoch);
         }

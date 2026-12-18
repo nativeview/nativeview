@@ -364,10 +364,23 @@ fn emit_row_patch_decls(
         }
     }
 
-    if t.has_i && prop_written(t.im, Interaction::CURSOR) {
-        out.push_str("cursor:");
-        out.push_str(Interaction::CURSOR.get(t.iw).keyword());
-        out.push(';');
+    if t.has_i {
+        if prop_written(t.im, Interaction::CURSOR) {
+            out.push_str("cursor:");
+            out.push_str(Interaction::CURSOR.get(t.iw).keyword());
+            out.push(';');
+        }
+        crate::css::paint::write_hit_outset_vars(
+            prop_written(t.im, Interaction::HIT_OUTSET_TOP)
+                .then(|| Interaction::HIT_OUTSET_TOP.get(t.iw)),
+            prop_written(t.im, Interaction::HIT_OUTSET_RIGHT)
+                .then(|| Interaction::HIT_OUTSET_RIGHT.get(t.iw)),
+            prop_written(t.im, Interaction::HIT_OUTSET_BOTTOM)
+                .then(|| Interaction::HIT_OUTSET_BOTTOM.get(t.iw)),
+            prop_written(t.im, Interaction::HIT_OUTSET_LEFT)
+                .then(|| Interaction::HIT_OUTSET_LEFT.get(t.iw)),
+            out,
+        );
     }
 }
 

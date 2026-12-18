@@ -107,6 +107,11 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(button.nv){background:none;border:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
     ":where(button.nv:disabled,.nv[aria-disabled=\"true\"]){cursor:not-allowed}",
     ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}",
+    // Hit outset (`Interaction::hit_outset_*`): an invisible, unpainted `::before` ring grown by the
+    // four `--nv-ho*` sides (`:not(.nv-mk)` avoids list-marker `::before`). A static node becomes
+    // `position: relative` to anchor it.
+    ":where(.nv-ho){position:relative}",
+    ":where(.nv-ho:not(.nv-mk))::before{content:\"\";position:absolute;top:calc(-1*var(--nv-hot,0px));right:calc(-1*var(--nv-hor,0px));bottom:calc(-1*var(--nv-hob,0px));left:calc(-1*var(--nv-hol,0px))}",
     // Overlays are their own surfaces on native hosts: text wrapping does not follow the anchor's
     // DOM parent (a hover card inside a code block's `<pre>` must still wrap).
     ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",

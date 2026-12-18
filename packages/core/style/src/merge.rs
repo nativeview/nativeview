@@ -250,6 +250,7 @@ impl TypedStyle {
         }
         if let Some(v) = other_ex.capture_mode { dst.capture_mode = Some(v); }
         if let Some(v) = other_ex.touch_action { dst.touch_action = Some(v); }
+        if let Some(v) = other_ex.hit_outset { dst.hit_outset = Some(v); }
         if let Some(v) = other_ex.is_group { dst.is_group = Some(v); }
         if let Some(v) = other_ex.isolation { dst.isolation = Some(v); }
         merge_arc_rules(&mut dst.responsive, &other_ex.responsive);

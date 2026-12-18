@@ -150,6 +150,7 @@ pub use override_mask::{
     OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
     OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_HIT_OUTSET,
     OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_LAYOUT_EXTRA_BITS,
     OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH,
     OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
@@ -175,7 +176,7 @@ use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FlexWrap, FontStyle, Isolation, Overflow, OverflowWrap, PointerEvents, TextAlign,
-    TextDecoration, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
+    TextDecoration, TextTransform, TouchAction, UserSelect, HitOutset, Visibility, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -511,6 +512,12 @@ impl TypedStyle {
     #[inline]
     pub fn is_group_value(&self) -> Option<bool> {
         self.extra.as_deref().and_then(|e| e.is_group)
+    }
+
+    /// Read-only view of `hit_outset` when set.
+    #[inline]
+    pub fn hit_outset_value(&self) -> Option<HitOutset> {
+        self.extra.as_deref().and_then(|e| e.hit_outset)
     }
 
     /// Read-only view of `touch_action` when set.

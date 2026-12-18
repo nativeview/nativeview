@@ -2,7 +2,7 @@
 //! masking, zero-clone `Option<&R>` resource setters, and separate initial vs diff paths so
 //! static-only bundles never link diff comparisons or unused rule/grid lowering.
 
-mod extras;
+pub(crate) mod extras;
 mod hooks;
 
 use nativeview_store::{Length, NodeId, Rgba, Transaction};

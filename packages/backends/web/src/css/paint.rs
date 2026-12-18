@@ -8,7 +8,7 @@ use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes,
     BoxShadows, ColorSchemeHint, CornerCurve,
-    Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
+    HitOutset, Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
     OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
     TextContent, Transform, Typography, Visibility, Visual, WhiteSpace,
     WordBreak, resolve_inherited_text_overflow,
@@ -530,10 +530,42 @@ pub fn write_compositor_css(store: &NodeStore, id: NodeId, out: &mut String) {
     }
 }
 
-/// `Interaction` inline CSS shared by the DOM and SSR paths: `pointer-events` and `touch-action`
-/// (the browser runs the gesture arena on the Web).
+/// Class of a node with a hit outset: the base layer ([`super::NV_BASE_RESET_CSS`]) draws its
+/// invisible `::before` hit ring from the `--nv-ho*` sides.
+pub(crate) const HIT_OUTSET_CLASS: &str = " nv-ho";
+
+/// Appends the `--nv-hot`/`--nv-hor`/`--nv-hob`/`--nv-hol` CSS custom properties for each present
+/// side (shared by base `Interaction` rows and state/`@media`/`@container` patches).
+#[inline]
+pub(crate) fn write_hit_outset_vars(
+    top: Option<u8>,
+    right: Option<u8>,
+    bottom: Option<u8>,
+    left: Option<u8>,
+    out: &mut String,
+) {
+    for (var, side) in [
+        ("--nv-hot:", top),
+        ("--nv-hor:", right),
+        ("--nv-hob:", bottom),
+        ("--nv-hol:", left),
+    ] {
+        if let Some(px) = side {
+            out.push_str(var);
+            write_u64(out, u64::from(px));
+            out.push_str("px;");
+        }
+    }
+}
+
+/// `Interaction` inline CSS shared by the DOM and SSR paths: `pointer-events`, `touch-action`
+/// (the browser runs the gesture arena on the Web) and the hit-outset ring sides.
 #[inline]
 pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
+    let o = HitOutset::of(inter);
+    if !o.is_zero() {
+        write_hit_outset_vars(Some(o.top), Some(o.right), Some(o.bottom), Some(o.left), out);
+    }
     match inter.pointer_events() {
         None => {}
         Some(PointerEvents::Auto) => out.push_str("pointer-events:auto;"),

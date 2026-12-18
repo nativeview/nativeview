@@ -381,6 +381,12 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
         }
         if let Some(cm) = extra.capture_mode { patch.set(Interaction::CAPTURE_MODE, cm); }
         if let Some(ta) = extra.touch_action { patch.set(Interaction::TOUCH_ACTION, ta); }
+        if let Some(o) = extra.hit_outset {
+            patch.set(Interaction::HIT_OUTSET_TOP, o.top);
+            patch.set(Interaction::HIT_OUTSET_RIGHT, o.right);
+            patch.set(Interaction::HIT_OUTSET_BOTTOM, o.bottom);
+            patch.set(Interaction::HIT_OUTSET_LEFT, o.left);
+        }
         if let Some(g) = extra.is_group { patch.set(Interaction::IS_GROUP, g); }
         if let Some(q) = extra.show_on {
             let (w, env) = pack_media_query(q);

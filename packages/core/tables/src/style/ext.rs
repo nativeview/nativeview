@@ -19,7 +19,7 @@ use crate::tables::{
     AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction,
     Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
     JustifyContent, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextOverflow, TextTransform,
+    HitOutset, PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextOverflow, TextTransform,
     TouchAction, Transform, Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
@@ -406,6 +406,33 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut()
             .set(Layout::PADDING_LEFT, Length::points(sanitize(v).max(0.0)))
             .set(Layout::PADDING_INLINE_LOGICAL, false);
+        self
+    }
+    /// Grows the pointer hit area per physical side without changing layout ([`HitOutset`]).
+    #[inline]
+    fn hit_outset_edges(mut self, o: HitOutset) -> Self {
+        self.row_patch_mut()
+            .set(Interaction::HIT_OUTSET_TOP, o.top)
+            .set(Interaction::HIT_OUTSET_RIGHT, o.right)
+            .set(Interaction::HIT_OUTSET_BOTTOM, o.bottom)
+            .set(Interaction::HIT_OUTSET_LEFT, o.left);
+        self
+    }
+    /// Grows the pointer hit area by `px` logical px on every side ([`HitOutset::all`]).
+    #[inline]
+    fn hit_outset(self, px: f32) -> Self { self.hit_outset_edges(HitOutset::all(px)) }
+    /// Grows the pointer hit area by `px` on the left and right sides only.
+    #[inline]
+    fn hit_outset_x(mut self, px: f32) -> Self {
+        let v = HitOutset::clamp_px(px);
+        self.row_patch_mut().set(Interaction::HIT_OUTSET_LEFT, v).set(Interaction::HIT_OUTSET_RIGHT, v);
+        self
+    }
+    /// Grows the pointer hit area by `px` on the top and bottom sides only.
+    #[inline]
+    fn hit_outset_y(mut self, px: f32) -> Self {
+        let v = HitOutset::clamp_px(px);
+        self.row_patch_mut().set(Interaction::HIT_OUTSET_TOP, v).set(Interaction::HIT_OUTSET_BOTTOM, v);
         self
     }
     /// Sets physical top/right/bottom/left padding from [`EdgeInsets`].

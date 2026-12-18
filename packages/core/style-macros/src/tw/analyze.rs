@@ -434,6 +434,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Cursor(_)
         | UtilityDecl::PointerEvents(_)
         | UtilityDecl::TouchAction(_)
+        | UtilityDecl::HitOutset { .. }
         | UtilityDecl::Scale { .. }
         | UtilityDecl::Rotate(_)
         | UtilityDecl::TransformOrigin(_)

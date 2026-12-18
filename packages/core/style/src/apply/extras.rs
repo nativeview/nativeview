@@ -16,9 +16,22 @@ use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
     OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
-    OVERRIDE_POINTER_EVENTS, OVERRIDE_TOUCH_ACTION,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_TOUCH_ACTION,
 };
 use crate::{pack_media_query, AnchorStyle, TypedStyle};
+
+/// Writes the four `Interaction::hit_outset_*` sides of `o`.
+#[inline]
+pub(crate) fn write_hit_outset<'a>(
+    inter: nativeview_tables::tables::InteractionMut<'a>,
+    o: nativeview_tables::tables::HitOutset,
+) -> nativeview_tables::tables::InteractionMut<'a> {
+    inter
+        .hit_outset_top(o.top)
+        .hit_outset_right(o.right)
+        .hit_outset_bottom(o.bottom)
+        .hit_outset_left(o.left)
+}
 
 /// The `Visual` resource of a filter list (`None` for the empty list, `filter: none`).
 #[inline]
@@ -223,7 +236,10 @@ impl TypedStyle {
         if self.cursor.is_some()
             || self.pointer_events.is_some()
             || ex.is_some_and(|e| {
-                e.capture_mode.is_some() || e.touch_action.is_some() || e.is_group.is_some()
+                e.capture_mode.is_some()
+                    || e.touch_action.is_some()
+                    || e.hit_outset.is_some()
+                    || e.is_group.is_some()
             })
         {
             self.apply_interaction_scalars(tx, node, overrides);
@@ -303,6 +319,9 @@ impl TypedStyle {
         let write_ta = ex
             .and_then(|e| e.touch_action)
             .filter(|_| ov_extra & OVERRIDE_TOUCH_ACTION == 0);
+        let write_ho = ex
+            .and_then(|e| e.hit_outset)
+            .filter(|_| ov_extra & OVERRIDE_HIT_OUTSET == 0);
         let write_pe = self
             .pointer_events
             .filter(|_| ov_extra & OVERRIDE_POINTER_EVENTS == 0);
@@ -312,6 +331,7 @@ impl TypedStyle {
         if write_cursor.is_none()
             && write_cap.is_none()
             && write_ta.is_none()
+            && write_ho.is_none()
             && write_pe.is_none()
             && write_group.is_none()
         {
@@ -321,6 +341,7 @@ impl TypedStyle {
         if let Some(c) = write_cursor { inter = inter.cursor(c); }
         if let Some(cm) = write_cap { inter = inter.capture_mode(cm); }
         if let Some(ta) = write_ta { inter = inter.touch_action(ta); }
+        if let Some(o) = write_ho { inter = write_hit_outset(inter, o); }
         if let Some(pe) = write_pe { inter = inter.pointer_events(Some(pe)); }
         if let Some(g) = write_group { inter = inter.is_group(g); }
         let _ = inter;

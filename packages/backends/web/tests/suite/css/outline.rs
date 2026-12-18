@@ -203,3 +203,64 @@ fn split_property_base_and_focus_visible_outline_and_zero_alpha_rgb_emit_valid_c
         ssr.style_css
     );
 }
+
+#[test]
+fn hit_outset_emits_before_ring_vars_across_base_state_and_media_rules() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (base_node, hover_node, media_node, zero_node) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        let d = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c, d]);
+        tx.edit::<Interaction>(a)
+            .hit_outset_top(4)
+            .hit_outset_right(8)
+            .hit_outset_bottom(12)
+            .hit_outset_left(16);
+        let sr = StateRules(Arc::from([StateStyleRule::new(
+            InteractionState::HOVER,
+            RowPatch::new().hit_outset(6.0),
+        )]));
+        tx.edit::<Interaction>(b).state_rules(Some(&sr));
+        let rr = ResponsiveRules(Arc::from([ResponsiveRule::new(
+            MediaQuery::compact(),
+            RowPatch::new().hit_outset_x(10.0),
+        )]));
+        tx.edit::<Responsive>(c).rules(Some(&rr));
+        tx.edit::<Interaction>(d).hit_outset_top(0);
+        tx.commit_into(&mut changes);
+        (a, b, c, d)
+    };
+
+    let mut css = String::new();
+    write_store_node_css(&store, base_node, true, &mut css);
+    assert!(
+        css.contains("--nv-hot:4px;--nv-hor:8px;--nv-hob:12px;--nv-hol:16px;"),
+        "base hit_outset vars missing: {css}"
+    );
+    css.clear();
+    write_store_node_css(&store, zero_node, true, &mut css);
+    assert!(!css.contains("--nv-ho"), "zero hit_outset must emit nothing: {css}");
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.base_css.contains(":where(.nv-ho:not(.nv-mk))::before{"), "base reset rule missing:\n{}", ssr.base_css);
+    assert!(
+        ssr.style_css.contains(":hover{--nv-hot:6px;--nv-hor:6px;--nv-hob:6px;--nv-hol:6px;}"),
+        "hover hit_outset rule missing:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("--nv-hor:10px;--nv-hol:10px;"),
+        "media hit_outset_x rule missing:\n{}",
+        ssr.style_css
+    );
+    // Base, hover-only, and media-only nodes all get `.nv-ho`; the zero-outset node does not.
+    let _ = (hover_node, media_node);
+    assert_eq!(ssr.html.matches("nv-ho").count(), 3, "expected 3 .nv-ho elements in:\n{}", ssr.html);
+}

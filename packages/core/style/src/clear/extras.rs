@@ -12,10 +12,12 @@ use crate::mask::{S_BG, S_BORDER_COLOR, S_OUTLINE_COLOR, S_TEXT_COLOR};
 use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
+    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
     OVERRIDE_STATE_RULES, OVERRIDE_TOUCH_ACTION,
 };
+use crate::apply::extras::write_hit_outset;
 use crate::TypedStyle;
+use nativeview_tables::tables::HitOutset;
 
 impl TypedStyle {
     #[inline(never)]
@@ -143,6 +145,9 @@ impl TypedStyle {
         let drop_ta = (ov_extra & OVERRIDE_TOUCH_ACTION == 0)
             && ex.is_some_and(|e| e.touch_action.is_some())
             && next_ex.is_none_or(|n| n.touch_action.is_none());
+        let drop_ho = (ov_extra & OVERRIDE_HIT_OUTSET == 0)
+            && ex.is_some_and(|e| e.hit_outset.is_some())
+            && next_ex.is_none_or(|n| n.hit_outset.is_none());
         let drop_pe = (ov_extra & OVERRIDE_POINTER_EVENTS == 0)
             && self.pointer_events.is_some()
             && next.is_none_or(|n| n.pointer_events.is_none());
@@ -152,13 +157,14 @@ impl TypedStyle {
         let drop_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
             && !self.state_rules().is_empty()
             && next.is_none_or(|n| n.state_rules().is_empty());
-        if !(drop_cursor || drop_cap || drop_ta || drop_pe || drop_group || drop_state) {
+        if !(drop_cursor || drop_cap || drop_ta || drop_ho || drop_pe || drop_group || drop_state) {
             return;
         }
         let mut inter = tx.edit::<Interaction>(node);
         if drop_cursor { inter = inter.cursor(CursorKind::Auto); }
         if drop_cap { inter = inter.capture_mode(PointerCaptureMode::None); }
         if drop_ta { inter = inter.touch_action(TouchAction::AUTO); }
+        if drop_ho { inter = write_hit_outset(inter, HitOutset::ZERO); }
         if drop_pe { inter = inter.pointer_events(None); }
         if drop_group { inter = inter.is_group(false); }
         if drop_state { inter = inter.state_rules(None); }

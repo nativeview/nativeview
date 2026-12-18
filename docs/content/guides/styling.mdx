@@ -431,6 +431,43 @@ On the web the browser lays out text, so the mark is CSS `text-overflow`:
 - One `nowrap` line (`truncate`): ellipsis, clip, and custom strings through `text-overflow: "<string>"` (drawn by Chrome 159, Firefox 159 and Safari 27.2). Browsers without string support show the ellipsis instead.
 - Several lines: `-webkit-line-clamp`, which always ends in an ellipsis, so a custom string shows as an ellipsis there. `text-clip` caps the height at the clamp's line height instead.
 
+## Hit Area
+
+`hit_outset` grows the area that receives pointer and touch input past a view's box, without changing its layout or what it paints. Use it for small controls such as a 16px close glyph or an info icon that would otherwise be hard to hit, especially with a finger. It is the same idea as React Native's `hitSlop`, SwiftUI's `contentShape` and Android's `TouchDelegate`.
+
+| Utility / builder | Effect |
+| :--- | :--- |
+| `hit-outset-3` / `.hit_outset(12.0)` | Grow every side (the class scale is 4px per step; `hit-outset-px` is 1px, `hit-outset-[10px]` any value) |
+| `hit-outset-x-2` / `.hit_outset_x(8.0)` | Grow the left and right sides |
+| `hit-outset-y-2` / `.hit_outset_y(8.0)` | Grow the top and bottom sides |
+| `.hit_outset_edges(HitOutset { top, right, bottom, left })` | Grow each physical side separately |
+
+```rust title="A 16px close button that accepts presses 12px around it"
+use nativeview::prelude::*;
+
+#[component]
+pub fn CloseGlyph(on_close: Callback<()>) -> impl View {
+    Pressable::builder()
+        .accessibility_label("Close")
+        .class(tw!("w-4 h-4 items-center justify-center hit-outset-3"))
+        .on_press(on_close)
+        .children(AnyView::new(Text("×")))
+        .build()
+}
+```
+
+Values are logical pixels from 0 to 255 per side; negative values count as 0. The grown area is a rectangle around the box, so it scales and rotates with the view's transforms, and `pointer-events: none`, `visibility: hidden` and disabled state apply to it like they do to the box. Sides are physical: `left` stays on the left in right-to-left layouts.
+
+When the grown area overlaps something else, these rules decide who gets the input:
+
+- **A neighbour's own box wins.** A point in the grown area belongs to the view only if, without any outsets, the point would hit one of the view's ancestors (for example the card or row around it) or nothing at all. A sibling, a label next to the button or any other view whose real box covers the point keeps it.
+- **Two grown areas** that overlap go to the view painted on top.
+- **Clipping applies.** A grown area is cut off where the view's content would be: by an ancestor with `overflow` set to hidden, clip or scroll, and by a `clip-path`. Like content that overflows its parent, it is not limited to the parent's box otherwise.
+
+The devtools accessibility audit counts the grown area when it checks the 24×24pt minimum target size, and its `SMALL_TOUCH_TARGET` warning suggests the outset that would fix a small control.
+
+On the web, the grown area is an invisible `::before` element of the view, so hover styles and the cursor apply in it too. That has three consequences there: a view with an outset becomes the containing block of its absolutely positioned children (`position: relative` when it is static); the browser resolves overlaps by paint order, so the grown area also covers a neighbour painted before (below) the view; and elements that cannot have `::before` content, such as `<img>` and `<input>`, list markers, and views that clip their own overflow get no grown area.
+
 ## OpenType Features & Superscripts
 
 Fonts carry optional glyph variants: digits that all have the same width, old-style digits, real fractions, small capitals, stylistic sets. `font_features` turns them on; the list is inherited, so it can be set once on a container.

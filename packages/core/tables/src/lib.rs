@@ -163,7 +163,7 @@ pub use tables::{
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
     OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, Side, TextAlign, TouchAction, UserSelect,
+    HitOutset, PointerCaptureMode, PointerEvents, Side, TextAlign, TouchAction, UserSelect,
     compute_fading_edge_extents, fading_edge_mask_stops, is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};

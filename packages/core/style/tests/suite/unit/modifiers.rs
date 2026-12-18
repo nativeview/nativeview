@@ -476,3 +476,63 @@ fn typed_style_element_anchoring_scope_fill_and_fallback_roundtrip() {
     assert_eq!(cleared.anchor_size_match(), AnchorSizeMatch::None);
     assert_eq!(cleared.anchor_flags(), AnchorFlags::EMPTY);
 }
+
+#[test]
+fn hit_outset_applies_merges_composes_axes_clears_and_respects_overrides() {
+    use nativeview_tables::tables::HitOutset;
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    let read = |store: &NodeStore| HitOutset::read(store, node);
+
+    // `x` then `y` compose; huge and negative values clamp.
+    let s = TypedStyle::new().hit_outset_x(6.0).hit_outset_y(1.0e6);
+    assert_eq!(s.hit_outset_value(), Some(HitOutset { top: 255, right: 6, bottom: 255, left: 6 }));
+    assert_eq!(TypedStyle::new().hit_outset(-3.0).hit_outset_value(), Some(HitOutset::ZERO));
+    {
+        let mut tx = store.tx();
+        s.apply_to_tx_with_prev(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(read(&store), HitOutset { top: 255, right: 6, bottom: 255, left: 6 });
+
+    // A later style's outset replaces the earlier one when merged.
+    let merged = s.clone().merged(&TypedStyle::new().hit_outset(4.0));
+    assert_eq!(merged.hit_outset_value(), Some(HitOutset::all(4.0)));
+
+    // Removing the outset from the next style clears the columns.
+    let next = TypedStyle::new().opacity(0.9);
+    {
+        let mut tx = store.tx();
+        s.clear_diff_from(Some(&next), &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(read(&store), HitOutset::ZERO);
+
+    // A standalone `hit_outset` override survives style apply and clear.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(node).hit_outset_top(9).hit_outset_left(9);
+        tx.commit_into(&mut changes);
+    }
+    let mut ov = StyleOverrideMask::new();
+    ov.mark_hit_outset();
+    {
+        let mut tx = store.tx();
+        s.apply_to_tx_with_prev(None, &mut tx, node, Some(&ov));
+        s.clear_diff_from(None, &mut tx, node, Some(&ov));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(read(&store), HitOutset { top: 9, right: 0, bottom: 0, left: 9 });
+
+    // State-rule patches carry the outset too (`hover:hit-outset-*`).
+    let hover = TypedStyle::new().on_hover_with(|p| p.hit_outset(8.0).hit_outset_y(2.0));
+    assert!(hover != TypedStyle::new());
+}

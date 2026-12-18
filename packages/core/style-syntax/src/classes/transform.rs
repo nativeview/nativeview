@@ -27,6 +27,10 @@ pub(crate) fn try_parse_transform_or_effect(
         return Ok(Some(decl));
     }
 
+    if let Some(rest) = raw.strip_prefix("hit-outset-") {
+        return parse_hit_outset(rest, raw, span).map(Some);
+    }
+
     if let Some(rest) = raw.strip_prefix("cursor-")
         && let Some(c) = parse_cursor(rest)
     {
@@ -56,6 +60,35 @@ pub(crate) fn try_parse_transform_or_effect(
     }
 
     Ok(None)
+}
+
+/// `hit-outset-{n}` / `-x-{n}` / `-y-{n}`: spacing scale (`n * 4px`), `px`, or arbitrary
+/// `[<n>px]`, never negative and at most `255px` per side.
+fn parse_hit_outset(rest: &str, raw: &str, span: ByteSpan) -> Result<UtilityDecl, StyleSyntaxError> {
+    let (axis, value) = match rest.split_once('-') {
+        Some(("x", v)) => (Axis2D::X, v),
+        Some(("y", v)) => (Axis2D::Y, v),
+        _ => (Axis2D::Both, rest),
+    };
+    let px = if value == "px" {
+        Some(1.0)
+    } else if let Some(n) = parse_strict_non_neg_f32(value) {
+        Some(n * 4.0)
+    } else {
+        value
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix("px]"))
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    };
+    match px {
+        Some(px) if px <= 255.0 => Ok(UtilityDecl::HitOutset { axis, px }),
+        Some(_) => Err(StyleSyntaxError::new(span, format!("`{raw}` exceeds the 255px hit outset"))),
+        None => Err(StyleSyntaxError::new(
+            span,
+            format!("invalid hit outset `{raw}` (expected `hit-outset-2`, `hit-outset-px` or `hit-outset-[10px]`)"),
+        )),
+    }
 }
 
 fn match_static_effect_keyword(raw: &str) -> Option<UtilityDecl> {

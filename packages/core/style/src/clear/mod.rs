@@ -76,6 +76,7 @@ impl TypedStyle {
             || ex.is_some_and(|e| {
                 e.capture_mode.is_some()
                     || e.touch_action.is_some()
+                    || e.hit_outset.is_some()
                     || e.is_group.is_some()
                     || e.state_rules.as_ref().is_some_and(|r| !r.is_empty())
             })

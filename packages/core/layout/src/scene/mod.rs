@@ -129,6 +129,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) stacking_bands_epoch: Cell<u64>,
     pub(crate) stacking_build_count: Cell<u64>,
     pub(crate) hit_scratch: Cell<hit::HitScratch>,
+    /// Cached `(store instance_id, rules epoch, any StateRules/Responsive patches hit_outset)`.
+    pub(crate) hit_outset_rules: Cell<(u64, u64, bool)>,
     pub(crate) layout_epoch: u64,
     pub(crate) last_layout_ran: bool,
     pub(crate) commit_changed_rects: Vec<NodeId>,
@@ -231,6 +233,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             stacking_bands_epoch: Cell::new(0),
             stacking_build_count: Cell::new(0),
             hit_scratch: Cell::new(hit::HitScratch::default()),
+            hit_outset_rules: Cell::new((0, 0, false)),
             layout_epoch: 0,
             last_layout_ran: false,
             commit_changed_rects: Vec::new(),
@@ -360,6 +363,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             stacking_bands_epoch: Cell::new(0),
             stacking_build_count: self.stacking_build_count,
             hit_scratch: self.hit_scratch,
+            hit_outset_rules: self.hit_outset_rules,
             layout_epoch: self.layout_epoch.wrapping_add(1),
             last_layout_ran: self.last_layout_ran,
             commit_changed_rects: Vec::new(),
@@ -579,6 +583,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.stacking_cache_key.set(StackingCacheKey::default());
         self.stacking_cache_overrides.set(StackingOverrideState::None);
         self.stacking_bands_epoch.set(0);
+        self.hit_outset_rules.set((0, 0, false));
         self.layout_epoch = 0;
         self.last_layout_ran = false;
         self.commit_changed_rects.clear();

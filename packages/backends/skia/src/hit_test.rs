@@ -30,7 +30,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> Option<NodeId> {
         let ov = HookOverrides(&self.frame_hooks);
         let scene = self.layout_tree.scene();
-        if self.scene.is_initialized() && self.scene.matches_store(store) {
+        // The compositor plan's bands carry paint pads only: hit outsets need the scene's plan.
+        if self.scene.is_initialized()
+            && self.scene.matches_store(store)
+            && !scene.has_hit_outsets(store)
+        {
             scene.hit_test_with_plan_and_overrides(store, self.scene.stacking_plan(), x, y, ov, accepts)
         } else {
             scene.hit_test_where_with_overrides(store, x, y, ov, accepts)

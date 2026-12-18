@@ -12,7 +12,7 @@ use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
     AnchorPlacement, AnchorSizeMatch, BoxShadow, Isolation, OverflowAnchor, OverscrollBehavior,
-    PointerCaptureMode, TouchAction,
+    HitOutset, PointerCaptureMode, TouchAction,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -113,6 +113,8 @@ pub struct TypedStyleExtra {
     pub capture_mode: Option<PointerCaptureMode>,
     /// CSS `touch-action` gesture handoff mask.
     pub touch_action: Option<TouchAction>,
+    /// Pointer hit area grown past the border box without changing layout ([`HitOutset`]).
+    pub hit_outset: Option<HitOutset>,
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
     pub is_group: Option<bool>,
     /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
@@ -147,6 +149,7 @@ impl TypedStyleExtra {
             && self.container_rules.is_none()
             && self.capture_mode.is_none()
             && self.touch_action.is_none()
+            && self.hit_outset.is_none()
             && self.is_group.is_none()
             && self.isolation.is_none()
             && self.state_rules.is_none()

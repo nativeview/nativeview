@@ -58,6 +58,8 @@ pub const OVERRIDE_RESPONSIVE: u64 = 1 << 23;
 pub const OVERRIDE_CONTAINER_RULES: u64 = 1 << 24;
 /// Standalone modifier override bit for `Interaction::touch_action`.
 pub const OVERRIDE_TOUCH_ACTION: u64 = 1 << 25;
+/// Standalone modifier override bit for the four `Interaction::hit_outset_*` sides.
+pub const OVERRIDE_HIT_OUTSET: u64 = 1 << 35;
 /// Standalone modifier override bit for `Typography::letter_spacing`.
 pub const OVERRIDE_LETTER_SPACING: u64 = 1 << 26;
 /// Standalone modifier override bit for `Responsive::anchor_name` / `AnchorFlags::SCOPE_ALL`
@@ -114,6 +116,7 @@ pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_OVERSCROLL_X
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u64 = OVERRIDE_CURSOR
     | OVERRIDE_CAPTURE_MODE
     | OVERRIDE_TOUCH_ACTION
+    | OVERRIDE_HIT_OUTSET
     | OVERRIDE_POINTER_EVENTS
     | OVERRIDE_STATE_RULES
     | OVERRIDE_IS_GROUP;
@@ -358,6 +361,12 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_touch_action(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_TOUCH_ACTION)
+    }
+
+    /// Marks `hit_outset` as overridden.
+    #[inline]
+    pub fn mark_hit_outset(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_HIT_OUTSET)
     }
 
     /// Marks `pointer_events` as overridden.

@@ -29,7 +29,7 @@ pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffe
 pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaCurrent, AriaHasPopup,
     AriaLive, AriaOrientation, AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef,
-    Interaction, InteractionMut, InteractionRef, PointerCaptureMode, PointerEvents, TouchAction,
+    HitOutset, Interaction, InteractionMut, InteractionRef, PointerCaptureMode, PointerEvents, TouchAction,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,

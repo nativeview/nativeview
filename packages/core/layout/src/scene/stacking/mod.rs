@@ -68,11 +68,13 @@ const VISUAL_STACKING_WORDS: u32 =
         | Visual::CLIP_PATH.word_mask()
         | Visual::BORDER_SHAPE.word_mask();
 
-/// Word mask of `Interaction` fields that affect stacking / hit-testing even without `StateRules`.
+/// Word mask of `Interaction` fields that affect stacking / hit-testing even without `StateRules`
+/// (hit outsets pad the hit plan's bands and spatial grids).
 const INTERACTION_BASE_STACKING_WORDS: u32 =
     Interaction::CAPTURES_TEXT_KEYS.word_mask()
         | Interaction::POINTER_EVENTS.word_mask()
-        | Interaction::STATE_RULES.word_mask();
+        | Interaction::STATE_RULES.word_mask()
+        | crate::scene::hit::HIT_OUTSET_WORDS;
 
 /// Word mask of `Interaction` fields read only when `StateRules` is present in the store.
 const INTERACTION_STATE_RULE_WORDS: u32 =

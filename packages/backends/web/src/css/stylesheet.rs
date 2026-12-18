@@ -15,6 +15,7 @@ use nativeview_tables::tables::{
 };
 
 use nativeview_tables::tables::list_marker::is_list_marker;
+use nativeview_tables::tables::HitOutset;
 
 use crate::css::layout_ext::{node_needs_composed_hpad, node_uses_stylesheet_compositor};
 use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
@@ -514,24 +515,19 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
     }
     if let Some(vis) = store.try_row::<nativeview_tables::tables::Visual>(id) {
-        if !has_sy
-            && matches!(
-                vis.overflow_y(),
-                nativeview_tables::tables::Overflow::Auto
-                    | nativeview_tables::tables::Overflow::Scroll
-            )
-        {
+        use nativeview_tables::tables::Overflow::{Auto, Scroll};
+        if !has_sy && matches!(vis.overflow_y(), Auto | Scroll) {
             out.classes.push_str(" nv-sy");
         }
-        if !has_sx
-            && matches!(
-                vis.overflow_x(),
-                nativeview_tables::tables::Overflow::Auto
-                    | nativeview_tables::tables::Overflow::Scroll
-            )
-        {
+        if !has_sx && matches!(vis.overflow_x(), Auto | Scroll) {
             out.classes.push_str(" nv-sx");
         }
+    }
+    let mut has_hit_outset = store
+        .try_row::<nativeview_tables::tables::Interaction>(id)
+        .is_some_and(|i| !HitOutset::of(i).is_zero());
+    if has_hit_outset {
+        out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
     }
 
     let composed_hpad = node_needs_composed_hpad(store, id);
@@ -591,6 +587,10 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
                 &mut out.state_rules,
             );
             for compiled in &out.state_rules[start..] {
+                if !has_hit_outset && compiled.decls.contains("--nv-ho") {
+                    has_hit_outset = true;
+                    out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
+                }
                 out.classes.push(' ');
                 out.classes.push_str(&compiled.class_name);
             }
@@ -626,6 +626,10 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             );
         }
         for compiled in &out.media_rules[start..] {
+            if !has_hit_outset && compiled.decls.contains("--nv-ho") {
+                has_hit_outset = true;
+                out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
+            }
             out.classes.push(' ');
             out.classes.push_str(&compiled.class_name);
         }

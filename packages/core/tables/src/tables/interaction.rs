@@ -140,6 +140,94 @@ pub struct Interaction {
     /// Pseudo-state style overrides (`:hover`, `:active`, `:focus-visible`, `:disabled`, etc.).
     #[effect(paint)]
     pub state_rules: Res<StateRules>,
+    /// Pointer hit-area outset past the top border edge in logical px ([`HitOutset`]).
+    #[effect(semantics, events)]
+    pub hit_outset_top: u8,
+    /// Pointer hit-area outset past the right border edge in logical px ([`HitOutset`]).
+    #[effect(semantics, events)]
+    pub hit_outset_right: u8,
+    /// Pointer hit-area outset past the bottom border edge in logical px ([`HitOutset`]).
+    #[effect(semantics, events)]
+    pub hit_outset_bottom: u8,
+    /// Pointer hit-area outset past the left border edge in logical px ([`HitOutset`]).
+    #[effect(semantics, events)]
+    pub hit_outset_left: u8,
+}
+
+/// How far a node's pointer hit area extends past its border box on each physical side, in
+/// logical px, without changing layout or paint (React Native `hitSlop`, SwiftUI `contentShape`,
+/// Android `TouchDelegate`).
+///
+/// One rule, read by the shared hit walk and every native host:
+/// - **Real boxes win.** A point inside the outset ring claims the node only when the exact
+///   (outset-free) hit at that point is the node's own ancestor, or nothing. A sibling's or any
+///   other non-ancestor's real box always wins over an outset.
+/// - **Overlapping outsets** resolve in paint order: the node painted on top wins.
+/// - **Clipping**: the outset is clipped wherever the node's own content would be (an
+///   `overflow` clip, `clip-path` or scroll viewport on an ancestor). Like an overflowing child,
+///   it is not limited to the parent's box.
+/// - The ring is a rectangle in the node's local space, so it scales and rotates with the node's
+///   transforms; `pointer-events: none`, `visibility: hidden` and disabled hit rules apply as
+///   for the box itself. Sides are physical (`left` stays left in right-to-left layouts).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct HitOutset {
+    /// Outset past the top edge.
+    pub top: u8,
+    /// Outset past the right edge.
+    pub right: u8,
+    /// Outset past the bottom edge.
+    pub bottom: u8,
+    /// Outset past the left edge.
+    pub left: u8,
+}
+
+impl HitOutset {
+    /// No outset.
+    pub const ZERO: Self = Self { top: 0, right: 0, bottom: 0, left: 0 };
+
+    /// The same outset on every side. Negative and non-finite values clamp to `0`, values above
+    /// `255` to `255` (`u8` px per side).
+    #[inline]
+    pub fn all(px: f32) -> Self {
+        let v = Self::clamp_px(px);
+        Self { top: v, right: v, bottom: v, left: v }
+    }
+
+    /// Horizontal (`left`/`right`) and vertical (`top`/`bottom`) outsets, clamped like [`Self::all`].
+    #[inline]
+    pub fn xy(x: f32, y: f32) -> Self {
+        let (x, y) = (Self::clamp_px(x), Self::clamp_px(y));
+        Self { top: y, right: x, bottom: y, left: x }
+    }
+
+    /// Clamps logical px into the stored `0..=255` range (`NaN` and negatives become `0`).
+    #[inline]
+    pub fn clamp_px(px: f32) -> u8 {
+        if px.is_nan() || px <= 0.0 { 0 } else { px.min(255.0).round() as u8 }
+    }
+
+    /// Whether every side is `0`.
+    #[inline]
+    pub const fn is_zero(self) -> bool {
+        self.top == 0 && self.right == 0 && self.bottom == 0 && self.left == 0
+    }
+
+    /// The outset stored on `row`.
+    #[inline]
+    pub fn of(row: InteractionRef<'_>) -> Self {
+        Self {
+            top: row.hit_outset_top(),
+            right: row.hit_outset_right(),
+            bottom: row.hit_outset_bottom(),
+            left: row.hit_outset_left(),
+        }
+    }
+
+    /// The outset stored on `id` ([`Self::ZERO`] without an `Interaction` row).
+    #[inline]
+    pub fn read(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> Self {
+        store.try_row::<Interaction>(id).map_or(Self::ZERO, Self::of)
+    }
 }
 
 const _: () = {
@@ -147,8 +235,8 @@ const _: () = {
     // `keep_focus_on_press` (1 bit), `pointer_events` (2 bits), `captures_text_keys` (1 bit),
     // `roving_focus_group` (1 bit), and `global_key_target` (1 bit) pack into the existing
     // `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 30/32
-    // bits, 0 extra words (5 words total).
-    assert!(Interaction::DESC.defaults.len() == 5);
+    // bits, 0 extra words; the four `hit_outset_*` sides fill one more word (6 words total).
+    assert!(Interaction::DESC.defaults.len() == 6);
 };
 
 #[cfg(test)]
@@ -160,8 +248,8 @@ mod tests {
     fn interaction_zero_word_capability_flags_round_trip() {
         assert_eq!(
             Interaction::DESC.defaults.len(),
-            5,
-            "Interaction must stay 5 words (0 extra words for capability flags)"
+            6,
+            "Interaction must stay 6 words (0 extra words for capability flags)"
         );
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

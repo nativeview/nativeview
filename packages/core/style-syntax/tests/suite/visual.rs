@@ -487,3 +487,19 @@ fn font_features_numeric_and_vertical_align_parse_and_reject_malformed_tags() {
         assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
     }
 }
+
+#[test]
+fn hit_outset_parses_scale_px_arbitrary_and_axes_and_rejects_bad_values() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    let ho = |axis, px| UtilityDecl::HitOutset { axis, px };
+    assert_eq!(parse("hit-outset-3"), ho(Axis2D::Both, 12.0));
+    assert_eq!(parse("hit-outset-0.5"), ho(Axis2D::Both, 2.0));
+    assert_eq!(parse("hit-outset-px"), ho(Axis2D::Both, 1.0));
+    assert_eq!(parse("hit-outset-[10px]"), ho(Axis2D::Both, 10.0));
+    assert_eq!(parse("hit-outset-x-2"), ho(Axis2D::X, 8.0));
+    assert_eq!(parse("hit-outset-y-[6px]"), ho(Axis2D::Y, 6.0));
+    assert_eq!(parse("hover:hit-outset-1").clone(), ho(Axis2D::Both, 4.0));
+    for bad in ["hit-outset-", "hit-outset-abc", "hit-outset-[-4px]", "hit-outset-[4rem]", "hit-outset-64", "hit-outset-[300px]", "-hit-outset-2"] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
+    }
+}

@@ -15,7 +15,7 @@ use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction,
+    HitOutset, PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction,
     UserSelect, Visibility, WhiteSpace,
 };
 
@@ -513,6 +513,36 @@ impl TypedStyle {
     /// starts here (`TouchAction::NONE`: the app handles them all).
     pub fn touch_action(mut self, action: TouchAction) -> Self {
         self.extra_mut().touch_action = Some(action);
+        self
+    }
+
+    /// Grows the pointer hit area by `px` logical px on every side without changing layout or
+    /// paint (React Native `hitSlop`). Values clamp to `0..=255`; see [`HitOutset`] for how the
+    /// grown area resolves against neighbours.
+    #[inline]
+    pub fn hit_outset(self, px: f32) -> Self {
+        self.hit_outset_edges(HitOutset::all(px))
+    }
+
+    /// Grows the pointer hit area by `px` on the left and right, keeping top and bottom.
+    #[inline]
+    pub fn hit_outset_x(self, px: f32) -> Self {
+        let v = HitOutset::clamp_px(px);
+        let o = self.hit_outset_value().unwrap_or_default();
+        self.hit_outset_edges(HitOutset { left: v, right: v, ..o })
+    }
+
+    /// Grows the pointer hit area by `px` on the top and bottom, keeping left and right.
+    #[inline]
+    pub fn hit_outset_y(self, px: f32) -> Self {
+        let v = HitOutset::clamp_px(px);
+        let o = self.hit_outset_value().unwrap_or_default();
+        self.hit_outset_edges(HitOutset { top: v, bottom: v, ..o })
+    }
+
+    /// Grows the pointer hit area per physical side.
+    pub fn hit_outset_edges(mut self, outset: HitOutset) -> Self {
+        self.extra_mut().hit_outset = Some(outset);
         self
     }
 

@@ -471,6 +471,11 @@ pub(crate) fn lower_utility(
             let t = touch_action_tokens(*ta);
             quote! { #target.touch_action(#t) }
         }
+        UtilityDecl::HitOutset { axis, px } => match axis {
+            Axis2D::Both => quote! { #target.hit_outset(#px) },
+            Axis2D::X => quote! { #target.hit_outset_x(#px) },
+            Axis2D::Y => quote! { #target.hit_outset_y(#px) },
+        },
         UtilityDecl::Scale { axis, factor } => match axis {
             Axis2D::Both => quote! { #target.scale(#factor) },
             Axis2D::X => quote! { #target.scale_x(#factor) },

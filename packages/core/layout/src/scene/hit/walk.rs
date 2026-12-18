@@ -1,7 +1,8 @@
 //! The reverse CSS 2.1 Appendix E stacking walk of one hit test over a [`StackingPlan`]
 //! ([`LaidOutScene::hit_test_with_plan`]): scopes front to back, containing-block clips and
 //! scroll shifts, sticky clamping, inverse transforms, `pointer-events`, hidden scopes,
-//! [`LeafHitTestHook`](crate::LeafHitTestHook) hooks, and paragraph runs. Zero allocations.
+//! [`LeafHitTestHook`](crate::LeafHitTestHook) hooks, paragraph runs, and hit outsets
+//! ([`super::outset`]). Zero allocations.
 
 use nativeview_abi::NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nativeview_engine::LayoutRect;
@@ -14,16 +15,17 @@ use super::super::LaidOutScene;
 use super::helpers::{
     HitFrame, HitScratch, HitScratchGuard, HitStack, SpatialCandStack, point_in_text_foreground,
 };
+use super::outset::OutsetCandidates;
 use super::overrides::{HitOverrides, clip_override_shape};
 use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan, visible_point_band};
-
-const MAX_INLINE_CLIP_CHAIN: usize = 64;
 
 pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, O> {
     pub(crate) scene: &'a LaidOutScene<L>,
     pub(crate) store: &'a NodeStore,
     pub(crate) plan: &'a StackingPlan,
     pub(crate) ov: O,
+    /// Whether the store has any [`HitOutset`](nativeview_tables::tables::HitOutset) to test.
+    pub(crate) outsets: bool,
 }
 
 impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
@@ -31,7 +33,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
     /// paints — an open overlay's resolved box, a promoted node's top-layer box
     /// ([`LaidOutScene::promoted_box`]), or its sticky clamp.
     #[inline]
-    fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
+    pub(super) fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
         let mut rect = self.ov.resolve_rect(id, self.scene.layout.layout_of(id))?;
         if is_top_layer {
             let tl = match self.scene.overlays.get(id) {
@@ -56,155 +58,11 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
     /// Whether local `(lx, ly)` in `id`'s `w x h` box lies inside its live clip override, else
     /// its authored `clip-path` (`true` without either).
     #[inline]
-    fn point_in_clip(&self, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+    pub(super) fn point_in_clip(&self, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
         match clip_override_shape(&self.ov, id, w, h) {
             Some(shape) => shape.contains_point(lx, ly, w, h),
             None => self.scene.point_in_clip_path(self.store, id, lx, ly, w, h),
         }
-    }
-
-    /// Collects `(verified_clip -> target_clip]` into `stack_buf` (inline up to 64) or
-    /// `clip_chain` overflow, returning `(reached_verified, len, use_overflow)`.
-    #[inline]
-    fn collect_clip_chain(
-        &self,
-        verified_clip: ClipScrollIdx,
-        target_clip: ClipScrollIdx,
-        stack_buf: &mut [ClipScrollIdx; MAX_INLINE_CLIP_CHAIN],
-        clip_chain: &mut Vec<ClipScrollIdx>,
-    ) -> (bool, usize, bool) {
-        let mut len = 0usize;
-        let mut use_overflow = false;
-        let mut cur = target_clip;
-        let mut reached_verified = cur == verified_clip;
-        while cur.is_some() && !reached_verified {
-            if len < MAX_INLINE_CLIP_CHAIN {
-                stack_buf[len] = cur;
-                len += 1;
-            } else {
-                if !use_overflow {
-                    clip_chain.clear();
-                    clip_chain.extend_from_slice(stack_buf);
-                    use_overflow = true;
-                }
-                clip_chain.push(cur);
-            }
-            cur = self.plan.clips[cur.index()].parent;
-            if cur == verified_clip {
-                reached_verified = true;
-            }
-        }
-        (reached_verified, len, use_overflow)
-    }
-
-    /// Verifies every clip node on `(verified_clip -> target_clip]` against `point` and accumulates
-    /// all sticky/top-layer/scroll offsets along the chain. Zero steady-state heap allocations at
-    /// any depth (inline up to 64, reusable `clip_chain` scratch beyond 64).
-    fn eval_clip_chain(
-        &self,
-        verified_clip: ClipScrollIdx,
-        verified_offset: (f32, f32),
-        target_clip: ClipScrollIdx,
-        point: (f32, f32),
-        clip_chain: &mut Vec<ClipScrollIdx>,
-    ) -> Option<(f32, f32)> {
-        if target_clip == verified_clip {
-            return Some(verified_offset);
-        }
-        let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
-        let (reached_verified, len, use_overflow) =
-            self.collect_clip_chain(verified_clip, target_clip, &mut stack_buf, clip_chain);
-        let mut offset = if reached_verified { verified_offset } else { (0.0, 0.0) };
-        let chain: &[ClipScrollIdx] = if use_overflow {
-            clip_chain.as_slice()
-        } else {
-            &stack_buf[..len]
-        };
-        for &cs_idx in chain.iter().rev() {
-            let cs = self.plan.clips[cs_idx.index()];
-            let (rect, delta) =
-                self.box_rect_and_delta(cs.owner, cs.is_top_layer(), cs.is_sticky())?;
-            let wx = rect.x + offset.0 + delta.0;
-            let wy = rect.y + offset.1 + delta.1;
-            if cs.clips()
-                && cs.owner != NodeId::ROOT
-                && (rect.width <= 0.0
-                    || rect.height <= 0.0
-                    || point.0 < wx
-                    || point.0 > wx + rect.width
-                    || point.1 < wy
-                    || point.1 > wy + rect.height)
-            {
-                return None;
-            }
-            if cs.has_clip_path()
-                && !self.point_in_clip(
-                    cs.owner,
-                    point.0 - wx,
-                    point.1 - wy,
-                    rect.width,
-                    rect.height,
-                )
-            {
-                return None;
-            }
-            if cs.clips()
-                && cs.has_border_shape()
-                && !self.scene.point_in_border_shape(
-                    self.store,
-                    cs.owner,
-                    point.0 - wx,
-                    point.1 - wy,
-                    rect.width,
-                    rect.height,
-                )
-            {
-                return None;
-            }
-            let (sx, sy) = if cs.has_scroll() {
-                self.scene.compositor_scroll_shift(self.store, cs.owner)
-            } else {
-                (0.0, 0.0)
-            };
-            offset = (offset.0 + delta.0 - sx, offset.1 + delta.1 - sy);
-        }
-        Some(offset)
-    }
-
-    /// Accumulates sticky/top-layer/scroll offsets along `(verified_clip -> target_clip]` without
-    /// testing intermediate overflow clip boxes (used to anchor a stacking scope's own `clip-path`
-    /// even when escaping positioned descendants lower `entry_clip` above `scope.clip_scroll`).
-    fn eval_clip_offset_only(
-        &self,
-        verified_clip: ClipScrollIdx,
-        verified_offset: (f32, f32),
-        target_clip: ClipScrollIdx,
-        clip_chain: &mut Vec<ClipScrollIdx>,
-    ) -> Option<(f32, f32)> {
-        if target_clip == verified_clip {
-            return Some(verified_offset);
-        }
-        let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
-        let (reached_verified, len, use_overflow) =
-            self.collect_clip_chain(verified_clip, target_clip, &mut stack_buf, clip_chain);
-        let mut offset = if reached_verified { verified_offset } else { (0.0, 0.0) };
-        let chain: &[ClipScrollIdx] = if use_overflow {
-            clip_chain.as_slice()
-        } else {
-            &stack_buf[..len]
-        };
-        for &cs_idx in chain.iter().rev() {
-            let cs = self.plan.clips[cs_idx.index()];
-            let (_, delta) =
-                self.box_rect_and_delta(cs.owner, cs.is_top_layer(), cs.is_sticky())?;
-            let (sx, sy) = if cs.has_scroll() {
-                self.scene.compositor_scroll_shift(self.store, cs.owner)
-            } else {
-                (0.0, 0.0)
-            };
-            offset = (offset.0 + delta.0 - sx, offset.1 + delta.1 - sy);
-        }
-        Some(offset)
     }
 
     #[inline]
@@ -546,6 +404,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         )?;
         let mut stack = HitStack::new(hit_overflow);
         stack.push(root_frame);
+        let mut outsets = OutsetCandidates::new();
         while let Some(top) = stack.top_mut() {
             let scope = self.plan.scopes[top.scope_idx.index()];
             let neg_end = scope.neg_end.min(scope.items_len.get());
@@ -566,9 +425,10 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                     && !self.pointer_events_none(scope.node_id)
                     && let Some(off) = self.point_in_step7_foreground(scope, top, clip_chain)
                 {
-                    return Some(self.resolve_paragraph_hit(
+                    let run = self.resolve_paragraph_hit(
                         scope.node_id, scope.is_top_layer(), scope.is_sticky(), top.scope_point, off,
-                    ));
+                    );
+                    return Some(outsets.resolve(self.store, scope.node_id, run));
                 }
             }
             let next_item_idx = if top.use_spatial {
@@ -603,9 +463,12 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 } else if !item.hidden
                     && !self.pointer_events_none(item.node_id)
                     && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt, clip_chain)
-                    && self.point_in_node_box(item.node_id, false, false, pt, offset)
                 {
-                    return Some(self.resolve_paragraph_hit(item.node_id, false, false, pt, offset));
+                    if self.point_in_node_box(item.node_id, false, false, pt, offset) {
+                        let run = self.resolve_paragraph_hit(item.node_id, false, false, pt, offset);
+                        return Some(outsets.resolve(self.store, item.node_id, run));
+                    }
+                    self.note_outset(&mut outsets, item.node_id, false, false, pt, offset);
                 }
             } else if let Some(done) = stack.pop() {
                 if done.use_spatial {
@@ -622,18 +485,17 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                             clip_chain,
                         )
                     });
-                    if let Some(off) = own_off
-                        && self.point_in_node_box(
-                            scope.node_id, scope.is_top_layer(), scope.is_sticky(), done.scope_point, off,
-                        )
-                    {
-                        return Some(self.resolve_paragraph_hit(
-                            scope.node_id, scope.is_top_layer(), scope.is_sticky(), done.scope_point, off,
-                        ));
+                    if let Some(off) = own_off {
+                        let (tl, sticky, pt) = (scope.is_top_layer(), scope.is_sticky(), done.scope_point);
+                        if self.point_in_node_box(scope.node_id, tl, sticky, pt, off) {
+                            let run = self.resolve_paragraph_hit(scope.node_id, tl, sticky, pt, off);
+                            return Some(outsets.resolve(self.store, scope.node_id, run));
+                        }
+                        self.note_outset(&mut outsets, scope.node_id, tl, sticky, pt, off);
                     }
                 }
             }
         }
-        None
+        outsets.first()
     }
 }
