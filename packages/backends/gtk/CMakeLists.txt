@@ -10,7 +10,8 @@ if(NOT TARGET nv_backend_gtk)
   add_library(nv_backend_gtk STATIC
     Host.cpp
     Input.cpp
-    StyleA11y.cpp
+    A11y.cpp
+    Style.cpp
     ClipFade.cpp
     Reconciler.cpp
     Bindings.cpp
