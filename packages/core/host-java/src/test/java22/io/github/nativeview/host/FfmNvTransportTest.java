@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class FfmNvTransportTest {
     private static final int SVC_TEST = 0x5210;
+    private static final int SVC_NESTED = 0x5211;
 
     private static void check(boolean cond, String msg) {
         if (!cond) throw new AssertionError("FfmNvTransportTest failed: " + msg);
@@ -38,9 +39,16 @@ public final class FfmNvTransportTest {
         check(rawHandle != 0L, "rawRuntimeHandle returned 0");
 
         final AtomicLong lastPendingReqId = new AtomicLong(0L);
+        final AtomicReference<FfmNvTransport> activeTx = new AtomicReference<>();
+        final AtomicInteger nestedCalls = new AtomicInteger(0);
         NativeRuntime.setHostCallbackBridge(handle, new NativeRuntime.HostCallbackBridge() {
             @Override
             public int invoke(int serviceId, int methodId, long requestId, byte[] request, byte[][] outReply) {
+                if (serviceId == SVC_NESTED && methodId == 1) {
+                    nestedCalls.incrementAndGet();
+                    outReply[0] = request;
+                    return HybridRuntime.HostStatus.OK.code;
+                }
                 if (serviceId != SVC_TEST) return HybridRuntime.HostStatus.UNSUPPORTED.code;
                 if (methodId == 1) {
                     outReply[0] = request;
@@ -53,6 +61,13 @@ public final class FfmNvTransportTest {
                 if (methodId == 3) {
                     return HybridRuntime.HostStatus.PERMISSION_DENIED.code;
                 }
+                if (methodId == 4) {
+                    // Re-entrant host callback invoking nested service through FfmNvTransport.
+                    final byte[] nested = activeTx.get().invokeSync(
+                            SVC_NESTED, 1, "ffm-nested".getBytes(StandardCharsets.UTF_8));
+                    outReply[0] = nested;
+                    return HybridRuntime.HostStatus.OK.code;
+                }
                 return HybridRuntime.HostStatus.UNSUPPORTED.code;
             }
 
@@ -63,6 +78,7 @@ public final class FfmNvTransportTest {
         });
 
         try (FfmNvTransport tx1 = new FfmNvTransport(bindings, rawHandle, 101L)) {
+            activeTx.set(tx1);
 
             // 1. Sync echo: empty, 15 B, 1 KiB, and 16 KiB (> 4 KiB scratch, triggers dynamic alloc + resize)
             check(tx1.invokeSync(SVC_TEST, 1, new byte[0]).length == 0, "empty sync echo");
@@ -159,6 +175,46 @@ public final class FfmNvTransportTest {
             stopStress.set(true);
             emitter.join(10_000);
             check(stressHits.get() > 0, "FFM event stress delivered zero events");
+
+            // 7. Re-entrant host callback calling back into FfmNvTransport.invokeSync
+            final byte[] nestedOut = tx1.invokeSync(SVC_TEST, 4, new byte[0]);
+            check("ffm-nested".equals(new String(nestedOut, StandardCharsets.UTF_8)), "re-entrant nested reply");
+            check(nestedCalls.get() == 1, "re-entrant nested call count");
+
+            // 8. 200-iteration concurrent async cancel-vs-complete stress race
+            for (int iter = 0; iter < 200; iter++) {
+                lastPendingReqId.set(0L);
+                final AtomicInteger fires = new AtomicInteger(0);
+                final CountDownLatch latch = new CountDownLatch(1);
+                final NvTransport.CancelHandle ch = tx1.invokeAsync(SVC_TEST, 2, msg15, (st, p) -> {
+                    fires.incrementAndGet();
+                    latch.countDown();
+                });
+                final long reqId = lastPendingReqId.get();
+                check(reqId != 0L, "stress pending id");
+                final Thread tComplete = new Thread(() -> NativeRuntime.completeHostRequest(handle, reqId, 0, asyncReply));
+                final Thread tCancel = new Thread(ch::cancel);
+                tComplete.start();
+                tCancel.start();
+                tComplete.join(5_000);
+                tCancel.join(5_000);
+                check(latch.await(5, TimeUnit.SECONDS), "stress completion timed out");
+                check(fires.get() == 1, "callback must fire exactly once (got " + fires.get() + ")");
+            }
+
+            // 9. Concurrent bulk cancel racing sync invoke (Finding 3 regression)
+            final AtomicBoolean stopSyncCancel = new AtomicBoolean(false);
+            final Thread cancelLoop = new Thread(() -> {
+                while (!stopSyncCancel.get()) {
+                    NativeRuntime.cancelHostRequest(handle, 101L, 0L);
+                }
+            });
+            cancelLoop.start();
+            for (int i = 0; i < 200; i++) {
+                check(Arrays.equals(tx1.invokeSync(SVC_TEST, 1, msg15), msg15), "sync-vs-cancel echo");
+            }
+            stopSyncCancel.set(true);
+            cancelLoop.join(5_000);
         } finally {
             NativeRuntime.setHostCallbackBridge(handle, null);
             NativeRuntime.destroy(handle);

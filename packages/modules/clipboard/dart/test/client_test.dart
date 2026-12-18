@@ -1,6 +1,9 @@
+import 'dart:ffi' as ffi;
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:test/test.dart';
 
@@ -161,7 +164,7 @@ void main() {
     expect(client.hasText(), isFalse);
   });
 
-  test('ClipboardClient.transport round-trips wire payloads and errors', () async {
+  test('ClipboardClient.transport over mock transport round-trips wire payloads and errors', () async {
     final transport = _MemoryClipboardTransport();
     final client = ClipboardClient.transport(transport);
 
@@ -192,5 +195,95 @@ void main() {
     client.clear();
     expect(client.hasText(), isFalse);
     expect(transport.calls, greaterThan(10));
+  });
+
+  test('ClipboardClient.transport over live libnv_runtime NvRuntimeRouterTransport round-trips large text and errors', () async {
+    final libPath = Platform.environment['NV_RUNTIME_LIB'];
+    if (libPath == null || libPath.isEmpty || !File(libPath).existsSync()) {
+      markTestSkipped('NV_RUNTIME_LIB unset: build `nativeview-runtime-cdylib` and export NV_RUNTIME_LIB');
+      return;
+    }
+
+    final api = RuntimeApi.open(libPath);
+    final session = RuntimeSession(api);
+    final host = DartClipboardHost(adapter: InMemoryClipboardAdapter());
+    final invokeCallable = ffi.NativeCallable<NvHostInvokeNative>.isolateLocal(
+      (
+        ffi.Pointer<ffi.Void> hostCtx,
+        int serviceId,
+        int methodId,
+        int requestId,
+        NvBufferSlice request,
+        ffi.Pointer<ffi.Uint8> outBuf,
+        int outCap,
+        ffi.Pointer<ffi.Size> outLen,
+      ) {
+        if (outLen.address != 0) outLen.value = 0;
+        if (serviceId != ClipboardDirectConstants.serviceId) return HostStatus.unsupported.code;
+        final reqBytes = (request.len > 0 && request.ptr.address != 0)
+            ? Uint8List.fromList(request.ptr.asTypedList(request.len))
+            : Uint8List(0);
+        try {
+          late final Uint8List reply;
+          final surface = nvSurfaceToken();
+          switch (methodId) {
+            case ClipboardDirectConstants.methodReadText:
+            case ClipboardDirectConstants.methodReadTextAsync:
+              reply = nvEncodeOptRawStr(host.readText(surface));
+            case ClipboardDirectConstants.methodWriteText:
+            case ClipboardDirectConstants.methodWriteTextAsync:
+              host.writeText(surface, nvDecodeRawStr(reqBytes));
+              reply = Uint8List(0);
+            case ClipboardDirectConstants.methodHasText:
+              reply = (WireWriter()..putBool(host.hasText(surface))).toBytes();
+            case ClipboardDirectConstants.methodClear:
+              host.clear(surface);
+              reply = Uint8List(0);
+            default:
+              return HostStatus.unsupported.code;
+          }
+          if (outLen.address != 0) outLen.value = reply.length;
+          if (reply.length > outCap) return HostStatus.bufferTooSmall.code;
+          if (reply.isNotEmpty && outBuf.address != 0) {
+            outBuf.asTypedList(reply.length).setAll(0, reply);
+          }
+          return HostStatus.ok.code;
+        } on DirectException catch (e) {
+          return e.statusCode;
+        }
+      },
+      exceptionalReturn: -8, // HostStatus.internalError
+    );
+    final hcb = NativeHeap.zeroed<NvHostCallbacks>(ffi.sizeOf<NvHostCallbacks>());
+    final transport = session.routerTransport();
+    try {
+      hcb.ref
+        ..hostCtx = ffi.nullptr
+        ..invoke = invokeCallable.nativeFunction
+        ..channelPublish = ffi.nullptr;
+      session.setHostCallbacks(hcb);
+
+      final client = ClipboardClient.transport(transport);
+      expect(client.hasText(), isFalse);
+
+      final bigText = List<String>.filled(800, 'DartLiveRouter🚀').join();
+      client.writeText(bigText);
+      expect(client.hasText(), isTrue);
+      expect(client.readText(), bigText);
+      expect(await client.readTextAsync(), bigText);
+
+      expect(
+        () => client.writeText('bad\u0000nul'),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+      );
+      client.clear();
+      expect(client.hasText(), isFalse);
+    } finally {
+      transport.dispose();
+      session.setHostCallbacks(ffi.nullptr);
+      session.dispose();
+      NativeHeap.free(hcb);
+      invokeCallable.close();
+    }
   });
 }

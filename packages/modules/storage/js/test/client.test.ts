@@ -73,7 +73,7 @@ function utf8(s: string): Uint8Array {
   return _nv.encodeUtf8Strict(s);
 }
 
-test('StorageClient.fromTransport round-trips binary payloads, namespaces, and errors', () => {
+test('StorageClient.fromTransport over mock transport round-trips binary payloads, namespaces, and errors', () => {
   const tx = new MemoryStorageTransport();
   const client = StorageClient.fromTransport(tx);
   const key = utf8('ts:transport:key');

@@ -124,7 +124,7 @@ int main() {
   auto caps = client.capabilities();
   assert(caps.has_value() && caps->hasCamera && caps->supportsPhoto);
 
-  auto devs = client.listDevices();
+  auto devs = client.list_devices();
   assert(devs.has_value() && devs->size() == 1u && (*devs)[0].id == "cpp-back");
 
   nv::hybrid::CameraSessionState seen_state = nv::hybrid::CameraSessionState::Idle;
@@ -140,7 +140,7 @@ int main() {
   cfg.active = true;
 
   uint32_t sid = 0u;
-  (void)client.openSession(cfg, [&](auto res) {
+  (void)client.open_session(cfg, [&](auto res) {
     assert(res.has_value());
     sid = *res;
   });
@@ -148,7 +148,7 @@ int main() {
   assert(seen_state == nv::hybrid::CameraSessionState::Active);
 
   nv::hybrid::CapturedPhoto photo{};
-  (void)client.takePhoto(sid, nv::hybrid::PhotoCaptureOptions{}, [&](auto res) {
+  (void)client.take_photo(sid, nv::hybrid::PhotoCaptureOptions{}, [&](auto res) {
     assert(res.has_value());
     photo = *res;
   });
@@ -157,13 +157,13 @@ int main() {
   nv::hybrid::CameraSessionConfig bad_cfg{};
   bad_cfg.deviceId = "missing";
   int32_t err_code = 0;
-  (void)client.openSession(bad_cfg, [&](auto res) {
+  (void)client.open_session(bad_cfg, [&](auto res) {
     assert(!res.has_value());
     err_code = res.error().code();
   });
   assert(err_code == NV_MOD_NOT_FOUND);
 
-  assert(client.closeSession(sid).has_value());
+  assert(client.close_session(sid).has_value());
   assert(tx->closed_sessions.size() == 1u && tx->closed_sessions[0] == 9u);
 
   std::cout << "C++ CameraClient test PASSED\n";

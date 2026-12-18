@@ -7,7 +7,7 @@ final class _DemoCameraTransport implements NvServiceTransport {
   @override
   Uint8List invokeSync(int serviceId, int methodId, Uint8List request) {
     switch (methodId) {
-      case CameraDirectConstants.method_capabilities:
+      case CameraDirectConstants.methodCapabilities:
         final w = WireWriter();
         const CameraCapabilities(
           hasCamera: true,
@@ -20,7 +20,7 @@ final class _DemoCameraTransport implements NvServiceTransport {
           maxConcurrentSessions: 1,
         ).encodeWire(w);
         return w.toBytes();
-      case CameraDirectConstants.method_listDevices:
+      case CameraDirectConstants.methodListDevices:
         final w = WireWriter()..putU32(1);
         const CameraDeviceInfo(
           id: 'back-wide',
@@ -46,7 +46,7 @@ final class _DemoCameraTransport implements NvServiceTransport {
           virtualSwitchOverZoomFactors: <double>[],
         ).encodeWire(w);
         return w.toBytes();
-      case CameraDirectConstants.method_closeSession:
+      case CameraDirectConstants.methodCloseSession:
         return Uint8List(0);
       default:
         throw DirectException(ModStatus.unsupported.code, 'unsupported');
@@ -60,10 +60,10 @@ final class _DemoCameraTransport implements NvServiceTransport {
     Uint8List request, {
     NvCancelToken? cancelToken,
   }) async {
-    if (methodId == CameraDirectConstants.method_openSession) {
+    if (methodId == CameraDirectConstants.methodOpenSession) {
       return (WireWriter()..putU32(1)).toBytes();
     }
-    if (methodId == CameraDirectConstants.method_takePhoto) {
+    if (methodId == CameraDirectConstants.methodTakePhoto) {
       final w = WireWriter();
       const CapturedPhoto(
         filePath: '/tmp/demo.jpg',

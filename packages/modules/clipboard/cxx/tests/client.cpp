@@ -2,6 +2,7 @@
 // hop) and a wire-level `nv::host::ServiceTransport` (sync, async, rich, PNG, files, errors).
 
 #include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
+#include <nv/host/testing/runtime_loader.hpp>
 
 #include <cassert>
 #include <cstdint>
@@ -258,7 +259,7 @@ void test_in_process_client() {
   assert(host->direct_calls >= 6);
 }
 
-void test_transport_client() {
+void test_mock_transport_client() {
   auto tx = std::make_shared<MemoryClipboardTransport>();
   nv::hybrid::ClipboardClient client(tx);
 
@@ -292,11 +293,77 @@ void test_transport_client() {
   assert(tx->wire_calls >= 10);
 }
 
+void test_live_runtime_router_client() {
+  auto rt = nv::host::testing::DynamicRuntime::open_from_env();
+  assert(rt.has_value() && "NV_RUNTIME_LIB must point to libnv_runtime for live clipboard router verification");
+  auto session = rt->create_session();
+  assert(session.has_value());
+
+  MemoryClipboardHost host;
+  nv::hybrid::ClipboardHostRegistration reg(host);
+  assert(reg.register_with(rt->api()->register_host_ops, rt->api()->unregister_host_ops) >= 0);
+
+  struct SyncWireReply {
+    int32_t status = NV_MOD_INTERNAL_ERROR;
+    std::vector<uint8_t> bytes;
+  };
+  NvHostCallbacks hcb{};
+  hcb.host_ctx = const_cast<NvModClipboardHostOps*>(reg.ops());
+  hcb.invoke = [](void* ctx, uint32_t service_id, uint32_t method_id, uint64_t request_id,
+                  NvBufferSlice req, uint8_t* out_buf, size_t out_cap, size_t* out_len) -> int32_t {
+    if (service_id != nv::hybrid::ClipboardClient::kServiceId) return NV_HOST_UNSUPPORTED;
+    SyncWireReply reply{};
+    auto on_done = [](void* done_ctx, uint64_t, int32_t st, const uint8_t* ptr, size_t len) noexcept {
+      auto* r = static_cast<SyncWireReply*>(done_ctx);
+      r->status = st;
+      if (ptr != nullptr && len > 0u) r->bytes.assign(ptr, ptr + len);
+    };
+    const int32_t rc = nv::hybrid::ClipboardHostRegistration::wire_to_direct_clipboard(
+        ctx, {0u, 0u}, request_id, method_id, req.ptr, req.len, on_done, &reply);
+    if (rc < 0) return rc;
+    if (reply.status < 0) return reply.status;
+    if (out_len != nullptr) *out_len = reply.bytes.size();
+    if (reply.bytes.size() > out_cap) return NV_HOST_BUFFER_TOO_SMALL;
+    if (!reply.bytes.empty() && out_buf != nullptr) {
+      std::memcpy(out_buf, reply.bytes.data(), reply.bytes.size());
+    }
+    return NV_HOST_OK;
+  };
+  assert(session->set_host_callbacks(&hcb) == NV_RUNTIME_OK);
+
+  auto tx = std::make_shared<nv::host::RuntimeRouterTransport>(*session);
+  nv::hybrid::ClipboardClient client(tx);
+
+  assert(client.has_text().value() == false);
+  const std::string big(12000u, 'C');
+  assert(client.write_text(big).has_value());
+  assert(client.has_text().value() == true);
+  assert(client.read_text().value() == big);
+
+  bool async_ok = false;
+  (void)client.read_text_async([&](auto res) {
+    assert(res.has_value() && res.value() == big);
+    async_ok = true;
+  });
+  assert(async_ok);
+
+  std::string bad("bad\0nul", 7);
+  auto err = client.write_text(bad);
+  assert(!err.has_value() && err.error().code() == NV_MOD_INVALID_ARG);
+
+  assert(client.clear().has_value());
+  assert(client.has_text().value() == false);
+  tx->shutdown();
+  (void)session->clear_host_callbacks();
+  reg.unregister();
+}
+
 }  // namespace
 
 int main() {
   test_in_process_client();
-  test_transport_client();
+  test_mock_transport_client();
+  test_live_runtime_router_client();
   std::cout << "clipboard C++ ClipboardClient tests passed\n";
   return 0;
 }

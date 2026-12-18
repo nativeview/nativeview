@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import NativeViewClipboardApple
 import NativeViewHost
+import NativeViewHostAbi
 import XCTest
 
 /// In-memory wire-level `NvServiceTransport` implementing the Clipboard wire contract to test
@@ -179,7 +180,7 @@ final class ClipboardClientTests: XCTestCase {
         XCTAssertFalse(try client.hasText())
     }
 
-    func testTransportClientRoundTripsAllPayloadShapesAndErrors() async throws {
+    func testMockTransportClientRoundTripsAllPayloadShapesAndErrors() async throws {
         let transport = MemoryClipboardTransport()
         let client = ClipboardClient(transport: transport)
 
@@ -224,5 +225,91 @@ final class ClipboardClientTests: XCTestCase {
         try client.clear()
         XCTAssertFalse(try client.hasText())
         XCTAssertGreaterThan(transport.state.withLock { $0.callCount }, 10)
+    }
+
+    func testLiveRuntimeRouterClientRoundTripsRealApplePasteboardAcrossLibNvRuntime() async throws {
+        guard let rt = NvRuntimeLibrary.openFromEnv() else {
+            throw XCTSkip("NV_RUNTIME_LIB unset: build `nativeview-runtime-cdylib` and export NV_RUNTIME_LIB")
+        }
+        guard let handle = rt.createSession() else {
+            XCTFail("nv_runtime createSession returned nil")
+            return
+        }
+        defer { rt.destroySession(handle) }
+
+        let pbName = "io.github.nativeview.test.live.\(getpid()).\(UUID().uuidString)"
+        let host = AppleClipboardHost(pasteboardName: pbName)
+        let reg = ClipboardHostRegistration(host)
+        let rc = reg.register(
+            with: rt.api.pointee.register_host_ops!,
+            unregister: rt.api.pointee.unregister_host_ops
+        )
+        XCTAssertGreaterThanOrEqual(rc, 0)
+        defer { reg.unregister() }
+
+        final class ReplyBox {
+            var status: Int32 = ModStatus.internalError.rawValue
+            var bytes: [UInt8] = []
+        }
+        var hcb = NvHostCallbacks()
+        hcb.host_ctx = UnsafeMutableRawPointer(mutating: reg.opsPointer)
+        hcb.invoke = { ctx, serviceId, methodId, requestId, req, outBuf, outCap, outLen in
+            guard serviceId == ClipboardDirectConstants.serviceId else { return NV_HOST_UNSUPPORTED.rawValue }
+            let reply = ReplyBox()
+            let done: NvAsyncBytesDone = { doneCtx, _, st, ptr, len in
+                guard let doneCtx else { return }
+                let box = Unmanaged<ReplyBox>.fromOpaque(doneCtx).takeUnretainedValue()
+                box.status = st
+                if let ptr, len > 0 {
+                    box.bytes = Array(UnsafeBufferPointer(start: ptr, count: len))
+                }
+            }
+            let st = ClipboardHostRegistration.wireToDirect(
+                ctx,
+                NvSurfaceToken(surface_id: 0, reload_gen: 0),
+                requestId,
+                methodId,
+                req.ptr,
+                req.len,
+                done,
+                Unmanaged.passUnretained(reply).toOpaque()
+            )
+            if st < 0 { return st }
+            if reply.status < 0 { return reply.status }
+            outLen?.pointee = reply.bytes.count
+            if reply.bytes.count > outCap { return NV_HOST_BUFFER_TOO_SMALL.rawValue }
+            if !reply.bytes.isEmpty, let outBuf {
+                reply.bytes.withUnsafeBytes { raw in
+                    _ = memcpy(outBuf, raw.baseAddress!, reply.bytes.count)
+                }
+            }
+            return NV_HOST_OK.rawValue
+        }
+        XCTAssertEqual(rt.api.pointee.set_host_callbacks(handle, &hcb), 0)
+        defer { _ = rt.api.pointee.set_host_callbacks(handle, nil) }
+
+        let router = NvRuntimeRouterTransport(api: rt.api, handle: handle)
+        defer { router.shutdown() }
+        let client = ClipboardClient(transport: router)
+
+        try client.clear()
+        XCTAssertFalse(try client.hasText())
+
+        let largeText = String(repeating: "SwiftLiveRouter🚀", count: 800)
+        try client.writeText(largeText)
+        XCTAssertTrue(try client.hasText())
+        XCTAssertEqual(try client.readText(), largeText)
+        let asyncRead = try await client.readTextAsync()
+        XCTAssertEqual(asyncRead, largeText)
+
+        XCTAssertThrowsError(try client.writeText("bad\0nul")) { err in
+            guard case DirectError.status(let code) = err else {
+                XCTFail("Expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+        try client.clear()
+        XCTAssertFalse(try client.hasText())
     }
 }

@@ -183,7 +183,7 @@ class ClipboardClientTest {
     }
 
     @Test
-    fun transportClientRoundTripsAllPayloadShapesAndSuspendCancellation() = runBlocking {
+    fun mockTransportClientRoundTripsAllPayloadShapesAndSuspendCancellation() = runBlocking {
         val tx = MemoryClipboardTransport()
         val client = ClipboardClient(tx)
 

@@ -36,6 +36,7 @@ import io.github.nativeview.hybrid.CameraVideoEffectKind
 import io.github.nativeview.hybrid.CameraVideoEffectsState
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
 import io.github.nativeview.hybrid.CapturedPhoto
+import io.github.nativeview.hybrid.ClipboardClient
 import io.github.nativeview.hybrid.ClipboardHostBridge
 import io.github.nativeview.hybrid.DisplayInfo
 import io.github.nativeview.hybrid.FilePickerOptions
@@ -586,6 +587,135 @@ fun main(args: Array<String>) {
                 stopStress.set(true)
                 emitter.join()
                 require(stressHits.get() > 0, "JNI event stress delivered zero events")
+
+                // 5. Live `ClipboardClient(jniTx)` cross-language call through `JniNvTransport` ->
+                //    `libnv_runtime` -> `DirectWireBridge` -> `ClipboardHostBridge`!
+                val clipClient = ClipboardClient(jniTx)
+                clipClient.writeText("jni-live-clipboard-🚀")
+                require(clipClient.hasText(), "JniNvTransport ClipboardClient.hasText failed")
+                require(clipClient.readText() == "jni-live-clipboard-🚀", "JniNvTransport ClipboardClient.readText failed")
+                val bigText = "B".repeat(16 * 1024)
+                clipClient.writeText(bigText)
+                require(clipClient.readText() == bigText, "JniNvTransport 16 KiB BufferTooSmall resize failed")
+                clipClient.clear()
+                require(!clipClient.hasText(), "JniNvTransport ClipboardClient.clear failed")
+            }
+
+            // 6. Full live `JniNvTransport` stress suite over `HostCallbackBridge` under `-Xcheck:jni`:
+            //    sync 16 KiB resize, invokeSyncDirect, async cross-thread complete (JniAsyncTable),
+            //    200-iter cancel-vs-complete & sync-vs-cancel races, and re-entrant host callback.
+            val jniSvc = 0x5231
+            val jniNestedSvc = 0x5232
+            val jniPendingId = java.util.concurrent.atomic.AtomicLong(0L)
+            val jniNestedCalls = java.util.concurrent.atomic.AtomicInteger(0)
+            val jniTxRef = java.util.concurrent.atomic.AtomicReference<JniNvTransport?>(null)
+            NativeRuntime.setHostCallbackBridge(surface.handle(), object : NativeRuntime.HostCallbackBridge {
+                override fun invoke(
+                    serviceId: Int,
+                    methodId: Int,
+                    requestId: Long,
+                    request: ByteArray,
+                    outReply: Array<ByteArray?>,
+                ): Int {
+                    if (serviceId == jniNestedSvc && methodId == 1) {
+                        jniNestedCalls.incrementAndGet()
+                        outReply[0] = request
+                        return 0
+                    }
+                    if (serviceId != jniSvc) return -4 // UNSUPPORTED
+                    return when (methodId) {
+                        1 -> { outReply[0] = request; 0 }
+                        2 -> { jniPendingId.set(requestId); 1 } // PENDING
+                        3 -> -3 // PERMISSION_DENIED
+                        4 -> {
+                            val nested = jniTxRef.get()!!.invokeSync(jniNestedSvc, 1, "jni-nested".toByteArray())
+                            outReply[0] = nested
+                            0
+                        }
+                        else -> -4
+                    }
+                }
+                override fun publishChannel(channelId: Int, flags: Int, payload: ByteArray): Int = 0
+            })
+            try {
+                JniNvTransport(surface.handle(), 303L).use { jniTx ->
+                    jniTxRef.set(jniTx)
+                    // Sync empty, 15 B, 16 KiB resize + DirectByteBuffer path
+                    require(jniTx.invokeSync(jniSvc, 1, ByteArray(0)).isEmpty(), "JNI empty sync")
+                    val m15 = "jni-hello-world".toByteArray()
+                    require(jniTx.invokeSync(jniSvc, 1, m15).contentEquals(m15), "JNI 15 B sync")
+                    val m16k = ByteArray(16 * 1024) { i -> ((i * 23 + 1) and 0xFF).toByte() }
+                    require(jniTx.invokeSync(jniSvc, 1, m16k).contentEquals(m16k), "JNI 16 KiB resize")
+
+                    val reqBuf = java.nio.ByteBuffer.allocateDirect(64).apply { put(m15); flip() }
+                    val outBuf = java.nio.ByteBuffer.allocateDirect(64)
+                    val outLen = IntArray(1)
+                    val directRc = jniTx.invokeSyncDirect(jniSvc, 1, reqBuf, m15.size, outBuf, 64, outLen)
+                    require(directRc == 0 && outLen[0] == m15.size, "JNI invokeSyncDirect mismatch: rc=$directRc len=${outLen[0]}")
+
+                    // Error propagation
+                    var sawDenied = false
+                    try {
+                        jniTx.invokeSync(jniSvc, 3, m15)
+                    } catch (e: DirectException) {
+                        sawDenied = e.statusCode() == WireCodec.ModStatus.PERMISSION_DENIED.code
+                    }
+                    require(sawDenied, "JNI PERMISSION_DENIED error propagation")
+
+                    // Re-entrant host callback
+                    val reOut = jniTx.invokeSync(jniSvc, 4, ByteArray(0))
+                    require(String(reOut) == "jni-nested" && jniNestedCalls.get() == 1, "JNI re-entrant callback")
+
+                    // Async Pending + background thread complete
+                    val asyncLatch = java.util.concurrent.CountDownLatch(1)
+                    val asyncStatus = AtomicInteger(-999)
+                    val asyncPayload = AtomicReference<ByteArray?>()
+                    val asyncReply = "jni-async-ok".toByteArray()
+                    jniTx.invokeAsync(jniSvc, 2, m15) { st, pay ->
+                        asyncStatus.set(st)
+                        asyncPayload.set(pay)
+                        asyncLatch.countDown()
+                    }
+                    val pid = jniPendingId.get()
+                    require(pid != 0L, "JNI pending id must be non-zero")
+                    Thread { NativeRuntime.completeHostRequest(surface.handle(), pid, 0, asyncReply) }.apply { start(); join(5_000) }
+                    require(asyncLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "JNI async timeout")
+                    require(asyncStatus.get() == 0 && asyncPayload.get()!!.contentEquals(asyncReply), "JNI async payload")
+
+                    // 200-iter cancel-vs-complete stress race (Finding 3 JniAsyncTable regression)
+                    for (iter in 0 until 200) {
+                        jniPendingId.set(0L)
+                        val fires = AtomicInteger(0)
+                        val latch = java.util.concurrent.CountDownLatch(1)
+                        val ch = jniTx.invokeAsync(jniSvc, 2, m15) { _, _ ->
+                            fires.incrementAndGet()
+                            latch.countDown()
+                        }
+                        val rid = jniPendingId.get()
+                        require(rid != 0L, "JNI stress pending id")
+                        val t1 = Thread { NativeRuntime.completeHostRequest(surface.handle(), rid, 0, asyncReply) }
+                        val t2 = Thread { ch.cancel() }
+                        t1.start(); t2.start()
+                        t1.join(5_000); t2.join(5_000)
+                        require(latch.await(5, java.util.concurrent.TimeUnit.SECONDS), "JNI stress timeout at $iter")
+                        require(fires.get() == 1, "JNI callback must fire exactly once (got ${fires.get()} at $iter)")
+                    }
+
+                    // 200-iter sync-vs-cancel stress race under -Xcheck:jni
+                    val stopSyncCancel = AtomicBoolean(false)
+                    val cancelThread = Thread {
+                        while (!stopSyncCancel.get()) {
+                            NativeRuntime.cancelHostRequest(surface.handle(), 303L, 0L)
+                        }
+                    }.apply { start() }
+                    repeat(200) {
+                        require(jniTx.invokeSync(jniSvc, 1, m15).contentEquals(m15), "JNI sync-vs-cancel echo")
+                    }
+                    stopSyncCancel.set(true)
+                    cancelThread.join(5_000)
+                }
+            } finally {
+                NativeRuntime.setHostCallbackBridge(surface.handle(), null)
             }
         }
 

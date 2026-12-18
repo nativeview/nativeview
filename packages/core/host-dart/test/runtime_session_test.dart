@@ -15,6 +15,7 @@ import 'src/box_shape_ffi_suite.dart';
 import 'src/check.dart';
 import 'src/leaf_measure_ffi_suite.dart';
 import 'src/paragraph_measure_ffi_suite.dart';
+import 'src/router_transport_ffi_suite.dart';
 import 'src/runtime_ingress_suite.dart';
 
 String _lib(String env, String stem) {
@@ -419,11 +420,12 @@ void _fixtureAppEvents(Check c, RuntimeApi api) {
   }
 }
 
-void main() {
+Future<void> main() async {
   final c = Check();
   runRuntimeIngress(c);
   c.throwsA<ArgumentError>(() => RuntimeApi.open('/nonexistent/libnv_runtime_missing.dylib'), 'missing library');
-  final api = RuntimeApi.open(_lib('NV_RUNTIME_LIB', 'nv_runtime'));
+  final runtimeLibPath = _lib('NV_RUNTIME_LIB', 'nv_runtime');
+  final api = RuntimeApi.open(runtimeLibPath);
   c.eq(api.lastError(), '', 'no error before any call');
 
   final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
@@ -582,6 +584,8 @@ void main() {
   // session: `wakes` stays 0. Wake delivery from pair frames is asserted natively
   // (`packages/core/runtime/tests/pair_integration.rs`).
   c.eq(wakes, 0, 'no spurious wakes from a synchronous app');
+
+  await runRouterTransportFfi(c, api, runtimeLibPath);
 
   c.failures.forEach(stderr.writeln);
   stdout.writeln('nativeview_host runtime ffi: ${c.passed} checks passed, ${c.failed} failed');

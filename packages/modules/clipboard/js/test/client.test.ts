@@ -200,7 +200,7 @@ test('ClipboardClient.fromHost calls same-language web host in process (zero FFI
   assert.equal(client.hasText(), false);
 });
 
-test('ClipboardClient.fromTransport round-trips wire payloads, async, AbortSignal, and errors', async () => {
+test('ClipboardClient.fromTransport over mock transport round-trips wire payloads, async, AbortSignal, and errors', async () => {
   const tx = new MemoryClipboardTransport();
   const client = ClipboardClient.fromTransport(tx);
 
