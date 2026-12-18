@@ -5,6 +5,7 @@
 
 mod context_menu_card;
 mod dialogs_and_sheet;
+mod edge_sheets_card;
 mod headless_close_card;
 mod hit_area_card;
 mod popover_and_menu;
@@ -20,6 +21,7 @@ use nativeview_view::{component, view, View};
 
 use self::context_menu_card::ContextMenuShowcaseStage;
 use self::dialogs_and_sheet::{ActiveOverlays, DialogsAndSheetRow};
+use self::edge_sheets_card::EdgeSheetsShowcase;
 use self::headless_close_card::HeadlessCloseCard;
 use self::hit_area_card::HitAreaCard;
 use self::popover_and_menu::PopoverMenuStage;
@@ -158,6 +160,8 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                 sheet_detent_label: sheet_detent_label,
                 sheet_opener: sheet_opener,
             )
+
+            EdgeSheetsShowcase(handle: handle, pseudo: pseudo)
 
             PopoverMenuStage(handle: handle)
 

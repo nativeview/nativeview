@@ -243,7 +243,9 @@ pub(super) fn ActiveOverlays(
                     SheetDetent::Peek => (Some(0), "Peek (25%)"),
                     SheetDetent::Half => (Some(1), "Half (50%)"),
                     SheetDetent::Full => (Some(2), "Full (92%)"),
-                    SheetDetent::Custom(_) => (None, "Custom"),
+                    SheetDetent::FitContent => (None, "Fit Content"),
+                    SheetDetent::Px(_) => (None, "Fixed px"),
+                    SheetDetent::Fraction(_) | SheetDetent::Custom(_) => (None, "Custom"),
                 };
                 if let Some(i) = idx {
                     sheet_detent_idx.set(i);

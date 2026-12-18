@@ -18,7 +18,8 @@ use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_is_apple_platform, use_shortcut, use_theme, Button, ButtonSize, ButtonVariant,
     FocusScopeProvider, ModFlags, PhysicalKeyCode, PresentationPolicyProvider,
-    Separator, Sheet, SheetSide, ShortcutProvider, ShortcutSpec, ThemeProvider, ToastProvider,
+    PresenterEffectConfig, Separator, Sheet, SheetEdge, SheetPresenter, ShortcutProvider,
+    ShortcutSpec, ThemeProvider, ToastProvider,
 };
 use nativeview_view::{
     component, table_effect, view, AriaProps, ScrollProps, Show, TraitScope, View,
@@ -41,6 +42,7 @@ pub struct AppHandle {
     pub sidebar_collapsed: Signal<bool>,
     pub mobile_drawer_open: LocalSignal<bool>,
     pub inspector_open: LocalSignal<bool>,
+    pub presenter_effect: LocalSignal<PresenterEffectConfig>,
     store: StoredValue<SharedKitchenSinkStore>,
     host: StoredValue<SharedHostServices>,
 }
@@ -100,6 +102,7 @@ pub fn KitchenSinkApp() -> impl View {
     let sidebar_collapsed = Signal::new(false);
     let mobile_drawer_open = LocalSignal::new(false);
     let inspector_open = LocalSignal::new(false);
+    let presenter_effect = LocalSignal::new(PresenterEffectConfig::CARD);
     // Root context: the module updates host environment (OS appearance, props) in place through it.
     provide_context_in_scope(ScopeId::ROOT, state);
     let handle = AppHandle {
@@ -107,6 +110,7 @@ pub fn KitchenSinkApp() -> impl View {
         sidebar_collapsed,
         mobile_drawer_open,
         inspector_open,
+        presenter_effect,
         store: StoredValue::new(shared_store),
         host: StoredValue::new(shared_host),
     };
@@ -135,7 +139,12 @@ pub fn KitchenSinkApp() -> impl View {
                         ShortcutProvider {
                             ToastProvider(max_visible: 5, render_viewport: true) {
                                 KitchenSinkShortcuts(handle: handle)
-                                KitchenSinkShell(handle: handle)
+                                SheetPresenter(
+                                    test_id: "ks-sheet-presenter",
+                                    effect: move || handle.presenter_effect.get(),
+                                ) {
+                                    KitchenSinkShell(handle: handle)
+                                }
                             }
                         }
                     }
@@ -357,7 +366,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     // Mobile slide-over navigation drawer (< 900px)
                     Sheet(
                         open: move || handle.mobile_drawer_open.get(),
-                        side: SheetSide::Left,
+                        edge: SheetEdge::Leading,
                         width_px: 280.0,
                         title: move || copy("Sections", pseudo_memo.get()),
                         close_label: "Close",

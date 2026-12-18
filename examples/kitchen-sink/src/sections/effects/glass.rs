@@ -11,7 +11,7 @@ use nativeview_tables::tables::Overflow;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     glass_modifier, use_theme, Button, ButtonSize, ButtonVariant, ChromeMaterial,
-    GlassEffectContainer, GlassSpec, Sheet, SheetSide, SheetVariant, Slider, TabList,
+    GlassEffectContainer, GlassSpec, Sheet, SheetEdge, SheetVariant, Slider, TabList,
     TabListVariant, TabPanel, TabTrigger, TabsRoot, ThemeProvider, Toolbar, ToolbarVariant,
 };
 use nativeview_view::{component, view, View};
@@ -376,7 +376,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
 
                         Sheet(
                             open: move || sheet_open.get(),
-                            side: SheetSide::Right,
+                            edge: SheetEdge::Trailing,
                             variant: SheetVariant::Glass,
                             title: "Liquid Glass Inspector",
                             close_label: "Done",

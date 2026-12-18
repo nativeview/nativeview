@@ -18,7 +18,7 @@ When you want platform-native OS widgets (such as `<input type="date">`, `NSSwit
 | **Layout & Surface** | `Stack`, `Row`, `Col`, `Separator`, `Card`, `AppShell`, `SplitPane`, `Dock` | Token-driven spacing, `CardVariant` (`Elevated`, `Outlined`, `Subtle`), resizable panes and dockable layouts |
 | **Actions & Status** | `Pressable`, `Button`, `IconButton`, `Badge`, `Progress`, `Gauge` | `ButtonVariant`, `ButtonSize`, `BadgeVariant`, disabled/focus states, progress bars and gauges |
 | **Form Controls** | `Input`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `RangeSlider`, `Select`, `Combobox`, `DatePicker`, `DateRangePicker`, `Form` | Native `TextInput` / ARIA semantics, keyboard navigation, typed form controller & draft persistence |
-| **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Accordion`, `Collapsible`, `Navbar`, `Toolbar`, `Dialog`/`Modal`, `Sheet`, `BottomSheet`, `Popover`, `Tooltip`, `HoverCard`, `DropdownMenu`, `ContextMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape` dismissal, `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
+| **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Accordion`, `Collapsible`, `Navbar`, `Toolbar`, `Dialog`/`Modal`, `Sheet`/`SheetPresenter`, `BottomSheet`, `Popover`, `Tooltip`, `HoverCard`, `DropdownMenu`, `ContextMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape`/Back dismissal, edge-anchored sheets (`SheetEdge::{Bottom, Top, Leading, Trailing}` with RTL resolution, drag-to-dismiss, presenter scale/corner-rounding/dim/blur), `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
 | **Data & Virtualization** | `Table`, `DataGrid`, `TreeView`, `CommandPalette`, `CodeEditor`, `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView` | O(log N) `FenwickSizeTree` auto-measured lists, grids, masonry, 2D grids, and composable slivers |
 
 ## Interactive Component Playground
@@ -76,6 +76,45 @@ pub fn SettingsCard() -> impl View {
 ## `TypedStyle`
 
 Every `nativeview-ui` component sets its styles through the typed `nv_style: TypedStyle` field and `SurfaceStyleExt` (`packages/framework/ui/src/surface.rs`, `TypedSurfaceStyle` / `TypedTextStyle`) instead of CSS strings. Overrides compose per field with `merge_opt`.
+
+## Edge-Anchored Sheets & `SheetPresenter`
+
+Wrap your screen or root shell in `SheetPresenter` (also exported as `SheetHost`) so any descendant `Sheet` or `BottomSheet` smoothly scales, rounds, dims, and optionally blurs the underlying screen 1:1 with the sheet's open, close, and drag progress:
+
+```rust title="Edge-anchored Sheet with interactive SheetPresenter"
+use nativeview::prelude::*;
+use nativeview_ui::prelude::*;
+
+#[component]
+pub fn InspectorScreen() -> impl View {
+    let open = LocalSignal::new(false);
+
+    view! {
+        SheetPresenter(effect: PresenterEffectConfig::blurred(8.0)) {
+            Col(gap: 12.0) {
+                Button(on_press: move |()| open.set(true)) {
+                    Text("Open Inspector")
+                }
+            }
+            Sheet(
+                open: open,
+                edge: SheetEdge::Trailing,
+                variant: SheetVariant::Glass,
+                detents: vec![SheetDetent::Px(340.0)],
+                title: "Inspector",
+                close_label: "Done",
+                on_open_change: move |next| open.set(next),
+            ) {
+                Text("Drag along the edge, press Escape/Back, or tap the scrim to dismiss.")
+            }
+        }
+    }
+}
+```
+
+- **Logical edges & RTL**: `SheetEdge::{Bottom, Top, Leading, Trailing}` resolves `Leading`/`Trailing` dynamically against `LayoutDirection` (`Locale`).
+- **Detents & interactive drag**: Configure `detents` with `SheetDetent::{FitContent, Px(f32), Fraction(f32), Peek, Half, Full}`. Dragging along the edge axis supports velocity projection, rubber-banding past the open limit, and inner-scroll handoff.
+- **Presenter & reduced motion**: `PresenterEffectConfig` configures `scale`, `translate_px`, `corner_radius_px`, `dim_alpha`, `blur_px`, and stacked sheet depth. Under `prefers-reduced-motion`, slide and presenter scaling are replaced by an opacity cross-fade.
 
 ## Keyboard Accessibility: `FocusTrap` & `RovingFocus`
 

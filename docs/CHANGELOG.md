@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Edge-anchored sheets with interactive presenter scale, corner rounding, dim, and blur
+
+- **Headless sheet & presenter primitives (`nativeview-primitives::sheet`)**: added `SheetEdge::{Bottom, Top, Leading, Trailing}` with dynamic LTR/RTL resolution, `SheetDetent::{FitContent, Px, Fraction, Peek, Half, Full, Custom}`, zero-allocation `SheetState` over `nativeview-physics` (`SpringSpec`, `SpringState`, `RubberBandSpec::APPLE`) with interactive edge-axis drag-to-dismiss, velocity projection, rubber-band overscroll, axis-locked inner-scroll handoff, RTL keyboard stepping, and `prefers-reduced-motion` cross-fade. Added `SheetPresenter` / `SheetHost` and `PresenterEffectConfig` scrubbing screen scale, edge translation, continuous squircle corner rounding, dim alpha, and optional `Visual::filter` blur 1:1 with single or stacked/nested sheets (zero idle transforms/filters, guarded by `CountingAlloc` zero-alloc hot-path tests).
+- **Unified `nativeview-ui` `Sheet` & `BottomSheet`**: consolidated `Sheet` and `BottomSheet` onto one shared implementation over `nativeview-primitives::sheet` (removing duplicate `bottom_sheet_state.rs`), supporting all four edges, per-edge continuous squircle inner corners, `SheetVariant::Glass` (`nv.glass`) and `ChromeMaterial`, `FocusTrap` + `Overlay::return_focus_id`, single close-request path (`[INV:close-request-single-path]`), and scrubbed modal scrims across all hosts (including `--nv-backdrop-filter` scrubbing on Web `dialog.nv::backdrop`).
+- **Kitchen Sink & docs**: wrapped `KitchenSinkApp` in `SheetPresenter`, added the interactive `EdgeSheetsShowcase` card in `examples/kitchen-sink` covering all 4 edges, presenter scale/blur/dim presets, stacked nested sheets, Liquid Glass sheets, and scrollable inner content, and updated `docs/content/guides/primitives.mdx` and `docs/content/guides/ui-components.mdx`.
+
 ## Liquid Glass material primitive (`nv.glass`), `BlurMaterial` consolidation, and `nativeview-ui` glass chrome
 
 - **Core `Visual::backdrop_filter` material presets (`nativeview-tables`, `nativeview-style`, `nativeview-abi`)**: folded `BlurMaterial` (`UltraThin`, `Thin`, `Regular`, `Thick`, `Chrome`) into `Visual::backdrop_filter` with an encoded native material hint (`NV_BLUR_MATERIAL_*`) and `TypedStyle::backdrop_material` / `backdrop_material_intensity`, replacing the standalone `packages/modules/blur` silo across all hosts and packs.
