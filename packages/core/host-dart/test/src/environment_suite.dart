@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
@@ -43,5 +41,5 @@ void runHostEnvironment(Check c) {
   c.eq(Key64.readLE(capped, nvHostEnvironmentHeaderBytes + (nvHostEnvironmentMaxTables - 1) * 8),
       keys[nvHostEnvironmentMaxTables - 1], 'last kept key');
   final exact = encodeHostEnvironment(nvHostToolkitFlutter, keys.sublist(0, nvHostEnvironmentMaxTables));
-  c.that(exact is Uint8List && exact.length == capped.length, 'exactly MAX keys is not truncated');
+  c.eq(exact.length, capped.length, 'exactly MAX keys is not truncated');
 }
