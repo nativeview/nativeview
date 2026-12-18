@@ -25,9 +25,18 @@ fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
     if ov.layer() != OverlayLayer::Modal && !ov.options().contains(OverlayFlags::BACKDROP_SCRIM) {
         return;
     }
+    let color = ColorRgba::from(ov.backdrop_color());
     out.push_str("--nv-backdrop:");
-    ColorRgba::from(ov.backdrop_color()).write_css(out);
+    color.write_css(out);
     out.push(';');
+    if color.a == 0 {
+        out.push_str("--nv-backdrop-filter:none;");
+    } else if color.a < 140 {
+        let blur_px = 2.0 * (f32::from(color.a) / 140.0);
+        out.push_str("--nv-backdrop-filter:blur(");
+        nativeview_backend_web::css::write_px(blur_px, out);
+        out.push_str(");");
+    }
 }
 
 impl WebTableSystem for HtmlSemanticsWebSystem {

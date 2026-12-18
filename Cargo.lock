@@ -7227,6 +7227,7 @@ dependencies = [
  "nativeview-haptics",
  "nativeview-interop",
  "nativeview-layout",
+ "nativeview-physics",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",

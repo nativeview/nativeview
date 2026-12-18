@@ -1,0 +1,217 @@
+//! Comprehensive tests for edge-anchored [`SheetState`], [`SheetEdge`] RTL resolution,
+//! [`SheetDetent`] sizing, rubber-band overscroll, velocity projection, scroll handoff,
+//! [`SheetPresenterState`] stacked transforms, reduced motion, and zero-alloc hot paths.
+
+use nativeview_tables::tables::Side;
+use nativeview_tables::LayoutDirection;
+
+use super::*;
+
+#[test]
+fn sheet_edge_resolves_ltr_and_rtl_and_dismiss_vectors() {
+    assert_eq!(SheetEdge::Bottom.resolve(LayoutDirection::Ltr), Side::Bottom);
+    assert_eq!(SheetEdge::Bottom.resolve(LayoutDirection::Rtl), Side::Bottom);
+    assert_eq!(SheetEdge::Top.resolve(LayoutDirection::Ltr), Side::Top);
+    assert_eq!(SheetEdge::Top.resolve(LayoutDirection::Rtl), Side::Top);
+    assert_eq!(SheetEdge::Leading.resolve(LayoutDirection::Ltr), Side::Left);
+    assert_eq!(SheetEdge::Leading.resolve(LayoutDirection::Rtl), Side::Right);
+    assert_eq!(SheetEdge::Trailing.resolve(LayoutDirection::Ltr), Side::Right);
+    assert_eq!(SheetEdge::Trailing.resolve(LayoutDirection::Rtl), Side::Left);
+
+    // Dismiss vectors point toward the anchored viewport edge.
+    assert_eq!(SheetEdge::Bottom.dismiss_unit_vector(LayoutDirection::Ltr), (0.0, 1.0));
+    assert_eq!(SheetEdge::Top.dismiss_unit_vector(LayoutDirection::Ltr), (0.0, -1.0));
+    assert_eq!(SheetEdge::Leading.dismiss_unit_vector(LayoutDirection::Ltr), (-1.0, 0.0));
+    assert_eq!(SheetEdge::Leading.dismiss_unit_vector(LayoutDirection::Rtl), (1.0, 0.0));
+    assert_eq!(SheetEdge::Trailing.dismiss_unit_vector(LayoutDirection::Ltr), (1.0, 0.0));
+    assert_eq!(SheetEdge::Trailing.dismiss_unit_vector(LayoutDirection::Rtl), (-1.0, 0.0));
+
+    // Roundtrip from physical Side.
+    for dir in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
+        for edge in SheetEdge::ALL {
+            assert_eq!(SheetEdge::from_side(edge.resolve(dir), dir), edge);
+        }
+    }
+}
+
+#[test]
+fn sheet_detent_resolves_fit_content_px_and_fractions() {
+    assert!((SheetDetent::Peek.resolve_px(800.0, None) - 200.0).abs() < 1e-3);
+    assert!((SheetDetent::Half.resolve_px(800.0, None) - 400.0).abs() < 1e-3);
+    assert!((SheetDetent::Full.resolve_px(800.0, None) - 736.0).abs() < 1e-3);
+    assert!((SheetDetent::Px(320.0).resolve_px(800.0, None) - 320.0).abs() < 1e-3);
+    assert!((SheetDetent::Fraction(0.6).resolve_px(1000.0, None) - 600.0).abs() < 1e-3);
+    assert!((SheetDetent::FitContent.resolve_px(800.0, Some(280.0)) - 280.0).abs() < 1e-3);
+    // FitContent clamps to max 92% of viewport.
+    assert!((SheetDetent::FitContent.resolve_px(800.0, Some(9999.0)) - 736.0).abs() < 1e-3);
+}
+
+#[test]
+fn bottom_sheet_drag_rubber_band_scroll_handoff_and_velocity_dismiss() {
+    let mut st = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+        1,
+        800.0,
+    )
+    .with_open_immediate(true);
+
+    assert_eq!(st.progress(), 1.0);
+    assert!((st.extent_px() - 400.0).abs() < 1e-2);
+
+    // 1. Scroll handoff: dragging down while inner scroll_top = 120px hands off to inner scroll.
+    st.begin_drag(false);
+    let h = st.update_drag_2d(LayoutDirection::Ltr, 0.0, 80.0, 120.0);
+    assert!(matches!(h, DragHandoff::InnerScroll { .. }));
+    assert!((st.extent_px() - 400.0).abs() < 1e-2);
+
+    // Dragging past scroll_top = 120px (e.g. total_dy = 220px) moves sheet by 100px.
+    let h2 = st.update_drag_2d(LayoutDirection::Ltr, 0.0, 220.0, 120.0);
+    assert!(matches!(h2, DragHandoff::SheetMoved { .. }));
+    assert!((st.extent_px() - 300.0).abs() < 1e-2);
+
+    // 2. Rubber-banding past Full detent (736px).
+    st.begin_drag(true);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, -500.0, 0.0);
+    assert!((st.extent_px() - 736.0).abs() < 1e-2);
+    // Negative slide offset provides rubber-band pull feedback while bounded well below raw overscroll.
+    let overscroll = st.slide_offset_px();
+    assert!(overscroll < 0.0 && overscroll > -120.0, "overscroll={overscroll}");
+
+    // Releasing springs overscroll back to 0 cleanly.
+    let outcome = st.end_drag_2d(LayoutDirection::Ltr, 0.0, 0.0, true);
+    assert!(matches!(outcome, SheetSnapOutcome::Snapped { detent: SheetDetent::Full, .. }));
+    for _ in 0..120 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert!(st.slide_offset_px().abs() < 0.5);
+
+    // 3. Dragging below Peek detent scrubs progress 1.0 -> 0.0 and dismisses on release.
+    st.snap_to(0, false);
+    st.begin_drag(true);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, 120.0, 0.0); // 120 / 200 = 0.6 dismissed -> progress = 0.4
+    assert!((st.progress() - 0.4).abs() < 1e-2, "progress={}", st.progress());
+    let out = st.end_drag_2d(LayoutDirection::Ltr, 0.0, 200.0, true);
+    assert_eq!(out, SheetSnapOutcome::Dismissed);
+    assert!(!st.is_open());
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Closing);
+    for _ in 0..120 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Closed);
+    assert_eq!(st.progress(), 0.0);
+}
+
+#[test]
+fn side_sheet_axis_lock_yields_to_vertical_scroll_and_respects_rtl() {
+    let mut st = SheetState::new(SheetEdge::Leading, &[SheetDetent::Px(320.0)], 0, 1200.0)
+        .with_open_immediate(true);
+
+    // Vertical body gesture inside a horizontal sheet must NOT start dismissing!
+    st.begin_drag(false);
+    let vert = st.update_drag_2d(LayoutDirection::Ltr, 2.0, 40.0, 0.0);
+    assert!(matches!(vert, DragHandoff::InnerScroll { .. }));
+    assert_eq!(st.progress(), 1.0);
+
+    // In LTR, Leading is Left -> dragging LEFT (-dx) dismisses.
+    st.begin_drag(false);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, -160.0, 4.0, 0.0);
+    assert!((st.progress() - 0.5).abs() < 1e-2, "LTR leading progress={}", st.progress());
+    let (tx, ty) = st.translate_xy(LayoutDirection::Ltr);
+    assert!(tx < -100.0 && ty.abs() < 1e-3, "LTR leading translate=({tx}, {ty})");
+
+    // In RTL, Leading is Right -> dragging RIGHT (+dx) dismisses!
+    st.open_at(0, false);
+    st.begin_drag(false);
+    let _ = st.update_drag_2d(LayoutDirection::Rtl, 160.0, 2.0, 0.0);
+    assert!((st.progress() - 0.5).abs() < 1e-2, "RTL leading progress={}", st.progress());
+    let (tx_rtl, ty_rtl) = st.translate_xy(LayoutDirection::Rtl);
+    assert!(tx_rtl > 100.0 && ty_rtl.abs() < 1e-3, "RTL leading translate=({tx_rtl}, {ty_rtl})");
+}
+
+#[test]
+fn top_sheet_drags_upward_to_dismiss() {
+    let mut st = SheetState::new(SheetEdge::Top, &[SheetDetent::Px(260.0)], 0, 900.0)
+        .with_open_immediate(true);
+    st.begin_drag(true);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, -130.0, 0.0);
+    assert!((st.progress() - 0.5).abs() < 1e-2);
+    let (tx, ty) = st.translate_xy(LayoutDirection::Ltr);
+    assert!(tx.abs() < 1e-3 && ty < -100.0, "Top translate=({tx}, {ty})");
+    let out = st.end_drag_2d(LayoutDirection::Ltr, 0.0, -900.0, false);
+    assert_eq!(out, SheetSnapOutcome::Dismissed);
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Closed);
+}
+
+#[test]
+fn reduced_motion_cross_fades_without_slide_or_presenter_scale() {
+    let mut st = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Half], 0, 800.0)
+        .with_reduced_motion(true);
+    st.open_at(0, true);
+    assert_eq!(st.slide_offset_px(), 0.0);
+    assert!(st.step(0.06));
+    assert!(st.opacity() > 0.2 && st.opacity() < 0.8);
+    assert_eq!(st.slide_offset_px(), 0.0, "reduced motion must never slide");
+    assert!(!st.step(0.10));
+    assert_eq!(st.opacity(), 1.0);
+
+    // Presenter under reduced motion preserves dim alpha but suppresses scale/corners/blur.
+    let mut presenter = SheetPresenterState::new(PresenterEffectConfig::blurred(10.0));
+    let _tok = presenter.register(Side::Bottom, 1.0, None);
+    let tf = presenter.evaluate(true);
+    assert!(tf.active);
+    assert_eq!(tf.scale, 1.0);
+    assert_eq!(tf.translate_x, 0.0);
+    assert_eq!(tf.translate_y, 0.0);
+    assert_eq!(tf.corner_radius_px, 0.0);
+    assert_eq!(tf.blur_px, 0.0);
+    assert!(tf.dim_alpha > 0.3);
+}
+
+#[test]
+fn presenter_scrubs_single_and_stacked_sheets_and_decays_cleanly() {
+    let mut presenter = SheetPresenterState::new(PresenterEffectConfig::blurred(8.0));
+    assert_eq!(presenter.evaluate(false), PresenterTransform::IDLE);
+
+    let t1 = presenter.register(Side::Bottom, 0.5, None);
+    let mid = presenter.evaluate(false);
+    assert!(mid.active);
+    assert!((mid.scale - 0.97).abs() < 1e-3, "mid scale={}", mid.scale);
+    assert!((mid.corner_radius_px - 8.0).abs() < 1e-3);
+    assert!((mid.blur_px - 4.0).abs() < 1e-3);
+    assert!(mid.translate_y < 0.0, "bottom sheet pushes screen upward");
+
+    presenter.update(t1, Side::Bottom, 1.0, None);
+    let full = presenter.evaluate(false);
+    assert!((full.scale - 0.94).abs() < 1e-3);
+    assert!((full.corner_radius_px - 16.0).abs() < 1e-3);
+    assert!((full.blur_px - 8.0).abs() < 1e-3);
+
+    // Stacked second sheet compounds scale smoothly.
+    let t2 = presenter.register(Side::Right, 1.0, None);
+    let stacked = presenter.evaluate(false);
+    assert_eq!(stacked.active_count, 2);
+    assert!((stacked.scale - 0.91).abs() < 1e-3, "stacked scale={}", stacked.scale);
+    assert!(stacked.translate_x < 0.0, "top right sheet pushes screen left");
+
+    // Closing top sheet with animated decay returns smoothly to single-sheet scale.
+    presenter.unregister(t2, true);
+    assert!(presenter.has_decaying());
+    for _ in 0..120 {
+        if !presenter.step_decay(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert!(!presenter.has_decaying());
+    let after = presenter.evaluate(false);
+    assert_eq!(after.active_count, 1);
+    assert!((after.scale - 0.94).abs() < 1e-3);
+
+    presenter.unregister(t1, false);
+    assert_eq!(presenter.evaluate(false), PresenterTransform::IDLE);
+}
+

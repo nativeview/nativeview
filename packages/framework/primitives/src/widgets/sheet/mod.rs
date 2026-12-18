@@ -1,37 +1,88 @@
-//! Unstyled compound Sheet / Drawer primitive (`sheet::{Root, Trigger, Backdrop, Content, Title,
-//! Description, Close, SheetSide}`).
+//! Unstyled edge-anchored Sheet primitive (`sheet::{Root, Trigger, Backdrop, Content, Handle,
+//! Title, Description, Close, Presenter}`) plus headless state machine ([`SheetState`]),
+//! sizing/edge primitives ([`SheetEdge`], [`SheetDetent`]), and presenter effect wrapper
+//! ([`SheetPresenter`] / [`SheetHost`]).
 
+pub mod edge;
+pub mod presenter;
+pub mod state;
+
+#[cfg(test)]
+mod tests;
+
+pub use edge::{
+    SheetDetent, SheetEdge, SheetSide, DEFAULT_FIT_CONTENT_FRACTION, MAX_FIT_CONTENT_FRACTION,
+    MIN_SHEET_EXTENT_PX,
+};
+pub use presenter::{
+    use_sheet_presenter, PresenterEffectConfig, PresenterTransform, SheetHost, SheetPresenter,
+    SheetPresenterContext, SheetPresenterState, SheetToken, MAX_STACKED_SHEETS,
+};
+pub use state::{
+    default_sheet_spring, DragHandoff, SheetConfig, SheetLifecycleState, SheetSnapOutcome,
+    SheetState, DEFAULT_AXIS_LOCK_SLOP_PX, DEFAULT_DISMISS_PROGRESS_THRESHOLD,
+    DEFAULT_FLICK_VELOCITY_PX_S, DEFAULT_PROJECTION_TIME_S, MAX_SHEET_DETENTS,
+    REDUCED_MOTION_FADE_S,
+};
+
+use nativeview_interop::traits::{use_trait, Locale};
 use nativeview_reactive::{provide_context, try_use_context, Callback};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_view::{component, AnyView, ChildrenFn, ModifierList, OptProp, OptTextProp, Prop, View};
+use nativeview_tables::LayoutDirection;
+use nativeview_view::{
+    component, AnyView, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+};
 
 use super::dialog;
 
-/// Edge of the viewport from which a [`Root`] sheet slides in.
-pub use nativeview_tables::tables::Side as SheetSide;
-
 #[derive(Clone, Copy)]
-struct SheetSideContext(SheetSide);
-
-/// Reads the active [`SheetSide`] inside a [`Root`] sheet subtree.
-#[inline]
-pub fn use_sheet_side() -> SheetSide {
-    try_use_context::<SheetSideContext>().map_or(SheetSide::Right, |c| c.0)
+struct SheetEdgeContext {
+    edge: SheetEdge,
+    side: SheetSide,
 }
 
-/// Root provider for a compound Sheet (built directly over [`dialog::Root`]).
+/// Reads the active logical [`SheetEdge`] inside a [`Root`] sheet subtree.
+#[inline]
+pub fn use_sheet_edge() -> SheetEdge {
+    try_use_context::<SheetEdgeContext>().map_or(SheetEdge::Trailing, |c| c.edge)
+}
+
+/// Reads the resolved physical [`SheetSide`] inside a [`Root`] sheet subtree.
+#[inline]
+pub fn use_sheet_side() -> SheetSide {
+    try_use_context::<SheetEdgeContext>().map_or(SheetSide::Right, |c| c.side)
+}
+
+/// Root provider for a compound headless Sheet (built over [`dialog::Root`] with RTL-aware
+/// [`SheetEdge`] resolution).
 #[component]
 pub fn Root(
     #[prop(default)] open: OptProp<bool>,
     #[prop(default = false)] default_open: bool,
-    #[prop(default = SheetSide::Right)] side: SheetSide,
+    #[prop(default = SheetEdge::Trailing)] edge: SheetEdge,
+    #[prop(default)] side: Option<SheetSide>,
+    #[prop(default)] direction: Option<LayoutDirection>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = true)] close_on_backdrop: Prop<bool>,
     #[prop(default)] id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    provide_context(SheetSideContext(side));
+    let dir = direction.unwrap_or_else(|| {
+        if use_trait::<Locale>().is_rtl() {
+            LayoutDirection::Rtl
+        } else {
+            LayoutDirection::Ltr
+        }
+    });
+    let (resolved_edge, resolved_side) = match side {
+        Some(s) => (SheetEdge::from_side(s, dir), s),
+        None => (edge, edge.resolve(dir)),
+    };
+    provide_context(SheetEdgeContext {
+        edge: resolved_edge,
+        side: resolved_side,
+    });
     let mut b = dialog::Root::builder()
         .open(open)
         .default_open(default_open)
@@ -99,6 +150,31 @@ pub fn Content(
         .build()
 }
 
+/// Unstyled drag handle slot inside a compound sheet.
+#[component]
+pub fn Handle(
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] children: Option<AnyView>,
+) -> impl View {
+    let nv_copy = nv_style.into_copy();
+    let mut node = Node::new()
+        .test_id(test_id)
+        .data_slot("sheet-handle")
+        .class(class)
+        .with(with);
+    if nv_copy.is_reactive() || nativeview_reactive::untrack(|| nv_copy.get().is_some()) {
+        node = node.style(move || nv_copy.get().unwrap_or_default());
+    }
+    if let Some(child) = children {
+        node.child(child)
+    } else {
+        node
+    }
+}
+
 /// Accessible sheet title.
 #[component]
 pub fn Title(
@@ -152,3 +228,6 @@ pub fn Close(
         .children(children)
         .build()
 }
+
+/// Re-export [`SheetPresenter`] as `sheet::Presenter`.
+pub use presenter::SheetPresenter as Presenter;

@@ -137,8 +137,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "}",
     ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}",
     "html:has(dialog.nv[open]:modal){overflow:hidden;scrollbar-gutter:stable}",
-    // `--nv-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`).
-    "dialog.nv::backdrop{background:var(--nv-backdrop,rgba(15,23,42,.55));backdrop-filter:blur(2px)}",
+    // `--nv-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`), and
+    // `--nv-backdrop-filter` lets interactive overlays scrub backdrop blur down to `none`.
+    "dialog.nv::backdrop{background:var(--nv-backdrop,rgba(15,23,42,.55));backdrop-filter:var(--nv-backdrop-filter,blur(2px))}",
     ".nv-slot,[data-nv-dsd-host]:not([hidden]){display:contents}[data-nv-dsd-host][hidden]{display:none}",
     // Every mount root scopes its CSS anchor names: islands reuse author ids ([INV:web-multi-surface-isolation]).
     "[data-nv-root]{anchor-scope:all}",

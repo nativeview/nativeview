@@ -77,5 +77,11 @@ pub use widgets::{hover_card, tooltip};
 pub use widgets::{
     accordion, collapsible, dialog, menu, popover, radio_group, select, sheet, switch, tabs,
 };
+#[cfg(feature = "button")]
+pub use widgets::sheet::{
+    use_sheet_presenter, DragHandoff, PresenterEffectConfig, PresenterTransform, SheetConfig,
+    SheetDetent, SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter, SheetPresenterContext,
+    SheetPresenterState, SheetSide, SheetSnapOutcome, SheetState, SheetToken,
+};
 #[cfg(feature = "checkbox")]
 pub use widgets::checkbox;

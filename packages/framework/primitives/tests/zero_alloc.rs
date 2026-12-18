@@ -177,3 +177,42 @@ fn compound_primitives_mount_cleanly_in_headless() {
     surface.commit_to(FrameId(1), &mut headless).unwrap();
     assert!(surface.store().live_nodes().count() > 0);
 }
+
+#[test]
+fn sheet_drag_and_presenter_hot_path_is_zero_alloc() {
+    use nativeview_primitives::{
+        PresenterEffectConfig, SheetDetent, SheetEdge, SheetPresenterState, SheetState,
+    };
+    use nativeview_tables::tables::Side;
+    use nativeview_tables::LayoutDirection;
+
+    let mut st = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+        1,
+        900.0,
+    )
+    .with_open_immediate(true);
+    let mut presenter = SheetPresenterState::new(PresenterEffectConfig::blurred(8.0));
+    let tok = presenter.register(Side::Bottom, 1.0, None);
+
+    st.begin_drag(true);
+    let ((), stats) = measure_allocs(|| {
+        for i in 0..200 {
+            let dy = (i as f32) * 1.5;
+            let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, dy, 0.0);
+            presenter.update(tok, Side::Bottom, st.progress(), None);
+            let _ = presenter.evaluate(false);
+        }
+        let _ = st.end_drag_2d(LayoutDirection::Ltr, 0.0, 200.0, true);
+        for _ in 0..120 {
+            let _ = st.step(1.0 / 60.0);
+            presenter.update(tok, Side::Bottom, st.progress(), None);
+            let _ = presenter.evaluate(false);
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "SheetState drag + spring + SheetPresenterState hot path must be 0-alloc"
+    );
+}
