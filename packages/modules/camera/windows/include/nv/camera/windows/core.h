@@ -48,6 +48,8 @@ extern "C" {
 #define nv_camera_win_normalize_snapshot_quality nv_camera_win_rs_normalize_snapshot_quality
 #define nv_camera_win_exif_orientation_deg nv_camera_win_rs_exif_orientation_deg
 #define nv_camera_win_bgra_to_bgr24 nv_camera_win_rs_bgra_to_bgr24
+#define nv_camera_win_flip_rows_into nv_camera_win_rs_flip_rows_into
+#define nv_camera_win_ensure_scratch_buf nv_camera_win_rs_ensure_scratch_buf
 #define nv_camera_win_surface_canonical nv_camera_win_rs_surface_canonical
 #define nv_camera_win_surface_allows nv_camera_win_rs_surface_allows
 #define nv_camera_win_init_test_ops nv_camera_win_rs_init_test_ops
@@ -294,6 +296,22 @@ bool nv_camera_win_bgra_to_bgr24(
     uint32_t src_stride_bytes,
     uint8_t* dst_bgr24,
     size_t dst_cap_bytes);
+
+/* Copies `height` rows of `row_bytes` from `scan0` with signed row pitch (`src_pitch_bytes < 0`
+ * walks bottom-up from the bottom scanline) into caller-reused `dst` with 0 allocations. */
+bool nv_camera_win_flip_rows_into(
+    const uint8_t* scan0,
+    ptrdiff_t src_pitch_bytes,
+    uint32_t row_bytes,
+    uint32_t height,
+    uint8_t* dst,
+    size_t dst_cap);
+
+/* Grows `*buf_ptr` only when `*cap_ptr < needed_bytes`; steady-state calls allocate 0 bytes. */
+uint8_t* nv_camera_win_ensure_scratch_buf(
+    uint8_t** buf_ptr,
+    size_t* cap_ptr,
+    size_t needed_bytes);
 
 /* Surface-scoped token helpers matching Direct-FFI ownership semantics. */
 NvSurfaceToken nv_camera_win_surface_canonical(NvSurfaceToken surface);

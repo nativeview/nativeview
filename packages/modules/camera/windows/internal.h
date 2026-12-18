@@ -122,7 +122,7 @@
 #define nv_win_cam_cb_other_inflight nv_win_cam_rs_cb_other_inflight
 #define nv_win_d3d_gen_acquire nv_win_rs_d3d_gen_acquire
 #define nv_win_d3d_gen_release nv_win_rs_d3d_gen_release
-#define nv_win_d3d_copy_tex_to_buf nv_win_rs_d3d_copy_tex_to_buf
+#define nv_win_d3d_copy_tex_into_buf nv_win_rs_d3d_copy_tex_into_buf
 #define nv_win_d3d_ring_ensure_gen_locked nv_win_rs_d3d_ring_ensure_gen_locked
 #define nv_win_d3d_ring_ensure_vp_locked nv_win_rs_d3d_ring_ensure_vp_locked
 #define nv_win_d3d_present_to_hwnd_locked nv_win_rs_d3d_present_to_hwnd_locked
@@ -310,13 +310,21 @@ typedef struct NvWinCameraSession NvWinCameraSession;
 typedef struct NvWinRecorder NvWinRecorder;
 typedef struct NvWinD3dRingGen NvWinD3dRingGen;
 
+typedef struct NvWinFrameLeaseBox {
+  volatile LONG ref_count, map_state;
+  NvWinD3dRingGen* gen;
+  uint32_t slot_index, cpu_stride, cpu_height;
+  uint8_t* cpu_buf;
+  size_t cpu_buf_cap;
+} NvWinFrameLeaseBox;
+
 typedef struct NvWinD3d11Slot {
   ID3D11Texture2D* texture;
   ID3D11VideoProcessorOutputView* vp_out_view;
   HANDLE shared_handle;
   volatile LONG in_use;
-  uint32_t width;
-  uint32_t height;
+  uint32_t width, height;
+  NvWinFrameLeaseBox lease;
 } NvWinD3d11Slot;
 
 /* Atomic-refcounted D3D11 ring generation: every emitted `NvVideoFrame` lease retains a ref on
@@ -328,19 +336,19 @@ struct NvWinD3dRingGen {
   CRITICAL_SECTION gpu_lock;
   ID3D11Device* device;
   ID3D11DeviceContext* context;
+  ID3D11Texture2D* staging_tex;
 #if NV_WIN_CAM_HAS_D3D11_FENCE
   ID3D11DeviceContext4* context4;
   ID3D11Fence* fence;
   HANDLE fence_shared_handle;
 #endif
   NvWinD3d11Slot slots[NV_WIN_CAM_RING_SLOTS];
-  uint32_t width;
-  uint32_t height;
+  uint32_t width, height;
 };
 
 typedef struct NvWinD3d11Ring {
   CRITICAL_SECTION lock;
-  bool lock_init;
+  bool lock_init, has_latest, active;
   ID3D11Device* device;
   ID3D11DeviceContext* context;
 #if NV_WIN_CAM_HAS_D3D11_FENCE
@@ -353,19 +361,13 @@ typedef struct NvWinD3d11Ring {
   UINT dxgi_reset_token;
   IMFDXGIDeviceManager* dxgi_mgr;
   NvWinD3dRingGen* gen;
-  uint64_t next_gen_id;
-  uint64_t vp_gen_id;
+  uint64_t next_gen_id, vp_gen_id;
   DXGI_FORMAT input_format;
-  uint32_t input_width;
-  uint32_t input_height;
-  uint32_t next_slot;
-  uint32_t latest_slot;
-  bool has_latest;
-  bool active;
+  uint32_t input_width, input_height, next_slot, latest_slot, swap_w, swap_h;
   HWND swap_hwnd;
   IDXGISwapChain1* swap_chain;
-  uint32_t swap_w;
-  uint32_t swap_h;
+  uint8_t* flip_scratch;
+  size_t flip_scratch_cap;
 } NvWinD3d11Ring;
 
 typedef struct NvWinDeviceRanges {
@@ -580,9 +582,9 @@ void nv_win_cam_d3d_ring_destroy(NvWinD3d11Ring* ring);
 void nv_win_cam_d3d_ring_set_preview_hwnd(NvWinD3d11Ring* ring, HWND hwnd);
 void nv_win_d3d_gen_acquire(NvWinD3dRingGen* gen);
 void nv_win_d3d_gen_release(NvWinD3dRingGen* gen);
-bool nv_win_d3d_copy_tex_to_buf(
-    ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* tex,
-    uint32_t w, uint32_t h, uint8_t** out_buf, uint32_t* out_stride);
+bool nv_win_d3d_copy_tex_into_buf(
+    NvWinD3dRingGen* gen, ID3D11Texture2D* tex, uint32_t w, uint32_t h,
+    uint8_t** io_buf, size_t* io_cap, uint32_t* out_stride);
 bool nv_win_d3d_ring_ensure_gen_locked(NvWinD3d11Ring* ring, uint32_t w, uint32_t h);
 bool nv_win_d3d_ring_ensure_vp_locked(
     NvWinD3d11Ring* ring, uint32_t in_w, uint32_t in_h, DXGI_FORMAT in_fmt);

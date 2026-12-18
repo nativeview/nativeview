@@ -19,6 +19,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const int64_t kNvWinDefaultFrameStep100ns = 333333LL; /* ~30 fps in 100ns MF ticks */
@@ -26,8 +27,7 @@ static const int64_t kNvWinMinFrameStep100ns = 10000LL;      /* 1 ms minimum mon
 static const int64_t kNvWinMaxNormalDelta100ns = 10000000LL; /* 1 s cap for delta tracking */
 
 bool nv_camera_win_fourcc_to_pixel_format(
-    uint32_t fourcc,
-    NvHybridCameraPixelFormatKind* out_kind) {
+    uint32_t fourcc, NvHybridCameraPixelFormatKind* out_kind) {
   if (out_kind == NULL) return false;
   switch (fourcc) {
     case NV_WIN_CAM_FCC_NV12:
@@ -73,10 +73,7 @@ uint32_t nv_camera_win_fourcc_native_rank(uint32_t fourcc, bool want_hdr) {
 }
 
 uint32_t nv_camera_win_make_format_id(
-    uint32_t width,
-    uint32_t height,
-    uint32_t fourcc,
-    float fps) {
+    uint32_t width, uint32_t height, uint32_t fourcc, float fps) {
   const uint32_t fps_centis =
       (isfinite(fps) && fps > 0.0f && fps < 10000.0f) ? (uint32_t)lroundf(fps * 100.0f) : 3000u;
   const uint32_t words[4] = {width, height, fourcc, fps_centis};
@@ -114,13 +111,8 @@ static int nv_win_compare_fps(
 }
 
 static int nv_win_compare_unconstrained(
-    const NvCamWinFormatCandidate* a,
-    const NvCamWinFormatCandidate* b,
-    bool want_hdr,
-    float tfps,
-    bool has_max_photo,
-    uint32_t max_pw,
-    uint32_t max_ph) {
+    const NvCamWinFormatCandidate* a, const NvCamWinFormatCandidate* b,
+    bool want_hdr, float tfps, bool has_max_photo, uint32_t max_pw, uint32_t max_ph) {
   if (want_hdr) {
     const bool a_hdr = a->is_hdr || a->fourcc == NV_WIN_CAM_FCC_P010;
     const bool b_hdr = b->is_hdr || b->fourcc == NV_WIN_CAM_FCC_P010;
@@ -150,9 +142,7 @@ static int nv_win_compare_unconstrained(
 }
 
 size_t nv_camera_win_select_best_format(
-    const NvCamWinFormatCandidate* candidates,
-    size_t count,
-    const NvCamWinFormatRequest* req) {
+    const NvCamWinFormatCandidate* candidates, size_t count, const NvCamWinFormatRequest* req) {
   if (candidates == NULL || count == 0u) return SIZE_MAX;
   if (req != NULL && req->has_format_id) {
     for (size_t i = 0u; i < count; ++i) {
@@ -215,13 +205,8 @@ size_t nv_camera_win_select_best_format(
 }
 
 float nv_camera_win_zoom_ramp_step(
-    float current_zoom,
-    float target_zoom,
-    float rate_pow2_per_sec,
-    double dt_sec,
-    float min_zoom,
-    float max_zoom,
-    bool* out_done) {
+    float current_zoom, float target_zoom, float rate_pow2_per_sec, double dt_sec,
+    float min_zoom, float max_zoom, bool* out_done) {
   if (out_done != NULL) *out_done = false;
   float lo = (isfinite(min_zoom) && min_zoom > 0.0f) ? min_zoom : 1.0f;
   float hi = (isfinite(max_zoom) && max_zoom >= lo) ? max_zoom : lo;
@@ -261,14 +246,8 @@ float nv_camera_win_zoom_ramp_step(
 }
 
 int32_t nv_camera_win_clamp_manual_exposure(
-    float iso,
-    uint64_t duration_ns,
-    float min_iso,
-    float max_iso,
-    uint64_t min_duration_ns,
-    uint64_t max_duration_ns,
-    float* out_iso,
-    uint64_t* out_duration_ns) {
+    float iso, uint64_t duration_ns, float min_iso, float max_iso,
+    uint64_t min_duration_ns, uint64_t max_duration_ns, float* out_iso, uint64_t* out_duration_ns) {
   if (!isfinite(iso) || iso <= 0.0f || duration_ns == 0u ||
       out_iso == NULL || out_duration_ns == NULL) {
     return NV_MOD_INVALID_ARG;
@@ -603,6 +582,39 @@ bool nv_camera_win_bgra_to_bgr24(
     }
   }
   return true;
+}
+
+bool nv_camera_win_flip_rows_into(
+    const uint8_t* scan0,
+    ptrdiff_t src_pitch_bytes,
+    uint32_t row_bytes,
+    uint32_t height,
+    uint8_t* dst,
+    size_t dst_cap) {
+  if (scan0 == NULL || dst == NULL || row_bytes == 0u || height == 0u || src_pitch_bytes == 0) {
+    return false;
+  }
+  const uint64_t abs_pitch = src_pitch_bytes < 0
+      ? (uint64_t)(-(src_pitch_bytes + 1)) + 1ULL : (uint64_t)src_pitch_bytes;
+  if (abs_pitch < (uint64_t)row_bytes) return false;
+  const uint64_t total = (uint64_t)row_bytes * (uint64_t)height;
+  if (total > (uint64_t)dst_cap) return false;
+  for (uint32_t y = 0u; y < height; ++y) {
+    memcpy(dst + (size_t)y * (size_t)row_bytes,
+           scan0 + (ptrdiff_t)y * src_pitch_bytes, (size_t)row_bytes);
+  }
+  return true;
+}
+
+uint8_t* nv_camera_win_ensure_scratch_buf(
+    uint8_t** buf_ptr, size_t* cap_ptr, size_t needed_bytes) {
+  if (buf_ptr == NULL || cap_ptr == NULL || needed_bytes == 0u) return NULL;
+  if (*buf_ptr != NULL && *cap_ptr >= needed_bytes) return *buf_ptr;
+  uint8_t* next = (uint8_t*)realloc(*buf_ptr, needed_bytes);
+  if (next == NULL) return NULL;
+  *buf_ptr = next;
+  *cap_ptr = needed_bytes;
+  return next;
 }
 
 NvSurfaceToken nv_camera_win_surface_canonical(NvSurfaceToken surface) {

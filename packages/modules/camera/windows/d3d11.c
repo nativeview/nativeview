@@ -50,7 +50,11 @@ void nv_win_d3d_gen_release(NvWinD3dRingGen* gen) {
       }
       NV_COM_SAFE_RELEASE(gen->slots[i].vp_out_view);
       NV_COM_SAFE_RELEASE(gen->slots[i].texture);
+      free(gen->slots[i].lease.cpu_buf);
+      gen->slots[i].lease.cpu_buf = NULL;
+      gen->slots[i].lease.cpu_buf_cap = 0u;
     }
+    NV_COM_SAFE_RELEASE(gen->staging_tex);
 #if NV_WIN_CAM_HAS_D3D11_FENCE
     if (gen->fence_shared_handle != NULL) {
       CloseHandle(gen->fence_shared_handle);
@@ -66,45 +70,50 @@ void nv_win_d3d_gen_release(NvWinD3dRingGen* gen) {
   }
 }
 
-bool nv_win_d3d_copy_tex_to_buf(
-    ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* tex,
-    uint32_t w, uint32_t h, uint8_t** out_buf, uint32_t* out_stride) {
-  if (dev == NULL || ctx == NULL || tex == NULL || w == 0u || h == 0u) return false;
-  D3D11_TEXTURE2D_DESC stg;
-  memset(&stg, 0, sizeof(stg));
-  stg.Width = w;
-  stg.Height = h;
-  stg.MipLevels = 1u;
-  stg.ArraySize = 1u;
-  stg.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  stg.SampleDesc.Count = 1u;
-  stg.Usage = D3D11_USAGE_STAGING;
-  stg.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-
-  ID3D11Texture2D* staging = NULL;
-  if (FAILED(ID3D11Device_CreateTexture2D(dev, &stg, NULL, &staging)) || staging == NULL) {
+bool nv_win_d3d_copy_tex_into_buf(
+    NvWinD3dRingGen* gen, ID3D11Texture2D* tex, uint32_t w, uint32_t h,
+    uint8_t** io_buf, size_t* io_cap, uint32_t* out_stride) {
+  if (gen == NULL || gen->device == NULL || gen->context == NULL || tex == NULL ||
+      w == 0u || h == 0u || io_buf == NULL || io_cap == NULL || out_stride == NULL) {
     return false;
   }
-  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource*)staging, (ID3D11Resource*)tex);
+  if (gen->staging_tex == NULL || gen->width != w || gen->height != h) {
+    NV_COM_SAFE_RELEASE(gen->staging_tex);
+    D3D11_TEXTURE2D_DESC stg;
+    memset(&stg, 0, sizeof(stg));
+    stg.Width = w;
+    stg.Height = h;
+    stg.MipLevels = 1u;
+    stg.ArraySize = 1u;
+    stg.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    stg.SampleDesc.Count = 1u;
+    stg.Usage = D3D11_USAGE_STAGING;
+    stg.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(gen->device, &stg, NULL, &gen->staging_tex)) ||
+        gen->staging_tex == NULL) {
+      return false;
+    }
+  }
+  ID3D11Texture2D* staging = gen->staging_tex;
+  ID3D11DeviceContext_CopyResource(gen->context, (ID3D11Resource*)staging, (ID3D11Resource*)tex);
   D3D11_MAPPED_SUBRESOURCE mapped;
   memset(&mapped, 0, sizeof(mapped));
   bool ok = false;
-  if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource*)staging, 0u, D3D11_MAP_READ, 0u, &mapped)) &&
+  if (SUCCEEDED(ID3D11DeviceContext_Map(
+          gen->context, (ID3D11Resource*)staging, 0u, D3D11_MAP_READ, 0u, &mapped)) &&
       mapped.pData != NULL && mapped.RowPitch >= w * 4u) {
     const size_t row_bytes = (size_t)w * 4u;
-    uint8_t* copy = (uint8_t*)malloc(row_bytes * (size_t)h);
-    if (copy != NULL) {
+    uint8_t* dst = nv_camera_win_ensure_scratch_buf(io_buf, io_cap, row_bytes * (size_t)h);
+    if (dst != NULL) {
       const uint8_t* src = (const uint8_t*)mapped.pData;
       for (uint32_t y = 0u; y < h; ++y) {
-        memcpy(copy + (size_t)y * row_bytes, src + (size_t)y * (size_t)mapped.RowPitch, row_bytes);
+        memcpy(dst + (size_t)y * row_bytes, src + (size_t)y * (size_t)mapped.RowPitch, row_bytes);
       }
-      *out_buf = copy;
       *out_stride = (uint32_t)row_bytes;
       ok = true;
     }
-    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource*)staging, 0u);
+    ID3D11DeviceContext_Unmap(gen->context, (ID3D11Resource*)staging, 0u);
   }
-  IUnknown_Release((IUnknown*)staging);
   return ok;
 }
 
@@ -368,6 +377,9 @@ void nv_win_cam_d3d_ring_destroy(NvWinD3d11Ring* ring) {
 #endif
   NV_COM_SAFE_RELEASE(ring->context);
   NV_COM_SAFE_RELEASE(ring->device);
+  free(ring->flip_scratch);
+  ring->flip_scratch = NULL;
+  ring->flip_scratch_cap = 0u;
   if (ring->lock_init) LeaveCriticalSection(&ring->lock);
   nv_win_d3d_gen_release(old_gen);
 }

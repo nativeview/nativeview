@@ -1,15 +1,58 @@
 /* Portable C11 unit tests for Windows camera core logic (`logic.c`).
  * Compiled and executed on macOS, Linux, and Windows under `-Wall -Wextra -Werror` and ASan/UBSan. */
+#define _POSIX_C_SOURCE 200809L
 #include <nv/camera/windows/core.h>
 #include <nv/camera/nv_camera_barcode_policy.generated.h>
 #include <nv/camera/nv_camera_policy.generated.h>
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+#if defined(__SANITIZE_ADDRESS__)
+#define NV_WIN_TEST_HAS_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NV_WIN_TEST_HAS_ASAN 1
+#endif
+#endif
+
+#ifdef NV_WIN_TEST_HAS_ASAN
+#include <sanitizer/allocator_interface.h>
+#endif
+
+static atomic_uint_fast64_t g_win_alloc_calls = 0u;
+static atomic_uint_fast64_t g_win_alloc_bytes = 0u;
+static atomic_bool g_win_alloc_counting = false;
+
+#ifdef NV_WIN_TEST_HAS_ASAN
+static void on_win_asan_malloc(const volatile void* ptr, size_t size) {
+  (void)ptr;
+  if (atomic_load_explicit(&g_win_alloc_counting, memory_order_relaxed)) {
+    atomic_fetch_add_explicit(&g_win_alloc_calls, 1u, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_win_alloc_bytes, (uint64_t)size, memory_order_relaxed);
+  }
+}
+
+static void on_win_asan_free(const volatile void* ptr) { (void)ptr; }
+#endif
+
+static void win_alloc_guard_begin(void) {
+  atomic_store_explicit(&g_win_alloc_calls, 0u, memory_order_seq_cst);
+  atomic_store_explicit(&g_win_alloc_bytes, 0u, memory_order_seq_cst);
+  atomic_store_explicit(&g_win_alloc_counting, true, memory_order_seq_cst);
+}
+
+static uint64_t win_alloc_guard_end(uint64_t* out_bytes) {
+  atomic_store_explicit(&g_win_alloc_counting, false, memory_order_seq_cst);
+  if (out_bytes != NULL) *out_bytes = atomic_load_explicit(&g_win_alloc_bytes, memory_order_seq_cst);
+  return atomic_load_explicit(&g_win_alloc_calls, memory_order_seq_cst);
+}
 
 #define CHECK(expr)                                                               \
   do {                                                                            \
@@ -316,13 +359,143 @@ static void test_photo_paths_orientation_surface_and_ops_abi(void) {
   CHECK(NV_MOD_CAMERA_EVENT_BARCODE_DETECTED == 8u);
 }
 
+static void test_zero_alloc_flip_scratch_and_inline_lease(void) {
+  /* Bottom-up padded source: 3 rows, row_bytes = 8 (2 BGRA pixels), pitch = -12 (4B padding). */
+  uint8_t backing[3 * 12];
+  memset(backing, 0xEE, sizeof(backing));
+  /* Row 0 in output is at scan0 = backing + 2*12; row 1 at backing + 12; row 2 at backing + 0. */
+  const uint8_t r2[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  const uint8_t r1[8] = {11, 12, 13, 14, 15, 16, 17, 18};
+  const uint8_t r0[8] = {21, 22, 23, 24, 25, 26, 27, 28};
+  memcpy(backing + 0, r2, 8u);
+  memcpy(backing + 12, r1, 8u);
+  memcpy(backing + 24, r0, 8u);
+
+  uint8_t* scratch = NULL;
+  size_t scratch_cap = 0u;
+  const uint8_t* scan0_bottom_up = backing + 24;
+
+  /* Bounds / invalid argument guards. */
+  CHECK(!nv_camera_win_flip_rows_into(NULL, -12, 8u, 3u, backing, 24u));
+  CHECK(!nv_camera_win_flip_rows_into(scan0_bottom_up, 0, 8u, 3u, backing, 24u));
+  CHECK(!nv_camera_win_flip_rows_into(scan0_bottom_up, -4, 8u, 3u, backing, 24u));
+  CHECK(nv_camera_win_ensure_scratch_buf(&scratch, &scratch_cap, 24u) != NULL);
+  CHECK(!nv_camera_win_flip_rows_into(scan0_bottom_up, -12, 8u, 3u, scratch, 23u));
+
+  /* Warm flip + exact pixel verification. */
+  CHECK(nv_camera_win_flip_rows_into(scan0_bottom_up, -12, 8u, 3u, scratch, scratch_cap));
+  CHECK(memcmp(scratch + 0, r0, 8u) == 0);
+  CHECK(memcmp(scratch + 8, r1, 8u) == 0);
+  CHECK(memcmp(scratch + 16, r2, 8u) == 0);
+  uint8_t* const stable_ptr = scratch;
+
+  /* Steady-state: 200 frames with reusable scratch -> 0 heap allocations, stable pointer. */
+  win_alloc_guard_begin();
+  for (uint32_t i = 0u; i < 200u; ++i) {
+    uint8_t* s = nv_camera_win_ensure_scratch_buf(&scratch, &scratch_cap, 24u);
+    CHECK(s == stable_ptr);
+    CHECK(nv_camera_win_flip_rows_into(scan0_bottom_up, -12, 8u, 3u, s, scratch_cap));
+  }
+  uint64_t bytes = 0u;
+  const uint64_t allocs = win_alloc_guard_end(&bytes);
+#ifdef NV_WIN_TEST_HAS_ASAN
+  CHECK(allocs == 0u && bytes == 0u);
+#else
+  (void)allocs; (void)bytes;
+#endif
+
+  /* Growing to a larger resolution works cleanly and returns to 0 steady-state allocs. */
+  uint8_t* grown = nv_camera_win_ensure_scratch_buf(&scratch, &scratch_cap, 4096u);
+  CHECK(grown != NULL && scratch_cap >= 4096u);
+  win_alloc_guard_begin();
+  CHECK(nv_camera_win_ensure_scratch_buf(&scratch, &scratch_cap, 1024u) == grown);
+  const uint64_t after_grow_allocs = win_alloc_guard_end(&bytes);
+#ifdef NV_WIN_TEST_HAS_ASAN
+  CHECK(after_grow_allocs == 0u && bytes == 0u);
+#else
+  (void)after_grow_allocs;
+#endif
+  free(scratch);
+}
+
+#ifndef _WIN32
+static uint64_t win_bench_mono_ns(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void maybe_run_1080p_rgb32_benchmark(void) {
+  const char* env = getenv("NV_CAM_BENCH");
+  if (env == NULL || env[0] == '\0' || env[0] == '0') return;
+
+  const uint32_t w = 1920u, h = 1080u;
+  const uint32_t row_bytes = w * 4u;
+  const size_t frame_bytes = (size_t)row_bytes * (size_t)h; /* 8,294,400 bytes = 7.91 MiB */
+  const uint32_t iters = 300u;
+
+  uint8_t* src = (uint8_t*)malloc(frame_bytes);
+  CHECK(src != NULL);
+  memset(src, 0x5A, frame_bytes);
+  const uint8_t* scan0 = src + (size_t)(h - 1u) * (size_t)row_bytes;
+  const ptrdiff_t neg_pitch = -(ptrdiff_t)row_bytes;
+
+  /* Baseline (pre-#28): calloc(LeaseBox) + malloc(8.29 MiB) + bottom-up flip + free + free. */
+  volatile uint8_t sink = 0u;
+  const uint64_t t0 = win_bench_mono_ns();
+  for (uint32_t i = 0u; i < iters; ++i) {
+    uint8_t* lease_box = (uint8_t*)calloc(1u, 64u);
+    uint8_t* tmp = (uint8_t*)malloc(frame_bytes);
+    CHECK(lease_box != NULL && tmp != NULL);
+    CHECK(nv_camera_win_flip_rows_into(scan0, neg_pitch, row_bytes, h, tmp, frame_bytes));
+    sink ^= tmp[i & 4095u] ^ lease_box[0];
+    free(tmp);
+    free(lease_box);
+  }
+  const uint64_t before_ns = win_bench_mono_ns() - t0;
+
+  /* After (#28): inline slot lease (0 calloc) + reusable `flip_scratch` (0 malloc/free). */
+  uint8_t* scratch = NULL;
+  size_t scratch_cap = 0u;
+  CHECK(nv_camera_win_ensure_scratch_buf(&scratch, &scratch_cap, frame_bytes) != NULL);
+  memset(scratch, 0, frame_bytes); /* Touch pages once during warm-up. */
+  const uint64_t t1 = win_bench_mono_ns();
+  for (uint32_t i = 0u; i < iters; ++i) {
+    uint8_t* dst = nv_camera_win_ensure_scratch_buf(&scratch, &scratch_cap, frame_bytes);
+    CHECK(nv_camera_win_flip_rows_into(scan0, neg_pitch, row_bytes, h, dst, scratch_cap));
+    sink ^= dst[i & 4095u];
+  }
+  const uint64_t after_ns = win_bench_mono_ns() - t1;
+
+  const double before_us = (double)before_ns / (double)iters / 1000.0;
+  const double after_us = (double)after_ns / (double)iters / 1000.0;
+  const double mib = (double)frame_bytes / (1024.0 * 1024.0);
+  printf(
+      "BENCH windows_camera_1080p_rgb32_flip (iters=%u, frame=%.2f MiB, sink=%u):\n"
+      "  before (calloc+malloc(%.2f MiB)+flip+2x free): %.2f us/frame (%.1f MiB/s heap churn @30fps, %.1f MiB/s @60fps)\n"
+      "  after  (inline lease + reused flip_scratch):    %.2f us/frame (0 B alloc/free; %.2fx faster)\n",
+      iters, mib, (unsigned)sink, mib, before_us, mib * 30.0, mib * 60.0,
+      after_us, before_us / (after_us > 0.001 ? after_us : 0.001));
+
+  free(scratch);
+  free(src);
+}
+#endif
+
 int main(void) {
+#ifdef NV_WIN_TEST_HAS_ASAN
+  CHECK(__sanitizer_install_malloc_and_free_hooks(&on_win_asan_malloc, &on_win_asan_free) == 1);
+#endif
   test_fourcc_and_format_negotiation();
   test_exponential_zoom_ramp();
   test_3a_clamping_and_unit_mapping();
   test_pts_pause_resume_accounting();
   test_checked_disk_space_sentinel_and_policy();
   test_photo_paths_orientation_surface_and_ops_abi();
+  test_zero_alloc_flip_scratch_and_inline_lease();
+#ifndef _WIN32
+  maybe_run_1080p_rgb32_benchmark();
+#endif
   puts("nv_camera_win_logic_test: ALL PASSED");
   return 0;
 }

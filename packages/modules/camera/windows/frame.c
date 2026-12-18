@@ -1,22 +1,12 @@
-/* Zero-copy `NvVideoFrame` emission, refcounted `NvWinFrameLeaseBox` (retaining its
- * `NvWinD3dRingGen` generation), non-blocking CPU map/unmap, `IMF2DBuffer` upload, and snapshot
- * readback for still-photo capture. */
+/* Zero-copy `NvVideoFrame` emission, inline slot-embedded `NvWinFrameLeaseBox` (0 per-frame
+ * `calloc`/`free`), reusable `staging_tex` + per-slot `cpu_buf` for `map_cpu`, reusable
+ * `flip_scratch` for bottom-up `IMF2DBuffer` upload, and snapshot readback. */
 #include "internal.h"
 
 #ifdef _WIN32
 
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct NvWinFrameLeaseBox {
-  volatile LONG ref_count;
-  volatile LONG map_state;
-  NvWinD3dRingGen* gen;
-  uint32_t slot_index;
-  uint8_t* cpu_buf;
-  uint32_t cpu_stride;
-  uint32_t cpu_height;
-} NvWinFrameLeaseBox;
 
 static void nv_win_lease_retain(void* ctx) {
   if (ctx != NULL) InterlockedIncrement(&((NvWinFrameLeaseBox*)ctx)->ref_count);
@@ -26,16 +16,21 @@ static void nv_win_lease_release(void* ctx) {
   if (ctx == NULL) return;
   NvWinFrameLeaseBox* box = (NvWinFrameLeaseBox*)ctx;
   if (InterlockedDecrement(&box->ref_count) == 0) {
-    free(box->cpu_buf);
-    box->cpu_buf = NULL;
-    if (box->gen != NULL) {
-      if (box->slot_index < NV_WIN_CAM_RING_SLOTS) {
-        InterlockedExchange(&box->gen->slots[box->slot_index].in_use, 0);
+    NvWinD3dRingGen* gen = box->gen;
+    const uint32_t slot_idx = box->slot_index;
+    /* Reset per-lease fields BEFORE releasing the slot (`in_use = 0`), while preserving
+     * `box->cpu_buf`/`cpu_buf_cap` for zero-alloc steady-state reuse (freed when `gen` drops).
+     * Never touch `box` after clearing `in_use`. */
+    box->gen = NULL;
+    box->cpu_stride = 0u;
+    box->cpu_height = 0u;
+    InterlockedExchange(&box->map_state, 0);
+    if (gen != NULL) {
+      if (slot_idx < NV_WIN_CAM_RING_SLOTS) {
+        InterlockedExchange(&gen->slots[slot_idx].in_use, 0);
       }
-      nv_win_d3d_gen_release(box->gen);
-      box->gen = NULL;
+      nv_win_d3d_gen_release(gen);
     }
-    free(box);
   }
 }
 
@@ -49,22 +44,21 @@ static bool nv_win_lease_map_cpu(
 
   NvWinD3dRingGen* gen = box->gen;
   NvWinD3d11Slot* slot = &gen->slots[box->slot_index];
-  uint8_t* copy = NULL;
   uint32_t stride = 0u;
   EnterCriticalSection(&gen->gpu_lock);
-  const bool ok = nv_win_d3d_copy_tex_to_buf(
-      gen->device, gen->context, slot->texture, slot->width, slot->height, &copy, &stride);
+  const bool ok = nv_win_d3d_copy_tex_into_buf(
+      gen, slot->texture, slot->width, slot->height,
+      &box->cpu_buf, &box->cpu_buf_cap, &stride);
   LeaveCriticalSection(&gen->gpu_lock);
-  if (!ok || copy == NULL) {
+  if (!ok || box->cpu_buf == NULL) {
     InterlockedExchange(&box->map_state, 0);
     return false;
   }
 
-  box->cpu_buf = copy;
   box->cpu_stride = stride;
   box->cpu_height = slot->height;
   InterlockedExchange(&box->map_state, 1);
-  out_planes[0].data = copy;
+  out_planes[0].data = box->cpu_buf;
   out_planes[0].len = (size_t)stride * (size_t)slot->height;
   out_planes[0].stride_bytes = stride;
   out_planes[0].pixel_stride = 4u;
@@ -77,12 +71,10 @@ static void nv_win_lease_unmap_cpu(void* ctx) {
   if (ctx == NULL) return;
   NvWinFrameLeaseBox* box = (NvWinFrameLeaseBox*)ctx;
   if (InterlockedCompareExchange(&box->map_state, 2, 1) == 1) {
-    uint8_t* buf = box->cpu_buf;
-    box->cpu_buf = NULL;
     box->cpu_stride = 0u;
     box->cpu_height = 0u;
+    /* Keep `box->cpu_buf` allocated on the slot so steady-state `map_cpu` does 0 malloc/free. */
     InterlockedExchange(&box->map_state, 0);
-    free(buf);
   }
 }
 
@@ -108,16 +100,16 @@ static bool nv_win_upload_cpu_bgra(
             scan0, (UINT)pitch, 0u);
         ok = true;
       } else if (pitch < 0 && (uint32_t)(-pitch) >= row_bytes) {
-        uint8_t* tmp = (uint8_t*)malloc((size_t)row_bytes * (size_t)h);
-        if (tmp != NULL) {
-          for (uint32_t y = 0u; y < h; ++y) {
-            memcpy(tmp + (size_t)y * (size_t)row_bytes,
-                   scan0 + (ptrdiff_t)y * (ptrdiff_t)pitch, row_bytes);
-          }
+        /* Reuse `s->ring.flip_scratch` under `ring->lock` (0 per-frame malloc/free). */
+        const size_t need = (size_t)row_bytes * (size_t)h;
+        uint8_t* scratch = nv_camera_win_ensure_scratch_buf(
+            &s->ring.flip_scratch, &s->ring.flip_scratch_cap, need);
+        if (scratch != NULL &&
+            nv_camera_win_flip_rows_into(
+                scan0, (ptrdiff_t)pitch, row_bytes, h, scratch, s->ring.flip_scratch_cap)) {
           ID3D11DeviceContext_UpdateSubresource(
               gen->context, (ID3D11Resource*)gen->slots[slot_idx].texture, 0u, NULL,
-              tmp, row_bytes, 0u);
-          free(tmp);
+              scratch, row_bytes, 0u);
           ok = true;
         }
       }
@@ -276,16 +268,14 @@ void nv_win_cam_session_emit_sample(NvWinCameraSession* s, IMFSample* sample) {
     return;
   }
 
-  NvWinFrameLeaseBox* box = (NvWinFrameLeaseBox*)calloc(1u, sizeof(NvWinFrameLeaseBox));
-  if (box == NULL) {
-    InterlockedExchange(&gen->slots[slot_idx].in_use, 0);
-    nv_win_d3d_gen_release(gen);
-    nv_win_cam_end_frame_cb(s->core);
-    return;
-  }
+  /* Inline slot lease box (`gen->slots[slot_idx].lease`): 0 per-frame calloc/free. */
+  NvWinFrameLeaseBox* box = &gen->slots[slot_idx].lease;
   box->ref_count = 1;
+  box->map_state = 0;
   box->gen = gen;
   box->slot_index = slot_idx;
+  box->cpu_stride = 0u;
+  box->cpu_height = 0u;
 
   NvVideoFrame frame;
   memset(&frame, 0, sizeof(frame));
@@ -339,11 +329,12 @@ bool nv_win_cam_session_copy_latest_bgra(
   LeaveCriticalSection(&ring->lock);
 
   uint8_t* copy = NULL;
+  size_t copy_cap = 0u;
   uint32_t stride = 0u;
   EnterCriticalSection(&gen->gpu_lock);
-  const bool ok = nv_win_d3d_copy_tex_to_buf(
-      gen->device, gen->context, gen->slots[idx].texture,
-      gen->slots[idx].width, gen->slots[idx].height, &copy, &stride);
+  const bool ok = nv_win_d3d_copy_tex_into_buf(
+      gen, gen->slots[idx].texture, gen->slots[idx].width, gen->slots[idx].height,
+      &copy, &copy_cap, &stride);
   LeaveCriticalSection(&gen->gpu_lock);
   if (ok && copy != NULL) {
     *out_pixels = copy;
