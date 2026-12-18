@@ -35,6 +35,7 @@ let package = Package(
             dependencies: [
                 "NativeViewSegmentedControlApple",
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostTestSupport", package: "swift"),
             ],
             path: "apple/Tests/NativeViewSegmentedControlAppleTests"
         ),

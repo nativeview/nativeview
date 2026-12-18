@@ -1,5 +1,6 @@
 import Foundation
 import NativeViewHost
+import NativeViewHostTestSupport
 import XCTest
 @testable import NativeViewToggleApple
 #if canImport(SwiftUI)
@@ -8,66 +9,6 @@ import SwiftUI
 #if canImport(AppIntents)
 import AppIntents
 #endif
-
-private struct ToggleTestNodeRow: NodeRowABI {
-    var table_set: (UInt32, UInt32, UInt32, UInt32) = (0, 0, 0, 0)
-    var parent: UInt32 = 0; var child_off: UInt32 = 0; var child_len: UInt32 = 0
-    var generation: UInt8 = 0; var primary_slot: UInt8 = primarySlotNone; var effects: UInt8 = 0; var flags: UInt8 = 0
-}
-private struct ToggleTestLayoutRect: LayoutRectABI { var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0 }
-private struct ToggleTestScrollOffset: ScrollOffsetABI { var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0 }
-private struct ToggleTestTextRun: TextRunABI {
-    var text_off: UInt32 = 0; var text_len: UInt32 = 0; var node_id: UInt32 = 0
-    var color: UInt32 = 0; var background: UInt32 = 0; var font_size: Float = 0
-    var letter_spacing: Float = 0; var line_height: Float = 0; var font_family_off: UInt32 = 0
-    var font_family_len: UInt32 = 0; var font_weight: UInt16 = 400; var line_height_unit: UInt8 = 0
-    var font_style: UInt8 = 0; var text_decoration: UInt8 = 0; var run_flags: UInt8 = 0
-    var font_variations: UInt32 = 0; var font_var_off: UInt16 = 0; var font_var_len: UInt16 = 0
-    var font_features: UInt32 = 0; var font_feat_off: UInt16 = 0; var font_feat_len: UInt16 = 0; var baseline_shift: Float = 0
-}
-private struct ToggleTestParagraphSpan: ParagraphSpanABI {
-    var owner_node_id: UInt32 = 0; var text_off: UInt32 = 0; var text_len: UInt32 = 0
-    var run_off: UInt32 = 0; var run_len: UInt32 = 0; var max_lines: UInt32 = 0
-    var text_align: UInt8 = 0; var white_space: UInt8 = 0; var word_break: UInt8 = 0
-    var overflow_wrap: UInt8 = 0; var base_direction: UInt8 = 0; var flags: UInt8 = 0
-}
-private struct ToggleTestOverlayItem: OverlayItemABI {
-    var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0
-    var flags: UInt16 = 0; var layer: UInt8 = 0; var _pad: UInt8 = 0
-    var backdrop_color: UInt32 = 0; var anchor_node_id: UInt32 = 0
-}
-private struct ToggleTestSceneFact: SceneFactABI {
-    var fact_id: UInt64; var stride: UInt32; var count: UInt32; var data: UnsafePointer<UInt8>!
-}
-private struct ToggleTestTableView: TableViewABI {
-    var key_lo: UInt32; var key_hi: UInt32; var slot: UInt32; var words: UInt32
-    var row_count: UInt32; var dirty_count: UInt32 = 0; var detached_count: UInt32 = 0
-    var row_index_dir_len: UInt32; var row_index_page_count: UInt32
-    var rows: UnsafePointer<UInt32>!; var owners: UnsafePointer<UInt32>!
-    var dirty_owners: UnsafePointer<UInt32>! = nil; var detached_owners: UnsafePointer<UInt32>! = nil
-    var row_index_dir: UnsafePointer<UInt32>!; var row_index_pages: UnsafePointer<UInt32>!
-}
-private struct ToggleTestSceneView: SceneViewABI {
-    typealias Row = ToggleTestNodeRow; typealias Rect = ToggleTestLayoutRect; typealias Table = ToggleTestTableView
-    typealias Scroll = ToggleTestScrollOffset; typealias ParagraphSpan = ToggleTestParagraphSpan
-    typealias TextRun = ToggleTestTextRun
-    typealias OverlayItem = ToggleTestOverlayItem; typealias Fact = ToggleTestSceneFact
-
-    var schema_hash: UInt64; var frame_id: UInt64 = 1; var node_capacity: UInt32
-    var dirty_count: UInt32 = 0; var removed_count: UInt32 = 0; var text_slab_len: UInt32
-    var children_slab_len: UInt32 = 0; var table_count: UInt32; var scroll_count: UInt32 = 0
-    var scene_epoch: UInt32 = 1; var dirty_resource_count: UInt32 = 0; var moved_count: UInt32 = 0
-    var paragraph_count: UInt32 = 0; var paragraph_run_count: UInt32 = 0; var paragraph_text_len: UInt32 = 0
-    var overlay_count: UInt32 = 0
-    var rows: UnsafePointer<Row>!; var rects: UnsafePointer<Rect>!
-    var text_slab: UnsafePointer<UInt8>!; var children_slab: UnsafePointer<UInt32>! = nil
-    var dirty_indices: UnsafePointer<UInt32>! = nil; var removed_ids: UnsafePointer<UInt32>! = nil
-    var tables: UnsafePointer<Table>!; var scroll_offsets: UnsafePointer<Scroll>! = nil
-    var dirty_resources: UnsafePointer<UInt32>! = nil; var moved_indices: UnsafePointer<UInt32>! = nil
-    var node_to_paragraph: UnsafePointer<UInt32>! = nil; var paragraphs: UnsafePointer<ParagraphSpan>! = nil
-    var paragraph_runs: UnsafePointer<TextRun>! = nil; var paragraph_text: UnsafePointer<UInt8>! = nil
-    var overlays: UnsafePointer<OverlayItem>! = nil; var facts: UnsafePointer<Fact>!; var fact_count: UInt32
-}
 
 #if canImport(AppIntents)
 @available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, visionOS 1.0, *)
@@ -99,12 +40,12 @@ final class NativeViewToggleAppleTests: XCTestCase {
         let slot: UInt32 = 6
 
         // Nodes: 1=defaults, 2=checked+disabled+tint, 3=unchecked+enabled+no tint, 4=unattached.
-        var nodeRows = [ToggleTestNodeRow](repeating: ToggleTestNodeRow(), count: 5)
+        var nodeRows = [StubNodeRow](repeating: StubNodeRow(), count: 5)
         for i in 1...4 {
             nodeRows[i].flags = nodeRowFlagLive
             if i <= 3 { nodeRows[i].table_set.0 = UInt32(1) << slot }
         }
-        let rects = [ToggleTestLayoutRect](repeating: ToggleTestLayoutRect(), count: nodeRows.count)
+        let rects = [StubLayoutRect](repeating: StubLayoutRect(), count: nodeRows.count)
 
         func encodeRow(checked: Bool, disabled: Bool, label: (UInt32, UInt32), tint: Rgba?) -> [UInt32] {
             var row = NvToggleTables.Toggle.defaults
@@ -132,8 +73,8 @@ final class NativeViewToggleAppleTests: XCTestCase {
         let dir: [UInt32] = [0]
         var pages = [UInt32](repeating: 0, count: Int(nvRowIndexPageLen))
         for i in 1...3 { pages[i] = UInt32(i) }
-        let facts = SceneFactsTable<ToggleTestSceneFact>(nodeCapacity: nodeRows.count) {
-            ToggleTestSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
+        let facts = SceneFactsTable<StubSceneFact>(nodeCapacity: nodeRows.count) {
+            StubSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
         }
 
         try nodeRows.withUnsafeBufferPointer { rp in
@@ -143,7 +84,7 @@ final class NativeViewToggleAppleTests: XCTestCase {
                         try owners.withUnsafeBufferPointer { op in
                             try dir.withUnsafeBufferPointer { dp in
                                 try pages.withUnsafeBufferPointer { pp in
-                                    var tv = ToggleTestTableView(
+                                    var tv = StubTableView(
                                         key_lo: NvToggleTables.Toggle.key.lo,
                                         key_hi: NvToggleTables.Toggle.key.hi,
                                         slot: slot,
@@ -157,7 +98,7 @@ final class NativeViewToggleAppleTests: XCTestCase {
                                         row_index_pages: pp.baseAddress
                                     )
                                     try withUnsafePointer(to: &tv) { tvp in
-                                        let view = ToggleTestSceneView(
+                                        let view = StubSceneView(
                                             schema_hash: schema.value,
                                             node_capacity: UInt32(nodeRows.count),
                                             text_slab_len: UInt32(textBytes.count),

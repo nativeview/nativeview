@@ -35,6 +35,7 @@ let package = Package(
             dependencies: [
                 "NativeViewDatePickerApple",
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostTestSupport", package: "swift"),
             ],
             path: "apple/Tests/NativeViewDatePickerAppleTests"
         ),

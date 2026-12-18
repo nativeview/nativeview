@@ -35,6 +35,7 @@ let package = Package(
             dependencies: [
                 "NativeViewToggleApple",
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostTestSupport", package: "swift"),
             ],
             path: "apple/Tests/NativeViewToggleAppleTests"
         ),

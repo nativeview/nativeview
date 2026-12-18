@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewSwiftUITestSupport", targets: ["NativeViewSwiftUITestSupport"]),
+        .library(name: "NativeViewHostTestSupport", targets: ["NativeViewHostTestSupport"]),
     ],
     dependencies: [
         .package(path: "../../../core/host-swift"),
@@ -20,6 +21,13 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "Sources/NativeViewSwiftUITestSupport"
+        ),
+        .target(
+            name: "NativeViewHostTestSupport",
+            dependencies: [
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "Sources/NativeViewHostTestSupport"
         ),
     ]
 )

@@ -1,67 +1,8 @@
 import Foundation
 import NativeViewHost
+import NativeViewHostTestSupport
 import XCTest
 @testable import NativeViewButtonApple
-
-private struct ButtonTestNodeRow: NodeRowABI {
-    var table_set: (UInt32, UInt32, UInt32, UInt32) = (0, 0, 0, 0)
-    var parent: UInt32 = 0; var child_off: UInt32 = 0; var child_len: UInt32 = 0
-    var generation: UInt8 = 0; var primary_slot: UInt8 = primarySlotNone; var effects: UInt8 = 0; var flags: UInt8 = 0
-}
-private struct ButtonTestLayoutRect: LayoutRectABI { var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0 }
-private struct ButtonTestScrollOffset: ScrollOffsetABI { var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0 }
-private struct ButtonTestTextRun: TextRunABI {
-    var text_off: UInt32 = 0; var text_len: UInt32 = 0; var node_id: UInt32 = 0
-    var color: UInt32 = 0; var background: UInt32 = 0; var font_size: Float = 0
-    var letter_spacing: Float = 0; var line_height: Float = 0; var font_family_off: UInt32 = 0
-    var font_family_len: UInt32 = 0; var font_weight: UInt16 = 400; var line_height_unit: UInt8 = 0
-    var font_style: UInt8 = 0; var text_decoration: UInt8 = 0; var run_flags: UInt8 = 0
-    var font_variations: UInt32 = 0; var font_var_off: UInt16 = 0; var font_var_len: UInt16 = 0
-    var font_features: UInt32 = 0; var font_feat_off: UInt16 = 0; var font_feat_len: UInt16 = 0; var baseline_shift: Float = 0
-}
-private struct ButtonTestParagraphSpan: ParagraphSpanABI {
-    var owner_node_id: UInt32 = 0; var text_off: UInt32 = 0; var text_len: UInt32 = 0
-    var run_off: UInt32 = 0; var run_len: UInt32 = 0; var max_lines: UInt32 = 0
-    var text_align: UInt8 = 0; var white_space: UInt8 = 0; var word_break: UInt8 = 0
-    var overflow_wrap: UInt8 = 0; var base_direction: UInt8 = 0; var flags: UInt8 = 0
-}
-private struct ButtonTestOverlayItem: OverlayItemABI {
-    var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0
-    var flags: UInt16 = 0; var layer: UInt8 = 0; var _pad: UInt8 = 0
-    var backdrop_color: UInt32 = 0; var anchor_node_id: UInt32 = 0
-}
-private struct ButtonTestSceneFact: SceneFactABI {
-    var fact_id: UInt64; var stride: UInt32; var count: UInt32; var data: UnsafePointer<UInt8>!
-}
-private struct ButtonTestTableView: TableViewABI {
-    var key_lo: UInt32; var key_hi: UInt32; var slot: UInt32; var words: UInt32
-    var row_count: UInt32; var dirty_count: UInt32 = 0; var detached_count: UInt32 = 0
-    var row_index_dir_len: UInt32; var row_index_page_count: UInt32
-    var rows: UnsafePointer<UInt32>!; var owners: UnsafePointer<UInt32>!
-    var dirty_owners: UnsafePointer<UInt32>! = nil; var detached_owners: UnsafePointer<UInt32>! = nil
-    var row_index_dir: UnsafePointer<UInt32>!; var row_index_pages: UnsafePointer<UInt32>!
-}
-private struct ButtonTestSceneView: SceneViewABI {
-    typealias Row = ButtonTestNodeRow; typealias Rect = ButtonTestLayoutRect; typealias Table = ButtonTestTableView
-    typealias Scroll = ButtonTestScrollOffset; typealias ParagraphSpan = ButtonTestParagraphSpan
-    typealias TextRun = ButtonTestTextRun
-    typealias OverlayItem = ButtonTestOverlayItem; typealias Fact = ButtonTestSceneFact
-
-    var schema_hash: UInt64; var frame_id: UInt64 = 1; var node_capacity: UInt32
-    var dirty_count: UInt32 = 0; var removed_count: UInt32 = 0; var text_slab_len: UInt32
-    var children_slab_len: UInt32 = 0; var table_count: UInt32; var scroll_count: UInt32 = 0
-    var scene_epoch: UInt32 = 1; var dirty_resource_count: UInt32 = 0; var moved_count: UInt32 = 0
-    var paragraph_count: UInt32 = 0; var paragraph_run_count: UInt32 = 0; var paragraph_text_len: UInt32 = 0
-    var overlay_count: UInt32 = 0
-    var rows: UnsafePointer<Row>!; var rects: UnsafePointer<Rect>!
-    var text_slab: UnsafePointer<UInt8>!; var children_slab: UnsafePointer<UInt32>! = nil
-    var dirty_indices: UnsafePointer<UInt32>! = nil; var removed_ids: UnsafePointer<UInt32>! = nil
-    var tables: UnsafePointer<Table>!; var scroll_offsets: UnsafePointer<Scroll>! = nil
-    var dirty_resources: UnsafePointer<UInt32>! = nil; var moved_indices: UnsafePointer<UInt32>! = nil
-    var node_to_paragraph: UnsafePointer<UInt32>! = nil; var paragraphs: UnsafePointer<ParagraphSpan>! = nil
-    var paragraph_runs: UnsafePointer<TextRun>! = nil; var paragraph_text: UnsafePointer<UInt8>! = nil
-    var overlays: UnsafePointer<OverlayItem>! = nil; var facts: UnsafePointer<Fact>!; var fact_count: UInt32
-}
 
 final class NativeViewButtonAppleTests: XCTestCase {
     func testGeneratedTablesValueSetsAndPolicyMetrics() {
@@ -112,13 +53,13 @@ final class NativeViewButtonAppleTests: XCTestCase {
         let btnSlot: UInt32 = 8
         let pressSlot: UInt32 = 9
 
-        var nodeRows = [ButtonTestNodeRow](repeating: ButtonTestNodeRow(), count: 6)
+        var nodeRows = [StubNodeRow](repeating: StubNodeRow(), count: 6)
         for i in 1...5 { nodeRows[i].flags = nodeRowFlagLive }
         nodeRows[1].table_set.0 = UInt32(1) << btnSlot
         nodeRows[2].table_set.0 = UInt32(1) << btnSlot
         nodeRows[3].table_set.0 = UInt32(1) << pressSlot
         nodeRows[4].table_set.0 = UInt32(1) << pressSlot
-        let rects = [ButtonTestLayoutRect](repeating: ButtonTestLayoutRect(), count: nodeRows.count)
+        let rects = [StubLayoutRect](repeating: StubLayoutRect(), count: nodeRows.count)
 
         var btnWords: [UInt32] = []
         btnWords.append(contentsOf: NvButtonTables.Button.defaults)
@@ -146,8 +87,8 @@ final class NativeViewButtonAppleTests: XCTestCase {
         pressPages[3] = 1
         pressPages[4] = 2
 
-        let facts = SceneFactsTable<ButtonTestSceneFact>(nodeCapacity: nodeRows.count) {
-            ButtonTestSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
+        let facts = SceneFactsTable<StubSceneFact>(nodeCapacity: nodeRows.count) {
+            StubSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
         }
 
         try nodeRows.withUnsafeBufferPointer { rp in
@@ -161,7 +102,7 @@ final class NativeViewButtonAppleTests: XCTestCase {
                                         try pressOwners.withUnsafeBufferPointer { pop in
                                             try pressPages.withUnsafeBufferPointer { ppp in
                                                 let tables = [
-                                                    ButtonTestTableView(
+                                                    StubTableView(
                                                         key_lo: NvButtonTables.Button.key.lo,
                                                         key_hi: NvButtonTables.Button.key.hi,
                                                         slot: btnSlot,
@@ -174,7 +115,7 @@ final class NativeViewButtonAppleTests: XCTestCase {
                                                         row_index_dir: dp.baseAddress,
                                                         row_index_pages: bpp.baseAddress
                                                     ),
-                                                    ButtonTestTableView(
+                                                    StubTableView(
                                                         key_lo: NvButtonTables.Pressable.key.lo,
                                                         key_hi: NvButtonTables.Pressable.key.hi,
                                                         slot: pressSlot,
@@ -189,7 +130,7 @@ final class NativeViewButtonAppleTests: XCTestCase {
                                                     ),
                                                 ]
                                                 try tables.withUnsafeBufferPointer { tvp in
-                                                    let view = ButtonTestSceneView(
+                                                    let view = StubSceneView(
                                                         schema_hash: schema.value,
                                                         node_capacity: UInt32(nodeRows.count),
                                                         text_slab_len: UInt32(textBytes.count),
