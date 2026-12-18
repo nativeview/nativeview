@@ -14,6 +14,31 @@ language mode, so strict concurrency is on.
 | `EventCodec.swift` | `EventBatchBuilder` & zero-alloc ingress-validated `EventBatchReader` + `NV0V` v2 wire codec (`NativeViewHostAbi` bridges directly to C `NvEventBatch`) |
 | `HybridRuntime.swift` | `HybridStatus`, `HostStatus`, `HybridError`, `DynamicValue` |
 
+`NativeViewHostAbi` also serves scenes a host writes itself, without `libnv_runtime` (the module
+example apps and the SwiftUI test double use it):
+
+| File | Contents |
+|---|---|
+| `scene/Writer.swift` | `SceneWriter`: node rows, rects, slabs, word-table rows (`edit`, `visual`, `put` / `putI64` / `putStr` through generated `FieldSpec`s), flat resources and node facts |
+| `scene/Snapshot.swift` | `PublishedScene`: one frozen frame (`NvSceneView`) owning every pinned buffer it points into |
+| `scene/Surface.swift` | `SceneSurface`: a writer served as a surface; `scene_acquire` lends the current frame per thread until `scene_release`, `resource_payload` reads the borrowed frame |
+| `scene/Runtime.swift` | `SceneRuntime`: an in-process `NvRuntimeApi` routing sessions to registered surfaces by surface id |
+
+```swift
+final class Stage: SceneSurface, @unchecked Sendable {
+    func rebuild(width: CGFloat) {
+        withLock {
+            clearNodes()
+            nextFrame()
+            let root = addNode(rect: CGRect(x: 0, y: 0, width: width, height: 120))
+            visual(root) { SceneWriter.put(&$0, NvTables.Visual.background, Rgba.pack(15, 23, 42)) }
+        }
+    }
+}
+// NativeViewSwiftUI: a controller whose runtime is `SceneRuntime.api`.
+let controller = try NvSurfaceController(scene: stage, components: components)
+```
+
 The generated C structs conform with empty extensions, because Swift imports their fields with exactly
 the protocol's names and types (implicitly unwrapped pointers):
 
