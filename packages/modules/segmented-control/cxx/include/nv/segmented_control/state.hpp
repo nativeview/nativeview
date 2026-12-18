@@ -222,16 +222,14 @@ struct SegmentedControlResolvedState {
   [[nodiscard]] constexpr bool defer_to_children() const noexcept { return has_visual_children; }
 
   [[nodiscard]] std::optional<size_t> valid_selected_index() const noexcept {
-    if (selected_index < 0) return std::nullopt;
-    const auto idx = static_cast<size_t>(selected_index);
-    return idx < options.size() ? std::optional<size_t>(idx) : std::nullopt;
+    return host::valid_option_index(selected_index, options.size());
   }
 
   [[nodiscard]] bool is_option_disabled(size_t index) const noexcept {
     return index < options.size() && options[index].disabled;
   }
 
-  [[nodiscard]] uint32_t disabled_mask() const noexcept { return disabled_mask_of(options); }
+  [[nodiscard]] uint32_t disabled_mask() const noexcept { return host::option_disabled_mask(options); }
 
   [[nodiscard]] std::string_view selected_label() const noexcept {
     if (const auto idx = valid_selected_index()) return options[*idx].label;
@@ -248,58 +246,9 @@ struct SegmentedControlResolvedState {
 };
 
 /// Per-node `nv.res.segmented_options` decoder and `ResourceBinder` subscription cache.
-class SegmentedOptionsCache {
+class SegmentedOptionsCache : public host::OptionListCache<SegmentedOptions> {
  public:
-  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
-                     host::ResourceLookup resources, bool full) {
-    const auto drop_owner = [&](uint32_t nid) {
-      binder.clear(nid);
-      entries_.erase(nid);
-    };
-    host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
-
-    const auto sync_owner = [&](uint32_t nid, bool force_reread) {
-      const uint32_t idx = host::node_index(nid);
-      const auto row = (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
-      if (!row) {
-        drop_owner(nid);
-        return;
-      }
-      const uint32_t res_id = table.resource(*row, NV_TABLE_SEGMENTED_CONTROL_OPTIONS).value_or(0u);
-      binder.set_one(nid, res_id);
-      auto [it, inserted] = entries_.try_emplace(nid);
-      Cached& c = it->second;
-      if (inserted || c.resource_id != res_id || force_reread) {
-        c.resource_id = res_id;
-        const std::span<const uint8_t> bytes = resources.get(res_id, kSegmentedOptionsKind);
-        if (inserted || !std::ranges::equal(bytes, c.raw_bytes)) {
-          c.raw_bytes.assign(bytes.begin(), bytes.end());
-          (void)decode_segmented_options(c.raw_bytes, c.options);
-        }
-      }
-    };
-    host::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_owner);
-  }
-
-  [[nodiscard]] const std::vector<SegmentOption>* find(uint32_t node_id) const noexcept {
-    const auto it = entries_.find(node_id);
-    return it == entries_.end() ? nullptr : &it->second.options;
-  }
-
-  void erase(uint32_t node_id) { entries_.erase(node_id); }
-  void clear() noexcept {
-    entries_.clear();
-  }
-
- private:
-  struct Cached {
-    uint32_t resource_id = 0u;
-    std::vector<uint8_t> raw_bytes;
-    std::vector<SegmentOption> options;
-  };
-  std::unordered_map<uint32_t, Cached> entries_;
+  SegmentedOptionsCache() noexcept : OptionListCache(NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegmentedOptionsKind) {}
 };
 
 /// Resolves one `nv.segmented_control` node's fields, decoded options, disabled state, style, and color scheme.
