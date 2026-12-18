@@ -24,6 +24,7 @@ const OWNED_META_ATTR: &str = "data-nv-theme-color";
 pub(crate) struct DocumentColorScheme {
     /// The scheme applied to the document (`None` before the first sync).
     applied: Option<Option<ColorScheme>>,
+    doc: Option<web_sys::Document>,
     queue: Vec<NodeId>,
 }
 
@@ -40,14 +41,26 @@ impl DocumentColorScheme {
         });
         if self.applied != Some(scheme) {
             self.applied = Some(scheme);
+            self.doc = scheme.map(|_| doc.clone());
             apply(doc, scheme);
         }
     }
 
-    /// Hands the document chrome back to the page (surface unmount).
+    /// Hands the document chrome back to the page (surface unmount or drop).
     pub(crate) fn release(&mut self, doc: &web_sys::Document) {
+        self.doc = None;
         if self.applied.take().is_some_and(|s| s.is_some()) {
             apply(doc, None);
+        }
+    }
+}
+
+impl Drop for DocumentColorScheme {
+    fn drop(&mut self) {
+        if let Some(doc) = self.doc.take() {
+            if self.applied.take().is_some_and(|s| s.is_some()) {
+                apply(&doc, None);
+            }
         }
     }
 }
@@ -63,7 +76,7 @@ fn apply(doc: &web_sys::Document, scheme: Option<ColorScheme>) {
         };
     }
     let owned = doc.query_selector(&format!("meta[{OWNED_META_ATTR}]")).ok().flatten();
-    let color = name.and_then(|name| authored_theme_color(doc, name).or_else(|| canvas_color(doc)));
+    let color = name.and_then(|name| authored_theme_color(doc, name).or_else(|| body_background_color(doc)));
     match (color, owned) {
         (Some(color), Some(meta)) => {
             let _ = meta.set_attribute("content", &color);
@@ -90,7 +103,7 @@ fn authored_theme_color(doc: &web_sys::Document, scheme: &str) -> Option<String>
 }
 
 /// The computed background of `<body>`, else `<html>`, when opaque enough to colour the chrome.
-fn canvas_color(doc: &web_sys::Document) -> Option<String> {
+fn body_background_color(doc: &web_sys::Document) -> Option<String> {
     let window = doc.default_view()?;
     [doc.body().map(Into::into), doc.document_element()].into_iter().flatten().find_map(|el: web_sys::Element| {
         let bg = window.get_computed_style(&el).ok()??.get_property_value("background-color").ok()?;
