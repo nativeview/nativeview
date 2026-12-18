@@ -9,8 +9,9 @@ import { DirectError, ModStatus } from './direct_hybrid.ts';
 
 export type HandleCloser = (rawValue: bigint) => void;
 
-const SYMBOL_DISPOSE: unique symbol = ((Symbol as { dispose?: symbol }).dispose ??
-  Symbol.for('Symbol.dispose')) as unknown as unique symbol;
+declare const NV_SYMBOL_DISPOSE: unique symbol;
+const SYMBOL_DISPOSE: typeof NV_SYMBOL_DISPOSE = ((Symbol as { dispose?: symbol }).dispose ??
+  Symbol.for('Symbol.dispose')) as unknown as typeof NV_SYMBOL_DISPOSE;
 
 export class NvHandle {
   private readonly _typeName: string;
