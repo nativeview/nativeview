@@ -167,7 +167,7 @@ pub(crate) fn ApiItemUnavailableView(
         (
             format!("{item_name} is not available in {lang_label}"),
             format!(
-                "`{crate_name}` has a {lang_label} API, but `{item_name}` does not exist under this path in {lang_label}."
+                "{crate_name} has a {lang_label} API, but {item_name} does not exist under this path in {lang_label}."
             ),
             Some(format!("← View {crate_name} in {lang_label}")),
             Some(crate_route),
@@ -176,7 +176,7 @@ pub(crate) fn ApiItemUnavailableView(
         (
             format!("{crate_name} is not available in {lang_label}"),
             format!(
-                "No {lang_label} API items are indexed for `{crate_name}` (including `{item_name}`)."
+                "No {lang_label} API items are indexed for {crate_name} (including {item_name})."
             ),
             Some("← Back to API Reference".to_owned()),
             Some("/api".to_owned()),

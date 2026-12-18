@@ -147,7 +147,7 @@ pub fn ApiCrateView(
                         "docs-api-crate-unavailable".to_owned(),
                         format!("{} is not available in {lang_label}", krate.name),
                         format!(
-                            "`{}` has no {lang_label} API bindings in the current index.",
+                            "{} has no {lang_label} API bindings in the current index.",
                             krate.name
                         ),
                         available,
