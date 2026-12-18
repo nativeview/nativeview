@@ -107,7 +107,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     infra(WEB, "lib.rs", "crate root: WebStoreRenderer and the WebTableSystem wiring"),
     glue(WEB, "overlay_anchor.rs", "CSS anchor positioning with a cross-browser fallback"),
     render(WEB, "sanitize.rs", "sanitizes URLs, custom tags and attributes before emission"),
-    glue(WEB, "snapshot.rs", "instant snapshot and state restore of the live document"),
+    glue(WEB, "snapshot/", "instant snapshot and state restore of the live document"),
     render(WEB, "ssr/", "server-side rendering, streaming shells, static generation and variants"),
     infra(WEB, "table/", "WebTableSystem registry, commit context and SSR seam module leaves register into"),
     glue(WEB, "wasm/", "wasm32 live DOM reconciliation, moves, focus recovery, microtasks and scroll sync"),

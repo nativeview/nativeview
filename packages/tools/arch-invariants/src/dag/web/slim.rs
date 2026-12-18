@@ -485,14 +485,14 @@ pub fn check_web_client_no_ssr(graph: &PackageGraph) -> Vec<Violation> {
     for &allowed in ALLOWED_SSR_WEB_MODULE_LEAVES {
         match web_module_leaves.get(allowed) {
             None => violations.push(Violation::new(
-                "packages/tools/arch-invariants/src/dag/web_slim.rs",
+                "packages/tools/arch-invariants/src/dag/web/slim.rs",
                 1,
                 allowed,
                 format!("stale `ALLOWED_SSR_WEB_MODULE_LEAVES` entry `{allowed}`: no matching `packages/modules/*/web` crate exists ({inv})"),
             )),
             Some(&pkg_id) if !enables_web_ssr_on_wasm32(graph, pkg_id, inv, &mut violations) => {
                 violations.push(Violation::new(
-                    "packages/tools/arch-invariants/src/dag/web_slim.rs",
+                    "packages/tools/arch-invariants/src/dag/web/slim.rs",
                     1,
                     allowed,
                     format!("stale `ALLOWED_SSR_WEB_MODULE_LEAVES` entry `{allowed}`: crate no longer enables `ssr` on `wasm32-unknown-unknown`; remove it from the allowlist ({inv})"),
