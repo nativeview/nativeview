@@ -57,6 +57,7 @@ nativeview-reactive = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]
+nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -77,6 +78,7 @@ workspace = true
 
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewWebAuthApple"
 host_module = "web_auth"
 java_package = "io.github.nativeview.webauth"

@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "ai", "llm", "smart-reply", "cross-platform"]
 categories = ["gui", "api-bindings"]
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**"]
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**"]
 
 [package.metadata.docs.rs]
 features = ["spec"]
@@ -29,6 +29,9 @@ nativeview-hybrid-macros = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 executorch = { version = "0.14", optional = true }
 
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
@@ -41,5 +44,6 @@ harness = false
 workspace = true
 
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewAiApple"
 java_package = "io.github.nativeview.ai"

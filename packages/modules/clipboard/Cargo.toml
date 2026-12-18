@@ -47,6 +47,7 @@ wayland-client = { version = "0.31", optional = true }
 x11rb = { version = "0.13", default-features = false, optional = true }
 
 [build-dependencies]
+nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -67,6 +68,7 @@ workspace = true
 
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewClipboardApple"
 
 [package.metadata.nativeview.direct_host]

@@ -10,6 +10,7 @@ use nativeview_module_build::{
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
+    nativeview_codegen::build::emit_spec_bindings();
     if !native_feature_enabled() {
         return Ok(());
     }

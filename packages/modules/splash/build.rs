@@ -1,6 +1,7 @@
 //! Compiles the canonical OS-native capability core(s) for `nativeview-splash`.
 
 fn main() {
+    nativeview_codegen::build::emit_spec_bindings();
     if !nativeview_module_build::native_feature_enabled() {
         return;
     }

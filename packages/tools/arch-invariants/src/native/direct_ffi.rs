@@ -181,8 +181,11 @@ pub fn check_discovered_direct_specs(
     violations
 }
 
-/// Enforces zero direct or transitive non-dev `nativeview-codegen` dependencies across all crates under
-/// `packages/modules/` (`[INV:direct-ffi-specs-discovered]`).
+/// Enforces zero direct or transitive **normal** `nativeview-codegen` dependencies across all crates
+/// under `packages/modules/` (`[INV:direct-ffi-specs-discovered]`).
+///
+/// Spec crates are expected to depend on `nativeview-codegen` in `[build-dependencies]` to run
+/// `nativeview_codegen::build::emit_spec_bindings()`, never in runtime `[dependencies]`.
 fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     for pkg in graph.workspace().iter() {
@@ -195,14 +198,12 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
         let manifest = crate::dag::rel_manifest(&pkg);
         let mut reported = false;
         for link in pkg.direct_links() {
-            if link.to().name() == "nativeview-codegen"
-                && (link.normal().is_present() || link.build().is_present())
-            {
+            if link.to().name() == "nativeview-codegen" && link.normal().is_present() {
                 violations.push(Violation::new(
                     &manifest,
                     0,
                     format!("{} -> nativeview-codegen", pkg.name()),
-                    "Capability modules must use `#[nativeview_hybrid_macros::nativeview_hybrid_spec]` in `src/spec.rs` and must not depend on `nativeview-codegen` ([INV:direct-ffi-specs-discovered])",
+                    "Capability modules must use `nativeview-codegen` only in `[build-dependencies]` and must not depend on `nativeview-codegen` at runtime ([INV:direct-ffi-specs-discovered])",
                 ));
                 reported = true;
             }
@@ -210,17 +211,40 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
         if reported {
             continue;
         }
-        let chains = crate::dag::transitive_chains(graph, pkg.id(), false, crate::dag::TARGET_TRIPLES_ALL);
-        for (dep_id, chain) in chains {
-            if let Ok(dep) = graph.metadata(dep_id)
-                && dep.name() == "nativeview-codegen"
-            {
-                violations.push(Violation::new(
-                    &manifest,
-                    0,
-                    chain.join(" -> "),
-                    "Capability modules must not transitively depend on `nativeview-codegen` ([INV:direct-ffi-specs-discovered])",
-                ));
+        // BFS over normal-dependency edges only so `[build-dependencies] nativeview-codegen`
+        // (required by per-crate `build.rs` codegen) is permitted while any transitive runtime
+        // dependency on `nativeview-codegen` is still rejected.
+        let mut visited: BTreeSet<&guppy::PackageId> = BTreeSet::new();
+        let mut queue: std::collections::VecDeque<(&guppy::PackageId, Vec<String>)> =
+            std::collections::VecDeque::new();
+        visited.insert(pkg.id());
+        queue.push_back((pkg.id(), vec![pkg.name().to_string()]));
+        while let Some((curr_id, chain)) = queue.pop_front() {
+            let Ok(curr) = graph.metadata(curr_id) else {
+                continue;
+            };
+            for link in curr.direct_links() {
+                if !link.normal().is_present() {
+                    continue;
+                }
+                let next = link.to();
+                if next.name() == "nativeview-codegen" {
+                    let mut full_chain = chain.clone();
+                    full_chain.push(next.name().to_string());
+                    violations.push(Violation::new(
+                        &manifest,
+                        0,
+                        full_chain.join(" -> "),
+                        "Capability modules must not transitively depend on `nativeview-codegen` at runtime ([INV:direct-ffi-specs-discovered])",
+                    ));
+                    visited.insert(next.id());
+                    continue;
+                }
+                if visited.insert(next.id()) {
+                    let mut next_chain = chain.clone();
+                    next_chain.push(next.name().to_string());
+                    queue.push_back((next.id(), next_chain));
+                }
             }
         }
     }

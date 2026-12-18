@@ -27,6 +27,9 @@ nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-view = { workspace = true, optional = true }
 
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 
@@ -43,6 +46,7 @@ workspace = true
 
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewWebViewApple"
 java_package = "io.github.nativeview.webview"
 host_module = "webview"

@@ -40,6 +40,7 @@ rqrr = { workspace = true }
 
 [build-dependencies]
 cc = { workspace = true }
+nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 [dev-dependencies]
 nativeview-camera = { workspace = true, features = ["native"] }
@@ -59,6 +60,7 @@ workspace = true
 
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewCameraApple"
 host_module = "camera"
 tables = ["CameraPreviewTable"]

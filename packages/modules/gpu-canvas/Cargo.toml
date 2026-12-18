@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
 categories = ["graphics", "rendering", "gui"]
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -48,6 +48,9 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+
 [dev-dependencies]
 nativeview-graph-layout = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -66,6 +69,7 @@ workspace = true
 
 # `nv codegen abi` discovers `src/spec.rs` and the `GpuSurface` (`nv.gpu_surface`) table from here.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 host_module = "gpu-canvas"
 swift_target = "NativeViewGpuCanvasApple"
 java_package = "io.github.nativeview.modules.gpu_canvas"

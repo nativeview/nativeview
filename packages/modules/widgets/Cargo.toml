@@ -31,6 +31,9 @@ nativeview-tables = { workspace = true }
 nativeview-view = { workspace = true, optional = true }
 nativeview-widgets-macros = { workspace = true }
 
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+
 [dev-dependencies]
 minicbor = { workspace = true }
 nativeview-image = { workspace = true }
@@ -51,6 +54,7 @@ workspace = true
 
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewWidgetsHostApple"
 swift_tables_target = "NativeViewWidgetsProviderApple"
 java_package = "io.github.nativeview.modules.widgets"

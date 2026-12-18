@@ -26,6 +26,7 @@ view = ["dep:nativeview-app", "dep:nativeview-engine", "dep:nativeview-store", "
 
 # `nv codegen abi` and `packages/tools/abi-codegen/build.rs` discover specs and host metadata.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewSplashApple"
 host_module = "splash"
 java_package = "io.github.nativeview.splash"
@@ -75,6 +76,7 @@ nativeview-store = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]
+nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [dev-dependencies]

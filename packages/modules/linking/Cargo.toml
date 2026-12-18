@@ -40,6 +40,7 @@ nativeview-store = { workspace = true }
 nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]
+nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -59,6 +60,7 @@ workspace = true
 
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` and `nv.link` table mirrors.
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 swift_target = "NativeViewLinkingApple"
 swift_tables_target = "NativeViewLinkingTables"
 java_package = "io.github.nativeview.linking"
