@@ -70,14 +70,14 @@ abstract interface class NvServiceTransport {
   Stream<NvRawHostEvent> events(int serviceId);
 }
 /// Optional interface implemented by runtime router transports that verify client schema hashes.
-abstract interface class NvSchemaVerifyingTransport {
+abstract interface class NvSchemaVerifyingTransport implements NvServiceTransport {
   void verifySchema(int serviceId, Key64 schemaHash, String serviceName);
 }
 
 /// Default schema verification dispatch on any [NvServiceTransport] (no-op for mock transports).
 extension NvServiceTransportSchemaExt on NvServiceTransport {
   void verifySchema(int serviceId, Key64 schemaHash, String serviceName) {
-    final self = this;
+    final Object self = this;
     if (self is NvSchemaVerifyingTransport) {
       self.verifySchema(serviceId, schemaHash, serviceName);
     }

@@ -92,4 +92,35 @@ void runDirectBatch(Check c) {
 
   c.that(isBatchProtocolStatus(ModStatus.codec.code), 'protocol status true');
   c.that(!isBatchProtocolStatus(ModStatus.notFound.code), 'protocol status false');
+
+  // NvServiceTransportSchemaExt.verifySchema must dispatch to NvSchemaVerifyingTransport without
+  // recursing into the extension method itself.
+  final verifying = _RecordingVerifyingTransport();
+  final NvServiceTransport asBase = verifying;
+  asBase.verifySchema(42, const Key64(1, 2), 'Demo');
+  c.eq(verifying.calls, 1, 'verifySchema dispatched once via NvServiceTransport');
+}
+
+final class _RecordingVerifyingTransport implements NvSchemaVerifyingTransport {
+  int calls = 0;
+
+  @override
+  void verifySchema(int serviceId, Key64 schemaHash, String serviceName) {
+    calls += 1;
+  }
+
+  @override
+  Uint8List invokeSync(int serviceId, int methodId, Uint8List request) => Uint8List(0);
+
+  @override
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  }) async =>
+      Uint8List(0);
+
+  @override
+  Stream<NvRawHostEvent> events(int serviceId) => const Stream<NvRawHostEvent>.empty();
 }
