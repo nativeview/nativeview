@@ -32,9 +32,9 @@ Status: in progress. Decision (user, 2026-12-18): option B. Every module's API c
 | :--- | :--- | :--- |
 | 0 ✅ | Dart FFI suite green (generated `FieldSpec.resourceKind`, updated `NvSceneView` layout locks); codegen deletes `*.generated.*` files it no longer writes under its owned roots (`e1567b298d`, `ae4b7e14b2`) | All 5 `scripts/host-runtimes.sh` suites green |
 | 0b ✅ | Remove the Rust codegen target (decision 2); tests compile specs through the macro via `nativeview_test_support::Rustc::build_hybrid_spec_lib` (`1c6e00ea58`, `c919d6a8b7`, `7ccfde589b`) | no `HybridTarget::Rust` |
-| 1 | Runtime host-side invoke entry + completion, alloc-guarded, benchmarked | router tests + C++ caller test |
-| 2 | Unified caller-client emitter for 5 languages + Kotlin transports; pilot **clipboard** | per-language client tests against `MemoryHostServices`; live on iOS Sim, Android Emu, Web, Flutter, macOS |
-| 3 | Emitter-produced per-language `ApiIndex`, `/api` language switch, `<LangTabs>` include-from-example + check | docs-site screenshots in all 6 languages |
+| 1 ✅ | Runtime host-side invoke entry + completion, alloc-guarded, benchmarked (`7f52b7a027`, ABI v23) | router tests + C++ caller test |
+| 2 ✅ | Unified caller-client emitter for 5 languages + Kotlin JNI/FFM transports; pilot **clipboard** (`b9d527068f`, `158ad763d0`, `9a56e5b437`); events pilot **system-env**, test discovery (`4b8f867aa8`, `a65965c500`, `556223e600`); review fixes + API renames in progress | real-transport client tests per language; live on iOS Sim, Android Emu, Web, Flutter, macOS |
+| 3 ✅ | Emitter-produced per-language `ApiIndex`, `/api` language switch, `<LangTabs>` include-from-example, `<LangOnly>`, `[INV:langtabs-complete]`, `[INV:spec-docs-language-neutral]` (`64391a26cc` … `5cb25a7c67`) | docs-site screenshots in all 6 languages |
 | 4 | Roll out to the other 20 spec modules (parallel by family) | same checks per module |
 | 5 | Specs for spec-less modules (decision 5) | same |
 | 6 | UI component export docs per language | screenshots + check |
