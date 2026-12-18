@@ -81,7 +81,7 @@ add_library(nv_android_shell SHARED
   Events.cpp
   LeafMeasurer.cpp
   Direct.cpp
-  HostRouter.cpp
+  Router.cpp
   ${_nv_android_module_jni_sources}
 )
 add_library(nv::host_java_jni ALIAS nv_android_shell)

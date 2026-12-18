@@ -613,44 +613,4 @@ pub(super) unsafe extern "C" fn router_invoke(
     }
 }
 
-pub(super) unsafe extern "C" fn router_channel_publish(
-    host_ctx: *mut c_void,
-    channel_id: u32,
-    flags: u32,
-    payload: NvBufferSlice,
-) -> i32 {
-    if host_ctx.is_null() {
-        return NvHostStatus::InvalidArg.as_i32();
-    }
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        let Some(binding) = lookup_owner_binding(host_ctx) else {
-            return NvHostStatus::Cancelled.as_i32();
-        };
-        // SAFETY: Caller guarantees `payload` is readable for `payload.len` bytes when valid.
-        let Some(bytes) = (unsafe { payload.try_as_slice() }) else {
-            return NvHostStatus::InvalidArg.as_i32();
-        };
-        if !binding.active.load(Ordering::Acquire) {
-            return NvHostStatus::Cancelled.as_i32();
-        }
-        match binding.shared.acquire_backend() {
-            AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
-            AcquiredBackend::Callbacks(slot_guard) => {
-                let cb = slot_guard.callbacks();
-                let Some(pub_fn) = cb.channel_publish else {
-                    return NvHostStatus::Unsupported.as_i32();
-                };
-                // SAFETY: `slot_guard` drains cross-thread `set_callbacks(None)`; `payload` validated.
-                unsafe { pub_fn(cb.host_ctx, channel_id, flags, payload) }
-            }
-            AcquiredBackend::Provider(provider) => {
-                let retain = (flags & NV_CHANNEL_FLAG_RETAIN) != 0;
-                match provider.channel_publish(channel_id, retain, bytes) {
-                    Ok(()) => NvHostStatus::Ok.as_i32(),
-                    Err(err) => err.to_status().as_i32(),
-                }
-            }
-        }
-    }));
-    res.unwrap_or_else(|_| NvHostStatus::InternalError.as_i32())
-}
+use invoke::router_channel_publish;

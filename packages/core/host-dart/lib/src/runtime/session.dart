@@ -604,9 +604,7 @@ final class RuntimeSession {
 
   static bool _sameBytes(Uint8List a, Uint8List b) {
     for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) {
-        return false;
-      }
+      if (a[i] != b[i]) return false;
     }
     return true;
   }
@@ -618,25 +616,15 @@ final class RuntimeSession {
   /// Destroys the surface and frees every native block (idempotent). Throws [StateError] inside
   /// [withScene]: the borrowed scene and the view block must outlive the read.
   void dispose() {
-    if (_inScene) {
-      throw StateError('RuntimeSession.dispose inside withScene');
-    }
+    if (_inScene) throw StateError('RuntimeSession.dispose inside withScene');
     if (_handle.address == 0) return;
     _reader = null;
     _validationCache.reset();
-    // Unregister first, so no new wake targets the listener; `destroy` then drains in-flight
-    // wake callbacks before freeing, so only after it can the native trampoline close without a
-    // worker thread invoking a closed callable.
-    if (_wake != null) {
-      api.setWakeCallback(_handle, ffi.nullptr, ffi.nullptr);
-    }
-    if (_intrinsicSize != null) {
-      api.setIntrinsicSizeInvalidatedCallback(_handle, ffi.nullptr, ffi.nullptr);
-    }
+    // Unregister before `destroy` (drains in-flight wakes), then close native trampolines.
+    if (_wake != null) api.setWakeCallback(_handle, ffi.nullptr, ffi.nullptr);
+    if (_intrinsicSize != null) api.setIntrinsicSizeInvalidatedCallback(_handle, ffi.nullptr, ffi.nullptr);
     clearAllLeafMeasurers();
-    if (_paragraphMeasure != null) {
-      api.setParagraphMeasurer(_handle, ffi.nullptr, ffi.nullptr, ffi.nullptr);
-    }
+    if (_paragraphMeasure != null) api.setParagraphMeasurer(_handle, ffi.nullptr, ffi.nullptr, ffi.nullptr);
     api.setHostEventCallback(_handle, ffi.nullptr, ffi.nullptr);
     api.setHostCallbacks(_handle, ffi.nullptr);
     api.destroy(_handle);

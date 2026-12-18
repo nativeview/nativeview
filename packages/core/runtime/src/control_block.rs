@@ -594,19 +594,12 @@ mod tests {
     }
 
     impl RuntimeApp for OwnerThreadDropApp {
-        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
-            AppFrame::Clean
-        }
-
-        fn dispatch_events(&mut self, _events: nativeview_abi::ValidatedEvents<'_>) -> bool {
-            false
-        }
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> { AppFrame::Clean }
+        fn dispatch_events(&mut self, _events: nativeview_abi::ValidatedEvents<'_>) -> bool { false }
     }
 
     impl Drop for OwnerThreadDropApp {
-        fn drop(&mut self) {
-            *self.dropped_on.lock().expect("lock") = Some(thread::current().id());
-        }
+        fn drop(&mut self) { *self.dropped_on.lock().expect("lock") = Some(thread::current().id()); }
     }
 
     #[test]
