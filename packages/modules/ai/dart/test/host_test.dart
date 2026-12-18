@@ -17,7 +17,7 @@ void main() {
         SmartReplySuggestion(text: 'Sounds good!', confidence: 0.9),
       ],
     );
-    final client = AiClient(DartAiHost(adapter: adapter));
+    final client = DartAiHost(adapter: adapter).toClient();
     expect(client.availability(), AiAvailability.available);
 
     final gen = await client.generateText(

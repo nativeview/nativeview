@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'adapter.dart';
@@ -88,24 +88,4 @@ class DartAiHost extends AiProvider {
     );
     return completer.future;
   }
-}
-
-/// Typed Dart client facade over a [AiProvider] bound to a surface token.
-final class AiClient {
-  AiClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
-
-  final AiProvider host;
-  final NvSurfaceToken? _surface;
-
-  NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();
-
-  AiAvailability availability() => host.availability(_effectiveSurface);
-
-  AiCapabilities capabilities() => host.capabilities(_effectiveSurface);
-
-  Future<AiGenerationResponse> generateText(AiGenerationRequest request) =>
-      host.generateText(_effectiveSurface, request);
-
-  Future<List<SmartReplySuggestion>> suggestReplies(SmartReplyRequest request) =>
-      host.suggestReplies(_effectiveSurface, request);
 }

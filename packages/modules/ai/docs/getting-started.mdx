@@ -1,6 +1,6 @@
 ---
 title: "Getting Started"
-description: "Add nativeview-ai, construct AiGenerationRequest and SmartReplyRequest payloads, configure AiRouter fallback chains, and write deterministic tests."
+description: "Install the AI SDK across all 6 languages, run text generation and smart reply requests via AiClient, and configure AiRouter fallback chains in Rust."
 order: 1
 ---
 
@@ -8,23 +8,66 @@ order: 1
 
 ## Installation
 
-Add `nativeview-ai` to your `Cargo.toml`. The default `spec` feature provides the Direct-FFI types, `AiProvider`, `AiRouter`, and the on-device, offline, and heuristic providers.
+<LangTabs>
 
-```toml
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 nativeview-ai = "0.1"
+
+# Optional: cloud or local HTTP LLMs (OpenAI, Anthropic, Gemini, Ollama)
+# nativeview-ai-genai = "0.1"
 ```
 
-For cloud or local HTTP LLMs (OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible servers) on native targets, also add `nativeview-ai-genai`, which provides `GenAiProvider`:
-
-```toml
-[dependencies]
-nativeview-ai-genai = "0.1"
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/ai"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewAiApple", package: "ai"),
+        ]
+    ),
+]
 ```
 
-## Text Generation Requests
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/ai/android")
 
-Build single-turn or multi-turn prompts with `AiGenerationRequest`. Optional sampling parameters (`max_tokens`, `temperature`) and `locality` can be attached with builder methods.
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-ai-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_ai_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+target_link_libraries(my_app PRIVATE nv_host)
+target_include_directories(my_app PRIVATE ${NV_MODULES_DIR}/ai/cxx/include)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/ai": "^0.1.0",
+    "@nativeview/host": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quickstart: Text Generation with `AiClient`
+
+Check host availability (`availability`), then send an `AiGenerationRequest` with optional `systemPrompt`, `messages`, and `locality`.
+
+<LangTabs>
 
 ```rust
 use nativeview_ai::{AiGenerationRequest, AiLocality, AiMessage};
@@ -49,6 +92,25 @@ fn main() {
     assert_eq!(multi.messages.len(), 4);
 }
 ```
+
+```swift file=../examples/swift/Sources/AiSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 ## Smart Reply Requests
 
@@ -135,3 +197,5 @@ pub async fn suggest_for_chat(entries: Vec<SmartReplyEntry>) -> Vec<String> {
         .collect()
 }
 ```
+
+</LangOnly>
