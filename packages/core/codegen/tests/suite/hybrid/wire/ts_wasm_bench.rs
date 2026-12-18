@@ -45,17 +45,12 @@ fn prepare(tag: &str) -> Option<(PathBuf, PathBuf)> {
         .expect("generate TS")
         .write_to_dir(&dir)
         .expect("write TS");
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
-
     let opt = ["--target=wasm32-unknown-unknown", "-C", "opt-level=3"];
-    let lib = dir.join("libhybrid_bench.rlib");
-    let lib_args = [&opt[..], &["--crate-type=lib", "--crate-name=hybrid_bench"]].concat();
-    rustc.build(&dir, &lib_args, &[], &dir.join(&rust_out.files[0].relative_path), &lib);
+    let lib = rustc.build_hybrid_spec_lib_with_args(&dir, "hybrid_bench", SPEC, &opt, "");
     let provider = dir.join("provider.rs");
     std::fs::write(&provider, PROVIDER).expect("write provider");
     let cdylib_args = [&opt[..], &["--crate-type=cdylib"]].concat();
-    let test_support = rustc.dep_rlib("nativeview_test_support");
+    let test_support = rustc.dependency_rlib("nativeview_test_support");
     let externs = [("hybrid_bench", lib.as_path()), ("nativeview_test_support", test_support.as_path())];
     rustc.build(&dir, &cdylib_args, &externs, &provider, &dir.join("bench.wasm"));
 

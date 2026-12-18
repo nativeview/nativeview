@@ -448,10 +448,10 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
         } else {
             non_batchable_specs += 1;
         }
-        let rust_out = match nativeview_codegen::generate_hybrid_target(&spec, nativeview_codegen::HybridTarget::Rust) {
-            Ok(o) => o,
+        let rust_src = match nativeview_hybrid_spec::generate_hybrid_rust_body(&spec) {
+            Ok(s) => s,
             Err(e) => {
-                violations.push(Violation::new(rel, 1, rel, format!("rust codegen failed: {e}")));
+                violations.push(Violation::new(rel, 1, rel, format!("rust expansion failed: {e}")));
                 continue;
             }
         };
@@ -462,18 +462,13 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
                 continue;
             }
         };
-        let rust_src = rust_out
-            .files
-            .first()
-            .map(|f| f.content.as_str())
-            .unwrap_or("");
         let c_hdr_src = cpp_out
             .files
             .iter()
             .find(|f| f.relative_path.ends_with(".h"))
             .map(|f| f.content.as_str())
             .unwrap_or("");
-        violations.extend(verify_batch_spec_codegen_parity(rel, &spec, rust_src, c_hdr_src));
+        violations.extend(verify_batch_spec_codegen_parity(rel, &spec, &rust_src, c_hdr_src));
         // TypeScript batches only `impl = "rust"` modules (`<Pascal>DirectWasmClient.submitBatch`):
         // `impl = "host"` modules bind to browser JS through generated wasm-bindgen glue (ADR-018).
         let is_rust_batch = spec.modules.iter().any(|m| {

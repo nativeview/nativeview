@@ -17,17 +17,18 @@ mod native {
     use core::ffi::{c_char, c_int, c_void};
     use std::ffi::CString;
     use std::hint::black_box;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, Instant};
 
     use criterion::{Criterion, criterion_group};
     use nativeview_abi::{BinValueView, BinWriter, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvModStatus};
-    use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
     use nativeview_host_services::{
         SLOT_CLIPBOARD, ServiceHandle, ServiceSlot, ServiceSlotId, ServiceSlots,
     };
+    #[allow(unused_imports)]
+    use nativeview_hybrid_macros::nativeview_hybrid_spec as _;
+    use nativeview_test_support::rustc::Rustc;
 
     const DIRECT_SERVICES_SPEC: &str = include_str!("../tests/fixtures/direct_services.rs");
 
@@ -343,26 +344,14 @@ pub unsafe extern "C" fn nv_bench_run(ptr: *mut c_void, op: u32, iters: u64) -> 
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("bench temp dir");
 
-            let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
-            let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-            out.write_to_dir(&dir).expect("write generated Rust");
-
-            let (nv_abi_rlib, dep_dirs) = locate_nv_abi_for_bench();
-            let gen_rs = dir.join(&out.files[0].relative_path);
-            let gen_rlib = dir.join("libdirect_services.rlib");
-            run_rustc(
+            black_box(nativeview_abi::NvValue::null());
+            let rustc = Rustc::locate();
+            let gen_rlib = rustc.build_hybrid_spec_lib_with_args(
                 &dir,
-                &nv_abi_rlib,
-                &dep_dirs,
-                &[
-                    "--crate-type=lib",
-                    "--crate-name=direct_services",
-                    "-C",
-                    "opt-level=3",
-                ],
-                &[],
-                &gen_rs,
-                &gen_rlib,
+                "direct_services",
+                DIRECT_SERVICES_SPEC,
+                &["-C", "opt-level=3"],
+                "",
             );
 
             let harness_rs = dir.join("bench_cdylib.rs");
@@ -372,10 +361,8 @@ pub unsafe extern "C" fn nv_bench_run(ptr: *mut c_void, op: u32, iters: u64) -> 
                 std::env::consts::DLL_PREFIX,
                 std::env::consts::DLL_EXTENSION
             ));
-            run_rustc(
+            rustc.build(
                 &dir,
-                &nv_abi_rlib,
-                &dep_dirs,
                 &["--crate-type=cdylib", "-C", "opt-level=3", "-C", "lto=thin"],
                 &[("direct_services", gen_rlib.as_path())],
                 &harness_rs,
@@ -447,99 +434,6 @@ pub unsafe extern "C" fn nv_bench_run(ptr: *mut c_void, op: u32, iters: u64) -> 
             }
             let _ = std::fs::remove_dir_all(&self.temp_dir);
         }
-    }
-
-    fn locate_nv_abi_for_bench() -> (PathBuf, Vec<PathBuf>) {
-        black_box(nativeview_abi::NvValue::null());
-        let exe = std::env::current_exe().expect("current_exe");
-        let exe_dir = exe.parent().expect("exe parent");
-        let needle = b"nv_hybrid_free_bytes";
-        let scan = |dir: &Path| -> Vec<(SystemTime, PathBuf)> {
-            std::fs::read_dir(dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("libnativeview_abi-") && n.ends_with(".rlib"))
-                })
-                .filter(|p| {
-                    std::fs::read(p)
-                        .is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle))
-                })
-                .map(|p| {
-                    let mtime = std::fs::metadata(&p)
-                        .and_then(|m| m.modified())
-                        .unwrap_or(SystemTime::UNIX_EPOCH);
-                    (mtime, p)
-                })
-                .collect()
-        };
-        let classic = scan(exe_dir);
-        if let Some((_, best)) = classic.into_iter().max_by_key(|(t, _)| *t) {
-            return (best, vec![exe_dir.to_path_buf()]);
-        }
-        let build_root = exe
-            .ancestors()
-            .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("build"))
-            .expect("build ancestor");
-        let mut candidates = Vec::new();
-        let mut dep_dirs = Vec::new();
-        for pkg in std::fs::read_dir(build_root).into_iter().flatten().flatten() {
-            let is_abi = pkg.file_name() == "nativeview-abi";
-            for hash in std::fs::read_dir(pkg.path()).into_iter().flatten().flatten() {
-                let out = hash.path().join("out");
-                if !out.is_dir() {
-                    continue;
-                }
-                if is_abi {
-                    candidates.extend(scan(&out));
-                }
-                dep_dirs.push(out);
-            }
-        }
-        let (_, best) = candidates
-            .into_iter()
-            .max_by_key(|(t, _)| *t)
-            .expect("wire-enabled libnativeview_abi-*.rlib");
-        (best, dep_dirs)
-    }
-
-    fn run_rustc(
-        work_dir: &Path,
-        nv_abi_rlib: &Path,
-        dep_dirs: &[PathBuf],
-        args: &[&str],
-        externs: &[(&str, &Path)],
-        src: &Path,
-        out: &Path,
-    ) {
-        let mut cmd = Command::new("rustc");
-        cmd.args(["--edition=2024", "-D", "warnings"]).args(args);
-        for d in dep_dirs {
-            cmd.arg("-L").arg(format!("dependency={}", d.display()));
-        }
-        cmd.arg("--extern")
-            .arg(format!("nativeview_abi={}", nv_abi_rlib.display()));
-        for (name, rlib) in externs {
-            cmd.arg("--extern")
-                .arg(format!("{name}={}", rlib.display()));
-        }
-        let status = cmd
-            .current_dir(work_dir)
-            .arg(src)
-            .arg("-o")
-            .arg(out)
-            .output()
-            .expect("run rustc for bench");
-        assert!(
-            status.status.success(),
-            "bench rustc failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&status.stdout),
-            String::from_utf8_lossy(&status.stderr)
-        );
     }
 
     // ---- Tier 2b: Legacy `NvBinValue` / `NvHostCallbacks` ----

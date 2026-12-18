@@ -13,6 +13,7 @@ path = "src/bin/placement_growth.rs"
 guppy = "0.19"
 nativeview-abi = { workspace = true }
 nativeview-codegen = { workspace = true }
+nativeview-hybrid-spec = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-progress-schema = { workspace = true }

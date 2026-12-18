@@ -28,6 +28,7 @@ serde = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+nativeview-hybrid-macros = { workspace = true }
 nativeview-test-support = { workspace = true }
 # The real core `TableDesc`s for ABI tests and benches (the library takes any `&[&TableDesc]`).
 nativeview-tables = { workspace = true }

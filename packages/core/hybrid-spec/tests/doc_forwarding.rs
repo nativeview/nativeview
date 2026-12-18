@@ -1,7 +1,7 @@
 //! Verifies that `///` docs on modules, sync/async methods (including indented code examples),
 //! and event parameters are forwarded onto generated `Direct<Name>Client` items and event structs.
 
-use nativeview_hybrid_spec::{generate_hybrid_rust, parse_hybrid_rust_spec};
+use nativeview_hybrid_spec::{generate_hybrid_rust_body, parse_hybrid_rust_spec};
 
 const SPEC: &str = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "demo")]
@@ -46,7 +46,7 @@ pub mod ffi {
 #[test]
 fn forwards_module_method_and_event_field_docs_onto_direct_client() {
     let spec = parse_hybrid_rust_spec(SPEC).expect("parse spec");
-    let rust = generate_hybrid_rust(&spec).expect("generate rust").content;
+    let rust = generate_hybrid_rust_body(&spec).expect("expand rust");
 
     // 1. Module doc forwarded onto `pub struct DirectDemoClient` alongside usage note.
     let struct_pos = rust
@@ -147,7 +147,7 @@ pub mod ffi {
 #[test]
 fn forwards_docs_for_non_surface_scoped_direct_client_and_traits() {
     let spec = parse_hybrid_rust_spec(NON_SURFACE_SCOPED_SPEC).expect("parse spec");
-    let rust = generate_hybrid_rust(&spec).expect("generate rust").content;
+    let rust = generate_hybrid_rust_body(&spec).expect("expand rust");
 
     let struct_pos = rust
         .find("pub struct DirectClipClient(")

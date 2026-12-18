@@ -6,6 +6,8 @@ pub mod alloc;
 pub mod cargo_artifact;
 pub mod golden;
 pub mod loader_common;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod rustc;
 #[cfg(feature = "text")]
 pub mod text;
 pub mod view_fixtures;
