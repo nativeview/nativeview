@@ -131,7 +131,7 @@ pub fn ModuleGaugeDemo() -> impl View {
             orientation: Orientation::Horizontal,
             label: "Gauge value",
             on_change: move |v: f64| value.set(v),
-            nv_style: TypedStyle::new().width_pct(100.0),
+            nv_style: TypedStyle::new().width_px(280.0).max_width_pct(100.0),
         )
     };
 

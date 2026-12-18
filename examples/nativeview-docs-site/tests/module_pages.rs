@@ -48,7 +48,8 @@ fn stage_footer_opens_a_qr_code_of_the_public_page_url() {
     h.press("docs-stage-handoff-module-camera-toggle");
     assert!(h.maybe_find("docs-qr-code").is_some());
     assert!(h.text_of("docs-handoff").contains("https://nativeview.org/docs/modules/camera"));
-    h.press("docs-stage-handoff-module-camera-dismiss");
+    // A press outside the anchored overlay is the host's light dismiss: it raises `close`.
+    h.custom_event("docs-stage-handoff-module-camera-panel", "close");
     assert!(h.maybe_find("docs-qr-code").is_none(), "a press outside closes it");
 }
 

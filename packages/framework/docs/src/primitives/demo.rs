@@ -83,7 +83,8 @@ impl DemoPanel {
         self
     }
 
-    /// Appends a demo child to the canvas (stacked, centred).
+    /// Appends a demo child to the canvas (stacked, centred at its intrinsic size: a control
+    /// whose field spans its container, like a `Select` or `DatePicker`, hugs its content).
     pub fn demo(mut self, view: impl View + 'static) -> Self {
         self.demo.push(AnyView::new(view));
         self
@@ -147,7 +148,7 @@ impl DemoPanel {
                     .padding_xy(20.0, 22.0);
                 if align_start { st.align_items(FlexAlign::Stretch) } else { st.align_items(FlexAlign::Center) }
             })
-            .children(demo);
+            .children(if align_start { demo } else { demo.into_iter().map(hug).collect() });
         Node::new()
             .test_id(test_id)
             .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0))
@@ -155,6 +156,12 @@ impl DemoPanel {
             .child(canvas)
             .child(status)
     }
+}
+
+/// `view` in a shrink-to-fit box: a centred flex item sizes to its content, so a child sized
+/// `width: 100%` resolves against that content width instead of spanning the canvas.
+fn hug(view: AnyView) -> AnyView {
+    AnyView::new(Node::new().style(TypedStyle::col().max_width_pct(100.0).min_width_px(0.0)).child(view))
 }
 
 /// A one-of-n toolbar setting: an adaptive [`SegmentedControl`] (`test_id`; each segment is

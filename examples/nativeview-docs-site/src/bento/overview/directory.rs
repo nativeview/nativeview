@@ -220,10 +220,12 @@ fn module_row(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyVi
                                 text(theme.typography.ui.size, 600, theme.text.primary)
                             }),
                         ))
+                        // `hug_start = false`: in this baseline-aligned row a start
+                        // `align-self` would pin the crate to the row top, above the title.
                         .child(zoom_part(
                             &source,
                             part::CRATE,
-                            true,
+                            false,
                             Text(crate_name).style(|| {
                                 let theme = use_theme();
                                 text(theme.typography.caption.size, 500, theme.text.tertiary)

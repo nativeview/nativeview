@@ -19,7 +19,7 @@ use crate::primitives::crate_doc::{
     CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items,
 };
 use crate::primitives::platform_showcase::PlatformShowcase;
-use crate::primitives::tabs::filter_field;
+use crate::primitives::search_field::SearchField;
 use crate::primitives::zoom::DocsLinkExt;
 use crate::render::{BlocksView, html_data_attrs_with};
 use crate::route::DocsRoute;
@@ -138,11 +138,14 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
         },
     );
 
-    let filter = filter_field(
-        "docs-api-crate-filter".to_owned(),
+    let filter = SearchField::new(
+        "docs-api-crate-filter",
         format!("Filter {item_count} items"),
-        query,
+        34.0,
+        move || query.get(),
+        move |v| query.set(v),
     )
+    .build()
     .style(
         TypedStyle::new()
             .position_relative()

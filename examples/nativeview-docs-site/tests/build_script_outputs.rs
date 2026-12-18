@@ -42,15 +42,16 @@ fn read(path: &Path) -> String {
         .expect("readable build-script output")
 }
 
-/// The `cargo:` / `cargo::` directives the build script printed (Cargo stores them in `output`
-/// next to `OUT_DIR`).
+/// The `cargo:` / `cargo::` directives the build script printed. Cargo stores them next to
+/// `OUT_DIR`: in `output` (classic `target/<profile>/build/<pkg>-<hash>/` layout) or in
+/// `run/stdout` (the build-dir layout, `target/<profile>/build/<pkg>/<hash>/{out,run}`).
 fn build_script_directives() -> String {
-    read(
-        &Path::new(OUT_DIR)
-            .parent()
-            .expect("OUT_DIR has a parent")
-            .join("output"),
-    )
+    let unit = Path::new(OUT_DIR).parent().expect("OUT_DIR has a parent");
+    let candidates = [unit.join("output"), unit.join("run").join("stdout")];
+    let found = candidates.iter().find(|p| p.is_file()).unwrap_or_else(|| {
+        panic!("no build-script output next to OUT_DIR (looked for {candidates:?})")
+    });
+    read(found)
 }
 
 fn rerun_if_changed_paths(directives: &str) -> Vec<&str> {

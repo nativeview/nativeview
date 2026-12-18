@@ -311,23 +311,23 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     assert!(s.find("camera-stage-capture-panel").is_some());
     assert!(s.find("docs-stage-actions").is_none());
 
-    // Take photo and verify capture latency + media strip update.
-    s.press("camera-stage-capture-cta");
+    // Take a photo with the stage's single shutter (the capture panel has no CTA of its own):
+    // capture latency and the media strip update.
+    s.press("camera-stage-shutter");
     s.settle();
     assert!(s.text("camera-stage-latency").contains("ms"));
     assert!(s.find("camera-stage-media-item-0").is_some());
 
-    // Switch to Video mode via adaptive mode toggle, record, and verify double-stop is guarded.
+    // Switch to Video mode via the adaptive mode toggle, record, and verify double-stop is guarded.
     s.press("camera-stage-mode-video");
     s.settle();
-    assert!(s.text("camera-stage-capture-cta").contains("Record"));
-    s.press("camera-stage-capture-cta");
+    s.press("camera-stage-shutter");
     s.settle();
-    assert!(s.text("camera-stage-capture-cta").contains("Stop Rec"));
-    s.press("camera-stage-capture-cta");
+    assert_eq!(s.text("camera-stage-latency"), "Recording…");
+    s.press("camera-stage-shutter");
     assert!(
-        !s.try_press("camera-stage-capture-cta"),
-        "rapid double-click on Stop Rec must be disabled while stopping"
+        !s.try_press("camera-stage-shutter"),
+        "rapid double-click on stop must be disabled while stopping"
     );
     s.settle();
     assert!(s.find("camera-stage-video-meta").is_some());

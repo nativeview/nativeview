@@ -79,10 +79,18 @@ impl InteractiveHarness {
             10.0,
             10.0,
         );
-        assert!(
-            self.surface.dispatch_events(batch.as_validated()),
-            "press on node {node_id:?} should be handled"
-        );
+        self.dispatch_and_commit(batch, &format!("press on node {node_id:?}"));
+    }
+
+    /// A host-raised custom event `name` on `test_id` (e.g. an overlay's light-dismiss `close`).
+    pub fn custom_event(&mut self, test_id: &str, name: &str) {
+        let mut batch = EventBatchBuf::new();
+        batch.push_custom(SurfaceId::ROOT, self.find(test_id), TimestampUs(self.frame_id * 1000), name, &[]);
+        self.dispatch_and_commit(batch, &format!("custom '{name}' on '{test_id}'"));
+    }
+
+    fn dispatch_and_commit(&mut self, batch: EventBatchBuf, what: &str) {
+        assert!(self.surface.dispatch_events(batch.as_validated()), "{what} should be handled");
         self.frame_id += 1;
         self.surface
             .commit_to(FrameId(self.frame_id), &mut self.backend)

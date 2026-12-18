@@ -10,18 +10,18 @@ use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    AlignSelf, AriaRole, AriaTriState, BoxShadow, CursorKind, FlexWrap, Overflow, PointerEvents,
+    AlignSelf, AriaRole, AriaTriState, BoxShadow, CursorKind, FlexWrap, Overflow,
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{NativeTextInput, Theme, use_theme, with_input_states};
+use nativeview_ui::{Theme, use_theme};
 use std::borrow::Cow;
 
 use nativeview_view::{AnyView, AriaProps, Match, Node, OptTextProp, Show, Text, View};
 
+use crate::primitives::search_field::SearchField;
 use crate::render::focusable_mod;
-use crate::shell::icons;
 use crate::tokens::{
-    COMPACT_MAX_PX, PRESS_SCALE, above_indicator, control_radius, count_badge, icon, press_ms,
+    COMPACT_MAX_PX, PRESS_SCALE, above_indicator, control_radius, count_badge, press_ms,
     row_radius, sliding_fill, sliding_indicator, surface, text,
 };
 
@@ -447,7 +447,9 @@ impl<C: Clone + PartialEq + 'static> FilterBar<C> {
 
     /// The filter bar node.
     pub fn build(self) -> Node {
-        let search = filter_field(format!("{}-search", self.id), self.placeholder, self.query)
+        let query = self.query;
+        let search = SearchField::new(format!("{}-search", self.id), self.placeholder, 34.0, move || query.get(), move |v| query.set(v))
+            .build()
             .style(
                 TypedStyle::new()
                     .position_relative()
@@ -472,63 +474,4 @@ impl<C: Clone + PartialEq + 'static> FilterBar<C> {
             .child(search)
             .child(self.categories.tab_list())
     }
-}
-
-/// Search field (magnifier icon, Escape clears) writing what is typed to `query`; the caller
-/// sizes the returned node.
-pub(crate) fn filter_field(
-    input_id: String,
-    placeholder: String,
-    query: LocalSignal<String>,
-) -> Node {
-    Node::new()
-        .child(
-            NativeTextInput::new()
-                .id(input_id.clone())
-                .test_id(input_id)
-                .accessibility_role(AriaRole::SearchBox)
-                .accessibility_label(placeholder.clone())
-                .placeholder(placeholder)
-                .value(move || query.get())
-                .nv_style(move || {
-                    let theme = use_theme();
-                    let bg = surface::elevated(&theme);
-                    Some(with_input_states(
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .min_width_px(0.0)
-                            .height_px(34.0)
-                            .padding_left(32.0)
-                            .padding_right(10.0)
-                            .radius(control_radius(&theme))
-                            .border(1.0, theme.border.default)
-                            .bg(bg)
-                            .color(theme.text.primary)
-                            .font_size(theme.typography.ui.size),
-                        &theme,
-                        bg,
-                        false,
-                        false,
-                    ))
-                })
-                .on_change(move |next: String| query.set(next))
-                .on_key_down(Rc::new(move |cx| {
-                    if matches!(cx.event().key(), "Escape" | "Esc") && !query.with(String::is_empty)
-                    {
-                        cx.stop_propagation();
-                        query.set(String::new());
-                    }
-                })),
-        )
-        .child(
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .position_absolute()
-                        .inset_left_px(11.0)
-                        .inset_top_px(10.0)
-                        .pointer_events(PointerEvents::None),
-                )
-                .child(icon(icons::SEARCH, 14.0, |t| t.text.tertiary)),
-        )
 }

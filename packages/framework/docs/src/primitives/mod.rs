@@ -12,6 +12,7 @@ pub mod module;
 pub mod platform_showcase;
 pub mod popover;
 pub mod qr;
+pub(crate) mod search_field;
 pub mod stage;
 pub mod surface;
 pub mod tabs;
