@@ -1,31 +1,16 @@
-//! Unified responsive box-shape IR (`BoxShape`, `BoxShapeRes`), single-source zero-allocation
-//! geometry kernel, G2 continuous corner curves ([`squircle`]), and ergonomic builders.
+//! Minimal responsive box-shape IR (`BoxShape`, `RectShape`) and flat wire codec (`BoxShapeRes`,
+//! `BoxShapeView`) for `Visual::border_shape` and `Visual::clip_path`.
 //!
-//! Used for both `Visual::border_shape` (redefining fill, inner border, shadow, outline, child
-//! overflow clip, and hit-testing) and `Visual::clip_path` (CSS `clip-path`).
+//! Geometry emission, G2 squircle curves, hit-testing, corner morphing, and high-level
+//! `Cutout`/`EdgeNotch`/`Callout` lowering live in `nativeview_engine::shape`.
 
-pub mod builders;
-mod corner;
-pub mod geometry;
-mod morph;
+mod ctor;
 mod rect;
-mod polygon;
 pub mod resource;
-pub mod squircle;
 pub mod types;
 
-pub use builders::{Callout, Cutout, EdgeNotch};
-pub use corner::superellipse_corner_cubics;
-pub use geometry::{
-    box_shape_contains_point, box_shape_view_contains_point, emit_box_shape, emit_box_shape_view,
-};
-pub use morph::{superellipse_from_half_corner, superellipse_half_corner};
 pub use rect::{RECT_SHAPE_WORDS, RectShape, RectShapeWords};
 pub use resource::{BoxShapeRes, BoxShapeView, PolyVerticesView, ShapeCmdsView};
-pub use squircle::{
-    CONTINUOUS_CORNER_EXTENSION, ContinuousCornerParams, PathVerb, emit_continuous_rrect,
-    rrect_contains_point,
-};
 pub use types::{
     BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
 };

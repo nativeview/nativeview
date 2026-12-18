@@ -8,6 +8,7 @@ use nativeview_backend_web::{
     SHAPE_CHROME_ATTR, WebBackend, write_css_border_shape, write_css_clip_shape, write_path_data,
     write_path_data_view,
 };
+use nativeview_engine::shape::{BoxShapeExt, Cutout};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{
     ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba, RowPatch, RowPatchView,
@@ -17,7 +18,7 @@ use nativeview_tables::tables::{
     Interaction, Layout, StateRules, TextContent, Visual, register_core_tables,
 };
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, Corner, CornerSpec, Cutout, DimCoord,
+    BoxShape, BoxShapeRes, Corner, CornerSpec, DimCoord,
     InteractionState, PolyVertex, ShapeCmd, StateStyleRule, pct, px,
 };
 

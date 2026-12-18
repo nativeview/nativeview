@@ -12,8 +12,7 @@
 //! un-smooths to `Round`, then moves along the axis, splitting the time by path length (the
 //! smoothing branch counts as long as the `round` → `squircle` stretch of the axis).
 
-use crate::shape::rect::RectShape;
-use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord};
+use nativeview_tables::shape::{BoxShape, CornerKind, CornerSpec, DimCoord, RectShape};
 
 /// Normalized half corner of CSS `superellipse(k)` (CSS Borders 4 "superellipse interpolation"):
 /// `0` for `-inf` (notch), `0.5` for `0` (bevel), `1` for `+inf` (square), otherwise
@@ -58,24 +57,43 @@ const ROUND_HALF: f32 = core::f32::consts::FRAC_1_SQRT_2;
 /// the superellipse axis (`0.5^(1/4) - sqrt(0.5)`).
 const SMOOTH_BRANCH: f32 = 0.840_896_4 - ROUND_HALF;
 
-impl CornerKind {
-    /// G2 smoothing of a continuous corner (`Round` `0`, `Smooth(s)` `s`, `Squircle` `1`); `None`
-    /// for the other superellipse kinds.
-    #[inline]
-    fn smoothing(self) -> Option<f32> {
-        match self {
-            Self::Round => Some(0.0),
-            Self::Smooth(s) => Some(if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 }),
-            Self::Squircle => Some(1.0),
-            _ => None,
-        }
+#[inline]
+fn corner_smoothing(kind: CornerKind) -> Option<f32> {
+    match kind {
+        CornerKind::Round => Some(0.0),
+        CornerKind::Smooth(s) => Some(if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 }),
+        CornerKind::Squircle => Some(1.0),
+        _ => None,
     }
+}
 
+#[inline]
+fn half_corner_of(kind: CornerKind) -> f32 {
+    superellipse_half_corner(kind.superellipse_param())
+}
+
+fn smooth_to_axis(s: f32, axis: CornerKind, t: f32) -> CornerKind {
+    let smooth_len = s * SMOOTH_BRANCH;
+    let axis_delta = half_corner_of(axis) - ROUND_HALF;
+    let travelled = t * (smooth_len + axis_delta.abs());
+    if travelled < smooth_len {
+        return CornerKind::Smooth(s * (1.0 - travelled / smooth_len)).canonical();
+    }
+    let along = if axis_delta == 0.0 { 1.0 } else { (travelled - smooth_len) / axis_delta.abs() };
+    CornerKind::Superellipse(superellipse_from_half_corner(ROUND_HALF + axis_delta * along)).canonical()
+}
+
+/// Superellipse parameter query extension on [`CornerKind`].
+pub trait CornerKindExt {
     /// The CSS `superellipse()` parameter `self` corresponds to: the keyword's parameter, `2` for
     /// `Squircle`, and for `Smooth(s)` the parameter `s` of the way from `round` to `squircle` in
     /// normalized half-corner units.
+    fn superellipse_param(self) -> f32;
+}
+
+impl CornerKindExt for CornerKind {
     #[inline]
-    pub fn superellipse_param(self) -> f32 {
+    fn superellipse_param(self) -> f32 {
         match self {
             Self::Round => 1.0,
             Self::Squircle => 2.0,
@@ -84,14 +102,20 @@ impl CornerKind {
             Self::Notch => f32::NEG_INFINITY,
             Self::Superellipse(k) => k,
             Self::Smooth(_) => {
-                superellipse_from_half_corner(ROUND_HALF + self.smoothing().unwrap_or(0.0) * SMOOTH_BRANCH)
+                superellipse_from_half_corner(ROUND_HALF + corner_smoothing(self).unwrap_or(0.0) * SMOOTH_BRANCH)
             }
         }
     }
+}
 
-    /// The corner shape `t` of the way from `self` to `to` (`t` clamped to `0..=1`; `0` gives
-    /// `self`, `1` gives `to`, both exactly). See the [module docs](self) for the path taken.
-    pub fn lerp(self, to: Self, t: f32) -> Self {
+/// Linear / superellipse-axis interpolation for corner and rect-shape value types.
+pub trait ShapeLerp: Sized {
+    /// Interpolates `self` toward `to` by progress `t`.
+    fn lerp(self, to: Self, t: f32) -> Self;
+}
+
+impl ShapeLerp for CornerKind {
+    fn lerp(self, to: Self, t: f32) -> Self {
         let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         let (from, to) = (self.canonical(), to.canonical());
         if t <= 0.0 || from == to {
@@ -100,83 +124,78 @@ impl CornerKind {
         if t >= 1.0 {
             return to;
         }
-        match (from.smoothing(), to.smoothing()) {
+        match (corner_smoothing(from), corner_smoothing(to)) {
             (Some(a), Some(b)) => Self::Smooth(a + (b - a) * t).canonical(),
-            (Some(s), None) => Self::smooth_to_axis(s, to, t),
-            (None, Some(s)) => Self::smooth_to_axis(s, from, 1.0 - t),
+            (Some(s), None) => smooth_to_axis(s, to, t),
+            (None, Some(s)) => smooth_to_axis(s, from, 1.0 - t),
             (None, None) => {
-                let (a, b) = (from.half_corner(), to.half_corner());
+                let (a, b) = (half_corner_of(from), half_corner_of(to));
                 Self::Superellipse(superellipse_from_half_corner(a + (b - a) * t)).canonical()
             }
         }
     }
-
-    #[inline]
-    fn half_corner(self) -> f32 {
-        superellipse_half_corner(self.superellipse_param())
-    }
-
-    /// `t` of the way from the G2 corner of smoothing `s` to the superellipse `axis` kind, through
-    /// `Round`.
-    fn smooth_to_axis(s: f32, axis: Self, t: f32) -> Self {
-        let smooth_len = s * SMOOTH_BRANCH;
-        let axis_delta = axis.half_corner() - ROUND_HALF;
-        let travelled = t * (smooth_len + axis_delta.abs());
-        if travelled < smooth_len {
-            return Self::Smooth(s * (1.0 - travelled / smooth_len)).canonical();
-        }
-        let along = if axis_delta == 0.0 { 1.0 } else { (travelled - smooth_len) / axis_delta.abs() };
-        Self::Superellipse(superellipse_from_half_corner(ROUND_HALF + axis_delta * along)).canonical()
-    }
 }
 
-impl DimCoord {
-    /// `self + (to - self) * t` per component (CSS `calc()` interpolation; `t` may overshoot).
+impl ShapeLerp for DimCoord {
     #[inline]
-    pub fn lerp(self, to: Self, t: f32) -> Self {
+    fn lerp(self, to: Self, t: f32) -> Self {
         Self::new(self.pct + (to.pct - self.pct) * t, self.px + (to.px - self.px) * t)
     }
 }
 
-impl CornerSpec {
-    /// The corner `t` of the way from `self` to `to`: the radius interpolates linearly (a spring
-    /// overshooting `t` past `0..=1` extrapolates it, never below zero) and the kind per
-    /// [`CornerKind::lerp`].
+impl ShapeLerp for CornerSpec {
     #[inline]
-    pub fn lerp(self, to: Self, t: f32) -> Self {
+    fn lerp(self, to: Self, t: f32) -> Self {
         let r = self.radius.lerp(to.radius, t);
         Self { radius: DimCoord::new(r.pct.max(0.0), r.px.max(0.0)), kind: self.kind.lerp(to.kind, t) }
     }
 }
 
-impl BoxShape {
-    /// The shape `t` of the way from `self` to `to`, `None` when the two cannot interpolate
-    /// (a transition then switches at its end).
-    ///
-    /// Rect-like shapes (`Rect`, `Inset`, `Capsule`) interpolate as [`RectShape::lerp`]. Circles
-    /// and ellipses interpolate center and radii. `t = 0` and `t = 1` reproduce the geometry of
-    /// the ends exactly. Never allocates.
-    pub fn lerp(&self, to: &Self, t: f32) -> Option<Self> {
+impl ShapeLerp for RectShape {
+    #[inline]
+    fn lerp(self, to: Self, t: f32) -> Self {
         let t = if t.is_nan() { 0.0 } else { t };
-        if let (Some(a), Some(b)) = (RectShape::of(self), RectShape::of(to)) {
-            return Some(a.lerp(b, t).to_box_shape());
-        }
-        match (self, to) {
-            (&Self::Circle { cx, cy, radius }, &Self::Circle { cx: cx2, cy: cy2, radius: r2 }) => Some(Self::Circle {
+        let corners = core::array::from_fn(|i| self.corners[i].lerp(to.corners[i], t));
+        let insets = match (self.insets, to.insets) {
+            (None, None) => None,
+            (a, b) => {
+                let (a, b) = (a.unwrap_or([DimCoord::ZERO; 4]), b.unwrap_or([DimCoord::ZERO; 4]));
+                Some(core::array::from_fn(|i| a[i].lerp(b[i], t)))
+            }
+        };
+        Self { insets, corners }
+    }
+}
+
+/// The shape `t` of the way from `from` to `to`, `None` when the two cannot interpolate
+/// (a transition then switches at its end).
+///
+/// Rect-like shapes (`Rect`, `Inset`, `Capsule`) interpolate as [`RectShape`]. Circles and
+/// ellipses interpolate center and radii. `t = 0` and `t = 1` reproduce the geometry of the ends
+/// exactly. Never allocates.
+pub fn lerp_box_shape(from: &BoxShape, to: &BoxShape, t: f32) -> Option<BoxShape> {
+    let t = if t.is_nan() { 0.0 } else { t };
+    if let (Some(a), Some(b)) = (RectShape::of(from), RectShape::of(to)) {
+        return Some(a.lerp(b, t).to_box_shape());
+    }
+    match (from, to) {
+        (&BoxShape::Circle { cx, cy, radius }, &BoxShape::Circle { cx: cx2, cy: cy2, radius: r2 }) => {
+            Some(BoxShape::Circle {
                 cx: cx.lerp(cx2, t),
                 cy: cy.lerp(cy2, t),
                 radius: non_neg(radius.lerp(r2, t)),
-            }),
-            (&Self::Ellipse { cx, cy, rx, ry }, &Self::Ellipse { cx: cx2, cy: cy2, rx: rx2, ry: ry2 }) => {
-                Some(Self::Ellipse {
-                    cx: cx.lerp(cx2, t),
-                    cy: cy.lerp(cy2, t),
-                    rx: non_neg(rx.lerp(rx2, t)),
-                    ry: non_neg(ry.lerp(ry2, t)),
-                })
-            }
-            _ => None,
+            })
         }
+        (
+            &BoxShape::Ellipse { cx, cy, rx, ry },
+            &BoxShape::Ellipse { cx: cx2, cy: cy2, rx: rx2, ry: ry2 },
+        ) => Some(BoxShape::Ellipse {
+            cx: cx.lerp(cx2, t),
+            cy: cy.lerp(cy2, t),
+            rx: non_neg(rx.lerp(rx2, t)),
+            ry: non_neg(ry.lerp(ry2, t)),
+        }),
+        _ => None,
     }
 }
 

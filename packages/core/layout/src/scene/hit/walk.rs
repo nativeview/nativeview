@@ -60,7 +60,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
     #[inline]
     pub(super) fn point_in_clip(&self, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
         match clip_override_shape(&self.ov, id, w, h) {
-            Some(shape) => shape.contains_point(lx, ly, w, h),
+            Some(shape) => nativeview_engine::shape::box_shape_contains_point(&shape, lx, ly, w, h),
             None => self.scene.point_in_clip_path(self.store, id, lx, ly, w, h),
         }
     }

@@ -3,9 +3,10 @@
 //! `clip-path` / `border-shape` clips, and `DstIn` scroll fading-edge masks.
 
 use nativeview_abi::ColorRgba;
+use nativeview_engine::shape::{PathVerb, emit_box_shape, emit_continuous_rrect};
 use nativeview_engine::LayoutRect;
 use nativeview_tables::paint::BackgroundFill;
-use nativeview_tables::shape::{BoxShape, PathVerb, emit_box_shape, emit_continuous_rrect};
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, fading_edge_mask_stops};
 use skia_safe::gradient::{
     self, interpolation::InPremul, Colors as GradientColors, Gradient, Interpolation,

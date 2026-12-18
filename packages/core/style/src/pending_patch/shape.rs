@@ -2,9 +2,8 @@
 //! shape when the rule is lowered, so `hover:corner-scoop` keeps the base `rounded-xl` radius and
 //! `hover:rounded-2xl` updates a base `corner-scoop` shape instead of being shadowed by it.
 
-use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
-};
+use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
+use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::filter::FilterList;
 use nativeview_tables::tables::{CornerCurve, Side, Visual};
 

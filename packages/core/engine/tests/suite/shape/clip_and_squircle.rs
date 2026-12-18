@@ -1,7 +1,10 @@
+use nativeview_engine::shape::{
+    BoxShapeExt, BoxShapeViewExt, CONTINUOUS_CORNER_EXTENSION, ContinuousCornerParams, PathVerb,
+    emit_continuous_rrect,
+};
 use nativeview_store::NodeStore;
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, CONTINUOUS_CORNER_EXTENSION, ContinuousCornerParams, CornerCurve,
-    Overflow, PathVerb, compute_fading_edge_extents, emit_continuous_rrect,
+    BoxShape, BoxShapeRes, CornerCurve, Overflow, compute_fading_edge_extents,
     fading_edge_mask_stops, pct, px,
 };
 use nativeview_tables::tables::{Scroll, Visual, register_core_tables};

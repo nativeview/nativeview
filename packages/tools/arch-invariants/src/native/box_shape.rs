@@ -1,6 +1,6 @@
 //! Guard for `[INV:shape-single-source-geometry]`: every backend paints and hit-tests
 //! `Visual::border_shape` and `Visual::clip_path` (`nv.res.box_shape`) through the single Rust
-//! geometry kernel in `nativeview_tables::shape`: Skia and Web call `emit_box_shape` /
+//! geometry kernel in `nativeview_engine::shape`: Skia and Web call `emit_box_shape` /
 //! `emit_box_shape_view` directly, every native host goes through the stateless
 //! `nv_box_shape_resolve` / `nv_box_shape_contains_point` C ABI (C++ `nv/host/box_shape.hpp`, Swift
 //! `NvBoxShape`, JVM `BoxShapeNative`, Dart `NvBoxShapeResolver`). Tokens are matched on

@@ -96,11 +96,8 @@ pub mod transform;
 pub mod wide_color;
 
 pub use shape::{
-    BoxShape, BoxShapeRes, BoxShapeView, CONTINUOUS_CORNER_EXTENSION, Callout,
-    ContinuousCornerParams, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch, PathVerb,
-    PolyVertex, PolyVerticesView, ShapeCmd, ShapeCmdsView, box_shape_contains_point,
-    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, emit_continuous_rrect, pct,
-    px, rrect_contains_point,
+    BoxShape, BoxShapeRes, BoxShapeView, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex,
+    PolyVerticesView, ShapeCmd, ShapeCmdsView, pct, px,
 };
 pub use style_layers::{
     dim_to_length, effective_text_color, STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT,

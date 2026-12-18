@@ -268,7 +268,8 @@ fn display_list_propagates_continuous_corner_curve_on_shadow_and_gradient() {
 
 #[test]
 fn border_shape_emits_shape_ops_clip_outline_and_invalidates_dirty_cleanly() {
-    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout};
+    use nativeview_engine::shape::{BoxShapeExt, Cutout};
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner};
 
     register_core_tables();
     let mut store = NodeStore::new();

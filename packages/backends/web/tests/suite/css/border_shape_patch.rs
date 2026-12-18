@@ -4,6 +4,7 @@
 use nativeview_backend_web::css::box_shape::native_border_supports_condition;
 use nativeview_backend_web::WebCap;
 use nativeview_backend_web::{WebBackend, write_css_border_shape, write_css_clip_shape};
+use nativeview_engine::shape::{BoxShapeExt, Cutout};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId, Rgba, RowPatch, ValidatedWords};
 use nativeview_tables::media::{MediaQuery, ResponsiveRule};
@@ -12,7 +13,7 @@ use nativeview_tables::tables::{
     register_core_tables,
 };
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, Corner, CornerSpec, Cutout,
+    BoxShape, BoxShapeRes, Corner, CornerSpec,
     InteractionState, PolyVertex, ShapeCmd, StateStyleRule, pct, px,
 };
 

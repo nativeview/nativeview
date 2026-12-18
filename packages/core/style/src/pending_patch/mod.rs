@@ -18,9 +18,8 @@ use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
-};
+use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
+use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::tables::{BoxShadow, BoxShadows, Side};
 use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;

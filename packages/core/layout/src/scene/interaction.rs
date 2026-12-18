@@ -637,5 +637,5 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 #[inline]
 fn point_in_box_shape(store: &NodeStore, rid: Option<ResourceId>, lx: f32, ly: f32, w: f32, h: f32) -> bool {
     rid.and_then(|rid| store.resource::<nativeview_tables::BoxShapeRes>(rid))
-        .is_none_or(|s| s.contains_point(lx, ly, w, h))
+        .is_none_or(|s| nativeview_engine::shape::box_shape_view_contains_point(s, lx, ly, w, h))
 }

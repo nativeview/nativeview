@@ -7,6 +7,7 @@
 //! shape, like a CSS transition of a non-additive property; a spring progress may overshoot, which
 //! extrapolates radii (never below zero) and holds the end corner kind.
 
+use nativeview_engine::shape::ShapeLerp;
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::{BoxShapeRes, BoxShapeView, CornerKind, RectShape};
 use nativeview_tables::tables::CornerCurve;

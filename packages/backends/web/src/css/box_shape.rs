@@ -3,13 +3,15 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_abi::num::write_f32;
+use nativeview_engine::shape::{
+    CornerKindExt, PathVerb, emit_box_shape, emit_box_shape_view, superellipse_corner_cubics,
+};
 use nativeview_store::{NodeId, NodeStore, ResourceId};
 use nativeview_tables::tables::{CornerCurve, Visual, VisualRef};
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, BoxShapeView, CornerKind, CornerSpec, DimCoord, PathVerb, PolyVertex,
-    PolyVerticesView, ShapeCmd, ShapeCmdsView, emit_box_shape, emit_box_shape_view,
+    BoxShape, BoxShapeRes, BoxShapeView, CornerKind, CornerSpec, DimCoord, PolyVertex,
+    PolyVerticesView, ShapeCmd, ShapeCmdsView,
 };
-use nativeview_tables::shape::superellipse_corner_cubics;
 
 use crate::caps::WebCap;
 

@@ -3,10 +3,11 @@
 
 use std::hint::black_box;
 
-use nativeview_tables::shape::{
-    BoxShape, BoxShapeRes, CornerKind, CornerSpec, DimCoord, PathVerb, emit_box_shape,
+use nativeview_engine::shape::{
+    BoxShapeExt, CornerKindExt, PathVerb, ShapeLerp, emit_box_shape,
     superellipse_from_half_corner, superellipse_half_corner,
 };
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerKind, CornerSpec, DimCoord};
 use nativeview_store::{FlatResource, ValidatedWords};
 use nativeview_test_support::count_allocs;
 

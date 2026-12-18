@@ -6,7 +6,7 @@ use core::f32::consts::SQRT_2;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::{LocalSignal, Signal};
-use nativeview_style::{BoxShape, Callout, Corner, Cutout, EdgeNotch, Side, TypedStyle};
+use nativeview_style::{BoxShape, BoxShapeExt, Callout, Corner, Cutout, EdgeNotch, Side, TypedStyle};
 use nativeview_tables::tables::{BoxShadow, FlexWrap, Overflow};
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, FontStack, Switch, use_theme, with_alpha,

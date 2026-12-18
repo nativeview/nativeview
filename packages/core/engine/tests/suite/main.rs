@@ -15,6 +15,7 @@ mod loader_host;
 mod persistence;
 mod press_focus;
 mod semantics;
+mod shape;
 mod snapshots;
 mod tracker_alloc;
 mod unit;

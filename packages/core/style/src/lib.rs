@@ -159,9 +159,9 @@ pub use mask::overrides::{
     OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT,
     OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
 };
+pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 pub use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch, PolyVertex,
-    ShapeCmd, pct, px,
+    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
 };
 pub use nativeview_tables::tables::Side;
 pub use material::{sanitize_blur_intensity, BlurMaterial};
@@ -595,9 +595,9 @@ pub mod __macro_support {
         PositionMode,
     };
     pub use nativeview_tables::media::{MediaPointer, MediaQuery};
+    pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
     pub use nativeview_tables::shape::{
-        BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch, PolyVertex,
-        ShapeCmd, pct, px,
+        BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
     };
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,

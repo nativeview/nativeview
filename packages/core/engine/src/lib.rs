@@ -121,6 +121,7 @@ pub mod profiler;
 pub mod runtime_app;
 pub mod semantics;
 pub use semantics::query as semantics_query;
+pub mod shape;
 pub mod snapshots;
 pub mod store_backend;
 pub mod wake;
@@ -177,6 +178,13 @@ pub use persistence::{
 };
 pub use launch_props::LaunchProps;
 pub use profiler::{FrameProfiler, FrameTiming};
+pub use shape::{
+    BoxShapeExt, BoxShapeViewExt, CONTINUOUS_CORNER_EXTENSION, Callout, ContinuousCornerParams,
+    CornerKindExt, Cutout, EdgeNotch, PathVerb, ShapeLerp, box_shape_contains_point,
+    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, emit_continuous_rrect,
+    lerp_box_shape, rrect_contains_point, superellipse_corner_cubics,
+    superellipse_from_half_corner, superellipse_half_corner,
+};
 pub use snapshots::{
     apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
     apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,

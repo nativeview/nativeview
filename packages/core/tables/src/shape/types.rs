@@ -420,10 +420,4 @@ impl BoxShape {
             corners: [CornerSpec::round(radius); 4],
         }
     }
-
-    /// Evaluates whether local point `(px, py)` inside a box of size `(w, h)` lies inside this shape.
-    #[inline]
-    pub fn contains_point(&self, px: f32, py: f32, w: f32, h: f32) -> bool {
-        crate::shape::geometry::box_shape_contains_point(self, px, py, w, h)
-    }
 }

@@ -197,12 +197,6 @@ impl BoxShapeView<'_> {
         matches!(self, Self::None)
     }
 
-    /// Zero-allocation hit-test for local point `(px, py)` inside a box of size `(w, h)`.
-    #[inline]
-    pub fn contains_point(self, px: f32, py: f32, w: f32, h: f32) -> bool {
-        crate::shape::geometry::box_shape_view_contains_point(self, px, py, w, h)
-    }
-
     /// Materializes an owned [`BoxShape`].
     pub fn to_owned(self) -> BoxShape {
         match self {

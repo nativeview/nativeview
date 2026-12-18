@@ -7,8 +7,9 @@
 //! `scoop`, `bevel`, `round`, `squircle` to a square corner (`+inf`). That continuity is what
 //! lets [`CornerKind::lerp`] animate between corner shapes.
 
+use nativeview_tables::shape::{CornerKind, CornerSpec};
+
 use crate::shape::squircle::{ContinuousCornerParams, PathVerb};
-use crate::shape::types::{CornerKind, CornerSpec};
 
 /// Circular quarter-arc cubic Bézier handle factor `4/3 * tan(pi/8)`.
 pub(crate) const KAPPA_90: f32 = 0.552_284_8;

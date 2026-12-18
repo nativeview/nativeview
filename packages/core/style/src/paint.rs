@@ -5,9 +5,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
 use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
-};
+use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
+use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use crate::tokens::SemanticColor;
 use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow, Side};
 use nativeview_tables::wide_color::WideColor;

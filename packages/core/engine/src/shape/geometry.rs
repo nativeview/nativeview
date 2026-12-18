@@ -4,11 +4,11 @@
 //! - Positive/negative normal offsetting (`inset_px`) for inner borders & concentric focus outlines
 //! - Exact zero-allocation curved-path point-in-shape hit-testing (EvenOdd winding over cubics)
 
+use nativeview_tables::shape::{BoxShape, BoxShapeView, CornerSpec, DimCoord, ShapeCmd, ShapeCmdsView};
+
 use crate::shape::corner::{KAPPA_90, emit_rect_corners};
 use crate::shape::polygon::{emit_rounded_polygon_iter, emit_rounded_polygon_view};
 use crate::shape::squircle::PathVerb;
-use crate::shape::resource::{BoxShapeView, ShapeCmdsView};
-use crate::shape::types::{BoxShape, CornerSpec, DimCoord, ShapeCmd};
 
 /// Resolves the CSS Shapes Level 1 pixel radius for a circle `radius` percentage on box `(w, h)`
 /// (reference length `hypot(w, h) / sqrt(2)`).

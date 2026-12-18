@@ -13,10 +13,11 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nativeview_engine::shape::{BoxShapeExt, Cutout};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
-use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, CornerSpec, Cutout, pct, px};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, CornerSpec, pct, px};
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, Layout, Overflow, Position, Visual,
     register_core_tables,

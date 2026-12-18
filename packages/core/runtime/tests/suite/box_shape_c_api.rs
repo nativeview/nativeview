@@ -4,8 +4,9 @@
 
 use core::f32::consts::SQRT_2;
 
+use nativeview_engine::shape::{BoxShapeExt, Cutout};
 use nativeview_store::FlatResource;
-use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout, PolyVertex, px};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, PolyVertex, px};
 use nativeview_test_support::count_allocs;
 use nv_runtime::c_api::box_shape::{
     NV_PATH_VERB_CLOSE, NV_PATH_VERB_CUBIC_TO, NV_PATH_VERB_LINE_TO, NV_PATH_VERB_MOVE_TO,

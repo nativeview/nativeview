@@ -5,9 +5,9 @@
 
 use core::f32::consts::{FRAC_PI_2, PI};
 
+use nativeview_tables::shape::{PolyVertex, PolyVerticesView};
+
 use crate::shape::squircle::{CONTINUOUS_CORNER_EXTENSION, PathVerb};
-use crate::shape::resource::PolyVerticesView;
-use crate::shape::types::PolyVertex;
 
 /// Stack fast-path capacity for polygon vertices (zero heap allocations for `<= 64` vertices).
 const STACK_POLY_CAP: usize = 64;

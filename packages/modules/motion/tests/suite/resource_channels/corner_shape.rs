@@ -11,9 +11,8 @@ use nativeview_motion::{
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, ResourceId, ValidatedWords};
-use nativeview_tables::shape::{
-    superellipse_half_corner, BoxShape, BoxShapeRes, CornerKind, CornerSpec, RectShape,
-};
+use nativeview_engine::shape::superellipse_half_corner;
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerKind, CornerSpec, RectShape};
 use nativeview_tables::tables::{CornerCurve, Layout, Visual, VisualMut};
 use nativeview_test_support::count_allocs;
 use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};

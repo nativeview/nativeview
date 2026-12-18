@@ -238,7 +238,8 @@ fn clip_path_clips_escaping_fixed_descendant_and_root_clip_path_clips_hits() {
 #[test]
 fn border_shape_180deg_badge_cutout_misses_card_and_hits_badge_sibling_zero_alloc() {
     use core::f32::consts::SQRT_2;
-    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout};
+    use nativeview_engine::shape::{BoxShapeExt, Cutout};
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner};
     use nativeview_tables::tables::Position;
 
     register_core_tables();

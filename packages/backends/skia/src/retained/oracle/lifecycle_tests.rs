@@ -337,8 +337,9 @@ fn scroll_into_view_handles_offscreen_display_none_and_virtual_top_spacer() {
 
 #[test]
 fn border_shape_oracle_matches_retained_scene_pixels() {
+    use nativeview_engine::shape::{BoxShapeExt, Cutout};
     use nativeview_tables::paint::{BackgroundFill, GradientStop};
-    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout};
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner};
     use nativeview_tables::tables::{BackgroundFillRes, BoxShadow, BoxShadows};
 
     let mut store = NodeStore::new();

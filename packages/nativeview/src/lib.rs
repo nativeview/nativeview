@@ -346,8 +346,8 @@ pub mod prelude {
     };
     #[cfg(feature = "core")]
     pub use nativeview_style::{
-        pct, px, BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
-        PolyVertex, ShapeCmd, Side,
+        pct, px, BoxShape, BoxShapeExt, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
+        EdgeNotch, PolyVertex, ShapeCmd, Side,
     };
     #[cfg(feature = "core")]
     pub use nativeview_view::{

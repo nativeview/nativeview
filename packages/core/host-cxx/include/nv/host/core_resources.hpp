@@ -263,7 +263,7 @@ struct ScrollFadingStops {
   return out;
 }
 
-/// G2 continuous corner geometry matching `nativeview_tables::ContinuousCornerParams` (`kCACornerCurveContinuous`).
+/// G2 continuous corner geometry matching `nativeview_engine::shape::ContinuousCornerParams` (`kCACornerCurveContinuous`).
 struct ContinuousCornerParams {
   static constexpr float kExtension = 1.528665f;
   static constexpr float kMaxClothoidRad = 27.0f * 3.14159265358979323846f / 180.0f;

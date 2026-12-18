@@ -52,22 +52,6 @@ impl RectShape {
         }
     }
 
-    /// The shape `t` of the way from `self` to `to`: insets (from zero for a `Rect`) and every
-    /// corner ([`CornerSpec::lerp`]) interpolate; the result has insets when either end does.
-    #[inline]
-    pub fn lerp(self, to: Self, t: f32) -> Self {
-        let t = if t.is_nan() { 0.0 } else { t };
-        let corners = core::array::from_fn(|i| self.corners[i].lerp(to.corners[i], t));
-        let insets = match (self.insets, to.insets) {
-            (None, None) => None,
-            (a, b) => {
-                let (a, b) = (a.unwrap_or([DimCoord::ZERO; 4]), b.unwrap_or([DimCoord::ZERO; 4]));
-                Some(core::array::from_fn(|i| a[i].lerp(b[i], t)))
-            }
-        };
-        Self { insets, corners }
-    }
-
     /// The [`BoxShape`] (`Rect` or `Inset`) of `self`.
     #[inline]
     pub fn to_box_shape(self) -> BoxShape {

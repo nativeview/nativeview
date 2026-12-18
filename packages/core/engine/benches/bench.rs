@@ -365,13 +365,47 @@ mod native {
         });
     }
 
+    fn bench_corner_morph(c: &mut Criterion) {
+        use nativeview_engine::shape::{emit_box_shape, BoxShapeExt, PathVerb};
+        use nativeview_tables::shape::{BoxShape, CornerSpec, DimCoord};
+
+        let from = BoxShape::Inset {
+            top: DimCoord::px(2.0),
+            right: DimCoord::ZERO,
+            bottom: DimCoord::px(2.0),
+            left: DimCoord::ZERO,
+            corners: [
+                CornerSpec::round(12.0),
+                CornerSpec::scoop(12.0),
+                CornerSpec::notch(8.0),
+                CornerSpec::bevel(10.0),
+            ],
+        };
+        let to = BoxShape::Rect { corners: [CornerSpec::squircle(28.0); 4] };
+        c.bench_function("engine_corner_morph_lerp_emit", |b| {
+            let mut i = 0u32;
+            b.iter(|| {
+                i = (i + 1) % 61;
+                let shape = black_box(&from).lerp(black_box(&to), i as f32 / 60.0).expect("rect-like");
+                let mut acc = 0.0f32;
+                emit_box_shape(&shape, 0.0, 0.0, 240.0, 96.0, 0.0, |v| {
+                    if let PathVerb::CubicTo { x, y, .. } = v {
+                        acc += x + y;
+                    }
+                });
+                black_box(acc)
+            });
+        });
+    }
+
     criterion_group!(
         benches,
         bench_persistence,
         bench_input_chain,
         bench_loader_staging,
         bench_semantics_queries,
-        bench_row_patch_view_snapshots
+        bench_row_patch_view_snapshots,
+        bench_corner_morph
     );
 }
 

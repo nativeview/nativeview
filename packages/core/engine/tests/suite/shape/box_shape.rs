@@ -1,10 +1,13 @@
 use core::f32::consts::SQRT_2;
 
+use nativeview_engine::shape::{
+    BoxShapeExt, Callout, Cutout, EdgeNotch, PathVerb, box_shape_contains_point,
+    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view,
+};
 use nativeview_store::{FlatResource, ValidatedWords};
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
-    EdgeNotch, PathVerb, PolyVertex, ShapeCmd, Side, box_shape_contains_point,
-    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, pct, px,
+    BoxShape, BoxShapeRes, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, Side,
+    pct, px,
 };
 use nativeview_test_support::count_allocs;
 
