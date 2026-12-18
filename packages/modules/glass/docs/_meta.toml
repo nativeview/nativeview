@@ -1,3 +1,1 @@
-title = "Liquid Glass"
-description = "Platform-native Liquid Glass material primitive, shape merging containers, and theme chrome material preferences."
-order = 14
+index = { title = "Overview" }
