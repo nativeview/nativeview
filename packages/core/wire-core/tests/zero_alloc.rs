@@ -196,3 +196,89 @@ fn dispatch_outcome_encode_decode_is_zero_alloc() {
     assert!(bad_len);
     assert!(bad_flags);
 }
+
+#[test]
+fn session_ping_pong_and_event_batch_avoid_double_copy_and_support_zero_alloc_steady_state() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut session = nativeview_wire_core::NvWireClientSession::new("tok", "client");
+    let ping_wire = NvWireFrame::new(NvWireKind::Ping, 1, vec![0x42u8; 64])
+        .encode()
+        .expect("encode ping");
+    let ring = vec![0x11u8; 256];
+    let host_ev = vec![0x22u8; 128];
+
+    // 1. Fresh `pop_outbound` Ping -> Pong performs strictly 1 heap alloc (no intermediate payload.to_vec).
+    // Warm up the VecDeque ring slot once so queue growth isn't counted.
+    let _ = session.ingest_frame_ref(&ping_wire).expect("warm ping");
+    let _ = session.pop_outbound().expect("warm pong");
+
+    let (pong_len, ping_pop_allocs) = count_allocs(|| {
+        let ev = session.ingest_frame_ref(black_box(&ping_wire)).expect("ping");
+        assert!(matches!(ev, nativeview_wire_core::NvWireIngestRef::Ping));
+        session.pop_outbound().expect("pong").len()
+    });
+    assert_eq!(pong_len, ping_wire.len());
+    assert_eq!(
+        ping_pop_allocs, 1,
+        "Ping -> Pong via pop_outbound must perform strictly 1 heap alloc (got {ping_pop_allocs})"
+    );
+
+    // 2. Steady-state `drain_outbound` recycles the Pong buffer: 0 heap allocations!
+    let _ = session.ingest_frame_ref(&ping_wire).expect("prime recycle");
+    let mut drained_bytes = 0usize;
+    assert_eq!(
+        session.drain_outbound(|wire| drained_bytes += wire.len()),
+        1
+    );
+    let (total_pong_bytes, steady_ping_allocs) = count_allocs(|| {
+        let mut total = 0usize;
+        for _ in 0..16 {
+            let ev = session.ingest_frame_ref(black_box(&ping_wire)).expect("ping");
+            assert!(matches!(ev, nativeview_wire_core::NvWireIngestRef::Ping));
+            session.drain_outbound(|wire| {
+                let decoded = NvWireFrameRef::decode(wire, DEFAULT_MAX_WIRE_FRAME_BYTES)
+                    .expect("valid pong");
+                assert_eq!(decoded.header.kind, NvWireKind::Pong);
+                assert_eq!(decoded.payload.len(), 64);
+                total += wire.len();
+            });
+        }
+        total
+    });
+    assert_eq!(total_pong_bytes, 16 * ping_wire.len());
+    assert_eq!(
+        steady_ping_allocs, 0,
+        "steady-state Ping -> Pong -> drain_outbound must perform 0 heap allocs (got {steady_ping_allocs})"
+    );
+
+    // 3. `encode_event_batch` / `encode_host_events` perform strictly 1 heap alloc (no intermediate to_vec),
+    // and `*_into` performs 0 allocs into a warm buffer.
+    let (eb_len, eb_allocs) = count_allocs(|| session.encode_event_batch(black_box(&ring)).unwrap().len());
+    assert_eq!(eb_len, ring.len() + NV_WIRE_HEADER_SIZE + 8);
+    assert_eq!(
+        eb_allocs, 1,
+        "encode_event_batch must perform strictly 1 heap alloc (got {eb_allocs})"
+    );
+
+    let (he_len, he_allocs) = count_allocs(|| session.encode_host_events(black_box(&host_ev)).unwrap().len());
+    assert_eq!(he_len, host_ev.len() + NV_WIRE_HEADER_SIZE + 8);
+    assert_eq!(
+        he_allocs, 1,
+        "encode_host_events must perform strictly 1 heap alloc (got {he_allocs})"
+    );
+
+    let mut scratch = Vec::with_capacity(512);
+    let (into_total, into_allocs) = count_allocs(|| {
+        let mut total = 0usize;
+        for _ in 0..16 {
+            total += session.encode_event_batch_into(black_box(&ring), &mut scratch).unwrap();
+            total += session.encode_host_events_into(black_box(&host_ev), &mut scratch).unwrap();
+        }
+        total
+    });
+    assert_eq!(into_total, 16 * (eb_len + he_len));
+    assert_eq!(
+        into_allocs, 0,
+        "encode_event_batch_into / encode_host_events_into must perform 0 allocs when warm (got {into_allocs})"
+    );
+}

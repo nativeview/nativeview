@@ -11,7 +11,7 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_wire::{
         generate_bearer_token, verify_bearer_token, NvWireFrame, NvWireFrameRef, NvWireKind,
-        DEFAULT_MAX_WIRE_FRAME_BYTES,
+        NvWireServer, NvWireServerConfig, DEFAULT_MAX_WIRE_FRAME_BYTES,
     };
 
     fn bench_wire_auth_and_framing(c: &mut Criterion) {
@@ -36,6 +36,47 @@ mod native {
                 let decoded = NvWireFrameRef::decode(&buf, DEFAULT_MAX_WIRE_FRAME_BYTES)
                     .expect("valid wire frame decode");
                 black_box(decoded.payload.len())
+            });
+        });
+
+        let server = NvWireServer::bind_sync(NvWireServerConfig::new(
+            "127.0.0.1:0".parse().expect("valid addr"),
+            "127.0.0.1:0".parse().expect("valid addr"),
+            "bench-token",
+        ))
+        .expect("bind bench wire server");
+        let keyframe_64kb = vec![0x5Au8; 64 * 1024];
+        let delta_16kb = vec![0xA5u8; 16 * 1024];
+        let dgram_frame = NvWireFrame::new(NvWireKind::Presence, 1, vec![0x77u8; 256])
+            .with_xxh64(false);
+        let mut seq = 1u32;
+
+        c.bench_function("wire_server_broadcast_scene_keyframe_64kb", |b| {
+            b.iter(|| {
+                seq = seq.wrapping_add(1).max(1);
+                let n = server
+                    .broadcast_scene_keyframe(seq, black_box(&keyframe_64kb))
+                    .expect("broadcast keyframe");
+                black_box(n)
+            });
+        });
+
+        c.bench_function("wire_server_broadcast_command_delta_16kb", |b| {
+            b.iter(|| {
+                seq = seq.wrapping_add(1).max(1);
+                let n = server
+                    .broadcast_command_delta(seq, black_box(&delta_16kb))
+                    .expect("broadcast delta");
+                black_box(n)
+            });
+        });
+
+        c.bench_function("wire_server_broadcast_datagram_256b", |b| {
+            b.iter(|| {
+                let n = server
+                    .broadcast_datagram(black_box(&dgram_frame))
+                    .expect("broadcast datagram");
+                black_box(n)
             });
         });
     }

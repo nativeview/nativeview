@@ -177,16 +177,17 @@ impl NvWireClient {
 
     /// Encodes and queues a reliable [`NvWireFrame`] onto the primary stream.
     pub fn send_frame(&self, frame: &NvWireFrame) -> Result<(), NvWireTransportError> {
-        let bytes = Bytes::from(frame.encode()?);
+        let header = frame.header()?;
+        let bytes = crate::framing::encode_wire_frame_bytes(header, &frame.payload)?;
         let len = bytes.len() as u64;
         self.send_outbound(ClientOut::Stream(bytes), len)
     }
 
-    /// Encodes and queues an unreliable RFC 9221 datagram [`NvWireFrame`].
+    /// Encodes and queues an unreliable RFC 9221 datagram [`NvWireFrame`] without cloning `frame`.
     pub fn send_datagram(&self, frame: &NvWireFrame) -> Result<(), NvWireTransportError> {
-        let mut df = frame.clone();
-        df.flags |= NV_WIRE_FLAG_DATAGRAM;
-        let bytes = Bytes::from(df.encode()?);
+        let mut header = frame.header()?;
+        header.flags |= NV_WIRE_FLAG_DATAGRAM;
+        let bytes = crate::framing::encode_wire_frame_bytes(header, &frame.payload)?;
         let len = bytes.len() as u64;
         self.send_outbound(ClientOut::Datagram(bytes), len)
     }
@@ -194,7 +195,7 @@ impl NvWireClient {
     /// Wraps `event_ring_bytes` in an `EventBatch` frame on `InputEvents` and queues it.
     pub fn send_events(
         &self,
-        event_ring_bytes: impl Into<Vec<u8>>,
+        event_ring_bytes: impl AsRef<[u8]>,
     ) -> Result<(), NvWireTransportError> {
         self.send_events_with_sequence(self.alloc_seq(), event_ring_bytes)
     }
@@ -204,45 +205,60 @@ impl NvWireClient {
     pub fn send_events_with_sequence(
         &self,
         sequence: u32,
-        event_ring_bytes: impl Into<Vec<u8>>,
+        event_ring_bytes: impl AsRef<[u8]>,
     ) -> Result<(), NvWireTransportError> {
-        let frame = NvWireFrame::new(
+        let bytes = crate::framing::encode_wire_frame_parts(
+            NvWireChannel::InputEvents,
             NvWireKind::EventBatch,
+            nativeview_wire_core::NV_WIRE_FLAG_XXH64,
             sequence,
-            event_ring_bytes.into(),
-        )
-        .with_channel(NvWireChannel::InputEvents);
-        self.send_frame(&frame)?;
+            event_ring_bytes.as_ref(),
+        )?;
+        let len = bytes.len() as u64;
+        self.send_outbound(ClientOut::Stream(bytes), len)?;
         self.stats.events_sent.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
     /// Queues an explicit `KeyframeRequest` asking the server for a fresh `SceneKeyframe`.
     pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> {
-        let frame = NvWireFrame::new(NvWireKind::KeyframeRequest, self.alloc_seq(), Vec::new());
-        self.send_frame(&frame)
+        let bytes = crate::framing::encode_wire_frame_parts(
+            NvWireChannel::Control,
+            NvWireKind::KeyframeRequest,
+            nativeview_wire_core::NV_WIRE_FLAG_XXH64,
+            self.alloc_seq(),
+            &[],
+        )?;
+        let len = bytes.len() as u64;
+        self.send_outbound(ClientOut::Stream(bytes), len)
     }
 
     pub(crate) fn request_keyframe_reconnect_init(&self) -> Result<(), NvWireTransportError> {
-        let frame = NvWireFrame::new(
+        let marker = [crate::KEYFRAME_REQ_RECONNECT_INIT];
+        let bytes = crate::framing::encode_wire_frame_parts(
+            NvWireChannel::Control,
             NvWireKind::KeyframeRequest,
+            nativeview_wire_core::NV_WIRE_FLAG_XXH64,
             self.alloc_seq(),
-            vec![crate::KEYFRAME_REQ_RECONNECT_INIT],
-        );
-        self.send_frame(&frame)
+            &marker,
+        )?;
+        let len = bytes.len() as u64;
+        self.send_outbound(ClientOut::Stream(bytes), len)
     }
 
     pub(crate) async fn send_keyframe_request_async(
         &self,
         reconnect_init: bool,
     ) -> Result<(), NvWireTransportError> {
-        let payload = if reconnect_init {
-            vec![crate::KEYFRAME_REQ_RECONNECT_INIT]
-        } else {
-            Vec::new()
-        };
-        let frame = NvWireFrame::new(NvWireKind::KeyframeRequest, self.alloc_seq(), payload);
-        let bytes = Bytes::from(frame.encode()?);
+        let marker = [crate::KEYFRAME_REQ_RECONNECT_INIT];
+        let payload: &[u8] = if reconnect_init { &marker } else { &[] };
+        let bytes = crate::framing::encode_wire_frame_parts(
+            NvWireChannel::Control,
+            NvWireKind::KeyframeRequest,
+            nativeview_wire_core::NV_WIRE_FLAG_XXH64,
+            self.alloc_seq(),
+            payload,
+        )?;
         let len = bytes.len() as u64;
         self.outbound_tx
             .send(ClientOut::Stream(bytes))

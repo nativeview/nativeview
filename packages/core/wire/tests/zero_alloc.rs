@@ -127,3 +127,103 @@ fn wire_frame_xxh64_roundtrip_into_reused_buffer_is_zero_alloc() {
         "NvWireFrame::encode_into + NvWireFrameRef::decode hot path must allocate 0 bytes (got {allocs})"
     );
 }
+
+#[cfg(feature = "server")]
+#[test]
+fn server_broadcast_encodes_without_intermediate_vec_or_frame_clone() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let server = nativeview_wire::NvWireServer::bind_sync(nativeview_wire::NvWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("valid addr"),
+        "127.0.0.1:0".parse().expect("valid addr"),
+        "zero-alloc-token",
+    ))
+    .expect("bind server");
+
+    let kf_payload = vec![0x5Au8; 4096];
+    let delta_payload = vec![0xA5u8; 1024];
+    let dgram = NvWireFrame::new(NvWireKind::Presence, 7, vec![0x77u8; 128]).with_xxh64(false);
+
+    // Warm up server locks once.
+    assert_eq!(server.broadcast_scene_keyframe(1, &kf_payload).unwrap(), 0);
+
+    // 1. broadcast_scene_keyframe encodes directly from &[u8] into one Bytes buffer (1 alloc, down from 2).
+    let (kf_sent, kf_allocs) = count_allocs(|| {
+        server
+            .broadcast_scene_keyframe(2, black_box(&kf_payload))
+            .expect("broadcast keyframe")
+    });
+    assert_eq!(kf_sent, 0);
+    assert_eq!(
+        kf_allocs, 1,
+        "broadcast_scene_keyframe must perform strictly 1 heap alloc for the wire Bytes (got {kf_allocs})"
+    );
+
+    // 2. broadcast_command_delta with 0 peers validates header and clears latest_keyframe with 0 allocs;
+    // encoding directly via encode_wire_frame_parts performs strictly 1 alloc (down from 2).
+    let (delta_sent, delta_zero_peer_allocs) = count_allocs(|| {
+        server
+            .broadcast_command_delta(3, black_box(&delta_payload))
+            .expect("broadcast delta")
+    });
+    assert_eq!(delta_sent, 0);
+    assert_eq!(
+        delta_zero_peer_allocs, 0,
+        "broadcast_command_delta with 0 peers must perform 0 heap allocs (got {delta_zero_peer_allocs})"
+    );
+
+    let (encoded_delta_len, delta_encode_allocs) = count_allocs(|| {
+        nativeview_wire::framing::encode_wire_frame_parts(
+            nativeview_wire::NvWireChannel::UiScene,
+            NvWireKind::CommandDelta,
+            nativeview_wire::NV_WIRE_FLAG_XXH64,
+            4,
+            black_box(&delta_payload),
+        )
+        .expect("encode delta")
+        .len()
+    });
+    assert_eq!(encoded_delta_len, delta_payload.len() + 16 + 8);
+    assert_eq!(
+        delta_encode_allocs, 1,
+        "encode_wire_frame_parts must perform strictly 1 heap alloc (got {delta_encode_allocs})"
+    );
+
+    // 3. broadcast_datagram with 0 peers performs 0 allocs (no frame.clone()), and encoding with
+    // NV_WIRE_FLAG_DATAGRAM performs strictly 1 alloc (down from 2).
+    let (dgram_sent, dgram_zero_peer_allocs) = count_allocs(|| {
+        server
+            .broadcast_datagram(black_box(&dgram))
+            .expect("broadcast datagram")
+    });
+    assert_eq!(dgram_sent, 0);
+    assert_eq!(
+        dgram_zero_peer_allocs, 0,
+        "broadcast_datagram with 0 peers must perform 0 heap allocs (got {dgram_zero_peer_allocs})"
+    );
+
+    let (encoded_dgram_len, dgram_encode_allocs) = count_allocs(|| {
+        let mut hdr = dgram.header().expect("header");
+        hdr.flags |= nativeview_wire::NV_WIRE_FLAG_DATAGRAM;
+        nativeview_wire::framing::encode_wire_frame_bytes(hdr, black_box(&dgram.payload))
+            .expect("encode datagram")
+            .len()
+    });
+    assert_eq!(encoded_dgram_len, dgram.payload.len() + 16);
+    assert_eq!(
+        dgram_encode_allocs, 1,
+        "datagram encode_wire_frame_bytes must perform strictly 1 heap alloc (got {dgram_encode_allocs})"
+    );
+
+    // 4. send_scene_keyframe_to_peer to unknown peer performs 0 allocs.
+    let (sent_unknown, unknown_peer_allocs) = count_allocs(|| {
+        server
+            .send_scene_keyframe_to_peer(999, 5, black_box(&kf_payload))
+            .expect("send unknown")
+    });
+    assert!(!sent_unknown);
+    assert_eq!(
+        unknown_peer_allocs, 0,
+        "send_scene_keyframe_to_peer for absent peer must perform 0 heap allocs (got {unknown_peer_allocs})"
+    );
+}

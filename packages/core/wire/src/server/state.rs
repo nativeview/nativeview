@@ -14,12 +14,13 @@ use crossbeam_channel::Sender;
 use tokio::sync::{mpsc, Notify};
 
 use nativeview_wire_core::{
-    NvWireFrame, NvWireHello, NvWireHelloAck, NvWireKind, NvWireRejectReason,
+    NvWireChannel, NvWireFrame, NvWireHello, NvWireHelloAck, NvWireKind, NvWireRejectReason,
     NvWireTransportKind, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_CAP_DEDICATED_RPC_STREAM,
-    NV_WIRE_CAP_PUSH, NV_WIRE_CAP_RPC, NV_WIRE_CAP_SCENE_ARCHIVE,
+    NV_WIRE_CAP_PUSH, NV_WIRE_CAP_RPC, NV_WIRE_CAP_SCENE_ARCHIVE, NV_WIRE_FLAG_XXH64,
 };
 
 use crate::auth::verify_bearer_token;
+use crate::framing::encode_wire_frame_parts;
 use super::policy::{LatestBytesSlot, WsUpgradePolicy};
 use crate::{
     NvWireInboundMessage, NvWirePeerEvent, NvWireServerEvent, TokenVerifier,
@@ -313,10 +314,15 @@ impl SharedServerState {
             schema_version: self.schema_version,
             server_capabilities: caps,
         };
-        let bytes = NvWireFrame::new(NvWireKind::HelloAck, 1, ack.encode().to_vec())
-            .encode()
-            .unwrap_or_default();
-        Bytes::from(bytes)
+        let ack_bytes = ack.encode();
+        encode_wire_frame_parts(
+            NvWireChannel::Control,
+            NvWireKind::HelloAck,
+            NV_WIRE_FLAG_XXH64,
+            1,
+            &ack_bytes,
+        )
+        .unwrap_or_default()
     }
 
     pub(crate) fn make_reject(reason: NvWireRejectReason, detail: &str) -> Bytes {
@@ -571,10 +577,14 @@ impl SharedServerState {
 
         match frame.kind {
             NvWireKind::Ping => {
-                if let Ok(pong) =
-                    NvWireFrame::new(NvWireKind::Pong, frame.sequence, frame.payload).encode()
-                {
-                    let _ = reply_tx.try_send(Bytes::from(pong));
+                if let Ok(pong) = encode_wire_frame_parts(
+                    NvWireChannel::Control,
+                    NvWireKind::Pong,
+                    NV_WIRE_FLAG_XXH64,
+                    frame.sequence,
+                    &frame.payload,
+                ) {
+                    let _ = reply_tx.try_send(pong);
                 }
                 true
             }

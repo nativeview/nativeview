@@ -141,6 +141,7 @@ pub struct NvWireClientSession {
     metrics: NvWireMetrics,
     next_sequence: u32,
     outbound: VecDeque<Vec<u8>>,
+    reusable_outbound: Option<Vec<u8>>,
 }
 
 impl NvWireClientSession {
@@ -155,6 +156,7 @@ impl NvWireClientSession {
             metrics: NvWireMetrics::default(),
             next_sequence: 1,
             outbound: VecDeque::new(),
+            reusable_outbound: None,
         }
     }
 
@@ -195,6 +197,29 @@ impl NvWireClientSession {
     #[inline]
     pub fn pop_outbound(&mut self) -> Option<Vec<u8>> {
         self.outbound.pop_front()
+    }
+
+    /// Returns a previously popped outbound buffer to this session's single-slot recycle cache so
+    /// subsequent `Ping` → `Pong` replies perform 0 heap allocations in steady state.
+    #[inline]
+    pub fn recycle_outbound(&mut self, mut buf: Vec<u8>) {
+        buf.clear();
+        if self.reusable_outbound.is_none() {
+            self.reusable_outbound = Some(buf);
+        }
+    }
+
+    /// Drains all queued outbound control frames (e.g. `Pong`), invoking `f` with each encoded
+    /// wire slice and recycling buffer capacity for 0-alloc steady-state `Ping` → `Pong` cycles.
+    #[inline]
+    pub fn drain_outbound(&mut self, mut f: impl FnMut(&[u8])) -> usize {
+        let mut count = 0usize;
+        while let Some(buf) = self.outbound.pop_front() {
+            f(&buf);
+            self.recycle_outbound(buf);
+            count += 1;
+        }
+        count
     }
 
     /// Updates the bearer token sent in subsequent `Hello` handshakes without resetting live
@@ -255,24 +280,72 @@ impl NvWireClientSession {
         Ok(bytes)
     }
 
-    /// Encodes one upstream `EventBatch` (`EventRing` bytes) frame.
-    pub fn encode_event_batch(&mut self, event_ring_bytes: &[u8]) -> Result<Vec<u8>, NvWireError> {
-        let seq = self.alloc_seq();
-        let bytes = NvWireFrame::new(NvWireKind::EventBatch, seq, event_ring_bytes.to_vec())
-            .with_channel(NvWireChannel::InputEvents)
-            .encode()?;
+    /// Encodes one upstream `EventBatch` (`EventRing` bytes) frame into reusable `out` (**0 allocs**
+    /// when `out` already has sufficient capacity).
+    pub fn encode_event_batch_into(
+        &mut self,
+        event_ring_bytes: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<usize, NvWireError> {
+        let header = self.build_header(
+            NvWireChannel::InputEvents,
+            NvWireKind::EventBatch,
+            NV_WIRE_FLAG_XXH64,
+            event_ring_bytes.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, event_ring_bytes, out)?;
         self.metrics.events_sent += 1;
-        self.metrics.wire_bytes_tx += bytes.len() as u64;
-        Ok(bytes)
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(written)
+    }
+
+    /// Encodes one upstream `EventBatch` (`EventRing` bytes) frame directly from `event_ring_bytes`
+    /// (1 allocation, 0 intermediate `Vec<u8>` copies).
+    pub fn encode_event_batch(&mut self, event_ring_bytes: &[u8]) -> Result<Vec<u8>, NvWireError> {
+        let header = self.build_header(
+            NvWireChannel::InputEvents,
+            NvWireKind::EventBatch,
+            NV_WIRE_FLAG_XXH64,
+            event_ring_bytes.len(),
+        )?;
+        let mut out = Vec::with_capacity(header.total_wire_len());
+        let written = encode_wire_frame_into_vec(header, event_ring_bytes, &mut out)?;
+        self.metrics.events_sent += 1;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(out)
+    }
+
+    /// Encodes one upstream [`NvWireKind::HostEvents`] frame into reusable `out` (**0 allocs** when
+    /// `out` already has sufficient capacity).
+    pub fn encode_host_events_into(
+        &mut self,
+        host_event_batch: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<usize, NvWireError> {
+        let header = self.build_header(
+            NvWireChannel::Control,
+            NvWireKind::HostEvents,
+            NV_WIRE_FLAG_XXH64,
+            host_event_batch.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, host_event_batch, out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(written)
     }
 
     /// Encodes one upstream [`NvWireKind::HostEvents`] frame carrying the window state batch
-    /// (`NvHostEventBatch`) the client's rendering host reported.
+    /// (`NvHostEventBatch`) the client's rendering host reported (1 allocation, 0 intermediate copies).
     pub fn encode_host_events(&mut self, host_event_batch: &[u8]) -> Result<Vec<u8>, NvWireError> {
-        let seq = self.alloc_seq();
-        let bytes = NvWireFrame::new(NvWireKind::HostEvents, seq, host_event_batch.to_vec()).encode()?;
-        self.metrics.wire_bytes_tx += bytes.len() as u64;
-        Ok(bytes)
+        let header = self.build_header(
+            NvWireChannel::Control,
+            NvWireKind::HostEvents,
+            NV_WIRE_FLAG_XXH64,
+            host_event_batch.len(),
+        )?;
+        let mut out = Vec::with_capacity(header.total_wire_len());
+        let written = encode_wire_frame_into_vec(header, host_event_batch, &mut out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(out)
     }
 
     /// Encodes a `StateSync` (`CrdtDelta`) payload into a freshly allocated wire frame.
@@ -522,10 +595,18 @@ impl NvWireClientSession {
                 })
             }
             NvWireKind::Ping => {
-                let seq = self.alloc_seq();
-                let pong =
-                    NvWireFrame::new(NvWireKind::Pong, seq, frame.payload.to_vec()).encode()?;
-                self.metrics.wire_bytes_tx += pong.len() as u64;
+                let header = self.build_header(
+                    NvWireChannel::Control,
+                    NvWireKind::Pong,
+                    NV_WIRE_FLAG_XXH64,
+                    frame.payload.len(),
+                )?;
+                let mut pong = self
+                    .reusable_outbound
+                    .take()
+                    .unwrap_or_else(|| Vec::with_capacity(header.total_wire_len()));
+                let written = encode_wire_frame_into_vec(header, frame.payload, &mut pong)?;
+                self.metrics.wire_bytes_tx += written as u64;
                 self.outbound.push_back(pong);
                 Ok(NvWireIngestEvent::Ping)
             }

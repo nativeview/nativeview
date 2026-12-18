@@ -15,13 +15,15 @@ use tokio_rustls::TlsAcceptor;
 
 use nativeview_wire_core::{
     NvWireChannel, NvWireFrame, NvWireKind, NvWireTransportKind, DEFAULT_WIRE_SCHEMA_VERSION,
-    MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM,
+    MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM, NV_WIRE_FLAG_XXH64,
 };
 
 use super::peers::{handle_quic_or_wt_connection, handle_tcp_ws_connection};
 use super::state::{
-    PeerSendStatus, PeerTable, SharedServerState, PEER_EVENTS_CAP, SERVER_EVENTS_CAP,
+    PeerDatagramSink, PeerSendStatus, PeerTable, SharedServerState, PEER_EVENTS_CAP,
+    SERVER_EVENTS_CAP,
 };
+use crate::framing::{build_wire_header, encode_wire_frame_bytes};
 use crate::tls::{
     build_dual_alpn_quic_server_config_with_transport, build_wss_server_config, NvDevCertificate,
 };
@@ -370,7 +372,23 @@ impl NvWireServer {
     /// `CommandDelta`s set `needs_keyframe` and trigger a producer `KeyframeRequest`, `CrdtDelta`s
     /// set `needs_digest`, and peers stalled past `slow_peer_timeout` are evicted cleanly.
     pub fn broadcast_frame(&self, frame: &NvWireFrame) -> Result<usize, NvWireTransportError> {
-        let encoded = Bytes::from(frame.encode()?);
+        let header = frame.header()?;
+        let encoded = encode_wire_frame_bytes(header, &frame.payload)?;
+        Ok(self.broadcast_encoded_reliable(frame.kind, encoded))
+    }
+
+    pub(super) fn mark_command_delta_without_peers(&self) {
+        let mut kf_guard = self
+            .state
+            .latest_keyframe
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *kf_guard = None;
+        self.state.had_scene_frame.store(true, Ordering::Release);
+    }
+
+    pub(super) fn broadcast_encoded_reliable(&self, kind: NvWireKind, encoded: Bytes) -> usize {
+        let encoded_len = encoded.len();
         let now = Instant::now();
         let mut kf_requests: Vec<(u32, NvWireTransportKind)> = Vec::new();
         let mut delivered = 0usize;
@@ -383,9 +401,15 @@ impl NvWireServer {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-            match frame.kind {
+            let peer_count = table.active.len();
+            let mut remaining = Some(encoded);
+            match kind {
                 NvWireKind::SceneKeyframe => {
-                    *kf_guard = Some(encoded.clone());
+                    *kf_guard = if peer_count == 0 {
+                        remaining.take()
+                    } else {
+                        remaining.as_ref().cloned()
+                    };
                     self.state.had_scene_frame.store(true, Ordering::Release);
                 }
                 NvWireKind::CommandDelta => {
@@ -394,30 +418,41 @@ impl NvWireServer {
                 }
                 _ => {}
             }
-            for (&sid, peer) in table.active.iter_mut() {
-                match peer.try_enqueue_reliable(
-                    frame.kind,
-                    encoded.clone(),
-                    self.state.slow_peer_timeout,
-                    now,
-                ) {
-                    PeerSendStatus::Sent => delivered += 1,
-                    PeerSendStatus::DroppedNeedsKeyframe { emit_kf_request } => {
-                        dropped += 1;
-                        if emit_kf_request {
-                            kf_requests.push((sid, peer.transport));
+            if let Some(payload) = remaining {
+                let mut left = peer_count;
+                let mut owned = Some(payload);
+                for (&sid, peer) in table.active.iter_mut() {
+                    left -= 1;
+                    let frame_bytes = if left == 0 {
+                        owned.take().unwrap_or_default()
+                    } else {
+                        owned.as_ref().cloned().unwrap_or_default()
+                    };
+                    match peer.try_enqueue_reliable(
+                        kind,
+                        frame_bytes,
+                        self.state.slow_peer_timeout,
+                        now,
+                    ) {
+                        PeerSendStatus::Sent => delivered += 1,
+                        PeerSendStatus::DroppedNeedsKeyframe { emit_kf_request } => {
+                            dropped += 1;
+                            if emit_kf_request {
+                                kf_requests.push((sid, peer.transport));
+                            }
                         }
-                    }
-                    PeerSendStatus::DroppedNeedsDigest | PeerSendStatus::DroppedBackpressure => {
-                        dropped += 1;
-                    }
-                    PeerSendStatus::EvictedSlowPeer { newly_evicted } => {
-                        dropped += 1;
-                        if newly_evicted {
-                            evicted += 1;
+                        PeerSendStatus::DroppedNeedsDigest
+                        | PeerSendStatus::DroppedBackpressure => {
+                            dropped += 1;
                         }
+                        PeerSendStatus::EvictedSlowPeer { newly_evicted } => {
+                            dropped += 1;
+                            if newly_evicted {
+                                evicted += 1;
+                            }
+                        }
+                        PeerSendStatus::PeerGone => {}
                     }
-                    PeerSendStatus::PeerGone => {}
                 }
             }
         }
@@ -434,7 +469,7 @@ impl NvWireServer {
                 .fetch_add(delivered as u64, Ordering::Relaxed);
             self.state
                 .wire_bytes_tx
-                .fetch_add((encoded.len() * delivered) as u64, Ordering::Relaxed);
+                .fetch_add((encoded_len * delivered) as u64, Ordering::Relaxed);
         }
         if dropped > 0 {
             self.state
@@ -446,7 +481,7 @@ impl NvWireServer {
                 .slow_peers_evicted
                 .fetch_add(evicted, Ordering::Relaxed);
         }
-        Ok(delivered)
+        delivered
     }
 
     /// Sends one pre-encoded reliable `NvWireFrame` (`Bytes`) directly to `session_id` without
@@ -521,21 +556,38 @@ impl NvWireServer {
         session_id: u32,
         frame: &NvWireFrame,
     ) -> Result<bool, NvWireTransportError> {
-        let encoded = Bytes::from(frame.encode()?);
+        let header = frame.header()?;
+        let encoded = encode_wire_frame_bytes(header, &frame.payload)?;
         self.send_raw_reliable_to_peer(session_id, frame.kind, encoded)
     }
 
     /// Sends a targeted [`NvWireKind::SceneKeyframe`] to a single peer (e.g. in response to a
-    /// `KeyframeRequest`) without resetting other healthy peers.
+    /// `KeyframeRequest`) without resetting other healthy peers or copying into an intermediate `Vec`.
     pub fn send_scene_keyframe_to_peer(
         &self,
         session_id: u32,
         sequence: u32,
         scene_archive: &[u8],
     ) -> Result<bool, NvWireTransportError> {
-        let frame = NvWireFrame::new(NvWireKind::SceneKeyframe, sequence, scene_archive.to_vec())
-            .with_channel(NvWireChannel::UiScene);
-        self.send_frame_to_peer(session_id, &frame)
+        let header = build_wire_header(
+            NvWireChannel::UiScene,
+            NvWireKind::SceneKeyframe,
+            NV_WIRE_FLAG_XXH64,
+            sequence,
+            scene_archive.len(),
+        )?;
+        if !self
+            .state
+            .peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .contains_key(&session_id)
+        {
+            return Ok(false);
+        }
+        let encoded = encode_wire_frame_bytes(header, scene_archive)?;
+        self.send_raw_reliable_to_peer(session_id, NvWireKind::SceneKeyframe, encoded)
     }
 
     /// Sends a targeted [`NvWireKind::DispatchOutcome`] reply strictly to `session_id` (never
@@ -578,32 +630,57 @@ impl NvWireServer {
         true
     }
 
-    /// Sends an unreliable RFC 9221 datagram to a single peer (1-slot coalesced on WSS/WS).
+    /// Sends an unreliable RFC 9221 datagram to a single peer (1-slot coalesced on WSS/WS)
+    /// without cloning `frame`.
     pub fn send_datagram_to_peer(
         &self,
         session_id: u32,
         frame: &NvWireFrame,
     ) -> Result<bool, NvWireTransportError> {
-        let mut dgram_frame = frame.clone();
-        dgram_frame.flags |= NV_WIRE_FLAG_DATAGRAM;
-        let encoded = Bytes::from(dgram_frame.encode()?);
+        let mut header = frame.header()?;
+        header.flags |= NV_WIRE_FLAG_DATAGRAM;
+        let encoded = encode_wire_frame_bytes(header, &frame.payload)?;
         Ok(self.send_raw_datagram_to_peer(session_id, encoded))
     }
 
     /// Broadcasts one pre-encoded unreliable datagram (`Bytes`) to all connected peers.
     pub fn broadcast_raw_datagram(&self, encoded: Bytes) -> usize {
+        const INLINE_SINKS: usize = 8;
         let len = encoded.len();
-        let sinks: Vec<_> = {
+        let mut inline: [Option<PeerDatagramSink>; INLINE_SINKS] = [const { None }; INLINE_SINKS];
+        let mut inline_len = 0usize;
+        let mut overflow: Vec<PeerDatagramSink> = Vec::new();
+        {
             let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-            table.active.values().map(|p| p.datagram_sink.clone()).collect()
-        };
+            if table.active.len() <= INLINE_SINKS {
+                for p in table.active.values() {
+                    inline[inline_len] = Some(p.datagram_sink.clone());
+                    inline_len += 1;
+                }
+            } else {
+                overflow = table
+                    .active
+                    .values()
+                    .map(|p| p.datagram_sink.clone())
+                    .collect();
+            }
+        }
         let mut delivered = 0usize;
         let mut coalesced = 0u64;
-        for sink in sinks {
-            if sink.send_datagram(encoded.clone()) {
-                coalesced += 1;
+        if overflow.is_empty() {
+            for sink in inline[..inline_len].iter_mut().filter_map(Option::take) {
+                if sink.send_datagram(encoded.clone()) {
+                    coalesced += 1;
+                }
+                delivered += 1;
             }
-            delivered += 1;
+        } else {
+            for sink in overflow {
+                if sink.send_datagram(encoded.clone()) {
+                    coalesced += 1;
+                }
+                delivered += 1;
+            }
         }
         if delivered > 0 {
             self.state
