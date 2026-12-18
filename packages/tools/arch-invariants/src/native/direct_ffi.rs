@@ -16,10 +16,12 @@
 use std::collections::BTreeSet;
 
 use guppy::graph::PackageGraph;
-use nativeview_codegen::direct_specs::{MODULES_DIR, source_has_hybrid_spec_attr};
+use nativeview_codegen::direct_specs::source_has_hybrid_spec_attr;
 
 use crate::persistence_guard::contains_ident_word;
 use crate::{DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file};
+
+pub use crate::native::service_ids::workspace_spec_crates_from_graph;
 
 /// Retired legacy OS service IDs replaced by generated `NV_MOD_<CAP>_SERVICE_ID` Direct-FFI specs.
 pub const BANNED_LEGACY_OS_SERVICE_IDS: &[&str] = &[
@@ -146,22 +148,21 @@ pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Compares the `#[nativeview_hybrid_spec]` files the guard's own walk found (`disk`) with what
-/// `nv codegen abi`'s discovery (`nativeview_codegen::discover_direct_specs`) produced: a spec
-/// discovery misses (wrong location) or cannot resolve (no `[package.metadata.nativeview] swift_target`)
-/// would get no host bindings (`[INV:direct-ffi-specs-discovered]`).
+/// Compares the `#[nativeview_hybrid_spec]` files on disk (`disk`) with the workspace spec crates
+/// enumerated from Cargo metadata (`discovered`): any stray spec file outside a registered spec
+/// crate or invalid metadata fails (`[INV:direct-ffi-specs-discovered]`).
 pub fn check_discovered_direct_specs(
     disk: &BTreeSet<String>,
-    discovered: Result<Vec<nativeview_codegen::DirectSpec>, nativeview_codegen::CodegenError>,
+    discovered: Result<Vec<nativeview_codegen::SpecCrate>, nativeview_codegen::CodegenError>,
 ) -> Vec<Violation> {
     let discovered = match discovered {
         Ok(specs) => specs,
         Err(e) => {
             return vec![Violation::new(
-                MODULES_DIR,
+                "Cargo.toml",
                 0,
-                "discover_direct_specs",
-                format!("`nv codegen abi` cannot discover the module specs: {e} ([INV:direct-ffi-specs-discovered])"),
+                "workspace_spec_crates",
+                format!("workspace spec crate enumeration failed: {e} ([INV:direct-ffi-specs-discovered])"),
             )];
         }
     };
@@ -172,7 +173,7 @@ pub fn check_discovered_direct_specs(
             spec,
             1,
             spec,
-            "`#[nativeview_hybrid_spec]` outside `packages/modules/<cap>/src/spec.rs`: `nv codegen abi` never discovers it ([INV:direct-ffi-specs-discovered])",
+            "`#[nativeview_hybrid_spec]` file is not declared via `[package.metadata.nativeview] spec` + `[build-dependencies] nativeview-codegen`: per-crate `build.rs` codegen never discovers it ([INV:direct-ffi-specs-discovered])",
         ));
     }
     for &spec in found.iter().filter(|s| !disk.contains(**s)) {
@@ -253,9 +254,10 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
 
 /// Enforces `[INV:direct-ffi-specs-discovered]`:
 /// 1. Zero legacy `*.nv.rs` files exist anywhere in the repository.
-/// 2. Every `#[nativeview_hybrid_spec]` under `packages/modules/` lives at `packages/modules/<cap>/src/spec.rs`
-///    and is discovered by `nv codegen abi` with its module's `[package.metadata.nativeview] swift_target`.
-/// 3. Zero crates under `packages/modules/` depend on `nativeview-codegen` (normal or build).
+/// 2. Every `#[nativeview_hybrid_spec]` file under `packages/modules/` or `packages/framework/` is
+///    declared in its crate's `[package.metadata.nativeview] spec`, depends on `nativeview-codegen`
+///    in `[build-dependencies]`, and calls `emit_spec_bindings` in `build.rs`.
+/// 3. Zero crates under `packages/modules/` depend on `nativeview-codegen` at runtime (`[dependencies]`).
 pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
     for rel in idx.live_files(&["packages", "hosts", "examples"]) {
@@ -270,8 +272,10 @@ pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
     }
 
     let mut disk = BTreeSet::new();
-    for rel in idx.live_files(&[MODULES_DIR]) {
-        if !rel.starts_with("packages/modules/") || !rel.ends_with(".rs") {
+    for rel in idx.live_files(&["packages/modules", "packages/framework"]) {
+        if !(rel.starts_with("packages/modules/") || rel.starts_with("packages/framework/"))
+            || !rel.ends_with(".rs")
+        {
             continue;
         }
         let Some(src) = idx.read_text(&rel) else {
@@ -281,8 +285,52 @@ pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
             disk.insert(rel);
         }
     }
-    assert!(!disk.is_empty(), "direct-ffi spec scanner must find >= 1 packages/modules/*/src/spec.rs file");
-    violations.extend(check_discovered_direct_specs(&disk, nativeview_codegen::discover_direct_specs(&idx.fs_root)));
+    assert!(!disk.is_empty(), "direct-ffi spec scanner must find >= 1 spec file");
+
+    let discovered = workspace_spec_crates_from_graph(idx);
+    if let Ok(ref specs) = discovered {
+        for spec in specs {
+            let build_rel = format!("{}/build.rs", spec.crate_rel);
+            match idx.read_text(&build_rel) {
+                Some(src) if src.contains("emit_spec_bindings") => {}
+                Some(_) => violations.push(Violation::new(
+                    &build_rel,
+                    1,
+                    "emit_spec_bindings",
+                    format!(
+                        "spec crate `{}` `build.rs` must call `nativeview_codegen::build::emit_spec_bindings()` ([INV:direct-ffi-specs-discovered])",
+                        spec.package_name
+                    ),
+                )),
+                None => violations.push(Violation::new(
+                    &build_rel,
+                    1,
+                    &build_rel,
+                    format!(
+                        "spec crate `{}` is missing `build.rs` calling `nativeview_codegen::build::emit_spec_bindings()` ([INV:direct-ffi-specs-discovered])",
+                        spec.package_name
+                    ),
+                )),
+            }
+            if let Some(pkg) = idx.graph.workspace().iter().find(|p| p.name() == spec.package_name) {
+                let has_bdep = pkg
+                    .direct_links()
+                    .any(|l| l.build().is_present() && l.to().name() == "nativeview-codegen");
+                if !has_bdep {
+                    violations.push(Violation::new(
+                        format!("{}/Cargo.toml", spec.crate_rel),
+                        1,
+                        "[build-dependencies]",
+                        format!(
+                            "spec crate `{}` must depend on `nativeview-codegen` in `[build-dependencies]` ([INV:direct-ffi-specs-discovered])",
+                            spec.package_name
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    violations.extend(check_discovered_direct_specs(&disk, discovered));
     violations.extend(modules_zero_codegen_dep(&idx.graph));
     violations
 }
@@ -439,15 +487,15 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
         }
     }
 
-    // 3. Parse and generate Rust + C11 for every discovered `packages/modules/*/src/spec.rs` spec.
-    let spec_paths: Vec<String> = match nativeview_codegen::discover_direct_specs(&idx.fs_root) {
+    // 3. Parse and generate Rust + C11 for every workspace spec crate enumerated from Cargo metadata.
+    let spec_paths: Vec<String> = match workspace_spec_crates_from_graph(idx) {
         Ok(specs) => specs.into_iter().map(|s| s.spec_rel).collect(),
         Err(e) => {
             violations.push(Violation::new(
-                MODULES_DIR,
+                "Cargo.toml",
                 0,
-                "discover_direct_specs",
-                format!("discover_direct_specs failed: {e}"),
+                "workspace_spec_crates_from_graph",
+                format!("workspace spec enumeration failed: {e}"),
             ));
             Vec::new()
         }

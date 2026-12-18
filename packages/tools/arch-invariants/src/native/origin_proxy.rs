@@ -18,16 +18,16 @@ const POLICY_REWRITE_FILE: &str = "packages/framework/guest-wasm/src/policy/rewr
 pub fn check_origin_proxy_covers_all_direct_modules(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
 
-    // 1. Discover every Direct-FFI spec under `packages/modules/*/src/spec.rs`.
-    let discovered = match nativeview_codegen::discover_direct_specs(&idx.root) {
+    // 1. Enumerate every workspace spec crate from Cargo metadata (`idx.graph`).
+    let discovered = match crate::native::direct_ffi::workspace_spec_crates_from_graph(idx) {
         Ok(specs) => specs,
         Err(e) => {
             violations.push(Violation::new(
-                "packages/modules",
+                "Cargo.toml",
                 0,
-                "discover_direct_specs",
+                "workspace_spec_crates_from_graph",
                 format!(
-                    "cannot discover Direct-FFI module specs: {e} ([INV:origin-proxy-covers-all-direct-modules])"
+                    "cannot enumerate Direct-FFI workspace specs: {e} ([INV:origin-proxy-covers-all-direct-modules])"
                 ),
             ));
             return violations;

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::direct_specs::MODULES_DIR;
+const MODULES_DIR: &str = "packages/modules";
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 

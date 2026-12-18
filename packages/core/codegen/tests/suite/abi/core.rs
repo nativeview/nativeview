@@ -327,7 +327,7 @@ fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
 fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
     use nativeview_codegen::direct_specs::{
-        discover_direct_specs, discover_module_layouts_in, ModuleLeaf,
+        load_spec_crate, module_layouts_from_manifests, ModuleLeaf,
     };
     use nativeview_codegen::generate_policy_files;
 
@@ -344,25 +344,25 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
         pub use ffi::*;\n";
 
     let mod_dir = root.join("packages/modules/linking");
+    let manifest_path = mod_dir.join("Cargo.toml");
     std::fs::create_dir_all(mod_dir.join("src")).expect("mkdir");
     std::fs::write(mod_dir.join("src/spec.rs"), spec_src).expect("spec");
     std::fs::write(
-        mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewLinkingApple\"\njava_package = \"io.github.nativeview.linking\"\n",
+        &manifest_path,
+        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nspec = \"src/spec.rs\"\nswift_target = \"NativeViewLinkingApple\"\njava_package = \"io.github.nativeview.linking\"\n",
     )
     .expect("manifest");
 
-    let specs = discover_direct_specs(&root).expect("discover with java_package");
-    assert_eq!(specs.len(), 1);
-    assert_eq!(specs[0].java_package.as_deref(), Some("io.github.nativeview.linking"));
-    assert_eq!(specs[0].layout().java_package.as_deref(), Some("io.github.nativeview.linking"));
+    let spec = load_spec_crate(&root, &mod_dir).expect("load with java_package");
+    assert_eq!(spec.java_package.as_deref(), Some("io.github.nativeview.linking"));
+    assert_eq!(spec.layout().java_package.as_deref(), Some("io.github.nativeview.linking"));
     assert_eq!(
-        specs[0].leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
+        spec.leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
         "packages/modules/linking/android/src/main/java/io/github/nativeview/linking/generated"
     );
     assert_eq!(
-        specs[0].leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
-        specs[0].layout().leaf_dir(ModuleLeaf::JavaGenerated).unwrap()
+        spec.leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
+        spec.layout().leaf_dir(ModuleLeaf::JavaGenerated).unwrap()
     );
 
     nativeview_abi::nv_policy! {
@@ -374,7 +374,7 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
         pub const MAX_LINKS: usize = 16;
     }
 
-    let layouts = discover_module_layouts_in(&[root.as_path()], &specs).expect("layouts");
+    let layouts = module_layouts_from_manifests(&root, &[manifest_path.clone()], &[spec]).expect("layouts");
     let files = generate_policy_files(&[&LINK_JAVA], &layouts).expect("render module Java policy");
     assert_eq!(files.len(), 1);
     assert_eq!(
@@ -385,26 +385,27 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
 
     // Omitting `java_package` must fail closed instead of falling back to `io.github.nativeview.host.generated`.
     std::fs::write(
-        mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewLinkingApple\"\n",
+        &manifest_path,
+        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nspec = \"src/spec.rs\"\nswift_target = \"NativeViewLinkingApple\"\n",
     )
     .expect("manifest without java_package");
-    let specs_no_pkg = discover_direct_specs(&root).expect("discover without java_package");
-    assert_eq!(specs_no_pkg[0].java_package, None);
-    assert!(specs_no_pkg[0].leaf_dir(ModuleLeaf::JavaGenerated).is_err());
-    let layouts_no_pkg = discover_module_layouts_in(&[root.as_path()], &specs_no_pkg).expect("layouts");
+    let spec_no_pkg = load_spec_crate(&root, &mod_dir).expect("load without java_package");
+    assert_eq!(spec_no_pkg.java_package, None);
+    assert!(spec_no_pkg.leaf_dir(ModuleLeaf::JavaGenerated).is_err());
+    let layouts_no_pkg =
+        module_layouts_from_manifests(&root, &[manifest_path.clone()], &[spec_no_pkg]).expect("layouts");
     let err = generate_policy_files(&[&LINK_JAVA], &layouts_no_pkg)
         .expect_err("module Java policy without java_package must fail closed")
         .to_string();
     assert!(err.contains("java_package"), "{err}");
 
-    // Invalid `java_package` must fail validation during discovery.
+    // Invalid `java_package` must fail validation during loading.
     std::fs::write(
-        mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewLinkingApple\"\njava_package = \"io.github.nativeview..bad\"\n",
+        &manifest_path,
+        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nspec = \"src/spec.rs\"\nswift_target = \"NativeViewLinkingApple\"\njava_package = \"io.github.nativeview..bad\"\n",
     )
     .expect("manifest with invalid java_package");
-    let bad_err = discover_direct_specs(&root).expect_err("invalid java_package").to_string();
+    let bad_err = load_spec_crate(&root, &mod_dir).expect_err("invalid java_package").to_string();
     assert!(bad_err.contains("java_package"), "{bad_err}");
 
     let _ = std::fs::remove_dir_all(&root);

@@ -15,6 +15,35 @@ use nativeview_codegen::NV_HYBRID_INTERFACE_ID_BASE;
 
 use crate::{DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file};
 
+/// Enumerates every workspace spec crate directly from `idx.graph` (Cargo metadata loaded by
+/// `guppy`): any workspace member declaring `[package.metadata.nativeview] spec` or depending on
+/// `nativeview-codegen` in `[build-dependencies]`. Zero directory globs.
+pub fn workspace_spec_crates_from_graph(
+    idx: &RepoIndex,
+) -> Result<Vec<nativeview_codegen::SpecCrate>, nativeview_codegen::CodegenError> {
+    let mut specs = Vec::new();
+    for pkg in idx.graph.workspace().iter() {
+        let Some(dir) = crate::dag::workspace_rel_dir(&pkg) else {
+            continue;
+        };
+        let has_spec_meta = pkg
+            .metadata_table()
+            .get("nativeview")
+            .and_then(|nv| nv.get("spec"))
+            .is_some();
+        if !has_spec_meta {
+            continue;
+        }
+        specs.push(nativeview_codegen::load_spec_crate(
+            &idx.fs_root,
+            &idx.fs_root.join(&dir),
+        )?);
+    }
+    specs.sort_by(|a, b| a.spec_rel.cmp(&b.spec_rel));
+    nativeview_codegen::validate_unique_spec_stems(&specs)?;
+    Ok(specs)
+}
+
 const CODE_EXTS: &[&str] = &[
     ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".m", ".mm", ".swift", ".kt", ".java", ".dart",
     ".ts", ".tsx", ".js", ".mjs",
@@ -149,16 +178,17 @@ pub fn check_no_literal_service_ids(idx: &RepoIndex) -> Vec<Violation> {
         violations.extend(hits.iter().cloned());
     }
 
-    // 2. Verify all workspace specs derive non-overlapping, collision-free automatic XXH64 IDs
-    //    strictly outside the reserved core range (`< NV_HYBRID_INTERFACE_ID_BASE`).
-    let discovered = match nativeview_codegen::discover_direct_specs(&idx.fs_root) {
+    // 2. Verify all workspace specs (enumerated from Cargo metadata via `idx.graph`) derive
+    //    non-overlapping, collision-free automatic XXH64 IDs strictly outside the reserved core
+    //    range (`< NV_HYBRID_INTERFACE_ID_BASE`).
+    let discovered = match crate::native::direct_ffi::workspace_spec_crates_from_graph(idx) {
         Ok(specs) => specs,
         Err(e) => {
             violations.push(Violation::new(
-                "packages/modules",
+                "Cargo.toml",
                 0,
-                "discover_direct_specs",
-                format!("spec discovery failed: {e} ([INV:no-literal-service-ids])"),
+                "workspace_spec_crates_from_graph",
+                format!("workspace spec enumeration failed: {e} ([INV:no-literal-service-ids])"),
             ));
             return violations;
         }

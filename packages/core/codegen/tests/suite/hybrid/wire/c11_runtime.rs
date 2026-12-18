@@ -7,8 +7,9 @@ use crate::common;
 use std::path::PathBuf;
 use std::process::Command;
 
+use nativeview_codegen::build::workspace_spec_crates;
 use nativeview_codegen::{
-    HybridTarget, discover_direct_specs, generate_hybrid_target, parse_hybrid_rust_spec_file,
+    HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec_file,
 };
 
 fn scratch_dir(label: &str) -> PathBuf {
@@ -34,11 +35,11 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
         "generate_all_abi_files must emit nv_wire_c11.generated.h"
     );
 
-    let specs = discover_direct_specs(&common::workspace_root()).expect("discover module specs");
+    let specs = workspace_spec_crates(&common::workspace_root()).expect("enumerate workspace specs");
     assert!(specs.len() >= 9, "expected all >= 9 module specs, found {}", specs.len());
 
     for ds in &specs {
-        let parsed = parse_hybrid_rust_spec_file(&ds.path).expect("parse module spec");
+        let parsed = parse_hybrid_rust_spec_file(&ds.spec_path).expect("parse module spec");
         let out = generate_hybrid_target(&parsed, HybridTarget::Cpp).expect("generate C/C++");
         let mod_inc = dir.join("mods").join(&ds.stem);
         let mod_hdr_dir = mod_inc.join("nv").join(&ds.stem);

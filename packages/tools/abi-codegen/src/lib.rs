@@ -19,16 +19,15 @@ use std::path::{Path, PathBuf};
 pub const CODEGEN_TEMPLATES_REL: &str = "packages/core/codegen/templates";
 
 /// Workspace-relative roots whose `*.generated.*` and `**/generated/*.java` files are owned
-/// exclusively by `nv codegen abi` (excluding [`OWNED_ROOT_SKIP_DIRS`]). Other generators (`nv codegen
-/// export`, `nv codegen hybrid`, `nv codegen import-rn`) write outside these trees or inside
-/// example/build directories and are never touched.
+/// exclusively by `nv codegen abi` (excluding [`OWNED_ROOT_SKIP_DIRS`]). Core ABI roots only:
+/// per-crate spec bindings under `packages/modules/` or `packages/framework/` are generated and
+/// pruned by each crate's own `build.rs` via `nativeview_codegen::build::emit_spec_bindings()`.
 pub const OWNED_GENERATED_ROOTS: &[&str] = &[
     "packages/core/host-cxx",
     "packages/core/host-swift",
     "packages/core/host-java",
     "packages/core/host-dart",
     "packages/core/host-ts",
-    "packages/modules",
     "cxx/cmake",
 ];
 
@@ -137,6 +136,9 @@ fn stale_generated_files(
 }
 
 fn is_generated_filename(name: &str, java_package_dir: bool) -> bool {
+    if nativeview_codegen::build::is_spec_generated_filename(name) {
+        return false;
+    }
     name.contains(".generated.") || (java_package_dir && name.ends_with(".java"))
 }
 
@@ -227,22 +229,23 @@ pub fn find_nv_checkout<'a>(starts: impl IntoIterator<Item = &'a PathBuf>) -> Op
     })
 }
 
-/// The module specs `nv codegen abi` renders: the [`nv_checkout`]'s, overlaid by `out_root`'s.
-pub fn discovered_specs(out_root: &Path) -> Result<Vec<nativeview_codegen::DirectSpec>, String> {
+/// Workspace spec crates enumerated from Cargo metadata (`[package.metadata.nativeview] spec`
+/// or `[build-dependencies] nativeview-codegen`).
+pub fn workspace_specs(out_root: &Path) -> Result<Vec<nativeview_codegen::SpecCrate>, String> {
     let checkout = nv_checkout(out_root)?;
-    let roots = discovery_roots(out_root, checkout.as_path());
-    nativeview_codegen::discover_direct_specs_in(&roots)
-        .map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
+    nativeview_codegen::build::workspace_spec_crates(&checkout)
+        .map_err(|e| format!("workspace spec enumeration failed: {e}"))
 }
 
-pub fn discovered_module_layouts(
+pub fn workspace_module_layouts(
     out_root: &Path,
-    specs: &[nativeview_codegen::DirectSpec],
+    specs: &[nativeview_codegen::SpecCrate],
 ) -> Result<Vec<nativeview_codegen::ModuleLayout>, String> {
     let checkout = nv_checkout(out_root)?;
-    let roots = discovery_roots(out_root, checkout.as_path());
-    nativeview_codegen::discover_module_layouts_in(&roots, specs)
-        .map_err(|e| format!("module layout discovery failed: {e}"))
+    let manifests = nativeview_codegen::build::workspace_manifest_paths(&checkout)
+        .map_err(|e| format!("workspace manifest enumeration failed: {e}"))?;
+    nativeview_codegen::module_layouts_from_manifests(&checkout, &manifests, specs)
+        .map_err(|e| format!("module layout resolution failed: {e}"))
 }
 
 fn discovered_catalog(out_root: &Path) -> Result<nativeview_codegen::ModuleCatalog, String> {
@@ -281,8 +284,8 @@ pub fn abi_generated_files(
         nativeview_codegen::generate_pack_conformance_files(&pack_vectors)
             .map_err(|e| format!("pack conformance codegen failed: {e}"))?,
     );
-    let specs = discovered_specs(out_root)?;
-    let module_layouts = discovered_module_layouts(out_root, &specs)?;
+    let specs = workspace_specs(out_root)?;
+    let module_layouts = workspace_module_layouts(out_root, &specs)?;
     files.extend(
         nativeview_codegen::generate_policy_files(
             &policy_registry::rendered_policies(),
@@ -290,14 +293,11 @@ pub fn abi_generated_files(
         )
         .map_err(|e| format!("nv_policy codegen failed: {e}"))?,
     );
-    let direct_files = nativeview_codegen::generate_direct_spec_host_files(&specs)
-        .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?;
-    files.extend(host_conformance::pack_direct_files(&direct_files)?);
+    files.extend(host_conformance::pack_direct_files(&specs)?);
     files.push(
-        nativeview_codegen::generate_android_direct_jni_cmake(&specs, &direct_files)
+        nativeview_codegen::generate_android_direct_jni_cmake(&specs)
             .map_err(|e| format!("Android Direct-FFI CMake manifest codegen failed: {e}"))?,
     );
-    files.extend(direct_files);
     let catalog = discovered_catalog(out_root)?;
     files.push(
         nativeview_codegen::generate_cmake_module_catalog(&catalog)
@@ -309,7 +309,9 @@ pub fn abi_generated_files(
     Ok(files)
 }
 
-/// Generates (or verifies with `check == true`) all host ABI, table, policy, and conformance files.
+/// Generates (or verifies with `check == true`) all core host ABI, table, policy, CMake, and
+/// conformance files. Per-crate spec bindings are owned by each spec crate's `build.rs`
+/// (`run_codegen_specs`).
 pub fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
     let templates = nv_checkout(out_root)?.join(CODEGEN_TEMPLATES_REL);
     nativeview_codegen::verify_embedded_templates(&templates).map_err(|e| e.to_string())?;
@@ -319,6 +321,44 @@ pub fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, Str
         check,
         "cargo xtask codegen abi",
     )
+}
+
+/// Runs per-crate spec binding generation (or drift verification with `check == true`) across
+/// every workspace spec crate enumerated from Cargo metadata (`[package.metadata.nativeview] spec`
+/// or `[build-dependencies] nativeview-codegen`).
+pub fn run_codegen_specs(workspace_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
+    let checkout = nv_checkout(workspace_root)?;
+    let specs = nativeview_codegen::build::workspace_spec_crates(&checkout)
+        .map_err(|e| format!("workspace spec enumeration failed: {e}"))?;
+    let mut touched = Vec::new();
+    let mut failures = Vec::new();
+    for spec in &specs {
+        let res = if check {
+            nativeview_codegen::build::check_spec_bindings_in(&spec.crate_dir)
+        } else {
+            nativeview_codegen::build::emit_spec_bindings_with(
+                &nativeview_codegen::build::EmitSpecOptions {
+                    crate_dir: &spec.crate_dir,
+                    out_dir: None,
+                    target_docs_api_dir: None,
+                    source_file_prefix: Some(&spec.crate_rel),
+                    check: false,
+                    emit_cargo_directives: false,
+                },
+            )
+        };
+        match res {
+            Ok(report) => {
+                touched.extend(report.written_files);
+                touched.extend(report.unchanged_files);
+            }
+            Err(err) => failures.push(err.to_string()),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures.join("\n"));
+    }
+    Ok(touched)
 }
 
 #[cfg(test)]
@@ -349,8 +389,6 @@ mod tests {
         let stale = [
             "packages/core/host-dart/lib/nve_legacy.generated.dart",
             "packages/core/host-dart/lib/src/generated/nv_removed.generated.dart",
-            "packages/modules/demo/dart/lib/old.generated.dart",
-            "packages/modules/demo/android/src/main/java/io/github/nativeview/demo/generated/Old.java",
             "cxx/cmake/Old.generated.cmake",
         ];
         for rel in stale {
@@ -360,6 +398,7 @@ mod tests {
         let preserved = [
             "packages/core/host-dart/lib/nativeview_host.dart",
             "packages/core/host-dart/build/temp.generated.dart",
+            "packages/modules/demo/dart/lib/src/demo_hybrid.generated.dart",
             "packages/modules/demo/example/foo.generated.dart",
             "packages/modules/demo/examples/bar.generated.dart",
             "packages/backends/flutter/test/generated/export.generated.dart",

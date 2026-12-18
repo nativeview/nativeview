@@ -11,7 +11,7 @@ use nativeview_arch_invariants::direct_ffi_guard::{
     detect_legacy_os_service_id, detect_oversized_retry_symbol,
 };
 use nativeview_arch_invariants::{assert_no_violations, repo_index};
-use nativeview_codegen::{CodegenError, DirectSpec};
+use nativeview_codegen::{CodegenError, SpecCrate};
 
 #[test]
 fn detects_banned_legacy_os_service_ids_as_whole_identifiers_only() {
@@ -70,14 +70,20 @@ fn detects_banned_oversized_retry_symbols_as_whole_identifiers_only() {
 /// not on disk, and a discovery error (missing `swift_target` metadata) each fail.
 #[test]
 fn discovered_direct_specs_must_match_disk() {
-    let spec = |rel: &str| DirectSpec {
+    let spec = |rel: &str| SpecCrate {
+        package_name: "nativeview-clipboard".into(),
+        crate_rel: "packages/modules/clipboard".into(),
         spec_rel: rel.into(),
-        path: rel.into(),
+        crate_dir: "packages/modules/clipboard".into(),
+        spec_path: rel.into(),
         cap_dir: "clipboard".into(),
         stem: "clipboard".into(),
-        swift_target: "NativeViewClipboardApple".into(),
+        swift_target: Some("NativeViewClipboardApple".into()),
         java_package: None,
         android_host_jni: true,
+        cxx_abi_header_rel: Some("nv/clipboard/ClipboardHybridAbi.generated.h".into()),
+        android_jni_sources: vec!["ClipboardHybridJni.generated.cpp".into()],
+        android_kotlin_specs: vec!["ClipboardHybridSpec.generated.kt".into()],
     };
     let ok = "packages/modules/clipboard/src/spec.rs";
     let stray = "packages/modules/clipboard/src/other_spec.rs";

@@ -9,23 +9,34 @@ use nativeview_codegen::{ExportTarget, HybridTarget};
 
 #[cfg(test)]
 pub(crate) use nativeview_abi_codegen::{
-    abi_generated_files, discovered_module_layouts, discovered_specs, find_nv_checkout,
-    nv_checkout, CODEGEN_TEMPLATES_REL, OWNED_GENERATED_ROOTS, OWNED_ROOT_SKIP_DIRS,
+    abi_generated_files, find_nv_checkout, nv_checkout, workspace_module_layouts, workspace_specs,
+    CODEGEN_TEMPLATES_REL, OWNED_GENERATED_ROOTS, OWNED_ROOT_SKIP_DIRS,
 };
-pub(crate) use nativeview_abi_codegen::run_codegen_abi;
+pub(crate) use nativeview_abi_codegen::{run_codegen_abi, run_codegen_specs};
 #[cfg(test)]
 pub(crate) use nativeview_cli::codegen::{parse_export_targets, parse_hybrid_targets};
 pub(crate) use nativeview_cli::codegen::{run_codegen_export, run_codegen_hybrid};
 
 #[derive(Subcommand)]
 pub(crate) enum CodegenAction {
-    /// Regenerate (or check for drift in) the host ABI, word-table, and XXH64 vector files of
-    /// `packages/core/host-*`.
+    /// Regenerate (or check for drift in) the core host ABI, word-table, policy, CMake, and XXH64
+    /// vector files. Per-crate spec bindings are emitted by each spec crate's `build.rs`
+    /// (`cargo xtask codegen specs`).
     Abi {
-        /// Verify checked-in artifacts match generated output byte-for-byte without writing files.
+        /// Verify generated core ABI artifacts match byte-for-byte without writing files.
         #[arg(long, default_value_t = false)]
         check: bool,
         /// Workspace root directory where relative artifact paths are resolved.
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+    },
+    /// Run per-crate spec binding generation (or drift verification with `--check`) across every
+    /// workspace spec crate enumerated from Cargo metadata.
+    Specs {
+        /// Verify every spec crate's generated leaf bindings match byte-for-byte without writing.
+        #[arg(long, default_value_t = false)]
+        check: bool,
+        /// Workspace root directory.
         #[arg(long, default_value = ".")]
         out: PathBuf,
     },
@@ -79,6 +90,16 @@ pub(crate) fn cmd_codegen(action: CodegenAction) {
                         println!("  - {}", path.display());
                     }
                 }
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        },
+        CodegenAction::Specs { check, out } => match run_codegen_specs(&out, check) {
+            Ok(paths) => {
+                let verb = if check { "Verified" } else { "Synced" };
+                println!("{verb} {} per-crate spec binding file(s).", paths.len());
             }
             Err(err) => {
                 eprintln!("{err}");

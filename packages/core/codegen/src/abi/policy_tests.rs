@@ -24,6 +24,7 @@ nativeview_abi::nv_policy! {
 
 fn spec() -> ModuleLayout {
     ModuleLayout {
+        crate_rel: "packages/modules/sample".into(),
         cap_dir: "sample".into(),
         stem: "sample".into(),
         swift_target: Some("NativeViewSampleApple".into()),
@@ -227,7 +228,12 @@ fn table_only_module_metadata_resolves_policy_home_without_spec_rs() {
     )
     .expect("manifest");
 
-    let layouts = crate::direct_specs::discover_module_layouts_in(&[root.as_path()], &[]).expect("discover layouts");
+    let layouts = crate::direct_specs::module_layouts_from_manifests(
+        &root,
+        &[mod_dir.join("Cargo.toml")],
+        &[],
+    )
+    .expect("discover layouts");
     assert_eq!(layouts.len(), 1);
     assert!(!layouts[0].has_direct_spec);
 

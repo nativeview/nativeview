@@ -45,9 +45,16 @@
 //!   verification mode and fails on any missing, drifted, or stale generated leaf file.
 
 mod api_json;
+mod workspace;
 
 #[cfg(test)]
 mod tests;
+
+pub use workspace::{
+    SpecCrateMetadata, is_spec_crate_manifest, parse_spec_crate_metadata,
+    workspace_manifest_paths, workspace_spec_crates,
+};
+use workspace::workspace_rel_prefix;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -83,19 +90,6 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[must_use]
 pub fn is_spec_generated_filename(name: &str) -> bool {
     name.contains(".generated.") && (name.contains("Hybrid") || name.contains("_hybrid"))
-}
-
-/// Parsed `[package]` and `[package.metadata.nativeview]` metadata for one spec crate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpecCrateMetadata {
-    /// Cargo package name (e.g. `"nativeview-clipboard"`).
-    pub package_name: String,
-    /// Relative path to the spec file inside the crate (default `"src/spec.rs"`).
-    pub spec_rel: String,
-    /// Optional `[package.metadata.nativeview] swift_target` (required when `apple/` is present).
-    pub swift_target: Option<String>,
-    /// Optional `[package.metadata.nativeview] java_package`.
-    pub java_package: Option<String>,
 }
 
 /// Configuration for [`emit_spec_bindings_with`].
@@ -136,86 +130,6 @@ pub struct EmitSpecReport {
     pub api_json_paths: Vec<PathBuf>,
     /// Spec source files resolved via `include!(...)`.
     pub included_files: Vec<PathBuf>,
-}
-
-/// Parses `[package]` and `[package.metadata.nativeview]` from a spec crate's `Cargo.toml`.
-pub fn parse_spec_crate_metadata(manifest_path: &Path) -> Result<SpecCrateMetadata, CodegenError> {
-    let text =
-        std::fs::read_to_string(manifest_path).map_err(|e| CodegenError::io_path(manifest_path, e))?;
-    let table: toml::Table = text
-        .parse()
-        .map_err(|e| CodegenError::io_path(manifest_path, e))?;
-    let pkg = table
-        .get("package")
-        .and_then(toml::Value::as_table)
-        .ok_or_else(|| {
-            CodegenError::validation(format!(
-                "{}: missing `[package]` table",
-                manifest_path.display()
-            ))
-        })?;
-    let package_name = pkg
-        .get("name")
-        .and_then(toml::Value::as_str)
-        .ok_or_else(|| {
-            CodegenError::validation(format!(
-                "{}: missing `[package] name`",
-                manifest_path.display()
-            ))
-        })?
-        .to_owned();
-    let nv = pkg
-        .get("metadata")
-        .and_then(|m| m.get("nativeview"))
-        .and_then(toml::Value::as_table);
-
-    let spec_rel = match nv.and_then(|n| n.get("spec")) {
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| {
-                CodegenError::validation(format!(
-                    "{}: `[package.metadata.nativeview] spec` must be a string path",
-                    manifest_path.display()
-                ))
-            })?
-            .to_owned(),
-        None => "src/spec.rs".to_owned(),
-    };
-
-    let swift_target = match nv.and_then(|n| n.get("swift_target")) {
-        Some(v) => {
-            let s = v.as_str().ok_or_else(|| {
-                CodegenError::validation(format!(
-                    "{}: `[package.metadata.nativeview] swift_target` must be a string",
-                    manifest_path.display()
-                ))
-            })?;
-            validate_swift_target(s, manifest_path)?;
-            Some(s.to_owned())
-        }
-        None => None,
-    };
-
-    let java_package = match nv.and_then(|n| n.get("java_package")) {
-        Some(v) => {
-            let s = v.as_str().ok_or_else(|| {
-                CodegenError::validation(format!(
-                    "{}: `[package.metadata.nativeview] java_package` must be a string",
-                    manifest_path.display()
-                ))
-            })?;
-            validate_java_package(s, manifest_path)?;
-            Some(s.to_owned())
-        }
-        None => None,
-    };
-
-    Ok(SpecCrateMetadata {
-        package_name,
-        spec_rel,
-        swift_target,
-        java_package,
-    })
 }
 
 /// Derives Cargo's `<target>` root directory from `OUT_DIR` (handling host builds, cross-target
@@ -605,57 +519,9 @@ fn env_flag_enabled(key: &str) -> bool {
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
-fn workspace_rel_prefix(crate_dir: &Path) -> Option<String> {
-    for ancestor in crate_dir.ancestors().skip(1) {
-        let root_toml = ancestor.join("Cargo.toml");
-        if root_toml.is_file()
-            && std::fs::read_to_string(&root_toml)
-                .ok()
-                .is_some_and(|s| s.contains("[workspace]"))
-        {
-            return crate_dir
-                .strip_prefix(ancestor)
-                .ok()
-                .map(|p| p.to_string_lossy().replace('\\', "/"));
-        }
-    }
-    None
-}
-
 fn display_rel(base: &Path, path: &Path) -> String {
     path.strip_prefix(base)
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-fn validate_swift_target(target: &str, manifest: &Path) -> Result<(), CodegenError> {
-    let valid = target.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-        && target.chars().all(|c| c.is_ascii_alphanumeric());
-    if !valid {
-        return Err(CodegenError::validation(format!(
-            "{}: swift_target `{target}` must be a PascalCase Swift target name",
-            manifest.display()
-        )));
-    }
-    Ok(())
-}
-
-fn validate_java_package(pkg: &str, manifest: &Path) -> Result<(), CodegenError> {
-    let valid = !pkg.is_empty()
-        && pkg.split('.').all(|seg| {
-            !seg.is_empty()
-                && seg
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        });
-    if !valid {
-        return Err(CodegenError::validation(format!(
-            "{}: java_package `{pkg}` must be a dot-separated Java package identifier",
-            manifest.display()
-        )));
-    }
-    Ok(())
 }

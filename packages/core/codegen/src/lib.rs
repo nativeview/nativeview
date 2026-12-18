@@ -120,9 +120,9 @@ pub use abi::{
 pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
 pub use direct_specs::{
-    ANDROID_DIRECT_JNI_CMAKE_PATH, DirectSpec, ModuleLayout, ModuleLeaf, discover_direct_specs,
-    discover_direct_specs_in, discover_module_layouts_in, generate_android_direct_jni_cmake,
-    generate_direct_spec_host_files,
+    ANDROID_DIRECT_JNI_CMAKE_PATH, ModuleLayout, ModuleLeaf, SpecCrate,
+    generate_android_direct_jni_cmake, load_spec_crate, module_layouts_from_manifests,
+    validate_unique_spec_stems,
 };
 pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
 pub use abi::host_conformance::{

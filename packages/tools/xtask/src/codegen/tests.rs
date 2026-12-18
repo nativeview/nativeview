@@ -19,7 +19,7 @@ fn codegen_reads_the_checkout_of_out_or_cwd_not_the_build() {
     let out = other.join("packages/core/host-cxx");
     std::fs::create_dir_all(&out).unwrap();
     assert_eq!(nv_checkout(&out).unwrap(), other);
-    assert_eq!(discovered_specs(&out).unwrap(), [], "the other checkout has no module specs");
+    assert_eq!(workspace_specs(&out).unwrap(), [], "the other checkout has no Cargo workspace");
     // The out root wins over the working directory; no start inside a checkout is an error.
     assert_eq!(find_nv_checkout([&out, &repo]), Some(other.clone()));
     let outside = std::env::temp_dir().join("nv-no-checkout");
@@ -72,28 +72,20 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert_eq!(written.iter().cloned().collect::<std::collections::BTreeSet<_>>(), expected);
     assert_eq!(written.len(), expected.len());
     assert!(written.iter().all(|p| p.is_file()), "every registered file is written");
-    let specs = discovered_specs(&tmp).expect("discover specs");
-    assert!(specs.len() >= 8, "every built-in module spec is discovered: {specs:?}");
-    for spec in &specs {
-        let spec_files: Vec<&str> = registry
-            .iter()
-            .map(|f| f.relative_path.as_str())
-            .filter(|p| p.starts_with(&format!("packages/modules/{}/", spec.cap_dir)))
-            .filter(|p| p.contains("Hybrid") || p.contains("_hybrid"))
-            .collect();
-        // Pure Direct `impl = "host"` specs also emit a web-safe `<stem>_hybrid_types.generated.dart`.
-        let split_types = spec_files
-            .iter()
-            .filter(|p| p.ends_with("_hybrid_types.generated.dart"))
-            .count();
-        assert!(split_types <= 1, "{} emitted multiple _hybrid_types files: {spec_files:?}", spec.stem);
-        assert_eq!(
-            spec_files.len() - split_types,
-            8,
-            "{} must emit 8 host bindings (C ABI, C11 wire, C++, Swift, Kotlin, JNI, TS, Dart): {spec_files:?}",
-            spec.stem
+    let specs = workspace_specs(&tmp).expect("enumerate workspace specs via cargo metadata");
+    assert!(specs.len() >= 20, "every workspace spec crate is enumerated via cargo metadata: {specs:?}");
+    for f in &registry {
+        let file_name = Path::new(&f.relative_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        assert!(
+            !nativeview_codegen::build::is_spec_generated_filename(file_name),
+            "abi_generated_files must not emit per-crate spec bindings (owned by each crate's build.rs): {}",
+            f.relative_path
         );
     }
+    assert!(tmp.join("cxx/cmake/NvAndroidDirectJni.generated.cmake").is_file());
     assert!(tmp.join("packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h").exists());
     for vectors in [
         "packages/modules/linking/cxx/tests/linking_contract_vectors.generated.hpp",
@@ -150,26 +142,13 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvImageCachePolicy.java").exists());
     assert!(tmp.join("packages/modules/image/cxx/include/nv/image/nv_image_cache_abi.generated.h").exists());
     assert!(tmp.join("packages/modules/media-fit/apple/Sources/NativeViewMediaFit/NvMediaFitValues.generated.swift").exists());
-    let layouts = discovered_module_layouts(&tmp, &specs).expect("discover module layouts");
+    let layouts = workspace_module_layouts(&tmp, &specs).expect("resolve module layouts");
     let img_policy_files = nativeview_codegen::generate_policy_files(&[&nativeview_image::policy::IMAGE_CACHE_POLICY], &layouts)
         .expect("table-only nativeview-image policy resolves via PolicyHome::Module");
     assert_eq!(img_policy_files.len(), 4);
     assert!(tmp.join("packages/modules/linking/cxx/include/nv/linking/nv_deep_link_policy.generated.h").exists());
     assert!(tmp.join("packages/modules/linking/apple/Sources/NativeViewLinkingApple/NvDeepLinkPolicy.generated.swift").exists());
     assert!(tmp.join("packages/modules/linking/dart/lib/src/nv_deep_link_policy.generated.dart").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridWire.generated.h").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());
-    assert!(tmp.join("packages/modules/camera/cxx/include/nv/camera/CameraHybridWire.generated.h").exists());
-    assert!(tmp.join("packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridAbi.generated.h").exists());
-    assert!(tmp.join("packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridSpec.generated.hpp").exists());
-    assert!(tmp.join("packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridWire.generated.h").exists());
-    assert!(tmp.join("packages/modules/clipboard/apple/Sources/NativeViewClipboardApple/ClipboardHybridSpec.generated.swift").exists());
-    assert!(tmp.join("packages/modules/clipboard/android/src/main/kotlin/io/github/nativeview/hybrid/ClipboardHybridSpec.generated.kt").exists());
-    assert!(tmp.join("packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp").exists());
-    assert!(tmp.join("packages/modules/clipboard/web/ts/clipboard_hybrid.generated.ts").exists());
-    assert!(tmp.join("packages/modules/clipboard/dart/lib/src/clipboard_hybrid.generated.dart").exists());
     assert!(run_codegen_abi(&tmp, true).is_ok());
 
     let target_file = tmp.join("packages/core/host-ts/src/generated/nv_abi.generated.ts");
@@ -177,13 +156,19 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     let drift_err = run_codegen_abi(&tmp, true).unwrap_err();
     assert!(drift_err.contains("packages/core/host-ts/src/generated/nv_abi.generated.ts"));
 
-    // Every registered output lies under an owned root (never inside a skipped dir) or the
-    // `nativeview-module-build` header mirror, so renames/moves cannot escape stale cleanup.
+    // Core ABI outputs lie under `OWNED_GENERATED_ROOTS` (core host trees + `cxx/cmake`, never
+    // `packages/modules`) or the `nativeview-module-build` header mirror; module table/policy
+    // files live under `packages/modules/` and never overlap per-crate spec bindings.
+    assert!(
+        !OWNED_GENERATED_ROOTS.contains(&"packages/modules"),
+        "packages/modules must not be in OWNED_GENERATED_ROOTS"
+    );
     for f in &registry {
         let rel = f.relative_path.as_str();
         let in_mirror = rel.starts_with("packages/tools/module-build/include/")
             || rel.starts_with("packages/tools/module-build/apple/");
-        if !in_mirror {
+        let in_module_leaf = rel.starts_with("packages/modules/");
+        if !in_mirror && !in_module_leaf {
             let owner = OWNED_GENERATED_ROOTS
                 .iter()
                 .find(|root| rel.starts_with(&format!("{root}/")));
@@ -200,16 +185,14 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
 
     // Leftovers of moved / renamed outputs anywhere under an owned root (including directories
     // codegen no longer writes to at all, like legacy `packages/core/host-dart/lib/nve_*.generated.dart`)
-    // are drift under `--check` and removed on write; hand-written files and outputs of other
-    // generators (`nv codegen export` / `hybrid`, examples, build caches) stay untouched.
+    // are drift under `--check` and removed on write; hand-written files and per-crate spec
+    // bindings stay untouched by `abi-codegen`.
     let stale = [
         "packages/core/host-ts/src/generated/nv_renamed_draw_list.generated.ts",
         "packages/core/host-cxx/include/nv/generated/nv_draw_list.generated.hpp",
         "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvDrawList.java",
         "packages/core/host-dart/lib/nve_legacy.generated.dart",
         "packages/core/host-dart/lib/nv_draw_list.generated.dart",
-        "packages/modules/clipboard/dart/lib/old_layout.generated.dart",
-        "packages/modules/clipboard/android/src/main/java/io/github/nativeview/old/generated/NvOldTable.java",
         "cxx/cmake/NvOldCatalog.generated.cmake",
     ];
     for rel in stale {
@@ -220,6 +203,7 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     let kept = [
         "packages/core/host-ts/src/generated/notes.ts",
         "packages/core/host-dart/lib/nativeview_host.dart",
+        "packages/modules/clipboard/dart/lib/src/clipboard_hybrid.generated.dart",
         "generated/export/flutter/nv_counter_card.generated.dart",
         "generated/hybrid/dart/greeter_hybrid.generated.dart",
         "packages/backends/flutter/test/generated/nv_counter_card.generated.dart",

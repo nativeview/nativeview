@@ -35,20 +35,34 @@ const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[
 
 const RUST_ONLY_DOC_TOKENS: &[&str] = &["Ok(", "Err(", "Some(", "&str", "Vec<", "Result<"];
 
-/// Enforces `[INV:spec-docs-language-neutral]`: `///` doc comments in
-/// `packages/modules/<cap>/src/spec.rs` (which flow into Swift, Kotlin, Dart, C++, and TypeScript
-/// API docs) must stay language-neutral and never leak Rust-only idioms (`Ok(`, `Err(`, `None`,
-/// `Some(`, `&str`, `Vec<`, `Result<`).
+/// One workspace spec crate resolved from Cargo metadata (`idx.graph`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SpecDocTarget {
+    slug: String,
+    crate_rel: String,
+    spec_rel: String,
+}
+
+/// Enforces `[INV:spec-docs-language-neutral]`: `///` doc comments in workspace spec files
+/// (which flow into Swift, Kotlin, Dart, C++, and TypeScript API docs) must stay language-neutral
+/// and never leak Rust-only idioms (`Ok(`, `Err(`, `None`, `Some(`, `&str`, `Vec<`, `Result<`).
 pub fn check_spec_docs_language_neutral(idx: &RepoIndex) -> Vec<Violation> {
+    let spec_modules = enumerate_spec_crates_from_graph(idx);
+    check_spec_docs_language_neutral_for(idx, &spec_modules)
+}
+
+fn check_spec_docs_language_neutral_for(
+    idx: &RepoIndex,
+    spec_modules: &[SpecDocTarget],
+) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let spec_modules = discover_spec_modules(idx);
     assert!(
         spec_modules.len() >= MIN_EXPECTED_SPEC_MODULES,
-        "expected >= {MIN_EXPECTED_SPEC_MODULES} spec modules under packages/modules/*/src/spec.rs, found {} ([INV:spec-docs-language-neutral])",
+        "expected >= {MIN_EXPECTED_SPEC_MODULES} spec crates from Cargo metadata, found {} ([INV:spec-docs-language-neutral])",
         spec_modules.len()
     );
 
-    let spec_set: BTreeSet<&str> = spec_modules.iter().map(String::as_str).collect();
+    let spec_set: BTreeSet<&str> = spec_modules.iter().map(|s| s.slug.as_str()).collect();
     for &slug in SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST {
         if !spec_set.contains(slug) {
             violations.push(Violation::new(
@@ -56,15 +70,16 @@ pub fn check_spec_docs_language_neutral(idx: &RepoIndex) -> Vec<Violation> {
                 1,
                 slug,
                 format!(
-                    "Stale SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST entry `{slug}`: no `packages/modules/{slug}/src/spec.rs` exists ([INV:spec-docs-language-neutral])"
+                    "Stale SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST entry `{slug}`: no spec crate `{slug}` exists in Cargo metadata ([INV:spec-docs-language-neutral])"
                 ),
             ));
         }
     }
 
-    for slug in &spec_modules {
-        let rel = format!("packages/modules/{slug}/src/spec.rs");
-        let Some(src) = idx.read_text(&rel) else {
+    for target in spec_modules {
+        let slug = &target.slug;
+        let rel = &target.spec_rel;
+        let Some(src) = idx.read_text(rel) else {
             continue;
         };
         let allowlisted = SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST.contains(&slug.as_str());
@@ -95,7 +110,7 @@ pub fn check_spec_docs_language_neutral(idx: &RepoIndex) -> Vec<Violation> {
         } else if !allowlisted {
             for (line_no, tok, snippet) in hits {
                 violations.push(Violation::new(
-                    &rel,
+                    rel,
                     line_no,
                     snippet,
                     format!(
@@ -142,13 +157,18 @@ fn find_rust_only_doc_token(doc: &str) -> Option<&'static str> {
     None
 }
 
-/// Enforces `[INV:langtabs-complete]` across all `packages/modules/<cap>/src/spec.rs` modules.
+/// Enforces `[INV:langtabs-complete]` across all workspace spec crates enumerated from Cargo
+/// metadata (`[package.metadata.nativeview] spec` or `[build-dependencies] nativeview-codegen`).
 pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
+    let spec_modules = enumerate_spec_crates_from_graph(idx);
+    check_langtabs_complete_for(idx, &spec_modules)
+}
+
+fn check_langtabs_complete_for(idx: &RepoIndex, spec_modules: &[SpecDocTarget]) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let spec_modules = discover_spec_modules(idx);
     assert!(
         spec_modules.len() >= MIN_EXPECTED_SPEC_MODULES,
-        "expected >= {MIN_EXPECTED_SPEC_MODULES} spec modules under packages/modules/*/src/spec.rs, found {} ([INV:langtabs-complete])",
+        "expected >= {MIN_EXPECTED_SPEC_MODULES} spec crates from Cargo metadata, found {} ([INV:langtabs-complete])",
         spec_modules.len()
     );
 
@@ -168,7 +188,7 @@ pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
         }
     };
 
-    let spec_set: BTreeSet<&str> = spec_modules.iter().map(String::as_str).collect();
+    let spec_set: BTreeSet<&str> = spec_modules.iter().map(|s| s.slug.as_str()).collect();
     for slug in &allowlist {
         if !spec_set.contains(slug.as_str()) {
             violations.push(Violation::new(
@@ -176,14 +196,15 @@ pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
                 1,
                 slug.as_str(),
                 format!(
-                    "Stale allowlist entry `{slug}` in `{LANGTABS_ALLOWLIST_PATH}`: no `packages/modules/{slug}/src/spec.rs` exists; remove it ([INV:langtabs-complete])"
+                    "Stale allowlist entry `{slug}` in `{LANGTABS_ALLOWLIST_PATH}`: no spec crate `{slug}` exists in Cargo metadata; remove it ([INV:langtabs-complete])"
                 ),
             ));
         }
     }
 
-    for slug in &spec_modules {
-        let doc_path = format!("packages/modules/{slug}/docs/getting-started.mdx");
+    for target in spec_modules {
+        let slug = &target.slug;
+        let doc_path = format!("{}/docs/getting-started.mdx", target.crate_rel);
         let allowlisted = allowlist.contains(slug);
         match idx.read_text(&doc_path) {
             None => {
@@ -191,9 +212,9 @@ pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
                     violations.push(Violation::new(
                         &doc_path,
                         1,
-                        format!("packages/modules/{slug}/src/spec.rs"),
+                        &target.spec_rel,
                         format!(
-                            "Spec module `{slug}` is missing `{doc_path}` with a 6-language `<LangTabs>` block ([INV:langtabs-complete])"
+                            "Spec crate `{slug}` is missing `{doc_path}` with a 6-language `<LangTabs>` block ([INV:langtabs-complete])"
                         ),
                     ));
                 }
@@ -224,7 +245,7 @@ pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
                                 1,
                                 "<LangTabs>",
                                 format!(
-                                    "Spec module `{slug}` `{doc_path}` has no `<LangTabs>` block covering all 6 SDK languages (rust, swift, kotlin, dart, cpp, typescript) ([INV:langtabs-complete])"
+                                    "Spec crate `{slug}` `{doc_path}` has no `<LangTabs>` block covering all 6 SDK languages (rust, swift, kotlin, dart, cpp, typescript) ([INV:langtabs-complete])"
                                 ),
                             ));
                         }
@@ -237,7 +258,7 @@ pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
                                 1,
                                 names.join(", "),
                                 format!(
-                                    "Spec module `{slug}` `{doc_path}` `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
+                                    "Spec crate `{slug}` `{doc_path}` `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
                                     names.join(", ")
                                 ),
                             ));
@@ -251,19 +272,33 @@ pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-fn discover_spec_modules(idx: &RepoIndex) -> Vec<String> {
-    let mut slugs = BTreeSet::new();
-    for rel in idx.rs_files_under("packages/modules") {
-        let Some(rest) = rel.strip_prefix("packages/modules/") else {
+fn enumerate_spec_crates_from_graph(idx: &RepoIndex) -> Vec<SpecDocTarget> {
+    let mut out = Vec::new();
+    for pkg in idx.graph.workspace().iter() {
+        let Some(crate_rel) = crate::dag::workspace_rel_dir(&pkg) else {
             continue;
         };
-        if let Some(slug) = rest.strip_suffix("/src/spec.rs")
-            && !slug.contains('/')
-        {
-            slugs.insert(slug.to_owned());
-        }
+        let Some(spec_file) = pkg
+            .metadata_table()
+            .get("nativeview")
+            .and_then(|nv| nv.get("spec"))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        let slug = crate_rel
+            .rsplit('/')
+            .next()
+            .unwrap_or(pkg.name())
+            .to_owned();
+        out.push(SpecDocTarget {
+            slug,
+            spec_rel: format!("{crate_rel}/{spec_file}"),
+            crate_rel,
+        });
     }
-    slugs.into_iter().collect()
+    out.sort_by(|a, b| a.slug.cmp(&b.slug));
+    out
 }
 
 fn validate_allowlist_format(raw: &str, violations: &mut Vec<Violation>) {
@@ -350,7 +385,13 @@ const x = 1;
         let base = repo_index();
         let dir = scratch_dir("rules");
 
-        // 1. New spec module with complete 6-lang LangTabs passes with zero added violations.
+        // 1. New spec crate with complete 6-lang LangTabs passes with zero added violations.
+        let mut with_ok = enumerate_spec_crates_from_graph(base);
+        with_ok.push(SpecDocTarget {
+            slug: "probe-ok".into(),
+            crate_rel: "packages/modules/probe-ok".into(),
+            spec_rel: "packages/modules/probe-ok/src/spec.rs".into(),
+        });
         let ok_idx = base.overlaid(
             [
                 ("packages/modules/probe-ok/src/spec.rs".into(), "// spec\n".into()),
@@ -362,12 +403,18 @@ const x = 1;
             &dir.join("ok"),
         );
         assert!(
-            check_langtabs_complete(&ok_idx).is_empty(),
+            check_langtabs_complete_for(&ok_idx, &with_ok).is_empty(),
             "complete spec module must pass: {:?}",
-            check_langtabs_complete(&ok_idx)
+            check_langtabs_complete_for(&ok_idx, &with_ok)
         );
 
-        // 2. New spec module missing Swift/Kotlin fails with missing language names.
+        // 2. New spec crate missing Swift/Kotlin fails with missing language names.
+        let mut with_bad = enumerate_spec_crates_from_graph(base);
+        with_bad.push(SpecDocTarget {
+            slug: "probe-bad".into(),
+            crate_rel: "packages/modules/probe-bad".into(),
+            spec_rel: "packages/modules/probe-bad/src/spec.rs".into(),
+        });
         let bad_idx = base.overlaid(
             [
                 ("packages/modules/probe-bad/src/spec.rs".into(), "// spec\n".into()),
@@ -378,7 +425,7 @@ const x = 1;
             ],
             &dir.join("bad"),
         );
-        let bad_v = check_langtabs_complete(&bad_idx);
+        let bad_v = check_langtabs_complete_for(&bad_idx, &with_bad);
         assert!(
             bad_v
                 .iter()
