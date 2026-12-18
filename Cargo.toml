@@ -156,6 +156,9 @@ members = [
     "packages/modules/gestures",
     "packages/modules/gestures/web",
     "packages/modules/glass",
+    "packages/modules/glass/skia",
+    "packages/modules/glass/tui",
+    "packages/modules/glass/web",
     "packages/modules/gpu-canvas",
     "packages/modules/gpu-canvas/skia",
     "packages/modules/gpu-canvas/tui",
@@ -433,6 +436,9 @@ nativeview-gauge-web = { path = "packages/modules/gauge/web" }
 nativeview-gestures = { version = "=0.1.0", path = "packages/modules/gestures" }
 nativeview-gestures-web = { path = "packages/modules/gestures/web" }
 nativeview-glass = { path = "packages/modules/glass" }
+nativeview-glass-skia = { path = "packages/modules/glass/skia" }
+nativeview-glass-tui = { path = "packages/modules/glass/tui" }
+nativeview-glass-web = { path = "packages/modules/glass/web" }
 nativeview-gpu-canvas = { version = "=0.1.0", path = "packages/modules/gpu-canvas" }
 nativeview-gpu-canvas-skia = { version = "=0.1.0", path = "packages/modules/gpu-canvas/skia" }
 nativeview-gpu-canvas-tui = { version = "=0.1.0", path = "packages/modules/gpu-canvas/tui" }

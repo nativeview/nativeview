@@ -6223,6 +6223,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-glass-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-glass",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-glass-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-glass",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-glass-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-backend-web",
+ "nativeview-glass",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-golden"
 version = "0.1.0"
 dependencies = [
@@ -7914,6 +7963,7 @@ dependencies = [
  "nativeview-filesystem",
  "nativeview-gauge-skia",
  "nativeview-gestures",
+ "nativeview-glass-skia",
  "nativeview-haptics",
  "nativeview-host-conformance",
  "nativeview-host-services",
@@ -8834,6 +8884,7 @@ dependencies = [
  "nativeview-color-picker",
  "nativeview-date-picker",
  "nativeview-engine",
+ "nativeview-glass-tui",
  "nativeview-host-conformance",
  "nativeview-i18n",
  "nativeview-image",
@@ -9374,6 +9425,7 @@ dependencies = [
  "nativeview-example-kitchen-sink-app",
  "nativeview-gestures",
  "nativeview-gestures-web",
+ "nativeview-glass-web",
  "nativeview-haptics",
  "nativeview-haptics-web",
  "nativeview-host-services",

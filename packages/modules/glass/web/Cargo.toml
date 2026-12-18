@@ -1,0 +1,32 @@
+[package]
+name = "nativeview-glass-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web DOM & SSR Liquid Glass adapter (nv.glass): Chromium SVG displacement-map lens refraction + backdrop-filter blur/saturation + specular rim highlight, with Safari/Firefox fallback."
+publish = false
+
+[dependencies]
+nativeview-backend-web = { workspace = true }
+nativeview-glass = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "Navigator", "Window"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+
+[lints]
+workspace = true
