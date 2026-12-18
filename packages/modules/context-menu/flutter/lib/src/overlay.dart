@@ -94,22 +94,21 @@ final class NvContextMenuFlutterOverlay extends NvTableOverlay<NvContextMenuOver
     NvSceneResources? resources,
   }) {
     final rowDisabled = table.boolean(row, ContextMenuTable.disabled);
-    final labelId = table.u32(row, ContextMenuTable.label);
-    final label = tree.s.text(labelId);
+    final label = tree.s.str(table, row, ContextMenuTable.label);
     final specId = table.u32(row, ContextMenuTable.spec);
     final defId = table.u32(row, ContextMenuTable.deferredResolution);
     final pointerEventsNone = tree.isPointerEventsNone(index);
 
     var spec = NvContextMenuSpec.empty;
     if (specId != 0 && resources != null) {
-      final raw = resources.resource(specId, kind: ContextMenuTable.specResourceKind);
+      final raw = resources.payload(specId, expectedKind: ContextMenuTable.specResourceKind);
       if (raw != null) {
         spec = NvContextMenuCodec.decodeSpec(raw) ?? NvContextMenuSpec.empty;
       }
     }
     var deferred = NvContextMenuDeferred.empty;
     if (defId != 0 && resources != null) {
-      final raw = resources.resource(defId, kind: ContextMenuTable.deferredResolutionResourceKind);
+      final raw = resources.payload(defId, expectedKind: ContextMenuTable.deferredResolutionResourceKind);
       if (raw != null) {
         deferred = NvContextMenuCodec.decodeDeferred(raw) ?? NvContextMenuDeferred.empty;
       }
