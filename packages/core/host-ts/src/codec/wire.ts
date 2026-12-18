@@ -353,3 +353,68 @@ export class WireReader {
     }
   }
 }
+
+/** Decodes a raw UTF-8 byte buffer strictly. */
+export function decodeRawStr(bytes: Uint8Array): string {
+  try {
+    return UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new WireCodecError('invalidUtf8', `byte length ${bytes.byteLength}`);
+  }
+}
+
+/** Decodes an `OptRawStr` payload (`[0]` -> `null`, `[1, utf8...]` -> `string`). */
+export function decodeOptRawStr(bytes: Uint8Array): string | null {
+  if (bytes.byteLength === 0) {
+    throw new WireCodecError('truncated', 'empty OptRawStr payload');
+  }
+  const tag = bytes[0]!;
+  if (tag === 0) {
+    if (bytes.byteLength !== 1) {
+      throw new WireCodecError('trailingBytes', `${bytes.byteLength - 1}`);
+    }
+    return null;
+  }
+  if (tag !== 1) {
+    throw new WireCodecError('badBool', `${tag}`);
+  }
+  return decodeRawStr(bytes.subarray(1));
+}
+
+/** Decodes an `OptRawBytes` payload (`[0]` -> `null`, `[1, bytes...]` -> `Uint8Array`). */
+export function decodeOptRawBytes(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.byteLength === 0) {
+    throw new WireCodecError('truncated', 'empty OptRawBytes payload');
+  }
+  const tag = bytes[0]!;
+  if (tag === 0) {
+    if (bytes.byteLength !== 1) {
+      throw new WireCodecError('trailingBytes', `${bytes.byteLength - 1}`);
+    }
+    return null;
+  }
+  if (tag !== 1) {
+    throw new WireCodecError('badBool', `${tag}`);
+  }
+  return bytes.subarray(1).slice();
+}
+
+/** Encodes an `OptRawStr` payload (`[0]` or `[1, strict-utf8...]`). */
+export function encodeOptRawStr(value: string | null): Uint8Array {
+  if (value === null) return new Uint8Array([0]);
+  requireWellFormed(value);
+  const raw = UTF8_ENCODER.encode(value);
+  const out = new Uint8Array(1 + raw.byteLength);
+  out[0] = 1;
+  out.set(raw, 1);
+  return out;
+}
+
+/** Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`). */
+export function encodeOptRawBytes(value: Uint8Array | null): Uint8Array {
+  if (value === null) return new Uint8Array([0]);
+  const out = new Uint8Array(1 + value.byteLength);
+  out[0] = 1;
+  out.set(value, 1);
+  return out;
+}

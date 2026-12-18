@@ -208,7 +208,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     @Override
     public byte[] invokeSync(int serviceId, int methodId, byte[] request) {
         if (closed.get()) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CANCELLED.code, "transport closed");
+            throw new DirectException(WireCodec.ModStatus.CANCELLED.code, "transport closed");
         }
         final ThreadScratch sc = tls.get();
         final byte[] req = request == null ? EMPTY : request;
@@ -236,7 +236,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         if (rc == HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code) {
             return retryBufferTooSmall(sc, serviceId, methodId, reqSlice);
         }
-        throw new WireCodec.DirectException(mapHostError(rc), "invoke_host_service failed: status=" + rc);
+        throw new DirectException(mapHostError(rc), "invoke_host_service failed: status=" + rc);
     }
 
     private byte[] retryBufferTooSmall(ThreadScratch sc, int serviceId, int methodId, MemorySegment reqSlice) {
@@ -244,7 +244,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         for (int attempt = 0; attempt < MAX_BUFFER_RETRIES; attempt++) {
             final long need = getSizeT(sc.outLen);
             if (need <= 0L || need > Integer.MAX_VALUE) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.INTERNAL_ERROR.code, "invalid reply size: " + need);
             }
             try (Arena tmp = Arena.ofConfined()) {
@@ -256,11 +256,11 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
                     return copyOut(bigOut, getSizeT(sc.outLen));
                 }
                 if (rc != HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code) {
-                    throw new WireCodec.DirectException(mapHostError(rc), "invoke_host_service retry failed: status=" + rc);
+                    throw new DirectException(mapHostError(rc), "invoke_host_service retry failed: status=" + rc);
                 }
             }
         }
-        throw new WireCodec.DirectException(
+        throw new DirectException(
                 WireCodec.ModStatus.INTERNAL_ERROR.code, "invoke_host_service exceeded buffer resize retries");
     }
 
@@ -315,7 +315,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
             try {
                 final byte[] reply = invokeSync(serviceId, methodId, req);
                 taken.onComplete(HybridRuntime.HostStatus.OK.code, reply);
-            } catch (WireCodec.DirectException e) {
+            } catch (DirectException e) {
                 taken.onComplete(e.statusCode(), EMPTY);
             }
         } else {
@@ -410,7 +410,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     private static byte[] copyOut(MemorySegment buf, long len) {
         if (len <= 0L) return EMPTY;
         if (len > Integer.MAX_VALUE) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "reply exceeds 2 GiB");
+            throw new DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "reply exceeds 2 GiB");
         }
         final int n = (int) len;
         final byte[] out = new byte[n];

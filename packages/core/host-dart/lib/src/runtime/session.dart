@@ -21,7 +21,7 @@ import '../scene/leaf_measure.dart';
 import '../scene/paragraph_measure.dart';
 import '../ffi/native_heap.dart';
 import 'api.dart';
-import 'runtime_router_transport.dart';
+import 'router_transport.dart';
 import '../scene/reader.dart';
 import '../ffi/scene_view.dart';
 import '../codec/utf8.dart' show utf8EncodedLength;

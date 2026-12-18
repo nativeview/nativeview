@@ -41,10 +41,17 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
         return ownerTag;
     }
 
+    private static int mapHostError(int rc) {
+        if (rc == HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code || rc >= 0) {
+            return WireCodec.ModStatus.INTERNAL_ERROR.code;
+        }
+        return rc;
+    }
+
     @Override
     public byte[] invokeSync(int serviceId, int methodId, byte[] request) {
         if (closed.get()) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CANCELLED.code, "transport closed");
+            throw new DirectException(WireCodec.ModStatus.CANCELLED.code, "transport closed");
         }
         final byte[][] outReply = new byte[1][];
         final int rc = NativeRuntime.invokeHostService(
@@ -52,9 +59,7 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
         if (rc == HybridRuntime.HostStatus.OK.code) {
             return outReply[0] != null ? outReply[0] : EMPTY;
         }
-        throw new WireCodec.DirectException(
-                rc < 0 ? rc : WireCodec.ModStatus.INTERNAL_ERROR.code,
-                "invokeHostService failed: status=" + rc);
+        throw new DirectException(mapHostError(rc), "invokeHostService failed: status=" + rc);
     }
 
     /**
@@ -93,7 +98,9 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
                 request == null ? EMPTY : request,
                 outReply,
                 outReqId,
-                (reqId, status, payload) -> onComplete.onComplete(status, payload != null ? payload : EMPTY));
+                (reqId, status, payload) -> onComplete.onComplete(
+                        status == HybridRuntime.HostStatus.OK.code ? status : mapHostError(status),
+                        payload != null ? payload : EMPTY));
         if (rc == HybridRuntime.HostStatus.PENDING.code) {
             final long reqId = outReqId[0];
             return () -> {
@@ -105,7 +112,7 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
         if (rc == HybridRuntime.HostStatus.OK.code) {
             onComplete.onComplete(rc, outReply[0] != null ? outReply[0] : EMPTY);
         } else {
-            onComplete.onComplete(rc < 0 ? rc : HybridRuntime.HostStatus.INTERNAL_ERROR.code, EMPTY);
+            onComplete.onComplete(mapHostError(rc), EMPTY);
         }
         return NOOP_CANCEL;
     }

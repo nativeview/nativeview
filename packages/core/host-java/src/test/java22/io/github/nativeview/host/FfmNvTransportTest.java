@@ -79,7 +79,7 @@ public final class FfmNvTransportTest {
             boolean sawDenied = false;
             try {
                 tx1.invokeSync(SVC_TEST, 3, msg15);
-            } catch (WireCodec.DirectException e) {
+            } catch (DirectException e) {
                 sawDenied = e.statusCode() == WireCodec.ModStatus.PERMISSION_DENIED.code;
             }
             check(sawDenied, "PERMISSION_DENIED error propagation");

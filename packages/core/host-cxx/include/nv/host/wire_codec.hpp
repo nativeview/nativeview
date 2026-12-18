@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -270,5 +271,67 @@ class WireReader {
   uint32_t depth_ = 0;
   WireError err_ = WireError::None;
 };
+
+/// Decodes a raw UTF-8 reply/event payload, returning `false` on invalid UTF-8.
+[[nodiscard]] inline bool decode_raw_str(std::span<const uint8_t> bytes, std::string& out) {
+  if (!bytes.empty() && !nv_utf8_valid(bytes.data(), bytes.size())) return false;
+  out.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+  return true;
+}
+
+/// Decodes an `OptRawStr` payload (`[0]` -> `nullopt`, `[1, utf8...]` -> string), rejecting
+/// empty payloads, trailing bytes after `0`, unknown tags, and invalid UTF-8.
+[[nodiscard]] inline bool decode_opt_raw_str(
+    std::span<const uint8_t> bytes, std::optional<std::string>& out) {
+  if (bytes.empty()) return false;
+  if (bytes[0] == 0u) {
+    if (bytes.size() != 1u) return false;
+    out.reset();
+    return true;
+  }
+  if (bytes[0] != 1u) return false;
+  const auto tail = bytes.subspan(1u);
+  if (!tail.empty() && !nv_utf8_valid(tail.data(), tail.size())) return false;
+  out.emplace(reinterpret_cast<const char*>(tail.data()), tail.size());
+  return true;
+}
+
+/// Decodes an `OptRawBytes` payload (`[0]` -> `nullopt`, `[1, bytes...]` -> `vector<uint8_t>`).
+[[nodiscard]] inline bool decode_opt_raw_bytes(
+    std::span<const uint8_t> bytes, std::optional<std::vector<uint8_t>>& out) {
+  if (bytes.empty()) return false;
+  if (bytes[0] == 0u) {
+    if (bytes.size() != 1u) return false;
+    out.reset();
+    return true;
+  }
+  if (bytes[0] != 1u) return false;
+  const auto tail = bytes.subspan(1u);
+  out.emplace(tail.begin(), tail.end());
+  return true;
+}
+
+/// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`).
+[[nodiscard]] inline std::vector<uint8_t> encode_opt_raw_str(
+    const std::optional<std::string_view>& value) {
+  if (!value.has_value()) return {0u};
+  std::vector<uint8_t> out;
+  out.reserve(1u + value->size());
+  out.push_back(1u);
+  const auto* p = reinterpret_cast<const uint8_t*>(value->data());
+  out.insert(out.end(), p, p + value->size());
+  return out;
+}
+
+/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
+[[nodiscard]] inline std::vector<uint8_t> encode_opt_raw_bytes(
+    const std::optional<std::span<const uint8_t>>& value) {
+  if (!value.has_value()) return {0u};
+  std::vector<uint8_t> out;
+  out.reserve(1u + value->size());
+  out.push_back(1u);
+  out.insert(out.end(), value->begin(), value->end());
+  return out;
+}
 
 }  // namespace nv::host

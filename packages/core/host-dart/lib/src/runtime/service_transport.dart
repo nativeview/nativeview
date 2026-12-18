@@ -3,6 +3,37 @@ library;
 
 import 'dart:typed_data';
 
+/// Cooperative cancellation token passed to [NvServiceTransport.invokeAsync].
+final class NvCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  /// Whether [cancel] has been called.
+  bool get isCancelled => _cancelled;
+
+  /// Marks this token cancelled and invokes all registered cancellation callbacks once.
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final cbs = List<void Function()>.of(_listeners);
+    _listeners.clear();
+    for (final cb in cbs) {
+      cb();
+    }
+  }
+
+  /// Registers [callback] to run on cancellation (runs immediately if already cancelled).
+  /// Returns an unregister function.
+  void Function() onCancel(void Function() callback) {
+    if (_cancelled) {
+      callback();
+      return () {};
+    }
+    _listeners.add(callback);
+    return () => _listeners.remove(callback);
+  }
+}
+
 /// One raw push event delivered over an [NvServiceTransport].
 final class NvRawHostEvent {
   const NvRawHostEvent({
@@ -24,7 +55,12 @@ abstract interface class NvServiceTransport {
   Uint8List invokeSync(int serviceId, int methodId, Uint8List request);
 
   /// Asynchronously invokes `(serviceId, methodId, request)` returning a [Future] of reply bytes.
-  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request);
+  Future<Uint8List> invokeAsync(
+    int serviceId,
+    int methodId,
+    Uint8List request, {
+    NvCancelToken? cancelToken,
+  });
 
   /// Returns a [Stream] of raw push events emitted for [serviceId].
   Stream<NvRawHostEvent> events(int serviceId);

@@ -10,6 +10,7 @@ import {
   NV_MOD_STATUS,
 } from '../generated/nv_abi.generated.ts';
 import { Key64 } from '../codec/key64.ts';
+import { utf8ByteLen } from '../codec/utf8.ts';
 import { WireCodecError, WireReader, WireWriter } from '../codec/wire.ts';
 
 export const MAX_WIRE_VEC_ITEMS = 65536 as const;
@@ -72,6 +73,41 @@ export function ownedSession<S extends { readonly owner: bigint }>(
   const s = sessions.get(sessionId);
   if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw notFoundError;
   return s;
+}
+
+/** Creates a standard `HybridHostRuntime` for browser/Node embedders calling `create<Cap>Host`. */
+export function createHybridHostRuntime(): HybridHostRuntime {
+  const fail = (code: ModStatus, message: string): HostError =>
+    Object.assign(new Error(message), { code });
+  const fromDomError = (err: unknown, fallback: ModStatus): HostError => {
+    const name = err instanceof Error ? err.name : '';
+    const msg = err instanceof Error ? err.message : String(err);
+    switch (name) {
+      case 'NotAllowedError':
+      case 'SecurityError':
+      case 'PermissionDeniedError':
+        return fail(ModStatus.PermissionDenied, msg);
+      case 'NotFoundError':
+      case 'DevicesNotFoundError':
+        return fail(ModStatus.NotFound, msg);
+      case 'OverconstrainedError':
+      case 'TypeError':
+        return fail(ModStatus.InvalidArg, msg);
+      case 'NotSupportedError':
+        return fail(ModStatus.Unsupported, msg);
+      case 'AbortError':
+        return fail(ModStatus.Cancelled, msg);
+      default:
+        return fail(fallback, msg);
+    }
+  };
+  return {
+    ...ModStatus,
+    fail,
+    fromDomError,
+    utf8ByteLen,
+    ownedSession,
+  };
 }
 
 export function isValidModStatus(raw: number): raw is ModStatus {

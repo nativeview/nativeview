@@ -80,6 +80,19 @@ private final class _RouterEventHubRegistry: Sendable {
     }
 }
 
+private let _nvHostBufferTooSmall: Int32 = -1
+private let _nvHostPending: Int32 = 1
+private let _nvMaxBufferRetries = 3
+private let _nvStackScratchCap = 4096
+
+@inline(__always)
+private func _mapHostError(_ rc: Int32) -> Int32 {
+    if rc == _nvHostBufferTooSmall || rc >= 0 {
+        return ModStatus.internalError.rawValue
+    }
+    return rc
+}
+
 private func _nvRouterOnComplete(
     _ ctx: UnsafeMutableRawPointer?,
     _ reqId: NvHostRequestId,
@@ -95,7 +108,7 @@ private func _nvRouterOnComplete(
             cb(.success([]))
         }
     } else {
-        cb(.failure(.status(status < 0 ? status : ModStatus.internalError.rawValue)))
+        cb(.failure(.status(_mapHostError(status))))
     }
 }
 
@@ -239,25 +252,20 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         }
     }
 
-    public func invokeSync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) throws -> [UInt8] {
-        var stackBuf = [UInt8](repeating: 0, count: 256)
-        var outLen: Int = 0
-        let rc: Int32 = request.withUnsafeBufferPointer { reqPtr in
-            let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
-            return stackBuf.withUnsafeMutableBufferPointer { outPtr in
-                api.pointee.invoke_host_service(
-                    handle, ownerTag, serviceId, methodId, reqSlice,
-                    outPtr.baseAddress, outPtr.count, &outLen, nil, nil, nil
-                )
+    private func retryBufferTooSmall(
+        serviceId: UInt32,
+        methodId: UInt32,
+        request: [UInt8],
+        initialNeed: Int
+    ) throws -> [UInt8] {
+        var need = initialNeed
+        for _ in 0..<_nvMaxBufferRetries {
+            guard need > 0 else {
+                throw DirectError.status(ModStatus.internalError.rawValue)
             }
-        }
-        if rc == 0 {
-            return Array(stackBuf.prefix(outLen))
-        }
-        if rc == -1 { // NV_HOST_BUFFER_TOO_SMALL
-            var heapBuf = [UInt8](repeating: 0, count: outLen)
+            var heapBuf = [UInt8](repeating: 0, count: need)
             var retryLen: Int = 0
-            let rc2: Int32 = request.withUnsafeBufferPointer { reqPtr in
+            let rc: Int32 = request.withUnsafeBufferPointer { reqPtr in
                 let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
                 return heapBuf.withUnsafeMutableBufferPointer { outPtr in
                     api.pointee.invoke_host_service(
@@ -266,12 +274,41 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
                     )
                 }
             }
-            if rc2 == 0 {
-                return Array(heapBuf.prefix(retryLen))
+            if rc == 0 {
+                if retryLen < heapBuf.count { heapBuf.removeLast(heapBuf.count - retryLen) }
+                return heapBuf
             }
-            throw DirectError.status(rc2 < 0 ? rc2 : ModStatus.internalError.rawValue)
+            if rc != _nvHostBufferTooSmall {
+                throw DirectError.status(_mapHostError(rc))
+            }
+            need = retryLen
         }
-        throw DirectError.status(rc < 0 ? rc : ModStatus.internalError.rawValue)
+        throw DirectError.status(ModStatus.internalError.rawValue)
+    }
+
+    public func invokeSync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) throws -> [UInt8] {
+        var outLen: Int = 0
+        var reply: [UInt8]? = nil
+        let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
+            let status: Int32 = request.withUnsafeBufferPointer { reqPtr in
+                let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
+                return api.pointee.invoke_host_service(
+                    handle, ownerTag, serviceId, methodId, reqSlice,
+                    outPtr.baseAddress, outPtr.count, &outLen, nil, nil, nil
+                )
+            }
+            if status == 0 {
+                reply = outLen == 0 ? [] : Array(outPtr.prefix(outLen))
+            }
+            return status
+        }
+        if let bytes = reply {
+            return bytes
+        }
+        if rc == _nvHostBufferTooSmall {
+            return try retryBufferTooSmall(serviceId: serviceId, methodId: methodId, request: request, initialNeed: outLen)
+        }
+        throw DirectError.status(_mapHostError(rc))
     }
 
     public func invokeAsync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) async throws -> [UInt8] {
@@ -288,20 +325,24 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
                     case .failure(let err): cont.resume(throwing: err)
                     }
                 }
-                var stackBuf = [UInt8](repeating: 0, count: 256)
                 var outLen: Int = 0
                 var reqId: UInt64 = 0
-                let rc: Int32 = request.withUnsafeBufferPointer { reqPtr in
-                    let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
-                    return stackBuf.withUnsafeMutableBufferPointer { outPtr in
-                        self.api.pointee.invoke_host_service(
+                var syncBytes: [UInt8]? = nil
+                let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
+                    let status: Int32 = request.withUnsafeBufferPointer { reqPtr in
+                        let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
+                        return self.api.pointee.invoke_host_service(
                             self.handle, self.ownerTag, serviceId, methodId, reqSlice,
                             outPtr.baseAddress, outPtr.count, &outLen, &reqId,
                             _nvRouterOnComplete, ctx
                         )
                     }
+                    if status == 0 {
+                        syncBytes = outLen == 0 ? [] : Array(outPtr.prefix(outLen))
+                    }
+                    return status
                 }
-                if rc == 1 { // NV_HOST_PENDING
+                if rc == _nvHostPending {
                     let shouldCancelNow = cancelBox.state.withLock { s -> Bool in
                         s.reqId = reqId
                         return s.cancelled
@@ -312,27 +353,21 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
                     return
                 }
                 guard let cb = _RouterAsyncRegistry.shared.take(ctx) else { return }
-                if rc == 0 {
-                    cb(.success(Array(stackBuf.prefix(outLen))))
-                } else if rc == -1 {
-                    var heapBuf = [UInt8](repeating: 0, count: outLen)
-                    var retryLen: Int = 0
-                    let rc2: Int32 = request.withUnsafeBufferPointer { reqPtr in
-                        let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
-                        return heapBuf.withUnsafeMutableBufferPointer { outPtr in
-                            self.api.pointee.invoke_host_service(
-                                self.handle, self.ownerTag, serviceId, methodId, reqSlice,
-                                outPtr.baseAddress, outPtr.count, &retryLen, nil, nil, nil
-                            )
-                        }
-                    }
-                    if rc2 == 0 {
-                        cb(.success(Array(heapBuf.prefix(retryLen))))
-                    } else {
-                        cb(.failure(.status(rc2 < 0 ? rc2 : ModStatus.internalError.rawValue)))
+                if let bytes = syncBytes {
+                    cb(.success(bytes))
+                } else if rc == _nvHostBufferTooSmall {
+                    do {
+                        let bytes = try self.retryBufferTooSmall(
+                            serviceId: serviceId, methodId: methodId, request: request, initialNeed: outLen
+                        )
+                        cb(.success(bytes))
+                    } catch let err as DirectError {
+                        cb(.failure(err))
+                    } catch {
+                        cb(.failure(.status(ModStatus.internalError.rawValue)))
                     }
                 } else {
-                    cb(.failure(.status(rc < 0 ? rc : ModStatus.internalError.rawValue)))
+                    cb(.failure(.status(_mapHostError(rc))))
                 }
             }
         } onCancel: {

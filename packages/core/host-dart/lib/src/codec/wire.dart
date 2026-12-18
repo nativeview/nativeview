@@ -295,3 +295,68 @@ final class WireReader {
     }
   }
 }
+
+/// Decodes a raw UTF-8 payload (strict UTF-8, preserving BOM).
+String nvDecodeRawStr(Uint8List bytes) {
+  try {
+    return decodeUtf8PreserveBom(bytes);
+  } on FormatException catch (e) {
+    throw WireCodecException('invalid UTF-8: ${e.message}', WireCodecErrorKind.invalidUtf8);
+  }
+}
+
+/// Decodes an `OptRawStr` payload (`[0]` for `null`, `[1, utf8...]` for `String`), rejecting
+/// empty payloads, trailing bytes after `0`, unknown tags, and invalid UTF-8.
+String? nvDecodeOptRawStr(Uint8List bytes) {
+  if (bytes.isEmpty) {
+    throw const WireCodecException('empty OptRawStr payload', WireCodecErrorKind.truncated);
+  }
+  final tag = bytes[0];
+  if (tag == 0) {
+    if (bytes.length != 1) {
+      throw const WireCodecException('trailing bytes after OptRawStr None', WireCodecErrorKind.trailingBytes);
+    }
+    return null;
+  }
+  if (tag != 1) {
+    throw WireCodecException('invalid OptRawStr tag: $tag', WireCodecErrorKind.badBool);
+  }
+  return nvDecodeRawStr(Uint8List.sublistView(bytes, 1));
+}
+
+/// Decodes an `OptRawBytes` payload (`[0]` for `null`, `[1, bytes...]` for `Uint8List`).
+Uint8List? nvDecodeOptRawBytes(Uint8List bytes) {
+  if (bytes.isEmpty) {
+    throw const WireCodecException('empty OptRawBytes payload', WireCodecErrorKind.truncated);
+  }
+  final tag = bytes[0];
+  if (tag == 0) {
+    if (bytes.length != 1) {
+      throw const WireCodecException('trailing bytes after OptRawBytes None', WireCodecErrorKind.trailingBytes);
+    }
+    return null;
+  }
+  if (tag != 1) {
+    throw WireCodecException('invalid OptRawBytes tag: $tag', WireCodecErrorKind.badBool);
+  }
+  return Uint8List.fromList(Uint8List.sublistView(bytes, 1));
+}
+
+/// Encodes an `OptRawStr` payload (`[0]` or `[1, strict-utf8...]`).
+Uint8List nvEncodeOptRawStr(String? value) {
+  if (value == null) return Uint8List.fromList(<int>[0]);
+  final raw = encodeUtf8Strict(value);
+  final out = Uint8List(1 + raw.length);
+  out[0] = 1;
+  out.setAll(1, raw);
+  return out;
+}
+
+/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
+Uint8List nvEncodeOptRawBytes(Uint8List? value) {
+  if (value == null) return Uint8List.fromList(<int>[0]);
+  final out = Uint8List(1 + value.length);
+  out[0] = 1;
+  out.setAll(1, value);
+  return out;
+}

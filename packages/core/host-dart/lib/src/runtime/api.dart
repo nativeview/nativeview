@@ -64,6 +64,15 @@ typedef NvBoxShapeContainsPointDart = int Function(
   double height,
 );
 
+typedef NvFreeOwnedBytesNative = ffi.Void Function(ffi.Pointer<ffi.Uint8> ptr, ffi.Size len);
+typedef NvFreeOwnedBytesDart = void Function(ffi.Pointer<ffi.Uint8> ptr, int len);
+
+/// Trampoline context matching Rust `NvOwnedCompleteCtx` / `NvOwnedEventCtx`.
+final class NvOwnedCallbackCtx extends ffi.Struct {
+  external ffi.Pointer<ffi.Void> innerCb;
+  external ffi.Pointer<ffi.Void> innerCtx;
+}
+
 /// Status-carrying failure of one `NvRuntimeApi` call (`message` includes `last_error`).
 final class RuntimeException implements Exception {
   const RuntimeException(this.status, this.message);
@@ -137,6 +146,15 @@ final class RuntimeApi {
         invokeHostService = vtable.ref.invokeHostService.asFunction(),
         cancelHostRequest = vtable.ref.cancelHostRequest.asFunction(),
         setHostEventCallback = vtable.ref.setHostEventCallback.asFunction(),
+        ownedCompleteTrampoline = library.lookup<ffi.NativeFunction<NvHostInvokeCompleteNative>>(
+          'nv_runtime_owned_complete_trampoline',
+        ),
+        ownedEventTrampoline = library.lookup<ffi.NativeFunction<NvHostEventCallbackNative>>(
+          'nv_runtime_owned_event_trampoline',
+        ),
+        freeOwnedBytes = library.lookupFunction<NvFreeOwnedBytesNative, NvFreeOwnedBytesDart>(
+          'nv_runtime_free_owned_bytes',
+        ),
         boxShapeResolve = library.lookupFunction<NvBoxShapeResolveNative, NvBoxShapeResolveDart>(
           'nv_box_shape_resolve',
         ),
@@ -248,6 +266,9 @@ final class RuntimeApi {
   final NvRuntimeInvokeHostServiceDart invokeHostService;
   final NvRuntimeCancelHostRequestDart cancelHostRequest;
   final NvRuntimeSetHostEventCallbackDart setHostEventCallback;
+  final ffi.Pointer<ffi.NativeFunction<NvHostInvokeCompleteNative>> ownedCompleteTrampoline;
+  final ffi.Pointer<ffi.NativeFunction<NvHostEventCallbackNative>> ownedEventTrampoline;
+  final NvFreeOwnedBytesDart freeOwnedBytes;
   final NvBoxShapeResolveDart boxShapeResolve;
   final NvBoxShapeContainsPointDart boxShapeContainsPoint;
 

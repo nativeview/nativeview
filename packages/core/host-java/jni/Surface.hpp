@@ -201,4 +201,24 @@ inline void with_env(JavaVM* jvm, Fn&& callback) {
   env->PopLocalFrame(nullptr);
 }
 
+/// Copies a Java `byte[]` into a small stack buffer (or heap vector above 512 B) and passes its
+/// span to `fn`, avoiding off-heap `DirectByteBuffer` allocations on cross-thread host ingress.
+template <class Fn>
+inline jint with_byte_array_span(JNIEnv* env, jbyteArray arr, Fn&& fn) {
+  if (arr == nullptr) return static_cast<jint>(fn(std::span<const uint8_t>{}));
+  const jsize len = env->GetArrayLength(arr);
+  if (len <= 0) return static_cast<jint>(fn(std::span<const uint8_t>{}));
+  constexpr jsize kStackCap = 512;
+  if (len <= kStackCap) {
+    uint8_t stack[kStackCap];
+    env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(stack));
+    if (clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<jint>(fn(std::span<const uint8_t>(stack, static_cast<size_t>(len))));
+  }
+  std::vector<uint8_t> heap(static_cast<size_t>(len));
+  env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(heap.data()));
+  if (clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+  return static_cast<jint>(fn(std::span<const uint8_t>(heap.data(), heap.size())));
+}
+
 }  // namespace nv::android

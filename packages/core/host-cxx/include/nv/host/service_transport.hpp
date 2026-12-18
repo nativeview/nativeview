@@ -64,9 +64,18 @@ class Expected {
   [[nodiscard]] constexpr bool has_value() const noexcept { return storage_.index() == 0u; }
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return has_value(); }
 
-  [[nodiscard]] constexpr T& value() & { return std::get<0>(storage_); }
-  [[nodiscard]] constexpr const T& value() const& { return std::get<0>(storage_); }
-  [[nodiscard]] constexpr T&& value() && { return std::get<0>(std::move(storage_)); }
+  [[nodiscard]] constexpr T& value() & {
+    if (!has_value()) throw *std::get_if<1>(&storage_);
+    return *std::get_if<0>(&storage_);
+  }
+  [[nodiscard]] constexpr const T& value() const& {
+    if (!has_value()) throw *std::get_if<1>(&storage_);
+    return *std::get_if<0>(&storage_);
+  }
+  [[nodiscard]] constexpr T&& value() && {
+    if (!has_value()) throw std::move(*std::get_if<1>(&storage_));
+    return std::move(*std::get_if<0>(&storage_));
+  }
 
   [[nodiscard]] constexpr T& operator*() & noexcept { return *std::get_if<0>(&storage_); }
   [[nodiscard]] constexpr const T& operator*() const& noexcept { return *std::get_if<0>(&storage_); }
@@ -280,33 +289,57 @@ class RuntimeRouterTransport final : public ServiceTransport {
 
   [[nodiscard]] uint64_t owner_tag() const noexcept { return owner_tag_; }
 
+  static constexpr size_t kStackScratchCap = 4096u;
+  static constexpr int kMaxBufferRetries = 3;
+
+  [[nodiscard]] static constexpr int32_t map_host_error(int32_t rc) noexcept {
+    return (rc == NV_HOST_BUFFER_TOO_SMALL || rc >= 0) ? NV_MOD_INTERNAL_ERROR : rc;
+  }
+
+  [[nodiscard]] Expected<std::vector<uint8_t>, DirectError> retry_buffer_too_small(
+      uint32_t service_id, uint32_t method_id, NvBufferSlice req_slice, size_t initial_need) const {
+    size_t need = initial_need;
+    for (int attempt = 0; attempt < kMaxBufferRetries; ++attempt) {
+      if (need == 0u) {
+        return Unexpected<DirectError>(DirectError(NV_MOD_INTERNAL_ERROR, "invalid reply size"));
+      }
+      std::vector<uint8_t> heap_buf(need);
+      size_t retry_len = 0u;
+      const int32_t rc = api_->invoke_host_service(
+          handle_, owner_tag_, service_id, method_id, req_slice,
+          heap_buf.data(), heap_buf.size(), &retry_len, nullptr, nullptr, nullptr);
+      if (rc == NV_HOST_OK) {
+        heap_buf.resize(retry_len);
+        return heap_buf;
+      }
+      if (rc != NV_HOST_BUFFER_TOO_SMALL) {
+        return Unexpected<DirectError>(
+            DirectError(map_host_error(rc), "invoke_host_service retry failed"));
+      }
+      need = retry_len;
+    }
+    return Unexpected<DirectError>(
+        DirectError(NV_MOD_INTERNAL_ERROR, "invoke_host_service exceeded buffer resize retries"));
+  }
+
   [[nodiscard]] Expected<std::vector<uint8_t>, DirectError> invoke_sync(
       uint32_t service_id, uint32_t method_id, std::span<const uint8_t> request) override {
     if (api_ == nullptr || handle_ == nullptr) {
       return Unexpected<DirectError>(DirectError(NV_MOD_NULL_HANDLE, "null runtime handle"));
     }
-    std::array<uint8_t, 256> stack_buf{};
+    uint8_t stack_buf[kStackScratchCap];
     size_t out_len = 0u;
     const NvBufferSlice req_slice{request.empty() ? nullptr : request.data(), request.size()};
-    int32_t rc = api_->invoke_host_service(handle_, owner_tag_, service_id, method_id, req_slice,
-                                           stack_buf.data(), stack_buf.size(), &out_len, nullptr,
-                                           nullptr, nullptr);
+    const int32_t rc = api_->invoke_host_service(
+        handle_, owner_tag_, service_id, method_id, req_slice,
+        stack_buf, sizeof(stack_buf), &out_len, nullptr, nullptr, nullptr);
     if (rc == NV_HOST_OK) {
-      return std::vector<uint8_t>(stack_buf.data(), stack_buf.data() + out_len);
+      return std::vector<uint8_t>(stack_buf, stack_buf + out_len);
     }
     if (rc == NV_HOST_BUFFER_TOO_SMALL) {
-      std::vector<uint8_t> heap_buf(out_len);
-      size_t retry_len = 0u;
-      rc = api_->invoke_host_service(handle_, owner_tag_, service_id, method_id, req_slice,
-                                     heap_buf.empty() ? nullptr : heap_buf.data(), heap_buf.size(),
-                                     &retry_len, nullptr, nullptr, nullptr);
-      if (rc == NV_HOST_OK) {
-        heap_buf.resize(retry_len);
-        return heap_buf;
-      }
+      return retry_buffer_too_small(service_id, method_id, req_slice, out_len);
     }
-    return Unexpected<DirectError>(DirectError(rc < 0 ? rc : NV_MOD_INTERNAL_ERROR,
-                                               "invoke_host_service failed"));
+    return Unexpected<DirectError>(DirectError(map_host_error(rc), "invoke_host_service failed"));
   }
 
   AsyncCallHandle invoke_async(
@@ -319,13 +352,13 @@ class RuntimeRouterTransport final : public ServiceTransport {
       return {};
     }
     void* ctx = detail::RouterAsyncTable::global().insert(std::move(on_done));
-    std::array<uint8_t, 256> stack_buf{};
+    uint8_t stack_buf[kStackScratchCap];
     size_t out_len = 0u;
     uint64_t req_id = 0u;
     const NvBufferSlice req_slice{request.empty() ? nullptr : request.data(), request.size()};
-    int32_t rc = api_->invoke_host_service(handle_, owner_tag_, service_id, method_id, req_slice,
-                                           stack_buf.data(), stack_buf.size(), &out_len, &req_id,
-                                           &on_complete_trampoline, ctx);
+    const int32_t rc = api_->invoke_host_service(
+        handle_, owner_tag_, service_id, method_id, req_slice,
+        stack_buf, sizeof(stack_buf), &out_len, &req_id, &on_complete_trampoline, ctx);
     if (rc == NV_HOST_PENDING) {
       const NvRuntimeApi* api = api_;
       NvRuntimeHandle handle = handle_;
@@ -339,23 +372,11 @@ class RuntimeRouterTransport final : public ServiceTransport {
     auto cb = detail::RouterAsyncTable::global().take(ctx);
     if (!cb) return {};
     if (rc == NV_HOST_OK) {
-      cb(std::vector<uint8_t>(stack_buf.data(), stack_buf.data() + out_len));
+      cb(std::vector<uint8_t>(stack_buf, stack_buf + out_len));
     } else if (rc == NV_HOST_BUFFER_TOO_SMALL) {
-      std::vector<uint8_t> heap_buf(out_len);
-      size_t retry_len = 0u;
-      rc = api_->invoke_host_service(handle_, owner_tag_, service_id, method_id, req_slice,
-                                     heap_buf.empty() ? nullptr : heap_buf.data(), heap_buf.size(),
-                                     &retry_len, nullptr, nullptr, nullptr);
-      if (rc == NV_HOST_OK) {
-        heap_buf.resize(retry_len);
-        cb(std::move(heap_buf));
-      } else {
-        cb(Unexpected<DirectError>(DirectError(rc < 0 ? rc : NV_MOD_INTERNAL_ERROR,
-                                               "invoke_host_service retry failed")));
-      }
+      cb(retry_buffer_too_small(service_id, method_id, req_slice, out_len));
     } else {
-      cb(Unexpected<DirectError>(
-          DirectError(rc < 0 ? rc : NV_MOD_INTERNAL_ERROR, "invoke_host_service failed")));
+      cb(Unexpected<DirectError>(DirectError(map_host_error(rc), "invoke_host_service failed")));
     }
     return {};
   }
@@ -490,7 +511,7 @@ class RuntimeRouterTransport final : public ServiceTransport {
         }
       } else {
         cb(Unexpected<DirectError>(
-            DirectError(status < 0 ? status : NV_MOD_INTERNAL_ERROR, "host async call failed")));
+            DirectError(map_host_error(status), "host async call failed")));
       }
     } catch (...) {
     }

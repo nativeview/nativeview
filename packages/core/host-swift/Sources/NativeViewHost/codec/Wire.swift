@@ -229,3 +229,49 @@ public struct WireReader: Sendable {
         return String(decoding: slice, as: UTF8.self)
     }
 }
+
+/// Decodes a raw UTF-8 byte array, throwing `WireCodecError.invalidUtf8` on invalid bytes.
+public func nvDecodeRawStr(_ bytes: [UInt8]) throws(WireCodecError) -> String {
+    guard Utf8.isValid(bytes[...]) else { throw .invalidUtf8 }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+/// Decodes an `OptRawStr` payload (`[0]` -> `nil`, `[1, utf8...]` -> `String`).
+public func nvDecodeOptRawStr(_ bytes: [UInt8]) throws(WireCodecError) -> String? {
+    guard let tag = bytes.first else { throw .truncated }
+    if tag == 0 {
+        guard bytes.count == 1 else { throw .trailingBytes(bytes.count - 1) }
+        return nil
+    }
+    guard tag == 1 else { throw .badBool(tag) }
+    let tail = bytes.dropFirst()
+    guard Utf8.isValid(tail) else { throw .invalidUtf8 }
+    return String(decoding: tail, as: UTF8.self)
+}
+
+/// Decodes an `OptRawBytes` payload (`[0]` -> `nil`, `[1, bytes...]` -> `[UInt8]`).
+public func nvDecodeOptRawBytes(_ bytes: [UInt8]) throws(WireCodecError) -> [UInt8]? {
+    guard let tag = bytes.first else { throw .truncated }
+    if tag == 0 {
+        guard bytes.count == 1 else { throw .trailingBytes(bytes.count - 1) }
+        return nil
+    }
+    guard tag == 1 else { throw .badBool(tag) }
+    return Array(bytes.dropFirst())
+}
+
+/// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`).
+public func nvEncodeOptRawStr(_ value: String?) -> [UInt8] {
+    guard let value else { return [0] }
+    var out: [UInt8] = [1]
+    out.append(contentsOf: value.utf8)
+    return out
+}
+
+/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
+public func nvEncodeOptRawBytes(_ value: [UInt8]?) -> [UInt8] {
+    guard let value else { return [0] }
+    var out: [UInt8] = [1]
+    out.append(contentsOf: value)
+    return out
+}

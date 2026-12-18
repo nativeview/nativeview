@@ -78,18 +78,12 @@ public final class WireCodec {
         }
     }
 
-    /** Exception raised by generated Kotlin/Java Direct-First FFI clients and wire codecs. */
-    public static class DirectException extends RuntimeException {
+    /** Alias preserved for in-tree legacy tests; prefer top-level {@link io.github.nativeview.host.DirectException}. */
+    public static class DirectException extends io.github.nativeview.host.DirectException {
         private static final long serialVersionUID = 1L;
-        private final int statusCode;
 
         public DirectException(int statusCode, String message) {
-            super(message);
-            this.statusCode = statusCode;
-        }
-
-        public int statusCode() {
-            return statusCode;
+            super(statusCode, message);
         }
     }
 
@@ -110,6 +104,75 @@ public final class WireCodec {
         final int len = Utf8.encodedLength(s);
         final byte[] out = new byte[len];
         Utf8.encode(s, out, 0);
+        return out;
+    }
+
+    /** Strictly decodes raw UTF-8 bytes, rejecting invalid byte sequences. */
+    public static String decodeRawStr(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        if (!Utf8.isValid(bytes, 0, bytes.length)) {
+            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid UTF-8");
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** Strictly decodes an {@code OptRawStr} payload ({@code [0]} or {@code [1, utf8...]}). */
+    public static String decodeOptRawStr(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "empty OptRawStr payload");
+        }
+        final int tag = bytes[0] & 0xFF;
+        if (tag == 0) {
+            if (bytes.length != 1) {
+                throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawStr None");
+            }
+            return null;
+        }
+        if (tag != 1) {
+            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid OptRawStr tag: " + tag);
+        }
+        final int payloadLen = bytes.length - 1;
+        if (payloadLen == 0) return "";
+        if (!Utf8.isValid(bytes, 1, payloadLen)) {
+            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid UTF-8 in OptRawStr");
+        }
+        return new String(bytes, 1, payloadLen, StandardCharsets.UTF_8);
+    }
+
+    /** Strictly decodes an {@code OptRawBytes} payload ({@code [0]} or {@code [1, bytes...]}). */
+    public static byte[] decodeOptRawBytes(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "empty OptRawBytes payload");
+        }
+        final int tag = bytes[0] & 0xFF;
+        if (tag == 0) {
+            if (bytes.length != 1) {
+                throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawBytes None");
+            }
+            return null;
+        }
+        if (tag != 1) {
+            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid OptRawBytes tag: " + tag);
+        }
+        return Arrays.copyOfRange(bytes, 1, bytes.length);
+    }
+
+    /** Encodes an {@code OptRawStr} payload ({@code [0]} or {@code [1, strict-utf8...]}). */
+    public static byte[] encodeOptRawStr(String value) {
+        if (value == null) return new byte[] { 0 };
+        final byte[] raw = utf8BytesStrict(value);
+        final byte[] out = new byte[1 + raw.length];
+        out[0] = 1;
+        System.arraycopy(raw, 0, out, 1, raw.length);
+        return out;
+    }
+
+    /** Encodes an {@code OptRawBytes} payload ({@code [0]} or {@code [1, bytes...]}). */
+    public static byte[] encodeOptRawBytes(byte[] value) {
+        if (value == null) return new byte[] { 0 };
+        final byte[] out = new byte[1 + value.length];
+        out[0] = 1;
+        System.arraycopy(value, 0, out, 1, value.length);
         return out;
     }
 

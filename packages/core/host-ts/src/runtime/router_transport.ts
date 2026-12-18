@@ -1,0 +1,232 @@
+/**
+ * `NvServiceTransport` backed by a live `NvRuntimeApi` host router bridge (`invoke_host_service`,
+ * `cancel_host_request`, `set_host_event_callback`) for Node/Electron/WASM embedders.
+ */
+import { DirectError, ModStatus } from './direct_hybrid.ts';
+import type { DirectCallOptions } from './direct_wasm.ts';
+import { NvEventChannel, type NvRawHostEvent, type NvServiceTransport } from './service_transport.ts';
+
+const NV_HOST_OK = 0;
+const NV_HOST_PENDING = 1;
+const NV_HOST_BUFFER_TOO_SMALL = -1;
+const MAX_BUFFER_RETRIES = 3;
+
+export interface NvRouterInvokeResult {
+  readonly status: number;
+  readonly payload?: Uint8Array;
+  readonly needed?: number;
+  readonly requestId?: bigint;
+}
+
+export type NvRouterCompleteFn = (requestId: bigint, status: number, payload: Uint8Array) => void;
+export type NvRouterEventFn = (
+  serviceId: number,
+  eventId: number,
+  flags: number,
+  payload: Uint8Array,
+) => void;
+
+/** Low-level binding to `libnv_runtime`'s host-side router functions (WASM or native addon). */
+export interface NvRuntimeRouterBridge {
+  invokeHostService(
+    ownerTag: bigint,
+    serviceId: number,
+    methodId: number,
+    request: Uint8Array,
+    outCap: number,
+    onComplete?: NvRouterCompleteFn,
+  ): NvRouterInvokeResult;
+  cancelHostRequest(ownerTag: bigint, requestId: bigint): number;
+  setHostEventCallback(cb: NvRouterEventFn | null): number;
+}
+
+let _nextTsOwnerTag = 1n;
+
+function allocTsOwnerTag(): bigint {
+  const tag = _nextTsOwnerTag;
+  _nextTsOwnerTag = tag >= 0xffff_ffffn ? 1n : tag + 1n;
+  return tag;
+}
+
+function mapHostError(rc: number): number {
+  if (rc === NV_HOST_BUFFER_TOO_SMALL || rc >= 0) {
+    return ModStatus.InternalError;
+  }
+  return rc;
+}
+
+/**
+ * Production `NvServiceTransport` routing calls through `NvRuntimeRouterBridge` with bounded
+ * `BufferTooSmall` retry, `AbortSignal` cancellation, `ownerTag` isolation, and event streaming.
+ */
+export class RuntimeRouterTransport implements NvServiceTransport {
+  private readonly bridge: NvRuntimeRouterBridge;
+  readonly ownerTag: bigint;
+  private readonly channels = new Map<number, Set<NvEventChannel<NvRawHostEvent>>>();
+  private eventInstalled = false;
+  private closed = false;
+
+  constructor(bridge: NvRuntimeRouterBridge, ownerTag: bigint = allocTsOwnerTag()) {
+    this.bridge = bridge;
+    this.ownerTag = ownerTag;
+  }
+
+  private retryBufferTooSmall(
+    serviceId: number,
+    methodId: number,
+    request: Uint8Array,
+    initialNeed: number,
+  ): Uint8Array {
+    let need = initialNeed;
+    for (let attempt = 0; attempt < MAX_BUFFER_RETRIES; attempt += 1) {
+      if (!Number.isSafeInteger(need) || need <= 0) {
+        throw new DirectError(ModStatus.InternalError, `invalid reply size: ${need}`);
+      }
+      const res = this.bridge.invokeHostService(this.ownerTag, serviceId, methodId, request, need);
+      if (res.status === NV_HOST_OK) {
+        return res.payload ?? new Uint8Array(0);
+      }
+      if (res.status !== NV_HOST_BUFFER_TOO_SMALL) {
+        throw new DirectError(mapHostError(res.status), `invokeHostService retry failed: ${res.status}`);
+      }
+      need = res.needed ?? 0;
+    }
+    throw new DirectError(ModStatus.InternalError, 'invokeHostService exceeded buffer resize retries');
+  }
+
+  invokeSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array {
+    if (this.closed) {
+      throw new DirectError(ModStatus.Cancelled, 'transport closed');
+    }
+    const res = this.bridge.invokeHostService(this.ownerTag, serviceId, methodId, request, 4096);
+    if (res.status === NV_HOST_OK) {
+      return res.payload ?? new Uint8Array(0);
+    }
+    if (res.status === NV_HOST_BUFFER_TOO_SMALL) {
+      return this.retryBufferTooSmall(serviceId, methodId, request, res.needed ?? 0);
+    }
+    throw new DirectError(mapHostError(res.status), `invokeHostService failed: ${res.status}`);
+  }
+
+  invokeAsync(
+    serviceId: number,
+    methodId: number,
+    request: Uint8Array,
+    options?: DirectCallOptions,
+  ): Promise<Uint8Array> {
+    if (this.closed || options?.signal?.aborted) {
+      return Promise.reject(new DirectError(ModStatus.Cancelled, 'cancelled'));
+    }
+    return new Promise<Uint8Array>((resolve, reject) => {
+      let settled = false;
+      let pendingReqId = 0n;
+      const signal = options?.signal;
+      const onAbort = (): void => {
+        if (!settled && pendingReqId !== 0n && !this.closed) {
+          this.bridge.cancelHostRequest(this.ownerTag, pendingReqId);
+        }
+      };
+      const finish = (err: DirectError | null, payload?: Uint8Array): void => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', onAbort);
+        if (err) reject(err);
+        else resolve(payload ?? new Uint8Array(0));
+      };
+      const res = this.bridge.invokeHostService(
+        this.ownerTag,
+        serviceId,
+        methodId,
+        request,
+        4096,
+        (_reqId, status, payload) => {
+          if (status === NV_HOST_OK) finish(null, payload);
+          else finish(new DirectError(mapHostError(status), `host async call failed: ${status}`));
+        },
+      );
+      if (res.status === NV_HOST_PENDING) {
+        pendingReqId = res.requestId ?? 0n;
+        if (signal) {
+          if (signal.aborted) {
+            onAbort();
+          } else {
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+        }
+        return;
+      }
+      if (res.status === NV_HOST_OK) {
+        finish(null, res.payload ?? new Uint8Array(0));
+      } else if (res.status === NV_HOST_BUFFER_TOO_SMALL) {
+        try {
+          finish(null, this.retryBufferTooSmall(serviceId, methodId, request, res.needed ?? 0));
+        } catch (e) {
+          finish(
+            e instanceof DirectError
+              ? e
+              : new DirectError(ModStatus.InternalError, String(e)),
+          );
+        }
+      } else {
+        finish(new DirectError(mapHostError(res.status), `invokeHostService failed: ${res.status}`));
+      }
+    });
+  }
+
+  events(serviceId: number, signal?: AbortSignal): AsyncIterable<NvRawHostEvent> {
+    if (this.closed) {
+      const ch = new NvEventChannel<NvRawHostEvent>();
+      ch.close();
+      return ch;
+    }
+    const ch = new NvEventChannel<NvRawHostEvent>(() => {
+      const set = this.channels.get(serviceId);
+      if (set) {
+        set.delete(ch);
+        if (set.size === 0) this.channels.delete(serviceId);
+      }
+      if (this.channels.size === 0 && this.eventInstalled) {
+        this.eventInstalled = false;
+        this.bridge.setHostEventCallback(null);
+      }
+    }, signal);
+    if (!signal?.aborted) {
+      let set = this.channels.get(serviceId);
+      if (!set) {
+        set = new Set();
+        this.channels.set(serviceId, set);
+      }
+      set.add(ch);
+      if (!this.eventInstalled) {
+        this.eventInstalled = true;
+        this.bridge.setHostEventCallback((svcId, evId, flags, payload) => {
+          const targets = this.channels.get(svcId);
+          if (!targets || targets.size === 0) return;
+          const ev: NvRawHostEvent = { serviceId: svcId, eventId: evId, flags, payload };
+          for (const target of Array.from(targets)) {
+            target.push(ev);
+          }
+        });
+      }
+    }
+    return ch;
+  }
+
+  dispose(): void {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.eventInstalled) {
+      this.eventInstalled = false;
+      this.bridge.setHostEventCallback(null);
+    }
+    if (this.ownerTag !== 0n) {
+      this.bridge.cancelHostRequest(this.ownerTag, 0n);
+    }
+    for (const set of Array.from(this.channels.values())) {
+      for (const ch of Array.from(set)) {
+        ch.close();
+      }
+    }
+    this.channels.clear();
+  }
+}
