@@ -100,8 +100,8 @@ public final class SceneSemantics {
 
     /**
      * True when {@code index} has a live child that takes a box of its own (not inline, hoisted, or
-     * {@code display: none} by the cascade or its {@code layout} row): control leaves then host the
-     * children in a container instead of their standalone native widget.
+     * {@code display: none} per {@code box_kinds}): control leaves then host the children in a
+     * container instead of their standalone native widget.
      */
     public static boolean hasVisualChildren(SceneReader s, int index, TableReader layout) {
         if (s == null || index <= 0) return false;
@@ -110,8 +110,6 @@ public final class SceneSemantics {
             final int child = s.resolve(s.childId(index, k));
             if (child <= 0 || !s.isLive(child)) continue;
             if (s.isInline(child) || isHoisted(s, child) || displayNone(s, child)) continue;
-            final int row = layout != null ? s.rowOf(layout, child) : -1;
-            if (row >= 0 && layout.u32(row, NvTables.Layout.DISPLAY) == NvTables.Values.Display.NONE) continue;
             return true;
         }
         return false;
