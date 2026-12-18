@@ -295,15 +295,15 @@ fn channel_to_cstr(channel: Option<&str>) -> Option<std::ffi::CString> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-#[path = "native/apple.rs"]
+#[path = "apple.rs"]
 mod platform;
 
 #[cfg(target_os = "windows")]
-#[path = "native/windows.rs"]
+#[path = "windows.rs"]
 mod platform;
 
 #[cfg(target_os = "linux")]
-#[path = "native/linux.rs"]
+#[path = "linux.rs"]
 mod platform;
 
 #[cfg(not(any(
