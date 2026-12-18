@@ -248,6 +248,21 @@ inline void append_compact_duration(StackBuf& out, uint64_t total_secs) noexcept
   return "0:00";
 }
 
+/// Whether the text `resolve_view` renders for these fields changes with the clock (a running
+/// timer or countdown, a relative / offset time; never a fixed time or date or a fallback).
+[[nodiscard]] constexpr bool time_varying(int64_t start_epoch_s, int64_t target_epoch_s, DateTextMode mode,
+                                          std::string_view fallback) noexcept {
+  switch (mode) {
+    case DateTextMode::Timer:
+    case DateTextMode::BoundedCountdown: return target_epoch_s != 0 || start_epoch_s != 0;
+    case DateTextMode::Relative:
+    case DateTextMode::Offset: return target_epoch_s != 0 || fallback.empty();
+    case DateTextMode::Time:
+    case DateTextMode::Date: return false;
+  }
+  return false;
+}
+
 using host::current_epoch_seconds;
 
 struct DateTextEntry {
@@ -261,15 +276,7 @@ struct DateTextEntry {
   host::Rgba color{0xFF000000u};
 
   [[nodiscard]] bool is_time_varying() const noexcept {
-    switch (mode) {
-      case DateTextMode::Timer:
-      case DateTextMode::BoundedCountdown: return target_epoch_s != 0 || start_epoch_s != 0;
-      case DateTextMode::Relative:
-      case DateTextMode::Offset: return target_epoch_s != 0 || fallback.empty();
-      case DateTextMode::Time:
-      case DateTextMode::Date: return false;
-    }
-    return false;
+    return time_varying(start_epoch_s, target_epoch_s, mode, fallback);
   }
 
   [[nodiscard]] bool operator==(const DateTextEntry& o) const noexcept {

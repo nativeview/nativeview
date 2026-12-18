@@ -189,15 +189,7 @@ struct ResolvedSpec {
   }
 
   [[nodiscard]] constexpr bool is_time_varying() const noexcept {
-    switch (mode) {
-      case DateTextMode::Timer:
-      case DateTextMode::BoundedCountdown: return target_epoch_s != 0 || start_epoch_s != 0;
-      case DateTextMode::Relative:
-      case DateTextMode::Offset: return target_epoch_s != 0 || fallback.empty();
-      case DateTextMode::Time:
-      case DateTextMode::Date: return false;
-    }
-    return false;
+    return time_varying(start_epoch_s, target_epoch_s, mode, fallback);
   }
 
   [[nodiscard]] std::string format_preview(int64_t now_epoch_s) const {
