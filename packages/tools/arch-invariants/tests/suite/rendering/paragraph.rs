@@ -6,6 +6,7 @@
 //! - `[INV:paragraph-run-partition]`
 //! - `[INV:inline-hover-zero-relayout]`
 //! - `[INV:bidi-hit-test-no-clamp]`
+//! - `[INV:out-of-flow-overlays]`
 
 use nativeview_abi::{NodeId, SurfaceId};
 use nativeview_arch_invariants::{assert_no_violations, repo_index, scene_abi_guard};
@@ -21,7 +22,8 @@ use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
 use nativeview_tables::interaction::{InteractionState, StateStyleRule};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Display, Interaction, Layout, StateRules, TextContent,
+    Accessibility, AriaRole, DebugId, Direction, Display, Interaction, Layout, Overlay, OverlayFlags,
+    OverlayLayer, StateRules, TextContent,
     TextDecoration, Typography, Visibility, Visual,
 };
 
@@ -109,9 +111,14 @@ fn inline_nodes_create_zero_layout_boxes_and_runs_partition_utf8_text() {
         }
     }
 
-    let paras = taffy.paragraphs();
+    assert_runs_partition_paragraph_text(&store, taffy.paragraphs(), para);
+}
+
+/// [INV:paragraph-run-partition]: `para`'s runs are contiguous, cover `0..text_len` on UTF-8 char
+/// boundaries, name live nodes, and keep their font family inside the text slab.
+fn assert_runs_partition_paragraph_text(store: &NodeStore, paras: &ParagraphStore, para: NodeId) {
     let span = paras.paragraph_of(para).expect("paragraph span");
-    let view = paras.paragraph_view(&store, para).expect("paragraph view");
+    let view = paras.paragraph_view(store, para).expect("paragraph view");
     let text = paragraph_text_str(&view);
     let runs = paragraph_runs(&view);
     assert_eq!(text.len() as u32, span.text_len.raw());
@@ -313,4 +320,131 @@ fn bidi_paragraph_hit_test_never_clamps_trailing_whitespace() {
             Some(rtl_node)
         );
     }
+}
+
+/// Enforces [INV:out-of-flow-overlays]: an `nv.overlay` node inside a paragraph (a hover card anchored to
+/// a link run) leaves the inline formatting context: it and its subtree are never `INLINE`, add
+/// no runs to the paragraph, and lay out as a hoisted box; detaching the table turns it back into
+/// inline runs. Flags replay bit-identically over NV02.
+#[test]
+fn overlays_inside_paragraphs_are_out_of_flow_boxes() {
+    let mut store = NodeStore::new();
+    let mut replica = NodeStore::replica();
+    let mut changes = ChangeSet::default();
+    let mut replica_changes = ChangeSet::default();
+    let (mut enc, mut dec, mut wire) = (WireEncoder::default(), WireDecoder::default(), Vec::new());
+    let mut layout = TaffyStoreLayout::new();
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+
+    let (para, link, card, card_text) = {
+        let mut tx = store.tx();
+        let [p, before, link, label, card, card_text, after] = [(); 7].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[before, link, after]);
+        tx.set_children(link, &[label, card]);
+        tx.set_children(card, &[card_text]);
+        tx.edit::<Layout>(p).width(Length::points(320.0));
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<TextContent>(before).text("and ");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
+        tx.edit::<DebugId>(link).id("api-link");
+        tx.edit::<TextContent>(label).text("MemoryCameraBackend");
+        tx.edit::<TextContent>(after).text(", without");
+        tx.edit::<Overlay>(card)
+            .layer(OverlayLayer::Popover)
+            .anchor_id("api-link")
+            .options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(card).width(Length::points(200.0));
+        tx.edit::<TextContent>(card_text).text("Quick doc");
+        tx.commit_into(&mut changes);
+        (p, link, card, card_text)
+    };
+
+    let mut frame = |store: &NodeStore,
+                     changes: &ChangeSet,
+                     replica: &mut NodeStore,
+                     replica_changes: &mut ChangeSet,
+                     layout: &mut TaffyStoreLayout| {
+        wire.clear();
+        enc.encode(store, changes, &mut wire);
+        let mut tx = replica.tx();
+        dec.apply(&mut tx, &wire).expect("NV02 decode");
+        tx.commit_into(replica_changes);
+        for idx in 0..store.capacity() {
+            assert_eq!(
+                store.id_at(idx).is_some_and(|id| store.is_inline(id)),
+                replica.id_at(idx).is_some_and(|id| replica.is_inline(id)),
+                "slot {idx} INLINE diverged across NV02"
+            );
+        }
+        layout.sync_changes(store, changes);
+        assert!(layout.compute_layout(store, NodeId::ROOT, vp));
+        for span in layout.paragraphs().spans() {
+            assert_runs_partition_paragraph_text(store, layout.paragraphs(), span.owner_node_id);
+        }
+    };
+
+    frame(&store, &changes, &mut replica, &mut replica_changes, &mut layout);
+    assert!(store.is_inline(link));
+    assert!(store.is_out_of_flow(card) && !store.is_inline(card) && !store.is_inline(card_text));
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, para),
+        Some("and MemoryCameraBackend, without"),
+        "the card's text never joins the paragraph"
+    );
+    assert!(layout.layout_of(link).is_none(), "[INV:inline-zero-boxes]");
+    let card_box = layout.layout_of(card).expect("the open card lays out as a box");
+    assert_eq!(card_box.width, 200.0);
+    assert!(card_box.height > 0.0, "the card wraps its compiled paragraph");
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, card_text),
+        Some("Quick doc"),
+        "a paragraph inside the hoisted card compiles"
+    );
+    let text_box = layout.layout_of(card_text).expect("the card's content lays out as boxes");
+    assert!(text_box.width > 0.0 && text_box.height > 0.0, "{text_box:?}");
+
+    // A localized edit inside the card restarts from its own subtree, not a full walk.
+    let full_walks = layout.full_inherit_walk_count();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextContent>(card_text).text("Quick documentation");
+        tx.edit::<Typography>(card).font_weight(700);
+        tx.commit_into(&mut changes);
+    }
+    frame(&store, &changes, &mut replica, &mut replica_changes, &mut layout);
+    assert_eq!(layout.full_inherit_walk_count(), full_walks, "no full walk for a card edit");
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, card_text),
+        Some("Quick documentation")
+    );
+    let wider = layout.layout_of(card_text).expect("card text box");
+    assert!(wider.width >= text_box.width, "{wider:?} vs {text_box:?}");
+
+    // Detaching the overlay table makes the subtree inline runs of the paragraph again.
+    {
+        let mut tx = store.tx();
+        tx.detach::<Overlay>(card);
+        tx.commit_into(&mut changes);
+    }
+    frame(&store, &changes, &mut replica, &mut replica_changes, &mut layout);
+    assert!(store.is_inline(card) && store.is_inline(card_text));
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, para),
+        Some("and MemoryCameraBackendQuick documentation, without")
+    );
+    assert!(layout.layout_of(card).is_none());
+
+    // Re-attaching takes it out of flow again.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(card).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    frame(&store, &changes, &mut replica, &mut replica_changes, &mut layout);
+    assert!(!store.is_inline(card) && !store.is_inline(card_text));
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, para),
+        Some("and MemoryCameraBackend, without")
+    );
 }
