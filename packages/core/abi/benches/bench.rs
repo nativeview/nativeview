@@ -11,6 +11,7 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::num::{parse_f32, write_f32};
     use nativeview_abi::codec::ByteWriter;
+    use nativeview_abi::sink::{DirectAsyncSender, NvModStatus};
     use nativeview_abi::{
         DragFileEntry, DragFileHandle, DragPayload, EventBatchBuf, NodeId, SurfaceId, TimestampUs,
         ValidatedEvents,
@@ -117,11 +118,33 @@ mod native {
         }
     }
 
+    unsafe extern "C" fn noop_async_done(
+        _ctx: *mut core::ffi::c_void,
+        _req: u64,
+        _status: i32,
+        _ptr: *const u8,
+        _len: usize,
+    ) {
+    }
+
+    fn bench_direct_async_sender(c: &mut Criterion) {
+        c.bench_function("direct_async_sender_new_send_finish", |b| {
+            let payload = b"ok";
+            b.iter(|| {
+                let (mut sender, scope) =
+                    DirectAsyncSender::new(noop_async_done, core::ptr::null_mut(), black_box(1));
+                sender.send(NvModStatus::Ok.as_i32(), black_box(payload));
+                black_box(scope.finish(Ok(NvModStatus::Ok.as_i32())))
+            });
+        });
+    }
+
     criterion_group!(
         benches,
         bench_num_codec,
         bench_direct_event_conversion,
-        bench_drag_payload_codec
+        bench_drag_payload_codec,
+        bench_direct_async_sender
     );
 }
 

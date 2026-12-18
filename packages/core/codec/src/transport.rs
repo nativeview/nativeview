@@ -7,6 +7,7 @@
 //! without coupling to `nativeview-abi` or `nativeview-host-services`.
 
 use core::fmt;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::{
@@ -536,18 +537,36 @@ pub const fn encode_f64_stack(v: f64) -> [u8; 8] {
     canonical_f64_bits(v).to_le_bytes()
 }
 
+static OPT_RAW_STR_NONE: [u8; 1] = [0u8];
+
 /// Encodes an optional raw UTF-8 string using NV's zero-framing `OptRawStr` layout
-/// (`[0]` for `None`, `[1, utf8...]` for `Some`) in a single allocation.
+/// (`[0]` for `None`, `[1, utf8...]` for `Some`), borrowing static `[0u8]` for `None` (0 heap
+/// allocations) and allocating once for `Some`.
 #[must_use]
 #[inline]
-pub fn encode_opt_raw_str(text: Option<&str>) -> Vec<u8> {
+pub fn encode_opt_raw_str(text: Option<&str>) -> Cow<'static, [u8]> {
     match text {
-        None => vec![0u8],
+        None => Cow::Borrowed(&OPT_RAW_STR_NONE),
         Some(s) => {
             let mut out = Vec::with_capacity(1 + s.len());
             out.push(1u8);
             out.extend_from_slice(s.as_bytes());
-            out
+            Cow::Owned(out)
+        }
+    }
+}
+
+/// Encodes an optional raw UTF-8 string into reusable `out` (clearing `out` first; 0 heap
+/// allocations in steady state for both `None` and `Some`).
+#[inline]
+pub fn encode_opt_raw_str_into(text: Option<&str>, out: &mut Vec<u8>) {
+    out.clear();
+    match text {
+        None => out.push(0u8),
+        Some(s) => {
+            out.reserve(1 + s.len());
+            out.push(1u8);
+            out.extend_from_slice(s.as_bytes());
         }
     }
 }

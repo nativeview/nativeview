@@ -198,7 +198,7 @@ pub use nativeview_abi_macros::ReprEnum;
 pub use reader::{ByteReader, DEFAULT_MAX_DEPTH};
 pub use transport::{
     call_sync_decode, call_sync_decode_with_schema, decode_opt_raw_str, encode_f32_stack,
-    encode_f64_stack, encode_opt_raw_str,
+    encode_f64_stack, encode_opt_raw_str, encode_opt_raw_str_into,
     try_with_stack_writer, with_stack_writer, ByteTransport, StackWriter, TransportDoneFn,
     TransportError,
 };

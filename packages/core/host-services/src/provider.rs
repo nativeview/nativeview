@@ -35,9 +35,11 @@ pub enum PermissionStatus {
 }
 
 impl PermissionStatus {
-    /// Encodes this permission status as its single-byte wire discriminant.
-    pub fn encode(self) -> Vec<u8> {
-        vec![self as u8]
+    /// Encodes this permission status as its single-byte wire discriminant (0 heap allocations).
+    #[must_use]
+    #[inline]
+    pub const fn encode(self) -> [u8; 1] {
+        [self as u8]
     }
 
     /// Decodes a [`PermissionStatus`] from its canonical binary wire representation.

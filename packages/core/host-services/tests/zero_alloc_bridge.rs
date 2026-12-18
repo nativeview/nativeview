@@ -12,8 +12,8 @@ const TEST_SVC_ECHO: u32 = 0x1001;
 const TEST_SVC_PUSH: u32 = 0x1002;
 use nativeview_host_services::{
     CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostPushEvent,
-    HostServiceHandler, HostServiceProvider, HostServiceRegistry, InvokeResult, ResponseBuf,
-    ServiceError,
+    HostServiceHandler, HostServiceProvider, HostServiceRegistry, InvokeResult, PermissionStatus,
+    ResponseBuf, ServiceError,
 };
 use nativeview_interop::NvChannelBus;
 
@@ -841,5 +841,25 @@ fn oversized_single_shot_reports_buffer_too_small_and_cancel_all_pending_clears_
         tbl.total_slot_count(),
         0,
         "cancel_all_pending must purge uncollected Completed slots so inline slots do not spill"
+    );
+}
+
+#[test]
+fn permission_status_encode_decode_is_zero_alloc() {
+    let statuses = [
+        PermissionStatus::NotDetermined,
+        PermissionStatus::Denied,
+        PermissionStatus::Authorized,
+        PermissionStatus::Restricted,
+    ];
+    let ((), allocs) = count_allocs(|| {
+        for status in statuses {
+            let encoded = std::hint::black_box(status).encode();
+            assert_eq!(PermissionStatus::decode(&encoded).unwrap(), status);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "PermissionStatus::encode/decode must perform 0 heap allocations (got {allocs})"
     );
 }

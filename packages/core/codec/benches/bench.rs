@@ -8,7 +8,9 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion, Throughput};
-    use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode, SliceWriter};
+    use nativeview_codec::{
+        encode_opt_raw_str, ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode, SliceWriter,
+    };
 
     #[repr(u8)]
     #[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
@@ -74,6 +76,13 @@ mod native {
                 sw.write_u64(handle).expect("handle");
                 sw.finish().expect("finish");
                 black_box(dst[39])
+            });
+        });
+        g_small.throughput(Throughput::Bytes(1));
+        g_small.bench_function("encode_opt_raw_str_none", |b| {
+            b.iter(|| {
+                let encoded = encode_opt_raw_str(black_box(None));
+                black_box(encoded.len())
             });
         });
         g_small.finish();

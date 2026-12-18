@@ -15,7 +15,8 @@ use nativeview_abi::id::SurfaceId;
 use nativeview_abi::sink::{
     into_async_bytes_done, invoke_async_bytes_done, invoke_bytes_sink, sink_bytes,
     try_with_bytes_sink, try_with_bytes_sink_once, with_bytes_sink, with_bytes_sink_once,
-    AsyncBytesDoneGuard, BytesSinkError, NvBytesSink, SurfaceToken,
+    AsyncBytesDoneGuard, BytesSinkError, DirectAsyncSender, NvBytesSink, NvModStatus,
+    SurfaceToken,
 };
 
 use nativeview_test_support::count_allocs;
@@ -577,4 +578,48 @@ fn dispatch_rust_sync_wire_zero_alloc_steady_state() {
     );
     assert_eq!(calls.load(Ordering::Relaxed), 256);
     assert_eq!(checksum, 256 * (payload.len() + usize::from(payload[0])));
+}
+
+#[test]
+fn direct_async_sender_uses_single_arc_allocation_and_zero_alloc_send() {
+    unsafe extern "C" fn count_done(
+        ctx: *mut c_void,
+        _req: u64,
+        _status: i32,
+        _ptr: *const u8,
+        len: usize,
+    ) {
+        // SAFETY: Test passes live `&AtomicUsize` as `ctx`.
+        let c = unsafe { &*ctx.cast::<AtomicUsize>() };
+        c.fetch_add(len, Ordering::SeqCst);
+    }
+
+    let seen_bytes = AtomicUsize::new(0);
+    let ctx = (&seen_bytes as *const AtomicUsize)
+        .cast_mut()
+        .cast::<c_void>();
+
+    // Creating a (DirectAsyncSender, DirectAsyncStartScope) pair allocates strictly 1 Arc<AtomicU8>
+    // (previously 2 separate Arc<AtomicBool>s).
+    let ((mut sender, scope), new_allocs) =
+        count_allocs(|| DirectAsyncSender::new(count_done, ctx, 42));
+    assert_eq!(
+        new_allocs, 1,
+        "DirectAsyncSender::new must perform strictly 1 heap allocation (got {new_allocs})"
+    );
+
+    // Sending + finishing + dropping perform strictly 0 heap allocations.
+    let (rc, send_allocs) = count_allocs(|| {
+        sender.send(NvModStatus::Ok.as_i32(), b"hello");
+        // Duplicate send is a zero-alloc no-op.
+        sender.send(NvModStatus::Ok.as_i32(), b"ignored");
+        drop(sender);
+        scope.finish(Ok(NvModStatus::Ok.as_i32()))
+    });
+    assert_eq!(rc, NvModStatus::Ok.as_i32());
+    assert_eq!(
+        send_allocs, 0,
+        "DirectAsyncSender::send + finish + drop must perform 0 heap allocations (got {send_allocs})"
+    );
+    assert_eq!(seen_bytes.load(Ordering::SeqCst), 5);
 }

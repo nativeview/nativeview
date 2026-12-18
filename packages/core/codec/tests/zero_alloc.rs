@@ -6,10 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_codec::{
-    call_sync_decode, encode_f32_stack, for_each_padded_le_word, read_flat_op_str_bytes, read_flat_op_str_words_into,
-    try_with_stack_writer, validate_flat_op_str_words, with_stack_writer, write_flat_op_str_bytes,
-    write_flat_op_str_words, ByteReader, ByteTransport, ByteWriter, CodecError, NvCodec,
-    NvDecode, NvEncode, TransportError, DEFAULT_MAX_ITEMS,
+    call_sync_decode, decode_opt_raw_str, encode_f32_stack, encode_opt_raw_str,
+    encode_opt_raw_str_into, for_each_padded_le_word, read_flat_op_str_bytes,
+    read_flat_op_str_words_into, try_with_stack_writer, validate_flat_op_str_words,
+    with_stack_writer, write_flat_op_str_bytes, write_flat_op_str_words, ByteReader,
+    ByteTransport, ByteWriter, CodecError, NvCodec, NvDecode, NvEncode, TransportError,
+    DEFAULT_MAX_ITEMS,
 };
 
 use nativeview_test_support::count_allocs;
@@ -347,4 +349,37 @@ fn json_scanning_skipping_and_borrowed_pulls_allocate_zero_bytes() {
     });
     assert_eq!(reused, "tab\tquote\"é🌍");
     assert_eq!(allocs, 0, "JSON scanning must not allocate");
+}
+
+#[test]
+fn opt_raw_str_none_and_reused_into_allocate_zero_bytes() {
+    let mut reuse = Vec::with_capacity(64);
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            let none = encode_opt_raw_str(std::hint::black_box(None));
+            assert_eq!(none.as_ref(), &[0u8]);
+            assert_eq!(decode_opt_raw_str(&none).unwrap(), None);
+
+            encode_opt_raw_str_into(None, &mut reuse);
+            assert_eq!(reuse.as_slice(), &[0u8]);
+            assert_eq!(decode_opt_raw_str(&reuse).unwrap(), None);
+
+            encode_opt_raw_str_into(Some("hello-zero-alloc"), &mut reuse);
+            assert_eq!(reuse[0], 1u8);
+            assert_eq!(&reuse[1..], b"hello-zero-alloc");
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "encode_opt_raw_str(None) and warm encode_opt_raw_str_into must perform 0 heap allocs (got {allocs})"
+    );
+
+    // Some(...) via encode_opt_raw_str performs strictly 1 heap allocation.
+    let (some, some_allocs) = count_allocs(|| encode_opt_raw_str(Some("hello")));
+    assert_eq!(some.as_ref(), b"\x01hello");
+    assert_eq!(decode_opt_raw_str(&some).unwrap().as_deref(), Some("hello"));
+    assert_eq!(
+        some_allocs, 1,
+        "encode_opt_raw_str(Some) must perform strictly 1 heap allocation (got {some_allocs})"
+    );
 }

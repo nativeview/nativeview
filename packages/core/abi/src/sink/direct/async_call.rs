@@ -5,7 +5,7 @@
 //!   completion router (zero raw pointers across FFI) for standalone `Direct<Name>Client` calls.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -24,11 +24,15 @@ unsafe impl Send for SendOpaquePtr {}
 // SAFETY: Shared references never dereference the opaque pointer directly.
 unsafe impl Sync for SendOpaquePtr {}
 
+/// Bit 0 of [`DirectAsyncSender`]'s shared atomic state: completion callback already fired.
+const STATE_SENT: u8 = 1 << 0;
+/// Bit 1 of [`DirectAsyncSender`]'s shared atomic state: synchronous start call still on stack.
+const STATE_START_ACTIVE: u8 = 1 << 1;
+
 /// Shared start-scope state coordinating [`DirectAsyncSender`] with the synchronous `catch_unwind`
 /// wrapper of an exported async direct-FFI function.
 pub struct DirectAsyncStartScope {
-    sent: Arc<AtomicBool>,
-    start_active: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
 }
 
 impl DirectAsyncStartScope {
@@ -38,11 +42,11 @@ impl DirectAsyncStartScope {
     #[must_use]
     #[inline]
     pub fn finish(self, caught: std::thread::Result<i32>) -> i32 {
-        self.start_active.store(false, Ordering::Release);
+        let prev = self.state.fetch_and(!STATE_START_ACTIVE, Ordering::AcqRel);
         match caught {
             Ok(rc) => rc,
             Err(_) => {
-                if self.sent.load(Ordering::Acquire) {
+                if (prev & STATE_SENT) != 0 {
                     NvModStatus::Ok.as_i32()
                 } else {
                     NvModStatus::InternalError.as_i32()
@@ -67,12 +71,12 @@ pub struct DirectAsyncSender {
     done: NvAsyncBytesDone,
     ctx: SendOpaquePtr,
     request_id: HostRequestId,
-    sent: Arc<AtomicBool>,
-    start_active: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
 }
 
 impl DirectAsyncSender {
-    /// Creates a paired `(DirectAsyncSender, DirectAsyncStartScope)` for one async C-ABI call.
+    /// Creates a paired `(DirectAsyncSender, DirectAsyncStartScope)` for one async C-ABI call
+    /// using a single shared `Arc<AtomicU8>` state cell.
     #[must_use]
     #[inline]
     pub fn new(
@@ -80,23 +84,21 @@ impl DirectAsyncSender {
         ctx: *mut c_void,
         request_id: u64,
     ) -> (Self, DirectAsyncStartScope) {
-        let sent = Arc::new(AtomicBool::new(false));
-        let start_active = Arc::new(AtomicBool::new(true));
+        let state = Arc::new(AtomicU8::new(STATE_START_ACTIVE));
         let sender = Self {
             done,
             ctx: SendOpaquePtr(ctx),
             request_id: HostRequestId(request_id),
-            sent: Arc::clone(&sent),
-            start_active: Arc::clone(&start_active),
+            state: Arc::clone(&state),
         };
-        let scope = DirectAsyncStartScope { sent, start_active };
+        let scope = DirectAsyncStartScope { state };
         (sender, scope)
     }
 
     /// Delivers `(status, bytes)` once (subsequent calls are no-ops).
     #[inline]
     pub fn send(&mut self, status: i32, bytes: &[u8]) {
-        if !self.sent.swap(true, Ordering::AcqRel) {
+        if (self.state.fetch_or(STATE_SENT, Ordering::AcqRel) & STATE_SENT) == 0 {
             // SAFETY: Caller contract of `NvAsyncBytesDone` passed into `DirectAsyncSender::new`.
             let _ = unsafe {
                 invoke_async_bytes_done(
@@ -113,13 +115,14 @@ impl DirectAsyncSender {
 
 impl Drop for DirectAsyncSender {
     fn drop(&mut self) {
-        if self.sent.load(Ordering::Acquire) {
+        let bits = self.state.load(Ordering::Acquire);
+        if (bits & STATE_SENT) != 0 {
             return;
         }
         let panicking = std::thread::panicking();
         // Synchronous panic during start before any delivery: suppress `on_done` so the
         // `catch_unwind` boundary returns `InternalError < 0` and the caller handles it once.
-        if panicking && self.start_active.load(Ordering::Acquire) {
+        if panicking && (bits & STATE_START_ACTIVE) != 0 {
             return;
         }
         let code = if panicking {

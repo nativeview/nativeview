@@ -8,9 +8,12 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nativeview_host_services::{ByteReader, ByteWriter, MAX_PAYLOAD_BYTES};
+    use nativeview_host_services::{ByteReader, ByteWriter, PermissionStatus, MAX_PAYLOAD_BYTES};
 
     fn bench_bin_codec(c: &mut Criterion) {
+        c.bench_function("host_services_permission_status_encode", |b| {
+            b.iter(|| black_box(black_box(PermissionStatus::Authorized).encode()));
+        });
         c.bench_function("host_services_bin_roundtrip", |b| {
             b.iter(|| {
                 let mut w = ByteWriter::with_capacity(128);
