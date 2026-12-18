@@ -159,9 +159,14 @@ void nv_test_gtk_window_manager() {
   NV_GTK_WM_CHECK(resident.measure_and_resize_flyout(2u, NvWmRect{0.0f, 0.0f, 1920.0f, 1080.0f}));
   // Real map / unmap (an OS hide), not synthetic signal emissions: emitting "unmap" on a window
   // without a surface runs GTK's default handler on a null surface (a Gdk-CRITICAL).
-  GtkWidget* fly_win = GTK_WIDGET(resident.window_for_surface(2u));
-  const auto set_visible = [fly_win](bool visible) {
-    gtk_widget_set_visible(fly_win, visible ? TRUE : FALSE);
+  GtkWindow* fly_window = resident.window_for_surface(2u);
+  GtkWidget* fly_win = GTK_WIDGET(fly_window);
+  const auto set_visible = [fly_window, fly_win](bool visible) {
+    if (visible) {
+      gtk_widget_set_visible(fly_win, TRUE);
+    } else {
+      nv::gtk::hide_toplevel(fly_window);
+    }
     while (g_main_context_iteration(nullptr, FALSE)) {}  // let the backend settle the surface
   };
   set_visible(true);

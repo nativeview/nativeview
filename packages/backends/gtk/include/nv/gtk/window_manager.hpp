@@ -25,6 +25,12 @@ struct GtkFlyoutHooks {
 
 class NvGtkWindowManager;
 
+/// Hides (unmaps) a toplevel so a later `gtk_window_present` shows it again cleanly. On the macOS
+/// GDK backend it also drops the window's surface: that backend thaws updates on every show but
+/// freezes them only when a surface is created, so re-showing a kept surface logs a
+/// `gdk_surface_thaw_updates` CRITICAL (docs/UPSTREAM.md). A fresh surface balances the two.
+void hide_toplevel(GtkWindow* window);
+
 struct GtkSignalCtx {
   NvGtkWindowManager* manager{nullptr};
   uint32_t surface_id{0};

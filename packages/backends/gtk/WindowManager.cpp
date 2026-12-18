@@ -1,8 +1,22 @@
 #include <nv/gtk/window_manager.hpp>
 
+#ifdef GDK_WINDOWING_MACOS
+#include <gdk/macos/gdkmacos.h>
+#endif
+
 #include <utility>
 
 namespace nv::gtk {
+
+void hide_toplevel(GtkWindow* window) {
+  if (window == nullptr) return;
+  GtkWidget* widget = GTK_WIDGET(window);
+  gtk_widget_set_visible(widget, FALSE);
+#ifdef GDK_WINDOWING_MACOS
+  // The next present realizes a new surface (its construction freeze balances the show's thaw).
+  if (GDK_IS_MACOS_DISPLAY(gtk_widget_get_display(widget))) gtk_widget_unrealize(widget);
+#endif
+}
 
 NvGtkWindowManager::~NvGtkWindowManager() {
   close_all();
@@ -148,7 +162,7 @@ NvGtkHost* NvGtkWindowManager::open_headless_controller(uint32_t surface_id, boo
 }
 
 void NvGtkWindowManager::native_hibernate(Entry& e) {
-  if (e.window != nullptr) gtk_widget_set_visible(GTK_WIDGET(e.window), FALSE);
+  hide_toplevel(e.window);
   if (e.host != nullptr) e.host->hibernate();
 }
 
