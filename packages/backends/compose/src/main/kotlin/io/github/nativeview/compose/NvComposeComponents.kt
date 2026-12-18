@@ -211,7 +211,11 @@ class NvComposeComponentRegistry private constructor(private val immutable: Bool
             val measurer = (component as? NvComposeNativeViewComponent)?.createLeafMeasurer(textMeasurer)
             if (measurer != null) host.setLeafMeasurer(component.tableKey, measurer)
         }
-        return WindowEvents.reportHostEnvironment(NvAbi.HOST_TOOLKIT_ANDROID_COMPOSE, slots) { service, event, payload ->
+        return WindowEvents.reportHostEnvironment(
+            NvAbi.HOST_TOOLKIT_ANDROID_COMPOSE,
+            slots,
+            longArrayOf(NvAbi.HOST_CAP_NATIVE_ZOOM_TRANSITION.value()),
+        ) { service, event, payload ->
             host.pushHostEvent(service, event, payload)
         }
     }

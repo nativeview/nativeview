@@ -28,7 +28,12 @@ class HostEnvironmentReportTest {
         .map { it.third!! }
 
     private fun expected(vararg keys: Key64): ByteArray =
-        WindowEvents.encodeHostEnvironment(NvAbi.HOST_TOOLKIT_ANDROID_VIEWS, LongArray(keys.size) { keys[it].value() })
+        WindowEvents.encodeHostEnvironment(
+            NvAbi.HOST_TOOLKIT_ANDROID_VIEWS,
+            LongArray(keys.size + 1) { idx ->
+                if (idx < keys.size) keys[idx].value() else NvAbi.HOST_CAP_NATIVE_ZOOM_TRANSITION.value()
+            },
+        )
 
     @Test
     fun reportsAtSessionStartAndAfterEveryNewComponent() {

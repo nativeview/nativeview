@@ -16,6 +16,7 @@ import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.SharedTransitions
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import java.nio.ByteBuffer
@@ -179,6 +180,10 @@ data class NvNode(
     val layoutDirection: Int = 0,
     /** Published `nv.transform` (`null`: identity), painted by `nvTransform`. */
     val transform: NvTransform? = null,
+    /** Published native `nv.shared_transition.tag` (`null` when absent or `CrossPlatform`). */
+    val sharedTransitionTag: String? = null,
+    /** Published `nv.shared_transition.role` (`NvTables.Values.SharedTransitionRole`). */
+    val sharedTransitionRole: Int = NvTables.Values.SharedTransitionRole.ELEMENT,
 ) {
     val scrollsHorizontally: Boolean
         get() = scrollAxes == NvTables.Values.ScrollAxes.HORIZONTAL || scrollAxes == NvTables.Values.ScrollAxes.BOTH
@@ -233,6 +238,10 @@ class NvSceneState {
     var colorScheme: Int by mutableIntStateOf(NvRuntimeAbi.COLOR_SCHEME_NONE)
         internal set
 
+    /** Active visible native `nv.shared_transition` sources and zoom destination of the latest frame. */
+    var sharedTransitions: SharedTransitions.Snapshot by mutableStateOf(SharedTransitions.Snapshot.EMPTY)
+        internal set
+
     /**
      * The last frame's overlay snapshot (valid after the frame is released): the press check
      * ([OverlaySlab.pressOutcome]) every pointer DOWN runs against, on the owner (main) thread.
@@ -284,6 +293,7 @@ class NvSceneState {
         rootDisabled = false
         setOverlays(emptyList(), slab = null, topmostModal = 0, closeTarget = 0, hasBackHandler = false)
         colorScheme = NvRuntimeAbi.COLOR_SCHEME_NONE
+        sharedTransitions = SharedTransitions.Snapshot.EMPTY
     }
 
     internal fun setRoot(box: NvBox, children: List<Int>, disabled: Boolean = false) {
@@ -380,6 +390,10 @@ fun interface NvResourceLookup {
         val bytes = ByteArray(res.bytes.remaining())
         res.bytes.duplicate().get(bytes)
         return NvImmutableBytes(bytes)
+    }
+
+    companion object {
+        val EMPTY = NvResourceLookup { null }
     }
 }
 

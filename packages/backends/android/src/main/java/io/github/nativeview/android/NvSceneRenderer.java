@@ -66,6 +66,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final List<View> desired = new ArrayList<>();
     private final NvScrollSync scrollSync = new NvScrollSync();
     private final NvSystemBars systemBars = new NvSystemBars();
+    private final NvZoomTransition zoomTransition = new NvZoomTransition();
     /** Node indexes whose child list must be reconciled this frame ({@code relinkPass}: by index). */
     private int[] relink = new int[16];
     private int relinkCount;
@@ -153,6 +154,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** The last frame's {@code close_target} scene fact: Back is consumed iff it is non-zero. */
     int closeTarget() { return overlayLayer.closeTarget(); }
     boolean hasBackHandler() { return overlayLayer.hasBackHandler(); }
+    NvBackCloseRequest.PredictiveBackListener predictiveBackListener() { return zoomTransition; }
+    void setReducedMotion(boolean reduced) { zoomTransition.setReducedMotion(reduced); }
     int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev, this); }
     void finishRawTouchDispatch(boolean attachedToWindow) { overlayLayer.finishRawTouchDispatch(attachedToWindow); }
     void clearRawPointerRelease() { overlayLayer.clearRawPointerRelease(); }
@@ -195,6 +198,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
             systemBars.update(root, s.facts().colorScheme());
             scrollSync.applyScrollOffsets(this, s);
+            zoomTransition.sync(s, tables.sharedTransition, this::viewOf, density);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
         } finally {
@@ -301,6 +305,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         overlayLayer.contentRoot().setEnabled(true);
         components.clearComponents();
         scrollSync.clear();
+        zoomTransition.clear();
         lastFrameId = 0L;
     }
 

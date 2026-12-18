@@ -51,10 +51,36 @@ public final class WindowEvents {
      * now and again whenever the registered key set changes, until the returned handle is closed.
      */
     public static SlotRegistry.Subscription reportHostEnvironment(int toolkit, SlotRegistry<?> registry, Sink sink) {
+        return reportHostEnvironment(toolkit, registry, null, sink);
+    }
+
+    /**
+     * Reports {@code toolkit}, every registered leaf table key in {@code registry}, and any
+     * host-level capability keys in {@code extraCaps} (e.g. {@link NvAbi#HOST_CAP_NATIVE_ZOOM_TRANSITION})
+     * to {@code sink} now and whenever {@code registry}'s key set changes.
+     */
+    public static SlotRegistry.Subscription reportHostEnvironment(
+            int toolkit, SlotRegistry<?> registry, long[] extraCaps, Sink sink) {
+        final long[] caps = (extraCaps == null || extraCaps.length == 0) ? null : extraCaps.clone();
         final Runnable push = () -> sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_HOST_ENVIRONMENT,
-                encodeHostEnvironment(toolkit, registry.tableKeys()));
+                encodeHostEnvironment(toolkit, mergeKeys(registry.tableKeys(), caps)));
         push.run();
         return registry.onKeysChanged(push);
+    }
+
+    private static long[] mergeKeys(long[] tableKeys, long[] extraCaps) {
+        if (extraCaps == null || extraCaps.length == 0) return tableKeys;
+        final long[] out = new long[tableKeys.length + extraCaps.length];
+        System.arraycopy(tableKeys, 0, out, 0, tableKeys.length);
+        int len = tableKeys.length;
+        for (long cap : extraCaps) {
+            boolean dup = false;
+            for (int i = 0; i < len; i++) {
+                if (out[i] == cap) { dup = true; break; }
+            }
+            if (!dup) out[len++] = cap;
+        }
+        return len == out.length ? out : java.util.Arrays.copyOf(out, len);
     }
 
     /**

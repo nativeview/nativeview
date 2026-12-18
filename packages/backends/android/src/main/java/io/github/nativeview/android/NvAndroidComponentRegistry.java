@@ -36,9 +36,13 @@ public final class NvAndroidComponentRegistry {
     /** Registered table keys in registration order (raw {@code Key64} bits). */
     public long[] tableKeys() { return slots.tableKeys(); }
 
-    /** Reports the Android Views toolkit and {@link #tableKeys} to {@code sink} now and on every new key until closed. */
+    /** Reports the Android Views toolkit, {@link #tableKeys}, and native zoom capability to {@code sink}. */
     SlotRegistry.Subscription reportHostEnvironment(WindowEvents.Sink sink) {
-        return WindowEvents.reportHostEnvironment(NvAbi.HOST_TOOLKIT_ANDROID_VIEWS, slots, sink);
+        return WindowEvents.reportHostEnvironment(
+                NvAbi.HOST_TOOLKIT_ANDROID_VIEWS,
+                slots,
+                new long[] { NvAbi.HOST_CAP_NATIVE_ZOOM_TRANSITION.value() },
+                sink);
     }
 
     boolean bind(SceneReader scene) {

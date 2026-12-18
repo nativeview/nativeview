@@ -1,11 +1,7 @@
 package io.github.nativeview.compose
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.view.KeyEvent
 import io.github.nativeview.android.NvReducedMotionObserver
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -160,8 +156,10 @@ fun NvSurface(
             )
         }
     }
+    var reducedMotion by remember { mutableStateOf(false) }
     DisposableEffect(controller, context) {
         val observer = NvReducedMotionObserver(context, null) { reduced ->
+            reducedMotion = reduced
             controller.setReducedMotion(reduced)
         }
         observer.register()
@@ -179,15 +177,8 @@ fun NvSurface(
     NvSystemBarAppearance(scene.colorScheme)
     val root = scene.rootBox
     val hasModal = scene.topmostModal != 0
-    // Back is intercepted when an overlay owns close requests or the runtime has a Back/KeyDown
-    // handler; if the runtime passes Back through without an overlay, exit the hosting Activity.
-    BackHandler(enabled = scene.closeTarget != 0 || scene.hasBackHandler) {
-        val target = scene.closeTarget
-        val consumed = controller.forwardBackGesture()
-        if (!consumed && target == 0) {
-            findHostActivity(context)?.finish()
-        }
-    }
+    val zoomScrubState = remember { NvZoomScrubState() }
+    NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
     val focusManager = LocalFocusManager.current
     LaunchedEffect(scene.topmostModal) {
         if (scene.topmostModal != 0) {
@@ -335,7 +326,11 @@ fun NvSurface(
             .focusGroup()
             .clearAndSetSemantics {}
         Box(if (hasModal) inert else Modifier.fillMaxSize()) {
-            for (id in scene.rootChildren) NvNodeContent(scene, id, controller, root.visible, parentDisabled = scene.rootDisabled)
+            NvSharedTransitionHost(scene, zoomScrubState, reducedMotion) {
+                Box(Modifier.fillMaxSize()) {
+                    for (id in scene.rootChildren) NvNodeContent(scene, id, controller, root.visible, parentDisabled = scene.rootDisabled)
+                }
+            }
         }
         if (scene.overlays.isNotEmpty()) {
             val modalIndex = scene.overlays.indexOfFirst { it.id == scene.topmostModal }
@@ -404,6 +399,7 @@ internal fun NvNodeContent(
             .offset(x.dp, y.dp)
             .nvExactSize(w, h)
             .nvTransform(node.transform, density.density)
+            .nvSharedTransition(node, scene)
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
         val comp = if (node.componentSlot >= 0) controller.components.componentAtSlot(node.componentSlot) else null
         val snapshot = node.component
@@ -624,13 +620,4 @@ internal fun PointerEvent.primaryPressDown(): PointerInputChange? {
     if (changes.any { it.id != p.id && it.pressed }) return null
     if (buttons.isSecondaryPressed || buttons.isTertiaryPressed) return null
     return p.takeIf { it.type != PointerType.Mouse || buttons.isPrimaryPressed }
-}
-
-private fun findHostActivity(context: Context): Activity? {
-    var cur: Context? = context
-    while (cur is ContextWrapper) {
-        if (cur is Activity) return cur
-        cur = cur.baseContext
-    }
-    return null
 }

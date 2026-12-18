@@ -8,6 +8,7 @@ import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.SharedTransitions
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
@@ -228,6 +229,7 @@ object NvSceneCapture {
             s.facts().backHandler() != 0,
         )
         into.colorScheme = s.facts().colorScheme()
+        into.sharedTransitions = SharedTransitions.extract(s, t.sharedTransition)
         into.applyScrollOffsets(s)
         into.setFrame(s.frameId(), s.sceneEpoch())
     }
@@ -401,6 +403,18 @@ object NvSceneCapture {
                 textStyle = textStyle(s, t, i, style, resources, prev?.textStyle, reusable)
             }
         }
+        var sharedTransitionTag: String? = null
+        var sharedTransitionRole = NvTables.Values.SharedTransitionRole.ELEMENT
+        val stRow = s.rowOf(t.sharedTransition, i)
+        if (stRow >= 0 && t.sharedTransition != null) {
+            if (t.sharedTransition.u32(stRow, NvTables.SharedTransition.MODE) == NvTables.Values.HeroTransitionMode.NATIVE) {
+                val rawTag = s.text(t.sharedTransition, stRow, NvTables.SharedTransition.TAG)
+                if (!rawTag.isNullOrEmpty()) {
+                    sharedTransitionTag = rawTag
+                    sharedTransitionRole = t.sharedTransition.u32(stRow, NvTables.SharedTransition.ROLE)
+                }
+            }
+        }
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i, resources, prev?.box, reusable), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
@@ -419,6 +433,8 @@ object NvSceneCapture {
             wantsScrollPrepare = wantsScrollPrepare,
             layoutDirection = s.facts().layoutDirectionAt(i),
             transform = NvTransform.of(s, t, i),
+            sharedTransitionTag = sharedTransitionTag,
+            sharedTransitionRole = sharedTransitionRole,
         )
     }
 

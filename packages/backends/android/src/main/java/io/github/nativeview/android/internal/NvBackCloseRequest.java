@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
 import android.view.KeyEvent;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import io.github.nativeview.host.AndroidKeys;
@@ -17,12 +19,10 @@ import io.github.nativeview.host.generated.NvSceneFacts;
  * never send {@code close} for it). Otherwise Back keeps its system meaning (finish, predictive
  * back-to-home).
  *
- * <p>API 33+ (the manifest opts into {@code enableOnBackInvokedCallback}): an
- * {@link OnBackInvokedCallback} registered exactly while a target exists; the system no longer
- * dispatches {@code KEYCODE_BACK}. Below 33, and for {@code KEYCODE_ESCAPE} everywhere: the key
- * events, consumed iff the DOWN found a target (its UP follows the DOWN's answer: the overlay is
- * closed by then). A consumed Escape also suppresses the platform's {@code ESCAPE -> BACK}
- * fallback key, which would otherwise close a second overlay.
+ * <p>API 34+: registers an {@link OnBackAnimationCallback} forwarding live predictive-back gesture
+ * progress to an optional {@link PredictiveBackListener} (used by {@link NvZoomTransition} to scrub
+ * active zoom destinations interactively). API 33: registers {@link OnBackInvokedCallback}. Below 33,
+ * and for {@code KEYCODE_ESCAPE} everywhere: uses {@link KeyEvent} forwarding.
  */
 public final class NvBackCloseRequest {
     /** Sends one plain key event of Android key {@code keyCode}; returns whether the runtime consumed it. */
@@ -30,11 +30,20 @@ public final class NvBackCloseRequest {
         boolean key(boolean down, int keyCode, int flags);
     }
 
+    /** Receives live Android 14+ (API 34+) predictive-back gesture lifecycle callbacks. */
+    public interface PredictiveBackListener {
+        void onBackStarted(int swipeEdge);
+        void onBackProgressed(float progress, int swipeEdge, float touchX, float touchY);
+        void onBackCancelled();
+        void onBackInvoked();
+    }
+
     private final KeySink sink;
     private final Activity activity;
     /** API 33+ callback (typed {@code Object} so older runtimes never load the class). */
     private final Object callback;
     private final OnBackInvokedDispatcher dispatcher;
+    private PredictiveBackListener predictiveBackListener;
     private boolean registered;
     private int lastCloseTarget;
     private final CloseKeyPress press = new CloseKeyPress();
@@ -42,20 +51,36 @@ public final class NvBackCloseRequest {
     public NvBackCloseRequest(Context context, KeySink sink) {
         this.sink = sink;
         this.activity = NvViewStyle.findActivity(context);
-        if (Build.VERSION.SDK_INT >= 33 && activity != null) {
+        if (Build.VERSION.SDK_INT >= 34 && activity != null) {
             dispatcher = activity.getOnBackInvokedDispatcher();
-            callback = (OnBackInvokedCallback) () -> {
-                final int target = lastCloseTarget;
-                final boolean consumed = onBackPressed(target);
-                if (!consumed && target == 0) {
-                    setRegistered(false);
-                    activity.finish();
-                }
-            };
+            callback = Api34.createCallback(this);
+        } else if (Build.VERSION.SDK_INT >= 33 && activity != null) {
+            dispatcher = activity.getOnBackInvokedDispatcher();
+            callback = (OnBackInvokedCallback) this::handleBackInvoked;
         } else {
             dispatcher = null;
             callback = null;
         }
+    }
+
+    /** Installs or clears the optional API 34+ predictive-back gesture listener. */
+    public void setPredictiveBackListener(PredictiveBackListener listener) {
+        this.predictiveBackListener = listener;
+    }
+
+    void handleBackInvoked() {
+        final PredictiveBackListener listener = predictiveBackListener;
+        if (listener != null) listener.onBackInvoked();
+        final int target = lastCloseTarget;
+        final boolean consumed = onBackPressed(target);
+        if (!consumed && target == 0 && activity != null) {
+            setRegistered(false);
+            activity.finish();
+        }
+    }
+
+    PredictiveBackListener predictiveBackListener() {
+        return predictiveBackListener;
     }
 
     /** Called after every applied frame with its {@code close_target} and {@code back_handler} facts. */
@@ -108,6 +133,39 @@ public final class NvBackCloseRequest {
 
     /** Drops the callback (activity teardown). */
     public void close() {
+        predictiveBackListener = null;
         update(0, false);
+    }
+
+    /** Isolated API 34+ helper so older Android runtimes never verify {@link BackEvent}. */
+    private static final class Api34 {
+        static Object createCallback(NvBackCloseRequest owner) {
+            return new OnBackAnimationCallback() {
+                @Override public void onBackStarted(BackEvent backEvent) {
+                    final PredictiveBackListener l = owner.predictiveBackListener();
+                    if (l != null) l.onBackStarted(backEvent.getSwipeEdge());
+                }
+
+                @Override public void onBackProgressed(BackEvent backEvent) {
+                    final PredictiveBackListener l = owner.predictiveBackListener();
+                    if (l != null) {
+                        l.onBackProgressed(
+                                backEvent.getProgress(),
+                                backEvent.getSwipeEdge(),
+                                backEvent.getTouchX(),
+                                backEvent.getTouchY());
+                    }
+                }
+
+                @Override public void onBackCancelled() {
+                    final PredictiveBackListener l = owner.predictiveBackListener();
+                    if (l != null) l.onBackCancelled();
+                }
+
+                @Override public void onBackInvoked() {
+                    owner.handleBackInvoked();
+                }
+            };
+        }
     }
 }

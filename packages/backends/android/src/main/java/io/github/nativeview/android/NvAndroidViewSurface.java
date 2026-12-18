@@ -120,10 +120,14 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.renderer.setFontScale(fontScale);
         this.renderer.setTextMeasurer(textMeasurer);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
+        this.back.setPredictiveBackListener(renderer.predictiveBackListener());
         final WindowEvents.Sink hostEvents = (sid, eid, payload) -> { if (!destroyed) backend.pushHostEvent(sid, eid, payload); };
         this.insetsBridge = new NvWindowInsetsBridge(this, density, hostEvents);
         this.reducedMotionObserver = new NvReducedMotionObserver(context, mainHandler, reduced -> {
-            if (!destroyed) backend.setReducedMotion(reduced);
+            if (!destroyed) {
+                renderer.setReducedMotion(reduced);
+                backend.setReducedMotion(reduced);
+            }
         });
         backend.setFrameListener(new SurfaceBackend.FrameListener() {
             @Override public void onFrame(SceneReader scene, FrameHost host) {
