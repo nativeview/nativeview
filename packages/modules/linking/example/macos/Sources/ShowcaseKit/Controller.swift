@@ -135,8 +135,8 @@ public final class LinkingShowcaseController: ObservableObject {
         memoryHost.setWakeHandler(nil)
     }
 
-    private var activeHost: any LinkingProvider {
-        mode == .appleHost ? appleHost : memoryHost
+    private var client: LinkingClient {
+        LinkingClient(provider: mode == .appleHost ? appleHost : memoryHost, surface: activeSurface)
     }
 
     /// Switches between `AppleLinkingHost` (`NSWorkspace` / `UIApplication`) and `InMemoryLinkingHost`.
@@ -173,7 +173,7 @@ public final class LinkingShowcaseController: ObservableObject {
         }
 
         do {
-            let allowed = try activeHost.canOpenUrl(surface: activeSurface, url: raw)
+            let allowed = try client.canOpenUrl(raw)
             lastCanOpenResult = allowed
             lastError = nil
             lastOperation = allowed ? "canOpenUrl: Allowed" : "canOpenUrl: No handler"
@@ -209,7 +209,7 @@ public final class LinkingShowcaseController: ObservableObject {
         }
 
         do {
-            try activeHost.openUrl(surface: activeSurface, url: raw)
+            try client.openUrl(raw)
             openedCount += 1
             lastError = nil
             lastOperation = "Opened \(raw)"
@@ -309,7 +309,7 @@ public final class LinkingShowcaseController: ObservableObject {
     public func takeNextDeepLink() -> String? {
         validationError = nil
         do {
-            let next = try activeHost.takePendingUrl(surface: activeSurface)
+            let next = try client.takePendingUrl()
             lastError = nil
             if let next {
                 lastDrainedUrl = next
@@ -340,7 +340,7 @@ public final class LinkingShowcaseController: ObservableObject {
         var batch: [String] = []
         let limit = LinkingPolicyLimits.maxQueueDepth + 1
         do {
-            while batch.count < limit, let next = try activeHost.takePendingUrl(surface: activeSurface) {
+            while batch.count < limit, let next = try client.takePendingUrl() {
                 batch.append(next)
             }
             lastError = nil

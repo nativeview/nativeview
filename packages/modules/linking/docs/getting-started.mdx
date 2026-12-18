@@ -1,21 +1,74 @@
 ---
 title: "Getting Started"
-description: "Install nativeview-linking, open external URLs, drain incoming deep links, enforce URL validation policies, attach nv.link tables, and handle errors."
+description: "Add the Linking module to your project, open external URLs, drain incoming deep links across all 6 SDK languages, enforce URL validation policies, and handle errors."
 order: 1
 ---
 
 # Getting Started
 
-This guide covers adding `nativeview-linking`, opening external URLs, draining incoming deep links, validating URLs, attaching declarative `nv.link` tables, and handling error statuses.
+This guide covers adding Linking to your project, opening external URLs, draining incoming deep links across all 6 SDK languages, validating URLs, and handling error statuses.
 
-## Installation
+## Adding the Dependency
 
-Add `nativeview-linking` to your crate's `Cargo.toml`:
+Add the Linking package to your project:
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
 [dependencies]
 nativeview-linking = "0.1"
+
+# In a standalone native host binary (macOS, iOS, Windows, Linux):
+[dependencies]
+nativeview-linking = { version = "0.1", features = ["native"] }
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/linking"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewLinkingApple", package: "linking"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/linking/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-linking-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_linking_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/linking)
+target_link_libraries(my_app PRIVATE nv_mod_linking)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/linking": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 ### Feature Flags
 
@@ -29,6 +82,44 @@ nativeview-linking = "0.1"
 </Callout>
 
 On Web (`wasm32`), hosts add `nativeview-linking-web` for `WebLinking`, `web_linking_host_ops`, and `LinkWebSystem` (`install_linking_web`).
+
+</LangOnly>
+
+## Quick Start
+
+Probe whether a URL can be opened, launch an external URL, and drain any queued launch or incoming deep link:
+
+<LangTabs>
+
+```rust
+use nativeview_linking::{LinkingBackend, MemoryLinking};
+
+let linking = MemoryLinking::new();
+linking.enqueue_launch_url("nvdemo://welcome")?;
+
+let can_open = linking.can_open_url("https://nativeview.dev/docs")?;
+linking.open_url("https://nativeview.dev/docs")?;
+let pending = linking.take_pending_url()?;
+```
+
+```swift file=../examples/swift/Sources/LinkingSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 ## Opening External URLs
 
@@ -187,15 +278,17 @@ assert_eq!(payload.mime, "text/uri-list");
 assert_eq!(payload.uris, vec!["https://nativeview.org/docs"]);
 ```
 
+</LangOnly>
+
 ## Error and Status Handling
 
-`LinkingBackend` methods return `Result<T, NvModStatus>`, while validation and local queue helpers (`validate_linking_url`, `MemoryLinking::enqueue_url`, `decode_linking_event`) return `Result<T, ServiceError>`.
+All platforms report failures with the shared status codes below:
 
-| Status / Error | When It Happens | How to Handle |
+| Status | When It Happens | How to Handle |
 | :--- | :--- | :--- |
-| `NvModStatus::InvalidArg` / `ServiceError::InvalidArg` | Empty URL, exceeds 8 KiB (`MAX_URL_BYTES`), contains whitespace/control bytes, invalid RFC 3986 scheme, missing `http(s)` authority, or blocked scheme on Apple/Linux/Android/Web | Validate user-supplied URLs with `validate_linking_url` or `validate_external_link_url` before calling `open_url` |
-| `NvModStatus::PermissionDenied` | Blocked dangerous scheme or backslash path on Windows (`nv_linking_win_is_safe_open_url`), or Android `SecurityException` | Treat as disallowed by security policy; do not retry |
-| `NvModStatus::Unsupported` | No handler registered (`MemoryLinking` scheme miss, Android `ActivityNotFoundException`), `window.open` unavailable on Web, `xdg-open` missing on non-GIO Linux, or unbound Dart adapter | Probe with `can_open_url` first or show a copy-link fallback |
-| `NvModStatus::IoError` | OS launch call failed (`NSWorkspace` has no app or `openURL:` returned false on macOS, `ShellExecuteW <= 32` on Windows, GIO/`xdg-open` exited non-zero on Linux) | Surface a non-fatal error banner or offer to copy the URL |
-| `NvModStatus::InternalError` | Unexpected OS exception or memory allocation failure | Log and recover without crashing |
-| `ServiceError::Codec` | `decode_linking_event` received an unknown event ID or non-empty payload on `EVENT_URL_RECEIVED` | Ignore malformed host push frames and log |
+| `InvalidArg` | Empty URL, exceeds 8 KiB, contains whitespace/control bytes, invalid RFC 3986 scheme, missing `http(s)` authority, or blocked scheme | Validate user-supplied URLs before calling `openUrl` |
+| `PermissionDenied` | Blocked dangerous scheme or backslash path on Windows, or Android `SecurityException` | Treat as disallowed by security policy; do not retry |
+| `Unsupported` | No handler registered, `window.open` unavailable on Web, `xdg-open` missing on non-GIO Linux, unbound Dart adapter, or App Clip overlay outside an iOS App Clip | Probe with `canOpenUrl` first or show a copy-link fallback |
+| `IoError` | OS launch call failed (`NSWorkspace`, `ShellExecuteW`, GIO/`xdg-open`) | Surface a non-fatal error banner or offer to copy the URL |
+| `InternalError` | Unexpected OS exception or memory allocation failure | Log and recover without crashing |
+| `Codec` | Malformed wire reply or non-empty payload on `url_received` | Ignore malformed host push frames and log |

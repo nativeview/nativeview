@@ -17,7 +17,6 @@ desktop-menu
 filesystem
 gpu-canvas
 http
-linking
 media-picker
 notifications
 secure-store

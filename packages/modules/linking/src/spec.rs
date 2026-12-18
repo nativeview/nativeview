@@ -31,13 +31,13 @@ pub mod ffi {
         /// to every surface (a broadcast entry is claimed by whichever surface drains it first).
         fn take_pending_url(&self) -> Result<Option<String>, NvModStatus>;
         /// Reports whether the host process is running as an iOS App Clip (`NSAppClip` in `Info.plist`).
-        /// Always returns `Ok(false)` on non-iOS platforms.
+        /// Always returns `false` on non-iOS platforms.
         fn is_app_clip(&self) -> Result<bool, NvModStatus>;
         /// Presents the iOS StoreKit App Clip overlay (`SKOverlay`) prompting the user to install
-        /// the full app. Returns `Err(NvModStatus::Unsupported)` on non-iOS platforms or outside an App Clip.
+        /// the full app. Fails with `Unsupported` on non-iOS platforms or outside an App Clip.
         fn present_app_clip_overlay(&self, position: AppClipOverlayPosition) -> Result<(), NvModStatus>;
         /// Dismisses any currently presented iOS StoreKit App Clip overlay (`SKOverlay`).
-        /// Returns `Err(NvModStatus::Unsupported)` on non-iOS platforms or outside an App Clip.
+        /// Fails with `Unsupported` on non-iOS platforms or outside an App Clip.
         fn dismiss_app_clip_overlay(&self) -> Result<(), NvModStatus>;
         /// Payload-free wake-up broadcast to every surface: a deep link was queued; each surface drains
         /// `take_pending_url()` (its own targeted and the broadcast entries).

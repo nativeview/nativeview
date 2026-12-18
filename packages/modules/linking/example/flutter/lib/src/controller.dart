@@ -63,6 +63,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
           ? _inMemoryAdapter
           : const UnsupportedLinkingAdapter(),
     );
+    _client = _host.toClient(surfaceId: activeSurfaceId);
     if (initialUrl != null && initialUrl.isNotEmpty) {
       simulateInitialUrl(initialUrl);
     }
@@ -78,6 +79,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
 
   final InMemoryLinkingAdapter _inMemoryAdapter;
   late final WebLinkingHost _host;
+  late final LinkingClient _client;
 
   LinkingDriverMode _driverMode;
   int _targetSurfaceId = 0;
@@ -150,7 +152,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
   void checkCanOpenUrl(String raw) {
     _lastCanOpenUrl = raw;
     try {
-      final allowed = _host.canOpenUrl(raw);
+      final allowed = _client.canOpenUrl(raw);
       _lastCanOpenResult = allowed;
       _lastError = null;
       _lastOperation = allowed ? 'canOpenUrl: Allowed' : 'canOpenUrl: Denied';
@@ -176,7 +178,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
   /// Invokes [WebLinkingHost.openUrl] for [raw], enforcing dangerous-scheme and contract validation.
   void openUrl(String raw) {
     try {
-      _host.openUrl(raw);
+      _client.openUrl(raw);
       _openedCount += 1;
       _lastError = null;
       _lastOperation = 'Opened $raw';
@@ -258,7 +260,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
 
   /// Drains one queued deep link for the active surface via [WebLinkingHost.takePendingUrl].
   String? takeNextDeepLink() {
-    final next = _host.takePendingUrl(activeSurfaceId);
+    final next = _client.takePendingUrl();
     _lastError = null;
     if (next != null) {
       _lastDrainedUrl = next;
@@ -281,7 +283,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
     final batch = <String>[];
     final cap = NvDeepLinkPolicy.maxPendingUrls + 1;
     while (batch.length < cap) {
-      final next = _host.takePendingUrl(activeSurfaceId);
+      final next = _client.takePendingUrl();
       if (next == null) break;
       batch.add(next);
     }

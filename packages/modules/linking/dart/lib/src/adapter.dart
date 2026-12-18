@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'linking_hybrid_types.generated.dart';
 import 'nv_deep_link_policy.generated.dart';
 
 /// Schemes refused by [validateLinkingUrl] when `denyDangerousSchemes` is enabled.
@@ -269,4 +270,67 @@ final class WebLinkingHost {
 
   /// Drains every queued `(targetSurfaceId, url)` entry in FIFO order and clears the queue.
   List<(int, String)> drainAllPending() => _queue.drainAll();
+}
+
+/// Opt-in recording adapter for headless tests and standalone examples (never a default fallback).
+final class RecordingLinkingAdapter implements LinkingPlatformAdapter {
+  RecordingLinkingAdapter({Set<String>? supportedSchemes})
+      : supportedSchemes = supportedSchemes ?? <String>{'https', 'http', 'mailto', 'tel', 'nvdemo', 'myapp'};
+
+  final Set<String> supportedSchemes;
+  final List<String> openedUrls = <String>[];
+
+  @override
+  void openUrl(Uri uri) {
+    if (!canOpenUrl(uri)) {
+      throw DirectException(ModStatus.unsupported.code, 'no handler for ${uri.scheme}:');
+    }
+    openedUrls.add(uri.toString());
+  }
+
+  @override
+  bool canOpenUrl(Uri uri) => supportedSchemes.contains(uri.scheme.toLowerCase());
+}
+
+final class _WebLinkingHostLocalProvider implements LinkingLocalProvider {
+  _WebLinkingHostLocalProvider(this._host, this._surfaceId);
+  final WebLinkingHost _host;
+  final int _surfaceId;
+
+  @override
+  void openUrl(String url) => _host.openUrl(url);
+
+  @override
+  bool canOpenUrl(String url) => _host.canOpenUrl(url);
+
+  @override
+  String? takePendingUrl() => _host.takePendingUrl(_surfaceId);
+
+  @override
+  bool isAppClip() => false;
+
+  @override
+  void presentAppClipOverlay(AppClipOverlayPosition position) {
+    throw DirectException(ModStatus.unsupported.code, 'App Clip overlay is only supported on iOS');
+  }
+
+  @override
+  void dismissAppClipOverlay() {
+    throw DirectException(ModStatus.unsupported.code, 'App Clip overlay is only supported on iOS');
+  }
+}
+
+/// Adapts a pure-Dart/Flutter [WebLinkingHost] into a zero-FFI [LinkingClient].
+extension WebLinkingHostClientExt on WebLinkingHost {
+  /// Returns an in-process [LinkingClient] backed by this host (web-safe, zero FFI hop).
+  LinkingClient toClient({int surfaceId = 0, NvServiceTransport? events}) =>
+      LinkingClient.inProcess(_WebLinkingHostLocalProvider(this, surfaceId), events: events);
+
+  /// Registers this host as the default in-process provider for `LinkingClient()`.
+  void registerDefault({int surfaceId = 0}) {
+    NvServiceRegistry.registerProvider(
+      LinkingDirectConstants.serviceId,
+      _WebLinkingHostLocalProvider(this, surfaceId),
+    );
+  }
 }

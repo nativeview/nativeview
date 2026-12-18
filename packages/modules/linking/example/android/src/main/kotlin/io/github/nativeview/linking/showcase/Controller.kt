@@ -1,6 +1,8 @@
 package io.github.nativeview.linking.showcase
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.LinkingClient
+import io.github.nativeview.linking.AndroidLinkingHost
 import io.github.nativeview.linking.LinkingNative
 import io.github.nativeview.linking.UrlValidator
 import io.github.nativeview.showcase.BoundedLog
@@ -42,8 +44,10 @@ enum class ValidationProbe(val label: String) {
  * [UrlValidator] caps generated from `DEEP_LINK_POLICY`.
  */
 class ShowcaseController(
-    private val opener: LinkingNative.Opener,
+    opener: LinkingNative.Opener,
 ) {
+    private val host = AndroidLinkingHost(opener)
+    private val client = LinkingClient(host)
     private val _inboundHistory = ArrayDeque<String>()
     private val log = BoundedLog<LogEntry>(MAX_LOG_ENTRIES)
 
@@ -85,8 +89,8 @@ class ShowcaseController(
     fun checkCanOpen(raw: String): Boolean {
         lastCanOpenUrl = raw
         return try {
+            val allowed = client.canOpenUrl(raw)
             val validated = UrlValidator.validateOutgoingUrl(raw, false)
-            val allowed = !UrlValidator.isDangerousOutgoingUrl(validated) && opener.canOpen(validated) == 1
             lastCanOpenResult = allowed
             lastError = null
             lastOperation = if (allowed) "canOpen: Allowed" else "canOpen: Denied"
@@ -104,21 +108,19 @@ class ShowcaseController(
     fun openUrl(raw: String): Int {
         return try {
             val validated = UrlValidator.validateOutgoingUrl(raw, true)
-            val status = opener.open(validated)
-            if (status == WireCodec.ModStatus.OK.code) {
-                openedCount += 1
-                lastError = null
-                lastOperation = "Opened $validated"
-                log.record("open", validated, "OK")
-            } else {
-                lastError = "open failed: status=$status"
-                lastOperation = "open Failed ($status)"
-                log.record("open", "$validated -> status=$status", "ERR($status)")
-            }
-            status
+            client.openUrl(raw)
+            openedCount += 1
+            lastError = null
+            lastOperation = "Opened $validated"
+            log.record("open", validated, "OK")
+            WireCodec.ModStatus.OK.code
         } catch (e: WireCodec.DirectException) {
             lastError = "status=${e.statusCode()} (${e.message})"
-            lastOperation = "open Rejected"
+            lastOperation = if (e.statusCode() == WireCodec.ModStatus.INVALID_ARG.code) {
+                "open Rejected"
+            } else {
+                "open Failed (${e.statusCode()})"
+            }
             log.record("open", "$raw -> status=${e.statusCode()}", "REJECTED")
             e.statusCode()
         }

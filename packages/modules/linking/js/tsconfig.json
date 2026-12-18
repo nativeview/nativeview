@@ -20,13 +20,16 @@
     "paths": {
       "@nativeview/host": [
         "./node_modules/@nativeview/host/dist/index.d.ts",
-        "../../../core/host-ts/dist/index.d.ts"
+        "../../../core/host-ts/dist/index.d.ts",
+        "../../../core/host-ts/src/index.ts"
       ]
     }
   },
   "include": [
     "index.ts",
     "web.ts",
+    "test/*.ts",
+    "../../../core/host-ts/test/node.d.ts",
     "../ts/nv_linking_tables.generated.ts",
     "../web/ts/linking_hybrid.generated.ts",
     "../web/js/host.js"

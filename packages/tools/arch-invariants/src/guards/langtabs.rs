@@ -24,7 +24,6 @@ const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[
     "app-scene",
     "desktop-menu",
     "filesystem",
-    "linking",
     "media-picker",
     "notifications",
     "secure-store",
