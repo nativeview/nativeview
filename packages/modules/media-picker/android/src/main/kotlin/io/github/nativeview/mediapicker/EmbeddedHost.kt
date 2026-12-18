@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import io.github.nativeview.hybrid.NvMediaPickerPolicy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -131,7 +132,11 @@ class EmbeddedPhotoPickerRegistry(
     fun notifyUrisGranted(pickerId: Int, uris: List<Uri>) {
         val state = sessions[pickerId] ?: return
         synchronized(state.selectedUris) {
-            val cap = if (state.config.maxSelection > 0) state.config.maxSelection else 100
+            val cap = if (state.config.maxSelection > 0) {
+                state.config.maxSelection
+            } else {
+                NvMediaPickerPolicy.MEDIA_PICKER_MAX_SELECTION
+            }
             for (u in uris) {
                 if (state.selectedUris.size >= cap) break
                 state.selectedUris.add(u)

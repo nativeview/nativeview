@@ -3,6 +3,8 @@
 
 #import "nv/media_picker/apple/impl.h"
 
+#include <nv/media_picker/nv_media_picker_policy.generated.h>
+
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 
@@ -20,6 +22,12 @@ typedef struct NvMediaPickerEventCallbacksSnapshot {
   NvMediaPickerErrorCallback on_error;
   void* user_data;
 } NvMediaPickerEventCallbacksSnapshot;
+
+/* The effective selection cap: `max_selection`, or `NV_MEDIA_PICKER_MAX_SELECTION` for `0`
+ * ("up to the policy cap"), so no native picker is ever left unbounded. */
+static inline uint32_t nv_mp_selection_cap(uint32_t max_selection) {
+  return max_selection > 0u ? max_selection : (uint32_t)NV_MEDIA_PICKER_MAX_SELECTION;
+}
 
 NvMediaPickerEventCallbacksSnapshot nv_mp_snapshot_callbacks(void);
 void nv_mp_probe_image_dims(NSURL* url, uint32_t* out_w, uint32_t* out_h);

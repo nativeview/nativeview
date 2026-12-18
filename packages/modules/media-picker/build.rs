@@ -12,9 +12,10 @@ fn main() {
             "apple/Sources/NativeViewMediaPickerAppleCore/ios.m",
             "apple/Sources/NativeViewMediaPickerAppleCore/macos.m",
         ],
-        extra_includes: &[std::path::Path::new(
-            "apple/Sources/NativeViewMediaPickerAppleCore",
-        )],
+        extra_includes: &[
+            std::path::Path::new("apple/Sources/NativeViewMediaPickerAppleCore"),
+            std::path::Path::new("cxx/include"),
+        ],
         defines: &[("NV_MEDIA_PICKER_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_media_picker_apple_core",
         frameworks: &["Foundation", "ImageIO", "UniformTypeIdentifiers"],

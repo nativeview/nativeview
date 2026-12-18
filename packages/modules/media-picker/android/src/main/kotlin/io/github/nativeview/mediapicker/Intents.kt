@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import io.github.nativeview.hybrid.NvMediaPickerPolicy
 
 /**
  * Pure Android SDK intent builders and metadata readers for zero-permission Tier 1
@@ -55,11 +56,9 @@ object MediaPickerIntents {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Intent(MediaStore.ACTION_PICK_IMAGES).apply {
                 if (mime != "*/*") type = mime
-                val limit = if (maxSelection == 0) {
-                    MediaStore.getPickImagesMaxLimit().coerceAtMost(100)
-                } else {
-                    maxSelection.coerceIn(1, MediaStore.getPickImagesMaxLimit().coerceAtMost(100))
-                }
+                val cap = MediaStore.getPickImagesMaxLimit()
+                    .coerceAtMost(NvMediaPickerPolicy.MEDIA_PICKER_MAX_SELECTION)
+                val limit = if (maxSelection == 0) cap else maxSelection.coerceIn(1, cap)
                 if (limit > 1) {
                     putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
                 }

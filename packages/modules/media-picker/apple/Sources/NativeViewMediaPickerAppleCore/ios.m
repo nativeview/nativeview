@@ -250,7 +250,7 @@ void nv_media_picker_apple_pick_media(
     if (!g_active_delegates) g_active_delegates = [NSMutableSet set];
     PHPickerConfiguration* cfg = [[PHPickerConfiguration alloc] init];
     cfg.filter = nv_mp_filter_from_u8(filter);
-    cfg.selectionLimit = (NSInteger)maxSel;
+    cfg.selectionLimit = (NSInteger)nv_mp_selection_cap(maxSel);
     cfg.selection = ordered ? PHPickerConfigurationSelectionOrdered : PHPickerConfigurationSelectionDefault;
     if (preselected.count > 0) cfg.preselectedAssetIdentifiers = preselected;
 
@@ -334,7 +334,7 @@ uint32_t nv_media_picker_apple_open_embedded(
       if (!g_embedded_sessions) g_embedded_sessions = [NSMutableDictionary dictionary];
       PHPickerConfiguration* cfg = [[PHPickerConfiguration alloc] init];
       cfg.filter = nv_mp_filter_from_u8(opts->filter);
-      cfg.selectionLimit = (NSInteger)opts->max_selection;
+      cfg.selectionLimit = (NSInteger)nv_mp_selection_cap(opts->max_selection);
       if (opts->continuous_selection) {
         cfg.selection = opts->ordered_selection
                             ? PHPickerConfigurationSelectionContinuousAndOrdered
@@ -387,7 +387,7 @@ int32_t nv_media_picker_apple_update_embedded(
       NvIosEmbeddedSession* session = g_embedded_sessions[@(picker_id)];
       if (!session) return;
       PHPickerUpdateConfiguration* upd = [[PHPickerUpdateConfiguration alloc] init];
-      upd.selectionLimit = (NSInteger)opts->max_selection;
+      upd.selectionLimit = (NSInteger)nv_mp_selection_cap(opts->max_selection);
       upd.edgesWithoutContentMargins = NSDirectionalRectEdgeAll;
       [session.controller updatePickerUsingConfiguration:upd];
       st = NV_MP_STATUS_OK;

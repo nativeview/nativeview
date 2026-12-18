@@ -21,6 +21,9 @@ let package = Package(
         .target(
             name: "NativeViewMediaPickerAppleCore",
             path: "apple/Sources/NativeViewMediaPickerAppleCore",
+            cSettings: [
+                .headerSearchPath("../../../cxx/include"),
+            ],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("ImageIO"),

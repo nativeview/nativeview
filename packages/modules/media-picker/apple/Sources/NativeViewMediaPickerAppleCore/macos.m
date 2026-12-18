@@ -43,7 +43,7 @@ void nv_media_picker_apple_pick_media(
         return;
       }
       NSArray<NSURL*>* urls = panel.URLs;
-      size_t limit = (maxSel > 0u && maxSel < urls.count) ? (size_t)maxSel : (size_t)urls.count;
+      size_t limit = MIN((size_t)nv_mp_selection_cap(maxSel), (size_t)urls.count);
       if (limit == 0) {
         cb(user_data, NV_MP_STATUS_OK, NULL, 0);
         return;

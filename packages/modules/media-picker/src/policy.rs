@@ -9,12 +9,9 @@ use crate::spec::{
 };
 
 nativeview_abi::nv_policy! {
-    /// Media picker selection limits and payload bounds (`nativeview_media_picker::policy`).
+    /// The selection cap every native picker host applies when `max_selection == 0` ("up to the
+    /// policy cap") and rejects above (`nativeview_media_picker::policy`).
     pub policy MEDIA_PICKER_POLICY = "media-picker" in PolicyHome::Module("media-picker"), consumers [
-        PolicyConsumer {
-            lang: PolicyLang::C,
-            path: "packages/modules/media-picker/cxx/include/",
-        },
         PolicyConsumer {
             lang: PolicyLang::C,
             path: "packages/modules/media-picker/apple/Sources/NativeViewMediaPickerAppleCore/",
@@ -24,21 +21,25 @@ nativeview_abi::nv_policy! {
             path: "packages/modules/media-picker/android/src/main/kotlin/",
         },
         PolicyConsumer {
-            lang: PolicyLang::Dart,
-            path: "packages/modules/media-picker/dart/lib/",
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/media-picker/web/js/",
         },
     ];
     /// Maximum selectable items in a single pick or embedded picker session.
     pub const MEDIA_PICKER_MAX_SELECTION: u32 = 100;
-    /// Maximum preselected or deselected asset IDs accepted in a single call.
-    pub const MEDIA_PICKER_MAX_ASSET_IDS: usize = 100;
-    /// Maximum UTF-8 byte length of a single picker asset identifier.
-    pub const MEDIA_PICKER_MAX_ASSET_ID_BYTES: usize = 512;
-    /// Maximum UTF-8 byte length of a returned file path or URI.
-    pub const MEDIA_PICKER_MAX_URI_BYTES: usize = 4 * 1024;
-    /// Maximum requested video capture duration in seconds (1 hour).
-    pub const MEDIA_PICKER_MAX_VIDEO_DURATION_SECS: u32 = 3600;
 }
+
+// Rust-side contract bounds: [`MediaPickerRules`] validates requests against them before any host
+// sees one, and no host reads them, so they are plain constants rather than generated host policy.
+
+/// Maximum preselected or deselected asset IDs accepted in a single call.
+pub const MEDIA_PICKER_MAX_ASSET_IDS: usize = 100;
+/// Maximum UTF-8 byte length of a single picker asset identifier.
+pub const MEDIA_PICKER_MAX_ASSET_ID_BYTES: usize = 512;
+/// Maximum UTF-8 byte length of a returned file path or URI.
+pub const MEDIA_PICKER_MAX_URI_BYTES: usize = 4 * 1024;
+/// Maximum requested video capture duration in seconds (1 hour).
+pub const MEDIA_PICKER_MAX_VIDEO_DURATION_SECS: u32 = 3600;
 
 /// Validates a list of picker asset IDs (count, non-empty, byte length, no control chars).
 #[inline]

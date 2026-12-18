@@ -9,13 +9,13 @@
  *   fires, with continuous selection/deselection and multi-surface isolation.
  */
 
+import { NvMediaPickerPolicy } from './nv_media_picker_policy.generated.js';
+
 export const MEDIA_PICKER_BIND_EVENT = 'nvmediapicker';
 export const MEDIA_PICKER_ID_ATTR = 'data-nv-media-picker-id';
 export const MEDIA_PICKER_INTERACTIVE_ATTR = 'data-nv-media-picker-interactive';
 export const MEDIA_PICKER_RADIUS_ATTR = 'data-nv-media-picker-radius';
 
-export const MEDIA_PICKER_MAX_SELECTION = 100;
-export const MEDIA_PICKER_MAX_VIDEO_DURATION_SECS = 3600;
 
 /** @enum {number} */
 export const MediaKind = Object.freeze({
@@ -60,6 +60,14 @@ function modError(code, message) {
   const err = new Error(message);
   /** @type {any} */ (err).code = code;
   return err;
+}
+
+/**
+ * The effective selection cap: `maxSelection`, or the policy cap for `0` ("up to the policy cap").
+ * @param {number} maxSelection
+ */
+export function selectionCap(maxSelection) {
+  return maxSelection > 0 ? maxSelection : NvMediaPickerPolicy.mediaPickerMaxSelection;
 }
 
 /** @param {number} filter */
@@ -253,10 +261,7 @@ export function createMediaPickerHost(env = {}) {
     if (!session || session.surface !== surface) {
       throw modError(5 /* NotFound */, 'embedded picker session not found');
     }
-    const cap =
-      session.options.max_selection > 0
-        ? session.options.max_selection
-        : MEDIA_PICKER_MAX_SELECTION;
+    const cap = selectionCap(session.options.max_selection);
     for (const file of files) {
       if (session.selected.length >= cap) break;
       const assetId = `web-${pickerId}-${nextAssetSeq++}`;
@@ -287,21 +292,18 @@ export function createMediaPickerHost(env = {}) {
     },
 
     async pickMedia(_surface, opts) {
-      if (opts.max_selection > MEDIA_PICKER_MAX_SELECTION) {
+      if (opts.max_selection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
         throw modError(2 /* InvalidArg */, 'max_selection exceeds policy cap');
       }
       const files = await launchFileInput({
         accept: filterToAccept(opts.filter),
         multiple: opts.max_selection !== 1,
       });
-      const limit = opts.max_selection > 0 ? opts.max_selection : MEDIA_PICKER_MAX_SELECTION;
+      const limit = selectionCap(opts.max_selection);
       return files.slice(0, limit).map((f) => fileToPickedMedia(f, `web-pick-${nextAssetSeq++}`, urlApi));
     },
 
     async captureMedia(_surface, opts) {
-      if (opts.max_video_duration_secs > MEDIA_PICKER_MAX_VIDEO_DURATION_SECS) {
-        throw modError(2 /* InvalidArg */, 'max_video_duration_secs exceeds policy cap');
-      }
       const files = await launchFileInput({
         accept: captureModeToAccept(opts.mode),
         multiple: false,
@@ -312,7 +314,7 @@ export function createMediaPickerHost(env = {}) {
     },
 
     openEmbedded(surface, opts) {
-      if (opts.max_selection > MEDIA_PICKER_MAX_SELECTION) {
+      if (opts.max_selection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
         throw modError(2 /* InvalidArg */, 'max_selection exceeds policy cap');
       }
       const id = nextPickerId++;
@@ -327,7 +329,7 @@ export function createMediaPickerHost(env = {}) {
     },
 
     updateEmbedded(surface, pickerId, opts) {
-      if (pickerId === 0 || opts.max_selection > MEDIA_PICKER_MAX_SELECTION) {
+      if (pickerId === 0 || opts.max_selection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
         throw modError(2 /* InvalidArg */, 'invalid update_embedded args');
       }
       const session = sessions.get(pickerId);
