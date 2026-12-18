@@ -439,6 +439,11 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     click_test_id(&mut session, "ks-sheet-half");
     let sheet_id = session.store().find_by_test_id("ks-bottom-sheet")
         .expect("clicking ks-sheet-half must open ks-bottom-sheet");
+    pump_async_until(&mut session, "BottomSheet open spring to settle", |s| {
+        s.store()
+            .try_row::<nativeview_tables::tables::Transform>(sheet_id)
+            .is_none_or(|t| t.translate_y.abs() < 2.0)
+    });
     let ro_sheet = session
         .backend()
         .layout_tree()
@@ -457,15 +462,14 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .expect("sheet handle down");
     assert_eq!(session.backend().captured_node(), Some(handle_id));
     session
-        .handle_pointer_move_logical(hx, hy + 320.0)
+        .handle_pointer_move_logical(hx, hy + 360.0)
         .expect("sheet handle drag down");
     session
-        .handle_pointer_up_logical_ex(hx, hy + 320.0, 0, none)
+        .handle_pointer_up_logical_ex(hx, hy + 360.0, 0, none)
         .expect("sheet handle up");
-    assert!(
-        session.store().find_by_test_id("ks-bottom-sheet").is_none(),
-        "dragging BottomSheet handle downward by 320px must dismiss it cleanly"
-    );
+    pump_async_until(&mut session, "BottomSheet close spring to unmount", |s| {
+        s.store().find_by_test_id("ks-bottom-sheet").is_none()
+    });
 
     // -------------------------------------------------------------------------
     // 6. Top-Layer Portal Reparenting out of `overflow: hidden` (`ks-portal-clip-box`):

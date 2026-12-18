@@ -210,8 +210,13 @@ export async function runOverlaysSection({
   await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet Half");
   await waitForCondition(
     cdp,
-    "BottomSheet open in :modal top layer",
-    () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')?.matches(":modal"))
+    "BottomSheet open and settled at bottom in :modal top layer",
+    () => {
+      const s = document.querySelector('[data-testid="ks-bottom-sheet"]');
+      if (!s || !s.matches(":modal")) return false;
+      const sr = s.getBoundingClientRect();
+      return Math.abs(sr.bottom - window.innerHeight) <= 8;
+    }
   );
   await capturePng(cdp, qaDir, "desktop-04f-bottomsheet-open");
   const sheetInfo = await evalJs(
@@ -274,6 +279,221 @@ export async function runOverlaysSection({
     "BottomSheet dismiss restored focus to ks-sheet-half",
     () => document.activeElement?.getAttribute("data-testid") === "ks-sheet-half"
   );
+  await waitForCondition(
+    cdp,
+    "SheetPresenter returned to idle after BottomSheet close",
+    () => {
+      const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+      return Boolean(p && getComputedStyle(p).transform === "none" && getComputedStyle(p).filter === "none");
+    }
+  );
+
+  // Edge-Anchored Sheets & Interactive Presenter: all 4 edges, stacked sheets, presenter scale/corners/dim/blur,
+  // horizontal drag-to-dismiss, Liquid Glass sheet, and prefers-reduced-motion.
+  const readPresenter = `(() => {
+    const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+    const cs = p ? getComputedStyle(p) : null;
+    let scale = 1;
+    if (cs && cs.transform && cs.transform !== 'none') {
+      const m = cs.transform.match(/matrix\\(([^,]+)/);
+      if (m) scale = parseFloat(m[1]);
+    }
+    return {
+      transform: cs?.transform ?? 'missing',
+      scale,
+      radius: cs ? parseFloat(cs.borderTopLeftRadius) : 0,
+      filter: cs?.filter ?? 'none',
+    };
+  })()`;
+
+  // 1. Bottom edge + Card Scale presenter + stacked nested Trailing sheet + scrim tap dismiss.
+  await clickElement(cdp, findByTestId("ks-edge-sheet-bottom"), "Open Edge Sheet (Bottom)");
+  await waitForCondition(
+    cdp,
+    "Edge Sheet (Bottom) settled with presenter scale + corners",
+    () => {
+      const s = document.querySelector('[data-testid="ks-edge-sheet"]');
+      const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+      if (!s || !s.matches(":modal") || !p) return false;
+      const sr = s.getBoundingClientRect();
+      const cs = getComputedStyle(p);
+      const m = cs.transform.match(/matrix\(([^,]+)/);
+      const scale = m ? parseFloat(m[1]) : 1;
+      return Math.abs(sr.bottom - window.innerHeight) <= 8 && scale < 0.96 && parseFloat(cs.borderTopLeftRadius) >= 12;
+    }
+  );
+  const bottomPres = await evalJs(cdp, readPresenter);
+  await capturePng(cdp, qaDir, "desktop-04i-edge-sheet-bottom-presenter");
+
+  // Stack a nested Trailing sheet and verify compounded presenter scale.
+  await clickElement(cdp, findByTestId("ks-edge-sheet-stack-btn"), "Open Stacked Nested Sheet");
+  await waitForCondition(
+    cdp,
+    "Stacked Nested Sheet open and presenter scale compounded",
+    () => {
+      const n = document.querySelector('[data-testid="ks-edge-sheet-nested"]');
+      const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+      if (!n || !n.matches(":modal") || !p) return false;
+      const m = getComputedStyle(p).transform.match(/matrix\(([^,]+)/);
+      const scale = m ? parseFloat(m[1]) : 1;
+      return scale < bottomPres.scale - 0.015;
+    }
+  );
+  await capturePng(cdp, qaDir, "desktop-04j-edge-sheet-stacked");
+  await clickElement(cdp, findByTestId("ks-edge-sheet-nested-close"), "Close Stacked Nested Sheet");
+  await waitForCondition(
+    cdp,
+    "Stacked Nested Sheet closed cleanly",
+    () => !document.querySelector('[data-testid="ks-edge-sheet-nested"]')
+  );
+  // Scrim tap dismisses primary Bottom sheet and decays presenter back to idle.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 12, y: 12, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 12, y: 12, button: "left", clickCount: 1 });
+  await waitForCondition(
+    cdp,
+    "Edge Sheet (Bottom) closed on scrim tap",
+    () => !document.querySelector('[data-testid="ks-edge-sheet"]')
+  );
+  await waitForCondition(
+    cdp,
+    "Presenter decayed back to idle after scrim tap",
+    () => {
+      const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+      return Boolean(p && getComputedStyle(p).transform === "none");
+    }
+  );
+
+  // 2. Leading edge + Scale + Blur presenter + horizontal drag-to-dismiss.
+  await clickElement(cdp, findByTestId("ks-presenter-blur"), "Select Scale + Blur presenter preset");
+  await clickElement(cdp, findByTestId("ks-edge-sheet-leading"), "Open Edge Sheet (Leading)");
+  await waitForCondition(
+    cdp,
+    "Edge Sheet (Leading) settled with presenter scale + blur",
+    () => {
+      const s = document.querySelector('[data-testid="ks-edge-sheet"]');
+      const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+      if (!s || !s.matches(":modal") || !p) return false;
+      const sr = s.getBoundingClientRect();
+      const cs = getComputedStyle(p);
+      return Math.abs(sr.left) <= 8 && cs.filter.includes("blur(");
+    }
+  );
+  await capturePng(cdp, qaDir, "desktop-04k-edge-sheet-leading-blur");
+  const leadHandle = await evalJs(
+    cdp,
+    `(() => {
+      const h = document.querySelector('[data-testid="ks-edge-sheet-handle"]');
+      const hr = h.getBoundingClientRect();
+      return { hx: hr.left + hr.width / 2, hy: hr.top + hr.height / 2 };
+    })()`
+  );
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: leadHandle.hx, y: leadHandle.hy, button: "none" });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: leadHandle.hx, y: leadHandle.hy, button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 6; i++) {
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: leadHandle.hx - (i * 260) / 6,
+      y: leadHandle.hy,
+      button: "left",
+      buttons: 1,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: leadHandle.hx - 260,
+    y: leadHandle.hy,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  await waitForCondition(
+    cdp,
+    "Leading Edge Sheet dismissed via horizontal leftward drag",
+    () => !document.querySelector('[data-testid="ks-edge-sheet"]')
+  );
+
+  // 3. Top & Trailing edges + Escape close & focus restoration.
+  await clickElement(cdp, findByTestId("ks-presenter-card"), "Restore Card Scale presenter preset");
+  await clickElement(cdp, findByTestId("ks-edge-sheet-top"), "Open Edge Sheet (Top)");
+  await waitForCondition(
+    cdp,
+    "Edge Sheet (Top) settled flush at top edge",
+    () => {
+      const s = document.querySelector('[data-testid="ks-edge-sheet"]');
+      if (!s || !s.matches(":modal")) return false;
+      return Math.abs(s.getBoundingClientRect().top) <= 8;
+    }
+  );
+  await capturePng(cdp, qaDir, "desktop-04l-edge-sheet-top");
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Top Edge Sheet closed on Escape and restored focus",
+    () => !document.querySelector('[data-testid="ks-edge-sheet"]') && document.activeElement?.getAttribute("data-testid") === "ks-edge-sheet-top"
+  );
+
+  await clickElement(cdp, findByTestId("ks-edge-sheet-trailing"), "Open Edge Sheet (Trailing)");
+  await waitForCondition(
+    cdp,
+    "Edge Sheet (Trailing) settled flush at right edge",
+    () => {
+      const s = document.querySelector('[data-testid="ks-edge-sheet"]');
+      if (!s || !s.matches(":modal")) return false;
+      return Math.abs(s.getBoundingClientRect().right - window.innerWidth) <= 8;
+    }
+  );
+  await clickElement(cdp, findByTestId("ks-edge-sheet-close"), "Close Trailing Edge Sheet");
+  await waitForCondition(
+    cdp,
+    "Trailing Edge Sheet closed cleanly",
+    () => !document.querySelector('[data-testid="ks-edge-sheet"]')
+  );
+
+  // 4. Liquid Glass Edge Sheet (`SheetVariant::Glass`).
+  await clickElement(cdp, findByTestId("ks-edge-sheet-glass"), "Open Liquid Glass Edge Sheet");
+  await waitForCondition(
+    cdp,
+    "Liquid Glass Edge Sheet settled in :modal top layer",
+    () => {
+      const s = document.querySelector('[data-testid="ks-edge-sheet"]');
+      if (!s || !s.matches(":modal")) return false;
+      return Math.abs(s.getBoundingClientRect().bottom - window.innerHeight) <= 8;
+    }
+  );
+  await capturePng(cdp, qaDir, "desktop-04m-edge-sheet-glass");
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Liquid Glass Edge Sheet closed on Escape",
+    () => !document.querySelector('[data-testid="ks-edge-sheet"]')
+  );
+
+  // 5. prefers-reduced-motion: no presenter scale/blur motion nausea.
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  await clickElement(cdp, findByTestId("ks-edge-sheet-bottom"), "Open Edge Sheet under reduced motion");
+  await waitForCondition(
+    cdp,
+    "Reduced-motion Edge Sheet open without presenter scale or blur",
+    () => {
+      const s = document.querySelector('[data-testid="ks-edge-sheet"]');
+      const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
+      if (!s || !s.matches(":modal") || !p) return false;
+      const cs = getComputedStyle(p);
+      return cs.transform === "none" && cs.filter === "none";
+    }
+  );
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Reduced-motion Edge Sheet closed",
+    () => !document.querySelector('[data-testid="ks-edge-sheet"]')
+  );
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+  });
 
   // Top-Layer Portal Clip Escape: Popover + Modal Dialog declared inside `overflow: hidden` `ks-portal-clip-box`,
   // plus MANUAL Toast non-blocking behavior and shift-free modal scroll lock.

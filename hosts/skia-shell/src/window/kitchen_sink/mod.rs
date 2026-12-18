@@ -5,6 +5,7 @@
 
 mod dogfood;
 pub(super) mod e2e;
+mod edge_sheets;
 mod hover_card;
 mod markdown;
 mod motion;
