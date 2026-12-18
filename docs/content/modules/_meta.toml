@@ -27,7 +27,6 @@ canvas = { title = "Canvas" }
 gpu-canvas = { title = "GPU Canvas" }
 shader = { title = "Shader" }
 charts = { title = "Charts" }
-blur = { title = "Backdrop Blur" }
 adaptive-paint = { title = "Adaptive Paint" }
 
 sep_device = { type = "separator", title = "Device & OS" }
