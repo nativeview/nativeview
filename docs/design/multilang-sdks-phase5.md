@@ -261,7 +261,17 @@ Run **Wave 0** as a single shared-foundation slice before launching parallel mod
 
 ---
 
-## 6. Open Questions for the User
+## 6. Decisions (user, 2026-12-18)
+
+These override the matching parts of §3–§5 and apply to the 21 existing spec modules as well (no legacy path kept).
+
+1. **No central spec scanning: every spec crate generates its own bindings.** A crate with `src/spec.rs` (module or framework, wherever it lives) runs codegen from its own `build.rs` through one shared helper in `nativeview-codegen` (one call per `build.rs`, nothing copied per crate). The helper writes that crate's Swift/Kotlin/Dart/C++/TS bindings and API items into its own language leaves as gitignored `*.generated.*`, and deletes that crate's stale outputs. `discover_direct_specs`, the `packages/modules` entry in `OWNED_GENERATED_ROOTS`, and every other path-scanning registration of specs are removed. Central `cargo xtask codegen abi` keeps only core ABI outputs. Consumers that need all specs (docs API extraction, Android JNI CMake manifest, `[INV:langtabs-complete]`, module test discovery) read from cargo metadata (crates that depend on the helper or declare a spec in `[package.metadata.nativeview]`), not from directory globs. This replaces EXT-1's "scan framework too", and the framework crates stay where they are.
+2. **One native library per module, without duplication.** Each `impl = "rust"` crate ships its own library; nothing is bundled into a combined runtime. Module libraries link the shared `libnv_runtime` (dynamically where the platform allows; one copy per app) and register on its router, so no runtime, codec or transport code is duplicated per module. Measure and report per-module size overhead.
+3. **Tagged unions in Wave 0** (EXT-5 is no longer optional): `#[nv_hybrid_tagged_enum]` → Swift `enum` with associated values, Kotlin/Dart `sealed class`, C++ `std::variant`, TS discriminated union. No flat-struct or `ast_cbor` stand-ins.
+4. **Headless specs for charts and gestures as well:** `ChartsClient` (standalone SVG rendering, treemap layout) and a headless `GesturesClient` (pointer arbiter), in addition to the charts UI export in phase 6.
+5. **Automatic interface IDs everywhere:** deterministic XXH64 of the spec name. Remove every hand-written `interface_id` / service-ID constant from the existing specs, hosts and tests; consumers read IDs only from generated constants.
+
+## 7. Original open questions (answered in §6)
 
 1. **`packages/framework/*` discovery (`EXT-1`)**: Should `discover_direct_specs`, `module-sdk-tests.sh`, and `[INV:langtabs-complete]` expand to scan `packages/framework/*/src/spec.rs` in place (recommended — zero workspace import churn), or should the 7 callable framework crates (`vault`, `i18n`, `math`, `mdx`, `router`, `query`, `sync`) move under `packages/modules/`?
 2. **`impl = "rust"` native library packaging**: Today `impl = "rust"` modules are excluded from `NvAndroidDirectJni.generated.cmake` and expect separate per-module C exports (`nv_mod_*`). Should all `impl = "rust"` specs register on `RuntimeHostRouter` inside `libnv_runtime` (one shared native library + one combined WASM bundle for foreign apps, zero cdylib explosion, identical transport to `impl = "host"`), with optional direct-C linking only for opt-in ultra-low-latency users?
