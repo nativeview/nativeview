@@ -84,3 +84,52 @@ fn per_variant_value_tables_are_not_converters() {
         "arms computing values (not variants) are no enum converter: {violations:?}"
     );
 }
+
+#[test]
+fn view_to_owned_payload_tag_and_derived_forwarders_are_not_converters() {
+    let src = r#"
+        pub enum BoxShape { Rounded(f32), Squircle(f32), Circle }
+        pub enum BoxShapeView<'a> { Rounded(&'a f32), Squircle(&'a f32), Circle }
+        impl BoxShapeView<'_> {
+            pub fn to_owned(self) -> BoxShape {
+                match self {
+                    Self::Rounded(r) => BoxShape::Rounded(*r),
+                    Self::Squircle(r) => BoxShape::Squircle(*r),
+                    Self::Circle => BoxShape::Circle,
+                }
+            }
+        }
+        pub enum Filter { Blur(f32), Contrast(f32), Grayscale(f32) }
+        pub enum FilterKind { Blur, Contrast, Grayscale }
+        impl Filter {
+            pub const fn kind(&self) -> FilterKind {
+                match self {
+                    Self::Blur(_) => FilterKind::Blur,
+                    Self::Contrast(_) => FilterKind::Contrast,
+                    Self::Grayscale(_) => FilterKind::Grayscale,
+                }
+            }
+        }
+        pub trait BytePref { fn from_byte(b: u8) -> Self; }
+        pub enum ThemeMode { Light, Dark, System }
+        impl BytePref for ThemeMode {
+            fn from_byte(b: u8) -> Self { Self::from_u8(b) }
+        }
+        pub enum PlatformOs { MacOs, Windows, Linux, Ios, Android, Web }
+        pub enum PlatformKind { Desktop, Mobile, Web }
+        pub const fn from_os(os: PlatformOs) -> PlatformKind {
+            match os {
+                PlatformOs::MacOs | PlatformOs::Windows | PlatformOs::Linux => PlatformKind::Desktop,
+                PlatformOs::Ios | PlatformOs::Android => PlatformKind::Mobile,
+                PlatformOs::Web => PlatformKind::Web,
+            }
+        }
+    "#;
+    let ast = syn::parse_file(src).expect("valid");
+    let mut violations = Vec::new();
+    scan_duplicate_enums_and_converters(&[("packages/core/tables/src/lib.rs".into(), src, &ast)], &mut violations);
+    assert!(
+        violations.is_empty(),
+        "view->owned, payload->tag, derived forwarder, and or-pattern classification must not be flagged: {violations:?}"
+    );
+}

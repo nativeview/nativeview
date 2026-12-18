@@ -286,13 +286,23 @@ fn scan_converters_in_items(
                             impl_ty.as_deref(),
                             scope,
                             internal_enums,
+                            embedded_variant_types,
                             out,
                         );
                     }
                 }
             }
             Item::Fn(f) if !is_cfg_test_attr(&f.attrs) => {
-                check_converter_fn((rel, raw), &f.sig, &f.block, None, scope, internal_enums, out);
+                check_converter_fn(
+                    (rel, raw),
+                    &f.sig,
+                    &f.block,
+                    None,
+                    scope,
+                    internal_enums,
+                    embedded_variant_types,
+                    out,
+                );
             }
             _ => {}
         }
@@ -306,6 +316,7 @@ fn check_converter_fn(
     self_ty: Option<&str>,
     scope: &ImportScope,
     internal_enums: &BTreeSet<String>,
+    embedded_variant_types: &BTreeMap<String, BTreeSet<String>>,
     out: &mut Vec<Violation>,
 ) {
     let name = sig.ident.to_string();
@@ -355,8 +366,19 @@ fn check_converter_fn(
         ret_enums.insert(en);
     }
 
+    // Borrowed `*View` enum materializing its owned counterpart (`BoxShapeView::to_owned -> BoxShape`)
+    // is a zero-copy view conversion, not a redundant duplicate enum.
+    if name == "to_owned"
+        && takes_self
+        && self_ty
+            .and_then(|st| st.strip_suffix("View"))
+            .is_some_and(|owned| ret_enums.contains(owned))
+    {
+        return;
+    }
+
+    let total_args = param_tys.len() + usize::from(takes_self);
     let single_disc = param_tys.len() == 1 && is_discriminant_type(param_tys[0]);
-    let any_disc = param_tys.iter().any(|ty| is_discriminant_type(ty));
     let is_named_converter = name.starts_with("decode_")
         || name.starts_with("map_")
         || name.starts_with("convert_")
@@ -375,17 +397,29 @@ fn check_converter_fn(
     // `-> Self` only names an enum converter when `Self` is an internal enum: a struct's
     // `from_u32` (`ColorRgba`, packed word newtypes) unpacks bits, it decodes no discriminant.
     let self_is_internal_enum = self_ty.is_some_and(|st| internal_enums.contains(st));
+    let delegates_derived = delegates_to_derived_decoder(block);
     let is_redundant_disc = !takes_self
-        && ((single_disc && self_is_internal_enum && type_mentions_self(ok_ret) && is_self_disc_name)
-            || (!ret_enums.is_empty() && any_disc && is_named_converter)
-            || (!ret_enums.is_empty() && single_disc && body_has_compact_int_match(block, 3)));
+        && !delegates_derived
+        && single_disc
+        && ((self_is_internal_enum && type_mentions_self(ok_ret) && is_self_disc_name)
+            || (!ret_enums.is_empty() && is_named_converter)
+            || (!ret_enums.is_empty() && body_has_compact_int_match(block, 3)));
+
+    // Projecting a payload-carrying tagged union to its unit tag enum (`Filter::kind -> FilterKind`)
+    // or building a default payload from a unit tag (`FilterKind::identity -> Filter`) cannot be
+    // collapsed into a single enum.
+    let crosses_payload_unit = param_enums.len() == 1
+        && ret_enums.len() == 1
+        && (embedded_variant_types.contains_key(param_enums.iter().next().unwrap())
+            != embedded_variant_types.contains_key(ret_enums.iter().next().unwrap()));
 
     let distinct_e2e = !param_enums.is_empty()
         && !ret_enums.is_empty()
         && param_enums != ret_enums
-        && (is_named_converter
-            || (param_tys.len() + usize::from(takes_self) == 1
-                && body_has_enum_match(block, scope, self_ty, 3)));
+        && !crosses_payload_unit
+        && total_args == 1
+        && ((is_named_converter && !body_is_many_to_one_classification(block, scope, self_ty))
+            || body_has_enum_match(block, scope, self_ty, 3));
 
     if is_redundant_disc || distinct_e2e {
         let ln = sig.ident.span().start().line;
@@ -493,6 +527,56 @@ fn body_has_enum_match(
     };
     s.visit_block(block);
     s.found
+}
+
+/// Whether `block` is a single direct delegation to a derived `ReprEnum`/`WordEnum` decoder
+/// (e.g. `impl BytePref for T { fn from_byte(b: u8) -> Self { Self::from_u8(b) } }`).
+fn delegates_to_derived_decoder(block: &syn::Block) -> bool {
+    let [syn::Stmt::Expr(syn::Expr::Call(call), None)] = block.stmts.as_slice() else {
+        return false;
+    };
+    let syn::Expr::Path(p) = &*call.func else {
+        return false;
+    };
+    let Some(last) = p.path.segments.last() else {
+        return false;
+    };
+    matches!(
+        last.ident.to_string().as_str(),
+        "from_u8"
+            | "try_from_u8"
+            | "from_u16"
+            | "try_from_u16"
+            | "from_u32"
+            | "try_from_u32"
+            | "from_i32"
+            | "try_from_i32"
+            | "from_repr"
+            | "try_from_word"
+    )
+}
+
+/// Whether `block` is a single `match` that classifies multiple variants into fewer variants via
+/// or-patterns (e.g. `A | B => Group::One`) rather than a 1-to-1 enum mirror.
+fn body_is_many_to_one_classification(
+    block: &syn::Block,
+    scope: &ImportScope,
+    self_ty: Option<&str>,
+) -> bool {
+    let [syn::Stmt::Expr(syn::Expr::Match(m), None)] = block.stmts.as_slice() else {
+        return false;
+    };
+    let mut has_or_arm = false;
+    for arm in &m.arms {
+        if let PatternExpansion::Ok(pats) = extract_arm_patterns_checked(&arm.pat, scope, self_ty)
+            && pats.len() > 1
+            && pats.iter().any(|p| p.is_enum_variant)
+        {
+            has_or_arm = true;
+            break;
+        }
+    }
+    has_or_arm
 }
 
 /// Whether `expr` constructs an enum variant (`E::V`, `E::V(..)`, `E::V { .. }`, `Self::V`),
