@@ -507,17 +507,28 @@ EOF
   # 2. Module Dart client tests + examples (resolved in one isolated workspace pub get).
   if [ "${#client_caps[@]}" -gt 0 ] || [ "${#ex_caps[@]}" -gt 0 ]; then
     _msdk_ensure_runtime_lib || return 1
-    local ws_caps=() seen=" "
-    for cap in ${client_caps[@]+"${client_caps[@]}"} ${ex_caps[@]+"${ex_caps[@]}"}; do
+    local ws_caps=() seen=" " dep dep_cap
+    _msdk_dart_add_ws_cap() {
+      local c="$1" c_rel
       case "$seen" in
-        *" $cap "*) continue ;;
+        *" $c "*) return 0 ;;
       esac
-      seen="$seen$cap "
-      cap_rel="$(_msdk_cap_dir "$cap")" || continue
-      if [ -f "$MODULE_SDK_ROOT/$cap_rel/dart/pubspec.yaml" ]; then
-        _msdk_dart_stage_mod "$work" "$cap"
-        ws_caps+=("$cap")
-      fi
+      c_rel="$(_msdk_cap_dir "$c")" || return 0
+      [ -f "$MODULE_SDK_ROOT/$c_rel/dart/pubspec.yaml" ] || return 0
+      seen="$seen$c "
+      _msdk_dart_stage_mod "$work" "$c"
+      ws_caps+=("$c")
+      local d dc
+      while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        dc="${d#nativeview_}"
+        dc="${dc%_dart}"
+        dc="${dc//_/-}"
+        _msdk_dart_add_ws_cap "$dc"
+      done < <(_msdk_dart_sibling_deps "$MODULE_SDK_ROOT/$c_rel/dart/pubspec.yaml")
+    }
+    for cap in ${client_caps[@]+"${client_caps[@]}"} ${ex_caps[@]+"${ex_caps[@]}"}; do
+      _msdk_dart_add_ws_cap "$cap"
     done
     local ws_yaml="$work/pubspec.yaml"
     {
