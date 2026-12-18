@@ -30,6 +30,44 @@ inline constexpr size_t kMaxTrayIconFrames = NV_DM_MAX_TRAY_ICON_FRAMES;
 inline constexpr uint16_t kMinTrayIconScaleX100 = NV_DM_MIN_TRAY_ICON_SCALE_X100;
 inline constexpr uint16_t kMaxTrayIconScaleX100 = NV_DM_MAX_TRAY_ICON_SCALE_X100;
 
+/// Borrowed C views of `items` for the OS cores (valid while `items` lives).
+inline std::vector<NvDmCItemView> pack_item_views(const std::vector<nv::hybrid::MenuItemSpec>& items) {
+  std::vector<NvDmCItemView> out;
+  out.reserve(items.size());
+  for (const auto& s : items) {
+    out.push_back(NvDmCItemView{
+        .id = s.id,
+        .parent_id = s.parentId,
+        .kind = static_cast<uint8_t>(s.kind),
+        .role = static_cast<uint8_t>(s.role),
+        .enabled = static_cast<uint8_t>(s.enabled ? 1u : 0u),
+        .checked = static_cast<uint8_t>(s.checked ? 1u : 0u),
+        .radio_group = s.radioGroup,
+        .label = reinterpret_cast<const uint8_t*>(s.label.data()),
+        .label_len = s.label.size(),
+        .accelerator = reinterpret_cast<const uint8_t*>(s.accelerator.data()),
+        .accelerator_len = s.accelerator.size(),
+    });
+  }
+  return out;
+}
+
+/// Borrowed C views of `frames` for the OS cores (valid while `frames` lives).
+inline std::vector<NvDmCTrayFrameView> pack_frame_views(const std::vector<nv::hybrid::TrayIconFrame>& frames) {
+  std::vector<NvDmCTrayFrameView> out;
+  out.reserve(frames.size());
+  for (const auto& f : frames) {
+    out.push_back(NvDmCTrayFrameView{
+        .width = f.width,
+        .height = f.height,
+        .scale_x100 = f.scaleX100,
+        .rgba = f.rgba.data(),
+        .rgba_len = f.rgba.size(),
+    });
+  }
+  return out;
+}
+
 inline nv::hybrid::TrayAnchorRect tray_anchor_from_c(const NvDmCTrayAnchorRect& raw) noexcept {
   nv::hybrid::TrayAnchorRect out{};
   out.x = raw.x;

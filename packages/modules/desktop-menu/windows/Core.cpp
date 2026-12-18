@@ -19,46 +19,9 @@ using nv::hybrid::MenuItemPatch;
 using nv::hybrid::MenuItemSpec;
 using nv::hybrid::PredefinedMenuRole;
 using nv::hybrid::TrayAnchorRect;
-using nv::hybrid::TrayIconFrame;
 using nv::hybrid::TrayIconPatch;
 using nv::hybrid::TrayIconSpec;
 using nv::hybrid::TrayTrigger;
-
-std::vector<NvDmCItemView> pack_win_items(const std::vector<MenuItemSpec>& items) {
-  std::vector<NvDmCItemView> out;
-  out.reserve(items.size());
-  for (const auto& s : items) {
-    out.push_back(NvDmCItemView{
-        .id = s.id,
-        .parent_id = s.parentId,
-        .kind = static_cast<uint8_t>(s.kind),
-        .role = static_cast<uint8_t>(s.role),
-        .enabled = static_cast<uint8_t>(s.enabled ? 1u : 0u),
-        .checked = static_cast<uint8_t>(s.checked ? 1u : 0u),
-        .radio_group = s.radioGroup,
-        .label = reinterpret_cast<const uint8_t*>(s.label.data()),
-        .label_len = s.label.size(),
-        .accelerator = reinterpret_cast<const uint8_t*>(s.accelerator.data()),
-        .accelerator_len = s.accelerator.size(),
-    });
-  }
-  return out;
-}
-
-std::vector<NvDmCTrayFrameView> pack_win_frames(const std::vector<TrayIconFrame>& frames) {
-  std::vector<NvDmCTrayFrameView> out;
-  out.reserve(frames.size());
-  for (const auto& f : frames) {
-    out.push_back(NvDmCTrayFrameView{
-        .width = f.width,
-        .height = f.height,
-        .scale_x100 = f.scaleX100,
-        .rgba = f.rgba.data(),
-        .rgba_len = f.rgba.size(),
-    });
-  }
-  return out;
-}
 
 MenuItemSpec unpack_win_item(const NvDmCItemView& raw) {
   MenuItemSpec s{};
@@ -214,14 +177,14 @@ DesktopMenuCapabilities WinDesktopMenuHost::capabilities(NvSurfaceToken) {
 }
 
 void WinDesktopMenuHost::setAppMenu(NvSurfaceToken, const std::vector<MenuItemSpec>& items) {
-  const auto packed = pack_win_items(items);
+  const auto packed = pack_item_views(items);
   throw_if_win_err(nv_dm_win_set_app_menu(impl_->core, packed.data(), packed.size()),
                    "Windows uses per-window menu bars (set_window_menu)");
 }
 
 void WinDesktopMenuHost::setWindowMenu(NvSurfaceToken, uint32_t surfaceId,
                                        const std::vector<MenuItemSpec>& items) {
-  const auto packed = pack_win_items(items);
+  const auto packed = pack_item_views(items);
   throw_if_win_err(
       nv_dm_win_set_window_menu(impl_->core, surfaceId, packed.data(), packed.size()),
       "setWindowMenu failed");
@@ -243,7 +206,7 @@ void WinDesktopMenuHost::updateItem(NvSurfaceToken, const MenuItemPatch& patch) 
 }
 
 void WinDesktopMenuHost::showContextMenu(NvSurfaceToken surface, const ContextMenuRequest& req) {
-  const auto packed = pack_win_items(req.items);
+  const auto packed = pack_item_views(req.items);
   const NvDmWinContextMenuReq raw{
       .request_id = req.requestId,
       .target_surface_id = req.surfaceId,
@@ -258,8 +221,8 @@ void WinDesktopMenuHost::showContextMenu(NvSurfaceToken surface, const ContextMe
 }
 
 void WinDesktopMenuHost::setTrayIcon(NvSurfaceToken, const TrayIconSpec& spec) {
-  const auto packed_items = pack_win_items(spec.menuItems);
-  const auto packed_frames = pack_win_frames(spec.iconFrames);
+  const auto packed_items = pack_item_views(spec.menuItems);
+  const auto packed_frames = pack_frame_views(spec.iconFrames);
   const NvDmWinTraySpec raw{
       .tray_id = spec.trayId,
       .title = reinterpret_cast<const uint8_t*>(spec.title.data()),
