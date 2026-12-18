@@ -30,8 +30,8 @@ Status: in progress. Decision (user, 2026-12-18): option B. Every module's API c
 
 | # | Work | Exit check |
 | :--- | :--- | :--- |
-| 0 | Dart FFI suite green (stale `NvSceneView` mirror, typography kinds); codegen deletes `*.generated.*` files it no longer writes | All 5 `scripts/host-runtimes.sh` suites green |
-| 0b | Remove the Rust codegen target (decision 2) | codegen tests green, no `HybridTarget::Rust` |
+| 0 ✅ | Dart FFI suite green (generated `FieldSpec.resourceKind`, updated `NvSceneView` layout locks); codegen deletes `*.generated.*` files it no longer writes under its owned roots (`e1567b298d`, `ae4b7e14b2`) | All 5 `scripts/host-runtimes.sh` suites green |
+| 0b ✅ | Remove the Rust codegen target (decision 2); tests compile specs through the macro via `nativeview_test_support::Rustc::build_hybrid_spec_lib` (`1c6e00ea58`, `c919d6a8b7`, `7ccfde589b`) | no `HybridTarget::Rust` |
 | 1 | Runtime host-side invoke entry + completion, alloc-guarded, benchmarked | router tests + C++ caller test |
 | 2 | Unified caller-client emitter for 5 languages + Kotlin transports; pilot **clipboard** | per-language client tests against `MemoryHostServices`; live on iOS Sim, Android Emu, Web, Flutter, macOS |
 | 3 | Emitter-produced per-language `ApiIndex`, `/api` language switch, `<LangTabs>` include-from-example + check | docs-site screenshots in all 6 languages |
