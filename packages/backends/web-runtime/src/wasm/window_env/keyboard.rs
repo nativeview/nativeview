@@ -53,7 +53,7 @@ pub const fn event_sources(tier: BrowserKeyboardTier) -> &'static [(EnvEventSour
 
 #[cfg(test)]
 mod tests {
-    use nativeview_tables::document_head::InteractiveWidget;
+    use nativeview_abi::document_head::InteractiveWidget;
 
     use super::*;
 

@@ -281,7 +281,7 @@ pub fn web_main() {
 }
 "#;
 
-    let head_meta = nativeview_tables::document_head::DOCUMENT_HEAD_META.replace('\n', "\n  ");
+    let head_meta = nativeview_abi::document_head::DOCUMENT_HEAD_META.replace('\n', "\n  ");
     let index_html = format!(
         r#"<!doctype html>
 <html lang="en">

@@ -154,7 +154,7 @@ pub fn build_celestial_studio_html() -> String {
     let daytime_html = render_island_group("daytime", true, &daytime);
     let moon_html = render_island_group("moon", false, &moon);
 
-    let head_meta = nativeview_tables::document_head::DOCUMENT_HEAD_META;
+    let head_meta = nativeview_abi::document_head::DOCUMENT_HEAD_META;
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">

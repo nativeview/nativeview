@@ -10,7 +10,7 @@ use super::browser::{
     keyboard_insets_from_visual_viewport, keyboard_pan_to_undo,
 };
 use super::{KeyboardInsets, KeyboardMode};
-use crate::document_head::InteractiveWidget;
+use nativeview_abi::document_head::InteractiveWidget;
 
 /// How a browser reports the soft keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -17,7 +17,7 @@
 use core::fmt::{self, Write as _};
 use std::collections::BTreeSet;
 
-use nativeview_tables::document_head::DOCUMENT_HEAD_META;
+use nativeview_abi::document_head::DOCUMENT_HEAD_META;
 
 use crate::css::NV_BASE_RESET_CSS;
 use crate::html::{

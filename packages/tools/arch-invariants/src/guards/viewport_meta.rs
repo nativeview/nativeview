@@ -1,5 +1,5 @@
 //! [INV:canonical-viewport-meta]: every NV web page declares the same `<head>` metadata,
-//! single-sourced in `nativeview_tables::document_head`:
+//! single-sourced in `nativeview_abi::document_head`:
 //!
 //! - every tracked `.html` page with a `<meta name="viewport">` carries exactly
 //!   [`VIEWPORT_META_CONTENT`] and a `<meta name="color-scheme">` with
@@ -9,13 +9,13 @@
 
 use std::sync::LazyLock;
 
-use nativeview_tables::document_head::{COLOR_SCHEME_META_CONTENT, VIEWPORT_META_CONTENT};
+use nativeview_abi::document_head::{COLOR_SCHEME_META_CONTENT, VIEWPORT_META_CONTENT};
 use regex::Regex;
 
 use crate::{is_self_invariant_file, RepoIndex, Violation};
 
 /// The single home of the literal tags.
-const SOURCE_OF_TRUTH: &str = "packages/core/tables/src/document_head.rs";
+const SOURCE_OF_TRUTH: &str = "packages/core/abi/src/document_head/mod.rs";
 
 /// `<meta name="viewport|color-scheme" content="...">`, also with `\"` escapes inside Rust strings.
 static META: LazyLock<Regex> = LazyLock::new(|| {
@@ -44,7 +44,7 @@ pub fn check_html_page(rel: &str, content: &str) -> Vec<Violation> {
                     rel,
                     i + 1,
                     line.trim(),
-                    format!("`<meta name=\"{name}\">` must carry content=\"{want}\" (nativeview_tables::document_head)"),
+                    format!("`<meta name=\"{name}\">` must carry content=\"{want}\" (nativeview_abi::document_head)"),
                 ));
             }
         }
@@ -69,7 +69,7 @@ pub fn check_rust_source(rel: &str, content: &str) -> Vec<Violation> {
         .enumerate()
         .filter(|(_, line)| META.is_match(line))
         .map(|(i, line)| {
-            Violation::new(rel, i + 1, line.trim(), "spelled-out viewport/color-scheme meta tag: emit `nativeview_tables::document_head::DOCUMENT_HEAD_META`")
+            Violation::new(rel, i + 1, line.trim(), "spelled-out viewport/color-scheme meta tag: emit `nativeview_abi::document_head::DOCUMENT_HEAD_META`")
         })
         .collect()
 }
@@ -104,7 +104,7 @@ mod tests {
     fn canonical_pages_pass_in_both_tag_styles() {
         assert!(check_html_page("a.html", &canonical_page("")).is_empty());
         assert!(check_html_page("a.html", &canonical_page(" /")).is_empty());
-        assert!(check_html_page("a.html", nativeview_tables::document_head::DOCUMENT_HEAD_META).is_empty());
+        assert!(check_html_page("a.html", nativeview_abi::document_head::DOCUMENT_HEAD_META).is_empty());
         // Pages without a viewport (fragments, research notes) are not NV app pages.
         assert!(check_html_page("a.html", "<p>no head</p>").is_empty());
     }

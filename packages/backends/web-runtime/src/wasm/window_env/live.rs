@@ -8,7 +8,7 @@ use nativeview_abi::FrameId;
 use nativeview_backend_web::{web_caps, DomListenerGuard, WebCap, WebCaps};
 use nativeview_interop::SafeAreaInsets;
 use nativeview_abi::NvLayoutRect;
-use nativeview_tables::document_head::viewport_content_with;
+use nativeview_abi::document_head::viewport_content_with;
 use nativeview_tables::keyboard::{
     BrowserKeyboardTier, KeyboardInsets, KeyboardMode, KeyboardTracker, ViewportSample,
 };

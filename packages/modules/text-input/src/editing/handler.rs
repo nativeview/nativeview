@@ -14,7 +14,7 @@ use nativeview_layout::{
     TextMeasurer,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::a11y_action::char_index_to_byte_offset;
+use nativeview_abi::a11y_action::char_index_to_byte_offset;
 
 use crate::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
 

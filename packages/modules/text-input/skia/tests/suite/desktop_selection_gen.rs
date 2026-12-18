@@ -4,7 +4,7 @@
 
 use nativeview_abi::NodeId;
 use nativeview_backend_skia_desktop::DesktopSession;
-use nativeview_tables::a11y_action::{A11yAction, ResolvedA11yAction};
+use nativeview_abi::a11y_action::{A11yAction, ResolvedA11yAction};
 use nativeview_text_input::TextSelection;
 use nativeview_text_input_skia::TextInputSkiaSystem;
 use winit::event::Ime;

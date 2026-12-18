@@ -136,7 +136,7 @@ fn zero_python_sources_or_invocations() {
 #[test]
 fn web_pages_declare_the_canonical_viewport_and_color_scheme() {
     assert_no_violations(
-        "Every web page carries nativeview_tables::document_head's viewport and color-scheme meta",
+        "Every web page carries nativeview_abi::document_head's viewport and color-scheme meta",
         &viewport_meta_guard::check_canonical_viewport_meta(repo_index()),
     );
 }

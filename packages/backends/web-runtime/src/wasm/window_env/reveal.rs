@@ -6,7 +6,7 @@
 //! [`keyboard_reveal_limit`], the same one-axis step the layout scene uses for focus traversal.
 
 use nativeview_tables::keyboard::{keyboard_reveal_limit, KeyboardInsets};
-use nativeview_tables::reveal::reveal_delta;
+use nativeview_abi::reveal::reveal_delta;
 use wasm_bindgen::JsCast;
 
 use super::live::accepts_text;

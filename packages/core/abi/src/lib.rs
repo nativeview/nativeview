@@ -80,8 +80,10 @@
 
 extern crate self as nativeview_abi;
 
+pub mod a11y_action;
 pub mod appearance;
 pub mod bitflags;
+pub mod document_head;
 pub mod event;
 pub mod external_frame;
 pub mod ffi;
@@ -96,6 +98,7 @@ mod layout_asserts;
 pub mod memory_pressure;
 pub mod num;
 pub mod policy;
+pub mod reveal;
 pub mod runtime;
 pub mod schema;
 pub mod sink;
@@ -103,7 +106,9 @@ pub mod style_types;
 pub mod table;
 pub mod value;
 
+pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
 pub use appearance::{ColorScheme, ContrastLevel};
+pub use reveal::reveal_delta;
 pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
     DragFileHandle,

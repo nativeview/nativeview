@@ -19,7 +19,7 @@
 //! All `<style>` payloads go through `</style` breakout escaping.
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nativeview_tables::document_head::DOCUMENT_HEAD_META;
+use nativeview_abi::document_head::DOCUMENT_HEAD_META;
 use nativeview_tables::tables::core_realization_order;
 use nativeview_engine::{BackendError, NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;

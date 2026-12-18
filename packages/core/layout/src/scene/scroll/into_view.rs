@@ -3,7 +3,7 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::reveal::reveal_delta;
+use nativeview_abi::reveal::reveal_delta;
 use nativeview_tables::tables::Scroll;
 use nativeview_tables::transform::{Transform2D, affine_map_aabb};
 

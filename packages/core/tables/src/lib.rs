@@ -79,9 +79,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-pub mod a11y_action;
 pub mod client_hints;
-pub mod document_head;
 pub mod filter;
 pub mod container;
 pub mod font_settings;
@@ -90,7 +88,6 @@ pub mod keyboard;
 pub mod layout_ext;
 pub mod media;
 pub mod paint;
-pub mod reveal;
 pub mod semantics;
 pub use semantics::query as semantics_query;
 pub mod shape;

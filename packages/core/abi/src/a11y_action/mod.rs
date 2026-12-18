@@ -1,6 +1,6 @@
 //! Platform-independent semantic assistive-technology action types and text index conversion.
 
-use nativeview_abi::NodeId;
+use crate::NodeId;
 
 /// Converts a Unicode scalar (`char`) index within `text` to a valid UTF-8 byte offset clamped
 /// to `text.len()`.

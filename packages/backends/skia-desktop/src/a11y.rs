@@ -20,7 +20,7 @@ use super::session::{now_us, DesktopSession, ShellSkiaBackend};
 use super::window::DesktopWindowHost;
 use super::{DesktopApp, DesktopHostError};
 
-pub use nativeview_tables::a11y_action::{A11yAction, ResolvedA11yAction};
+pub use nativeview_abi::a11y_action::{A11yAction, ResolvedA11yAction};
 
 /// Outcome of delivering an asynchronous OS accessibility event to an [`A11yWindowAdapter`].
 #[derive(Debug, Clone, PartialEq)]
@@ -102,7 +102,7 @@ impl A11yWindowAdapter for NoopA11yAdapter {
     }
 }
 
-pub use nativeview_tables::a11y_action::char_index_to_byte_offset;
+pub use nativeview_abi::a11y_action::char_index_to_byte_offset;
 
 /// Returns `true` when `id` is live, attached to `NodeId::ROOT`, not inert under an open modal,
 /// not inside a closed overlay, not effectively `display: none` or `visibility: hidden`, and not

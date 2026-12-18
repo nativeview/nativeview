@@ -1,7 +1,7 @@
 use nativeview_abi::NvLayoutRect;
 
 use super::*;
-use crate::document_head::InteractiveWidget;
+use nativeview_abi::document_head::InteractiveWidget;
 
 #[test]
 fn effective_bottom_inset_prevents_double_padding_and_home_indicator_sum() {

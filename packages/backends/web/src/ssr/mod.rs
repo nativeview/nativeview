@@ -9,7 +9,7 @@ pub mod variants;
 
 use core::fmt::Write as _;
 
-use nativeview_tables::document_head::DOCUMENT_HEAD_META;
+use nativeview_abi::document_head::DOCUMENT_HEAD_META;
 use nativeview_tables::tables::{
     is_node_display_none, SharedTransition, HeroTransitionMode, SharedTransitionRole,
     TextContent, ViewTransitionNameScope,
