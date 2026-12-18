@@ -352,3 +352,153 @@ if(NOT TARGET nv_runtime)
     endif()
   endif()
 endif()
+
+# Shared dynamic runtime target (`nv::runtime_shared` -> `libnv_runtime.{dylib,so,dll}` built from
+# `nativeview-runtime-cdylib`). Linking host shells and per-module `impl = "rust"` libraries
+# dynamically against `nv::runtime_shared` keeps a single `DirectHostRegistry` and zero runtime
+# duplication per app.
+function(nv_ensure_runtime_shared)
+  if(TARGET nv_runtime_shared)
+    return()
+  endif()
+
+  get_filename_component(_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+  set(NV_RUNTIME_SHARED_PREBUILT_LIB "" CACHE FILEPATH "Optional prebuilt libnv_runtime shared library path")
+  set(NV_RUNTIME_SHARED_PREBUILT_IMPLIB "" CACHE FILEPATH "Optional prebuilt nv_runtime import library path (Windows)")
+
+  if(WIN32)
+    set(_lib_name "nv_runtime.dll")
+    if(MSVC)
+      set(_implib_name "nv_runtime.dll.lib")
+    else()
+      set(_implib_name "libnv_runtime.dll.a")
+    endif()
+  elseif(APPLE)
+    set(_lib_name "libnv_runtime.dylib")
+  else()
+    set(_lib_name "libnv_runtime.so")
+  endif()
+
+  set(_is_multiconfig FALSE)
+  set(_lib_path "")
+  set(_implib_path "")
+
+  if(NV_RUNTIME_SHARED_PREBUILT_LIB)
+    if(NOT EXISTS "${NV_RUNTIME_SHARED_PREBUILT_LIB}")
+      message(FATAL_ERROR "NvRuntime.cmake: NV_RUNTIME_SHARED_PREBUILT_LIB does not exist: '${NV_RUNTIME_SHARED_PREBUILT_LIB}'")
+    endif()
+    set(_lib_path "${NV_RUNTIME_SHARED_PREBUILT_LIB}")
+    if(WIN32)
+      set(_implib_path "${NV_RUNTIME_SHARED_PREBUILT_IMPLIB}")
+    endif()
+  else()
+    find_program(_cargo_bin cargo
+      HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
+
+    if(DEFINED ENV{CARGO_TARGET_DIR} AND NOT "$ENV{CARGO_TARGET_DIR}" STREQUAL "")
+      set(_target_dir "$ENV{CARGO_TARGET_DIR}")
+    else()
+      set(_target_dir "${_repo_root}/target")
+    endif()
+
+    set(_cargo_args build --locked -p nativeview-runtime-cdylib)
+    nv_resolve_cargo_target(_cargo_target "${NV_RUNTIME_CARGO_TARGET}")
+
+    set(_cargo_env)
+    if(_cargo_target)
+      list(APPEND _cargo_args --target "${_cargo_target}")
+      set(_target_prefix "${_target_dir}/${_cargo_target}")
+      nv_resolve_cargo_env("${_cargo_target}" _cargo_env)
+    else()
+      set(_target_prefix "${_target_dir}")
+    endif()
+
+    if(_cargo_env)
+      set(_cargo_cmd "${CMAKE_COMMAND}" -E env ${_cargo_env} "${_cargo_bin}")
+    else()
+      set(_cargo_cmd "${_cargo_bin}")
+    endif()
+
+    if("${NV_RUNTIME_PROFILE}" STREQUAL "" AND CMAKE_CONFIGURATION_TYPES)
+      set(_is_multiconfig TRUE)
+      set(_debug_path "${_target_prefix}/debug/${_lib_name}")
+      set(_release_path "${_target_prefix}/release/${_lib_name}")
+      set(_byproducts "${_debug_path}" "${_release_path}")
+      if(WIN32)
+        set(_debug_implib "${_target_prefix}/debug/${_implib_name}")
+        set(_release_implib "${_target_prefix}/release/${_implib_name}")
+        list(APPEND _byproducts "${_debug_implib}" "${_release_implib}")
+      endif()
+      set(_mc_args ${_cargo_args} $<$<NOT:$<CONFIG:Debug>>:--release>)
+      add_custom_target(nv_runtime_shared_cargo_build
+        COMMAND ${_cargo_cmd} ${_mc_args}
+        WORKING_DIRECTORY "${_repo_root}"
+        BYPRODUCTS ${_byproducts}
+        COMMENT "Building nativeview-runtime-cdylib (${_lib_name}, $<CONFIG>)"
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+      )
+    else()
+      if("${NV_RUNTIME_PROFILE}" STREQUAL "")
+        string(TOLOWER "${CMAKE_BUILD_TYPE}" _bt)
+        if(_bt STREQUAL "release" OR _bt STREQUAL "relwithdebinfo" OR _bt STREQUAL "minsizerel")
+          set(_profile "release")
+        else()
+          set(_profile "debug")
+        endif()
+      else()
+        string(TOLOWER "${NV_RUNTIME_PROFILE}" _profile)
+      endif()
+      if(_profile STREQUAL "release")
+        list(APPEND _cargo_args --release)
+      endif()
+      set(_lib_path "${_target_prefix}/${_profile}/${_lib_name}")
+      set(_byproducts "${_lib_path}")
+      if(WIN32)
+        set(_implib_path "${_target_prefix}/${_profile}/${_implib_name}")
+        list(APPEND _byproducts "${_implib_path}")
+      endif()
+      add_custom_target(nv_runtime_shared_cargo_build
+        COMMAND ${_cargo_cmd} ${_cargo_args}
+        WORKING_DIRECTORY "${_repo_root}"
+        BYPRODUCTS ${_byproducts}
+        COMMENT "Building nativeview-runtime-cdylib (${_lib_name}, ${_profile})"
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+      )
+    endif()
+  endif()
+
+  add_library(nv_runtime_shared SHARED IMPORTED GLOBAL)
+  add_library(nv::runtime_shared ALIAS nv_runtime_shared)
+  add_library(nativeview::runtime_shared ALIAS nv_runtime_shared)
+  if(TARGET nv_runtime_shared_cargo_build)
+    add_dependencies(nv_runtime_shared nv_runtime_shared_cargo_build)
+  endif()
+  if(_is_multiconfig)
+    set_target_properties(nv_runtime_shared PROPERTIES
+      IMPORTED_CONFIGURATIONS "DEBUG;RELEASE;RELWITHDEBINFO;MINSIZEREL"
+      IMPORTED_LOCATION_DEBUG "${_debug_path}"
+      IMPORTED_LOCATION_RELEASE "${_release_path}"
+      IMPORTED_LOCATION_RELWITHDEBINFO "${_release_path}"
+      IMPORTED_LOCATION_MINSIZEREL "${_release_path}"
+      INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${_repo_root}/packages/core/host-cxx/include>"
+    )
+    if(WIN32)
+      set_target_properties(nv_runtime_shared PROPERTIES
+        IMPORTED_IMPLIB_DEBUG "${_debug_implib}"
+        IMPORTED_IMPLIB_RELEASE "${_release_implib}"
+        IMPORTED_IMPLIB_RELWITHDEBINFO "${_release_implib}"
+        IMPORTED_IMPLIB_MINSIZEREL "${_release_implib}"
+      )
+    endif()
+  else()
+    set_target_properties(nv_runtime_shared PROPERTIES
+      IMPORTED_LOCATION "${_lib_path}"
+      INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${_repo_root}/packages/core/host-cxx/include>"
+    )
+    if(WIN32 AND _implib_path)
+      set_target_properties(nv_runtime_shared PROPERTIES IMPORTED_IMPLIB "${_implib_path}")
+    endif()
+  endif()
+endfunction()

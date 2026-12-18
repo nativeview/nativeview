@@ -15,6 +15,7 @@ mod codegen;
 mod docs_site;
 mod docs_sync;
 mod inspect;
+mod module;
 mod new;
 mod prerender;
 mod progress;
@@ -27,6 +28,7 @@ use crate::bench::BenchAction;
 use crate::codegen::CodegenAction;
 use crate::docs_site::DocsSiteAction;
 use crate::docs_sync::DocsAction;
+use crate::module::ModuleAction;
 use crate::new::NewAction;
 use crate::prerender::PrerenderOptions;
 use crate::progress::ProgressAction;
@@ -118,6 +120,11 @@ pub(crate) enum XtaskCommands {
         #[command(subcommand)]
         action: DocsAction,
     },
+    /// Build per-module `impl = "rust"` dynamic libraries linked against shared `libnv_runtime`.
+    Module {
+        #[command(subcommand)]
+        action: ModuleAction,
+    },
 }
 
 fn main() {
@@ -158,5 +165,10 @@ fn main() {
         }),
         XtaskCommands::DocsSite { action } => docs_site::cmd_docs_site(action),
         XtaskCommands::Docs { action } => docs_sync::cmd_docs(action),
+        XtaskCommands::Module { action } => {
+            if module::cmd_module(action) != std::process::ExitCode::SUCCESS {
+                std::process::exit(1);
+            }
+        }
     }
 }

@@ -15,6 +15,7 @@ mod direct;
 mod owned_ops;
 mod protocol;
 mod registry;
+mod rust_module;
 mod wasm_host;
 mod wire;
 
@@ -98,6 +99,10 @@ pub use protocol::{
 pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
     HostOpsLease,
+};
+pub use rust_module::{
+    borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,
+    RuntimeServiceSlot, RustServiceHandle, RustServiceOps, RustWireResponder,
 };
 pub use wasm_host::{
     wasm_host_clock_ms, wasm_host_log, wasm_host_wake, WasmHostSyscalls, WasmHostTransport,

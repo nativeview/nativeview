@@ -10,8 +10,9 @@ set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
 
 option(NV_ENABLE_COMPANION "Retain extra exported JNI symbols from a unified prebuilt nv::runtime staticlib" OFF)
 option(NV_RUNTIME_WHOLE_ARCHIVE "Link static nv::runtime with whole-archive symbol retention" OFF)
+option(NV_ANDROID_SHARED_RUNTIME "Link nv_android_shell dynamically against shared libnv_runtime (one runtime per app)" ON)
 
-# `nv::runtime` (`libnv_runtime` staticlib) + `nv/host/*` headers (`RuntimeSession`, generated ABI).
+# `nv::runtime` / `nv::runtime_shared` + `nv/host/*` headers (`RuntimeSession`, generated ABI).
 include("${NV_REPO_ROOT}/cxx/cmake/NvRuntime.cmake")
 include("${NV_REPO_ROOT}/packages/modules/image/cxx/NvImageCacheCAbi.cmake")
 
@@ -92,13 +93,37 @@ target_include_directories(nv_android_shell PRIVATE
 if(NOT MSVC)
   target_compile_options(nv_android_shell PRIVATE -Wall -Wextra -Werror)
 endif()
-get_target_property(_nv_rt_target_type nv_runtime TYPE)
-if((NV_ENABLE_COMPANION OR NV_RUNTIME_WHOLE_ARCHIVE) AND _nv_rt_target_type STREQUAL "STATIC_LIBRARY")
-  # Whole-archive links keep extra JNI symbols (e.g. Companion/barcode entrypoints) exported from
-  # a unified prebuilt staticlib inside the single `libnv_android_shell` shared library.
-  target_link_libraries(nv_android_shell PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,nv::runtime>" nv::image_cache_cabi)
+set(_nv_use_shared_runtime FALSE)
+if(NV_ANDROID_SHARED_RUNTIME AND NOT NV_ENABLE_COMPANION AND NOT NV_RUNTIME_WHOLE_ARCHIVE AND NOT NV_RUNTIME_SKIP_CARGO)
+  if(NOT NV_RUNTIME_PREBUILT_LIB OR NV_RUNTIME_PREBUILT_LIB MATCHES "\\.(dylib|so|dll)$")
+    set(_nv_use_shared_runtime TRUE)
+  endif()
+endif()
+
+if(_nv_use_shared_runtime)
+  nv_ensure_runtime_shared()
+  target_link_libraries(nv_android_shell PRIVATE nv::runtime_shared nv::image_cache_cabi)
+  if(APPLE)
+    set_property(TARGET nv_android_shell APPEND PROPERTY BUILD_RPATH "@loader_path")
+    set_property(TARGET nv_android_shell APPEND PROPERTY INSTALL_RPATH "@loader_path")
+  elseif(UNIX AND NOT ANDROID)
+    set_property(TARGET nv_android_shell APPEND PROPERTY BUILD_RPATH "$ORIGIN")
+    set_property(TARGET nv_android_shell APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+  endif()
+  add_custom_command(TARGET nv_android_shell POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "$<TARGET_FILE:nv::runtime_shared>"
+      "$<TARGET_FILE_DIR:nv_android_shell>/$<TARGET_FILE_NAME:nv::runtime_shared>"
+    COMMENT "Copying libnv_runtime alongside nv_android_shell")
 else()
-  target_link_libraries(nv_android_shell PRIVATE nv::runtime nv::image_cache_cabi)
+  get_target_property(_nv_rt_target_type nv_runtime TYPE)
+  if((NV_ENABLE_COMPANION OR NV_RUNTIME_WHOLE_ARCHIVE) AND _nv_rt_target_type STREQUAL "STATIC_LIBRARY")
+    # Whole-archive links keep extra JNI symbols (e.g. Companion/barcode entrypoints) exported from
+    # a unified prebuilt staticlib inside the single `libnv_android_shell` shared library.
+    target_link_libraries(nv_android_shell PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,nv::runtime>" nv::image_cache_cabi)
+  else()
+    target_link_libraries(nv_android_shell PRIVATE nv::runtime nv::image_cache_cabi)
+  endif()
 endif()
 if(NOT NV_RUNTIME_SKIP_CARGO)
   add_custom_command(TARGET nv_android_shell POST_BUILD

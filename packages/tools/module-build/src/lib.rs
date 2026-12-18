@@ -100,9 +100,11 @@ use std::path::Path;
 use std::process::Command;
 
 mod headers;
+mod rust_module;
 
 use headers::core_build;
 pub use headers::{core_include_dir, core_source, require_headers, MissingHeader};
+pub use rust_module::configure_rust_module_cdylib;
 
 /// Configuration for compiling an Apple Objective-C core (`.m`) on `macos` / `ios`.
 ///
