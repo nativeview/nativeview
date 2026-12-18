@@ -9,7 +9,9 @@ use nativeview_tables::tables::{Transform, Visual};
 use nativeview_tables::TestIdExt;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::super::{write_pixel_buffer_png, DesktopSession, RuntimeAppDesktopBridge};
+use super::super::{
+    write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge,
+};
 use super::e2e::{click_test_id, ensure_visible_in_viewport, pump_async_until};
 
 type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
@@ -44,7 +46,7 @@ fn wait_sheet_settled(session: &mut Session, tid: &str) -> NodeId {
         .unwrap_or_else(|| panic!("expected open sheet '{tid}'"));
     pump_async_until(session, &format!("sheet '{tid}' spring settle"), |s| {
         s.store().try_row::<Transform>(id).is_none_or(|t| {
-            t.translate_x.abs() < 1.5 && t.translate_y.abs() < 1.5
+            t.translate_x().abs() < 1.5 && t.translate_y().abs() < 1.5
         })
     });
     session.render_and_rasterize().expect("render settled sheet");
@@ -65,6 +67,7 @@ fn kitchen_sink_skia_edge_sheets_and_interactive_presenter() {
         ColorRgba::BLACK,
         false,
     );
+    session.attach_shell_capabilities();
     session.render_and_rasterize().expect("initial rasterize");
     let none = ModifiersState::empty();
 
@@ -97,25 +100,23 @@ fn kitchen_sink_skia_edge_sheets_and_interactive_presenter() {
         (ro_bottom.origin_y + ro_bottom.height - 900.0).abs() < 2.0,
         "Bottom sheet must dock at viewport bottom, got {ro_bottom:?}"
     );
-    let pres_tf = session
+    let pres_scale = session
         .store()
         .try_row::<Transform>(pres_id)
-        .copied()
-        .expect("SheetPresenter must apply scale transform while Bottom sheet is open");
+        .expect("SheetPresenter must apply scale transform while Bottom sheet is open")
+        .scale_x();
     assert!(
-        pres_tf.scale_x < 0.96 && pres_tf.scale_x > 0.90,
-        "expected ~0.94 presenter scale, got {}",
-        pres_tf.scale_x
+        pres_scale < 0.96 && pres_scale > 0.90,
+        "expected ~0.94 presenter scale, got {pres_scale}"
     );
-    let pres_vis = session
+    let pres_radius = session
         .store()
         .try_row::<Visual>(pres_id)
-        .copied()
-        .expect("SheetPresenter must apply corner radius while Bottom sheet is open");
+        .expect("SheetPresenter must apply corner radius while Bottom sheet is open")
+        .border_radius();
     assert!(
-        pres_vis.border_radius_tl >= 14.0,
-        "expected ~16px presenter corner radius, got {}",
-        pres_vis.border_radius_tl
+        pres_radius >= 14.0,
+        "expected ~16px presenter corner radius, got {pres_radius}"
     );
     save_png(&mut session, "skia-edge-sheet-bottom-presenter.png");
 
@@ -132,16 +133,14 @@ fn kitchen_sink_skia_edge_sheets_and_interactive_presenter() {
         (ro_nested.origin_x + ro_nested.width - 1280.0).abs() < 2.0,
         "Nested Trailing sheet must dock at right edge, got {ro_nested:?}"
     );
-    let stacked_tf = session
+    let stacked_scale = session
         .store()
         .try_row::<Transform>(pres_id)
-        .copied()
-        .expect("presenter transform while stacked");
+        .expect("presenter transform while stacked")
+        .scale_x();
     assert!(
-        stacked_tf.scale_x < pres_tf.scale_x - 0.015,
-        "stacked sheet must compound presenter scale ({} -> {})",
-        pres_tf.scale_x,
-        stacked_tf.scale_x
+        stacked_scale < pres_scale - 0.015,
+        "stacked sheet must compound presenter scale ({pres_scale} -> {stacked_scale})"
     );
     save_png(&mut session, "skia-edge-sheet-stacked.png");
 

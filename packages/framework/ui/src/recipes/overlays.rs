@@ -139,9 +139,9 @@ recipe! {
     pub struct SheetRecipe {
         slots: { root, handle, handle_bar, header, title, close, close_label, content },
         base: {
-            root: "fixed flex flex-col bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
-            handle: "w-full shrink-0 py-2 flex flex-row items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            handle_bar: "w-[44px] h-1 rounded-full bg-border-strong",
+            root: "fixed flex bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
+            handle: "shrink-0 flex items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            handle_bar: "rounded-full bg-border-strong",
             header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
             title: "shrink min-w-0 break-words text-sm font-bold text-left text-foreground",
             close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
@@ -151,16 +151,24 @@ recipe! {
         variants: {
             side: nativeview_tables::tables::Side {
                 Bottom => {
-                    root: "bottom-0 left-0 right-0 w-full max-h-[92%]",
+                    root: "flex-col bottom-0 left-0 right-0 w-full max-h-[92%]",
+                    handle: "w-full py-2 flex-row",
+                    handle_bar: "w-[44px] h-1",
                 },
                 Top => {
-                    root: "top-0 left-0 right-0 w-full max-h-[92%]",
+                    root: "flex-col top-0 left-0 right-0 w-full max-h-[92%]",
+                    handle: "w-full py-2 flex-row",
+                    handle_bar: "w-[44px] h-1",
                 },
                 Left => {
-                    root: "top-0 bottom-0 left-0 max-w-[88%] h-full",
+                    root: "flex-row top-0 bottom-0 left-0 max-w-[88%] h-full",
+                    handle: "h-full px-1.5 flex-col",
+                    handle_bar: "w-1 h-[44px]",
                 },
                 Right => {
-                    root: "top-0 bottom-0 right-0 max-w-[88%] h-full",
+                    root: "flex-row top-0 bottom-0 right-0 max-w-[88%] h-full",
+                    handle: "h-full px-1.5 flex-col",
+                    handle_bar: "w-1 h-[44px]",
                 },
             },
             dragging: bool {

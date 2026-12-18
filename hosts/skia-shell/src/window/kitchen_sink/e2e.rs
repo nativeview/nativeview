@@ -442,7 +442,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     pump_async_until(&mut session, "BottomSheet open spring to settle", |s| {
         s.store()
             .try_row::<nativeview_tables::tables::Transform>(sheet_id)
-            .is_none_or(|t| t.translate_y.abs() < 2.0)
+            .is_none_or(|t| t.translate_y().abs() < 2.0)
     });
     let ro_sheet = session
         .backend()

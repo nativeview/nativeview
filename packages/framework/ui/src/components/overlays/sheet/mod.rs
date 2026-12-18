@@ -438,8 +438,11 @@ pub fn Sheet(
                 .get()
                 .unwrap_or_else(|| edge_copy.get().is_vertical())
         };
-        let handle_at_bottom = move || edge_copy.get() == SheetEdge::Top;
-        let top_handle = Show::new(move || want_handle() && !handle_at_bottom(), {
+        let handle_after = move || {
+            let side = edge_copy.get().resolve(resolve_layout_dir(dir_copy.get()));
+            matches!(side, nativeview_tables::tables::Side::Top | nativeview_tables::tables::Side::Left)
+        };
+        let leading_handle = Show::new(move || want_handle() && !handle_after(), {
             let h_id = h_id.clone();
             let sh = slot_handle.clone();
             let shb = slot_handle_bar.clone();
@@ -458,7 +461,7 @@ pub fn Sheet(
                 )
             }
         });
-        let bottom_handle = Show::new(move || want_handle() && handle_at_bottom(), {
+        let trailing_handle = Show::new(move || want_handle() && handle_after(), {
             let h_id = h_id.clone();
             let sh = slot_handle.clone();
             let shb = slot_handle_bar.clone();
@@ -558,6 +561,11 @@ pub fn Sheet(
                 children.call(),
             ));
 
+        let body_column = Node::new()
+            .style(TypedStyle::new().flex_col().flex_grow(1.0).flex_shrink(1.0).min_width_px(0.0).min_height_px(0.0))
+            .child(header_view)
+            .child(content_node);
+
         Node::new()
             .node_ref(panel_ref)
             .debug_id(dlg_id)
@@ -606,10 +614,9 @@ pub fn Sheet(
                     }
                 }
             })
-            .child(top_handle)
-            .child(header_view)
-            .child(content_node)
-            .child(bottom_handle)
+            .child(leading_handle)
+            .child(body_column)
+            .child(trailing_handle)
     });
 
     if with.is_empty() {
