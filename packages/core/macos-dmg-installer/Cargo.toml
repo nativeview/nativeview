@@ -10,6 +10,10 @@ description = "Single-sourced macOS double-click DMG self-installer: detects rea
 keywords = ["macos", "dmg", "installer", "nativeview"]
 categories = ["os::macos-apis"]
 
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6.3", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
@@ -23,7 +27,13 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-test-support = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "launch"
+harness = false
 
 [lints]
 workspace = true

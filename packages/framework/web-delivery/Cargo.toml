@@ -5,7 +5,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme = "README.md"
 description = "Shared web asset metadata, preload headers, and browser boot markup."
+keywords = ["nativeview", "web", "ssr", "assets", "preload"]
+categories = ["web-programming", "wasm"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-codec = { workspace = true }
@@ -16,7 +23,13 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-test-support = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "boot"
+harness = false
 
 [lints]
 workspace = true

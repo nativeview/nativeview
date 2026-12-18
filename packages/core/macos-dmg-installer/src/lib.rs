@@ -14,7 +14,11 @@ pub fn is_in_applications_dir(bundle_path: &Path, home_dir: Option<&Path>) -> bo
     if bundle_path.starts_with("/Applications") {
         return true;
     }
-    home_dir.is_some_and(|home| bundle_path.starts_with(home.join("Applications")))
+    home_dir.is_some_and(|home| {
+        bundle_path
+            .strip_prefix(home)
+            .is_ok_and(|rest| rest.starts_with("Applications"))
+    })
 }
 
 /// Returns `true` when `bundle_path` is inside a macOS App Translocation mount.
@@ -313,6 +317,16 @@ mod tests {
             Some(home)
         ));
         assert!(!is_in_applications_dir(Path::new("/Volumes/Demo/Demo.app"), Some(home)));
+        // Paths compare by component: neighbouring names are not the Applications folder.
+        for outside in [
+            "/Users/tester/ApplicationsOld/Demo.app",
+            "/Users/testerX/Applications/Demo.app",
+            "/Users/tester/Downloads/Applications/Demo.app",
+            "/ApplicationsBackup/Demo.app",
+        ] {
+            assert!(!is_in_applications_dir(Path::new(outside), Some(home)), "{outside}");
+        }
+        assert!(!is_in_applications_dir(Path::new("/Users/tester/Applications/Demo.app"), None));
         assert!(is_app_translocated_path(Path::new(
             "/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/Demo.app"
         )));
