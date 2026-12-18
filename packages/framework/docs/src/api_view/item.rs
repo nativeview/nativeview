@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiIndex, ApiItem, ApiMember, ApiMemberKind, compile_document};
+use nativeview_mdx::{ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberKind, compile_document};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{Link as UiLink, link_href_modifier, use_theme, with_subtle_nav_states};
@@ -13,10 +13,11 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::api_view::code_links::repo_url;
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_method};
+use crate::api_view::unavailable::ApiLanguagePill;
 use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
 use crate::render::{BlocksView, focusable_mod, html_data_attrs_with};
 use crate::shell::Breadcrumbs;
-use crate::state::{navigate_to_target, use_docs_state};
+use crate::state::{DocsLanguage, navigate_to_target, use_docs_state};
 use crate::tokens::{row_radius, text};
 
 const MEMBER_KIND_ORDER: [ApiMemberKind; 5] = [
@@ -29,10 +30,17 @@ const MEMBER_KIND_ORDER: [ApiMemberKind; 5] = [
 
 /// Full API page for a single public [`ApiItem`].
 #[component]
-pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> impl View {
+pub fn ApiItemView(
+    index: Arc<ApiIndex>,
+    crate_idx: usize,
+    item: ApiItem,
+    language: DocsLanguage,
+) -> impl View {
     let state = use_docs_state();
     let config = state.config();
     let krate = index.crates[crate_idx].clone();
+    let api_lang = language.to_api();
+    let is_rust = api_lang == ApiLanguage::Rust;
 
     let source_link = config
         .github_repo_url
@@ -63,7 +71,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
                 }))
         });
 
-    let docs_rs_link = krate.published.then(|| {
+    let docs_rs_link = (is_rust && krate.published).then(|| {
         let url = format!(
             "https://docs.rs/{}/{}/{}/{}.{}.html",
             krate.name,
@@ -104,7 +112,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
     let item_route = item.route(&krate.name);
     let member_sections: Vec<AnyView> = MEMBER_KIND_ORDER
         .into_iter()
-        .filter_map(|kind| member_section(&item.name, kind, &item.members, &item_route))
+        .filter_map(|kind| member_section(&item.name, kind, &item.members, &item_route, api_lang))
         .collect();
 
     let display_path = item.display_path(&krate.lib_name);
@@ -151,7 +159,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
                                 .flex_wrap(FlexWrap::Wrap)
                                 .gap(10.0),
                         )
-                        .child(ApiKindBadge::new(item.kind))
+                        .child(ApiKindBadge::new(item.kind).language(api_lang))
                         .child(
                             Text(item_title)
                                 .aria(AriaProps::new().role(AriaRole::Heading).level(1))
@@ -163,7 +171,8 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
                                         .font_family(theme.typography.code.family.css())
                                         .color(theme.text.primary)
                                 }),
-                        ),
+                        )
+                        .child(ApiLanguagePill::new(language)),
                 )
                 .child(Text(display_path).style(move || {
                     let theme = use_theme();
@@ -173,7 +182,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
                         .color(theme.text.secondary)
                 })),
         )
-        .child(ApiSignatureView::new(item.signature))
+        .child(ApiSignatureView::new(item.signature).language(api_lang))
         .child(item_docs)
         .children(member_sections)
 }
@@ -186,6 +195,7 @@ fn member_section(
     kind: ApiMemberKind,
     members: &[ApiMember],
     item_route: &str,
+    language: ApiLanguage,
 ) -> Option<AnyView> {
     let mut primary = Vec::new();
     let mut internal = Vec::new();
@@ -205,7 +215,7 @@ fn member_section(
     let primary_rows: Vec<AnyView> = primary
         .into_iter()
         .enumerate()
-        .map(|(n, m)| AnyView::new(ApiMemberRow::new(m, item_route.to_owned(), n > 0)))
+        .map(|(n, m)| AnyView::new(ApiMemberRow::new(m, item_route.to_owned(), n > 0, language)))
         .collect();
 
     let internals_disclosure = (!internal.is_empty()).then(|| {
@@ -221,7 +231,12 @@ fn member_section(
                     .iter()
                     .enumerate()
                     .map(|(n, m)| {
-                        AnyView::new(ApiMemberRow::new(m.clone(), route_owned.clone(), n > 0))
+                        AnyView::new(ApiMemberRow::new(
+                            m.clone(),
+                            route_owned.clone(),
+                            n > 0,
+                            language,
+                        ))
                     })
                     .collect();
                 AnyView::new(
@@ -278,16 +293,25 @@ fn member_section(
     ))
 }
 
-/// Declaration of a member without its visibility (`fn take_photo(&self) -> …`, `position: T`).
-fn member_declaration(member: &ApiMember) -> &str {
+/// Declaration of a member without leading Rust `pub ` visibility.
+fn member_declaration(member: &ApiMember, language: ApiLanguage) -> &str {
     let sig = member.signature.trim();
-    sig.strip_prefix("pub ").unwrap_or(sig)
+    if language == ApiLanguage::Rust {
+        sig.strip_prefix("pub ").unwrap_or(sig)
+    } else {
+        sig
+    }
 }
 
 /// Stripe-style borderless hairline member row: bold monospace name + muted clickable signature +
 /// quiet `#` permalink, with generous developer prose tucked directly underneath.
 #[component]
-fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl View {
+fn ApiMemberRow(
+    member: ApiMember,
+    item_route: String,
+    divided: bool,
+    language: ApiLanguage,
+) -> impl View {
     let state = use_docs_state();
     let anchor_id = member.anchor_id();
     let anchor_for_press = anchor_id.clone();
@@ -309,16 +333,17 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
             ))
     });
 
-    let declaration = member_declaration(&member).to_owned();
+    let declaration = member_declaration(&member, language).to_owned();
     let head: AnyView = match member.kind {
         ApiMemberKind::Field | ApiMemberKind::Variant
             if declaration.starts_with(member.name.as_str()) =>
         {
             let rest = declaration[member.name.len()..].to_owned();
-            member_head_view(member.name.clone(), rest)
+            member_head_view(member.name.clone(), rest, language)
         }
         _ => AnyView::new(
             ApiSignatureView::new(declaration)
+                .language(language)
                 .compact(true)
                 .boxed(false)
                 .muted(true),
@@ -399,7 +424,7 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
         )
 }
 
-fn member_head_view(name: String, rest: String) -> AnyView {
+fn member_head_view(name: String, rest: String, language: ApiLanguage) -> AnyView {
     AnyView::new(
         Node::new()
             .style(
@@ -420,6 +445,7 @@ fn member_head_view(name: String, rest: String) -> AnyView {
                     .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
                     .child(
                         ApiSignatureView::new(rest)
+                            .language(language)
                             .compact(true)
                             .boxed(false)
                             .muted(true),

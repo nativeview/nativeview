@@ -14,7 +14,7 @@ use crate::config::DocsSiteConfig;
 use crate::render::focusable_mod;
 use crate::route::DocsRoute;
 use crate::shell::icons;
-use crate::state::{navigate_to, use_docs_state, DocsState};
+use crate::state::{DocsLanguage, DocsState, navigate_to, use_docs_state};
 use crate::tokens::{card_link, icon, quiet_row, text, COMPACT_MAX_PX};
 
 /// Parent trail of the active page (`Modules / Camera`), rendered above the title. The page itself
@@ -24,8 +24,8 @@ pub fn Breadcrumbs() -> impl View {
     let state = use_docs_state();
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get()),
-        move |_: &(DocsRoute, u64)| {
+        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
+        move |_: &(DocsRoute, u64, DocsLanguage)| {
             let base_path = state.with_untracked(|s| s.config.base_path.clone());
             let mut trail = state.breadcrumbs();
             trail.pop();
@@ -120,8 +120,8 @@ pub fn PageFooter() -> impl View {
     let state = use_docs_state();
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get()),
-        move |_: &(DocsRoute, u64)| {
+        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
+        move |_: &(DocsRoute, u64, DocsLanguage)| {
             let (prev_next, config, edit_url) = state.with_untracked(|s| {
                 let edit = s
                     .current_page()

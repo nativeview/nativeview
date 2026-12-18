@@ -8,7 +8,7 @@ use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsSiteConfig, DocsViewport};
 use nativeview_interop::CHANNEL_ID_THEME;
 use nativeview_island::attr as island_attr;
-use nativeview_mdx::{API_MANIFEST_FILE_NAME, CompiledSite, api_crate_shard_path};
+use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiLanguage, CompiledSite, api_crate_shard_path};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Polarity, Theme};
 use nativeview_web_delivery::boot_plan::{IslandAssetSpec, SpeculationPolicy, WebBootPlan};
@@ -138,7 +138,8 @@ pub(crate) fn docs_head_preloads(
             escape_xml(&api_url),
         );
         if let Some(crate_name) = api_crate_shard {
-            let shard_url = resolve_asset_url(base_path, &api_crate_shard_path(crate_name));
+            let shard_url =
+                resolve_asset_url(base_path, &api_crate_shard_path(crate_name, ApiLanguage::Rust));
             let _ = write!(
                 out,
                 "\n<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
@@ -350,7 +351,8 @@ pub(crate) fn hydration_bootstrap_script(
     let shard_arg = if include_api_index
         && let Some(crate_name) = api_crate_shard
     {
-        let shard_url = resolve_asset_url(base_path, &api_crate_shard_path(crate_name));
+        let shard_url =
+            resolve_asset_url(base_path, &api_crate_shard_path(crate_name, ApiLanguage::Rust));
         let escaped_shard = escape_inline_js_string(&shard_url);
         let _ = writeln!(
             api_fetch_stmt,
@@ -544,7 +546,7 @@ mod tests {
             Some("nativeview-camera"),
         );
         assert!(shard_script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
-        assert!(shard_script.contains("fetch(\"/nv/api/nativeview-camera.nv-api\")"));
+        assert!(shard_script.contains("fetch(\"/nv/api/rust/nativeview-camera.nv-api\")"));
         assert!(shard_script.contains("hydrate_docs_app(\"app\", \"/nv\", \"\", await apiIndex, manifestJson, await apiShard)"));
 
         // Escapes `<` in `<script type="module">` string interpolations & normalizes base_path == "/".
@@ -573,7 +575,7 @@ mod tests {
 
         let with_shard = docs_head_preloads("/nv", &manifest, true, Some("nativeview-camera"));
         assert!(with_shard.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
-        assert!(with_shard.contains("<link rel=\"preload\" href=\"/nv/api/nativeview-camera.nv-api\" as=\"fetch\" crossorigin>"));
+        assert!(with_shard.contains("<link rel=\"preload\" href=\"/nv/api/rust/nativeview-camera.nv-api\" as=\"fetch\" crossorigin>"));
 
         let root_slash = docs_head_preloads("/", &manifest, true, None);
         assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));

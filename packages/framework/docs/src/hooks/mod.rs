@@ -393,11 +393,12 @@ impl DocsState {
             .is_some_and(|cr| crate::state::is_api_content_route(&cr))
     }
 
-    /// Reactive search hits (tracks `search_query`, `search_index_rev`, and `api_index_rev`).
+    /// Reactive search hits (tracks `search_query`, `search_index_rev`, `api_index_rev`, and `language`).
     pub fn search_hits(&self, limit: usize) -> Vec<SearchHit> {
         let _ = self.signals.search_query_signal().with_view(str::len);
         let _ = self.signals.search_index_rev().get();
         let _ = self.signals.api_index_rev().get();
+        let _ = self.language();
         self.with_untracked(|s| s.search_hits(limit))
     }
 
@@ -419,9 +420,10 @@ impl DocsState {
         self.with_untracked(DocsAppState::prev_next)
     }
 
-    /// Reactive breadcrumbs for the active route (tracks `route`).
+    /// Reactive breadcrumbs for the active route (tracks `route` and `language`).
     pub fn breadcrumbs(&self) -> Vec<(String, String)> {
         let _ = self.signals.route_signal().with_view(str::len);
+        let _ = self.language();
         self.with_untracked(DocsAppState::breadcrumbs)
     }
 

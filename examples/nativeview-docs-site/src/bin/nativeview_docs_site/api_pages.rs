@@ -68,9 +68,13 @@ pub(crate) fn collect_api_ssr_routes(
             desc,
         ));
     }
+    let mut seen_routes = std::collections::BTreeSet::new();
     for item in &idx.items {
         let krate = &idx.crates[usize::from(item.crate_idx)];
         let route = site_cfg.docs_route_for_content(&item.route(&krate.name));
+        if !seen_routes.insert(route.as_str().to_owned()) {
+            continue;
+        }
         let desc = (!item.summary.is_empty()).then(|| item.summary.clone());
         routes.push((
             route.as_str().to_owned(),
@@ -156,9 +160,11 @@ impl ApiPagesStamp {
         api_index: Option<&ApiIndex>,
     ) -> bool {
         let shards_present = api_index.is_none_or(|idx| {
-            idx.crates
-                .iter()
-                .all(|krate| out_dir.join(api_crate_shard_path(&krate.name)).is_file())
+            idx.crate_language_shards().into_iter().all(|(crate_idx, lang)| {
+                out_dir
+                    .join(api_crate_shard_path(&idx.crates[crate_idx].name, lang))
+                    .is_file()
+            })
         });
         inputs
             .stamp()
@@ -173,8 +179,8 @@ impl ApiPagesStamp {
             })
     }
 
-    /// Emits `api-manifest.nv-api` + per-crate `api/<crate>.nv-api` shards (removing any legacy
-    /// monolithic `api.nv-api`), returning `(manifest_bytes, total_shard_bytes)`.
+    /// Emits `api-manifest.nv-api` + per-`(crate, language)` `api/<lang>/<crate>.nv-api` shards
+    /// (removing any legacy monolithic `api.nv-api`), returning `(manifest_bytes, total_shard_bytes)`.
     pub(crate) fn emit_index_artifacts(
         out_dir: &Path,
         api_index: Option<&ApiIndex>,
@@ -210,15 +216,20 @@ impl ApiPagesStamp {
         fs::create_dir_all(&shards_dir)
             .map_err(|e| format!("failed to create {}: {e}", shards_dir.display()))?;
         let mut shards_bytes = 0usize;
-        for (crate_idx, krate) in idx.crates.iter().enumerate() {
-            let Some(shard) = idx.crate_shard(crate_idx) else {
+        for (crate_idx, lang) in idx.crate_language_shards() {
+            let krate = &idx.crates[crate_idx];
+            let Some(shard) = idx.crate_shard_in(crate_idx, lang) else {
                 continue;
             };
-            let shard_bytes = shard
-                .encode()
-                .map_err(|e| format!("failed to encode API shard {}: {e}", krate.name))?;
+            let shard_bytes = shard.encode().map_err(|e| {
+                format!("failed to encode API shard {} ({}): {e}", krate.name, lang.as_str())
+            })?;
             shards_bytes += shard_bytes.len();
-            let shard_path = out_dir.join(api_crate_shard_path(&krate.name));
+            let shard_path = out_dir.join(api_crate_shard_path(&krate.name, lang));
+            if let Some(parent) = shard_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+            }
             fs::write(&shard_path, &shard_bytes)
                 .map_err(|e| format!("failed to write {}: {e}", shard_path.display()))?;
         }

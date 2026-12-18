@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiCrate, ApiIndex, ApiItemKind};
+use nativeview_mdx::{ApiCrate, ApiIndex, ApiItemKind, ApiLanguage};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, WhiteSpace};
@@ -13,6 +13,7 @@ use nativeview_ui::{Link as UiLink, Separator, use_theme, with_subtle_nav_states
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_item};
+use crate::api_view::unavailable::{ApiLanguagePill, ApiUnavailableCard};
 use crate::api_view::{ApiKindBadge, api_kind_tone};
 use crate::primitives::CrateDocSource;
 use crate::primitives::rustdoc::{
@@ -24,27 +25,160 @@ use crate::primitives::zoom::DocsLinkExt;
 use crate::render::{BlocksView, html_data_attrs_with};
 use crate::route::DocsRoute;
 use crate::shell::Breadcrumbs;
-use crate::state::{DocsState, use_docs_state};
+use crate::state::{DocsLanguage, DocsState, use_docs_state};
 use crate::tokens::{row_radius, text};
 
-/// Docs.rs-style crate overview page displaying crate-level rustdoc and grouped public items.
+/// Docs.rs-style crate overview page displaying crate-level docs and grouped public items
+/// in the reader's active [`DocsLanguage`], or a clear unavailable state when the crate has
+/// no bindings in that language.
 #[component]
-pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
+pub fn ApiCrateView(
+    index: Arc<ApiIndex>,
+    crate_idx: usize,
+    language: DocsLanguage,
+) -> impl View {
     let state = use_docs_state();
     let krate: ApiCrate = index.crates[crate_idx].clone();
+    let api_lang = language.to_api();
+    let is_rust = api_lang == ApiLanguage::Rust;
 
-    let key_items: Vec<CrateItemDoc> = crate_key_items(&index, crate_idx)
-        .into_iter()
-        .map(|idx| CrateItemDoc::new(&index.items[idx], &krate.name))
-        .filter(|it| !is_host_internal_item(&it.name))
-        .collect();
-    let docs_blocks = compiled_crate_docs(&krate)
-        .filter(|page| !page.blocks.is_empty())
-        .map(|page| BlocksView::new(page.blocks.clone(), format!("api-crate-{}", krate.name)));
-    let all_groups = CrateDocSource::query(&index, &krate.name)
+    let all_groups = CrateDocSource::query_in(&index, &krate.name, api_lang)
         .map(|doc| doc.groups)
         .unwrap_or_default();
     let item_count: usize = all_groups.iter().map(|g| g.items.len()).sum();
+
+    let version_text = format!("v{}", krate.version);
+    let heading_title = if is_rust {
+        format!("Crate {}", krate.lib_name)
+    } else {
+        krate.name.clone()
+    };
+
+    let docs_rs_link = (is_rust && krate.published).then(|| {
+        let url = format!("https://docs.rs/{}", krate.name);
+        UiLink::new(url)
+            .test_id("docs-api-docsrs-link")
+            .nv_style(move || {
+                let theme = use_theme();
+                Some(with_subtle_nav_states(
+                    TypedStyle::new()
+                        .padding_xy(9.0, 4.0)
+                        .radius(row_radius(&theme))
+                        .bg(theme.surface.subtle)
+                        .border(1.0, theme.border.default),
+                    &theme,
+                    false,
+                ))
+            })
+            .children(Text("docs.rs ↗").style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.caption.size)
+                    .font_weight(600)
+                    .color(theme.text.link)
+            }))
+    });
+
+    let header = Node::new()
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .justify_content(FlexJustify::SpaceBetween)
+                .align_items(FlexAlign::Center)
+                .flex_wrap(FlexWrap::Wrap)
+                .gap(10.0),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(10.0),
+                )
+                .child(
+                    Text(heading_title)
+                        .aria(AriaProps::new().role(AriaRole::Heading).level(1))
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.display_sm.size)
+                                .font_weight(700)
+                                .font_family(theme.typography.code.family.css())
+                                .color(theme.text.primary)
+                        }),
+                )
+                .child(
+                    Node::new()
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .padding_xy(7.0, 2.0)
+                                .radius(5.0)
+                                .bg(theme.surface.subtle)
+                                .border(1.0, theme.border.default)
+                        })
+                        .child(Text(version_text).style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.caption.size)
+                                .font_family(theme.typography.code.family.css())
+                                .color(theme.text.secondary)
+                        })),
+                )
+                .child(ApiLanguagePill::new(language)),
+        )
+        .child(docs_rs_link);
+
+    if item_count == 0 {
+        let available = index.crate_languages(crate_idx);
+        let lang_label = language.label();
+        return AnyView::new(
+            Node::new()
+                .test_id(format!("docs-api-crate-page-{}", krate.name))
+                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
+                .child(Breadcrumbs::new())
+                .child(header)
+                .child(Separator::new())
+                .child(
+                    ApiUnavailableCard::new(
+                        "docs-api-crate-unavailable".to_owned(),
+                        format!("{} is not available in {lang_label}", krate.name),
+                        format!(
+                            "`{}` has no {lang_label} API bindings in the current index.",
+                            krate.name
+                        ),
+                        available,
+                    )
+                    .back_route(Some("/api".to_owned())),
+                ),
+        );
+    }
+
+    let key_items: Vec<CrateItemDoc> = if is_rust {
+        crate_key_items(&index, crate_idx)
+            .into_iter()
+            .map(|idx| CrateItemDoc::new(&index.items[idx], &krate.name))
+            .filter(|it| !is_host_internal_item(&it.name))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let docs_blocks = if is_rust {
+        compiled_crate_docs(&krate)
+            .filter(|page| !page.blocks.is_empty())
+            .map(|page| AnyView::new(BlocksView::new(page.blocks.clone(), format!("api-crate-{}", krate.name))))
+    } else if !krate.summary.is_empty() {
+        let summary = krate.summary.clone();
+        Some(AnyView::new(Text(summary).style(move || {
+            let theme = use_theme();
+            text(theme.typography.docs_body.size, 400, theme.text.secondary).line_height_ratio(1.6)
+        })))
+    } else {
+        None
+    };
 
     let mut primary_groups: Vec<CrateItemGroup> = Vec::new();
     let mut internal_items: Vec<CrateItemDoc> = Vec::new();
@@ -77,6 +211,7 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                     views.push(hairline_items_section(
                         state,
                         None,
+                        api_lang,
                         "Start here",
                         "start",
                         key_items.clone(),
@@ -87,7 +222,8 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                     hairline_items_section(
                         state,
                         Some(g.kind),
-                        g.kind.plural_label(),
+                        api_lang,
+                        g.kind.plural_label_in(api_lang),
                         g.kind.slug(),
                         g.items,
                         false,
@@ -101,7 +237,7 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                         count,
                         Some("Low-level wire codecs, schema hashes, and host-ops registration"),
                         false,
-                        move || hairline_rows(state, internals.clone(), true),
+                        move || hairline_rows(state, internals.clone(), api_lang, true),
                     ));
                 }
                 return AnyView::new(views);
@@ -119,7 +255,8 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                         hairline_items_section(
                             state,
                             Some(g.kind),
-                            g.kind.plural_label(),
+                            api_lang,
+                            g.kind.plural_label_in(api_lang),
                             g.kind.slug(),
                             items,
                             false,
@@ -154,31 +291,6 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
             .max_width_px(360.0),
     );
 
-    let docs_rs_link = krate.published.then(|| {
-        let url = format!("https://docs.rs/{}", krate.name);
-        UiLink::new(url)
-            .test_id("docs-api-docsrs-link")
-            .nv_style(move || {
-                let theme = use_theme();
-                Some(with_subtle_nav_states(
-                    TypedStyle::new()
-                        .padding_xy(9.0, 4.0)
-                        .radius(row_radius(&theme))
-                        .bg(theme.surface.subtle)
-                        .border(1.0, theme.border.default),
-                    &theme,
-                    false,
-                ))
-            })
-            .children(Text("docs.rs ↗").style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .font_weight(600)
-                    .color(theme.text.link)
-            }))
-    });
-
     let showcase_view = krate
         .name
         .strip_prefix("nativeview-")
@@ -188,74 +300,25 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                 .title(Some(format!("{} across platforms", krate.name)))
         });
 
-    let version_text = format!("v{}", krate.version);
-    Node::new()
-        .test_id(format!("docs-api-crate-page-{}", krate.name))
-        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
-        .child(Breadcrumbs::new())
-        .child(
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(10.0),
-                )
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .gap(10.0),
-                        )
-                        .child(
-                            Text(format!("Crate {}", krate.lib_name))
-                                .aria(AriaProps::new().role(AriaRole::Heading).level(1))
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.display_sm.size)
-                                        .font_weight(700)
-                                        .font_family(theme.typography.code.family.css())
-                                        .color(theme.text.primary)
-                                }),
-                        )
-                        .child(
-                            Node::new()
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .padding_xy(7.0, 2.0)
-                                        .radius(5.0)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.default)
-                                })
-                                .child(Text(version_text).style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.caption.size)
-                                        .font_family(theme.typography.code.family.css())
-                                        .color(theme.text.secondary)
-                                })),
-                        ),
-                )
-                .child(docs_rs_link),
-        )
-        .child(Separator::new())
-        .child(docs_blocks)
-        .child(showcase_view)
-        .child(filter)
-        .child(sections)
+    AnyView::new(
+        Node::new()
+            .test_id(format!("docs-api-crate-page-{}", krate.name))
+            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
+            .child(Breadcrumbs::new())
+            .child(header)
+            .child(Separator::new())
+            .child(docs_blocks)
+            .child(showcase_view)
+            .child(filter)
+            .child(sections),
+    )
 }
 
 /// Borderless Stripe-style hairline item section on a crate overview page.
 fn hairline_items_section(
     state: DocsState,
     badge: Option<ApiItemKind>,
+    language: ApiLanguage,
     title: &'static str,
     anchor: &str,
     items: Vec<CrateItemDoc>,
@@ -278,7 +341,7 @@ fn hairline_items_section(
                 .padding_top(14.0)
                 .padding_bottom(10.0),
         )
-        .child(badge.map(ApiKindBadge::new))
+        .child(badge.map(|k| ApiKindBadge::new(k).language(language)))
         .child(Text(title).style(move || {
             let theme = use_theme();
             text(theme.typography.heading.size, 700, theme.text.primary)
@@ -302,15 +365,20 @@ fn hairline_items_section(
             .style(TypedStyle::new().width_pct(100.0).flex_col())
             .child(heading)
             .child(rule)
-            .child(hairline_rows(state, items, show_item_badge)),
+            .child(hairline_rows(state, items, language, show_item_badge)),
     )
 }
 
-fn hairline_rows(state: DocsState, items: Vec<CrateItemDoc>, show_item_badge: bool) -> AnyView {
+fn hairline_rows(
+    state: DocsState,
+    items: Vec<CrateItemDoc>,
+    language: ApiLanguage,
+    show_item_badge: bool,
+) -> AnyView {
     let rows: Vec<AnyView> = items
         .into_iter()
         .enumerate()
-        .map(|(n, it)| hairline_item_row(state, it, n > 0, show_item_badge))
+        .map(|(n, it)| hairline_item_row(state, it, language, n > 0, show_item_badge))
         .collect();
     AnyView::new(
         Node::new()
@@ -322,6 +390,7 @@ fn hairline_rows(state: DocsState, items: Vec<CrateItemDoc>, show_item_badge: bo
 fn hairline_item_row(
     state: DocsState,
     item: CrateItemDoc,
+    language: ApiLanguage,
     divided: bool,
     show_item_badge: bool,
 ) -> AnyView {
@@ -358,7 +427,7 @@ fn hairline_item_row(
                             false,
                         )
                     })
-                    .child(show_item_badge.then(|| ApiKindBadge::new(kind)))
+                    .child(show_item_badge.then(|| ApiKindBadge::new(kind).language(language)))
                     .child(Text(item.name).style(move || {
                         let theme = use_theme();
                         let (_, _, fg) = api_kind_tone(kind, &theme);

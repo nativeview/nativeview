@@ -4,6 +4,7 @@ nativeview_test_support::install_counting_allocator!();
 
 mod common;
 
+mod api_multilang;
 mod api_reference;
 mod code_highlighter;
 mod design_system_demos;

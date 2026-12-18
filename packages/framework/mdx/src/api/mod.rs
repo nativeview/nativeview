@@ -6,6 +6,8 @@ use nativeview_codec::NvCodec;
 
 mod code_refs;
 mod codec;
+mod generated;
+mod language;
 mod lookup;
 mod resolve;
 mod scope;
@@ -21,39 +23,47 @@ pub use codec::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME,
     ApiIndexError, api_crate_shard_path,
 };
+pub use generated::{GeneratedApiItem, GeneratedApiMember, GeneratedCrateApi};
+pub use language::ApiLanguage;
 pub use resolve::ResolvedApiLink;
 pub use search::ApiSearchHit;
 pub use scope::ApiScope;
 
-/// Kind of top-level public Rust API item in an [`ApiIndex`].
+/// Kind of top-level public API item in an [`ApiIndex`].
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 pub enum ApiItemKind {
-    /// Rust `mod` item.
+    /// Module or namespace (`mod`, `namespace`).
     Module = 0,
-    /// Rust `struct` definition.
+    /// Struct or value type (`struct`, `data class`).
     Struct = 1,
-    /// Rust `enum` definition.
+    /// Enum definition (`enum`).
     Enum = 2,
     /// Rust `trait` definition.
     Trait = 3,
-    /// Free Rust `fn`.
+    /// Free function (`fn`, `func`, `fun`, `function`).
     Function = 4,
     /// Declarative (`macro_rules!`) or procedural macro.
     Macro = 5,
-    /// Rust `type` alias.
+    /// Type alias (`type`, `typealias`, `typedef`, `using`).
     TypeAlias = 6,
-    /// Rust `const` or `static` value.
+    /// Constant or static value (`const`, `static`, `let`, `val`).
     Constant = 7,
+    /// Class definition (`class`).
+    Class = 8,
+    /// Interface or protocol definition (`protocol`, `interface`).
+    Interface = 9,
 }
 
 impl ApiItemKind {
-    /// All item kinds in canonical docs.rs display order.
-    pub const ALL: [Self; 8] = [
+    /// All item kinds in canonical display order.
+    pub const ALL: [Self; 10] = [
         Self::Macro,
         Self::Function,
+        Self::Class,
         Self::Struct,
         Self::Enum,
+        Self::Interface,
         Self::Trait,
         Self::TypeAlias,
         Self::Constant,
@@ -61,7 +71,7 @@ impl ApiItemKind {
     ];
 
     /// Single-source metadata `(slug, singular label, plural label)` indexed by discriminant.
-    const META: [(&'static str, &'static str, &'static str); 8] = [
+    const META: [(&'static str, &'static str, &'static str); 10] = [
         ("mod", "Module", "Modules"),
         ("struct", "Struct", "Structs"),
         ("enum", "Enum", "Enums"),
@@ -70,21 +80,23 @@ impl ApiItemKind {
         ("macro", "Macro", "Macros"),
         ("type", "Type Alias", "Type Aliases"),
         ("const", "Constant", "Constants"),
+        ("class", "Class", "Classes"),
+        ("interface", "Interface", "Interfaces"),
     ];
 
-    /// URL filename prefix matching docs.rs conventions (`"struct"`, `"fn"`, `"macro"`, ...).
+    /// URL filename prefix matching docs.rs conventions (`"struct"`, `"fn"`, `"class"`, ...).
     #[must_use]
     pub const fn slug(self) -> &'static str {
         Self::META[self as usize].0
     }
 
-    /// Parse an [`ApiItemKind`] from its URL slug (`"struct"`, `"fn"`, `"macro"`, ...).
+    /// Parse an [`ApiItemKind`] from its URL slug (`"struct"`, `"fn"`, `"class"`, ...).
     #[must_use]
     pub fn from_slug(slug: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.slug() == slug)
     }
 
-    /// Singular human-readable label (e.g. `"Struct"`, `"Function"`, `"Macro"`).
+    /// Singular human-readable label (e.g. `"Struct"`, `"Class"`, `"Function"`).
     #[must_use]
     pub const fn label(self) -> &'static str {
         Self::META[self as usize].1
@@ -94,6 +106,34 @@ impl ApiItemKind {
     #[must_use]
     pub const fn plural_label(self) -> &'static str {
         Self::META[self as usize].2
+    }
+
+    /// Language-idiomatic short badge text for this item kind.
+    #[must_use]
+    pub const fn badge_label_in(self, lang: ApiLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Interface, ApiLanguage::Swift) => "protocol",
+            (Self::Function, ApiLanguage::Swift) => "func",
+            (Self::Function, ApiLanguage::Kotlin) => "fun",
+            (Self::Function, ApiLanguage::TypeScript) => "function",
+            (Self::TypeAlias, ApiLanguage::Swift | ApiLanguage::Kotlin) => "typealias",
+            (Self::TypeAlias, ApiLanguage::Dart) => "typedef",
+            (Self::TypeAlias, ApiLanguage::Cpp) => "using",
+            (Self::Constant, ApiLanguage::Swift) => "let",
+            (Self::Constant, ApiLanguage::Kotlin) => "val",
+            (Self::Module, ApiLanguage::Cpp) => "namespace",
+            _ => self.slug(),
+        }
+    }
+
+    /// Language-idiomatic plural section heading (e.g. `"Protocols"` for Swift interfaces).
+    #[must_use]
+    pub const fn plural_label_in(self, lang: ApiLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Interface, ApiLanguage::Swift) => "Protocols",
+            (Self::Module, ApiLanguage::Cpp) => "Namespaces",
+            _ => self.plural_label(),
+        }
     }
 }
 
@@ -187,24 +227,26 @@ impl ApiCrate {
     }
 }
 
-/// One public Rust item documented inside an [`ApiCrate`].
+/// One public API item documented inside an [`ApiCrate`] for a specific [`ApiLanguage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiItem {
     /// Index into [`ApiIndex::crates`].
     pub crate_idx: u16,
-    /// Item kind (`Struct`, `Function`, `Macro`, ...).
+    /// SDK language this item's signature and name belong to.
+    pub language: ApiLanguage,
+    /// Item kind (`Struct`, `Class`, `Function`, `Macro`, ...).
     pub kind: ApiItemKind,
-    /// Unqualified public item name (e.g. `"DirectCameraClient"`, `"view"`).
+    /// Unqualified public item name (e.g. `"DirectCameraClient"`, `"ClipboardClient"`, `"view"`).
     pub name: String,
     /// Module path relative to the crate root (empty string `""` when exported at crate root).
     pub module_path: String,
-    /// Formatted Rust signature (e.g. `"pub fn use_direct_host() -> DirectHostHandle"`).
+    /// Formatted declaration signature in [`Self::language`].
     pub signature: String,
     /// First-sentence plain summary for quick-doc hover cards and tables.
     pub summary: String,
-    /// Full rustdoc markdown documentation.
+    /// Full markdown documentation.
     pub docs: String,
-    /// Repository-relative source file path (e.g. `"packages/modules/camera/src/table.rs"`).
+    /// Repository-relative source file path (e.g. `"packages/modules/camera/src/spec.rs"`).
     pub source_file: String,
     /// 1-based starting line number in `source_file` (`0` if unknown).
     pub source_line: u32,
@@ -219,7 +261,7 @@ impl ApiItem {
         if self.module_path.is_empty() {
             format!("/api/{crate_name}/{}.{}", self.kind.slug(), self.name)
         } else {
-            let mod_slug = self.module_path.replace("::", "/");
+            let mod_slug = self.module_path.replace("::", "/").replace('.', "/");
             format!(
                 "/api/{crate_name}/{mod_slug}/{}.{}",
                 self.kind.slug(),
@@ -228,7 +270,8 @@ impl ApiItem {
         }
     }
 
-    /// Qualified Rust display path (e.g. `"nativeview_camera::DirectCameraClient"` or `"nativeview_view::view!"`).
+    /// Qualified display path formatted with [`ApiLanguage::path_sep`]
+    /// (e.g. `"nativeview_camera::DirectCameraClient"` in Rust, `"ClipboardClient"` in Swift).
     #[must_use]
     pub fn display_path(&self, lib_name: &str) -> String {
         let suffix = if self.kind == ApiItemKind::Macro {
@@ -236,10 +279,14 @@ impl ApiItem {
         } else {
             ""
         };
-        if self.module_path.is_empty() {
-            format!("{lib_name}::{}{suffix}", self.name)
-        } else {
-            format!("{lib_name}::{}::{}{suffix}", self.module_path, self.name)
+        let sep = self.language.path_sep();
+        match (self.language, self.module_path.is_empty()) {
+            (ApiLanguage::Rust, true) => format!("{lib_name}{sep}{}{suffix}", self.name),
+            (ApiLanguage::Rust, false) => {
+                format!("{lib_name}{sep}{}{sep}{}{suffix}", self.module_path, self.name)
+            }
+            (_, true) => format!("{}{suffix}", self.name),
+            (_, false) => format!("{}{sep}{}{suffix}", self.module_path, self.name),
         }
     }
 
@@ -289,16 +336,65 @@ impl ApiIndex {
         Some((idx, &self.crates[idx]))
     }
 
-    /// Iterate over all items belonging to `crate_idx`.
+    /// Iterate over all Rust items belonging to `crate_idx`.
     pub fn items_for_crate(&self, crate_idx: usize) -> impl Iterator<Item = &ApiItem> {
-        self.items
-            .iter()
-            .filter(move |it| usize::from(it.crate_idx) == crate_idx)
+        self.items_for_crate_in(crate_idx, ApiLanguage::Rust)
     }
 
-    /// Parse a content route under `/api/...` into either the API root, a crate page, or an item page.
+    /// Iterate over all items belonging to `crate_idx` in `language`.
+    pub fn items_for_crate_in(
+        &self,
+        crate_idx: usize,
+        language: ApiLanguage,
+    ) -> impl Iterator<Item = &ApiItem> {
+        self.items
+            .iter()
+            .filter(move |it| usize::from(it.crate_idx) == crate_idx && it.language == language)
+    }
+
+    /// Returns `true` when `crate_idx` has at least one indexed item in `language`.
+    #[must_use]
+    pub fn crate_has_language(&self, crate_idx: usize, language: ApiLanguage) -> bool {
+        self.items_for_crate_in(crate_idx, language).next().is_some()
+    }
+
+    /// Languages that have at least one indexed item for `crate_idx`, in canonical order.
+    #[must_use]
+    pub fn crate_languages(&self, crate_idx: usize) -> Vec<ApiLanguage> {
+        let mut mask = 0u8;
+        for it in &self.items {
+            if usize::from(it.crate_idx) == crate_idx {
+                mask |= 1u8 << (it.language as u8);
+            }
+        }
+        ApiLanguage::ALL
+            .into_iter()
+            .filter(|l| (mask & (1u8 << (*l as u8))) != 0)
+            .collect()
+    }
+
+    /// Total number of items indexed for `language` across all crates.
+    #[must_use]
+    pub fn item_count_in(&self, language: ApiLanguage) -> usize {
+        self.items.iter().filter(|it| it.language == language).count()
+    }
+
+    /// Parse a content route under `/api/...` in Rust.
     #[must_use]
     pub fn lookup_route(&self, content_route: &str) -> Option<ApiRouteMatch<'_>> {
+        self.lookup_route_in(content_route, ApiLanguage::Rust)
+    }
+
+    /// Parse a content route under `/api/...` in `language`.
+    ///
+    /// Returns [`ApiRouteMatch::Crate`] for any indexed crate even if it has zero items in
+    /// `language`, so views can render an explicit per-crate "not available in `<lang>`" state.
+    #[must_use]
+    pub fn lookup_route_in(
+        &self,
+        content_route: &str,
+        language: ApiLanguage,
+    ) -> Option<ApiRouteMatch<'_>> {
         let trimmed = content_route.trim().trim_end_matches('/');
         if trimmed == "/api" {
             return Some(ApiRouteMatch::Index);
@@ -316,22 +412,65 @@ impl ApiIndex {
             return Some(ApiRouteMatch::Crate { crate_idx, krate });
         };
 
-        let (mod_path, leaf) = match tail.rsplit_once('/') {
-            Some((m, l)) => (m.replace('/', "::"), l),
-            None => (String::new(), tail),
+        let (mod_slug, leaf) = match tail.rsplit_once('/') {
+            Some((m, l)) => (m, l),
+            None => ("", tail),
         };
         let (kind_slug, item_name) = leaf.split_once('.')?;
         let kind = ApiItemKind::from_slug(kind_slug)?;
         let item = self.items_named(item_name).iter().map(|&i| &self.items[i]).find(|it| {
             usize::from(it.crate_idx) == crate_idx
+                && it.language == language
                 && it.kind == kind
-                && it.module_path == mod_path
+                && it.module_path.replace("::", "/").replace('.', "/") == mod_slug
         })?;
         Some(ApiRouteMatch::Item {
             crate_idx,
             krate,
             item,
         })
+    }
+
+    /// When `/api/<crate>/<tail>` has no item in the active language, resolves the owning crate
+    /// plus the item name and every language where that exact route does exist.
+    #[must_use]
+    pub fn unavailable_route_context(
+        &self,
+        content_route: &str,
+    ) -> Option<(usize, String, Vec<ApiLanguage>)> {
+        let rest = content_route
+            .trim()
+            .trim_end_matches('/')
+            .strip_prefix("/api/")?;
+        let (crate_seg, tail) = rest.split_once('/')?;
+        let (crate_idx, _) = self.crate_by_name(crate_seg)?;
+        let (mod_slug, leaf) = match tail.rsplit_once('/') {
+            Some((m, l)) => (m, l),
+            None => ("", tail),
+        };
+        let item_name = leaf
+            .split_once('.')
+            .map_or(leaf, |(_, name)| name)
+            .to_owned();
+        let kind = leaf
+            .split_once('.')
+            .and_then(|(k, _)| ApiItemKind::from_slug(k));
+        let mut langs = Vec::new();
+        if let Some(kind) = kind {
+            for lang in ApiLanguage::ALL {
+                let exists = self.items_named(&item_name).iter().any(|&i| {
+                    let it = &self.items[i];
+                    usize::from(it.crate_idx) == crate_idx
+                        && it.language == lang
+                        && it.kind == kind
+                        && it.module_path.replace("::", "/").replace('.', "/") == mod_slug
+                });
+                if exists {
+                    langs.push(lang);
+                }
+            }
+        }
+        Some((crate_idx, item_name, langs))
     }
 
     /// Encode this index into the checksummed binary `api.nv-api` wire format.

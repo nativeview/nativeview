@@ -20,7 +20,7 @@ use nativeview_view::{component, AnyView, AriaProps, Match, Node, Prop, Show, Te
 use crate::render::{focusable_mod, html_data_attrs_static, scroll_y};
 use crate::search_helpers::search_match_segments;
 use crate::shell::icons;
-use crate::state::{navigate_to_target, use_docs_state, DocsState, SearchIndexSource};
+use crate::state::{DocsLanguage, DocsState, SearchIndexSource, navigate_to_target, use_docs_state};
 use crate::tokens::{control_radius, eyebrow, icon, kbd, quiet_row, surface, text, COMPACT_MAX_PX};
 
 const MAX_SEARCH_HITS: usize = 10;
@@ -268,8 +268,17 @@ pub fn SearchModal() -> impl View {
         .on_close(move |()| state.close_search())
         .children(move || {
             let results_body = Match::new(
-                move || (state.search_query(), state.search_index_source(), state.signals.api_index_rev().get()),
-                move |(query, _, _): &(String, SearchIndexSource, u64)| results_list(state, hits_memo.get(), query),
+                move || {
+                    (
+                        state.search_query(),
+                        state.search_index_source(),
+                        state.signals.api_index_rev().get(),
+                        state.language(),
+                    )
+                },
+                move |(query, _, _, _): &(String, SearchIndexSource, u64, DocsLanguage)| {
+                    results_list(state, hits_memo.get(), query)
+                },
             );
 
             (

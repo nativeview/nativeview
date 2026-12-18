@@ -257,12 +257,14 @@ impl DocsWebSession {
             );
         }
 
-        if self.host.api_index().is_some()
+        if let Some(api) = self.host.api_index()
             && let Some(crate_name) = api_crate_for_route(&self.last_route)
+            && api.crate_by_name(crate_name).is_some_and(|(idx, _)| api.crate_has_language(idx, language.to_api()))
         {
             fetch_and_merge_api_crate_shard(
                 &self.base_path,
                 crate_name,
+                language.to_api(),
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
                 Rc::clone(&self.api_shards_in_flight),
@@ -504,8 +506,11 @@ pub fn hydrate_docs_app(
     let mut initial_loaded_shards = HashSet::new();
     let decoded_shard = decode_api_index(api_shard);
     if let Some(ref shard) = decoded_shard {
-        for krate in &shard.crates {
-            initial_loaded_shards.insert(krate.name.clone());
+        for (crate_idx, lang) in shard.crate_language_shards() {
+            initial_loaded_shards.insert(nativeview_mdx::api_crate_shard_path(
+                &shard.crates[crate_idx].name,
+                lang,
+            ));
         }
     }
     if let Some(index) = match (decode_api_index(api_index), decoded_shard) {

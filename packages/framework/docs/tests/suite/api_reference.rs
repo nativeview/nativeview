@@ -11,8 +11,8 @@ use nativeview_docs::{
 };
 use nativeview_linking::Link as LinkTable;
 use nativeview_mdx::{
-    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, CompileOptions, SiteSource,
-    compile_site,
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
+    CompileOptions, SiteSource, compile_site,
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
@@ -52,6 +52,7 @@ fn sample_api_index() -> ApiIndex {
         vec![
             ApiItem {
                 crate_idx: 0,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Macro,
                 name: "view".into(),
                 module_path: String::new(),
@@ -64,6 +65,7 @@ fn sample_api_index() -> ApiIndex {
             },
             ApiItem {
                 crate_idx: 1,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Struct,
                 name: "DirectCameraClient".into(),
                 module_path: String::new(),
@@ -99,6 +101,7 @@ fn sample_api_index() -> ApiIndex {
             },
             ApiItem {
                 crate_idx: 1,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Enum,
                 name: "CameraResizeMode".into(),
                 module_path: String::new(),
@@ -111,6 +114,7 @@ fn sample_api_index() -> ApiIndex {
             },
             ApiItem {
                 crate_idx: 1,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Function,
                 name: "decode_camera_event".into(),
                 module_path: String::new(),
@@ -123,6 +127,7 @@ fn sample_api_index() -> ApiIndex {
             },
             ApiItem {
                 crate_idx: 1,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Function,
                 name: "decode_png".into(),
                 module_path: String::new(),
@@ -135,6 +140,7 @@ fn sample_api_index() -> ApiIndex {
             },
             ApiItem {
                 crate_idx: 1,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Struct,
                 name: "NvModCameraHostOps".into(),
                 module_path: String::new(),

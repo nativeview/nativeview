@@ -264,6 +264,10 @@ impl DocsHost {
                     let _ = window.invoke_sync(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[flags.bits()]);
                 },
             )));
+            let initial_api = std::env::var_os("NV_DOCS_API_INDEX")
+                .and_then(|p| std::fs::read(p).ok())
+                .and_then(|bytes| ApiIndex::decode(&bytes).ok())
+                .map(Arc::new);
             Self {
                 memory_env: Some(system_env),
                 direct_clipboard: Some(clipboard),
@@ -273,7 +277,7 @@ impl DocsHost {
                 language: DocsLanguageCell::default(),
                 state_handle: DocsStateHandle::new(),
                 cached_search_index: Mutex::new(None),
-                cached_api_index: Mutex::new(None),
+                cached_api_index: Mutex::new(initial_api),
                 cached_demo_manifest: Mutex::new(None),
                 default_dark: true,
             }

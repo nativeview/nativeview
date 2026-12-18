@@ -174,6 +174,7 @@ fn api_crate_view_places_platform_showcase_below_crate_docs_and_above_item_filte
         }],
         vec![ApiItem {
             crate_idx: 0,
+            language: nativeview_mdx::ApiLanguage::Rust,
             kind: ApiItemKind::Struct,
             name: "DirectCameraClient".into(),
             module_path: String::new(),

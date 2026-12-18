@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use nativeview_mdx::{ApiCrate, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, first_doc_summary};
+use nativeview_mdx::{
+    ApiCrate, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, first_doc_summary,
+};
 use serde_json::{Map, Value};
 
 use super::format_sig::{
@@ -261,6 +263,7 @@ fn push_foreign_reexport(
     };
     out.push(ApiItem {
         crate_idx,
+        language: ApiLanguage::Rust,
         kind,
         name: alias.to_owned(),
         module_path: module_path.to_owned(),
@@ -402,6 +405,7 @@ fn push_item(
 
     out.push(ApiItem {
         crate_idx,
+        language: ApiLanguage::Rust,
         kind,
         name: name.to_owned(),
         module_path: module_path.to_owned(),

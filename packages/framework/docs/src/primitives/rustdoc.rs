@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_mdx::{
-    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiScope, CompiledPage, compile_document,
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiScope, CompiledPage,
+    compile_document,
 };
 
 use crate::state::DocsState;
@@ -33,7 +34,12 @@ impl CrateItemDoc {
             name: if item.module_path.is_empty() {
                 item.display_name()
             } else {
-                format!("{}::{}", item.module_path, item.display_name())
+                format!(
+                    "{}{}{}",
+                    item.module_path,
+                    item.language.path_sep(),
+                    item.display_name()
+                )
             },
             signature: item.signature.clone(),
             summary: item.summary.clone(),
@@ -129,15 +135,19 @@ impl CrateDoc {
 pub struct CrateDocSource;
 
 impl CrateDocSource {
-    /// The [`CrateDoc`] of `crate_name` (package name `nativeview-camera` or library name
-    /// `nativeview_camera`), or `None` when the index does not contain it.
+    /// The [`CrateDoc`] of `crate_name` in Rust, or `None` when the index does not contain it.
     pub fn query(index: &ApiIndex, crate_name: &str) -> Option<CrateDoc> {
+        Self::query_in(index, crate_name, ApiLanguage::Rust)
+    }
+
+    /// The [`CrateDoc`] of `crate_name` in `language`, or `None` when the index does not contain it.
+    pub fn query_in(index: &ApiIndex, crate_name: &str, language: ApiLanguage) -> Option<CrateDoc> {
         let (crate_idx, krate) = index.crate_by_name(crate_name)?;
         let groups = ApiItemKind::ALL
             .into_iter()
             .filter_map(|kind| {
                 let mut items: Vec<CrateItemDoc> = index
-                    .items_for_crate(crate_idx)
+                    .items_for_crate_in(crate_idx, language)
                     .filter(|it| it.kind == kind)
                     .map(|it| CrateItemDoc::new(it, &krate.name))
                     .collect();
@@ -156,8 +166,8 @@ impl CrateDocSource {
         })
     }
 
-    /// Reactive [`Self::query`] against the mounted docs app's index (tracks index reloads).
+    /// Reactive [`Self::query_in`] against the mounted docs app's index and active SDK language.
     pub fn from_state(state: DocsState, crate_name: &str) -> Option<CrateDoc> {
-        Self::query(&state.api_index(), crate_name)
+        Self::query_in(&state.api_index(), crate_name, state.language().to_api())
     }
 }

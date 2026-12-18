@@ -6,7 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
-use nativeview_mdx::{API_MANIFEST_FILE_NAME, SEARCH_INDEX_FILE_NAME, api_crate_shard_path};
+use nativeview_mdx::{
+    API_MANIFEST_FILE_NAME, ApiLanguage, SEARCH_INDEX_FILE_NAME, api_crate_shard_path,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::JsValue;
@@ -181,27 +183,29 @@ pub(super) fn fetch_and_install_api_index(
     );
 }
 
-/// Lazily fetches `{base_path}/api/<crate>.nv-api` when visiting or SPA-navigating into
-/// `/docs/api/<crate>/**`, merges the full crate shard into [`DocsHost`]'s slim `ApiIndex`,
-/// and repaints the active session.
+/// Lazily fetches `{base_path}/api/<lang>/<crate>.nv-api` when visiting or SPA-navigating into
+/// `/docs/api/<crate>/**` or switching the active SDK language, merges the full `(crate, lang)`
+/// shard into [`DocsHost`]'s `ApiIndex`, and repaints the active session.
 pub(super) fn fetch_and_merge_api_crate_shard(
     base_path: &str,
     crate_name: &str,
+    language: ApiLanguage,
     host: Weak<DocsHost>,
     session: Weak<RefCell<DocsWebSession>>,
     in_flight: Rc<RefCell<HashSet<String>>>,
     loaded: Rc<RefCell<HashSet<String>>>,
 ) {
-    if in_flight.borrow().contains(crate_name) || loaded.borrow().contains(crate_name) {
+    let shard_rel = api_crate_shard_path(crate_name, language);
+    if in_flight.borrow().contains(&shard_rel) || loaded.borrow().contains(&shard_rel) {
         return;
     }
     let Some(window) = web_sys::window() else {
         return;
     };
 
-    let crate_key = crate_name.to_owned();
+    let crate_key = shard_rel.clone();
     in_flight.borrow_mut().insert(crate_key.clone());
-    let url = asset_url(base_path, &api_crate_shard_path(crate_name));
+    let url = asset_url(base_path, &shard_rel);
 
     let in_flight_err = Rc::clone(&in_flight);
     let key_err = crate_key.clone();

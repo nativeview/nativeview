@@ -592,7 +592,7 @@ impl DocsAppState {
             return Vec::new();
         };
         if is_api_content_route(&target) {
-            return api_breadcrumbs(&self.api_index, &self.config, &target);
+            return api_breadcrumbs(&self.api_index, &self.config, &target, self.language().to_api());
         }
         let mut trail = Vec::new();
         if find_breadcrumbs(&self.site.nav.items, &target, &mut trail) {

@@ -1,7 +1,7 @@
 //! Route classification, breadcrumbs, table-of-contents headings, and titles for embedded Rust API
 //! reference routes (`/api`, `/api/<crate>`, `/api/<crate>/<kind>.<Item>`).
 
-use nativeview_mdx::{ApiIndex, ApiItemKind, ApiMemberKind, ApiRouteMatch, TocHeading};
+use nativeview_mdx::{ApiIndex, ApiItemKind, ApiLanguage, ApiMemberKind, ApiRouteMatch, TocHeading};
 
 use crate::config::DocsSiteConfig;
 
@@ -17,11 +17,12 @@ pub fn api_breadcrumbs(
     index: &ApiIndex,
     config: &DocsSiteConfig,
     content_route: &str,
+    language: ApiLanguage,
 ) -> Vec<(String, String)> {
     let api_root = config.docs_route_for_content("/api").as_str().to_owned();
     let mut trail = vec![("API Reference".to_owned(), api_root)];
-    match index.lookup_route(content_route) {
-        Some(ApiRouteMatch::Index) | None => trail,
+    match index.lookup_route_in(content_route, language) {
+        Some(ApiRouteMatch::Index) => trail,
         Some(ApiRouteMatch::Crate { krate, .. }) => {
             trail.push((
                 krate.name.clone(),
@@ -49,16 +50,37 @@ pub fn api_breadcrumbs(
             ));
             trail
         }
+        None => {
+            if let Some((crate_idx, item_name, _)) = index.unavailable_route_context(content_route)
+            {
+                let krate = &index.crates[crate_idx];
+                trail.push((
+                    krate.name.clone(),
+                    config
+                        .docs_route_for_content(&krate.route())
+                        .as_str()
+                        .to_owned(),
+                ));
+                trail.push((item_name, String::new()));
+            }
+            trail
+        }
     }
 }
 
 /// Build right-rail "On This Page" ToC headings for an `/api/...` route.
-pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading> {
-    match index.lookup_route(content_route) {
+pub fn api_toc_headings(
+    index: &ApiIndex,
+    content_route: &str,
+    language: ApiLanguage,
+) -> Vec<TocHeading> {
+    match index.lookup_route_in(content_route, language) {
         Some(ApiRouteMatch::Index) => index
             .crates
             .iter()
-            .map(|c| TocHeading {
+            .enumerate()
+            .filter(|(idx, _)| index.crate_has_language(*idx, language))
+            .map(|(_, c)| TocHeading {
                 level: 2,
                 id: format!("crate-{}", c.name),
                 text: c.name.clone(),
@@ -66,9 +88,12 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
             })
             .collect(),
         Some(ApiRouteMatch::Crate { crate_idx, .. }) => {
+            if !index.crate_has_language(crate_idx, language) {
+                return Vec::new();
+            }
             let mut headings = Vec::new();
-            let has_primary_key_items =
-                crate::primitives::rustdoc::crate_key_items(index, crate_idx)
+            let has_primary_key_items = language == ApiLanguage::Rust
+                && crate::primitives::rustdoc::crate_key_items(index, crate_idx)
                     .into_iter()
                     .any(|idx| {
                         !crate::api_view::internals::is_host_internal_item(
@@ -84,14 +109,14 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
                 });
             }
             for kind in ApiItemKind::ALL {
-                if index.items_for_crate(crate_idx).any(|it| {
+                if index.items_for_crate_in(crate_idx, language).any(|it| {
                     it.kind == kind
                         && !crate::api_view::internals::is_host_internal_item(&it.display_name())
                 }) {
                     headings.push(TocHeading {
                         level: 2,
                         id: format!("section-{}", kind.slug()),
-                        text: kind.plural_label().to_owned(),
+                        text: kind.plural_label_in(language).to_owned(),
                         line: 0,
                     });
                 }
@@ -144,15 +169,24 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
 }
 
 /// Human-readable page title for `<title>` and browser document title on `/api/...` routes.
-pub fn api_page_title(index: &ApiIndex, content_route: &str) -> Option<String> {
+pub fn api_page_title(
+    index: &ApiIndex,
+    content_route: &str,
+    language: ApiLanguage,
+) -> Option<String> {
     if !is_api_content_route(content_route) {
         return None;
     }
-    match index.lookup_route(content_route) {
+    match index.lookup_route_in(content_route, language) {
         Some(ApiRouteMatch::Index) | None => Some("API Reference".to_owned()),
         Some(ApiRouteMatch::Crate { krate, .. }) => Some(format!("{} — API", krate.name)),
         Some(ApiRouteMatch::Item { krate, item, .. }) => {
-            Some(format!("{} in {} — API", item.display_name(), krate.lib_name))
+            let ns = if language == ApiLanguage::Rust {
+                krate.lib_name.as_str()
+            } else {
+                krate.name.as_str()
+            };
+            Some(format!("{} in {ns} — API", item.display_name()))
         }
     }
 }

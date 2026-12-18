@@ -1,11 +1,12 @@
-//! Slim API manifest projection and per-crate shard extraction / merging for [`ApiIndex`].
+//! Slim API manifest projection and per-`(crate, language)` shard extraction / merging for [`ApiIndex`].
 //!
 //! Reuses the single `ApiIndex` binary codec (`encode`/`decode`) so browsers can preload a compact
-//! `api-manifest.nv-api` (retaining 100% of cross-link resolution, `⌘K` search, route lookup, and
-//! breadcrumbs) on every `/docs/**` page and lazily upgrade individual crates via
-//! `api/<crate>.nv-api` shards when visiting `/docs/api/<crate>/**`.
+//! `api-manifest.nv-api` (retaining 100% of cross-link resolution, `⌘K` search, route lookup,
+//! language availability, and breadcrumbs) on every `/docs/**` page and lazily upgrade individual
+//! `(crate, language)` pairs via `api/<lang>/<crate>.nv-api` shards when visiting
+//! `/docs/api/<crate>/**`.
 
-use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiMember};
+use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiLanguage, ApiMember};
 
 impl ApiIndex {
     /// Returns a slim projection of this index suitable for `api-manifest.nv-api`.
@@ -35,6 +36,7 @@ impl ApiIndex {
             .iter()
             .map(|it| ApiItem {
                 crate_idx: it.crate_idx,
+                language: it.language,
                 kind: it.kind,
                 name: it.name.clone(),
                 module_path: it.module_path.clone(),
@@ -60,28 +62,56 @@ impl ApiIndex {
         ApiIndex::new(crates, items)
     }
 
-    /// Extracts a standalone single-crate [`ApiIndex`] shard containing full `docs`, `signatures`,
-    /// `source_file`, `source_line`, and full member details for `crate_idx`.
+    /// Extracts a standalone single-crate Rust [`ApiIndex`] shard for `crate_idx`.
     ///
-    /// Returns `None` if `crate_idx` is out of bounds.
+    /// Returns `None` if `crate_idx` is out of bounds or has no Rust items.
     #[must_use]
     pub fn crate_shard(&self, crate_idx: usize) -> Option<ApiIndex> {
-        let krate = self.crates.get(crate_idx)?.clone();
-        let items = self
+        self.crate_shard_in(crate_idx, ApiLanguage::Rust)
+    }
+
+    /// Extracts a standalone `(crate_idx, language)` [`ApiIndex`] shard containing full `docs`,
+    /// `signatures`, `source_file`, `source_line`, and full member details for `language`.
+    ///
+    /// Returns `None` if `crate_idx` is out of bounds or has no items in `language`.
+    #[must_use]
+    pub fn crate_shard_in(&self, crate_idx: usize, language: ApiLanguage) -> Option<ApiIndex> {
+        let mut krate = self.crates.get(crate_idx)?.clone();
+        if language != ApiLanguage::Rust {
+            krate.docs.clear();
+        }
+        let items: Vec<ApiItem> = self
             .items
             .iter()
-            .filter(|it| usize::from(it.crate_idx) == crate_idx)
+            .filter(|it| usize::from(it.crate_idx) == crate_idx && it.language == language)
             .map(|it| {
                 let mut cloned = it.clone();
                 cloned.crate_idx = 0;
                 cloned
             })
             .collect();
+        if items.is_empty() {
+            return None;
+        }
         Some(ApiIndex::new(vec![krate], items))
     }
 
-    /// Merges a decoded full crate `shard` into a copy of `self`, upgrading that crate's metadata,
-    /// items, and members in place to full docs/signatures while preserving all other crates.
+    /// Lists every `(crate_idx, language)` pair that has at least one indexed item, in deterministic
+    /// `(crate_idx, language)` order.
+    #[must_use]
+    pub fn crate_language_shards(&self) -> Vec<(usize, ApiLanguage)> {
+        let mut out = Vec::new();
+        for crate_idx in 0..self.crates.len() {
+            for lang in self.crate_languages(crate_idx) {
+                out.push((crate_idx, lang));
+            }
+        }
+        out
+    }
+
+    /// Merges a decoded full `(crate, language)` `shard` into a copy of `self`, upgrading only the
+    /// `(crate, language)` pairs present in `shard` while preserving items in all other languages
+    /// and crates.
     #[must_use]
     pub fn merge_crate_shard(&self, shard: &ApiIndex) -> ApiIndex {
         let mut crates = self.crates.clone();
@@ -100,26 +130,42 @@ impl ApiIndex {
                     crates.push(shard_crate.clone());
                     crates.len() - 1
                 });
-            crates[target_idx] = shard_crate.clone();
+            let mut merged_crate = shard_crate.clone();
+            if merged_crate.docs.is_empty() && !crates[target_idx].docs.is_empty() {
+                merged_crate.docs = crates[target_idx].docs.clone();
+            }
+            if merged_crate.summary.is_empty() && !crates[target_idx].summary.is_empty() {
+                merged_crate.summary = crates[target_idx].summary.clone();
+            }
+            crates[target_idx] = merged_crate;
 
             let Ok(target_u16) = u16::try_from(target_idx) else {
                 continue;
             };
+            let mut lang_mask = 0u8;
             let shard_items: Vec<ApiItem> = shard
                 .items
                 .iter()
                 .filter(|it| usize::from(it.crate_idx) == shard_crate_idx)
                 .map(|it| {
+                    lang_mask |= 1u8 << (it.language as u8);
                     let mut cloned = it.clone();
                     cloned.crate_idx = target_u16;
                     cloned
                 })
                 .collect();
+            if shard_items.is_empty() {
+                continue;
+            }
+
+            let matches_shard = |it: &ApiItem| {
+                it.crate_idx == target_u16 && (lang_mask & (1u8 << (it.language as u8))) != 0
+            };
 
             let mut next_items = Vec::with_capacity(items.len() + shard_items.len());
             let mut inserted = false;
             for existing in items {
-                if existing.crate_idx == target_u16 {
+                if matches_shard(&existing) {
                     if !inserted {
                         next_items.extend(shard_items.iter().cloned());
                         inserted = true;
@@ -166,6 +212,7 @@ mod tests {
             vec![
                 ApiItem {
                     crate_idx: 0,
+                    language: ApiLanguage::Rust,
                     kind: ApiItemKind::Struct,
                     name: "DirectCameraClient".into(),
                     module_path: String::new(),
@@ -184,6 +231,7 @@ mod tests {
                 },
                 ApiItem {
                     crate_idx: 1,
+                    language: ApiLanguage::Rust,
                     kind: ApiItemKind::Macro,
                     name: "view".into(),
                     module_path: String::new(),
@@ -306,5 +354,81 @@ mod tests {
         let view_shard = full.crate_shard(1).expect("view shard");
         let fully_upgraded = upgraded.merge_crate_shard(&view_shard);
         assert_eq!(fully_upgraded, full);
+    }
+
+    #[test]
+    fn crate_shard_in_and_merge_preserve_other_languages() {
+        let mut full = sample_full_index();
+        full.items.push(ApiItem {
+            crate_idx: 0,
+            language: ApiLanguage::Swift,
+            kind: ApiItemKind::Class,
+            name: "CameraClient".into(),
+            module_path: String::new(),
+            signature: "public final class CameraClient".into(),
+            summary: "Swift camera client.".into(),
+            docs: "Swift camera capture docs.".repeat(10),
+            source_file: "packages/modules/camera/src/spec.rs".into(),
+            source_line: 42,
+            members: vec![ApiMember {
+                kind: ApiMemberKind::Method,
+                name: "takePhoto".into(),
+                signature: "public func takePhoto() async throws -> Data".into(),
+                summary: "Captures a still photo.".into(),
+                docs: "Swift capture method docs.".into(),
+            }],
+        });
+        let full = ApiIndex::new(full.crates, full.items);
+
+        assert_eq!(
+            full.crate_language_shards(),
+            vec![
+                (0, ApiLanguage::Rust),
+                (0, ApiLanguage::Swift),
+                (1, ApiLanguage::Rust),
+            ]
+        );
+        assert!(full.crate_shard_in(1, ApiLanguage::Swift).is_none());
+
+        let swift_shard = full
+            .crate_shard_in(0, ApiLanguage::Swift)
+            .expect("camera swift shard");
+        assert_eq!(swift_shard.items.len(), 1);
+        assert_eq!(swift_shard.items[0].language, ApiLanguage::Swift);
+        assert!(swift_shard.crates[0].docs.is_empty());
+
+        let slim = full.slim_projection();
+        assert_eq!(slim.items_for_crate_in(0, ApiLanguage::Rust).count(), 1);
+        assert_eq!(slim.items_for_crate_in(0, ApiLanguage::Swift).count(), 1);
+
+        // Merging Swift shard upgrades Swift item docs while preserving Rust items.
+        let after_swift = slim.merge_crate_shard(&swift_shard);
+        assert_eq!(after_swift.items_for_crate_in(0, ApiLanguage::Rust).count(), 1);
+        assert_eq!(
+            after_swift.items_for_crate_in(0, ApiLanguage::Swift).next().expect("swift").docs,
+            full.items_for_crate_in(0, ApiLanguage::Swift).next().expect("swift").docs
+        );
+        assert!(
+            after_swift.items_for_crate_in(0, ApiLanguage::Rust)
+                .next()
+                .expect("rust")
+                .docs
+                .is_empty()
+        );
+
+        // Merging Rust shard upgrades Rust items and crate docs without clobbering Swift.
+        let rust_shard = full
+            .crate_shard_in(0, ApiLanguage::Rust)
+            .expect("camera rust shard");
+        let after_both = after_swift.merge_crate_shard(&rust_shard);
+        assert_eq!(after_both.crates[0].docs, full.crates[0].docs);
+        assert_eq!(
+            after_both.items_for_crate_in(0, ApiLanguage::Rust).next().expect("rust").docs,
+            full.items_for_crate_in(0, ApiLanguage::Rust).next().expect("rust").docs
+        );
+        assert_eq!(
+            after_both.items_for_crate_in(0, ApiLanguage::Swift).next().expect("swift").docs,
+            full.items_for_crate_in(0, ApiLanguage::Swift).next().expect("swift").docs
+        );
     }
 }

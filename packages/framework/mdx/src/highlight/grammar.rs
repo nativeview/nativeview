@@ -38,10 +38,15 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
     }
     let lower = core::str::from_utf8(&buf[..bytes.len()]).ok()?;
     let g = match lower {
-        // Core languages (always enabled under `highlight-core`)
+        // Core languages (always enabled under `highlight-core`, including all 6 SDK languages)
         "rs" | "rust" => limn::lang::rs(),
+        "swift" => limn::lang::swift(),
+        "kt" | "kts" | "kotlin" => limn::lang::kt(),
+        "dart" => limn::lang::dart(),
         "c" | "h" => limn::lang::c(),
         "cpp" | "c++" | "cxx" | "cc" | "hpp" => limn::lang::cpp(),
+        "ts" | "typescript" | "mts" | "cts" => limn::lang::ts(),
+        "tsx" => limn::lang::tsx(),
         "sh" | "bash" | "zsh" | "shell" | "console" => limn::lang::bash(),
         "diff" | "patch" => limn::lang::diff(),
         "toml" => limn::lang::toml(),
@@ -100,19 +105,9 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
         #[cfg(feature = "highlight-full")]
         "typst" | "typ" => limn::lang::typst(),
         #[cfg(feature = "highlight-full")]
-        "swift" => limn::lang::swift(),
-        #[cfg(feature = "highlight-full")]
-        "kt" | "kts" | "kotlin" => limn::lang::kt(),
-        #[cfg(feature = "highlight-full")]
         "java" => limn::lang::java(),
         #[cfg(feature = "highlight-full")]
-        "dart" => limn::lang::dart(),
-        #[cfg(feature = "highlight-full")]
         "cs" | "csharp" | "c#" => limn::lang::cs(),
-        #[cfg(feature = "highlight-full")]
-        "ts" | "typescript" | "mts" | "cts" => limn::lang::ts(),
-        #[cfg(feature = "highlight-full")]
-        "tsx" => limn::lang::tsx(),
         #[cfg(feature = "highlight-full")]
         "js" | "javascript" | "mjs" | "cjs" => limn::lang::js(),
         #[cfg(feature = "highlight-full")]
@@ -146,8 +141,13 @@ pub(super) fn warm_grammars() {
     {
         let _ = (
             limn::lang::rs(),
+            limn::lang::swift(),
+            limn::lang::kt(),
+            limn::lang::dart(),
             limn::lang::c(),
             limn::lang::cpp(),
+            limn::lang::ts(),
+            limn::lang::tsx(),
             limn::lang::bash(),
             limn::lang::diff(),
             limn::lang::toml(),

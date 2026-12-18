@@ -22,12 +22,14 @@ use crate::api_view::api_kind_tone;
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_item};
 use crate::render::focusable_mod;
 use crate::route::DocsRoute;
-use crate::state::{navigate_to, use_docs_state};
+use crate::state::{DocsLanguage, navigate_to, use_docs_state};
 use crate::tokens::row_radius;
 
 /// Sidebar group ordering that puts primary types ahead of free functions and macros.
-const SIDEBAR_KIND_ORDER: [ApiItemKind; 8] = [
+const SIDEBAR_KIND_ORDER: [ApiItemKind; 10] = [
+    ApiItemKind::Class,
     ApiItemKind::Struct,
+    ApiItemKind::Interface,
     ApiItemKind::Trait,
     ApiItemKind::Enum,
     ApiItemKind::Function,
@@ -71,17 +73,26 @@ pub fn ApiSidebarView() -> impl View {
         move || {
             let content_route = state.active_content_route().unwrap_or_default();
             let rev = state.signals.api_index_rev().get();
-            (content_route, rev)
+            let language = state.language();
+            (content_route, rev, language)
         },
-        move |(content_route, _): &(String, u64)| {
+        move |(content_route, _, language): &(String, u64, DocsLanguage)| {
             let index = state.with_untracked(|s| Arc::clone(&s.api_index));
             let config = state.config();
+            let api_lang = language.to_api();
             let api_root = config.docs_route_for_content("/api");
             let api_root_href = config.resolve_href(api_root.as_str());
 
-            match index.lookup_route(content_route) {
+            let active_crate_idx = match index.lookup_route_in(content_route, api_lang) {
                 Some(ApiRouteMatch::Crate { crate_idx, .. })
-                | Some(ApiRouteMatch::Item { crate_idx, .. }) => {
+                | Some(ApiRouteMatch::Item { crate_idx, .. }) => Some(crate_idx),
+                _ => index
+                    .unavailable_route_context(content_route)
+                    .map(|(crate_idx, _, _)| crate_idx),
+            };
+
+            match active_crate_idx {
+                Some(crate_idx) => {
                     let krate = &index.crates[crate_idx];
                     let crate_route = config.docs_route_for_content(&krate.route());
                     let crate_href = config.resolve_href(crate_route.as_str());
@@ -95,7 +106,9 @@ pub fn ApiSidebarView() -> impl View {
                         .into_iter()
                         .filter_map(|kind| {
                             let mut primary = Vec::new();
-                            for it in index.items_for_crate(crate_idx).filter(|it| it.kind == kind)
+                            for it in index
+                                .items_for_crate_in(crate_idx, api_lang)
+                                .filter(|it| it.kind == kind)
                             {
                                 let item_content_route = it.route(&krate.name);
                                 let target = config.docs_route_for_content(&item_content_route);
@@ -103,7 +116,12 @@ pub fn ApiSidebarView() -> impl View {
                                 let label = if it.module_path.is_empty() {
                                     it.display_name()
                                 } else {
-                                    format!("{}::{}", it.module_path, it.display_name())
+                                    format!(
+                                        "{}{}{}",
+                                        it.module_path,
+                                        api_lang.path_sep(),
+                                        it.display_name()
+                                    )
                                 };
                                 if is_host_internal_item(&label) {
                                     if item_content_route == *content_route {
@@ -138,7 +156,7 @@ pub fn ApiSidebarView() -> impl View {
                                             .gap(1.0)
                                             .padding_top(6.0),
                                     )
-                                    .child(Text(kind.plural_label()).style(move || {
+                                    .child(Text(kind.plural_label_in(api_lang)).style(move || {
                                         let theme = use_theme();
                                         TypedStyle::new()
                                             .padding_x(8.0)
@@ -211,7 +229,7 @@ pub fn ApiSidebarView() -> impl View {
                             .child(internals_view),
                     )
                 }
-                _ => {
+                None => {
                     let crate_links: Vec<AnyView> = index
                         .crates
                         .iter()
@@ -219,7 +237,7 @@ pub fn ApiSidebarView() -> impl View {
                         .map(|(idx, krate)| {
                             let target = config.docs_route_for_content(&krate.route());
                             let href = config.resolve_href(target.as_str());
-                            let count = index.items_for_crate(idx).count();
+                            let count = index.items_for_crate_in(idx, api_lang).count();
                             AnyView::new(ApiCrateSidebarRow::new(
                                 krate.name.clone(),
                                 count,
@@ -315,7 +333,7 @@ fn ApiCrateSidebarRow(name: String, count: usize, target: DocsRoute, href: Strin
                         })
                 }),
         )
-        .child(Text(count.to_string()).style(move || {
+        .child(Text(if count == 0 { "—".to_owned() } else { count.to_string() }).style(move || {
             let theme = use_theme();
             TypedStyle::new()
                 .flex_shrink(0.0)

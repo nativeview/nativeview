@@ -112,6 +112,10 @@ pub(crate) enum DocsAction {
         /// Output path for `api.nv-api` (defaults to `<target-dir>/nv-docs-api/api.nv-api`).
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Optional directory of codegen-produced per-language API files (`*.json` / `*.nv-api`,
+        /// defaults to `<target-dir>/nv-docs-api/generated`).
+        #[arg(long)]
+        generated_dir: Option<PathBuf>,
     },
 }
 
@@ -156,9 +160,18 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             let (content, site_package) = apply_manifest_docs_defaults(content, site_package);
             dev::run_dev(&content, port, skip_wasm, site_package)
         }
-        DocsAction::Api { packages, all, out } => {
-            api::run_api(&api::ApiBuildOptions { packages, all, out }).map(|_| ())
-        }
+        DocsAction::Api {
+            packages,
+            all,
+            out,
+            generated_dir,
+        } => api::run_api(&api::ApiBuildOptions {
+            packages,
+            all,
+            out,
+            generated_dir,
+        })
+        .map(|_| ()),
     };
 
     if let Err(err) = result {

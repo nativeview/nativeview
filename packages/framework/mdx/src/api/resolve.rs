@@ -1,7 +1,9 @@
 //! Symbol resolution over [`ApiIndex`]: inline code spans, `Type::member` paths, unqualified
 //! members (scoped by [`ApiScope`]), and full-text API search.
 
-use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, ApiScope};
+use crate::api::{
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, ApiScope,
+};
 
 /// Resolved API link pointing at a documented item (or a specific member anchor).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +260,7 @@ impl ApiIndex {
             .items_named(name)
             .iter()
             .map(|&idx| (idx, &self.items[idx]))
-            .filter(|(_, it)| want.accepts(it))
+            .filter(|(_, it)| it.language == ApiLanguage::Rust && want.accepts(it))
             .collect();
         matches.sort_by_key(|(_, it)| {
             let cname = self.crates[usize::from(it.crate_idx)].name.as_str();
@@ -292,6 +294,7 @@ impl ApiIndex {
             .filter(|&idx| {
                 let it = &self.items[idx];
                 usize::from(it.crate_idx) == crate_idx
+                    && it.language == ApiLanguage::Rust
                     && want.accepts(it)
                     && module.is_none_or(|m| it.module_path == m)
             })
@@ -340,7 +343,8 @@ impl ApiIndex {
             .iter()
             .map(|&idx| (idx, &self.items[idx]))
             .filter(|(_, it)| {
-                crate_idx.is_none_or(|c| usize::from(it.crate_idx) == c)
+                it.language == ApiLanguage::Rust
+                    && crate_idx.is_none_or(|c| usize::from(it.crate_idx) == c)
                     && (!method_only
                         || it
                             .members

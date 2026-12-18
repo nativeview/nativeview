@@ -39,50 +39,18 @@ impl BytePref for DocsLanguage {
 impl DocsLanguage {
     /// Stable token for persistence, test ids, and `/sdks/<token>` routes.
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Rust => "rust",
-            Self::Swift => "swift",
-            Self::Kotlin => "kotlin",
-            Self::Dart => "dart",
-            Self::Cpp => "cpp",
-            Self::TypeScript => "typescript",
-        }
+        self.to_api().as_str()
     }
 
     /// Visible label.
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Rust => "Rust",
-            Self::Swift => "Swift",
-            Self::Kotlin => "Kotlin",
-            Self::Dart => "Dart",
-            Self::Cpp => "C++",
-            Self::TypeScript => "TypeScript",
-        }
+        self.to_api().label()
     }
 
     /// The language a code fence tag (`rust`, `kt`, `c++`, `tsx`, …) or an `sdk=<token>` value
     /// names, case-insensitively.
     pub fn parse(tag: &str) -> Option<Self> {
-        const ALIASES: [(&str, DocsLanguage); 12] = [
-            ("rs", DocsLanguage::Rust),
-            ("kt", DocsLanguage::Kotlin),
-            ("kts", DocsLanguage::Kotlin),
-            ("c++", DocsLanguage::Cpp),
-            ("cxx", DocsLanguage::Cpp),
-            ("cc", DocsLanguage::Cpp),
-            ("hpp", DocsLanguage::Cpp),
-            ("ts", DocsLanguage::TypeScript),
-            ("tsx", DocsLanguage::TypeScript),
-            ("javascript", DocsLanguage::TypeScript),
-            ("js", DocsLanguage::TypeScript),
-            ("jsx", DocsLanguage::TypeScript),
-        ];
-        let trimmed = tag.trim();
-        Self::ALL
-            .into_iter()
-            .find(|l| l.as_str().eq_ignore_ascii_case(trimmed))
-            .or_else(|| nativeview_abi::lookup_ignore_ascii_case(&ALIASES, trimmed))
+        nativeview_mdx::ApiLanguage::parse(tag).map(Self::from_api)
     }
 
     /// The language of the `/sdks/<token>` content route (`None` elsewhere, including `/sdks`).
@@ -97,6 +65,18 @@ impl DocsLanguage {
             Self::Rust => SDKS_ROUTE.to_owned(),
             other => format!("{SDKS_ROUTE}/{}", other.as_str()),
         }
+    }
+
+    /// Corresponding [`nativeview_mdx::ApiLanguage`] discriminant.
+    #[must_use]
+    pub const fn to_api(self) -> nativeview_mdx::ApiLanguage {
+        nativeview_mdx::ApiLanguage::ALL[self.as_u8() as usize]
+    }
+
+    /// Converts an [`nativeview_mdx::ApiLanguage`] back to [`DocsLanguage`].
+    #[must_use]
+    pub const fn from_api(lang: nativeview_mdx::ApiLanguage) -> Self {
+        Self::from_u8(lang as u8)
     }
 }
 

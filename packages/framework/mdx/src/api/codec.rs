@@ -5,22 +5,25 @@ use std::fmt;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, NvDecode, NvEncode};
 use nativeview_hash::xxh64;
 
-use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind};
+use crate::api::{
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
+};
 
 /// 16-byte ASCII magic header identifying a binary [`ApiIndex`] artifact.
 pub const API_INDEX_MAGIC: &[u8; 16] = b"NV_API_INDEX\0\0\0\0";
 /// Current binary [`ApiIndex`] wire format version.
-pub const API_INDEX_VERSION: u16 = 1;
+pub const API_INDEX_VERSION: u16 = 2;
 /// Canonical static-site filename for the full cached binary API reference index.
 pub const API_INDEX_FILE_NAME: &str = "api.nv-api";
 /// Canonical static-site filename for the slim API manifest (crates + item/member names & short
-/// summaries, omitting full docs/signatures/source paths) preloaded on `/docs/**` pages.
+/// summaries across all indexed languages, omitting full docs/source paths) preloaded on `/docs/**` pages.
 pub const API_MANIFEST_FILE_NAME: &str = "api-manifest.nv-api";
 
-/// Relative static-site path for a single crate's full API shard (`api/<crate_name>.nv-api`).
+/// Relative static-site path for a single `(crate, language)` full API shard
+/// (`api/<lang>/<crate_name>.nv-api`).
 #[must_use]
-pub fn api_crate_shard_path(crate_name: &str) -> String {
-    format!("api/{crate_name}.nv-api")
+pub fn api_crate_shard_path(crate_name: &str, language: ApiLanguage) -> String {
+    format!("api/{}/{crate_name}.nv-api", language.as_str())
 }
 
 const HEADER_BYTES: usize = API_INDEX_MAGIC.len() + 2 + 2 + 4 + 4;
@@ -121,6 +124,7 @@ pub(crate) fn encode_api_index(index: &ApiIndex) -> Result<Vec<u8>, ApiIndexErro
 
     for item in &index.items {
         w.write_u16(item.crate_idx);
+        item.language.encode(&mut w)?;
         item.kind.encode(&mut w)?;
         w.write_str(&item.name)?;
         w.write_str(&item.module_path)?;
@@ -197,6 +201,7 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
                 crate_count: crates.len(),
             });
         }
+        let language = ApiLanguage::decode(&mut r)?;
         let kind = ApiItemKind::decode(&mut r)?;
         let name = r.read_string(DEFAULT_MAX_BYTES)?;
         let module_path = r.read_string(DEFAULT_MAX_BYTES)?;
@@ -223,6 +228,7 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
         }
         items.push(ApiItem {
             crate_idx,
+            language,
             kind,
             name,
             module_path,
@@ -256,6 +262,7 @@ mod tests {
             }],
             vec![ApiItem {
                 crate_idx: 0,
+                language: ApiLanguage::Rust,
                 kind: ApiItemKind::Struct,
                 name: "DirectCameraClient".into(),
                 module_path: String::new(),

@@ -87,6 +87,7 @@ fn sample_api_index() -> ApiIndex {
         }],
         vec![ApiItem {
             crate_idx: 0,
+            language: nativeview_mdx::ApiLanguage::Rust,
             kind: ApiItemKind::Struct,
             name: "DemoHandle".into(),
             module_path: String::new(),

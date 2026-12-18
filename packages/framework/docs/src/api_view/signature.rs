@@ -1,7 +1,7 @@
-//! Syntax-highlighted Rust signature with every API type, member, and standard-library type
-//! linked (quick-doc cards on hover) through the shared code-link layer.
+//! Syntax-highlighted declaration signature across SDK languages, with Rust API/std type links
+//! and quick-doc hover cards through the shared code-link layer.
 
-use nativeview_mdx::{HighlightSpan, MdxTokenKind, highlighted_source, overlay_code_refs};
+use nativeview_mdx::{ApiLanguage, HighlightSpan, MdxTokenKind, highlighted_source, overlay_code_refs};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, OverflowWrap, WhiteSpace};
 use nativeview_ui::use_theme;
@@ -12,10 +12,13 @@ use crate::render::code_block::highlight_with_ambient_highlighter;
 use crate::state::use_docs_state;
 use crate::theme::syntax_color;
 
-/// Syntax-highlighted Rust declaration box used for item signatures, members, and hover cards.
+/// Syntax-highlighted declaration box used for item signatures, members, and hover cards.
 #[component]
 pub(crate) fn ApiSignatureView(
     signature: String,
+    /// Grammar language used for highlighting (defaults to Rust).
+    #[prop(default)]
+    language: ApiLanguage,
     /// Smaller type and padding (member rows, hover cards).
     #[prop(default = false)]
     compact: bool,
@@ -38,8 +41,13 @@ pub(crate) fn ApiSignatureView(
             )
         },
         move |_: &(u64, Option<String>)| {
-            let lines = highlight_with_ambient_highlighter(Some("rust"), &signature, &[]);
-            let links = resolve_code_links(state, &highlighted_source(&lines));
+            let lines =
+                highlight_with_ambient_highlighter(Some(language.highlight_tag()), &signature, &[]);
+            let links = if language == ApiLanguage::Rust {
+                resolve_code_links(state, &highlighted_source(&lines))
+            } else {
+                Vec::new()
+            };
             let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
             let line_views: Vec<AnyView> = overlay_code_refs(&lines, &ranges)
                 .into_iter()

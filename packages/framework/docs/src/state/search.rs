@@ -74,12 +74,13 @@ impl DocsAppState {
         let mut hits: Vec<SearchHit> = refs.iter().map(SearchHitRef::to_owned_hit).collect();
         let trimmed = self.search_query.trim();
         if !trimmed.is_empty() && !self.api_index.is_empty() && limit > 0 {
-            let api_hits = self.api_index.search(trimmed, limit.min(6));
+            let api_lang = self.language().to_api();
+            let api_hits = self.api_index.search_in(trimmed, api_lang, limit.min(6));
             for ah in api_hits {
                 hits.push(SearchHit {
                     route: ah.route,
                     title: ah.title,
-                    section: format!("{} · {}", ah.item.kind.slug(), ah.krate.name),
+                    section: format!("{} · {}", ah.item.kind.badge_label_in(api_lang), ah.krate.name),
                     anchor: ah.anchor.unwrap_or_default(),
                     excerpt: ah.summary.to_owned(),
                     score: ah.score as f32 / 100.0,

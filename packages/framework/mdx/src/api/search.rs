@@ -1,6 +1,6 @@
 //! Full-text API search over [`ApiIndex`] for the unified `⌘K` modal.
 
-use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiMember};
+use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiLanguage, ApiMember};
 
 /// Ranked API hit returned by [`ApiIndex::search`] for unified `⌘K` search.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,17 +24,28 @@ pub struct ApiSearchHit<'a> {
 }
 
 impl ApiIndex {
-    /// Search indexed API items and methods by case-insensitive substring/prefix match.
+    /// Search indexed Rust API items and methods by case-insensitive substring/prefix match.
     #[must_use]
     pub fn search(&self, query: &str, limit: usize) -> Vec<ApiSearchHit<'_>> {
+        self.search_in(query, ApiLanguage::Rust, limit)
+    }
+
+    /// Search indexed API items and methods in `language` by case-insensitive substring/prefix match.
+    #[must_use]
+    pub fn search_in(
+        &self,
+        query: &str,
+        language: ApiLanguage,
+        limit: usize,
+    ) -> Vec<ApiSearchHit<'_>> {
         let q = query.trim().trim_end_matches("()").trim_end_matches('!');
         if q.is_empty() || limit == 0 {
             return Vec::new();
         }
         let mut hits: Vec<ApiSearchHit<'_>> = Vec::new();
-        let qualified_q = q.split_once("::");
+        let qualified_q = q.split_once("::").or_else(|| q.split_once('.'));
 
-        for item in &self.items {
+        for item in self.items.iter().filter(|it| it.language == language) {
             let krate = &self.crates[usize::from(item.crate_idx)];
             let full_exact = qualified_q.is_some_and(|(lhs, rhs)| {
                 krate.lib_name.eq_ignore_ascii_case(lhs) && item.name.eq_ignore_ascii_case(rhs)
@@ -95,7 +106,7 @@ impl ApiIndex {
                             member: Some(member),
                             route: item.route(&krate.name),
                             anchor: Some(member.anchor_id()),
-                            title: format!("{}::{}", item.name, member.name),
+                            title: format!("{}{}{}", item.name, language.path_sep(), member.name),
                             summary: if member.summary.is_empty() {
                                 &member.signature
                             } else {

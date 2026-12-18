@@ -2,6 +2,7 @@
 //! into a cached binary `api.nv-api` index consumed by `nativeview-docs` and `nativeview-docs-site`.
 
 mod format_sig;
+mod generated;
 mod rustdoc_json;
 
 use std::collections::{BTreeSet, HashMap};
@@ -46,6 +47,7 @@ pub(crate) struct ApiBuildOptions {
     pub packages: Vec<String>,
     pub all: bool,
     pub out: Option<PathBuf>,
+    pub generated_dir: Option<PathBuf>,
 }
 
 /// Default cached location for `api.nv-api` under the workspace target directory.
@@ -142,6 +144,27 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
         );
         index.crates.push(extracted.krate);
         index.items.extend(extracted.items);
+    }
+
+    let mut pkg_meta: HashMap<String, (String, bool)> = HashMap::new();
+    for pkg in &meta.packages {
+        let (_, published) = read_manifest_lib_and_publish(&pkg.manifest_path, &pkg.name);
+        pkg_meta.insert(pkg.name.clone(), (pkg.version.clone(), published));
+    }
+    let gen_dir = opts
+        .generated_dir
+        .clone()
+        .unwrap_or_else(|| generated::default_generated_api_dir(&meta.target_directory));
+    let gen_summary =
+        generated::load_generated_dir(&gen_dir, opts.generated_dir.is_some(), &pkg_meta, &mut index)?;
+    if gen_summary.files > 0 {
+        println!(
+            "  + generated APIs from {}: {} file(s), {} crate-language(s), {} item(s)",
+            gen_dir.display(),
+            gen_summary.files,
+            gen_summary.crates,
+            gen_summary.items,
+        );
     }
 
     let out_path = opts
@@ -391,6 +414,7 @@ mod tests {
             packages: Vec::new(),
             all: false,
             out: None,
+            generated_dir: None,
         };
         let selected = select_packages(&meta, &opts).expect("select default packages");
         let names: BTreeSet<&str> = selected.iter().map(|p| p.name.as_str()).collect();
@@ -457,6 +481,7 @@ mod tests {
             packages: vec!["nativeview-motion".to_owned(), "nativeview-camera".to_owned()],
             all: false,
             out: None,
+            generated_dir: None,
         };
         let selected = select_packages(&meta, &opts).expect("select explicit packages");
         let names: Vec<&str> = selected.iter().map(|p| p.name.as_str()).collect();
@@ -496,6 +521,7 @@ mod tests {
             packages: Vec::new(),
             all: false,
             out: None,
+            generated_dir: None,
         };
         let selected = select_packages(&meta, &opts).expect("select default packages");
         let features = collect_pure_rust_doc_features(&selected);
@@ -508,6 +534,7 @@ mod tests {
                 packages: vec!["nativeview-camera".to_owned()],
                 all: false,
                 out: None,
+                generated_dir: None,
             },
         )
         .expect("select camera");

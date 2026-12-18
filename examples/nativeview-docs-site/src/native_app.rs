@@ -9,7 +9,7 @@ use nativeview_abi::{
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nativeview_app::ReactiveRuntimeApp;
-use nativeview_docs::{DocsRoute, DocsViewport};
+use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport};
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
@@ -145,6 +145,26 @@ impl NvApp for DocsSiteModule {
     }
 
     fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
+        let mut changed = false;
+        if let Some(lang) = props
+            .get("language")
+            .and_then(|v| v.as_str())
+            .and_then(DocsLanguage::parse)
+            && self
+                .host
+                .state_handle()
+                .write_with(|s| {
+                    if s.language() != lang {
+                        s.set_language(lang);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false)
+        {
+            changed = true;
+        }
         if let Some(route) = props.get("route").and_then(|v| v.as_str()) {
             let normalized = DocsRoute::new(route);
             let current = self
@@ -152,17 +172,15 @@ impl NvApp for DocsSiteModule {
                 .state_handle()
                 .active_route()
                 .unwrap_or_else(|| DocsRoute::new(&self.route));
-            if normalized == current {
-                return false;
+            if normalized != current {
+                self.route = normalized.as_str().to_owned();
+                if !self.host.state_handle().navigate(normalized) {
+                    self.rebuild_surface();
+                }
+                changed = true;
             }
-            self.route = normalized.as_str().to_owned();
-            if self.host.state_handle().navigate(normalized) {
-                return true;
-            }
-            self.rebuild_surface();
-            return true;
         }
-        false
+        changed
     }
 
     fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {

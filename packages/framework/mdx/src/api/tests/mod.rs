@@ -1,6 +1,6 @@
 use crate::api::{
-    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, ApiScope, CodeRefTarget,
-    highlighted_source, overlay_code_refs,
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, ApiScope,
+    CodeRefTarget, highlighted_source, overlay_code_refs,
 };
 use crate::highlight::{HighlightLine, HighlightSpan, MdxTokenKind};
 
@@ -36,6 +36,7 @@ pub(super) fn item(
 ) -> ApiItem {
     ApiItem {
         crate_idx,
+        language: ApiLanguage::Rust,
         kind,
         name: name.into(),
         module_path: String::new(),

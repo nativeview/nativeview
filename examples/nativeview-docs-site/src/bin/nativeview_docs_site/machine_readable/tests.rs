@@ -94,6 +94,7 @@ fn site() -> CompiledSite {
 fn api() -> ApiIndex {
     let item = |name: &str, module_path: &str, signature: &str| ApiItem {
         crate_idx: 0,
+        language: nativeview_mdx::ApiLanguage::Rust,
         kind: ApiItemKind::Struct,
         name: name.into(),
         module_path: module_path.into(),

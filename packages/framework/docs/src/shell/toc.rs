@@ -21,7 +21,7 @@ use nativeview_view::{
 use crate::primitives::stage::{page_has_stage, STAGE_SPLIT_MIN_PX};
 use crate::render::{focusable_mod, html_data_attrs_reactive, scroll_y};
 use crate::route::DocsRoute;
-use crate::state::{navigate_to_target, use_docs_state, DocsState};
+use crate::state::{DocsLanguage, DocsState, navigate_to_target, use_docs_state};
 use crate::tokens::{eyebrow, sliding_indicator, surface, TOC_ACTIVE_LAYOUT_ID, TOC_MIN_PX, TOC_WIDTH};
 
 fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
@@ -29,7 +29,7 @@ fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
         && crate::state::is_api_content_route(&cr)
     {
         let api_index = state.api_index();
-        return crate::state::api_toc_headings(&api_index, &cr);
+        return crate::state::api_toc_headings(&api_index, &cr, state.language().to_api());
     }
     state
         .current_page()
@@ -149,8 +149,8 @@ fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
     let state = use_docs_state();
     LayoutGroup::provide(if mobile { "docs-toc-mobile" } else { "docs-toc" });
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get()),
-        move |_: &(DocsRoute, u64)| {
+        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
+        move |_: &(DocsRoute, u64, DocsLanguage)| {
             let prefix = if mobile { "docs-toc-mobile-" } else { "docs-toc-" };
             let items: Vec<AnyView> = page_toc_headings(state)
                 .into_iter()
@@ -200,8 +200,8 @@ pub fn DocsTocMobile() -> impl View {
     let expanded = Signal::new(false);
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get()),
-        move |_: &(DocsRoute, u64)| {
+        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
+        move |_: &(DocsRoute, u64, DocsLanguage)| {
             let headings = page_toc_headings(state);
             if headings.is_empty() {
                 return AnyView::empty();
