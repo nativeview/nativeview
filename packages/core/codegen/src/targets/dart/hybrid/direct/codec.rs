@@ -366,14 +366,14 @@ pub(crate) fn emit_dart_module_event_class(
 
     writeln!(out, "  Uint8List encodeWire() {{");
     match &shape {
-        WirePayloadShape::Empty => writeln!(out, "    return Uint8List(0);"),
+        WirePayloadShape::Empty => writeln!(out, "    return emptyWireBytes;"),
         WirePayloadShape::RawStr => {
             let f = dart_ident(&ev.params[0].name);
             writeln!(out, "    return encodeUtf8Strict({f});");
         }
         WirePayloadShape::RawBytes => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    return Uint8List.fromList({f});");
+            writeln!(out, "    return {f};");
         }
         WirePayloadShape::OptRawStr => {
             let f = dart_ident(&ev.params[0].name);
@@ -391,7 +391,7 @@ pub(crate) fn emit_dart_module_event_class(
                 let f = dart_ident(&p.name);
                 emit_dart_wire_write(out, "    ", "_nvW", &f, &p.ty, spec);
             }
-            writeln!(out, "    return _nvW.toBytes();");
+            writeln!(out, "    return _nvW.asView();");
         }
     }
     writeln!(out, "  }}");
@@ -409,7 +409,7 @@ pub(crate) fn emit_dart_module_event_class(
         }
         WirePayloadShape::RawBytes => {
             let f = dart_ident(&ev.params[0].name);
-            writeln!(out, "    return {ev_class}({f}: Uint8List.fromList(bytes));");
+            writeln!(out, "    return {ev_class}({f}: bytes);");
         }
         WirePayloadShape::OptRawStr => {
             let f = dart_ident(&ev.params[0].name);
@@ -535,7 +535,7 @@ pub(crate) fn emit_dart_direct_call_params(
                 emit_dart_wire_write(out, indent, &format!("_nvW{pidx}"), &pn, &p.ty, spec);
                 writeln!(
                     out,
-                    "{indent}final _nvB{pidx} = _nvArena.bufferSlice(_nvW{pidx}.toBytes());"
+                    "{indent}final _nvB{pidx} = _nvArena.bufferSlice(_nvW{pidx}.asView());"
                 );
                 args.push(format!("_nvB{pidx}.ptr"));
                 args.push(format!("_nvB{pidx}.len"));

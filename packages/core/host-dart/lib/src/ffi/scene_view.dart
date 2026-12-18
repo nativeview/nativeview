@@ -34,6 +34,22 @@ final class NativeBlock {
     return ptr;
   }
 
+  /// Like [reserve], but copies `[0..preserveLen)` into the newly allocated block before freeing
+  /// the old pointer so direct in-place encoders never read freed memory when growing.
+  ffi.Pointer<ffi.Uint8> reservePreserve(int bytes, int preserveLen) {
+    if (bytes > capacity) {
+      final size = bytes < 256 ? 256 : bytes * 2;
+      final next = NativeHeap.zeroed<ffi.Uint8>(size);
+      if (preserveLen > 0 && ptr != ffi.nullptr) {
+        next.asTypedList(preserveLen).setRange(0, preserveLen, ptr.asTypedList(preserveLen));
+      }
+      NativeHeap.free(ptr);
+      ptr = next;
+      capacity = size;
+    }
+    return ptr;
+  }
+
   void free() {
     NativeHeap.free(ptr);
     ptr = ffi.nullptr;
@@ -49,20 +65,87 @@ int encodeUtf8Into(String s, Uint8List out, int o) {
   return o;
 }
 
+/// Per-session cache of [TableReader] wrappers reused across frames whenever a table's slab
+/// pointers and counts are unchanged (eliminates per-frame `ByteData` / `TableReader` churn).
+final class SceneTablePool {
+  final Map<int, _CachedTable> _bySlot = <int, _CachedTable>{};
+
+  TableReader? lookup(NvTableView t) {
+    final c = _bySlot[t.slot];
+    if (c == null) return null;
+    if (c.keyLo == t.keyLo &&
+        c.keyHi == t.keyHi &&
+        c.words == t.words &&
+        c.rowCount == t.rowCount &&
+        c.rowsAddr == t.rows.address &&
+        c.ownersAddr == t.owners.address &&
+        c.dirtyOwnersAddr == t.dirtyOwners.address &&
+        c.dirtyCount == t.dirtyCount &&
+        c.detachedOwnersAddr == t.detachedOwners.address &&
+        c.detachedCount == t.detachedCount &&
+        c.rowIndexDirAddr == t.rowIndexDir.address &&
+        c.rowIndexDirLen == t.rowIndexDirLen &&
+        c.rowIndexPagesAddr == t.rowIndexPages.address &&
+        c.rowIndexPageCount == t.rowIndexPageCount) {
+      return c.reader;
+    }
+    return null;
+  }
+
+  void store(NvTableView t, TableReader reader) {
+    _bySlot[t.slot] = _CachedTable(t, reader);
+  }
+
+  void reset() => _bySlot.clear();
+}
+
+final class _CachedTable {
+  _CachedTable(NvTableView t, this.reader)
+      : keyLo = t.keyLo,
+        keyHi = t.keyHi,
+        words = t.words,
+        rowCount = t.rowCount,
+        rowsAddr = t.rows.address,
+        ownersAddr = t.owners.address,
+        dirtyOwnersAddr = t.dirtyOwners.address,
+        dirtyCount = t.dirtyCount,
+        detachedOwnersAddr = t.detachedOwners.address,
+        detachedCount = t.detachedCount,
+        rowIndexDirAddr = t.rowIndexDir.address,
+        rowIndexDirLen = t.rowIndexDirLen,
+        rowIndexPagesAddr = t.rowIndexPages.address,
+        rowIndexPageCount = t.rowIndexPageCount;
+
+  final int keyLo, keyHi, words, rowCount;
+  final int rowsAddr, ownersAddr, dirtyOwnersAddr, dirtyCount;
+  final int detachedOwnersAddr, detachedCount;
+  final int rowIndexDirAddr, rowIndexDirLen, rowIndexPagesAddr, rowIndexPageCount;
+  final TableReader reader;
+}
+
 /// Wraps a borrowed `NvSceneView` as a validated [SceneReader] (zero copy).
 ///
 /// Throws [SceneException] for null slabs with non-zero counts, invalid table word counts, or
 /// any [SceneReader] validation failure.
-SceneReader readScene(NvSceneView v, {SceneValidationCache? validationCache}) {
+SceneReader readScene(
+  NvSceneView v, {
+  SceneValidationCache? validationCache,
+  SceneTablePool? tablePool,
+}) {
   try {
-    return _readSceneImpl(v, validationCache);
+    return _readSceneImpl(v, validationCache, tablePool);
   } catch (_) {
     validationCache?.reset();
+    tablePool?.reset();
     rethrow;
   }
 }
 
-SceneReader _readSceneImpl(NvSceneView v, SceneValidationCache? validationCache) {
+SceneReader _readSceneImpl(
+  NvSceneView v,
+  SceneValidationCache? validationCache,
+  SceneTablePool? tablePool,
+) {
   // A non-empty slab must be non-NULL, aligned for its element type, and its byte size must fit
   // the ABI's 32-bit lengths: a hostile `count * stride` never reaches `asTypedList`.
   ffi.Pointer<T> require<T extends ffi.NativeType>(ffi.Pointer<T> p, int count, int elemBytes, String what,
@@ -116,8 +199,10 @@ SceneReader _readSceneImpl(NvSceneView v, SceneValidationCache? validationCache)
     if (t.words < 1 || t.words > maxTableWords) {
       throw SceneException(SceneErrorKind.invalidTable, 'table $i: words ${t.words} outside 1..=$maxTableWords');
     }
+    final cached = tablePool?.lookup(t);
+    if (cached != null) return cached;
     try {
-      return TableReader(
+      final reader = TableReader(
         key: Key64(t.keyLo, t.keyHi),
         slot: t.slot,
         words: t.words,
@@ -132,6 +217,8 @@ SceneReader _readSceneImpl(NvSceneView v, SceneValidationCache? validationCache)
         rowIndexPages: ByteData.sublistView(
             u32s(t.rowIndexPages, t.rowIndexPageCount, 'table $i rowIndexPages', nvRowIndexPageLen)),
       );
+      tablePool?.store(t, reader);
+      return reader;
     } on ArgumentError catch (e) {
       throw SceneException(SceneErrorKind.invalidTable, 'table $i: ${e.message}');
     }

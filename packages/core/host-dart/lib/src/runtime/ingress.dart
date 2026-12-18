@@ -126,18 +126,18 @@ extension RuntimeSessionHost on RuntimeSession {
         0,
       );
     }
-    return HybridArena.using<int>((arena) {
-      final slice = arena.bufferSlice(payload);
-      return api.directEventEmit(
+    return withNativeScratchSlice<int>(
+      payload,
+      (ptr, len) => api.directEventEmit(
         ffi.nullptr,
         token,
         serviceId,
         eventId,
         flags,
-        slice.ptr,
-        slice.len,
-      );
-    });
+        ptr,
+        len,
+      ),
+    );
   }
 
   /// Non-reloaded `DirectEventHub` push-event sink for generated `emit*` helpers.
@@ -157,10 +157,10 @@ extension RuntimeSessionHost on RuntimeSession {
       api.directAsyncDone(ffi.nullptr, requestId, status, ffi.nullptr, 0);
       return;
     }
-    HybridArena.using<void>((arena) {
-      final slice = arena.bufferSlice(payload);
-      api.directAsyncDone(ffi.nullptr, requestId, status, slice.ptr, slice.len);
-    });
+    withNativeScratchSlice<void>(
+      payload,
+      (ptr, len) => api.directAsyncDone(ffi.nullptr, requestId, status, ptr, len),
+    );
   }
 
   /// Active attached app's `(surfaceId, reloadGen)` token (`(0, 0)` when detached).
@@ -175,5 +175,65 @@ extension RuntimeSessionHost on RuntimeSession {
     return ffi.Struct.create<NvSurfaceToken>()
       ..surfaceId = sid
       ..reloadGen = sid == 0 ? 0 : gen;
+  }
+
+  RuntimeMetrics metrics() {
+    api.check(api.getMetrics(_live, _metrics), 'get_metrics');
+    final m = _metrics.ref;
+    return RuntimeMetrics(
+      frameId: m.frameId,
+      reconcileUs: m.reconcileUs,
+      layoutUs: m.layoutUs,
+      publishUs: m.publishUs,
+      wireBytesRx: m.wireBytesRx,
+      wireBytesTx: m.wireBytesTx,
+      liveNodes: m.liveNodes,
+      dirtyNodes: m.dirtyNodes,
+      pairConnected: m.pairConnected != 0,
+    );
+  }
+
+  /// Broadcasts OS memory pressure ([NvMemoryPressureLevel]) to this surface's `MemoryPressureHub`.
+  MemoryTrimReport notifyMemoryPressure(NvMemoryPressureLevel level) =>
+      notifyMemoryPressureCode(level.code);
+
+  /// Broadcasts a raw `NV_MEMORY_PRESSURE_*` level code (`1=Moderate`, `2=Background`, `3=Critical`).
+  MemoryTrimReport notifyMemoryPressureCode(int levelCode) {
+    final safeCode = (levelCode < 0 || levelCode > 255) ? 0 : levelCode;
+    api.check(api.notifyMemoryPressure(_live, safeCode, _memoryTrimReport), 'notify_memory_pressure');
+    final r = _memoryTrimReport.ref;
+    return MemoryTrimReport(
+      participantsNotified: r.participantsNotified,
+      bytesFreed: r.bytesFreed,
+      entriesEvicted: r.entriesEvicted,
+    );
+  }
+
+  /// Connects the embedded pairing client to [uri] (`nv://host:port` / `quic://…`). On success
+  /// the runtime has atomically replaced (and dropped) any attached local app, so its library is
+  /// released too; a failure leaves the app running.
+  void pairConnect(String uri, {String token = ''}) {
+    final handle = _live;
+    final (u, t) = _utf8Args(uri, token);
+    api.check(api.pairConnect(handle, u, t), 'pair_connect');
+    _appLibrary = null;
+  }
+
+  void pairDisconnect() => api.check(api.pairDisconnect(_live), 'pair_disconnect');
+
+  bool get isPairConnected => api.pairIsConnected(_live) != 0;
+
+  /// Creates an [NvRuntimeRouterTransport] bound to this session (automatically disposed when
+  /// [RuntimeSession.dispose] runs so child transports never dereference a destroyed handle).
+  NvRuntimeRouterTransport routerTransport({int? ownerTag}) {
+    late final NvRuntimeRouterTransport tx;
+    tx = NvRuntimeRouterTransport(
+      api,
+      _live,
+      ownerTag: ownerTag,
+      onDispose: () => _routerTransports.remove(tx),
+    );
+    _routerTransports.add(tx);
+    return tx;
   }
 }

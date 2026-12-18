@@ -14,7 +14,6 @@ import '../generated/nv_abi_ffi.generated.dart';
 import '../generated/nv_runtime_abi.generated.dart';
 import 'api.dart';
 import 'direct_hybrid.dart';
-import 'hybrid.dart';
 import 'service_transport.dart';
 
 const int _scratchCap = 4096;
@@ -38,22 +37,24 @@ int _mapHostStatus(int rc) {
 }
 
 final class _PendingCall {
-  _PendingCall(this.completer, this.ownedCtx, this.detachCancel);
+  _PendingCall(this.onComplete, this.onError, this.detachCancel);
 
-  final Completer<Uint8List> completer;
-  final ffi.Pointer<NvOwnedCallbackCtx> ownedCtx;
+  final void Function(NvOwnedBuf payload) onComplete;
+  final void Function(DirectException err) onError;
   void Function() detachCancel;
 }
 
 /// Native [NvServiceTransport] backed by a live [RuntimeApi] + `NvRuntimeHandle`.
 ///
-/// Uses `nv_runtime_owned_{complete,event}_trampoline` so borrowed Rust `NvBufferSlice` payloads
-/// are copied into owned native memory synchronously before `NativeCallable.listener` posts to
-/// the Dart isolate, eliminating cross-thread UAF. Keeps reusable 4 KiB native scratch buffers for
-/// zero `calloc`/`free` syscalls per steady-state call.
-final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVerifyingTransport {
-  NvRuntimeRouterTransport(this._api, this._handle, {int? ownerTag})
-      : ownerTag = ownerTag ?? _allocDartOwnerTag() {
+/// Uses `nv_runtime_owned_{complete,event}_trampoline` transferring ownership via `NvOwnedBuf`
+/// (`NvSharedBytes` / `Box<Vec<u8>>`) with zero memcpy and a single transport-owned callback
+/// context (0 `calloc`/`free` per steady-state sync/async call). Guards reusable 4 KiB native
+/// scratch buffers against re-entrant host callbacks, and drains cross-thread Rust callbacks
+/// before deferring `NativeCallable.close()` so `dispose()` never UAFs or leaks queued buffers.
+final class NvRuntimeRouterTransport implements NvDirectDecodeTransport, NvSchemaVerifyingTransport {
+  NvRuntimeRouterTransport(this._api, this._handle, {int? ownerTag, void Function()? onDispose})
+      : ownerTag = ownerTag ?? _allocDartOwnerTag(),
+        _onDispose = onDispose {
     _completeCallable = ffi.NativeCallable<NvHostInvokeCompleteNative>.listener(_onComplete)
       ..keepIsolateAlive = false;
     _eventCallable = ffi.NativeCallable<NvHostEventCallbackNative>.listener(_onEvent)
@@ -62,6 +63,10 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     _outScratch = NativeHeap.zeroed<ffi.Uint8>(_scratchCap);
     _outLenScratch = NativeHeap.zeroed<ffi.Size>(ffi.sizeOf<ffi.Size>());
     _outReqIdScratch = NativeHeap.zeroed<ffi.Uint64>(ffi.sizeOf<ffi.Uint64>());
+    _completeCtx = NativeHeap.zeroed<NvOwnedCallbackCtx>(ffi.sizeOf<NvOwnedCallbackCtx>());
+    _completeCtx.ref
+      ..innerCb = _completeCallable.nativeFunction.cast()
+      ..innerCtx = ffi.nullptr;
     _eventCtx = NativeHeap.zeroed<NvOwnedCallbackCtx>(ffi.sizeOf<NvOwnedCallbackCtx>());
     _eventCtx.ref
       ..innerCb = _eventCallable.nativeFunction.cast()
@@ -71,6 +76,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
   final RuntimeApi _api;
   final ffi.Pointer<ffi.Void> _handle;
   final int ownerTag;
+  final void Function()? _onDispose;
 
   late final ffi.NativeCallable<NvHostInvokeCompleteNative> _completeCallable;
   late final ffi.NativeCallable<NvHostEventCallbackNative> _eventCallable;
@@ -78,6 +84,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
   late final ffi.Pointer<ffi.Uint8> _outScratch;
   late final ffi.Pointer<ffi.Size> _outLenScratch;
   late final ffi.Pointer<ffi.Uint64> _outReqIdScratch;
+  late final ffi.Pointer<NvOwnedCallbackCtx> _completeCtx;
   late final ffi.Pointer<NvOwnedCallbackCtx> _eventCtx;
 
   final Map<int, _PendingCall> _pending = <int, _PendingCall>{};
@@ -85,7 +92,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
       <int, List<StreamController<NvRawHostEvent>>>{};
   final Map<int, Map<int, NvRawHostEvent>> _retained = <int, Map<int, NvRawHostEvent>>{};
   final Map<int, Key64> _verifiedSchemas = <int, Key64>{};
-  int _nextCtxId = 1;
+  bool _scratchInUse = false;
   bool _eventCallbackInstalled = false;
   bool _closed = false;
 
@@ -109,36 +116,68 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     return Uint8List.fromList(payload.ptr.asTypedList(payload.len));
   }
 
+  void _releaseOwned(NvOwnedBuf payload) {
+    if (payload.release != ffi.nullptr) {
+      _api.releaseBuf(payload);
+    }
+  }
+
   void _onComplete(ffi.Pointer<ffi.Void> ctx, int reqId, int status, NvOwnedBuf payload) {
-    final bytes = _takeOwnedBytes(payload);
-    final call = _pending.remove(ctx.address);
-    if (call == null) return;
-    NativeHeap.free(call.ownedCtx);
+    if (_closed) {
+      _releaseOwned(payload);
+      return;
+    }
+    final call = _pending.remove(reqId);
+    if (call == null) {
+      _releaseOwned(payload);
+      return;
+    }
     call.detachCancel();
-    if (call.completer.isCompleted) return;
-    if (status == HostStatus.ok.code) {
-      call.completer.complete(bytes);
+    if (status == NvHostStatus.ok.code) {
+      call.onComplete(payload);
     } else {
-      call.completer.completeError(DirectException(_mapHostStatus(status), 'host async call failed: $status'));
+      _releaseOwned(payload);
+      call.onError(DirectException(_mapHostStatus(status), 'host async call failed: $status'));
     }
   }
 
   void _onEvent(ffi.Pointer<ffi.Void> ctx, int serviceId, int eventId, int flags, NvOwnedBuf payload) {
+    if (_closed) {
+      _releaseOwned(payload);
+      return;
+    }
+    final isRetained = (flags & nvDirectEventFlagRetained) != 0;
+    final list = _eventStreams[serviceId];
+    if (!isRetained && (list == null || list.isEmpty)) {
+      _releaseOwned(payload);
+      return;
+    }
     final bytes = _takeOwnedBytes(payload);
     final ev = NvRawHostEvent(serviceId: serviceId, eventId: eventId, flags: flags, payload: bytes);
-    if ((flags & nvDirectEventFlagRetained) != 0) {
+    if (isRetained) {
       _retained.putIfAbsent(serviceId, () => <int, NvRawHostEvent>{})[eventId] = ev;
     }
-    final list = _eventStreams[serviceId];
     if (list == null || list.isEmpty) return;
-    for (final ctrl in List<StreamController<NvRawHostEvent>>.of(list)) {
+    if (list.length == 1) {
+      final ctrl = list[0];
       if (!ctrl.isClosed) ctrl.add(ev);
+    } else {
+      for (final ctrl in List<StreamController<NvRawHostEvent>>.of(list)) {
+        if (!ctrl.isClosed) ctrl.add(ev);
+      }
     }
   }
 
-  Uint8List _retryBufferTooSmall(int serviceId, int methodId, NvBufferSlice reqSlice) {
+  T _retryBufferTooSmallDecoded<T>(
+    int serviceId,
+    int methodId,
+    NvBufferSlice reqSlice,
+    int initialNeed,
+    ffi.Pointer<ffi.Size> outLenPtr,
+    T Function(Uint8List view, bool borrowed) decode,
+  ) {
+    var need = initialNeed;
     for (var attempt = 0; attempt < _maxBufferRetries; attempt++) {
-      final need = _outLenScratch.value;
       if (need <= 0) {
         throw DirectException(ModStatus.internalError.code, 'invalid reply size: $need');
       }
@@ -146,21 +185,25 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
       try {
         final rc = _api.invokeHostService(
           _handle, ownerTag, serviceId, methodId, reqSlice,
-          bigBuf, need, _outLenScratch, ffi.nullptr, ffi.nullptr, ffi.nullptr,
+          bigBuf, need, outLenPtr, ffi.nullptr, ffi.nullptr, ffi.nullptr,
         );
-        if (rc == HostStatus.ok.code) {
-          final len = _outLenScratch.value;
-          return len == 0 ? Uint8List(0) : Uint8List.fromList(bigBuf.asTypedList(len));
+        if (rc == NvHostStatus.ok.code) {
+          final len = outLenPtr.value;
+          return decode(len == 0 ? Uint8List(0) : bigBuf.asTypedList(len), true);
         }
-        if (rc != HostStatus.bufferTooSmall.code) {
+        if (rc != NvHostStatus.bufferTooSmall.code) {
           throw DirectException(_mapHostStatus(rc), 'invokeHostService retry failed: $rc');
         }
+        need = outLenPtr.value;
       } finally {
         NativeHeap.free(bigBuf);
       }
     }
     throw DirectException(ModStatus.internalError.code, 'invokeHostService exceeded buffer resize retries');
   }
+
+  static Uint8List _copyBorrowed(Uint8List view, bool borrowed) =>
+      view.isEmpty ? Uint8List(0) : (borrowed ? Uint8List.fromList(view) : view);
 
   @override
   void verifySchema(int serviceId, Key64 schemaHash, String serviceName) {
@@ -172,8 +215,12 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     bd.setUint32(0, schemaHash.lo, Endian.little);
     bd.setUint32(4, schemaHash.hi, Endian.little);
     req.setAll(8, nameBytes);
-    final useScratch = req.length <= _scratchCap;
+    final reentrant = _scratchInUse;
+    if (!reentrant) _scratchInUse = true;
+    final useScratch = !reentrant && req.length <= _scratchCap;
     final reqPtr = useScratch ? _reqScratch : NativeHeap.zeroed<ffi.Uint8>(req.length);
+    final outPtr = reentrant ? NativeHeap.zeroed<ffi.Uint8>(_scratchCap) : _outScratch;
+    final outLenPtr = reentrant ? NativeHeap.zeroed<ffi.Size>(ffi.sizeOf<ffi.Size>()) : _outLenScratch;
     try {
       reqPtr.asTypedList(req.length).setAll(0, req);
       final reqSlice = ffi.Struct.create<NvBufferSlice>()
@@ -181,12 +228,12 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
         ..len = req.length;
       final rc = _api.invokeHostService(
         _handle, ownerTag, serviceId, nvHostMethodVerifySchema, reqSlice,
-        _outScratch, _scratchCap, _outLenScratch, ffi.nullptr, ffi.nullptr, ffi.nullptr,
+        outPtr, _scratchCap, outLenPtr, ffi.nullptr, ffi.nullptr, ffi.nullptr,
       );
       if (rc == NvHostStatus.schemaMismatch.code) {
-        final len = _outLenScratch.value;
+        final len = outLenPtr.value;
         final msg = len > 0
-            ? utf8.decode(_outScratch.asTypedList(len), allowMalformed: true)
+            ? utf8.decode(outPtr.asTypedList(len), allowMalformed: true)
             : 'service schema mismatch: $rc';
         throw DirectException(ModStatus.schemaMismatch.code, msg);
       }
@@ -195,46 +242,73 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
       }
     } finally {
       if (!useScratch) NativeHeap.free(reqPtr);
+      if (reentrant) {
+        NativeHeap.free(outPtr);
+        NativeHeap.free(outLenPtr);
+      } else {
+        _scratchInUse = false;
+      }
     }
   }
 
   @override
-  Uint8List invokeSync(int serviceId, int methodId, Uint8List request) {
+  Uint8List invokeSync(int serviceId, int methodId, Uint8List request) =>
+      invokeSyncDecoded<Uint8List>(serviceId, methodId, request, _copyBorrowed);
+
+  @override
+  T invokeSyncDecoded<T>(
+    int serviceId,
+    int methodId,
+    Uint8List request,
+    T Function(Uint8List view, bool borrowed) decode,
+  ) {
     if (_closed) {
       throw DirectException(ModStatus.cancelled.code, 'transport closed');
     }
-    final useScratch = request.length <= _scratchCap;
+    final reentrant = _scratchInUse;
+    if (!reentrant) _scratchInUse = true;
+    final useScratchReq = !reentrant && request.length <= _scratchCap;
     final reqPtr = request.isEmpty
         ? ffi.nullptr.cast<ffi.Uint8>()
-        : (useScratch ? _reqScratch : NativeHeap.zeroed<ffi.Uint8>(request.length));
+        : (useScratchReq ? _reqScratch : NativeHeap.zeroed<ffi.Uint8>(request.length));
+    final outPtr = reentrant ? NativeHeap.zeroed<ffi.Uint8>(_scratchCap) : _outScratch;
+    final outLenPtr = reentrant ? NativeHeap.zeroed<ffi.Size>(ffi.sizeOf<ffi.Size>()) : _outLenScratch;
     try {
       if (request.isNotEmpty) {
-        reqPtr.asTypedList(request.length).setAll(0, request);
+        reqPtr.asTypedList(request.length).setRange(0, request.length, request);
       }
       final reqSlice = ffi.Struct.create<NvBufferSlice>()
         ..ptr = reqPtr
         ..len = request.length;
       final rc = _api.invokeHostService(
         _handle, ownerTag, serviceId, methodId, reqSlice,
-        _outScratch, _scratchCap, _outLenScratch, ffi.nullptr, ffi.nullptr, ffi.nullptr,
+        outPtr, _scratchCap, outLenPtr, ffi.nullptr, ffi.nullptr, ffi.nullptr,
       );
       if (rc == NvHostStatus.ok.code) {
-        final len = _outLenScratch.value;
-        return len == 0 ? Uint8List(0) : Uint8List.fromList(_outScratch.asTypedList(len));
+        final len = outLenPtr.value;
+        return decode(len == 0 ? Uint8List(0) : outPtr.asTypedList(len), true);
       }
       if (rc == NvHostStatus.bufferTooSmall.code) {
-        return _retryBufferTooSmall(serviceId, methodId, reqSlice);
+        return _retryBufferTooSmallDecoded(
+          serviceId, methodId, reqSlice, outLenPtr.value, outLenPtr, decode,
+        );
       }
       if (rc == NvHostStatus.schemaMismatch.code) {
-        final len = _outLenScratch.value;
+        final len = outLenPtr.value;
         final msg = len > 0
-            ? utf8.decode(_outScratch.asTypedList(len), allowMalformed: true)
+            ? utf8.decode(outPtr.asTypedList(len), allowMalformed: true)
             : 'invokeHostService failed: $rc';
         throw DirectException(ModStatus.schemaMismatch.code, msg);
       }
       throw DirectException(_mapHostStatus(rc), 'invokeHostService failed: $rc');
     } finally {
-      if (!useScratch) NativeHeap.free(reqPtr);
+      if (!useScratchReq && request.isNotEmpty) NativeHeap.free(reqPtr);
+      if (reentrant) {
+        NativeHeap.free(outPtr);
+        NativeHeap.free(outLenPtr);
+      } else {
+        _scratchInUse = false;
+      }
     }
   }
 
@@ -244,37 +318,86 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     int methodId,
     Uint8List request, {
     NvCancelToken? cancelToken,
+  }) =>
+      invokeAsyncDecoded<Uint8List>(
+        serviceId,
+        methodId,
+        request,
+        _copyBorrowed,
+        cancelToken: cancelToken,
+        releaseAfterDecode: false,
+      );
+
+  @override
+  Future<T> invokeAsyncDecoded<T>(
+    int serviceId,
+    int methodId,
+    Uint8List request,
+    T Function(Uint8List view, bool borrowed) decode, {
+    NvCancelToken? cancelToken,
+    bool releaseAfterDecode = true,
   }) {
     if (_closed || (cancelToken?.isCancelled ?? false)) {
-      return Future<Uint8List>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+      return Future<T>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
     }
-    final completer = Completer<Uint8List>();
-    final ctxId = _nextCtxId++;
-    final ownedCtx = NativeHeap.zeroed<NvOwnedCallbackCtx>(ffi.sizeOf<NvOwnedCallbackCtx>());
-    ownedCtx.ref
-      ..innerCb = _completeCallable.nativeFunction.cast()
-      ..innerCtx = ffi.Pointer<ffi.Void>.fromAddress(ctxId);
-    final call = _PendingCall(completer, ownedCtx, () {});
-    _pending[ctxId] = call;
-
-    final useScratch = request.length <= _scratchCap;
+    final completer = Completer<T>();
+    final reentrant = _scratchInUse;
+    if (!reentrant) _scratchInUse = true;
+    final useScratchReq = !reentrant && request.length <= _scratchCap;
     final reqPtr = request.isEmpty
         ? ffi.nullptr.cast<ffi.Uint8>()
-        : (useScratch ? _reqScratch : NativeHeap.zeroed<ffi.Uint8>(request.length));
+        : (useScratchReq ? _reqScratch : NativeHeap.zeroed<ffi.Uint8>(request.length));
+    final outPtr = reentrant ? NativeHeap.zeroed<ffi.Uint8>(_scratchCap) : _outScratch;
+    final outLenPtr = reentrant ? NativeHeap.zeroed<ffi.Size>(ffi.sizeOf<ffi.Size>()) : _outLenScratch;
+    final outReqIdPtr = reentrant ? NativeHeap.zeroed<ffi.Uint64>(ffi.sizeOf<ffi.Uint64>()) : _outReqIdScratch;
     try {
       if (request.isNotEmpty) {
-        reqPtr.asTypedList(request.length).setAll(0, request);
+        reqPtr.asTypedList(request.length).setRange(0, request.length, request);
       }
       final reqSlice = ffi.Struct.create<NvBufferSlice>()
         ..ptr = reqPtr
         ..len = request.length;
       final rc = _api.invokeHostService(
         _handle, ownerTag, serviceId, methodId, reqSlice,
-        _outScratch, _scratchCap, _outLenScratch, _outReqIdScratch,
-        _api.ownedCompleteTrampoline, ownedCtx.cast(),
+        outPtr, _scratchCap, outLenPtr, outReqIdPtr,
+        _api.ownedCompleteTrampoline, _completeCtx.cast(),
       );
-      if (rc == HostStatus.pending.code) {
-        final reqId = _outReqIdScratch.value;
+      if (rc == NvHostStatus.pending.code) {
+        final reqId = outReqIdPtr.value;
+        // NativeCallable.listener posts to the Dart isolate event loop, so `_onComplete` cannot
+        // run before this synchronous method returns — registering `_pending[reqId]` here is race-free.
+        final call = _PendingCall(
+          (NvOwnedBuf payload) {
+            if (completer.isCompleted) {
+              _releaseOwned(payload);
+              return;
+            }
+            if (releaseAfterDecode) {
+              try {
+                final view = (payload.len <= 0 || payload.ptr == ffi.nullptr)
+                    ? Uint8List(0)
+                    : payload.ptr.asTypedList(payload.len);
+                completer.complete(decode(view, true));
+              } on Object catch (err, st) {
+                if (!completer.isCompleted) completer.completeError(err, st);
+              } finally {
+                _releaseOwned(payload);
+              }
+            } else {
+              final owned = _takeOwnedBytes(payload);
+              try {
+                completer.complete(decode(owned, false));
+              } on Object catch (err, st) {
+                if (!completer.isCompleted) completer.completeError(err, st);
+              }
+            }
+          },
+          (DirectException err) {
+            if (!completer.isCompleted) completer.completeError(err);
+          },
+          () {},
+        );
+        _pending[reqId] = call;
         if (cancelToken != null && reqId != 0) {
           call.detachCancel = cancelToken.onCancel(() {
             if (!_closed) {
@@ -284,27 +407,40 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
         }
         return completer.future;
       }
-      final removed = _pending.remove(ctxId);
-      if (removed == null) return completer.future;
-      NativeHeap.free(removed.ownedCtx);
-      if (removed.completer.isCompleted) return completer.future;
-      if (rc == HostStatus.ok.code) {
-        final len = _outLenScratch.value;
-        removed.completer.complete(
-          len == 0 ? Uint8List(0) : Uint8List.fromList(_outScratch.asTypedList(len)),
-        );
-      } else if (rc == HostStatus.bufferTooSmall.code) {
+      if (rc == NvHostStatus.ok.code) {
+        final len = outLenPtr.value;
         try {
-          removed.completer.complete(_retryBufferTooSmall(serviceId, methodId, reqSlice));
-        } on DirectException catch (e) {
-          removed.completer.completeError(e);
+          completer.complete(decode(len == 0 ? Uint8List(0) : outPtr.asTypedList(len), true));
+        } on Object catch (err, st) {
+          completer.completeError(err, st);
         }
+      } else if (rc == NvHostStatus.bufferTooSmall.code) {
+        try {
+          completer.complete(_retryBufferTooSmallDecoded(
+            serviceId, methodId, reqSlice, outLenPtr.value, outLenPtr, decode,
+          ));
+        } on Object catch (err, st) {
+          completer.completeError(err, st);
+        }
+      } else if (rc == NvHostStatus.schemaMismatch.code) {
+        final len = outLenPtr.value;
+        final msg = len > 0
+            ? utf8.decode(outPtr.asTypedList(len), allowMalformed: true)
+            : 'invokeHostService failed: $rc';
+        completer.completeError(DirectException(ModStatus.schemaMismatch.code, msg));
       } else {
-        removed.completer.completeError(DirectException(_mapHostStatus(rc), 'invokeHostService failed: $rc'));
+        completer.completeError(DirectException(_mapHostStatus(rc), 'invokeHostService failed: $rc'));
       }
       return completer.future;
     } finally {
-      if (!useScratch) NativeHeap.free(reqPtr);
+      if (!useScratchReq && request.isNotEmpty) NativeHeap.free(reqPtr);
+      if (reentrant) {
+        NativeHeap.free(outPtr);
+        NativeHeap.free(outLenPtr);
+        NativeHeap.free(outReqIdPtr);
+      } else {
+        _scratchInUse = false;
+      }
     }
   }
 
@@ -347,10 +483,15 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     return ctrl.stream;
   }
 
-  /// Cancels every in-flight request for [ownerTag], clears the event observer, and frees scratch.
+  /// Cancels every in-flight request for [ownerTag] (synchronously draining cross-thread Rust
+  /// completion callbacks), clears the event observer (synchronously draining cross-thread event
+  /// callbacks), frees scratch buffers, and defers closing the `NativeCallable.listener` ports
+  /// until the current event-loop turn finishes so any already-posted `NvOwnedBuf` messages are
+  /// cleanly released instead of leaked.
   void dispose() {
     if (_closed) return;
     _closed = true;
+    _onDispose?.call();
     if (_eventCallbackInstalled) {
       _eventCallbackInstalled = false;
       _api.setHostEventCallback(_handle, ffi.nullptr, ffi.nullptr);
@@ -360,10 +501,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     }
     for (final call in _pending.values) {
       call.detachCancel();
-      NativeHeap.free(call.ownedCtx);
-      if (!call.completer.isCompleted) {
-        call.completer.completeError(DirectException(ModStatus.cancelled.code, 'transport disposed'));
-      }
+      call.onError(DirectException(ModStatus.cancelled.code, 'transport disposed'));
     }
     _pending.clear();
     for (final list in _eventStreams.values) {
@@ -373,12 +511,20 @@ final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVeri
     }
     _eventStreams.clear();
     _retained.clear();
+    // Safe to free `_completeCtx` / `_eventCtx` immediately because `setHostEventCallback(null)`
+    // and `cancelHostRequest(ownerTag, 0)` synchronously drained all Rust trampoline threads.
     NativeHeap.free(_reqScratch);
     NativeHeap.free(_outScratch);
     NativeHeap.free(_outLenScratch);
     NativeHeap.free(_outReqIdScratch);
+    NativeHeap.free(_completeCtx);
     NativeHeap.free(_eventCtx);
-    _completeCallable.close();
-    _eventCallable.close();
+    // Defer closing the listener callables by one event-loop turn so any messages already posted
+    // to the Dart port before Rust drained are still delivered to `_onComplete`/`_onEvent` (which
+    // see `_closed == true` and deterministically call `_api.releaseBuf(payload)`).
+    Timer.run(() {
+      _completeCallable.close();
+      _eventCallable.close();
+    });
   }
 }

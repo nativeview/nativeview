@@ -295,8 +295,8 @@ pub use runtime::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use sink::{
-    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_free_bytes,
-    direct_async_copy_trampoline,
+    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_trampoline,
+    direct_async_release_buf,
 };
 #[cfg(target_arch = "wasm32")]
 pub use sink::{

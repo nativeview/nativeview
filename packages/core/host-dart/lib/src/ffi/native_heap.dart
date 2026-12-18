@@ -15,8 +15,12 @@ abstract final class NativeHeap {
   static final void Function(ffi.Pointer<ffi.Void>) _free =
       _libc.lookupFunction<ffi.Void Function(ffi.Pointer<ffi.Void>), void Function(ffi.Pointer<ffi.Void>)>('free');
 
+  /// Monotonic allocation counter for zero-alloc steady-state guards in tests/benchmarks.
+  static int allocCount = 0;
+
   /// [bytes] zeroed bytes (at least 1); throws [OutOfMemoryError] on allocation failure.
   static ffi.Pointer<T> zeroed<T extends ffi.NativeType>(int bytes) {
+    allocCount += 1;
     final p = _calloc(1, bytes < 1 ? 1 : bytes);
     if (p.address == 0) {
       throw const OutOfMemoryError();

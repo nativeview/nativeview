@@ -15,7 +15,7 @@ import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
 import '../generated/nv_runtime_abi.generated.dart' hide NvLeafMeasureInput;
 import '../generated/nv_runtime_abi.generated.dart' as abi show NvLeafMeasureInput;
-import '../ffi/hybrid.dart' show HybridArena, checkedNativeBytes, nvSurfaceToken;
+import '../ffi/hybrid.dart' show HybridArena, checkedNativeBytes, nvSurfaceToken, withNativeScratchSlice;
 import '../codec/key64.dart';
 import '../scene/leaf_measure.dart';
 import '../scene/paragraph_measure.dart';
@@ -264,7 +264,7 @@ final class RuntimeSession {
     }
     final records = batch.events.cast<ffi.Uint8>().asTypedList(batch.eventCount * nvEventSize);
     final arena = checkedNativeBytes(batch.bytes, batch.bytesLen);
-    return EventBatch.validateAndDecode(records, arena);
+    return EventBatch.validateAndDecode(records, arena, copySlices: true);
   }
 
   /// Canonical payload bytes and kind of published resource [resourceId] (`resource_payload`).
@@ -408,26 +408,55 @@ final class RuntimeSession {
   }
 
   /// Dispatches [events] in order as one uniform 64-byte `NvEventBatch`; `true` when the app
-  /// requested a re-render.
+  /// requested a re-render. Encodes directly into the session's native staging blocks (0 temp
+  /// `Uint8List` allocations or copies).
   bool dispatchEvents(List<RuntimeEvent> events) {
     final handle = _live;
     if (events.isEmpty) {
       return false;
     }
-    return _dispatchBatch(handle, EventBatch.encode(events, defaultSurfaceId: surfaceId));
+    _stageEventsDirect(events);
+    api.check(api.dispatchEvents(handle, _batch.ref, _outU32), 'dispatch_events');
+    return _outU32.value != 0;
   }
 
   /// Dispatches an already-encoded [EventBatch] directly across `dispatch_events`.
   bool dispatchEventBatch(EventBatch batch) => _dispatchBatch(_live, batch);
 
   /// Dispatches [events] via `dispatch_events_ex`, returning `(changed, disposition)` where
-  /// `disposition` is one of `nvInputDisposition*`.
+  /// `disposition` is one of `nvInputDisposition*`. Encodes directly into native staging blocks.
   ({bool changed, int disposition, int pointerOutcome}) dispatchEventsEx(List<RuntimeEvent> events) {
     final handle = _live;
     if (events.isEmpty) {
       return (changed: false, disposition: nvInputDispositionPassThrough, pointerOutcome: 0);
     }
-    return _dispatchBatchEx(handle, EventBatch.encode(events, defaultSurfaceId: surfaceId));
+    _stageEventsDirect(events);
+    api.check(api.dispatchEventsEx(handle, _batch.ref, _outU32, _outU32 + 1), 'dispatch_events_ex');
+    final word = _outU32[1];
+    return (
+      changed: _outU32[0] != 0,
+      disposition: word & nvInputDispositionMask,
+      pointerOutcome: word & ~nvInputDispositionMask,
+    );
+  }
+
+  void _stageEventsDirect(List<RuntimeEvent> events) {
+    final recBytes = events.length * nvEventSize;
+    final evPtr = _events.reserve(recBytes);
+    final bytesLen = EventBatch.encodeInto(
+      events,
+      records: evPtr.asTypedList(recBytes),
+      reserveArena: (minCap, preserveLen) {
+        final ptr = _bytes.reservePreserve(minCap, preserveLen);
+        return ptr.asTypedList(_bytes.capacity);
+      },
+      defaultSurfaceId: surfaceId,
+    );
+    _batch.ref
+      ..events = evPtr.cast<NvEvent>()
+      ..bytes = bytesLen == 0 ? ffi.nullptr : _bytes.ptr
+      ..eventCount = events.length
+      ..bytesLen = bytesLen;
   }
 
   /// Dispatches an already-encoded [EventBatch] directly across `dispatch_events_ex`.
@@ -503,48 +532,6 @@ final class RuntimeSession {
     return (_outF32[0], _outF32[1]);
   }
 
-  RuntimeMetrics metrics() {
-    api.check(api.getMetrics(_live, _metrics), 'get_metrics');
-    final m = _metrics.ref;
-    return RuntimeMetrics(
-      frameId: m.frameId,
-      reconcileUs: m.reconcileUs,
-      layoutUs: m.layoutUs,
-      publishUs: m.publishUs,
-      wireBytesRx: m.wireBytesRx,
-      wireBytesTx: m.wireBytesTx,
-      liveNodes: m.liveNodes,
-      dirtyNodes: m.dirtyNodes,
-      pairConnected: m.pairConnected != 0,
-    );
-  }
-
-  /// Broadcasts OS memory pressure ([NvMemoryPressureLevel]) to this surface's `MemoryPressureHub`.
-  MemoryTrimReport notifyMemoryPressure(NvMemoryPressureLevel level) =>
-      notifyMemoryPressureCode(level.code);
-
-  /// Broadcasts a raw `NV_MEMORY_PRESSURE_*` level code (`1=Moderate`, `2=Background`, `3=Critical`).
-  MemoryTrimReport notifyMemoryPressureCode(int levelCode) {
-    final safeCode = (levelCode < 0 || levelCode > 255) ? 0 : levelCode;
-    api.check(api.notifyMemoryPressure(_live, safeCode, _memoryTrimReport), 'notify_memory_pressure');
-    final r = _memoryTrimReport.ref;
-    return MemoryTrimReport(
-      participantsNotified: r.participantsNotified,
-      bytesFreed: r.bytesFreed,
-      entriesEvicted: r.entriesEvicted,
-    );
-  }
-
-  /// Connects the embedded pairing client to [uri] (`nv://host:port` / `quic://…`). On success
-  /// the runtime has atomically replaced (and dropped) any attached local app, so its library is
-  /// released too; a failure leaves the app running.
-  void pairConnect(String uri, {String token = ''}) {
-    final handle = _live;
-    final (u, t) = _utf8Args(uri, token);
-    api.check(api.pairConnect(handle, u, t), 'pair_connect');
-    _appLibrary = null;
-  }
-
   /// UTF-8 copies of [a] and [b] in the reusable byte block, as the two scratch `NvStrSlice`s
   /// (valid until the next call that reuses the block).
   (NvStrSlice, NvStrSlice) _utf8Args(String a, [String b = '']) {
@@ -561,10 +548,6 @@ final class RuntimeSession {
       ..len = lb;
     return (sa, sb);
   }
-
-  void pairDisconnect() => api.check(api.pairDisconnect(_live), 'pair_disconnect');
-
-  bool get isPairConnected => api.pairIsConnected(_live) != 0;
 
   /// Runs [read] over the current published scene between `scene_acquire` / `scene_release`.
   ///
@@ -592,7 +575,7 @@ final class RuntimeSession {
       return cached;
     }
     _reader = null;
-    final reader = readScene(_view.ref, validationCache: _validationCache);
+    final reader = readScene(_view.ref, validationCache: _validationCache, tablePool: _tablePool);
     _readerView.setAll(0, bytes);
     return _reader = reader;
   }
@@ -601,6 +584,8 @@ final class RuntimeSession {
   SceneValidationCache get validationCache => _validationCache;
 
   final SceneValidationCache _validationCache = SceneValidationCache();
+  final SceneTablePool _tablePool = SceneTablePool();
+  final Set<NvRuntimeRouterTransport> _routerTransports = <NvRuntimeRouterTransport>{};
 
   static bool _sameBytes(Uint8List a, Uint8List b) {
     for (var i = 0; i < a.length; i++) {
@@ -609,17 +594,20 @@ final class RuntimeSession {
     return true;
   }
 
-  /// Creates an [NvRuntimeRouterTransport] bound to this session.
-  NvRuntimeRouterTransport routerTransport({int? ownerTag}) =>
-      NvRuntimeRouterTransport(api, _live, ownerTag: ownerTag);
-
   /// Destroys the surface and frees every native block (idempotent). Throws [StateError] inside
   /// [withScene]: the borrowed scene and the view block must outlive the read.
   void dispose() {
     if (_inScene) throw StateError('RuntimeSession.dispose inside withScene');
     if (_handle.address == 0) return;
+    // Dispose child router transports BEFORE destroying `_handle` so no transport holds a
+    // dangling `NvRuntimeHandle` or active native listener.
+    for (final tx in List<NvRuntimeRouterTransport>.of(_routerTransports)) {
+      tx.dispose();
+    }
+    _routerTransports.clear();
     _reader = null;
     _validationCache.reset();
+    _tablePool.reset();
     // Unregister before `destroy` (drains in-flight wakes), then close native trampolines.
     if (_wake != null) api.setWakeCallback(_handle, ffi.nullptr, ffi.nullptr);
     if (_intrinsicSize != null) api.setIntrinsicSizeInvalidatedCallback(_handle, ffi.nullptr, ffi.nullptr);

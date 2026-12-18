@@ -24,6 +24,7 @@ const int _kMethodAsync = 2;
 const int _kMethodDenied = 3;
 const int _kMethodAlwaysTooSmall = 4;
 const int _kMethodReentrant = 5;
+const int _kMethodReentrantLarge = 6;
 
 Future<void> _completeOnWorkerThread(
   String libPath,
@@ -117,6 +118,21 @@ Future<void> runRouterTransportFfi(Check c, RuntimeApi api, String libPath) asyn
           outBuf.asTypedList(reply.length).setAll(0, reply);
         }
         return HostStatus.ok.code;
+      case _kMethodReentrantLarge:
+        // Re-entrant nested call with a 6 KiB payload (> 4 KiB scratch) while outer request is live.
+        final bigNested = Uint8List.fromList(List<int>.generate(6 * 1024, (i) => (i * 13 + 7) & 0xFF));
+        final nestedReply = router.invokeSync(_kSvcNested, _kMethodEcho, bigNested);
+        if (nestedReply.length != bigNested.length) return NvHostStatus.internalError.code;
+        // Now read the ORIGINAL outer `request` slice AFTER the nested call — must be uncorrupted!
+        final afterBytes = (request.len > 0 && request.ptr.address != 0)
+            ? request.ptr.asTypedList(request.len)
+            : Uint8List(0);
+        if (outLen.address != 0) outLen.value = afterBytes.length;
+        if (afterBytes.length > outCap) return NvHostStatus.bufferTooSmall.code;
+        if (afterBytes.isNotEmpty && outBuf.address != 0) {
+          outBuf.asTypedList(afterBytes.length).setAll(0, afterBytes);
+        }
+        return NvHostStatus.ok.code;
       default:
         return HostStatus.unsupported.code;
     }
@@ -172,6 +188,20 @@ Future<void> runRouterTransportFfi(Check c, RuntimeApi api, String libPath) asyn
     c.eq(utf8.decode(nested), 'dart-nested-ping', 'router re-entrant host callback succeeds');
     c.eq(nestedCalls, 1, 'nested service invoked once');
 
+    // 3b. §2A #4 regression: re-entrant invokeSync with non-empty outer request + > 4 KiB nested call
+    // must NOT clobber the outer request scratch buffer.
+    final outerReq = Uint8List.fromList(List<int>.generate(200, (i) => (i * 17 + 11) & 0xFF));
+    final outerEcho = router.invokeSync(_kSvcTest, _kMethodReentrantLarge, outerReq);
+    c.eq(outerEcho.length, outerReq.length, 're-entrant large outer reply length');
+    var outerMatch = true;
+    for (var i = 0; i < outerReq.length; i++) {
+      if (outerEcho[i] != outerReq[i]) {
+        outerMatch = false;
+        break;
+      }
+    }
+    c.that(outerMatch, 're-entrant large call did not corrupt outer request scratch');
+
     // 4. Finding 1 regression: cross-thread (background Isolate) async completion with 128-byte payload.
     lastPendingId = 0;
     final asyncFuture = router.invokeAsync(_kSvcTest, _kMethodAsync, Uint8List(0));
@@ -199,7 +229,7 @@ Future<void> runRouterTransportFfi(Check c, RuntimeApi api, String libPath) asyn
       final f = router.invokeAsync(_kSvcTest, _kMethodAsync, Uint8List(0), cancelToken: token);
       final reqId = lastPendingId;
       c.that(reqId != 0, 'stress iter $i pending reqId');
-      final workerDone = _completeOnWorkerThread(libPath, handle.address, reqId, HostStatus.ok.code, tinyPayload);
+      final workerDone = _completeOnWorkerThread(libPath, handle.address, reqId, NvHostStatus.ok.code, tinyPayload);
       token.cancel();
       try {
         await f;
@@ -232,6 +262,80 @@ Future<void> runRouterTransportFfi(Check c, RuntimeApi api, String libPath) asyn
     c.eq(gotEv.eventId, 7, 'owned event eventId');
     c.eq(utf8.decode(gotEv.payload), 'dart-owned-event-payload', 'owned event payload byte-exact');
     await sub.cancel();
+
+    // 7. Zero-cost guard: steady-state invokeSyncDecoded, invokeAsyncDecoded (inline & pending),
+    // and pushHostEvent dispatch must perform ZERO NativeHeap allocations.
+    final warm128 = Uint8List.fromList(List<int>.generate(128, (i) => i & 0xFF));
+    var evSeen = 0;
+    final evSteadyCompleter = Completer<void>();
+    final evSub = router.events(_kSvcTest).listen((ev) {
+      evSeen += 1;
+      if (evSeen == 10 && !evSteadyCompleter.isCompleted) evSteadyCompleter.complete();
+    });
+    final steadyEvPtr = NativeHeap.zeroed<ffi.Uint8>(warm128.length);
+    try {
+      steadyEvPtr.asTypedList(warm128.length).setAll(0, warm128);
+      final steadyEvSlice = ffi.Struct.create<NvBufferSlice>()
+        ..ptr = steadyEvPtr
+        ..len = warm128.length;
+      final beforeAllocs = NativeHeap.allocCount;
+      for (var i = 0; i < 20; i++) {
+        final len = router.invokeSyncDecoded<int>(
+          _kSvcTest,
+          _kMethodEcho,
+          warm128,
+          (view, borrowed) => view.length,
+        );
+        if (len != 128) throw StateError('unexpected decoded length $len');
+      }
+      for (var i = 0; i < 10; i++) {
+        final len = await router.invokeAsyncDecoded<int>(
+          _kSvcTest,
+          _kMethodEcho,
+          warm128,
+          (view, borrowed) => view.length,
+        );
+        if (len != 128) throw StateError('unexpected async decoded length $len');
+      }
+      for (var i = 0; i < 10; i++) {
+        api.check(api.pushHostEvent(handle, _kSvcTest, 9, steadyEvSlice), 'steady push_host_event');
+      }
+      await evSteadyCompleter.future.timeout(const Duration(seconds: 2));
+      final afterAllocs = NativeHeap.allocCount;
+      c.eq(afterAllocs - beforeAllocs, 0, 'steady-state sync/async/event performs 0 NativeHeap allocs');
+    } finally {
+      await evSub.cancel();
+      NativeHeap.free(steadyEvPtr);
+    }
+
+    // 8. §2A #2 regression: concurrent worker completion racing router.dispose() must not UAF/crash.
+    for (var i = 0; i < 25; i++) {
+      final ephemeral = NvRuntimeRouterTransport(api, handle, ownerTag: 400 + i);
+      lastPendingId = 0;
+      final f = ephemeral.invokeAsync(_kSvcTest, _kMethodAsync, Uint8List(0));
+      final reqId = lastPendingId;
+      c.that(reqId != 0, 'dispose-race iter $i pending reqId');
+      final workerDone = _completeOnWorkerThread(libPath, handle.address, reqId, NvHostStatus.ok.code, tinyPayload);
+      ephemeral.dispose();
+      try {
+        await f;
+      } on DirectException {
+        // Expected cancellation on dispose.
+      }
+      await workerDone;
+    }
+
+    // 9. §2A #2 regression: RuntimeSession.dispose() must automatically dispose child routerTransport().
+    final sess = RuntimeSession(api, surfaceId: 92, width: 100, height: 100, scaleFactor: 1.0);
+    final childRouter = sess.routerTransport(ownerTag: 500);
+    sess.dispose();
+    final afterDisposeErr = c.throwsA<DirectException>(
+      () => childRouter.invokeSync(_kSvcTest, _kMethodEcho, Uint8List(0)),
+      'child routerTransport rejects calls after RuntimeSession.dispose()',
+    );
+    if (afterDisposeErr != null) {
+      c.eq(afterDisposeErr.statusCode, ModStatus.cancelled.code, 'disposed child router returns cancelled');
+    }
   } finally {
     router.dispose();
     api.setHostCallbacks(handle, ffi.nullptr);

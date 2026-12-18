@@ -406,23 +406,28 @@ void _testOwnedBytesHelpersAndCursorDecode(Check c) {
       c.eq(utf8Err?.kind, BinErrorKind.invalidUtf8, 'hybridTakeString invalidUtf8 kind');
       c.eq(freeCount, 2, 'freed even when hybridTakeString throws');
 
-      // 2. hybridTakeBytes copies & frees once.
+      // 2. hybridTakeBytes returns zero-copy view over native memory (GC-finalized) and skips freeFn on null empty.
       final rawBytes = makeOwned(<int>[0xAA, 0xBB, 0xCC]);
-      final copied = hybridTakeBytes(rawBytes, freeFn);
-      c.that(_sameBytes(copied, <int>[0xAA, 0xBB, 0xCC]), 'hybridTakeBytes copy');
-      c.eq(freeCount, 3, 'freed after hybridTakeBytes');
+      final taken = hybridTakeBytes(rawBytes, freeFn);
+      c.that(_sameBytes(taken, <int>[0xAA, 0xBB, 0xCC]), 'hybridTakeBytes zero-copy contents');
+      // Mutating backing memory reflects immediately through zero-copy view (no memcpy).
+      rawBytes.ptr[1] = 0x42;
+      c.eq(taken[1], 0x42, 'hybridTakeBytes shares backing native memory');
+      final emptyOwned = makeOwned(const <int>[]);
+      c.eq(hybridTakeBytes(emptyOwned, freeFn).length, 0, 'hybridTakeBytes empty');
+      c.eq(freeCount, 2, 'hybridTakeBytes defers non-empty free to GC (zero copy)');
 
       // 3. hybridTakeDynamicValue validates & frees once (even on malformed payload).
       final dv = DynamicValue.fromObject(<String, Object?>{'ok': 1});
       c.eq(hybridTakeDynamicValue(makeOwned(dv.bytes), freeFn), dv, 'hybridTakeDynamicValue valid');
-      c.eq(freeCount, 4, 'freed after hybridTakeDynamicValue');
+      c.eq(freeCount, 3, 'freed after hybridTakeDynamicValue');
 
       final badDv = makeOwned(<int>[6, 4, 0, 0, 0, 99, 0, 0, 0]);
       c.throwsA<BinCodecException>(
         () => hybridTakeDynamicValue(badDv, freeFn),
         'hybridTakeDynamicValue rejects malformed',
       );
-      c.eq(freeCount, 5, 'freed after hybridTakeDynamicValue failure');
+      c.eq(freeCount, 4, 'freed after hybridTakeDynamicValue failure');
 
       // 4. hybridDecodeOwned decodes zero-copy from native memory, enforces requireDone, and frees.
       final bw = BinWriter();
@@ -455,7 +460,7 @@ void _testOwnedBytesHelpersAndCursorDecode(Check c) {
       ownedStruct.ptr.asTypedList(ownedStruct.len).fillRange(0, ownedStruct.len, 0xEE);
       c.that(_sameBytes(decoded.$1, <int>[1, 2, 3]), 'decoded bytes detached from native memory');
       c.eq(decoded.$2, dv, 'decoded DynamicValue detached from native memory');
-      c.eq(freeCount, 6, 'freed after hybridDecodeOwned');
+      c.eq(freeCount, 5, 'freed after hybridDecodeOwned');
 
       // Trailing bytes trigger BinErrorKind.trailingBytes AND still free once.
       final trailing = Uint8List(bw.length + 1)
@@ -466,9 +471,9 @@ void _testOwnedBytesHelpersAndCursorDecode(Check c) {
         'hybridDecodeOwned rejects trailing bytes',
       );
       c.eq(trailErr?.kind, BinErrorKind.trailingBytes, 'hybridDecodeOwned trailingBytes kind');
-      c.eq(freeCount, 7, 'freed after hybridDecodeOwned trailingBytes');
-      c.eq(freedAddrs.length, 7, 'freedAddrs count matches freeCount');
-      c.eq(freedAddrs.toSet().length, 7, 'every native buffer freed at most once (zero double-frees)');
+      c.eq(freeCount, 6, 'freed after hybridDecodeOwned trailingBytes');
+      c.eq(freedAddrs.length, 6, 'freedAddrs count matches freeCount');
+      c.eq(freedAddrs.toSet().length, 6, 'every native buffer freed at most once (zero double-frees)');
     });
   } finally {
     freeCallable.close();

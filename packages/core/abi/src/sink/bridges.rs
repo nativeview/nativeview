@@ -115,24 +115,98 @@ macro_rules! export_wasm_direct_alloc {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod async_copy {
-    use core::alloc::Layout;
+    use core::cell::UnsafeCell;
     use core::ffi::c_void;
     use core::sync::atomic::{AtomicU8, Ordering};
 
-    use super::super::direct::{NvAsyncBytesDone, NvModStatus};
+    use crate::host::{HostRequestId, NvOwnedBuf, NvSharedBytes};
+    use crate::runtime::NvHostInvokeCompleteFn;
+
+    use super::super::direct::NvModStatus;
 
     const BIT_CONSUMED: u8 = 1 << 0;
     const BIT_TRAMPOLINE_DONE: u8 = 1 << 1;
     const BIT_CALLER_DONE: u8 = 1 << 2;
     const BIT_CLOSED: u8 = 1 << 3;
+    const BIT_IN_USE: u8 = 1 << 4;
 
-    struct AsyncCopyBridge {
-        listener: NvAsyncBytesDone,
+    const POOL_CAP: usize = 16;
+    const HEAP_SLOT: u8 = 0xFF;
+
+    struct BridgeFields {
+        listener: Option<NvHostInvokeCompleteFn>,
         listener_ctx: *mut c_void,
-        state: AtomicU8,
     }
 
-    /// Allocates an atomic single-shot async copy bridge forwarding to `listener(listener_ctx, …)`.
+    struct AsyncCopyBridge {
+        fields: UnsafeCell<BridgeFields>,
+        state: AtomicU8,
+        pool_slot: u8,
+    }
+
+    // SAFETY: `fields` is written exclusively while holding `BIT_IN_USE` before publishing the
+    // slot pointer, read only once before setting `BIT_TRAMPOLINE_DONE`, and cleared before
+    // releasing `state` back to `0`.
+    unsafe impl Sync for AsyncCopyBridge {}
+    unsafe impl Send for AsyncCopyBridge {}
+
+    impl AsyncCopyBridge {
+        const fn empty_slot(idx: u8) -> Self {
+            Self {
+                fields: UnsafeCell::new(BridgeFields {
+                    listener: None,
+                    listener_ctx: core::ptr::null_mut(),
+                }),
+                state: AtomicU8::new(0),
+                pool_slot: idx,
+            }
+        }
+    }
+
+    static INLINE_POOL: [AsyncCopyBridge; POOL_CAP] = [
+        AsyncCopyBridge::empty_slot(0),
+        AsyncCopyBridge::empty_slot(1),
+        AsyncCopyBridge::empty_slot(2),
+        AsyncCopyBridge::empty_slot(3),
+        AsyncCopyBridge::empty_slot(4),
+        AsyncCopyBridge::empty_slot(5),
+        AsyncCopyBridge::empty_slot(6),
+        AsyncCopyBridge::empty_slot(7),
+        AsyncCopyBridge::empty_slot(8),
+        AsyncCopyBridge::empty_slot(9),
+        AsyncCopyBridge::empty_slot(10),
+        AsyncCopyBridge::empty_slot(11),
+        AsyncCopyBridge::empty_slot(12),
+        AsyncCopyBridge::empty_slot(13),
+        AsyncCopyBridge::empty_slot(14),
+        AsyncCopyBridge::empty_slot(15),
+    ];
+
+    /// Releases an inline pool slot or heap-allocated bridge once both sides are finished.
+    ///
+    /// # Safety
+    /// Caller must hold exclusive final ownership of `ptr`.
+    #[inline]
+    unsafe fn release_bridge(ptr: *mut AsyncCopyBridge) {
+        // SAFETY: Exclusive final owner.
+        let slot = unsafe { (*ptr).pool_slot };
+        if slot == HEAP_SLOT {
+            // SAFETY: Allocated via `Box::into_raw` when inline pool was full.
+            drop(unsafe { Box::from_raw(ptr) });
+        } else {
+            // SAFETY: Exclusive owner clearing fields before releasing slot back to `0`.
+            unsafe {
+                (*(*ptr).fields.get()) = BridgeFields {
+                    listener: None,
+                    listener_ctx: core::ptr::null_mut(),
+                };
+                (*ptr).state.store(0, Ordering::Release);
+            }
+        }
+    }
+
+    /// Allocates an atomic single-shot async bridge forwarding to `listener(listener_ctx, …)`
+    /// with an owned [`NvOwnedBuf`] payload (zero Rust heap allocations up to 16 concurrent calls).
     ///
     /// Returns `NULL` if `listener` is `None`.
     ///
@@ -141,23 +215,42 @@ mod async_copy {
     /// any thread until either the listener runs or [`direct_async_copy_after_start`] reports that
     /// cancellation prevented invocation.
     pub unsafe extern "C" fn direct_async_copy_create(
-        listener: Option<NvAsyncBytesDone>,
+        listener: Option<NvHostInvokeCompleteFn>,
         listener_ctx: *mut c_void,
     ) -> *mut c_void {
         let Some(listener) = listener else {
             return core::ptr::null_mut();
         };
+        for slot in &INLINE_POOL {
+            if slot
+                .state
+                .compare_exchange(0, BIT_IN_USE, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                // SAFETY: We hold exclusive ownership of this pool slot until publishing it.
+                unsafe {
+                    (*slot.fields.get()) = BridgeFields {
+                        listener: Some(listener),
+                        listener_ctx,
+                    };
+                }
+                return (slot as *const AsyncCopyBridge).cast_mut().cast();
+            }
+        }
         let boxed = Box::new(AsyncCopyBridge {
-            listener,
-            listener_ctx,
-            state: AtomicU8::new(0),
+            fields: UnsafeCell::new(BridgeFields {
+                listener: Some(listener),
+                listener_ctx,
+            }),
+            state: AtomicU8::new(BIT_IN_USE),
+            pool_slot: HEAP_SLOT,
         });
         Box::into_raw(boxed).cast()
     }
 
-    /// `NvAsyncBytesDone` trampoline that copies `(ptr, len)` synchronously on the completing thread
-    /// into an owned heap block (released by the listener via [`direct_async_copy_free_bytes`]) and
-    /// forwards that owned pointer to the asynchronous listener.
+    /// `NvAsyncBytesDone` trampoline that promotes `(ptr, len)` synchronously on the completing
+    /// thread into a single-allocation [`NvOwnedBuf`] (`NvSharedBytes`, zero alloc on empty) and
+    /// transfers ownership to the asynchronous listener (`NvHostInvokeCompleteFn`).
     ///
     /// # Safety
     /// `user_ctx` must be a live bridge pointer returned by [`direct_async_copy_create`].
@@ -171,49 +264,49 @@ mod async_copy {
         if user_ctx.is_null() {
             return;
         }
-        // SAFETY: `user_ctx` points to a live `AsyncCopyBridge` until both `BIT_TRAMPOLINE_DONE`
-        // and `BIT_CALLER_DONE` are set.
-        let bridge = unsafe { &*user_ctx.cast::<AsyncCopyBridge>() };
+        let bridge_ptr = user_ctx.cast::<AsyncCopyBridge>();
+        // SAFETY: `bridge_ptr` stays live until both `BIT_TRAMPOLINE_DONE` and `BIT_CALLER_DONE`.
+        let bridge = unsafe { &*bridge_ptr };
         let prev = bridge.state.fetch_or(BIT_CONSUMED, Ordering::AcqRel);
         if (prev & BIT_CONSUMED) != 0 {
             return;
         }
         if (prev & BIT_CLOSED) == 0 {
-            let (out_status, copy_ptr, copy_len) =
+            let (out_status, owned_buf) =
                 if len > isize::MAX as usize || (len > 0 && ptr.is_null()) {
-                    (NvModStatus::Codec.as_i32(), core::ptr::null(), 0usize)
+                    (NvModStatus::Codec.as_i32(), NvOwnedBuf::EMPTY)
                 } else if len == 0 {
-                    (status, core::ptr::null(), 0usize)
-                } else if let Ok(layout) = Layout::from_size_align(len, 1) {
-                    // SAFETY: `layout.size() > 0` and valid alignment 1.
-                    let dst = unsafe { std::alloc::alloc(layout) };
-                    if dst.is_null() {
-                        (NvModStatus::InternalError.as_i32(), core::ptr::null(), 0usize)
-                    } else {
-                        // SAFETY: Caller guarantees `(ptr, len)` is readable for `len` bytes.
-                        unsafe { core::ptr::copy_nonoverlapping(ptr, dst, len) };
-                        (status, dst.cast_const(), len)
-                    }
+                    (status, NvOwnedBuf::EMPTY)
                 } else {
-                    (NvModStatus::Codec.as_i32(), core::ptr::null(), 0usize)
+                    // SAFETY: Caller guarantees `(ptr, len)` is readable for `len` bytes.
+                    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+                    match NvSharedBytes::try_from_slice(slice) {
+                        Some(shared) => (status, shared.into_owned_buf()),
+                        None => (NvModStatus::InternalError.as_i32(), NvOwnedBuf::EMPTY),
+                    }
                 };
-            let listener = bridge.listener;
-            let listener_ctx = bridge.listener_ctx;
-            // SAFETY: Listener remains live while `BIT_CLOSED == 0` and frees `(copy_ptr, copy_len)`.
-            unsafe { listener(listener_ctx, request_id, out_status, copy_ptr, copy_len) };
+            // SAFETY: Fields are immutable while `BIT_TRAMPOLINE_DONE == 0`.
+            let fields = unsafe { &*bridge.fields.get() };
+            if let Some(listener) = fields.listener {
+                let listener_ctx = fields.listener_ctx;
+                // SAFETY: Ownership of `owned_buf` transfers to `listener`.
+                unsafe { listener(listener_ctx, HostRequestId(request_id), out_status, owned_buf) };
+            } else {
+                // SAFETY: No listener; release owned buffer.
+                unsafe { owned_buf.release_now() };
+            }
         }
         let done_prev = bridge.state.fetch_or(BIT_TRAMPOLINE_DONE, Ordering::AcqRel);
         if (done_prev & BIT_CALLER_DONE) != 0 {
-            // SAFETY: Both caller and trampoline finished using `bridge`.
-            drop(unsafe { Box::from_raw(user_ctx.cast::<AsyncCopyBridge>()) });
+            // SAFETY: Both caller and trampoline finished using `bridge_ptr`.
+            unsafe { release_bridge(bridge_ptr) };
         }
     }
 
     /// Completes the caller side of an async start call:
     /// - When `start_failed == 0`, releases the caller's ownership reference and returns `0`.
     /// - When `start_failed != 0`, attempts to cancel the bridge before the trampoline runs;
-    ///   returns `0` if the listener was NOT invoked (safe for caller to close it immediately), or
-    ///   `1` if the trampoline already fired synchronously (listener will deliver and close itself).
+    ///   returns `0` if the listener was NOT invoked, or `1` if the trampoline already fired.
     ///
     /// # Safety
     /// `bridge_ptr` must be a live bridge pointer returned by [`direct_async_copy_create`] and
@@ -225,28 +318,28 @@ mod async_copy {
         if bridge_ptr.is_null() {
             return 0;
         }
+        let ptr = bridge_ptr.cast::<AsyncCopyBridge>();
         // SAFETY: Caller holds its reference until setting `BIT_CALLER_DONE`.
-        let bridge = unsafe { &*bridge_ptr.cast::<AsyncCopyBridge>() };
+        let bridge = unsafe { &*ptr };
         if start_failed != 0
             && bridge
                 .state
                 .compare_exchange(
-                    0,
-                    BIT_CALLER_DONE | BIT_CLOSED,
+                    BIT_IN_USE,
+                    BIT_IN_USE | BIT_CALLER_DONE | BIT_CLOSED,
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 )
                 .is_ok()
         {
-            // SAFETY: Start failed before the trampoline ran; C-ABI contract guarantees no later
-            // completion after a failed start.
-            drop(unsafe { Box::from_raw(bridge_ptr.cast::<AsyncCopyBridge>()) });
+            // SAFETY: Start failed before trampoline ran; C-ABI guarantees no later completion.
+            unsafe { release_bridge(ptr) };
             return 0;
         }
         let prev = bridge.state.fetch_or(BIT_CALLER_DONE, Ordering::AcqRel);
         if (prev & BIT_TRAMPOLINE_DONE) != 0 {
-            // SAFETY: Both caller and trampoline finished using `bridge`.
-            drop(unsafe { Box::from_raw(bridge_ptr.cast::<AsyncCopyBridge>()) });
+            // SAFETY: Both caller and trampoline finished using `ptr`.
+            unsafe { release_bridge(ptr) };
         }
         if start_failed != 0 && (prev & BIT_CONSUMED) != 0 {
             1
@@ -255,24 +348,18 @@ mod async_copy {
         }
     }
 
-    /// Releases an owned byte buffer allocated by [`direct_async_copy_trampoline`].
+    /// Releases an [`NvOwnedBuf`] immediately if `buf.release` is non-null.
     ///
     /// # Safety
-    /// When `ptr` is non-null and `len > 0`, `(ptr, len)` must come from
-    /// [`direct_async_copy_trampoline`].
-    pub unsafe extern "C" fn direct_async_copy_free_bytes(ptr: *const u8, len: usize) {
-        if ptr.is_null() || len == 0 || len > isize::MAX as usize {
-            return;
-        }
-        if let Ok(layout) = Layout::from_size_align(len, 1) {
-            // SAFETY: `(ptr, len)` was allocated with `Layout::from_size_align(len, 1)`.
-            unsafe { std::alloc::dealloc(ptr.cast_mut(), layout) };
-        }
+    /// `buf` must be released at most once.
+    pub unsafe extern "C" fn direct_async_release_buf(buf: NvOwnedBuf) {
+        // SAFETY: Forwarded single-release contract.
+        unsafe { buf.release_now() };
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use async_copy::{
-    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_free_bytes,
-    direct_async_copy_trampoline,
+    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_trampoline,
+    direct_async_release_buf,
 };

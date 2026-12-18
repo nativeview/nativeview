@@ -83,6 +83,72 @@ extension NvServiceTransportSchemaExt on NvServiceTransport {
   }
 }
 
+/// Optional zero-copy extension interface implemented by native transports (such as
+/// `NvRuntimeRouterTransport`) so generated clients can decode replies straight out of native
+/// scratch or owned `NvOwnedBuf` memory without an intermediate `Uint8List` copy.
+abstract interface class NvDirectDecodeTransport implements NvServiceTransport {
+  /// Synchronously invokes `(serviceId, methodId, request)` and invokes [decode] with a borrowed
+  /// view of the reply bytes (0 intermediate `Uint8List` copy).
+  T invokeSyncDecoded<T>(
+    int serviceId,
+    int methodId,
+    Uint8List request,
+    T Function(Uint8List view, bool borrowed) decode,
+  );
+
+  /// Asynchronously invokes `(serviceId, methodId, request)` and invokes [decode] with the reply
+  /// bytes (borrowed when `releaseAfterDecode == true` and released deterministically on return;
+  /// zero-copy owned external typed data when `releaseAfterDecode == false`).
+  Future<T> invokeAsyncDecoded<T>(
+    int serviceId,
+    int methodId,
+    Uint8List request,
+    T Function(Uint8List view, bool borrowed) decode, {
+    NvCancelToken? cancelToken,
+    bool releaseAfterDecode = true,
+  });
+}
+
+/// Zero-copy decode dispatch helpers available on every [NvServiceTransport] (routes to
+/// [NvDirectDecodeTransport] when supported, falling back cleanly for mock transports).
+extension NvServiceTransportDecoded on NvServiceTransport {
+  T invokeSyncDecoded<T>(
+    int serviceId,
+    int methodId,
+    Uint8List request,
+    T Function(Uint8List view, bool borrowed) decode,
+  ) {
+    final self = this;
+    if (self is NvDirectDecodeTransport) {
+      return self.invokeSyncDecoded(serviceId, methodId, request, decode);
+    }
+    return decode(invokeSync(serviceId, methodId, request), false);
+  }
+
+  Future<T> invokeAsyncDecoded<T>(
+    int serviceId,
+    int methodId,
+    Uint8List request,
+    T Function(Uint8List view, bool borrowed) decode, {
+    NvCancelToken? cancelToken,
+    bool releaseAfterDecode = true,
+  }) {
+    final self = this;
+    if (self is NvDirectDecodeTransport) {
+      return self.invokeAsyncDecoded(
+        serviceId,
+        methodId,
+        request,
+        decode,
+        cancelToken: cancelToken,
+        releaseAfterDecode: releaseAfterDecode,
+      );
+    }
+    return invokeAsync(serviceId, methodId, request, cancelToken: cancelToken)
+        .then((bytes) => decode(bytes, false));
+  }
+}
+
 /// Isolate-wide registry of in-process module providers and the default [NvServiceTransport] used
 /// by zero-argument generated client constructors (`<Name>Client()`).
 abstract final class NvServiceRegistry {

@@ -86,3 +86,53 @@ fn a_hostile_declared_length_cannot_reserve_in_bulk() {
     assert!(decoded.is_err());
     assert!(largest <= 64 * 1024, "reserved {largest} bytes up front");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn direct_async_copy_bridge_is_zero_alloc_for_empty_and_single_alloc_owned_buf_for_payload() {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use nativeview_abi::{
+        direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_trampoline,
+        direct_async_release_buf, HostRequestId, NvOwnedBuf,
+    };
+
+    static RECEIVED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn on_done(
+        _ctx: *mut c_void,
+        _req_id: HostRequestId,
+        _status: i32,
+        buf: NvOwnedBuf,
+    ) {
+        RECEIVED.fetch_add(1, Ordering::SeqCst);
+        unsafe { direct_async_release_buf(buf) };
+    }
+
+    RECEIVED.store(0, Ordering::SeqCst);
+    // 1. Empty payload round-trip uses the lock-free inline pool: 0 heap allocations, 0 leaks.
+    let ((), AllocStats { allocs, live_bytes, .. }) = measure_allocs(|| {
+        for i in 1..=32u64 {
+            let b = unsafe { direct_async_copy_create(Some(on_done), std::ptr::null_mut()) };
+            assert!(!b.is_null());
+            unsafe { direct_async_copy_trampoline(b, i, 0, std::ptr::null(), 0) };
+            assert_eq!(unsafe { direct_async_copy_after_start(b, 0) }, 0);
+        }
+    });
+    assert_eq!(RECEIVED.load(Ordering::SeqCst), 32);
+    assert_eq!((allocs, live_bytes), (0, 0), "empty direct_async_copy must allocate 0 bytes");
+
+    // 2. Non-empty payload allocates exactly 1 NvSharedBytes per call (0 bridge Box alloc, 0 leaks).
+    let payload = [0x5Au8; 128];
+    let ((), AllocStats { allocs, live_bytes, .. }) = measure_allocs(|| {
+        for i in 1..=16u64 {
+            let b = unsafe { direct_async_copy_create(Some(on_done), std::ptr::null_mut()) };
+            assert!(!b.is_null());
+            unsafe {
+                direct_async_copy_trampoline(b, i, 0, payload.as_ptr(), payload.len());
+            }
+            assert_eq!(unsafe { direct_async_copy_after_start(b, 0) }, 0);
+        }
+    });
+    assert_eq!(RECEIVED.load(Ordering::SeqCst), 48);
+    assert_eq!((allocs, live_bytes), (16, 0), "16 non-empty calls must do exactly 16 NvSharedBytes allocs and 0 leaks");
+}

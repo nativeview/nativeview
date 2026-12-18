@@ -33,8 +33,8 @@ use crate::id::SurfaceId;
 pub use async_guard::{into_async_bytes_done, invoke_async_bytes_done, AsyncBytesDoneGuard};
 #[cfg(not(target_arch = "wasm32"))]
 pub use bridges::{
-    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_free_bytes,
-    direct_async_copy_trampoline,
+    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_trampoline,
+    direct_async_release_buf,
 };
 #[cfg(target_arch = "wasm32")]
 pub use bridges::{

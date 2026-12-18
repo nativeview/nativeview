@@ -295,7 +295,7 @@ pub(crate) fn emit_dart_unified_client(
         }
         writeln!(out, "      if (_t != null) {{");
         writeln!(out, "        final _w = WireWriter(); _w.putU64(_id);");
-        writeln!(out, "        _t.invokeSync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{close_pascal}, _w.toBytes());");
+        writeln!(out, "        _t.invokeSyncDecoded({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{close_pascal}, _w.asView(), (_, __) {{}});");
         writeln!(out, "      }}");
         writeln!(out, "    }});");
         writeln!(out, "  }}");
@@ -450,16 +450,17 @@ fn emit_dart_client_method(
         writeln!(out, "    if (_d != null) {{");
         if cm.is_async {
             let tok = dart_cancel_token_param(cm);
-            writeln!(out, "      if ({tok}?.isCancelled ?? false) throw DirectException(ModStatus.cancelled.code, 'cancelled');");
+            let mut d_args = call_args.clone();
+            d_args.push(format!("{tok}: {tok}"));
             if cm.is_void_ok {
-                writeln!(out, "      await _d.{mname}({});", call_args.join(", "));
+                writeln!(out, "      await _d.{mname}({});", d_args.join(", "));
                 writeln!(out, "      return;");
             } else if has_bound_ret {
-                writeln!(out, "      final _res = await _d.{mname}({});", call_args.join(", "));
+                writeln!(out, "      final _res = await _d.{mname}({});", d_args.join(", "));
                 emit_dart_bind_returned_handles(out, "      ", "_res", cm.ok_ty, model, spec);
                 writeln!(out, "      return _res;");
             } else {
-                writeln!(out, "      return await _d.{mname}({});", call_args.join(", "));
+                writeln!(out, "      return await _d.{mname}({});", d_args.join(", "));
             }
         } else if cm.is_void_ok {
             writeln!(out, "      _d.{mname}({});", call_args.join(", "));
@@ -486,24 +487,39 @@ fn emit_dart_client_method(
     );
     if consumed_param.is_some() {
         writeln!(out, "    final _w = WireWriter(); _w.putU64(_nvTakenId);");
-        writeln!(out, "    final _req = _w.toBytes();");
+        writeln!(out, "    final _req = _w.asView();");
     } else {
         emit_dart_req_encode(out, "    ", cm, spec);
     }
     let m_pascal = to_pascal_case(&cm.spec.name);
+    let ok_ty = dart_type(cm.ok_ty);
+    let keep_owned_reply = matches!(
+        cm.reply_wire_shape,
+        WirePayloadShape::RawBytes | WirePayloadShape::OptRawBytes
+    );
     if cm.is_async {
         let tok = dart_cancel_token_param(cm);
+        let rel_arg = if keep_owned_reply {
+            ", releaseAfterDecode: false"
+        } else {
+            ""
+        };
+        let ret_kw = if cm.is_void_ok { "await " } else { "return await " };
         writeln!(
             out,
-            "    final _reply = await _t.invokeAsync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req, cancelToken: {tok});"
+            "    {ret_kw}_t.invokeAsyncDecoded<{ok_ty}>({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req, (_reply, _borrowed) {{"
         );
+        emit_dart_reply_decode(out, "      ", cm, model, spec);
+        writeln!(out, "    }}, cancelToken: {tok}{rel_arg});");
     } else {
+        let ret_kw = if cm.is_void_ok { "" } else { "return " };
         writeln!(
             out,
-            "    final _reply = _t.invokeSync({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req);"
+            "    {ret_kw}_t.invokeSyncDecoded<{ok_ty}>({pascal}DirectConstants.serviceId, {pascal}DirectConstants.method{m_pascal}, _req, (_reply, _borrowed) {{"
         );
+        emit_dart_reply_decode(out, "      ", cm, model, spec);
+        writeln!(out, "    }});");
     }
-    emit_dart_reply_decode(out, "    ", cm, model, spec);
     writeln!(out, "  }}");
     writeln!(out);
 }
@@ -516,7 +532,7 @@ fn emit_dart_req_encode(
 ) {
     match &cm.req_wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{ind}final _req = Uint8List(0);");
+            writeln!(out, "{ind}final _req = emptyWireBytes;");
         }
         WirePayloadShape::RawStr => {
             let pn = dart_ident(&cm.spec.params[0].name);
@@ -542,7 +558,7 @@ fn emit_dart_req_encode(
                 let pn = dart_ident(&p.name);
                 emit_dart_wire_write(out, ind, "_w", &pn, &p.ty, spec);
             }
-            writeln!(out, "{ind}final _req = _w.toBytes();");
+            writeln!(out, "{ind}final _req = _w.asView();");
         }
     }
 }
@@ -562,19 +578,19 @@ fn emit_dart_reply_decode(
             writeln!(out, "{ind}return nvDecodeRawStr(_reply);");
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "{ind}return _reply;");
+            writeln!(out, "{ind}return _borrowed && _reply.isNotEmpty ? Uint8List.fromList(_reply) : _reply;");
         }
         WirePayloadShape::OptRawStr => {
             writeln!(out, "{ind}return nvDecodeOptRawStr(_reply);");
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}return nvDecodeOptRawBytes(_reply);");
+            writeln!(out, "{ind}return nvDecodeOptRawBytes(_reply, copy: _borrowed);");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
             let ok_ty = dart_type(cm.ok_ty);
-            writeln!(out, "{ind}final _r = WireReader(_reply);");
+            writeln!(out, "{ind}final _r = WireReader(_reply, borrowed: _borrowed);");
             writeln!(out, "{ind}final {ok_ty} _val;");
             emit_dart_wire_read(out, ind, "_r", "_val", cm.ok_ty, spec);
             writeln!(out, "{ind}_r.requireEnd();");

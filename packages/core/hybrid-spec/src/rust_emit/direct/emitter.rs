@@ -216,13 +216,13 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         let create_fn = mod_c_fn_name(&m.name, "async_copy_create");
         let tramp_fn = mod_c_fn_name(&m.name, "async_copy_trampoline");
         let after_fn = mod_c_fn_name(&m.name, "async_copy_after_start");
-        let free_fn = mod_c_fn_name(&m.name, "async_copy_free_bytes");
+        let release_fn = mod_c_fn_name(&m.name, "async_release_buf");
         writeln!(out, "        {GENERATED_ALLOW_ATTR}");
         writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
         writeln!(out, "        #[unsafe(no_mangle)]");
         writeln!(
             out,
-            "        pub unsafe extern \"C\" fn {create_fn}(listener: ::core::option::Option<nativeview_abi::NvAsyncBytesDone>, ctx: *mut ::core::ffi::c_void) -> *mut ::core::ffi::c_void {{"
+            "        pub unsafe extern \"C\" fn {create_fn}(listener: ::core::option::Option<nativeview_abi::NvHostInvokeCompleteFn>, ctx: *mut ::core::ffi::c_void) -> *mut ::core::ffi::c_void {{"
         );
         writeln!(out, "            unsafe {{ nativeview_abi::direct_async_copy_create(listener, ctx) }}");
         writeln!(out, "        }}");
@@ -249,9 +249,9 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         writeln!(out, "        #[unsafe(no_mangle)]");
         writeln!(
             out,
-            "        pub unsafe extern \"C\" fn {free_fn}(ptr: *const u8, len: usize) {{"
+            "        pub unsafe extern \"C\" fn {release_fn}(buf: nativeview_abi::NvOwnedBuf) {{"
         );
-        writeln!(out, "            unsafe {{ nativeview_abi::direct_async_copy_free_bytes(ptr, len) }}");
+        writeln!(out, "            unsafe {{ nativeview_abi::direct_async_release_buf(buf) }}");
         writeln!(out, "        }}");
     }
     writeln!(out, "    }};");

@@ -13,9 +13,11 @@ import '../codec/bin.dart';
 import '../runtime/direct_hybrid.dart';
 import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
+import '../generated/nv_runtime_abi.generated.dart';
 import '../runtime/hybrid.dart';
 import '../codec/key64.dart';
 import 'native_heap.dart';
+import '../runtime/service_transport.dart' show NvCancelToken;
 import '../codec/utf8.dart';
 
 part 'hybrid_direct.dart';
@@ -330,18 +332,86 @@ String hybridTakeString(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
   }
 }
 
-/// Copies a peer-owned byte buffer into Dart memory and always frees [raw].
+final class _HybridOwnedLease {
+  _HybridOwnedLease(this.ptr, this.len, this.cap, this.freeBytes);
+  final ffi.Pointer<ffi.Uint8> ptr;
+  final int len;
+  final int cap;
+  final HybridFreeBytesDart freeBytes;
+}
+
+final Finalizer<_HybridOwnedLease> _hybridOwnedFinalizer = Finalizer<_HybridOwnedLease>((lease) {
+  final raw = ffi.Struct.create<HybridOwnedBytes>()
+    ..ptr = lease.ptr
+    ..len = lease.len
+    ..cap = lease.cap;
+  lease.freeBytes(raw);
+});
+
+/// Wraps a peer-owned byte buffer as zero-copy external typed data backed by [raw.ptr], releasing
+/// [raw] via [freeBytes] immediately for empty/invalid buffers or on GC via [Finalizer] for non-empty
+/// buffers (zero `Uint8List.fromList` memcpy).
 Uint8List hybridTakeBytes(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
+  final Uint8List view;
   try {
-    final view = checkedNativeBytes(raw.ptr, raw.len);
-    if (view.isEmpty) {
-      return view;
-    }
-    return Uint8List.fromList(view);
-  } finally {
+    view = checkedNativeBytes(raw.ptr, raw.len);
+  } on Object {
     if (raw.ptr != ffi.nullptr) {
       freeBytes(raw);
     }
+    rethrow;
+  }
+  if (view.isEmpty) {
+    if (raw.ptr != ffi.nullptr) {
+      freeBytes(raw);
+    }
+    return Uint8List(0);
+  }
+  _hybridOwnedFinalizer.attach(
+    view,
+    _HybridOwnedLease(raw.ptr, raw.len, raw.cap, freeBytes),
+  );
+  return view;
+}
+
+// Reusable isolate-local scratch block with re-entrancy guard (avoids per-call HybridArena calloc/free).
+ffi.Pointer<ffi.Uint8> _isolateScratchPtr = ffi.nullptr;
+int _isolateScratchCap = 0;
+bool _isolateScratchInUse = false;
+
+/// Runs [body] with a native `(ptr, len)` staging buffer containing [bytes] using a reusable
+/// isolate-local scratch block (0 `calloc`/`free` in steady state; falls back to temporary
+/// allocation on nested re-entrancy).
+T withNativeScratchSlice<T>(
+  Uint8List bytes,
+  T Function(ffi.Pointer<ffi.Uint8> ptr, int len) body,
+) {
+  final len = bytes.length;
+  if (len == 0) {
+    return body(ffi.nullptr, 0);
+  }
+  if (_isolateScratchInUse) {
+    final temp = NativeHeap.zeroed<ffi.Uint8>(len);
+    try {
+      temp.asTypedList(len).setRange(0, len, bytes);
+      return body(temp, len);
+    } finally {
+      NativeHeap.free(temp);
+    }
+  }
+  _isolateScratchInUse = true;
+  try {
+    if (len > _isolateScratchCap) {
+      final cap = len < 4096 ? 4096 : len * 2;
+      final next = NativeHeap.zeroed<ffi.Uint8>(cap);
+      NativeHeap.free(_isolateScratchPtr);
+      _isolateScratchPtr = next;
+      _isolateScratchCap = cap;
+    }
+    _isolateScratchPtr.asTypedList(len).setRange(0, len, bytes);
+    return body(_isolateScratchPtr, len);
+  } finally {
+    _isolateScratchInUse = false;
   }
 }
 
