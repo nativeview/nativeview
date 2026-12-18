@@ -79,20 +79,20 @@ test('Tier 1 pickMedia and captureMedia zero-permission browser flows', async ()
   const host = createMediaPickerHost({ doc, urlApi });
 
   const caps = host.capabilities(1n);
-  assert.equal(caps.supports_photo_picker, true);
-  assert.equal(caps.supports_embedded_picker, true);
-  assert.equal(caps.supports_system_camera, true);
+  assert.equal(caps.supportsPhotoPicker, true);
+  assert.equal(caps.supportsEmbeddedPicker, true);
+  assert.equal(caps.supportsSystemCamera, true);
 
   const picked = await host.pickMedia(1n, {
     filter: MediaFilter.ImagesAndVideos,
-    max_selection: 5,
-    ordered_selection: false,
-    include_thumbnails: true,
-    preselected_asset_ids: [],
-  });
+    maxSelection: 5,
+    orderedSelection: false,
+    includeThumbnails: true,
+    preselectedAssetIds: [],
+  }, 1);
   assert.equal(picked.length, 2);
   assert.equal(picked[0].kind, MediaKind.Image);
-  assert.equal(picked[0].uri_or_path, 'blob:test/a.jpg');
+  assert.equal(picked[0].uriOrPath, 'blob:test/a.jpg');
   assert.equal(picked[1].kind, MediaKind.Video);
   assert.equal(created[0].accept, 'image/*,video/*');
   assert.equal(created[0].multiple, true);
@@ -100,17 +100,17 @@ test('Tier 1 pickMedia and captureMedia zero-permission browser flows', async ()
   const captured = await host.captureMedia(1n, {
     mode: MediaCaptureMode.Photo,
     facing: MediaCameraFacing.Front,
-    max_video_duration_secs: 0,
-  });
+    maxVideoDurationSecs: 0,
+  }, 2);
   assert.ok(captured);
-  assert.equal(captured.uri_or_path, 'blob:test/snap.jpg');
+  assert.equal(captured.uriOrPath, 'blob:test/snap.jpg');
   assert.equal(created[1].getAttribute('capture'), 'user');
 
   const cancelled = await host.captureMedia(1n, {
     mode: MediaCaptureMode.Photo,
     facing: MediaCameraFacing.Back,
-    max_video_duration_secs: 0,
-  });
+    maxVideoDurationSecs: 0,
+  }, 3);
   assert.equal(cancelled, null);
   assert.equal(created[2].getAttribute('capture'), 'environment');
 });
@@ -131,13 +131,13 @@ test('Tier 2 embedded lifecycle, continuous deselection, and multi-surface isola
 
   const pickerId = host.openEmbedded(10n, {
     filter: MediaFilter.Images,
-    max_selection: 2,
-    ordered_selection: true,
-    continuous_selection: true,
-    show_search_bar: false,
-    show_albums: false,
-    accent_color_rgba: 0,
-    preselected_asset_ids: [],
+    maxSelection: 2,
+    orderedSelection: true,
+    continuousSelection: true,
+    showSearchBar: false,
+    showAlbums: false,
+    accentColorRgba: 0,
+    preselectedAssetIds: [],
   });
 
   const container = doc.createElement('div');
@@ -146,13 +146,13 @@ test('Tier 2 embedded lifecycle, continuous deselection, and multi-surface isola
   assert.equal(host.bindElement(container), true);
   assert.equal(container.style.borderRadius, '20px');
 
-  // Cross-surface access must fail NotFound (5)
+  // Cross-surface access must fail NotFound (-5)
   assert.throws(
     () => host.closeEmbedded(99n, pickerId),
-    (err) => err && err.code === 5
+    (err) => err && err.code === -5
   );
 
-  // Add 3 files with max_selection=2 -> capped at 2
+  // Add 3 files with maxSelection=2 -> capped at 2
   const sel = host.addFilesToEmbedded(10n, pickerId, [
     { name: '1.jpg', type: 'image/jpeg', size: 100 },
     { name: '2.jpg', type: 'image/jpeg', size: 200 },
@@ -161,7 +161,7 @@ test('Tier 2 embedded lifecycle, continuous deselection, and multi-surface isola
   assert.equal(sel.length, 2);
   assert.equal(container.getAttribute('data-nv-media-picker-count'), '2');
 
-  host.deselectItems(10n, pickerId, [sel[0].asset_id]);
+  host.deselectItems(10n, pickerId, [sel[0].assetId]);
   assert.equal(container.getAttribute('data-nv-media-picker-count'), '1');
 
   host.closeEmbedded(10n, pickerId);

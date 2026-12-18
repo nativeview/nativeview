@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.EmbeddedPickerOptions
 import io.github.nativeview.hybrid.MediaPickerProvider
 import io.github.nativeview.hybrid.MediaKind
@@ -54,7 +56,7 @@ class AndroidMediaPickerHost(
         val launcher = launchForResult
         val ctx = context
         if (launcher == null || ctx == null) {
-            onDone(4 /* Unsupported */, null)
+            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
             return
         }
         val intent = MediaPickerIntents.buildPickIntent(
@@ -96,12 +98,12 @@ class AndroidMediaPickerHost(
         val ctx = context
         val uriFactory = createCaptureOutputUri
         if (launcher == null || ctx == null || uriFactory == null) {
-            onDone(4 /* Unsupported */, null)
+            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
             return
         }
         val outUri = uriFactory(opts.mode.rawValue)
         if (outUri == null) {
-            onDone(1 /* Internal */, null)
+            onDone(WireCodec.ModStatus.INTERNAL_ERROR.code, null)
             return
         }
         val intent = MediaPickerIntents.buildCaptureIntent(
@@ -134,7 +136,7 @@ class AndroidMediaPickerHost(
     }
 
     override fun openEmbedded(surfaceToken: Long, opts: EmbeddedPickerOptions): Int {
-        val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
+        val reg = embeddedRegistry ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "embedded picker unavailable")
         val id = reg.openSession(
             EmbeddedPhotoPickerRegistry.SessionConfig(
                 filter = opts.filter.rawValue,
@@ -149,8 +151,8 @@ class AndroidMediaPickerHost(
     }
 
     override fun updateEmbedded(surfaceToken: Long, pickerId: Int, opts: EmbeddedPickerOptions) {
-        val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        if (sessionOwners[pickerId] != surfaceToken) throw NoSuchElementException("picker session not found")
+        val reg = embeddedRegistry ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "embedded picker unavailable")
+        if (sessionOwners[pickerId] != surfaceToken) throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "picker session not found")
         if (!reg.updateSession(
                 pickerId,
                 EmbeddedPhotoPickerRegistry.SessionConfig(
@@ -162,24 +164,24 @@ class AndroidMediaPickerHost(
                 ),
             )
         ) {
-            throw NoSuchElementException("picker session not found")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "picker session not found")
         }
     }
 
     override fun deselectItems(surfaceToken: Long, pickerId: Int, assetIds: List<String>) {
-        val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        if (sessionOwners[pickerId] != surfaceToken) throw NoSuchElementException("picker session not found")
+        val reg = embeddedRegistry ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "embedded picker unavailable")
+        if (sessionOwners[pickerId] != surfaceToken) throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "picker session not found")
         if (!reg.deselectItems(pickerId, assetIds)) {
-            throw NoSuchElementException("picker session not found")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "picker session not found")
         }
     }
 
     override fun closeEmbedded(surfaceToken: Long, pickerId: Int) {
-        val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        if (sessionOwners[pickerId] != surfaceToken) throw NoSuchElementException("picker session not found")
+        val reg = embeddedRegistry ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "embedded picker unavailable")
+        if (sessionOwners[pickerId] != surfaceToken) throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "picker session not found")
         sessionOwners.remove(pickerId)
         if (!reg.closeSession(pickerId)) {
-            throw NoSuchElementException("picker session not found")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "picker session not found")
         }
     }
 

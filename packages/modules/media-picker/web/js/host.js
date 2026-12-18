@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Browser implementation of the `MediaPicker` hybrid module (`impl = "host"`, `0x0022`).
+ * Browser implementation of the `MediaPicker` hybrid module (`impl = "host"`).
  *
  * - Tier 1 modal zero-permission photo/video selection: `<input type="file" accept="..." multiple?>`
  * - Tier 1 zero-permission system camera sheet: `<input type="file" accept="image/*|video/*" capture="environment|user">`
@@ -11,11 +11,22 @@
 
 import { NvMediaPickerPolicy } from './nv_media_picker_policy.generated.js';
 
+/** @typedef {import('../ts/media_picker_hybrid.generated.js').MediaPickerCapabilities} MediaPickerCapabilities */
+/** @typedef {import('../ts/media_picker_hybrid.generated.js').MediaPickerOptions} MediaPickerOptions */
+/** @typedef {import('../ts/media_picker_hybrid.generated.js').SystemCaptureOptions} SystemCaptureOptions */
+/** @typedef {import('../ts/media_picker_hybrid.generated.js').EmbeddedPickerOptions} EmbeddedPickerOptions */
+/** @typedef {import('../ts/media_picker_hybrid.generated.js').PickedMedia} PickedMedia */
+/** @typedef {import('../ts/media_picker_hybrid.generated.js').MediaPickerProvider} MediaPickerProvider */
+
 export const MEDIA_PICKER_BIND_EVENT = 'nvmediapicker';
 export const MEDIA_PICKER_ID_ATTR = 'data-nv-media-picker-id';
 export const MEDIA_PICKER_INTERACTIVE_ATTR = 'data-nv-media-picker-interactive';
 export const MEDIA_PICKER_RADIUS_ATTR = 'data-nv-media-picker-radius';
 
+const MOD_UNSUPPORTED = -2;
+const MOD_INVALID_ARG = -4;
+const MOD_NOT_FOUND = -5;
+const MOD_CANCELLED = -6;
 
 /** @enum {number} */
 export const MediaKind = Object.freeze({
@@ -100,37 +111,42 @@ export function facingToCaptureAttr(facing) {
  * @param {File} file
  * @param {string} assetId
  * @param {{ createObjectURL?: (obj: Blob) => string }} urlApi
+ * @returns {PickedMedia}
  */
 export function fileToPickedMedia(file, assetId, urlApi) {
   const mime = file.type || 'application/octet-stream';
   const isVideo = mime.startsWith('video/');
   const uri = typeof urlApi?.createObjectURL === 'function' ? urlApi.createObjectURL(file) : `file://${file.name}`;
   return {
-    asset_id: assetId,
-    uri_or_path: uri,
-    mime_type: mime,
-    kind: isVideo ? MediaKind.Video : MediaKind.Image,
+    assetId,
+    uriOrPath: uri,
+    mimeType: mime,
+    kind: /** @type {1 | 2 | 3} */ (isVideo ? MediaKind.Video : MediaKind.Image),
     width: 0,
     height: 0,
-    duration_ms: 0,
-    file_size_bytes: typeof file.size === 'number' ? file.size : 0,
-    thumbnail_uri: isVideo ? null : uri,
+    durationMs: 0n,
+    fileSizeBytes: BigInt(typeof file.size === 'number' ? Math.max(0, Math.trunc(file.size)) : 0),
+    thumbnailUri: isVideo ? null : uri,
   };
 }
 
 /**
- * Creates a multi-surface isolated browser `MediaPicker` host.
+ * Creates a multi-surface isolated browser `MediaPicker` host implementing `MediaPickerProvider`.
  *
  * @param {{
- *   doc?: Document,
+ *   doc?: Document | null,
  *   urlApi?: { createObjectURL?: (obj: Blob) => string, revokeObjectURL?: (u: string) => void },
- *   onSelectionChanged?: (surface: bigint, pickerId: number, items: any[]) => void,
- *   onEmbeddedClosed?: (surface: bigint, pickerId: number, reason: number) => void,
+ *   onSelectionChanged?: (surface: bigint, pickerId: number, items: PickedMedia[]) => void,
+ *   onEmbeddedClosed?: (surface: bigint, pickerId: number, reason: 0 | 1 | 2) => void,
  *   onError?: (surface: bigint, pickerId: number, code: number, message: string) => void,
  * }} [env]
+ * @returns {MediaPickerProvider & {
+ *   bindElement: (el: HTMLElement) => boolean,
+ *   addFilesToEmbedded: (surface: bigint, pickerId: number, files: File[]) => PickedMedia[],
+ * }}
  */
 export function createMediaPickerHost(env = {}) {
-  const doc = env.doc ?? (typeof document !== 'undefined' ? document : null);
+  const doc = env.doc !== undefined ? env.doc : (typeof document !== 'undefined' ? document : null);
   const urlApi = env.urlApi ?? (typeof URL !== 'undefined' ? URL : {});
   let nextPickerId = 1;
   let nextAssetSeq = 1;
@@ -138,14 +154,17 @@ export function createMediaPickerHost(env = {}) {
   /**
    * @type {Map<number, {
    *   surface: bigint,
-   *   options: any,
-   *   selected: any[],
+   *   options: EmbeddedPickerOptions,
+   *   selected: PickedMedia[],
    *   element: HTMLElement | null,
    *   objectUrls: string[],
    * }>}
    */
   const sessions = new Map();
+  /** @type {Map<number, () => void>} */
+  const inFlightCancels = new Map();
 
+  /** @param {{ objectUrls: string[] }} session */
   function revokeSessionUrls(session) {
     if (typeof urlApi?.revokeObjectURL === 'function') {
       for (const u of session.objectUrls) {
@@ -162,13 +181,14 @@ export function createMediaPickerHost(env = {}) {
   /**
    * Launches a transient `<input type="file">` picker and resolves with chosen `File[]`.
    * @param {{ accept: string, multiple: boolean, capture?: string }} cfg
+   * @param {number} [requestId]
    * @returns {Promise<File[]>}
    */
-  function launchFileInput(cfg) {
+  function launchFileInput(cfg, requestId = 0) {
     if (!doc || typeof doc.createElement !== 'function') {
-      return Promise.reject(modError(4 /* Unsupported */, 'DOM document unavailable'));
+      return Promise.reject(modError(MOD_UNSUPPORTED, 'DOM document unavailable'));
     }
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const input = doc.createElement('input');
       input.type = 'file';
       input.accept = cfg.accept;
@@ -178,14 +198,27 @@ export function createMediaPickerHost(env = {}) {
       }
       input.style.display = 'none';
       let settled = false;
-      const finish = (files) => {
-        if (settled) return;
-        settled = true;
+      const cleanup = () => {
+        if (requestId) inFlightCancels.delete(requestId);
         if (input.parentNode) {
           input.parentNode.removeChild(input);
         }
+      };
+      /** @param {File[]} files */
+      const finish = (files) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve(files);
       };
+      if (requestId) {
+        inFlightCancels.set(requestId, () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(modError(MOD_CANCELLED, 'media picker cancelled'));
+        });
+      }
       input.addEventListener('change', () => {
         const list = input.files ? Array.from(input.files) : [];
         finish(list);
@@ -200,10 +233,10 @@ export function createMediaPickerHost(env = {}) {
 
   /**
    * Renders the inline dropzone / selected-items grid into a bound container element.
-   * @param {number} pickerId
-   * @param {any} session
+   * @param {number} _pickerId
+   * @param {{ element: HTMLElement | null, selected: PickedMedia[] }} session
    */
-  function renderDropzone(pickerId, session) {
+  function renderDropzone(_pickerId, session) {
     const el = session.element;
     if (!el || !doc) return;
     const radius = el.getAttribute(MEDIA_PICKER_RADIUS_ATTR) || '16';
@@ -230,14 +263,15 @@ export function createMediaPickerHost(env = {}) {
       });
       el.addEventListener('drop', (ev) => {
         if (typeof ev?.preventDefault === 'function') ev.preventDefault();
-        const files = ev?.dataTransfer?.files ? Array.from(ev.dataTransfer.files) : [];
+        const dropEv = /** @type {DragEvent} */ (ev);
+        const files = dropEv?.dataTransfer?.files ? Array.from(dropEv.dataTransfer.files) : [];
         if (files.length > 0) addFilesToEmbedded(session.surface, pickerId, files);
       });
       el.addEventListener('click', () => {
         if (el.getAttribute(MEDIA_PICKER_INTERACTIVE_ATTR) === 'false') return;
         void launchFileInput({
           accept: filterToAccept(session.options.filter),
-          multiple: session.options.max_selection !== 1,
+          multiple: session.options.maxSelection !== 1,
         }).then((files) => {
           if (files.length > 0 && sessions.has(pickerId)) {
             addFilesToEmbedded(session.surface, pickerId, files);
@@ -255,19 +289,20 @@ export function createMediaPickerHost(env = {}) {
    * @param {bigint} surface
    * @param {number} pickerId
    * @param {File[]} files
+   * @returns {PickedMedia[]}
    */
   function addFilesToEmbedded(surface, pickerId, files) {
     const session = sessions.get(pickerId);
     if (!session || session.surface !== surface) {
-      throw modError(5 /* NotFound */, 'embedded picker session not found');
+      throw modError(MOD_NOT_FOUND, 'embedded picker session not found');
     }
-    const cap = selectionCap(session.options.max_selection);
+    const cap = selectionCap(session.options.maxSelection);
     for (const file of files) {
       if (session.selected.length >= cap) break;
       const assetId = `web-${pickerId}-${nextAssetSeq++}`;
       const picked = fileToPickedMedia(file, assetId, urlApi);
-      if (picked.uri_or_path.startsWith('blob:')) {
-        session.objectUrls.push(picked.uri_or_path);
+      if (picked.uriOrPath.startsWith('blob:')) {
+        session.objectUrls.push(picked.uriOrPath);
       }
       session.selected.push(picked);
     }
@@ -280,42 +315,48 @@ export function createMediaPickerHost(env = {}) {
     capabilities(_surface) {
       const hasDom = Boolean(doc && typeof doc.createElement === 'function');
       return {
-        supports_photo_picker: hasDom,
-        supports_embedded_picker: hasDom,
-        supports_system_camera: hasDom,
-        supports_video: true,
-        supports_multi_select: true,
-        supports_ordered_selection: false,
+        supportsPhotoPicker: hasDom,
+        supportsEmbeddedPicker: hasDom,
+        supportsSystemCamera: hasDom,
+        supportsVideo: true,
+        supportsMultiSelect: true,
+        supportsOrderedSelection: false,
         reserved0: 0,
         reserved1: 0,
       };
     },
 
-    async pickMedia(_surface, opts) {
-      if (opts.max_selection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
-        throw modError(2 /* InvalidArg */, 'max_selection exceeds policy cap');
+    async pickMedia(_surface, opts, requestId = 0) {
+      if (opts.maxSelection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
+        throw modError(MOD_INVALID_ARG, 'maxSelection exceeds policy cap');
       }
-      const files = await launchFileInput({
-        accept: filterToAccept(opts.filter),
-        multiple: opts.max_selection !== 1,
-      });
-      const limit = selectionCap(opts.max_selection);
+      const files = await launchFileInput(
+        {
+          accept: filterToAccept(opts.filter),
+          multiple: opts.maxSelection !== 1,
+        },
+        requestId,
+      );
+      const limit = selectionCap(opts.maxSelection);
       return files.slice(0, limit).map((f) => fileToPickedMedia(f, `web-pick-${nextAssetSeq++}`, urlApi));
     },
 
-    async captureMedia(_surface, opts) {
-      const files = await launchFileInput({
-        accept: captureModeToAccept(opts.mode),
-        multiple: false,
-        capture: facingToCaptureAttr(opts.facing),
-      });
+    async captureMedia(_surface, opts, requestId = 0) {
+      const files = await launchFileInput(
+        {
+          accept: captureModeToAccept(opts.mode),
+          multiple: false,
+          capture: facingToCaptureAttr(opts.facing),
+        },
+        requestId,
+      );
       if (files.length === 0) return null;
       return fileToPickedMedia(files[0], `web-cap-${nextAssetSeq++}`, urlApi);
     },
 
     openEmbedded(surface, opts) {
-      if (opts.max_selection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
-        throw modError(2 /* InvalidArg */, 'max_selection exceeds policy cap');
+      if (opts.maxSelection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
+        throw modError(MOD_INVALID_ARG, 'maxSelection exceeds policy cap');
       }
       const id = nextPickerId++;
       sessions.set(id, {
@@ -329,12 +370,12 @@ export function createMediaPickerHost(env = {}) {
     },
 
     updateEmbedded(surface, pickerId, opts) {
-      if (pickerId === 0 || opts.max_selection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
-        throw modError(2 /* InvalidArg */, 'invalid update_embedded args');
+      if (pickerId === 0 || opts.maxSelection > NvMediaPickerPolicy.mediaPickerMaxSelection) {
+        throw modError(MOD_INVALID_ARG, 'invalid update_embedded args');
       }
       const session = sessions.get(pickerId);
       if (!session || session.surface !== surface) {
-        throw modError(5 /* NotFound */, 'embedded picker session not found');
+        throw modError(MOD_NOT_FOUND, 'embedded picker session not found');
       }
       session.options = { ...opts };
       renderDropzone(pickerId, session);
@@ -342,29 +383,34 @@ export function createMediaPickerHost(env = {}) {
 
     deselectItems(surface, pickerId, assetIds) {
       if (pickerId === 0 || !Array.isArray(assetIds) || assetIds.length === 0) {
-        throw modError(2 /* InvalidArg */, 'invalid deselect_items args');
+        throw modError(MOD_INVALID_ARG, 'invalid deselect_items args');
       }
       const session = sessions.get(pickerId);
       if (!session || session.surface !== surface) {
-        throw modError(5 /* NotFound */, 'embedded picker session not found');
+        throw modError(MOD_NOT_FOUND, 'embedded picker session not found');
       }
       const removeSet = new Set(assetIds);
-      const removed = session.selected.filter((item) => removeSet.has(item.asset_id));
+      const removed = session.selected.filter((item) => removeSet.has(item.assetId));
       for (const item of removed) {
-        if (item.uri_or_path.startsWith('blob:')) {
+        if (item.uriOrPath.startsWith('blob:')) {
           if (typeof urlApi?.revokeObjectURL === 'function') {
             try {
-              urlApi.revokeObjectURL(item.uri_or_path);
+              urlApi.revokeObjectURL(item.uriOrPath);
             } catch {
               // Ignore already-revoked blob URLs.
             }
           }
-          session.objectUrls = session.objectUrls.filter((u) => u !== item.uri_or_path);
+          session.objectUrls = session.objectUrls.filter((u) => u !== item.uriOrPath);
         }
       }
-      session.selected = session.selected.filter((item) => !removeSet.has(item.asset_id));
+      session.selected = session.selected.filter((item) => !removeSet.has(item.assetId));
       renderDropzone(pickerId, session);
       env.onSelectionChanged?.(surface, pickerId, session.selected.slice());
+    },
+
+    cancel(requestId) {
+      const fn = inFlightCancels.get(requestId);
+      if (fn) fn();
     },
 
     onSurfaceTeardown(surface) {
@@ -372,21 +418,21 @@ export function createMediaPickerHost(env = {}) {
         if (session.surface !== surface) continue;
         revokeSessionUrls(session);
         sessions.delete(id);
-        env.onEmbeddedClosed?.(surface, id, EmbeddedCloseReason.HostDetached);
+        env.onEmbeddedClosed?.(surface, id, 2 /* HostDetached */);
       }
     },
 
     closeEmbedded(surface, pickerId) {
       if (pickerId === 0) {
-        throw modError(2 /* InvalidArg */, 'invalid picker_id');
+        throw modError(MOD_INVALID_ARG, 'invalid picker_id');
       }
       const session = sessions.get(pickerId);
       if (!session || session.surface !== surface) {
-        throw modError(5 /* NotFound */, 'embedded picker session not found');
+        throw modError(MOD_NOT_FOUND, 'embedded picker session not found');
       }
       revokeSessionUrls(session);
       sessions.delete(pickerId);
-      env.onEmbeddedClosed?.(surface, pickerId, EmbeddedCloseReason.Programmatic);
+      env.onEmbeddedClosed?.(surface, pickerId, 0 /* Programmatic */);
     },
 
     bindElement,

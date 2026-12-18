@@ -1,6 +1,6 @@
 ---
 title: "Modal Pick & Capture"
-description: "Install nativeview-media-picker, register SLOT_MEDIA_PICKER, query platform capabilities, and use pick_media and capture_media."
+description: "Add the Media Picker module to your project, query platform capabilities, pick photos and videos without library permissions, and capture with the OS camera sheet."
 order: 1
 ---
 
@@ -8,12 +8,146 @@ order: 1
 
 ## Installation
 
-Add `nativeview-media-picker` to your crate's `Cargo.toml`:
+Add the Media Picker package to your project:
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
 [dependencies]
 nativeview-media-picker = "0.1"
+
+# In a standalone native host binary (macOS, iOS, Windows, Linux):
+[dependencies]
+nativeview-media-picker = { version = "0.1", features = ["native"] }
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/media-picker"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewMediaPickerApple", package: "media-picker"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/media-picker/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-media-picker-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_media_picker_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/media-picker)
+target_link_libraries(my_app PRIVATE nv_mod_media_picker)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/media-picker": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Query the host's picker capabilities and present the modal zero-permission photo picker:
+
+<LangTabs>
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::SurfaceToken;
+use nativeview_media_picker::{
+    box_media_picker_host_ops, DirectMediaPickerClient, MediaFilter, MediaKind, MediaPickerOptions,
+    MemoryMediaPicker, PickedMedia,
+};
+
+let host = Arc::new(MemoryMediaPicker::new());
+host.enqueue_pick_result(Ok(vec![PickedMedia {
+    asset_id: "photo-1".into(),
+    uri_or_path: "file:///tmp/photo-1.jpg".into(),
+    mime_type: "image/jpeg".into(),
+    kind: MediaKind::Image,
+    width: 1600,
+    height: 1200,
+    duration_ms: 0,
+    file_size_bytes: 24_576,
+    thumbnail_uri: None,
+}]));
+let ops = box_media_picker_host_ops(host);
+let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+
+let caps = client.capabilities().unwrap();
+let picked = Arc::new(Mutex::new(Vec::new()));
+if caps.supports_photo_picker {
+    let picked_cb = picked.clone();
+    client.pick_media(
+        MediaPickerOptions {
+            filter: MediaFilter::Images,
+            max_selection: 5,
+            ordered_selection: true,
+            include_thumbnails: false,
+            preselected_asset_ids: Vec::new(),
+        },
+        Box::new(move |result| {
+            if let Ok(items) = result {
+                *picked_cb.lock().unwrap() = items;
+            }
+        }),
+    );
+}
+assert_eq!(picked.lock().unwrap().len(), 1);
+```
+
+```swift file=../examples/swift/Sources/MediaPickerSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Querying Capabilities
+
+Check `capabilities()` before showing controls that depend on optional platform features (such as embedded inline grids or system camera sheets). `MediaPickerCapabilities` exposes six boolean flags:
+
+- `supports_photo_picker` — host can present Tier 1 modal selection (`pick_media`).
+- `supports_embedded_picker` — host can mount a Tier 2 inline picker (`open_embedded`).
+- `supports_system_camera` — host can launch the OS camera sheet (`capture_media`).
+- `supports_video` — host supports video selection and/or capture.
+- `supports_multi_select` — host supports selecting more than one item (`max_selection != 1`).
+- `supports_ordered_selection` — host shows numbered badges and preserves selection order.
+
+<LangOnly lang="rust">
+
+## Service Registration
 
 Register a `MediaPickerService` on `SLOT_MEDIA_PICKER` when building your runtime's service slots:
 
@@ -36,99 +170,6 @@ assert!(caps.supports_photo_picker);
 ```
 
 On Web and Skia, also register the companion table system (`nativeview_media_picker_web::register` or `nativeview_media_picker_skia::register`) when mounting Tier 2 inline pickers.
-
-## Querying Capabilities
-
-Check `capabilities()` before showing controls that depend on optional platform features (such as embedded inline grids or system camera sheets). `capabilities()` returns a `MediaPickerCapabilities` value:
-
-```rust
-use std::sync::Arc;
-use nativeview_abi::SurfaceToken;
-use nativeview_media_picker::{
-    box_media_picker_host_ops, DirectMediaPickerClient, MediaPickerCapabilities, MemoryMediaPicker,
-};
-
-fn check_caps(client: &DirectMediaPickerClient) -> MediaPickerCapabilities {
-    client.capabilities().expect("capabilities query")
-}
-
-let host = Arc::new(MemoryMediaPicker::new());
-let ops = box_media_picker_host_ops(host);
-let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL)
-    .expect("valid host ops");
-let caps = check_caps(&client);
-assert!(caps.supports_photo_picker);
-assert!(caps.supports_multi_select);
-```
-
-`MediaPickerCapabilities` exposes six boolean flags:
-
-- `supports_photo_picker` — host can present Tier 1 modal selection (`pick_media`).
-- `supports_embedded_picker` — host can mount a Tier 2 inline picker (`open_embedded`).
-- `supports_system_camera` — host can launch the OS camera sheet (`capture_media`).
-- `supports_video` — host supports video selection and/or capture.
-- `supports_multi_select` — host supports selecting more than one item (`max_selection != 1`).
-- `supports_ordered_selection` — host shows numbered badges and preserves selection order.
-
-## Picking Photos and Videos (`pick_media`)
-
-`pick_media` opens the OS media picker and invokes its completion callback with `Result<Vec<PickedMedia>, NvModStatus>`. Receiving `Ok(vec![])` means the user cancelled without selecting anything.
-
-Each `PickedMedia` carries:
-
-- `asset_id: String` — stable picker-scoped identifier (used for preselection and continuous deselection).
-- `uri_or_path: String` — scoped local file path, Android `content://` URI, or Web `blob:` URL.
-- `mime_type: String` — e.g. `image/jpeg`, `image/heic`, `video/mp4`.
-- `kind: MediaKind` — `MediaKind::Image`, `MediaKind::Video`, or `MediaKind::LivePhoto`.
-- `width: u32`, `height: u32`, `duration_ms: u64`, `file_size_bytes: u64` (`0` when unknown without decoding).
-- `thumbnail_uri: Option<String>` — optional local preview thumbnail URI/path when `include_thumbnails: true`.
-
-```rust
-use std::sync::{Arc, Mutex};
-use nativeview_abi::SurfaceToken;
-use nativeview_media_picker::{
-    box_media_picker_host_ops, DirectMediaPickerClient, MediaFilter, MediaKind, MediaPickerOptions,
-    MemoryMediaPicker, PickedMedia,
-};
-
-fn pick_up_to_five_images(client: &DirectMediaPickerClient) -> Vec<PickedMedia> {
-    let out = Arc::new(Mutex::new(Vec::new()));
-    let out_cb = out.clone();
-    client.pick_media(
-        MediaPickerOptions {
-            filter: MediaFilter::Images,
-            max_selection: 5,
-            ordered_selection: true,
-            include_thumbnails: false,
-            preselected_asset_ids: Vec::new(),
-        },
-        Box::new(move |result| {
-            if let Ok(items) = result {
-                *out_cb.lock().expect("lock") = items;
-            }
-        }),
-    );
-    out.lock().expect("lock").clone()
-}
-
-let host = Arc::new(MemoryMediaPicker::new());
-host.enqueue_pick_result(Ok(vec![PickedMedia {
-    asset_id: "img-1".into(),
-    uri_or_path: "file:///tmp/img-1.jpg".into(),
-    mime_type: "image/jpeg".into(),
-    kind: MediaKind::Image,
-    width: 1200,
-    height: 900,
-    duration_ms: 0,
-    file_size_bytes: 98_304,
-    thumbnail_uri: None,
-}]));
-let ops = box_media_picker_host_ops(host);
-let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
-assert_eq!(pick_up_to_five_images(&client).len(), 1);
-```
-
-Set `max_selection: 0` to allow multi-selection up to `MEDIA_PICKER_MAX_SELECTION` (`100`) or the platform's own cap. `MediaFilter::LivePhotos` falls back to still images on platforms without Live Photos.
 
 ## Capturing with the OS Camera Sheet (`capture_media`)
 
@@ -177,13 +218,17 @@ let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL).u
 assert_eq!(take_photo(&client).unwrap().asset_id, "cap-1");
 ```
 
+</LangOnly>
+
 ## Validation & Error Handling
 
-The shared contract (`MediaPickerRules`) validates options before invoking any host backend and returns `NvModStatus` errors deterministically:
+The shared contract validates options before invoking any host backend and returns deterministic status codes:
 
-- `NvModStatus::InvalidArg` — `max_selection > MEDIA_PICKER_MAX_SELECTION` (`100`), `max_video_duration_secs > MEDIA_PICKER_MAX_VIDEO_DURATION_SECS` (`3600`), more than `MEDIA_PICKER_MAX_ASSET_IDS` (`100`) preselected IDs, empty or control-character asset IDs, or `preselected_asset_ids.len() > max_selection` (when `max_selection > 0`).
-- `NvModStatus::Unsupported` — the host does not support the requested capability (for example `capture_media` on macOS, Windows, or Linux).
-- `NvModStatus::NotFound` — an embedded session operation referenced an unknown or another surface's `picker_id`.
+- `InvalidArg` — `max_selection` exceeds `100`, `max_video_duration_secs` exceeds `3600`, more than `100` preselected IDs, empty or control-character asset IDs, or `preselected_asset_ids` longer than `max_selection` (when `max_selection > 0`).
+- `Unsupported` — the host does not support the requested capability (for example `capture_media` on macOS, Windows, or Linux).
+- `NotFound` — an embedded session operation referenced an unknown or another surface's `picker_id`.
+
+<LangOnly lang="rust">
 
 You can also validate user-configured options upfront using `validate_picker_options` and `validate_capture_options`:
 
@@ -211,3 +256,5 @@ let bad_capture = SystemCaptureOptions {
 };
 assert_eq!(validate_capture_options(&bad_capture), Err(NvModStatus::InvalidArg));
 ```
+
+</LangOnly>

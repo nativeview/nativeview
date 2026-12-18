@@ -85,6 +85,7 @@ workspace:
   - packages/modules/app-scene/dart
   - packages/modules/desktop-menu/dart
   - packages/modules/http/dart
+  - packages/modules/media-picker/dart
   - packages/modules/notifications/flutter
   - packages/modules/share/flutter
   - packages/modules/storage/dart

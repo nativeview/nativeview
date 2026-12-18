@@ -174,13 +174,13 @@ pub mod ffi {
         /// Returns which picker features this host supports; see `MediaPickerCapabilities`.
         fn capabilities(&self) -> Result<MediaPickerCapabilities, NvModStatus>;
         /// Presents the Tier 1 modal zero-permission photo/video picker asynchronously.
-        /// Returns an empty `Vec` when the user cancels.
+        /// Returns an empty list when the user cancels.
         async fn pick_media(
             &self,
             opts: MediaPickerOptions,
         ) -> Result<Vec<PickedMedia>, NvModStatus>;
         /// Launches the Tier 1 OS system camera sheet asynchronously.
-        /// Returns `Ok(None)` when the user cancels.
+        /// Returns empty/null when the user cancels.
         async fn capture_media(
             &self,
             opts: SystemCaptureOptions,
