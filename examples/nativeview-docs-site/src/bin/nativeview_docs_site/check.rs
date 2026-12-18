@@ -1,15 +1,15 @@
 //! `nativeview-docs-site check` — validates frontmatter, internal links, `#anchors`, `_meta.toml`
 //! ordering entries, duplicate routes, and `<LiveDemo>` IDs against `PlaygroundRegistry`.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use nativeview_docs::primitives::lang::code_block_language;
 use nativeview_docs::{LANG_TABS_TAG, MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry};
 use nativeview_mdx::{
     Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity, DirectiveBlock,
     DocsDiagnostic, Inline, PropValue, SiteSource, compile_site_with_validation,
-    validate_meta_manifests,
+    expand_code_includes, validate_meta_manifests,
 };
 
 /// Complete validation summary returned by [`validate_content_dir`].
@@ -33,7 +33,31 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
 
     let mut source = SiteSource::from_dir(content_dir)
         .map_err(|e| format!("failed to read {}: {e}", content_dir.display()))?;
-    merge_colocated_module_docs(content_dir, &mut source)?;
+    let mut disk_paths: BTreeMap<String, PathBuf> = source
+        .files
+        .keys()
+        .map(|rel| (rel.clone(), content_dir.join(rel)))
+        .collect();
+    merge_colocated_module_docs(content_dir, &mut source, &mut disk_paths)?;
+
+    let include_root = content_dir
+        .parent()
+        .and_then(Path::parent)
+        .filter(|p| p.join("packages").is_dir() || p.join("docs").is_dir())
+        .unwrap_or(content_dir);
+    let mut include_diagnostics = Vec::new();
+    for (virtual_path, content) in &mut source.files {
+        if !(virtual_path.ends_with(".mdx") || virtual_path.ends_with(".md")) {
+            continue;
+        }
+        let Some(disk_path) = disk_paths.get(virtual_path) else {
+            continue;
+        };
+        let expanded = expand_code_includes(content, virtual_path, disk_path, include_root);
+        *content = expanded.markdown;
+        include_diagnostics.extend(expanded.diagnostics);
+    }
+
     let meta_count = source
         .files
         .keys()
@@ -49,6 +73,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         .filter(|d| d.severity == DiagnosticSeverity::Error)
         .map(DocsDiagnostic::from)
         .collect();
+    diagnostics.extend(include_diagnostics);
 
     validate_meta_manifests(&source, &mut diagnostics);
 
@@ -303,7 +328,11 @@ fn check_lang_tabs(comp: &ComponentNode, file: &str, out: &mut Vec<DocsDiagnosti
     }
 }
 
-fn merge_colocated_module_docs(content_dir: &Path, source: &mut SiteSource) -> Result<(), String> {
+fn merge_colocated_module_docs(
+    content_dir: &Path,
+    source: &mut SiteSource,
+    disk_paths: &mut BTreeMap<String, PathBuf>,
+) -> Result<(), String> {
     let Some(repo_root) = content_dir.parent().and_then(Path::parent) else {
         return Ok(());
     };
@@ -313,7 +342,7 @@ fn merge_colocated_module_docs(content_dir: &Path, source: &mut SiteSource) -> R
     }
     let entries = std::fs::read_dir(&modules_root)
         .map_err(|e| format!("failed to read {}: {e}", modules_root.display()))?;
-    let mut module_docs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut module_docs: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("read_dir entry in {}: {e}", modules_root.display()))?;
         let path = entry.path();
@@ -337,8 +366,51 @@ fn merge_colocated_module_docs(content_dir: &Path, source: &mut SiteSource) -> R
         let sub = SiteSource::from_dir(&docs_dir)
             .map_err(|e| format!("failed to read {}: {e}", docs_dir.display()))?;
         for (rel, content) in sub.files {
-            source.insert(format!("modules/{slug}/{rel}"), content);
+            let vpath = format!("modules/{slug}/{rel}");
+            disk_paths.insert(vpath.clone(), docs_dir.join(&rel));
+            source.insert(vpath, content);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_content_dir_expands_lang_tabs_includes_and_fails_on_missing_file_or_region() {
+        let tmp = std::env::temp_dir().join(format!("nv-docs-check-inc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let content = tmp.join("docs/content");
+        let examples = tmp.join("docs/examples");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::create_dir_all(&examples).unwrap();
+        std::fs::write(
+            examples.join("Main.swift"),
+            "// #region copy\nlet x = 42\n// #endregion\n",
+        )
+        .unwrap();
+        std::fs::write(
+            content.join("index.mdx"),
+            "---\ntitle: Home\n---\n\n<LangTabs>\n\n```swift file=../examples/Main.swift region=copy\n```\n\n</LangTabs>\n",
+        )
+        .unwrap();
+
+        let ok = validate_content_dir(&content).expect("validate valid include");
+        assert!(ok.diagnostics.is_empty(), "unexpected diagnostics: {:?}", ok.diagnostics);
+        assert!(ok.site.pages[0].plain_text.contains("let x = 42"));
+
+        std::fs::write(
+            content.join("broken.mdx"),
+            "---\ntitle: Broken\n---\n\n```swift file=../examples/Missing.swift\n```\n\n```swift file=../examples/Main.swift region=missing\n```\n",
+        )
+        .unwrap();
+        let err = validate_content_dir(&content).expect("validate broken include");
+        assert_eq!(err.diagnostics.len(), 2, "diagnostics: {:?}", err.diagnostics);
+        assert!(err.diagnostics[0].message.contains("does not exist"));
+        assert!(err.diagnostics[1].message.contains("region `missing` not found"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

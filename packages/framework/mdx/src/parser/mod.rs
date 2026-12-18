@@ -22,7 +22,7 @@ pub(crate) use self::blocks::{
     dedent_common_indent, is_table_header_and_sep, is_thematic_break, leading_indent_cols,
     looks_like_table_row, parse_atx_heading, parse_code_fence_open, parse_code_meta,
     parse_list_marker, parse_setext_underline, split_table_cells, strip_blockquote_prefix,
-    strip_indent_cols,
+    strip_indent_cols, strip_quotes, tokenize_meta,
 };
 pub(crate) use self::link_defs::{collect_link_defs, parse_link_ref_def};
 pub(crate) use self::math::{MathBlockOpen, is_math_block_close, parse_math_block_open};

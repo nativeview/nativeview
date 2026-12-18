@@ -177,7 +177,7 @@ pub(crate) fn parse_code_meta(info: &str) -> ParsedCodeMeta {
         if let Some((k, v)) = tok.split_once('=') {
             let val = strip_quotes(v);
             match k.trim() {
-                "title" | "filename" | "file" => meta.title = Some(val),
+                "title" | "filename" => meta.title = Some(val),
                 "highlight" | "hl" => meta.highlight_lines = parse_line_ranges(&val),
                 _ => {}
             }
@@ -198,7 +198,7 @@ pub(crate) fn parse_code_meta(info: &str) -> ParsedCodeMeta {
     meta
 }
 
-fn tokenize_meta(input: &str) -> Vec<String> {
+pub(crate) fn tokenize_meta(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut in_quote: Option<char> = None;
@@ -225,7 +225,7 @@ fn tokenize_meta(input: &str) -> Vec<String> {
     out
 }
 
-fn strip_quotes(s: &str) -> String {
+pub(crate) fn strip_quotes(s: &str) -> String {
     let s = s.trim();
     if s.len() >= 2
         && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))

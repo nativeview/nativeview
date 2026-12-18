@@ -79,6 +79,7 @@ pub mod codegen;
 mod directive;
 pub mod frontmatter;
 pub mod highlight;
+pub mod include;
 pub mod inline;
 mod tag;
 mod meta_toml;
@@ -110,6 +111,7 @@ pub use highlight::{
     MdxTokenKind, each_highlight_token, highlight_code, highlight_code_with,
     highlight_lines_from_tokens, warm_highlighter,
 };
+pub use include::{ExpandedIncludes, expand_code_includes};
 pub use inline::{inline_plain_text, is_safe_url, parse_inlines};
 pub use nav::{
     MetaEntry, NavLink, NavNode, NavTree, PrevNext, SiteSource, build_navigation, parse_meta_toml,

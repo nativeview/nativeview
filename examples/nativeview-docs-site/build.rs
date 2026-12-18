@@ -31,6 +31,9 @@ struct EmbeddedDocEntry {
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.join("../..");
+    let canonical_repo_root =
+        fs::canonicalize(&repo_root).unwrap_or_else(|_| repo_root.clone());
     let content_root = manifest_dir.join(DOCS_CONTENT_DIR);
     let modules_root = manifest_dir.join(MODULES_ROOT_DIR);
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -59,9 +62,44 @@ fn main() {
     let mut raw_total_len = 0usize;
     let mut index_entries: Vec<(&str, u32, u32, u32)> = Vec::with_capacity(entries.len());
     let mut headers: Vec<(&str, String)> = Vec::with_capacity(entries.len());
+    let mut expanded_texts: Vec<(&str, String)> = Vec::with_capacity(entries.len());
+    let mut emitted_includes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for entry in &entries {
         println!("cargo:rerun-if-changed={}", entry.package_rel_path);
-        let text = fs::read_to_string(&entry.disk_path).expect("read embedded docs content");
+        let raw_text = fs::read_to_string(&entry.disk_path).expect("read embedded docs content");
+        let text = if entry.virtual_path.ends_with(".mdx") || entry.virtual_path.ends_with(".md") {
+            let expanded = nativeview_mdx::expand_code_includes(
+                &raw_text,
+                &entry.virtual_path,
+                &entry.disk_path,
+                &canonical_repo_root,
+            );
+            assert!(
+                expanded.diagnostics.is_empty(),
+                "docs include expansion failed for {}:\n{}",
+                entry.virtual_path,
+                expanded
+                    .diagnostics
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            for inc in expanded.included_files {
+                if let Ok(repo_rel) = inc.strip_prefix(&canonical_repo_root) {
+                    let pkg_rel = format!(
+                        "../../{}",
+                        repo_rel.to_string_lossy().replace('\\', "/")
+                    );
+                    if emitted_includes.insert(pkg_rel.clone()) {
+                        println!("cargo:rerun-if-changed={pkg_rel}");
+                    }
+                }
+            }
+            expanded.markdown
+        } else {
+            raw_text
+        };
         raw_total_len += text.len();
         let offset =
             u32::try_from(compressed_blob.len()).expect("compressed docs blob fits in u32");
@@ -79,6 +117,7 @@ fn main() {
             entry.virtual_path.as_str(),
             extract_doc_header(&entry.virtual_path, &text),
         ));
+        expanded_texts.push((entry.virtual_path.as_str(), text));
     }
 
     fs::write(
@@ -121,7 +160,7 @@ fn main() {
 
     // Browser `wasm32` builds lazy-fetch `/search.nv-idx` on Search open and never embed it.
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
-        emit_embedded_search_index(&entries, &out_dir);
+        emit_embedded_search_index(&expanded_texts, &out_dir);
     }
     build_emit::emit_embedded_benchmarks(
         &manifest_dir,
@@ -176,11 +215,10 @@ fn collect_colocated_module_docs(modules_root: &Path, out: &mut Vec<EmbeddedDocE
     }
 }
 
-fn emit_embedded_search_index(entries: &[EmbeddedDocEntry], out_dir: &Path) {
+fn emit_embedded_search_index(entries: &[(&str, String)], out_dir: &Path) {
     let mut source = nativeview_mdx::SiteSource::new();
-    for entry in entries {
-        let text = fs::read_to_string(&entry.disk_path).expect("read embedded docs content");
-        source.insert(entry.virtual_path.as_str(), text);
+    for (virtual_path, text) in entries {
+        source.insert(*virtual_path, text.as_str());
     }
     let compiled = nativeview_mdx::compile_site(&source, &nativeview_mdx::CompileOptions::default());
     let encoded = compiled
