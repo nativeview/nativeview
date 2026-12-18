@@ -120,7 +120,7 @@ pub struct NativeEventBridge {
 #[cfg(target_arch = "wasm32")]
 #[derive(Default)]
 pub(crate) struct NativeEventBridges {
-    revision: Option<u32>,
+    revision: Option<u64>,
     listeners: Vec<DomListenerGuard>,
     pub(crate) sweeps: Rc<RefCell<NativeEventSweeps>>,
 }

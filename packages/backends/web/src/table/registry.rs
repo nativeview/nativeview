@@ -66,6 +66,11 @@ impl WebTableCaps {
     pub const CLASS_TOKENS: Self = Self(1 << 15);
     /// Plugin implements [`WebTableSystem::write_patch_css`].
     pub const PATCH_CSS: Self = Self(1 << 16);
+    /// The stylesheet hooks depend only on this plugin's own row, core style rows, their
+    /// resources, scope and naming. Patch hooks must depend only on the supplied patch and
+    /// resources. Class tokens are keyed by their actual text. All hooks must be pure.
+    /// Leave unset for node IDs, mutable plugin state or other dependencies.
+    pub const STYLE_BY_ROW: Self = Self(1 << 17);
     /// General rendering hooks. Controls, listeners, decorations and frame hooks are opt-in.
     pub const ALL: Self = Self(0x01FF).union(Self::CLASS_TOKENS);
 
@@ -307,6 +312,7 @@ pub struct WebTableRegistry {
     class_tokens: u128,
     structural_css: u128,
     patch_css: u128,
+    style_by_row: u128,
     remove_node: u128,
     ssr_slot: u128,
     ssr_text: u128,
@@ -317,7 +323,7 @@ pub struct WebTableRegistry {
     own_tabindex: u128,
     frame_hooks: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
-    revision: u32,
+    revision: u64,
 }
 
 impl Default for WebTableRegistry {
@@ -338,6 +344,7 @@ impl WebTableRegistry {
             class_tokens: 0,
             structural_css: 0,
             patch_css: 0,
+            style_by_row: 0,
             remove_node: 0,
             ssr_slot: 0,
             ssr_text: 0,
@@ -380,12 +387,22 @@ impl WebTableRegistry {
         self.root_listeners = (self.root_listeners & !bit) | if caps.contains(WebTableCaps::ROOT_LISTENERS) { bit } else { 0 };
         self.own_tabindex = (self.own_tabindex & !bit) | if caps.contains(WebTableCaps::OWN_TABINDEX) { bit } else { 0 };
         self.frame_hooks = (self.frame_hooks & !bit) | if caps.contains(WebTableCaps::FRAME_HOOKS) { bit } else { 0 };
-        self.revision = self.revision.wrapping_add(1);
+        self.style_by_row = (self.style_by_row & !bit) | if caps.contains(WebTableCaps::STYLE_BY_ROW) { bit } else { 0 };
+        // A sheet may be handed two distinct registries at the same local revision.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.revision = NEXT.fetch_add(1, Ordering::Relaxed);
         self
     }
 
+    pub(crate) fn style_rows(&self, active: u128, layered: bool) -> Option<u128> {
+        let rows = active & (self.structural_css | self.style_providers);
+        let hooks = rows | (active & self.class_tokens) | if layered { self.patch_css } else { 0 };
+        (hooks & !self.style_by_row == 0).then_some(rows)
+    }
+
     /// Monotonic revision bumped on every [`Self::register`] call.
-    #[inline] pub fn revision(&self) -> u32 { self.revision }
+    #[inline] pub fn revision(&self) -> u64 { self.revision }
     /// Returns `true` when no plugin systems are registered.
     #[inline] pub fn is_empty(&self) -> bool { self.slots.is_empty() }
     /// Returns the number of registered plugin systems.

@@ -11,8 +11,8 @@ use crate::state_css::CompiledStateRule;
 use crate::table_system::WebTableRegistry;
 
 /// Resolved class list + newly generated rules for a single `NodeStore` node. Through
-/// [`super::stylesheet::StyleSheetCache::resolve_node`] the rule fields come back empty: the cache
-/// moves them in.
+/// [`super::stylesheet::StyleSheetCache::resolve_node`] the sheet consumes these rules and returns
+/// the shared [`super::stylesheet::AppliedStyle`].
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedNodeStyle {
     /// Space-separated CSS class list attached to the element.

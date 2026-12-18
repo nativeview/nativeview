@@ -197,7 +197,7 @@ impl WebTableSystem for ButtonWebSystem {
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::SSR_INNER
             | WebTableCaps::INLINE_CSS
-            | WebTableCaps::STYLE
+            | WebTableCaps::STYLE | WebTableCaps::STYLE_BY_ROW
     }
 
     #[inline]
@@ -358,7 +358,7 @@ impl WebTableSystem for PressableWebSystem {
 
     #[inline]
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STYLE
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STYLE | WebTableCaps::STYLE_BY_ROW
     }
 
     #[inline]

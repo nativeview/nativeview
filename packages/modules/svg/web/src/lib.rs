@@ -137,7 +137,7 @@ impl WebTableSystem for SvgWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::STYLE | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER
+        WebTableCaps::TAG | WebTableCaps::STYLE | WebTableCaps::STYLE_BY_ROW | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER
     }
 
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {

@@ -62,9 +62,9 @@ fn scroll_containers_carry_nv_s_marker_in_ssr_and_live_class_resolution() {
     let mut live = StyleSheetCache::new();
     let systems = WebTableRegistry::new();
     assert!(live.resolve_node(&store, nid(3), &systems).classes.starts_with("nv nv-s"));
-    let heading = live.resolve_node(&store, nid(2), &systems).classes;
+    let heading = &live.resolve_node(&store, nid(2), &systems).classes;
     assert!(!heading.split(' ').any(|c| c == "nv-s"), "{heading}");
-    let root = live.resolve_node(&store, NodeId::ROOT, &systems).classes;
+    let root = &live.resolve_node(&store, NodeId::ROOT, &systems).classes;
     assert!(!root.split(' ').any(|c| c == "nv-s"), "{root}");
 }
 
@@ -96,7 +96,7 @@ fn scroll_axes_classes_restore_automatic_min_size_of_scroll_content() {
     let mut live = StyleSheetCache::new();
     let systems = WebTableRegistry::new();
     for (i, (axes, present, absent)) in cases.into_iter().enumerate() {
-        let classes = live.resolve_node(&store, nid(10 + i as u32), &systems).classes;
+        let classes = &live.resolve_node(&store, nid(10 + i as u32), &systems).classes;
         let tokens: Vec<&str> = classes.split(' ').collect();
         for c in present {
             assert!(tokens.contains(c), "{axes:?}: missing {c} in {classes}");

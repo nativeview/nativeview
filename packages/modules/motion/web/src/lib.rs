@@ -240,7 +240,7 @@ impl WebTableSystem for MotionWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::STYLE.union(WebTableCaps::REMOVE_NODE).union(WebTableCaps::FRAME_HOOKS)
+        WebTableCaps::STYLE.union(WebTableCaps::STYLE_BY_ROW).union(WebTableCaps::REMOVE_NODE).union(WebTableCaps::FRAME_HOOKS)
     }
 
     #[cfg(target_arch = "wasm32")]

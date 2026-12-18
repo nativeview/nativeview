@@ -18,6 +18,7 @@ mod filters;
 mod flex_basis_layout_ext;
 #[cfg(feature = "ssr")]
 mod media;
+mod memo;
 #[cfg(feature = "ssr")]
 mod outline;
 #[cfg(feature = "ssr")]

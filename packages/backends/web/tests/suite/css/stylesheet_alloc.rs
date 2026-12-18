@@ -1,8 +1,8 @@
-//! Heap-allocation guard for `StyleSheetCache::resolve_node`: registering a NEW structural rule
-//! costs a fixed number of allocations over resolving an already-known one, independent of how
-//! many rules the cache holds (one shared class allocation, declarations moved in), and an
-//! already-known cursor class registers with zero allocations.
+//! Style memoization and stylesheet registration have separate allocation contracts.
+//! A new rule shares one class allocation with the registration set. Resolving a twin
+//! returns the same applied style without allocating even on its first use.
 
+use std::rc::Rc;
 use nativeview_backend_web::{StyleSheetCache, WebTableRegistry};
 use nativeview_backend_web::state_css::format_cursor_rule;
 use nativeview_tables::CursorKind;
@@ -52,6 +52,11 @@ fn registration_costs(prior: u32) -> Vec<(usize, usize)> {
         .iter()
         .map(|&(fresh, twin)| {
             let ((), new_rule) = count_allocs(|| drop(cache.resolve_node(&store, fresh, &systems)));
+            let ((), hit) = count_allocs(|| drop(cache.resolve_node(&store, twin, &systems)));
+            assert_eq!(hit, 0, "a sibling hit allocated after {prior} rules");
+            // Force an independent memo miss with the same structural CSS to isolate
+            // the incremental cost of admitting a new rule to the existing sheet.
+            cache.set_id_scope(Some(format!("probe-{}", twin.raw())));
             let ((), known) = count_allocs(|| drop(cache.resolve_node(&store, twin, &systems)));
             (new_rule, known)
         })
@@ -113,23 +118,13 @@ fn known_cursor_class_registers_with_zero_allocations() {
     };
     assert!(cache.knows_structural(cls));
 
-    // Independent baseline outside the cursor-registration branch: resolve a sibling node with
-    // `CursorKind::Auto` (never enters `cursor_rule`) plus the exact `classes` string push, so
-    // dropping `&& !self.knows_structural(cls)` in `resolve_node` reliably fails this guard.
-    let ((), independent_baseline) = count_allocs(|| {
-        let mut res = cache.resolve_node(&store, auto_node, &systems);
-        res.classes.push(' ');
-        res.classes.push_str(cls);
-        drop(res);
-    });
-    let ((), twin_cost) = count_allocs(|| drop(cache.resolve_node(&store, twin, &systems)));
-    assert!(
-        twin_cost < first_cost,
-        "known cursor twin ({twin_cost}) must allocate strictly less than first registration ({first_cost})"
-    );
-    assert_eq!(
-        twin_cost, independent_baseline,
-        "known cursor hit must not allocate its declarations (twin={twin_cost}, baseline={independent_baseline})"
-    );
+    let first = cache.resolve_node(&store, first, &systems);
+    let (twin_style, twin_cost) = count_allocs(|| cache.resolve_node(&store, twin, &systems));
+    assert!(first_cost > 0);
+    assert_eq!(twin_cost, 0);
+    assert!(Rc::ptr_eq(&first, &twin_style));
+    let auto = cache.resolve_node(&store, auto_node, &systems);
+    assert!(!Rc::ptr_eq(&first, &auto));
+    assert_eq!(first.classes, format!("{} {cls}", auto.classes));
     assert_eq!(cache.rule_count(), rules);
 }

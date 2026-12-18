@@ -210,7 +210,7 @@ impl WebBackend {
                 let _ = el.remove_attribute("class");
             }
             if custom || previous.is_some() {
-                self.renderer.dom_shadow.set_class_text(id, resolved.classes);
+                self.renderer.dom_shadow.set_class_text(id, resolved.classes.clone());
             }
         }
         if !resolved.compositor_in_stylesheet {

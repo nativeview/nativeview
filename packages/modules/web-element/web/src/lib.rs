@@ -26,7 +26,7 @@ impl WebTableSystem for WebElementWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::CLASS_TOKENS
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::CLASS_TOKENS | WebTableCaps::STYLE_BY_ROW
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {

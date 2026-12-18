@@ -156,7 +156,7 @@ impl WebTableSystem for ImageWebSystem {
         WebTableCaps::TAG
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::STRUCTURAL_CSS
-            | WebTableCaps::STYLE
+            | WebTableCaps::STYLE | WebTableCaps::STYLE_BY_ROW
             | WebTableCaps::FRAME_HOOKS
     }
 

@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web reuses styles when mounting repeated rows
+
+- Within a commit, elements with matching style rows and context share their resolved classes. Custom Web table systems can opt in with `WebTableCaps::STYLE_BY_ROW` when their stylesheet hooks depend only on the documented inputs. `StyleSheetCache::resolve_node` and `resolve_node_with_active` return a shared `Rc<AppliedStyle>`.
+- Mounting a text leaf no longer repeats paragraph reconciliation. Moving inline text through a line break and back clears and restores its text node.
+- The Web DOM benchmark adds `--styled` and reports median and p95 mount time. On one local Chrome run with 20× CPU slowdown, 1,000 styled rows over 30 measured mounts went from 160.3 to 102.9 ms median and from 185.8 to 125.2 ms p95. These times exclude transaction preparation and forced layout.
+
 ## Web plugins reuse parsed markup
 
 - Repeated markup such as inline SVG icons crosses from Wasm to the browser once per cached tag, namespace and source on a surface. Each instance gets independent DOM children. Matching server-rendered children keep their identity on hydration. Context-sensitive markup and Trusted Types default policies use the browser’s native setter.

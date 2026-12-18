@@ -29,9 +29,9 @@ impl<T: PaintCss> WebTableSystem for PaintEffectSystem<T> {
 
     fn capabilities(&self) -> WebTableCaps {
         if T::PATCHABLE {
-            WebTableCaps::STRUCTURAL_CSS | WebTableCaps::PATCH_CSS
+            WebTableCaps::STRUCTURAL_CSS | WebTableCaps::STYLE_BY_ROW | WebTableCaps::PATCH_CSS
         } else {
-            WebTableCaps::STRUCTURAL_CSS
+            WebTableCaps::STRUCTURAL_CSS | WebTableCaps::STYLE_BY_ROW
         }
     }
 

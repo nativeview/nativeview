@@ -2,6 +2,9 @@
 //! cursor, and plugin-contributed (`WebTableSystem::resolve_style`) stylesheet cache directly over
 //! `NodeStore` word tables.
 
+mod memo;
+pub use memo::AppliedStyle;
+
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -61,6 +64,7 @@ pub(crate) struct NodeStyleChurn {
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
 #[derive(Default)]
 pub struct StyleSheetCache {
+    memo: memo::Memo,
     /// Optional per-surface ID/anchor scope (`data-nv-scope` on non-root island mounts).
     pub(crate) id_scope: Option<String>,
     pub(crate) class_naming: CssClassNaming,
@@ -116,7 +120,11 @@ impl StyleSheetCache {
 
     /// Sets the surface's optional CSS anchor-name scope (`None` for the root page surface).
     pub fn set_id_scope(&mut self, scope: Option<String>) {
-        self.id_scope = scope.filter(|s| !s.trim().is_empty());
+        let scope = scope.filter(|s| !s.trim().is_empty());
+        if self.id_scope != scope {
+            self.memo.clear();
+            self.id_scope = scope;
+        }
     }
 
     /// Configures the generated CSS class naming style (`Readable` vs `Compact`).
@@ -150,6 +158,7 @@ impl StyleSheetCache {
         self.media_seen.clear();
         for tier in &mut self.state { tier.clear(); }
         self.state_seen.clear();
+        self.memo.clear();
         self.node_style_churn.clear();
         #[cfg(target_arch = "wasm32")]
         { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; self.palette_sheet = None; }
@@ -214,7 +223,7 @@ impl StyleSheetCache {
         store: &NodeStore,
         id: NodeId,
         systems: &WebTableRegistry,
-    ) -> ResolvedNodeStyle {
+    ) -> Rc<AppliedStyle> {
         let active = systems.active_mask(store, id);
         self.resolve_node_with_active(store, id, systems, active)
     }
@@ -226,7 +235,7 @@ impl StyleSheetCache {
         id: NodeId,
         systems: &WebTableRegistry,
         active: u128,
-    ) -> ResolvedNodeStyle {
+    ) -> Rc<AppliedStyle> {
         let has_layered_overrides = store.has::<Responsive>(id)
             || store
                 .try_row::<Interaction>(id)
@@ -239,37 +248,12 @@ impl StyleSheetCache {
                 .get(idx)
                 .is_some_and(|c| c.raw_id == raw_id && c.changes >= DYNAMIC_STYLE_CHURN_THRESHOLD);
         let allow_new = !is_churning && self.rule_count() < MAX_DYNAMIC_RULES;
-        let id_scope = self.id_scope.as_deref();
-        let naming = self.class_naming;
-        let mut resolved = resolve_store_node_style_scoped_with_active(
-            store,
-            id,
-            systems,
-            active,
-            allow_new,
-            id_scope,
-            naming,
-            |cls| self.knows_structural(cls),
-        );
-        if !has_layered_overrides
-            && (resolved.structural_rule.is_some() || !resolved.inline_fallback.is_empty())
-        {
-            let cls_hash = resolved
-                .structural_rule
-                .as_ref()
-                .map(|(cls, _)| nativeview_abi::xxh64(cls.as_bytes(), 0))
-                .unwrap_or_else(|| nativeview_abi::xxh64(resolved.inline_fallback.as_bytes(), 1));
-            if idx >= self.node_style_churn.len() {
-                self.node_style_churn.resize(idx + 1, NodeStyleChurn::default());
-            }
-            let entry = &mut self.node_style_churn[idx];
-            if entry.raw_id != raw_id {
-                *entry = NodeStyleChurn { raw_id, last_hash: cls_hash, changes: 0 };
-            } else if entry.last_hash != cls_hash {
-                entry.last_hash = cls_hash;
-                entry.changes = entry.changes.saturating_add(1);
-            }
-        }
+        let style = self.resolve_cached(store, id, systems, active, has_layered_overrides, allow_new);
+        self.record_churn(store, id, &style);
+        style
+    }
+
+    fn register(&mut self, resolved: &mut ResolvedNodeStyle) {
         if let Some((cls, decls)) = resolved.structural_rule.take() {
             self.register_layered(false, &cls, Cow::Owned(decls));
         }
@@ -310,7 +294,6 @@ impl StyleSheetCache {
                 self.state[tier].push(sr);
             }
         }
-        resolved
     }
 
     fn register_keyframes(&mut self, key: &str, rule_css: Cow<'static, str>) {
