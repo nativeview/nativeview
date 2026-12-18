@@ -379,7 +379,8 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
                            std::span<const host::BoxShadow> shadows,
                            const std::optional<host::BackgroundFill>& bg_fill,
                            std::span<const host::FontSetting> font_variations,
-                           std::span<const host::FontSetting> font_features, bool has_border_shape) {
+                           std::span<const host::FontSetting> font_features, bool has_border_shape,
+                           bool text_inset) {
   const host::VisualStyle& v = node.visual;
   std::string d;
   d.reserve(256u);
@@ -396,7 +397,15 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
   if (!has_border_shape && !gsk_squircle && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
     d += "  border-radius: " + css_float(v.border_radius) + "px;\n";
   }
-  if (std::isfinite(v.border_width) && v.border_width > 0.0f && v.border_color != 0u) {
+  const bool css_border = std::isfinite(v.border_width) && v.border_width > 0.0f && v.border_color != 0u;
+  if (text_inset) {
+    const float bw = css_border ? v.border_width : 0.0f;
+    const auto inset = [&](float v_) { return css_float(std::max(0.0f, std::isfinite(v_) ? v_ - bw : 0.0f)) + "px"; };
+    const NvLayoutRect& c = node.content;
+    d += "  padding: " + inset(c.y) + " " + inset(node.rect.width - c.x - c.width) + " " +
+         inset(node.rect.height - c.y - c.height) + " " + inset(c.x) + ";\n";
+  }
+  if (css_border) {
     d += "  border: " + css_float(v.border_width) + "px solid " +
          ((has_border_shape || gsk_squircle) ? std::string("transparent") : css_rgba(v.border_color)) + ";\n";
   } else if (kind != WidgetKind::NativeComponent) {
@@ -619,7 +628,9 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   }
   set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind,
                                                      shaped ? std::span<const host::BoxShadow>{} : shadows, bg_fill,
-                                                     variations, features, shaped));
+                                                     variations, features, shaped,
+                                                     view.kind == WidgetKind::NativeComponent &&
+                                                         view.widget != nullptr && GTK_IS_EDITABLE(view.widget)));
 }
 
 std::string NvGtkHost::scoped_class(uint32_t node_id) const {

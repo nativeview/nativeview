@@ -130,12 +130,14 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 /// `NV_EVENT_FLAG_MOD_*` bits of GDK modifier `state`.
 [[nodiscard]] uint32_t gdk_modifier_flags(GdkModifierType state) noexcept;
 [[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
+/// `text_inset`: the widget lays its own text out (`GtkEditable`), so its CSS padding is the
+/// node's content inset (border + layout padding), as a web `<input>` insets its text.
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
                                          WidgetKind kind, std::span<const host::BoxShadow> shadows,
                                          const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
                                          std::span<const host::FontSetting> font_variations = {},
                                          std::span<const host::FontSetting> font_features = {},
-                                         bool has_border_shape = false);
+                                         bool has_border_shape = false, bool text_inset = false);
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
 [[nodiscard]] std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba);
 /// An authored `font-family` list made safe for a CSS string and Pango (control bytes, quotes,

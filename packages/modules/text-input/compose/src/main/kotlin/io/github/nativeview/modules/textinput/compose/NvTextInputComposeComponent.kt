@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.textinput.compose
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalAutofillManager
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -29,6 +32,7 @@ import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.compose.toCompose
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.Utf8
 import io.github.nativeview.modules.textinput.NvControlledText
@@ -60,8 +64,18 @@ data class NvTextInputSnapshot(
     val selectionStart: Int = 0,
     val selectionEnd: Int = 0,
     val selectionGen: Int = 0,
+    /** Content-box insets (border + app padding, dp) the text sits inside: [SceneSemantics.contentInsets]. */
+    val insets: NvTextInsets = NvTextInsets.ZERO,
 ) : NvComponentSnapshot {
     override val resourceId: Int get() = spansResId
+}
+
+/** Physical content-box insets of a text input, in dp. */
+@Immutable
+data class NvTextInsets(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    companion object {
+        val ZERO = NvTextInsets(0f, 0f, 0f, 0f)
+    }
 }
 
 /** Pure IME-safe edit reconciliation outcome. */
@@ -113,6 +127,9 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
 
     override val watchesTypography: Boolean = true
 
+    private val tables = SceneSemantics.Tables()
+    private val insetScratch = FloatArray(4)
+
     override fun capture(
         scene: SceneReader,
         table: TableReader,
@@ -159,7 +176,18 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             selectionStart = table.u32(row, TextInput.SELECTION_START),
             selectionEnd = table.u32(row, TextInput.SELECTION_END),
             selectionGen = table.u32(row, TextInput.SELECTION_GEN),
+            insets = captureInsets(scene, nodeIndex, prevSnap?.insets),
         )
+    }
+
+    private fun captureInsets(scene: SceneReader, nodeIndex: Int, prev: NvTextInsets?): NvTextInsets {
+        SceneSemantics.contentInsets(scene, tables.bind(scene), nodeIndex, insetScratch)
+        val (l, t, r, b) = insetScratch
+        return if (prev != null && prev.left == l && prev.top == t && prev.right == r && prev.bottom == b) {
+            prev
+        } else {
+            NvTextInsets(l, t, r, b)
+        }
     }
 
     @Composable
@@ -391,11 +419,15 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 else -> SpansVisualTransformation(input.spans)
             }
         }
+        val singleLine = !NvTextInputHints.effectiveMultiline(input.multiline, input.secure, input.inputKind)
         BasicTextField(
             value = fieldValue,
             onValueChange = { incoming -> applyIncoming(incoming) },
             enabled = enabled,
             modifier = with(NvTextInputComposeHints) { modifier.applyAutofillSemantics(input.autofill) }
+                // The text sits in the node's content box (border + app padding, e.g. room for a
+                // leading search icon), as a web `<input>` insets it.
+                .absolutePadding(input.insets.left.dp, input.insets.top.dp, input.insets.right.dp, input.insets.bottom.dp)
                 .onFocusChanged {
                     if (it.isFocused != focused) {
                         focused = it.isFocused
@@ -406,16 +438,19 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                     }
                 },
             readOnly = input.readOnly,
-            singleLine = !NvTextInputHints.effectiveMultiline(input.multiline, input.secure, input.inputKind),
+            singleLine = singleLine,
             textStyle = style,
             visualTransformation = visualTransformation,
             keyboardOptions = NvTextInputComposeHints.keyboardOptions(input),
             keyboardActions = keyboardActions,
             decorationBox = { field ->
-                if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
-                    BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
+                // Single-line text centres vertically in its content box, as a web `<input>` does.
+                Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+                    if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
+                        BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
+                    }
+                    field()
                 }
-                field()
             },
         )
     }

@@ -330,6 +330,33 @@ public final class SceneSemantics {
         return sb.toString();
     }
 
+    /**
+     * Content-box insets of node {@code index} in logical points, written to {@code out} as
+     * {@code [left, top, right, bottom]}: {@code nv.visual.border_width} (all sides) plus
+     * {@code nv.layout} padding, percent padding resolving against the box parent's width as in
+     * CSS. Mirrors the C++ {@code NodeGeometry::content}; native leaves that lay their own text
+     * out (text fields) inset it by these so app padding (e.g. room for a leading icon) holds.
+     */
+    public static void contentInsets(SceneReader s, Tables t, int index, float[] out) {
+        final int vRow = t.visual == null ? -1 : s.rowOf(t.visual, index);
+        final float border = vRow < 0 ? 0f : Math.max(0f, finite(t.visual.f32(vRow, NvTables.Visual.BORDER_WIDTH), 0f));
+        final int lRow = t.layout == null ? -1 : s.rowOf(t.layout, index);
+        final int parent = boxParentIndex(s, index);
+        final float basis = s.width(parent >= ROOT_INDEX ? parent : index);
+        out[0] = border + padding(t.layout, lRow, NvTables.Layout.PADDING_LEFT, basis);
+        out[1] = border + padding(t.layout, lRow, NvTables.Layout.PADDING_TOP, basis);
+        out[2] = border + padding(t.layout, lRow, NvTables.Layout.PADDING_RIGHT, basis);
+        out[3] = border + padding(t.layout, lRow, NvTables.Layout.PADDING_BOTTOM, basis);
+    }
+
+    private static float padding(TableReader layout, int row, FieldSpec field, float basis) {
+        if (row < 0) return 0f;
+        final int word = layout.u32(row, field);
+        final float v = Length.value(word);
+        final float px = Length.unit(word) == Length.POINTS ? v : Length.unit(word) == Length.PERCENT ? basis * v / 100f : 0f;
+        return Float.isFinite(px) ? Math.max(0f, px) : 0f;
+    }
+
     /** {@code v} when finite, else {@code fallback} (hostile / corrupt rows never reach the UI as NaN). */
     public static float finite(float v, float fallback) { return Float.isFinite(v) ? v : fallback; }
 

@@ -36,6 +36,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
 
     private final Map<Integer, NodeState> states = new HashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
+    private final float[] insets = new float[4];
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
     private int reconcileDepth;
 
@@ -131,7 +132,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             });
         });
 
-        applyRow(state, nodeId, scene, table, host, true);
+        applyRow(state, nodeId, scene, table, host, density, true);
         return edit;
     }
 
@@ -146,7 +147,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             boolean full) {
         final NodeState state = states.get(nodeId);
         if (state == null || state.edit != view) return;
-        applyRow(state, nodeId, scene, table, host, full);
+        applyRow(state, nodeId, scene, table, host, density, full);
     }
 
     @Override
@@ -186,7 +187,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
     }
 
     private void applyRow(
-            NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, boolean full) {
+            NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density, boolean full) {
         st.host = host;
         final int nodeIndex = scene.resolve(nodeId);
         if (nodeIndex <= 0) return;
@@ -237,6 +238,15 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         }
 
         NvSceneRenderer.applyTextStyle(edit, textStyle.resolve(scene, tables, nodeIndex));
+        // The text sits in the node's content box (border + app padding, e.g. room for a leading
+        // search icon), not at the platform background's default inset.
+        SceneSemantics.contentInsets(scene, tables, nodeIndex, insets);
+        final int padL = Math.round(insets[0] * density), padT = Math.round(insets[1] * density);
+        final int padR = Math.round(insets[2] * density), padB = Math.round(insets[3] * density);
+        if (edit.getPaddingLeft() != padL || edit.getPaddingTop() != padT
+                || edit.getPaddingRight() != padR || edit.getPaddingBottom() != padB) {
+            edit.setPadding(padL, padT, padR, padB);
+        }
 
         final String value = scene.text(table, row, TextInput.VALUE);
         final int valueGen = table.u32(row, TextInput.VALUE_GEN);
