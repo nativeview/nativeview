@@ -1,9 +1,9 @@
 //! Standalone SSR island bootstrapper (`standalone_island_boot_script`).
 //!
-//! Emits a self-contained `<script type="module">` that discovers `[data-nv-island][data-nv-src]`
-//! elements in the document and boots them directly — with zero parent WASM runtime — sharing the
-//! exact `document.__nvHost.islands` registry and `document.__nvHost.modules` cache used by
-//! `loader.rs`.
+//! Emits a self-contained `<script type="module">` that discovers the island elements carrying a
+//! module source ([`attr::ISLAND`] and [`attr::SRC`]) and boots them directly, with zero parent
+//! WASM runtime, sharing the exact `document.__nvHost.islands` registry and
+//! `document.__nvHost.modules` cache used by `loader.rs`.
 //!
 //! Standalone-booted entries carry `owner: 0` so a parent WASM runtime that hydrates later can
 //! adopt them in place (`nv_island_sync`) without tearing down or remounting.
@@ -11,12 +11,12 @@
 use nativeview_backend_web::document_host::{MOUNT_ROOT_ATTR, MOUNT_ROOT_SCOPE_ATTR};
 use nativeview_island::attr;
 
-/// Returns a self-contained `<script type="module">` tag that boots all SSR-rendered
-/// `[data-nv-island][data-nv-src]` elements in the document without waiting for any parent WASM
+/// Returns a self-contained `<script type="module">` tag (marked [`attr::BOOT_SCRIPT`]) that boots
+/// every SSR-rendered island element with a module source without waiting for any parent WASM
 /// runtime, and exposes lifecycle controls on `document.__nvHost.islandApi`.
 pub fn standalone_island_boot_script() -> String {
     format!(
-        r#"<script type="module" data-nv-island-boot>
+        r#"<script type="module" {boot}>
 const A={{island:"{island}",hydrate:"{hydrate}",hydrated:"{hydrated}",state:"{state}",event:"{event}",app:"{app}",src:"{src}",config:"{config}",suspended:"{suspended}",root:"{root}",scope:"{scope}"}};
 const host=()=>(document.__nvHost??={{}});
 const islands=()=>(host().islands??={{}});
@@ -200,6 +200,7 @@ if(document.readyState==="loading"){{
   boot();
 }}
 </script>"#,
+        boot = attr::BOOT_SCRIPT,
         island = attr::ISLAND,
         hydrate = attr::HYDRATE,
         hydrated = attr::HYDRATED,

@@ -69,7 +69,7 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
     Boolean(doc.querySelector("template[data-nv-stream-end]"));
   const drain = (forceAll) => {
     if (detached) return true;
-    const nodes = doc.querySelectorAll('script[type="application/x-nv-query"]:not([data-nv-hydrated])');
+    const nodes = doc.querySelectorAll('script[type="application/x-nv-query"]');
     const ready = [];
     const streamEnd = forceAll || isStreamEnd();
     const docDone = doc.readyState !== "loading";
@@ -87,7 +87,6 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
     for (let i = 0; i < ready.length; i++) {
       if (detached) return true;
       const [seqNum, el] = ready[i];
-      el.setAttribute("data-nv-hydrated", "1");
       const text = (el.textContent || "").trim();
       try { el.remove(); } catch (_) {}
       if (text.length > 0) {
@@ -96,7 +95,7 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
       }
     }
     if (detached) return true;
-    const remaining = doc.querySelector('script[type="application/x-nv-query"]:not([data-nv-hydrated])');
+    const remaining = doc.querySelector('script[type="application/x-nv-query"]');
     if (!finished && (streamEnd || (docDone && !remaining))) {
       finished = true;
       onEnd();

@@ -76,6 +76,8 @@ pub mod attr {
     /// Bubbling `CustomEvent` dispatched on the island's element when its trigger fires
     /// (`detail: { islandId, trigger }`).
     pub const HYDRATED_EVENT: &str = "nv:island-hydrated";
+    /// Marks the standalone island boot `<script>` that SSR pages embed.
+    pub const BOOT_SCRIPT: &str = "data-nv-island-boot";
 }
 
 /// When an island activates (Astro-style client directives): an [`Island`] loads and mounts its

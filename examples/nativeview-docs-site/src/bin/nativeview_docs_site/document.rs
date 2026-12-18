@@ -206,7 +206,7 @@ pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
     let dark_hc_wire = theme_snapshot_js_array(ColorScheme::Dark, ContrastLevel::High);
     let boot = nativeview_island_web::standalone_island_boot_script();
     format!(
-        r#"<script data-nv-island-chrome>
+        r#"<script data-nv-example-chrome>
 (()=>{{
   const d=document,de=d.documentElement,KEY="{storage_key}",CH={channel_theme};
   const WIRES={{light:{light_wire},dark:{dark_wire},"light-hc":{light_hc_wire},"dark-hc":{dark_hc_wire}}};
@@ -598,7 +598,7 @@ mod tests {
         assert!(!head.contains("nativeview_docs_site"), "{head}");
 
         let body = island_example_body_scripts("/nv");
-        assert!(body.contains("data-nv-island-chrome"), "{body}");
+        assert!(body.contains("data-nv-example-chrome"), "{body}");
         assert!(body.contains("data-nv-island-boot"), "{body}");
         assert!(body.contains("location.assign(\"/nv/docs/?search=1\")"), "{body}");
         assert!(body.contains("portal-suspend-btn"), "{body}");
