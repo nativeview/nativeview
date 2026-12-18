@@ -20,6 +20,21 @@ pub(crate) fn inline_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
 }
 
 impl WebTableRegistry {
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn has_class_tokens(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mask = self.active_mask(store, id) & self.class_tokens_mask();
+        if mask == 0 {
+            return false;
+        }
+        let mut found = false;
+        self.for_each_in_mask(mask, |sys| {
+            if !found && !sys.class_tokens(store, id).trim().is_empty() {
+                found = true;
+            }
+        });
+        found
+    }
+
     pub(crate) fn append_class_tokens(
         &self,
         store: &NodeStore,

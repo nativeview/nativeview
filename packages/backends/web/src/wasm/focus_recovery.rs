@@ -10,9 +10,9 @@ use nativeview_engine::{
     topmost_open_modal, FocusAnchor, FocusRecoveryResult,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::interaction::FocusModality;
+use nativeview_tables::interaction::{conditional_patches, FocusModality};
 use nativeview_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{Display, Interaction, Layout, Responsive, Visibility, Visual};
 use wasm_bindgen::JsCast;
 
 use super::dom::check_visibility;
@@ -25,26 +25,75 @@ use crate::WebBackend;
 struct CommittedDomOracle<'a> {
     window: Option<web_sys::Window>,
     live_elements: &'a nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
+    registry: &'a crate::table::WebTableRegistry,
+}
+
+/// Returns `true` only when CSS rules not reflected in `StaticSemanticOracle` (`show_on`,
+/// `@media` / `@container` / state-rule `display: none` patches, or plugin `class_tokens`)
+/// could make `id` `display: none` in the browser cascade.
+///
+/// Skipping `window.getComputedStyle(el)` for all other nodes avoids forcing a synchronous
+/// full-document style recalculation inside `post_commit_focus_recovery` after every DOM commit.
+#[inline]
+fn node_may_cascade_display_none(
+    store: &NodeStore,
+    registry: &crate::table::WebTableRegistry,
+    id: NodeId,
+) -> bool {
+    if registry.has_class_tokens(store, id) {
+        return true;
+    }
+    if store
+        .try_row::<Responsive>(id)
+        .is_some_and(|r| r.show_on_widths() != 0 || r.show_on_env() != 0)
+    {
+        return true;
+    }
+    conditional_patches(store, id).any(|pv| pv.get_prop(Layout::DISPLAY) == Some(Display::None))
+}
+
+/// Returns `true` only when CSS rules not reflected in `StaticSemanticOracle` (conditional
+/// `visibility` patches or plugin `class_tokens`) could change `id`'s computed `visibility`.
+#[inline]
+fn node_may_cascade_visibility(
+    store: &NodeStore,
+    registry: &crate::table::WebTableRegistry,
+    id: NodeId,
+) -> bool {
+    registry.has_class_tokens(store, id)
+        || conditional_patches(store, id).any(|pv| pv.get_prop(Visual::VISIBILITY).is_some())
 }
 
 impl SemanticStyleOracle for CommittedDomOracle<'_> {
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        StaticSemanticOracle.is_display_none(store, id)
-            || self.window.as_ref().zip(self.live_elements.get(&id)).is_some_and(|(w, el)| {
-                w.get_computed_style(el)
-                    .ok()
-                    .flatten()
-                    .and_then(|cs| cs.get_property_value("display").ok())
-                    .is_some_and(|d| d == "none")
-            })
+        if StaticSemanticOracle.is_display_none(store, id) {
+            return true;
+        }
+        let Some(el) = self.live_elements.get(&id) else {
+            return false;
+        };
+        if el.has_attribute("hidden") {
+            return true;
+        }
+        if !node_may_cascade_display_none(store, self.registry, id) {
+            return false;
+        }
+        self.window.as_ref().is_some_and(|w| {
+            w.get_computed_style(el)
+                .ok()
+                .flatten()
+                .and_then(|cs| cs.get_property_value("display").ok())
+                .is_some_and(|d| d == "none")
+        })
     }
 
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         StaticSemanticOracle.is_display_contents(store, id)
     }
 
-    fn visibility(&self, store: &NodeStore, id: NodeId) -> nativeview_tables::tables::Visibility {
-        if let Some((w, el)) = self.window.as_ref().zip(self.live_elements.get(&id))
+    fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
+        if node_may_cascade_visibility(store, self.registry, id)
+            && let Some((w, el)) = self.window.as_ref().zip(self.live_elements.get(&id))
             && let Some(vis) = w
                 .get_computed_style(el)
                 .ok()
@@ -52,8 +101,8 @@ impl SemanticStyleOracle for CommittedDomOracle<'_> {
                 .and_then(|cs| cs.get_property_value("visibility").ok())
         {
             return match vis.as_str() {
-                "hidden" | "collapse" => nativeview_tables::tables::Visibility::Hidden,
-                "visible" => nativeview_tables::tables::Visibility::Visible,
+                "hidden" | "collapse" => Visibility::Hidden,
+                "visible" => Visibility::Visible,
                 _ => StaticSemanticOracle.visibility(store, id),
             };
         }
@@ -397,6 +446,7 @@ impl WebBackend {
         let oracle = CommittedDomOracle {
             window: web_sys::window(),
             live_elements: &self.live_elements,
+            registry: self.renderer.registry(),
         };
         let new_modal = topmost_open_modal(store, &oracle, &mut self.focus_dfs_scratch);
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
@@ -463,5 +513,62 @@ impl WebBackend {
             store, &oracle, &mut self.focus_anchor, final_active,
             self.last_input_modality, &mut self.focus_dfs_scratch,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::RowPatch;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{ResponsiveRules, StateRules};
+    use nativeview_tables::{StateStyleRule, StylePatchExt};
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn committed_dom_oracle_skips_computed_style_unless_node_has_conditional_display_or_visibility() {
+        let mut store = NodeStore::new();
+        let mut changes = nativeview_store::ChangeSet::default();
+        let mut tx = store.tx();
+        let plain = tx.create();
+        let hover_bg = tx.create();
+        let show_on_node = tx.create();
+        let media_none = tx.create();
+        let hover_vis = tx.create();
+
+        let bg_patch = RowPatch::new().background(ColorRgba::rgba(1, 2, 3, 255));
+        tx.edit::<Interaction>(hover_bg).state_rules(Some(&StateRules::new(vec![
+            StateStyleRule::new(InteractionState::HOVER, bg_patch),
+        ])));
+
+        tx.edit::<Responsive>(show_on_node).show_on_widths(900);
+
+        let none_patch = RowPatch::new().display(Display::None);
+        tx.edit::<Responsive>(media_none).rules(Some(&ResponsiveRules::new(vec![
+            ResponsiveRule::new(MediaQuery::max_width(600), none_patch),
+        ])));
+
+        let vis_patch = RowPatch::new().visibility(Visibility::Hidden);
+        tx.edit::<Interaction>(hover_vis).state_rules(Some(&StateRules::new(vec![
+            StateStyleRule::new(InteractionState::HOVER, vis_patch),
+        ])));
+
+        tx.set_children(
+            NodeId::ROOT,
+            &[plain, hover_bg, show_on_node, media_none, hover_vis],
+        );
+        tx.commit_into(&mut changes);
+
+        let reg = crate::table::WebTableRegistry::new();
+        assert!(!node_may_cascade_display_none(&store, &reg, plain));
+        assert!(!node_may_cascade_visibility(&store, &reg, plain));
+        assert!(!node_may_cascade_display_none(&store, &reg, hover_bg));
+        assert!(!node_may_cascade_visibility(&store, &reg, hover_bg));
+        assert!(node_may_cascade_display_none(&store, &reg, show_on_node));
+        assert!(node_may_cascade_display_none(&store, &reg, media_none));
+        assert!(!node_may_cascade_display_none(&store, &reg, hover_vis));
+        assert!(node_may_cascade_visibility(&store, &reg, hover_vis));
     }
 }
