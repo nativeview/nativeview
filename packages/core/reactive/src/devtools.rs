@@ -10,7 +10,7 @@ use nativeview_abi::NodeId;
 
 use crate::ids::{DepId, EffectId, ObserverId};
 use crate::memo::MemoState;
-use crate::runtime::{try_with_current_runtime, RuntimeCore};
+use crate::runtime::{try_with_runtime, RuntimeCore};
 
 /// Maximum number of recent reactive flushes retained in the timeline ring buffer.
 pub const MAX_FLUSH_TRACE_ENTRIES: usize = 64;
@@ -265,7 +265,7 @@ impl ReactiveDevToolsState {
 /// No-op if no [`crate::ReactiveRuntime`] is currently entered on this thread.
 #[inline]
 pub fn bind_effect_node(effect_id: EffectId, node_id: NodeId) {
-    let _ = try_with_current_runtime(|rt| {
+    let _ = try_with_runtime(|rt| {
         if rt.id != effect_id.runtime_id {
             return;
         }
