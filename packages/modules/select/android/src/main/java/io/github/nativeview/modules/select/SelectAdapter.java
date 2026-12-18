@@ -140,7 +140,7 @@ final class SelectAdapter extends BaseAdapter {
         final int padY = dropdown ? Math.max(1, Math.round(10f * density)) : 0;
         final int padEnd = dropdown
                 ? paddingXPx
-                : paddingXPx + Math.round((SelectModel.defaultChevronSizeDp() + 6f) * density);
+                : paddingXPx + Math.round((SelectModel.defaultChevronSizeDp() + SelectModel.defaultChevronGapDp()) * density);
         tv.setPaddingRelative(paddingXPx, padY, padEnd, padY);
         if (showPlaceholder && position == 0) {
             tv.setText(placeholder);
