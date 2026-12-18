@@ -1036,6 +1036,98 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     assert_eq!(ev_allocs, 0, "steady-state host event observer must perform 0 heap allocations");
     assert_eq!(ev_count.load(Ordering::Relaxed) - before, 64);
 
+    // 4. Steady-state DirectWireBridge sync fallback: 0 heap allocations.
+    const SVC_DIRECT_ZA: u32 = 0x6101;
+    const SCHEMA_ZA: u64 = 0x6101_0000_0001;
+    static ZA_OPS: nativeview_abi::DirectOpsHeader = nativeview_abi::DirectOpsHeader {
+        abi_version: nativeview_abi::NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<nativeview_abi::DirectOpsHeader>() as u32,
+        interface_id: nativeview_abi::InterfaceId(SVC_DIRECT_ZA),
+        reserved: 0,
+        schema_hash: SCHEMA_ZA,
+    };
+    unsafe extern "C" fn za_bridge(
+        _: *const c_void,
+        _: nativeview_abi::SurfaceToken,
+        request_id: u64,
+        _: u32,
+        req_ptr: *const u8,
+        req_len: usize,
+        on_done: nativeview_abi::NvAsyncBytesDone,
+        done_ctx: *mut c_void,
+    ) -> i32 {
+        unsafe {
+            on_done(
+                done_ctx,
+                request_id,
+                nativeview_abi::NvModStatus::Ok.as_i32(),
+                req_ptr,
+                req_len,
+            );
+        }
+        nativeview_abi::NvModStatus::Ok.as_i32()
+    }
+    let iface = nativeview_abi::InterfaceId(SVC_DIRECT_ZA);
+    unsafe {
+        assert_eq!(
+            nativeview_abi::DirectHostRegistry::global().register(
+                iface,
+                SCHEMA_ZA,
+                (&raw const ZA_OPS).cast(),
+                std::mem::size_of::<nativeview_abi::DirectOpsHeader>(),
+            ),
+            nativeview_abi::NvModStatus::Ok
+        );
+        nativeview_abi::DirectWireBridgeRegistry::global()
+            .register_wire_bridge(iface, SCHEMA_ZA, za_bridge);
+    }
+    rt.set_host_callbacks(None).expect("clear callbacks");
+    // Warm DirectWireBridge lookup path once.
+    let rc_warm = unsafe {
+        rt.invoke_host_service(
+            7,
+            HostServiceId(SVC_DIRECT_ZA),
+            1,
+            NvBufferSlice::from_slice(req),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc_warm, NvHostStatus::Ok.as_i32());
+    let (_, bridge_allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            let rc = unsafe {
+                rt.invoke_host_service(
+                    7,
+                    HostServiceId(SVC_DIRECT_ZA),
+                    1,
+                    NvBufferSlice::from_slice(req),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(rc, NvHostStatus::Ok.as_i32());
+            assert_eq!(out_len, req.len());
+        }
+    });
+    assert_eq!(
+        bridge_allocs, 0,
+        "steady-state DirectWireBridge sync invoke must perform 0 heap allocations"
+    );
+    assert!(nativeview_abi::DirectHostRegistry::global().unregister_and_wait(
+        iface,
+        SCHEMA_ZA,
+        (&raw const ZA_OPS).cast(),
+    ));
+
     rt.set_host_event_callback(None, std::ptr::null_mut())
         .expect("clear event cb");
 }

@@ -54,12 +54,19 @@ impl QueuedRecord {
 
 pub(super) type ReadyWakeFn = Arc<dyn Fn() + Send + Sync>;
 
+/// Direct completion interceptor invoked before queueing a `Response` record; returning `true`
+/// indicates the completer delivered the completion directly (e.g., to a host-side caller).
+pub type DirectCompleteFn = Arc<dyn Fn(u64, NvHostStatus, &[u8]) -> bool + Send + Sync>;
+
 pub(super) struct CompletionSinkState {
     pub(super) inline_in_flight: [Option<(u64, PendingMeta)>; INLINE_IN_FLIGHT_SLOTS],
     pub(super) overflow_in_flight: BTreeMap<u64, PendingMeta>,
     pub(super) records: VecDeque<QueuedRecord>,
     pub(super) max_queued_records: usize,
     pub(super) on_ready: Option<ReadyWakeFn>,
+    pub(super) first_completer: Option<(u64, DirectCompleteFn)>,
+    pub(super) extra_completers: Vec<(u64, DirectCompleteFn)>,
+    pub(super) next_completer_id: u64,
     pub(super) dropped_oversized_records: u64,
     pub(super) dropped_overflow_records: u64,
 }
@@ -72,6 +79,9 @@ impl CompletionSinkState {
             records: VecDeque::new(),
             max_queued_records: max_queued_records.max(1),
             on_ready: None,
+            first_completer: None,
+            extra_completers: Vec::new(),
+            next_completer_id: 1,
             dropped_oversized_records: 0,
             dropped_overflow_records: 0,
         }

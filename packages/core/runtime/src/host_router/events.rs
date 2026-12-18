@@ -227,15 +227,18 @@ pub(super) fn write_reply_to_out_buf(
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
+    if !out_len.is_null() && !out_len.is_aligned() {
+        return NvHostStatus::InvalidArg.as_i32();
+    }
     if !status.is_ok() {
         if !out_len.is_null() {
-            // SAFETY: Caller supplied a writable `out_len` pointer.
+            // SAFETY: Caller supplied a writable aligned `out_len` pointer.
             unsafe { *out_len = 0 };
         }
         return status.as_i32();
     }
     if !out_len.is_null() {
-        // SAFETY: Caller supplied a writable `out_len` pointer.
+        // SAFETY: Caller supplied a writable aligned `out_len` pointer.
         unsafe { *out_len = payload.len() };
     }
     if payload.len() > out_cap {

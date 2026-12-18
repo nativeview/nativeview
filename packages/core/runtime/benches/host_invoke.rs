@@ -308,6 +308,124 @@ fn bench_host_invoke(c: &mut Criterion) {
         });
     });
 
+    // 5. DirectWireBridge sync fallback (0 heap allocations)
+    const SVC_BENCH_DIRECT: u32 = 0x6102;
+    const SCHEMA_BENCH_DIRECT: u64 = 0x6102_0000_0001;
+    static BENCH_OPS: nativeview_abi::DirectOpsHeader = nativeview_abi::DirectOpsHeader {
+        abi_version: nativeview_abi::NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<nativeview_abi::DirectOpsHeader>() as u32,
+        interface_id: nativeview_abi::InterfaceId(SVC_BENCH_DIRECT),
+        reserved: 0,
+        schema_hash: SCHEMA_BENCH_DIRECT,
+    };
+    unsafe extern "C" fn bench_bridge(
+        _: *const c_void,
+        _: nativeview_abi::SurfaceToken,
+        request_id: u64,
+        _: u32,
+        req_ptr: *const u8,
+        req_len: usize,
+        on_done: nativeview_abi::NvAsyncBytesDone,
+        done_ctx: *mut c_void,
+    ) -> i32 {
+        unsafe {
+            on_done(
+                done_ctx,
+                request_id,
+                nativeview_abi::NvModStatus::Ok.as_i32(),
+                req_ptr,
+                req_len,
+            );
+        }
+        nativeview_abi::NvModStatus::Ok.as_i32()
+    }
+    let bench_iface = nativeview_abi::InterfaceId(SVC_BENCH_DIRECT);
+    unsafe {
+        let _ = nativeview_abi::DirectHostRegistry::global().register(
+            bench_iface,
+            SCHEMA_BENCH_DIRECT,
+            (&raw const BENCH_OPS).cast(),
+            std::mem::size_of::<nativeview_abi::DirectOpsHeader>(),
+        );
+        nativeview_abi::DirectWireBridgeRegistry::global().register_wire_bridge(
+            bench_iface,
+            SCHEMA_BENCH_DIRECT,
+            bench_bridge,
+        );
+    }
+    let rt_bridge = RuntimeBuilder::new().build();
+    let _ = unsafe {
+        rt_bridge.invoke_host_service(
+            1,
+            HostServiceId(SVC_BENCH_DIRECT),
+            1,
+            NvBufferSlice::from_slice(req),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    let (_, bridge_allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let rc = unsafe {
+                rt_bridge.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH_DIRECT),
+                    1,
+                    NvBufferSlice::from_slice(req),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            debug_assert_eq!(rc, NvHostStatus::Ok.as_i32());
+        }
+    });
+    assert_eq!(bridge_allocs, 0, "DirectWireBridge sync must allocate 0 bytes");
+    group.bench_function("direct_wire_bridge_sync_15b", |b| {
+        b.iter(|| {
+            let rc = unsafe {
+                rt_bridge.invoke_host_service(
+                    1,
+                    HostServiceId(SVC_BENCH_DIRECT),
+                    1,
+                    NvBufferSlice::from_slice(black_box(req)),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut req_id,
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+            black_box((rc, out_len))
+        });
+    });
+    let _ = nativeview_abi::DirectHostRegistry::global().unregister_and_wait(
+        bench_iface,
+        SCHEMA_BENCH_DIRECT,
+        (&raw const BENCH_OPS).cast(),
+    );
+
+    // 6. DirectEventHub -> host event observer (unlatched module service; tracks real path)
+    group.bench_function("direct_event_hub_observer_8b", |b| {
+        b.iter(|| {
+            let _ = nv_runtime::DirectEventHub::global().emit(
+                nativeview_abi::SurfaceToken::NULL,
+                HostServiceId(0x6100),
+                1,
+                0,
+                black_box(&kb_payload),
+            );
+        });
+    });
+
     rt_cb
         .set_host_event_callback(None, std::ptr::null_mut())
         .expect("clear event cb");

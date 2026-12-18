@@ -85,12 +85,15 @@ impl SurfaceRuntimeCore {
                 // before running app code in `install_app_tick_hooks`; the outgoing generation
                 // stays parked in `outgoing`, so an unwinding install still tears it down in
                 // order and leaves `inner` consistent for `SurfaceRuntimeCore::drop`.
+                let committed_token = committed_direct.token();
                 let mut outgoing = AttachAppGuard {
                     app: inner.take_app(),
                     host_binding: inner.host_binding.replace(committed_binding),
                     direct_binding: inner.direct_binding.replace(committed_direct),
                     router: &self.host_router,
                 };
+                self.cached_surface_token
+                    .store(committed_token.to_u64(), Ordering::Release);
                 let old_attachment = match replace_module_guard.take() {
                     Some(next_guard) => std::mem::replace(&mut inner.module_attachment, next_guard),
                     None => None,

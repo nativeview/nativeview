@@ -334,3 +334,30 @@ pub struct NvTextParagraphView {
     /// Must be `0`.
     pub _pad: u32,
 }
+
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    use super::{NV_FONT_SETTING_SIZE, NV_PARAGRAPH_SPAN_SIZE, NV_TEXT_RUN_SIZE};
+
+    assert!(size_of::<NvFontSetting>() == NV_FONT_SETTING_SIZE);
+    assert!(align_of::<NvFontSetting>() == 4);
+    assert!(size_of::<NvTextRun>() == NV_TEXT_RUN_SIZE);
+    assert!(align_of::<NvTextRun>() == 4);
+    assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
+    assert!(align_of::<NvParagraphSpan>() == 4);
+    assert!(offset_of!(NvTextParagraphView, text) == 16);
+    assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + size_of::<NvStrSlice>());
+    assert!(offset_of!(NvTextParagraphView, runs) == 16 + 2 * size_of::<NvStrSlice>());
+    assert!(
+        offset_of!(NvTextParagraphView, font_settings)
+            == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>()
+    );
+    assert!(
+        size_of::<NvTextParagraphView>()
+            == 16
+                + 2 * size_of::<NvStrSlice>()
+                + size_of::<*const NvTextRun>()
+                + size_of::<*const NvFontSetting>()
+                + 8
+    );
+};

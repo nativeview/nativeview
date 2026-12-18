@@ -5,8 +5,9 @@
 //! WakeBridge`, cross-thread host completion / push / channel ingress, and zero-allocation idle
 //! steady-state batch draining inside `SurfaceRuntime::tick`.
 
-mod host_events;
-mod host_invoke;
+mod caller_slots;
+mod events;
+mod invoke;
 mod slots;
 
 use std::ffi::c_void;
@@ -17,23 +18,37 @@ use std::sync::{Arc, RwLock};
 use nativeview_abi::{
     HostRequestId, HostServiceId, LatchIntercept, NvBufferSlice, NvHostCallbacks,
     NvHostEventBatchBuilder, NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvHostStatus,
-    SurfaceId, SurfaceToken, WindowStateLatch, METHOD_WINDOW_REQUEST_FRAME,
-    NV_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
+    SurfaceId, WindowStateLatch, METHOD_WINDOW_REQUEST_FRAME, NV_CHANNEL_FLAG_RETAIN,
+    SERVICE_WINDOW,
 };
 use nativeview_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
 
 use crate::app::RuntimeApp;
 use crate::wake::WakeBridge;
 
-use host_events::{register_router_token, unregister_router_token, HostEventObserverState};
-use host_invoke::{HostCallerSlots, HOST_CALLER_ID_BIT};
+use caller_slots::{HostCallerSlots, HOST_CALLER_ID_BIT};
+use events::{register_router_token, unregister_router_token, HostEventObserverState};
 pub(crate) use slots::OwnerBindingHandle;
 use slots::{lookup_owner_binding, CallbacksSlot, HostEventObserver, SlotCallGuard};
+
+struct ProviderSinkHook {
+    sink: CompletionSink,
+    token: u64,
+}
+
+impl Drop for ProviderSinkHook {
+    fn drop(&mut self) {
+        self.sink.remove_direct_completer(self.token);
+    }
+}
 
 enum HostBackend {
     None,
     Callbacks(Arc<CallbacksSlot>),
-    Provider(Arc<dyn HostServiceProvider>),
+    Provider {
+        provider: Arc<dyn HostServiceProvider>,
+        _sink_hook: Option<ProviderSinkHook>,
+    },
 }
 
 enum AcquiredBackend {
@@ -138,7 +153,7 @@ impl HostRouterShared {
         match &*guard {
             HostBackend::None => AcquiredBackend::None,
             HostBackend::Callbacks(slot) => AcquiredBackend::Callbacks(slot.enter()),
-            HostBackend::Provider(provider) => AcquiredBackend::Provider(Arc::clone(provider)),
+            HostBackend::Provider { provider, .. } => AcquiredBackend::Provider(Arc::clone(provider)),
         }
     }
 
@@ -186,7 +201,28 @@ impl RuntimeHostRouter {
     /// prior C-callback slot's cross-thread calls before returning.
     pub fn set_provider(&self, provider: Option<Arc<dyn HostServiceProvider>>) {
         let next = match provider {
-            Some(p) => HostBackend::Provider(p),
+            Some(p) => {
+                let sink_hook = p.host_completion_sink().map(|sink| {
+                    let weak = Arc::downgrade(&self.shared);
+                    let token = sink.add_direct_completer(Arc::new(move |req_id, status, payload| {
+                        if (req_id & HOST_CALLER_ID_BIT) == 0 {
+                            return false;
+                        }
+                        let Some(shared) = weak.upgrade() else {
+                            return false;
+                        };
+                        shared.host_caller_slots.complete(req_id, status, payload)
+                    }));
+                    ProviderSinkHook {
+                        sink: sink.clone(),
+                        token,
+                    }
+                });
+                HostBackend::Provider {
+                    provider: p,
+                    _sink_hook: sink_hook,
+                }
+            }
             None => HostBackend::None,
         };
         self.shared.swap_backend(next);
@@ -268,11 +304,11 @@ impl RuntimeHostRouter {
         out_request_id: *mut HostRequestId,
         on_complete: Option<NvHostInvokeCompleteFn>,
         complete_ctx: *mut c_void,
-        surface_token: SurfaceToken,
+        cached_surface_token: &AtomicU64,
     ) -> i32 {
         // SAFETY: Forwarded caller contract.
         unsafe {
-            host_invoke::invoke_from_host(
+            invoke::invoke_from_host(
                 &self.shared,
                 owner_tag,
                 service_id,
@@ -284,7 +320,7 @@ impl RuntimeHostRouter {
                 out_request_id,
                 on_complete,
                 complete_ctx,
-                surface_token,
+                cached_surface_token,
             )
         }
     }

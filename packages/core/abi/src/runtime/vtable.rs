@@ -7,7 +7,7 @@ use core::ffi::c_void;
 use nativeview_abi_macros::NvAbi;
 
 use super::{
-    NvGestureSettings, NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvModuleHandle,
+    NvGestureSettings, NvModuleHandle,
     NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn,
     NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickHookVtable,
@@ -410,7 +410,7 @@ pub struct NvRuntimeApi {
         complete_ctx: *mut c_void,
     ) -> i32,
     /// Any thread; cancels an in-flight host-side request (`request_id != 0`, matching `owner_tag`
-    /// when `owner_tag != 0`) or every in-flight host-side request belonging to `owner_tag`
+    /// strictly) or every in-flight host-side request belonging to `owner_tag`
     /// (`request_id == 0`, `owner_tag != 0`), firing each cancelled slot's `on_complete` with
     /// `NV_HOST_CANCELLED` outside internal locks. Returns the number of cancelled requests.
     pub cancel_host_request: unsafe extern "C" fn(
@@ -431,6 +431,31 @@ impl NvRuntimeApi {
     /// Minimum `struct_size` required for a host vtable to expose `add_tick_hook` safely.
     pub const MIN_ADD_TICK_HOOK_SIZE: usize =
         core::mem::offset_of!(Self, add_tick_hook) + core::mem::size_of::<usize>();
+}
+
+nativeview_abi_macros::abi_callbacks! {
+    pub(super) const RUNTIME_HOST_CALLBACKS;
+
+    /// Asynchronous completion callback for host-side `invoke_host_service` calls; may fire on
+    /// any thread (including inline before `invoke_host_service` returns) at most once.
+    /// `payload` is borrowed only for the duration of this callback.
+    pub type NvHostInvokeCompleteFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        request_id: HostRequestId,
+        status: i32,
+        payload: NvBufferSlice,
+    );
+
+    /// Host-side event observer callback installed via `set_host_event_callback`; may fire on
+    /// any thread for `push_host_event` and `DirectEventHub` events. `payload` is borrowed only
+    /// for the duration of this callback.
+    pub type NvHostEventCallbackFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: NvBufferSlice,
+    );
 }
 
 nativeview_abi_macros::abi_callbacks! {

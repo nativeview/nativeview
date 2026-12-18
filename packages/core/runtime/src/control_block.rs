@@ -6,9 +6,7 @@
 //! `RuntimeModule::reload()` can never dangle or UAF.
 
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_arch = "wasm32")]
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use nativeview_abi::{NvPropsRef, NvRuntimeHandle, NvRuntimeMetrics, SurfaceId};
@@ -47,6 +45,7 @@ pub(crate) struct SurfaceRuntimeCore {
     pub(crate) poisoned: AtomicBool,
     pub(crate) destroyed: AtomicBool,
     pub(crate) owner_torn_down: AtomicBool,
+    pub(crate) cached_surface_token: AtomicU64,
     pub(crate) inner: UnsafeCell<RuntimeInner>,
 }
 
@@ -78,6 +77,8 @@ unsafe impl Sync for SurfaceRuntimeCore {}
 impl Drop for SurfaceRuntimeCore {
     fn drop(&mut self) {
         self.destroyed.store(true, Ordering::Release);
+        self.cached_surface_token
+            .store(nativeview_abi::SurfaceToken::NULL.to_u64(), Ordering::Release);
         self.wake.clear_sink();
         self.intrinsic_size.clear();
         self.host_router.shutdown();
@@ -114,6 +115,8 @@ impl SurfaceRuntimeCore {
         let old_app = inner.take_app();
         let old_binding = inner.host_binding.take();
         let old_direct = inner.direct_binding.take();
+        self.cached_surface_token
+            .store(nativeview_abi::SurfaceToken::NULL.to_u64(), Ordering::Release);
         let old_pair = inner.pair.take();
         if let Some(ref pair) = old_pair {
             pair.disable_wake();
@@ -318,6 +321,8 @@ impl SurfaceRuntimeCore {
             let old_app = inner.take_app();
             let old_binding = inner.host_binding.take();
             let old_direct = inner.direct_binding.take();
+        self.cached_surface_token
+            .store(nativeview_abi::SurfaceToken::NULL.to_u64(), Ordering::Release);
             drop(inner.module_attachment.take());
             inner.state.active_host_owner_tag = 0;
             inner.reset_for_app_change();
@@ -401,6 +406,8 @@ impl SurfaceRuntimeCore {
                 let old_app = inner.take_app();
                 let old_binding = inner.host_binding.take();
                 let old_direct = inner.direct_binding.take();
+        self.cached_surface_token
+            .store(nativeview_abi::SurfaceToken::NULL.to_u64(), Ordering::Release);
                 let old_attachment = inner.module_attachment.take();
                 if old_app.is_some() {
                     inner.state.active_host_owner_tag = 0;

@@ -1,0 +1,298 @@
+//! Host-side service invocation (`invoke_from_host`) for [`super::RuntimeHostRouter`].
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use nativeview_abi::{
+    DirectHostRegistry, DirectWireBridgeRegistry, HostRequestId, HostServiceId, InterfaceId,
+    NvBufferSlice, NvHostInvokeCompleteFn, NvHostStatus, SurfaceToken,
+};
+use nativeview_host_services::InvokeResult;
+
+use super::caller_slots::{
+    cancel_entry_unlocked, deliver_completion, CallerEntry, CommitOutcome, DirectBridgeCancel,
+    DirectFinish, EntryState, HostCallerGuard, HostCallerSlots, HostCompletionTarget, SyncOutBuf,
+};
+use super::events::{direct_bridge_on_done, mod_status_to_host_status, write_reply_to_out_buf};
+use super::{AcquiredBackend, HostRouterShared};
+
+unsafe fn deliver_commit_outcome(
+    outcome: CommitOutcome,
+    host_req_id: u64,
+    out_len: *mut usize,
+    out_request_id: *mut HostRequestId,
+    zero_out_len: bool,
+) -> i32 {
+    match outcome {
+        CommitOutcome::Armed => {
+            if zero_out_len && !out_len.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            if !out_request_id.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_request_id` pointer.
+                unsafe { *out_request_id = HostRequestId(host_req_id) };
+            }
+            NvHostStatus::Pending.as_i32()
+        }
+        CommitOutcome::Deferred(entry, status, payload) => {
+            if zero_out_len && !out_len.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            if !out_request_id.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_request_id` pointer.
+                unsafe { *out_request_id = HostRequestId(host_req_id) };
+            }
+            deliver_completion(entry, status.as_i32(), payload.as_slice());
+            NvHostStatus::Pending.as_i32()
+        }
+        CommitOutcome::CancelledBeforePending(entry) => {
+            if !out_len.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            cancel_entry_unlocked(entry, false);
+            NvHostStatus::Cancelled.as_i32()
+        }
+    }
+}
+
+unsafe fn finalize_pending(
+    slots: &HostCallerSlots,
+    guard: &mut HostCallerGuard<'_>,
+    host_req_id: u64,
+    out_len: *mut usize,
+    out_request_id: *mut HostRequestId,
+    zero_out_len: bool,
+) -> i32 {
+    let outcome = slots.commit_pending(host_req_id);
+    guard.disarm();
+    // SAFETY: Caller verified pointer alignment.
+    unsafe { deliver_commit_outcome(outcome, host_req_id, out_len, out_request_id, zero_out_len) }
+}
+
+/// Core implementation of host-side `invoke_host_service` on [`HostRouterShared`].
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn invoke_from_host(
+    shared: &Arc<HostRouterShared>,
+    owner_tag: u64,
+    service_id: HostServiceId,
+    method_id: u32,
+    request: NvBufferSlice,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+    out_request_id: *mut HostRequestId,
+    on_complete: Option<NvHostInvokeCompleteFn>,
+    complete_ctx: *mut c_void,
+    cached_surface_token: &AtomicU64,
+) -> i32 {
+    if (!out_len.is_null() && !out_len.is_aligned())
+        || (!out_request_id.is_null() && !out_request_id.is_aligned())
+    {
+        return NvHostStatus::InvalidArg.as_i32();
+    }
+    // SAFETY: Caller guarantees `request` is readable for `request.len` bytes when valid.
+    let Some(req_bytes) = (unsafe { request.try_as_slice() }) else {
+        if !out_len.is_null() {
+            // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+            unsafe { *out_len = 0 };
+        }
+        return NvHostStatus::InvalidArg.as_i32();
+    };
+    if !out_request_id.is_null() {
+        // SAFETY: Caller supplied a writable aligned `out_request_id` pointer.
+        unsafe { *out_request_id = HostRequestId(0) };
+    }
+    let target = on_complete.map(|cb| HostCompletionTarget {
+        cb,
+        ctx: complete_ctx,
+    });
+
+    // 1. Try installed `RuntimeHostRouter` backend (`Callbacks` or `Provider`).
+    let backend_rc = match shared.acquire_backend() {
+        AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
+        AcquiredBackend::Callbacks(slot_guard) => {
+            let cb = slot_guard.callbacks();
+            if let Some(invoke_fn) = cb.invoke {
+                let host_req_id = shared.host_caller_slots.alloc_id();
+                shared.host_caller_slots.insert(CallerEntry {
+                    request_id: host_req_id,
+                    owner_tag,
+                    state: EntryState::InInvoke {
+                        cancel_requested: false,
+                        deferred: None,
+                    },
+                    target,
+                    sync_out: None,
+                    direct_cancel: None,
+                    provider_sink: None,
+                });
+                let mut guard = HostCallerGuard::new(&shared.host_caller_slots, host_req_id);
+                // SAFETY: `slot_guard` drains cross-thread clear/replace until this call returns.
+                let rc = unsafe {
+                    invoke_fn(
+                        cb.host_ctx,
+                        service_id.raw(),
+                        method_id,
+                        host_req_id,
+                        request,
+                        out_buf,
+                        out_cap,
+                        out_len,
+                    )
+                };
+                if NvHostStatus::from_i32(rc) == NvHostStatus::Pending {
+                    // SAFETY: `out_len` and `out_request_id` checked aligned above.
+                    unsafe {
+                        finalize_pending(
+                            &shared.host_caller_slots,
+                            &mut guard,
+                            host_req_id,
+                            out_len,
+                            out_request_id,
+                            false,
+                        )
+                    }
+                } else {
+                    rc
+                }
+            } else {
+                NvHostStatus::Unsupported.as_i32()
+            }
+        }
+        AcquiredBackend::Provider(provider) => {
+            let host_req_id = shared.host_caller_slots.alloc_id();
+            shared.host_caller_slots.insert(CallerEntry {
+                request_id: host_req_id,
+                owner_tag,
+                state: EntryState::InInvoke {
+                    cancel_requested: false,
+                    deferred: None,
+                },
+                target,
+                sync_out: None,
+                direct_cancel: None,
+                provider_sink: provider.host_completion_sink().cloned(),
+            });
+            let mut guard = HostCallerGuard::new(&shared.host_caller_slots, host_req_id);
+            match provider.invoke_raw_with_id(service_id.raw(), method_id, host_req_id, req_bytes) {
+                Ok(InvokeResult::Ready(bytes)) => {
+                    drop(guard);
+                    write_reply_to_out_buf(
+                        NvHostStatus::Ok,
+                        bytes.as_slice(),
+                        out_buf,
+                        out_cap,
+                        out_len,
+                    )
+                }
+                Ok(InvokeResult::Pending { .. }) => {
+                    // SAFETY: `out_len` and `out_request_id` checked aligned above.
+                    unsafe {
+                        finalize_pending(
+                            &shared.host_caller_slots,
+                            &mut guard,
+                            host_req_id,
+                            out_len,
+                            out_request_id,
+                            true,
+                        )
+                    }
+                }
+                Err(err) => {
+                    if !out_len.is_null() {
+                        // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                        unsafe { *out_len = 0 };
+                    }
+                    err.to_status().as_i32()
+                }
+            }
+        }
+    };
+
+    if backend_rc != NvHostStatus::Unsupported.as_i32() {
+        return backend_rc;
+    }
+
+    // 2. Fallback to Direct-FFI wire bridge when registered in `DirectHostRegistry`.
+    if method_id == 0 {
+        return NvHostStatus::InvalidArg.as_i32();
+    }
+    let iface = InterfaceId(service_id.raw());
+    let Some((ops, schema_hash, keep_alive)) =
+        DirectHostRegistry::global().acquire_by_interface_id(iface)
+    else {
+        return NvHostStatus::Unsupported.as_i32();
+    };
+    if DirectWireBridgeRegistry::global().get(iface, schema_hash).is_none() {
+        return NvHostStatus::Unsupported.as_i32();
+    }
+    let router_token = shared.router_token();
+    if router_token == 0 {
+        return NvHostStatus::Cancelled.as_i32();
+    }
+    let surface_token = SurfaceToken::from_u64(cached_surface_token.load(Ordering::Acquire));
+    let host_req_id = shared.host_caller_slots.alloc_id();
+    let mut sync_buf = SyncOutBuf {
+        out_buf,
+        out_cap,
+        out_len,
+        status: NvHostStatus::InternalError.as_i32(),
+        completed: false,
+    };
+    shared.host_caller_slots.insert(CallerEntry {
+        request_id: host_req_id,
+        owner_tag,
+        state: EntryState::InInvoke {
+            cancel_requested: false,
+            deferred: None,
+        },
+        target,
+        sync_out: Some(&mut sync_buf as *mut SyncOutBuf),
+        direct_cancel: Some(DirectBridgeCancel {
+            interface_id: iface,
+            schema_hash,
+            ops,
+            surface: surface_token,
+            _keep_alive: keep_alive,
+        }),
+        provider_sink: None,
+    });
+    let mut guard = HostCallerGuard::new(&shared.host_caller_slots, host_req_id);
+    // SAFETY: `ops` is pinned by `CallerEntry::direct_cancel._keep_alive` until completion,
+    // cancellation, or `HostCallerGuard::drop` on unwind; `router_token` is a generational handle.
+    let start_rc = unsafe {
+        DirectWireBridgeRegistry::global().invoke_with_call_id(
+            host_req_id,
+            iface,
+            schema_hash,
+            ops,
+            surface_token,
+            method_id,
+            req_bytes,
+            direct_bridge_on_done,
+            std::ptr::without_provenance_mut(router_token),
+        )
+    };
+    let finish = shared
+        .host_caller_slots
+        .finish_direct_invoke(host_req_id, &sync_buf, start_rc);
+    guard.disarm();
+    match finish {
+        DirectFinish::Sync(status) => status,
+        DirectFinish::Failed => {
+            if !out_len.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            mod_status_to_host_status(start_rc).as_i32()
+        }
+        DirectFinish::Pending(outcome) => {
+            // SAFETY: `out_len` and `out_request_id` checked aligned above.
+            unsafe { deliver_commit_outcome(outcome, host_req_id, out_len, out_request_id, true) }
+        }
+    }
+}

@@ -23,8 +23,6 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nativeview_abi_macros::{NvAbi, ReprEnum};
 
-use crate::ffi::NvBufferSlice;
-use crate::host::{HostRequestId, HostServiceId};
 use crate::id::NodeId;
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiAliasDescriptor,
@@ -33,7 +31,6 @@ use crate::schema::{
     NvAliasSchema, NvEnumSchema,
     NvStructSchema, NvVtableSchema,
 };
-use crate::value::NvStrSlice;
 
 pub use compositor_anim::{
     NvAnimKeyframe, NvCompositorAnimCaps, NvCompositorAnimation, NV_ANIM_KEYFRAME_SIZE,
@@ -97,7 +94,9 @@ pub use paragraph::{
     ParagraphRunIndex, TextRunFlags,
 };
 pub use tick::*;
-pub use vtable::{NvRuntimeApi, NvRuntimeGetInterfaceFn};
+pub use vtable::{
+    NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvRuntimeApi, NvRuntimeGetInterfaceFn,
+};
 pub use wm::{
     NvWmEvent, NvWmOpenDesc, NvWmRect, NvWmStatus, NvWmToggleDebounce,
     NV_WM_ANCHOR_NONE, NV_WM_ANCHOR_SCREEN_RECT, NV_WM_ANCHOR_STATUS_ITEM,
@@ -270,27 +269,6 @@ nativeview_abi_macros::abi_callbacks! {
     /// Intrinsic-size-invalidated callback; owner thread, invoked outside internal locks after
     /// layout-affecting commits.
     pub type NvRuntimeIntrinsicSizeInvalidatedFn = unsafe extern "C" fn(ctx: *mut c_void);
-
-    /// Asynchronous completion callback for host-side `invoke_host_service` calls; may fire on
-    /// any thread (including inline before `invoke_host_service` returns) at most once.
-    /// `payload` is borrowed only for the duration of this callback.
-    pub type NvHostInvokeCompleteFn = unsafe extern "C" fn(
-        ctx: *mut c_void,
-        request_id: HostRequestId,
-        status: i32,
-        payload: NvBufferSlice,
-    );
-
-    /// Host-side event observer callback installed via `set_host_event_callback`; may fire on
-    /// any thread for `push_host_event` and `DirectEventHub` events. `payload` is borrowed only
-    /// for the duration of this callback.
-    pub type NvHostEventCallbackFn = unsafe extern "C" fn(
-        ctx: *mut c_void,
-        service_id: HostServiceId,
-        event_id: u32,
-        flags: u32,
-        payload: NvBufferSlice,
-    );
 }
 
 
@@ -563,17 +541,6 @@ const _: () = {
     assert!(align_of::<NvScrollOffset>() == 4);
     assert!(size_of::<NvNodeRow>() == NV_NODE_ROW_SIZE);
     assert!(align_of::<NvNodeRow>() == 4);
-    assert!(size_of::<NvFontSetting>() == NV_FONT_SETTING_SIZE);
-    assert!(align_of::<NvFontSetting>() == 4);
-    assert!(size_of::<NvTextRun>() == NV_TEXT_RUN_SIZE);
-    assert!(align_of::<NvTextRun>() == 4);
-    assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
-    assert!(align_of::<NvParagraphSpan>() == 4);
-    assert!(offset_of!(NvTextParagraphView, text) == 16);
-    assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + size_of::<NvStrSlice>());
-    assert!(offset_of!(NvTextParagraphView, runs) == 16 + 2 * size_of::<NvStrSlice>());
-    assert!(offset_of!(NvTextParagraphView, font_settings) == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>());
-    assert!(size_of::<NvTextParagraphView>() == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>() + size_of::<*const NvFontSetting>() + 8);
     assert!(size_of::<NvOverlayItem>() == NV_OVERLAY_ITEM_SIZE);
     assert!(size_of::<NvSceneFact>() == 24);
     assert!(size_of::<NvRuntimeConfig>() == 24);
@@ -596,6 +563,7 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
 
 concat_abi_slices!(RUNTIME_CALLBACKS: [AbiCallbackDescriptor] = [
     RUNTIME_HOOK_CALLBACKS,
+    vtable::RUNTIME_HOST_CALLBACKS,
     leaf_measure::LEAF_MEASURE_CALLBACKS,
     tick::TICK_HOOK_CALLBACKS,
     vtable::RUNTIME_ENTRY_CALLBACKS,

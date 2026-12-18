@@ -422,9 +422,6 @@ impl SurfaceRuntime {
         if self.check_not_poisoned().is_err() {
             return NvHostStatus::Cancelled.as_i32();
         }
-        let surface_token = self
-            .direct_surface_token()
-            .unwrap_or(nativeview_abi::SurfaceToken::NULL);
         // SAFETY: Forwarded caller contract.
         unsafe {
             self.core.host_router.invoke_from_host(
@@ -438,7 +435,7 @@ impl SurfaceRuntime {
                 out_request_id,
                 on_complete,
                 complete_ctx,
-                surface_token,
+                &self.core.cached_surface_token,
             )
         }
     }

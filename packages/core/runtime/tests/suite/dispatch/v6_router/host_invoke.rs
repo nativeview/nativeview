@@ -470,3 +470,295 @@ fn host_event_observer_receives_push_and_direct_events_and_drains_on_clear() {
         ]
     );
 }
+
+#[test]
+fn provider_async_completion_via_handler_sink_reaches_host_caller() {
+    use nativeview_host_services::{
+        CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ServiceError,
+    };
+
+    const SVC_ASYNC: u32 = 0x5201;
+    struct RealAsyncHandler {
+        inline_complete: bool,
+    }
+    impl HostServiceHandler for RealAsyncHandler {
+        fn service_id(&self) -> u32 {
+            SVC_ASYNC
+        }
+        fn handle(
+            &self,
+            method_id: u32,
+            request_id: u64,
+            request: &[u8],
+            done: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            let payload = request.to_vec();
+            let sink = done.clone();
+            if self.inline_complete || method_id == 2 {
+                assert!(sink.complete_ok(request_id, payload));
+                return Ok(HandlerReply::Pending);
+            }
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                let _ = sink.complete_ok(request_id, payload);
+            });
+            Ok(HandlerReply::Pending)
+        }
+    }
+
+    let reg = Arc::new(HostServiceRegistry::new());
+    reg.register(RealAsyncHandler { inline_complete: false });
+    let mut rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(21)).build();
+    rt.set_host_provider(Some(reg.clone())).expect("set provider");
+
+    let log = Box::new(CompletionLog::default());
+    let log_ptr = (&*log as *const CompletionLog).cast_mut().cast::<c_void>();
+    let mut out = [0u8; 32];
+    let mut out_len = 0usize;
+    let mut req_id = HostRequestId(0);
+
+    // 1. Background-thread completion via `done.complete_ok(...)` reaches host caller.
+    let rc = unsafe {
+        rt.invoke_host_service(
+            1,
+            HostServiceId(SVC_ASYNC),
+            1,
+            NvBufferSlice::from_slice(b"bg-async-ok"),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id,
+            Some(log_completion),
+            log_ptr,
+        )
+    };
+    assert_eq!(rc, NvHostStatus::Pending.as_i32());
+    assert_ne!(req_id.raw(), 0);
+    for _ in 0..200 {
+        if !log.entries.lock().unwrap().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(
+        *log.entries.lock().unwrap(),
+        vec![(req_id.raw(), NvHostStatus::Ok.as_i32(), b"bg-async-ok".to_vec())]
+    );
+
+    // 2. Inline completion inside `handle` before returning `Pending` still delivers once.
+    let mut req_id2 = HostRequestId(0);
+    let rc2 = unsafe {
+        rt.invoke_host_service(
+            1,
+            HostServiceId(SVC_ASYNC),
+            2,
+            NvBufferSlice::from_slice(b"inline-async"),
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            &mut req_id2,
+            Some(log_completion),
+            log_ptr,
+        )
+    };
+    assert_eq!(rc2, NvHostStatus::Pending.as_i32());
+    assert_eq!(
+        log.entries.lock().unwrap()[1],
+        (req_id2.raw(), NvHostStatus::Ok.as_i32(), b"inline-async".to_vec())
+    );
+}
+
+#[test]
+fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use nativeview_abi::{DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, InterfaceId, NvModStatus};
+
+    // 1. Stress concurrent `cancel_host_request(owner_tag, 0)` while sync calls execute.
+    static CALLBACK_FIRED: AtomicUsize = AtomicUsize::new(0);
+    CALLBACK_FIRED.store(0, Ordering::SeqCst);
+    unsafe extern "C" fn sync_cb(
+        _: *mut c_void,
+        _: u32,
+        _: u32,
+        _: u64,
+        req: NvBufferSlice,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
+    ) -> i32 {
+        std::thread::yield_now();
+        let bytes = unsafe { req.try_as_slice().unwrap_or(&[]) };
+        if !out_len.is_null() {
+            unsafe { *out_len = bytes.len() };
+        }
+        if bytes.len() > out_cap {
+            return NvHostStatus::BufferTooSmall.as_i32();
+        }
+        if !bytes.is_empty() {
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len()) };
+        }
+        NvHostStatus::Ok.as_i32()
+    }
+    unsafe extern "C" fn must_not_fire(_: *mut c_void, _: HostRequestId, _: i32, _: NvBufferSlice) {
+        CALLBACK_FIRED.fetch_add(1, Ordering::SeqCst);
+    }
+
+    let mut rt = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(22)).build();
+    rt.set_host_callbacks(Some(nativeview_abi::NvHostCallbacks {
+        host_ctx: std::ptr::null_mut(),
+        invoke: Some(sync_cb),
+        channel_publish: None,
+    }))
+    .expect("set callbacks");
+    let rt = Arc::new(rt);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let rt_c = Arc::clone(&rt);
+    let canceller = std::thread::spawn(move || {
+        while !stop_c.load(Ordering::Relaxed) {
+            let _ = rt_c.cancel_host_request(77, HostRequestId(0));
+            std::thread::yield_now();
+        }
+    });
+    let mut out = [0u8; 16];
+    let mut out_len = 0usize;
+    let mut req_id = HostRequestId(0);
+    for _ in 0..400 {
+        let rc = unsafe {
+            rt.invoke_host_service(
+                77,
+                HostServiceId(0x5202),
+                1,
+                NvBufferSlice::from_slice(b"sync"),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+                &mut req_id,
+                Some(must_not_fire),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, NvHostStatus::Ok.as_i32());
+        assert_eq!(&out[..out_len], b"sync");
+    }
+    stop.store(true, Ordering::Relaxed);
+    canceller.join().expect("join");
+    assert_eq!(CALLBACK_FIRED.load(Ordering::SeqCst), 0, "on_complete must never fire on sync return");
+
+    // 2. Misaligned out_len / out_request_id rejected cleanly.
+    let unaligned_buf = [0u8; 32];
+    let bad_len = unsafe { unaligned_buf.as_ptr().add(1).cast_mut().cast::<usize>() };
+    let rc_bad = unsafe {
+        rt.invoke_host_service(
+            77,
+            HostServiceId(0x5202),
+            1,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            bad_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc_bad, NvHostStatus::InvalidArg.as_i32());
+
+    // 3. Panic inside HostServiceHandler unwinds cleanly and removes CallerEntry;
+    //    sync failure in DirectWireBridge also removes CallerEntry & releases HostOpsKeepAlive.
+    use nativeview_host_services::{
+        CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ServiceError,
+    };
+    const SVC_PANIC_H: u32 = 0x5204;
+    struct PanickingHandler;
+    impl HostServiceHandler for PanickingHandler {
+        fn service_id(&self) -> u32 {
+            SVC_PANIC_H
+        }
+        fn handle(
+            &self,
+            _: u32,
+            _: u64,
+            _: &[u8],
+            _: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            panic!("simulated provider handler panic");
+        }
+    }
+    let reg_panic = Arc::new(HostServiceRegistry::new());
+    reg_panic.register(PanickingHandler);
+    let mut rt_p = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(23)).build();
+    rt_p.set_host_provider(Some(reg_panic)).expect("set provider");
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        rt_p.invoke_host_service(
+            88,
+            HostServiceId(SVC_PANIC_H),
+            1,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    }));
+    assert!(caught.is_err());
+
+    const SVC_FAIL_BRIDGE: u32 = 0x5203;
+    const SCHEMA_FAIL: u64 = 0x5203_ABCD_0001;
+    static FAIL_OPS: DirectOpsHeader = DirectOpsHeader {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<DirectOpsHeader>() as u32,
+        interface_id: InterfaceId(SVC_FAIL_BRIDGE),
+        reserved: 0,
+        schema_hash: SCHEMA_FAIL,
+    };
+    unsafe extern "C" fn failing_bridge(
+        _: *const c_void,
+        _: SurfaceToken,
+        _: u64,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: NvAsyncBytesDone,
+        _: *mut c_void,
+    ) -> i32 {
+        NvModStatus::InvalidArg.as_i32()
+    }
+    let iface = InterfaceId(SVC_FAIL_BRIDGE);
+    unsafe {
+        assert_eq!(
+            DirectHostRegistry::global().register(
+                iface,
+                SCHEMA_FAIL,
+                (&raw const FAIL_OPS).cast(),
+                std::mem::size_of::<DirectOpsHeader>(),
+            ),
+            NvModStatus::Ok
+        );
+        DirectWireBridgeRegistry::global().register_wire_bridge(iface, SCHEMA_FAIL, failing_bridge);
+    }
+    let rt_fail = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(24)).build();
+    let rc_fail = unsafe {
+        rt_fail.invoke_host_service(
+            88,
+            HostServiceId(SVC_FAIL_BRIDGE),
+            1,
+            NvBufferSlice::EMPTY,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc_fail, NvHostStatus::InvalidArg.as_i32());
+    assert!(DirectHostRegistry::global().unregister_and_wait(
+        iface,
+        SCHEMA_FAIL,
+        (&raw const FAIL_OPS).cast(),
+    ));
+}

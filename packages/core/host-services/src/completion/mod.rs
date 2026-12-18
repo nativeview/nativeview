@@ -19,6 +19,7 @@ use crate::error::ServiceError;
 use crate::provider::{
     next_host_request_id, HostChannelEvent, HostEvent, HostPushEvent, ResponseBuf,
 };
+pub use state::DirectCompleteFn;
 use state::{
     CompletionSinkState, PendingMeta, QueuedRecord, ReadyWakeFn, INLINE_IN_FLIGHT_SLOTS,
 };
@@ -99,6 +100,35 @@ impl CompletionSink {
     pub fn set_on_ready(&self, callback: Option<ReadyWakeFn>) {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.on_ready = callback;
+    }
+
+    /// Registers a direct completion interceptor (used by `RuntimeHostRouter` to deliver
+    /// host-caller async `Provider` completions without queueing into the app batch) and returns
+    /// its removal token.
+    pub fn add_direct_completer(&self, callback: DirectCompleteFn) -> u64 {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = st.next_completer_id;
+        st.next_completer_id = st.next_completer_id.wrapping_add(1).max(1);
+        if st.first_completer.is_none() {
+            st.first_completer = Some((id, callback));
+        } else {
+            st.extra_completers.push((id, callback));
+        }
+        id
+    }
+
+    /// Removes a previously registered direct completion interceptor by token.
+    pub fn remove_direct_completer(&self, token: u64) {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if st.first_completer.as_ref().is_some_and(|(id, _)| *id == token) {
+            st.first_completer = if st.extra_completers.is_empty() {
+                None
+            } else {
+                Some(st.extra_completers.swap_remove(0))
+            };
+        } else {
+            st.extra_completers.retain(|(id, _)| *id != token);
+        }
     }
 
     /// Registers an in-flight request before invoking a [`crate::HostServiceHandler`].
@@ -189,7 +219,7 @@ impl CompletionSink {
 
     /// Resolves an in-flight `request_id` with `(status, payload)` **at most once**.
     pub fn complete(&self, request_id: u64, status: NvHostStatus, payload: Vec<u8>) -> bool {
-        let wake = {
+        let (meta, final_status, final_payload, first, extras) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(meta) = st.remove_in_flight(request_id) else {
                 return false;
@@ -200,6 +230,43 @@ impl CompletionSink {
             } else {
                 (status, payload)
             };
+            let first = st.first_completer.as_ref().map(|(_, cb)| Arc::clone(cb));
+            let extras: Vec<DirectCompleteFn> = if st.extra_completers.is_empty() {
+                Vec::new()
+            } else {
+                st.extra_completers
+                    .iter()
+                    .map(|(_, cb)| Arc::clone(cb))
+                    .collect()
+            };
+            if first.is_none() && extras.is_empty() {
+                st.push_record_bounded(QueuedRecord::response(
+                    request_id,
+                    meta,
+                    final_status,
+                    final_payload,
+                ));
+                let wake = st.on_ready.clone();
+                drop(st);
+                if let Some(cb) = wake {
+                    cb();
+                }
+                return true;
+            }
+            (meta, final_status, final_payload, first, extras)
+        };
+        if let Some(cb) = first
+            && cb(request_id, final_status, final_payload.as_slice())
+        {
+            return true;
+        }
+        for cb in extras {
+            if cb(request_id, final_status, final_payload.as_slice()) {
+                return true;
+            }
+        }
+        let wake = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.push_record_bounded(QueuedRecord::response(
                 request_id,
                 meta,

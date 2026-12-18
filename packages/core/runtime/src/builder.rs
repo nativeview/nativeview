@@ -459,6 +459,11 @@ impl RuntimeBuilder {
                 poisoned: AtomicBool::new(false),
                 destroyed: AtomicBool::new(false),
                 owner_torn_down: AtomicBool::new(false),
+                cached_surface_token: std::sync::atomic::AtomicU64::new(
+                    direct_binding
+                        .as_ref()
+                        .map_or(nativeview_abi::SurfaceToken::NULL.to_u64(), |b| b.token().to_u64()),
+                ),
                 inner: UnsafeCell::new(RuntimeInner {
                 app,
                 app_tick_hooks: Vec::new(),
