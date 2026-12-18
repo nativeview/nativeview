@@ -20,15 +20,12 @@ default = []
 hydrate = ["nativeview-backend-web/hydrate"]
 # Server/client SSR rendering (`SsrOutput`, `SsrRenderResult`).
 ssr = ["nativeview-backend-web/ssr"]
-# Convert browser-computed solid colors for diagnostic clients.
-computed-style = ["dep:nativeview-style-syntax"]
 # Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.
 dev = [
     "hydrate",
     "ssr",
     "nativeview-app/hot-reload",
     "nativeview-store/devtools",
-    "computed-style",
     "nativeview-engine/devtools",
     "nativeview-view/devtools",
 ]
@@ -53,7 +50,6 @@ nativeview-wire-core = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
-nativeview-style-syntax = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "NodeList", "Performance", "ResizeObserver", "Screen", "Storage", "VisibilityState", "VisualViewport", "WebSocket", "Window", "console"] }
 
