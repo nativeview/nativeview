@@ -389,6 +389,25 @@ fn host_policy_rejects_copies() {
         "drifted MAX_* bound copies are still caught"
     );
 
+    assert!(
+        hits("const size_t padded_words = (text.size() + 3u) / 4u;\n").is_empty(),
+        "the `+ 3) / 4` word round-up is no copy of a policy valued `3`"
+    );
+    assert!(
+        hits("if (bytes.length < headerWords * 4 || (bytes.length & 3) != 0) return null;\n").is_empty(),
+        "the `& 3` alignment mask is no copy of a policy valued `3`"
+    );
+    assert_eq!(
+        hits("let spansHeaderWords = 3\n"),
+        [("TEXT_INPUT_SPANS_HEADER_WORDS", 1)],
+        "a plain `3` named after the policy is still a copy"
+    );
+    assert_eq!(
+        hits("if words.count < textInputSpansHeaderWords + 3 { return nil }\n"),
+        [("TEXT_INPUT_SPANS_HEADER_WORDS", 1)],
+        "an additive `3` outside the round-up idiom is still a value copy"
+    );
+
     let copied = stripped("packages/packs/standard-flutter/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
     let v = check_policy_constants(POLICIES, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant in a pack must fail: {:?}", reasons(&v));

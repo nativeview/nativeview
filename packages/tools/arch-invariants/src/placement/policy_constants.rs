@@ -109,12 +109,32 @@ fn lex_line(line: &str) -> (Vec<&str>, Vec<u64>) {
                 Some(h) => u64::from_str_radix(&h.chars().take_while(char::is_ascii_hexdigit).collect::<String>(), 16).ok(),
                 None => digits.parse().ok(),
             };
-            ints.extend(value);
+            ints.extend(value.filter(|&v| !is_alignment_idiom(line, start, i, v)));
         } else {
             i += 1;
         }
     }
     (idents, ints)
+}
+
+/// Whether the literal `value` at `line[start..end]` is the low-bit mask of a power-of-two
+/// alignment rather than a quantity: the operand of a bitwise `& 3` / `& 0xFF` (not `&&`), or the
+/// `+ 3) / 4` of a round-up division. A word-padding idiom such as `(len + 3) / 4` or
+/// `(bytes.length & 3) != 0` never copies a policy whose value happens to be `3`.
+fn is_alignment_idiom(line: &str, start: usize, end: usize, value: u64) -> bool {
+    let Some(unit) = value.checked_add(1).filter(|u| u.is_power_of_two() && *u >= 2) else {
+        return false;
+    };
+    let before = line[..start].trim_end();
+    let masked = before.ends_with('&') && !before.ends_with("&&");
+    let after = line[end..].trim_start();
+    let rounded = before.ends_with('+')
+        && after.strip_prefix(')').map(str::trim_start).and_then(|a| a.strip_prefix('/')).is_some_and(|a| {
+            let a = a.trim_start();
+            let digits: String = a.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().is_ok_and(|d| d == unit)
+        });
+    masked || rounded
 }
 
 /// A declaration split at its first plain `=` or `:` into (declared name, right side).
