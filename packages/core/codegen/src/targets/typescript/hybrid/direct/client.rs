@@ -574,39 +574,20 @@ fn emit_ts_client_event(
     let ename = &ev.camel_name;
     let ev_struct = &ev.event_struct_name;
     let sig = format!("{ename}(signal?: AbortSignal): AsyncIterable<{ev_struct}>");
-
     write_sdk_block_doc(out, "  ", ev.spec.doc.as_deref(), "typescript");
     writeln!(out, "  async *{sig} {{");
-    api.push_member(
-        client,
-        ename,
-        GeneratedApiKind::Event,
-        sig,
-        ev.spec.doc.as_deref(),
-    );
+    api.push_member(client, ename, GeneratedApiKind::Event, sig, ev.spec.doc.as_deref());
     let kebab = to_snake_case(&model.module.name).replace('_', "-");
     if model.is_rust_impl {
-        writeln!(
-            out,
-            "    const _t = this._transport ?? this._wasmHost ?? (this._useRegistryEvents ? _nv.NvServiceRegistry.eventTransport({client}.SERVICE_ID) : null);"
-        );
+        writeln!(out, "    const _t = this._transport ?? this._wasmHost ?? (this._useRegistryEvents ? _nv.NvServiceRegistry.eventTransport({client}.SERVICE_ID) : null);");
     } else {
-        writeln!(
-            out,
-            "    const _t = this._transport ?? (this._useRegistryEvents ? _nv.NvServiceRegistry.eventTransport({client}.SERVICE_ID) : null);"
-        );
+        writeln!(out, "    const _t = this._transport ?? (this._useRegistryEvents ? _nv.NvServiceRegistry.eventTransport({client}.SERVICE_ID) : null);");
     }
     writeln!(out, "    if (!_t) {{");
     if model.has_in_process_host {
-        writeln!(
-            out,
-            "      const _msg = this._host ? '{pascal} events are not available: no event source or Native View runtime attached.' : '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.';"
-        );
+        writeln!(out, "      const _msg = this._host ? '{pascal} events are not available: no event source or Native View runtime attached.' : '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.';");
     } else {
-        writeln!(
-            out,
-            "      const _msg = '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.';"
-        );
+        writeln!(out, "      const _msg = '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.';");
     }
     writeln!(out, "      throw new _nv.DirectError(_nv.ModStatus.Unsupported, _msg);");
     writeln!(out, "    }}");
@@ -618,46 +599,31 @@ fn emit_ts_client_event(
             writeln!(out, "      yield {{}};");
         }
         WirePayloadShape::RawStr => {
-            let f = ts_param_ident(&ev.spec.params[0].name);
             writeln!(out, "      let _ev: {ev_struct};");
-            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeRawStr(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      try {{ _ev = {{ {}: _nv.decodeRawStr(_item.payload) }}; }} catch {{ continue; }}", ts_param_ident(&ev.spec.params[0].name));
             writeln!(out, "      yield _ev;");
         }
-        WirePayloadShape::RawBytes => {
-            let f = ts_param_ident(&ev.spec.params[0].name);
-            writeln!(out, "      yield {{ {f}: _item.payload }};");
-        }
+        WirePayloadShape::RawBytes => writeln!(out, "      yield {{ {}: _item.payload }};", ts_param_ident(&ev.spec.params[0].name)),
         WirePayloadShape::OptRawStr => {
-            let f = ts_param_ident(&ev.spec.params[0].name);
             writeln!(out, "      let _ev: {ev_struct};");
-            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeOptRawStr(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      try {{ _ev = {{ {}: _nv.decodeOptRawStr(_item.payload) }}; }} catch {{ continue; }}", ts_param_ident(&ev.spec.params[0].name));
             writeln!(out, "      yield _ev;");
         }
         WirePayloadShape::OptRawBytes => {
-            let f = ts_param_ident(&ev.spec.params[0].name);
             writeln!(out, "      let _ev: {ev_struct};");
-            writeln!(out, "      try {{ _ev = {{ {f}: _nv.decodeOptRawBytes(_item.payload) }}; }} catch {{ continue; }}");
+            writeln!(out, "      try {{ _ev = {{ {}: _nv.decodeOptRawBytes(_item.payload) }}; }} catch {{ continue; }}", ts_param_ident(&ev.spec.params[0].name));
             writeln!(out, "      yield _ev;");
         }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
+        WirePayloadShape::FixedScalar(_) | WirePayloadShape::FixedStruct { .. } | WirePayloadShape::Positional => {
             writeln!(out, "      let _ev: {ev_struct};");
             writeln!(out, "      try {{");
             writeln!(out, "        const _r = new _nv.WireReader(_item.payload);");
             for (idx, p) in ev.spec.params.iter().enumerate() {
-                let ty = ts_type(&p.ty, imports);
-                writeln!(out, "        let _ef{idx}!: {ty};");
+                writeln!(out, "        let _ef{idx}!: {};", ts_type(&p.ty, imports));
                 emit_ts_wire_read(out, imports, "        ", "_r", &format!("_ef{idx}"), &p.ty, spec);
             }
             writeln!(out, "        _r.requireEnd();");
-            let fields: Vec<String> = ev
-                .spec
-                .params
-                .iter()
-                .enumerate()
-                .map(|(idx, p)| format!("{}: _ef{idx}", ts_param_ident(&p.name)))
-                .collect();
+            let fields: Vec<String> = ev.spec.params.iter().enumerate().map(|(idx, p)| format!("{}: _ef{idx}", ts_param_ident(&p.name))).collect();
             writeln!(out, "        _ev = {{ {} }};", fields.join(", "));
             writeln!(out, "      }} catch {{ continue; }}");
             writeln!(out, "      yield _ev;");

@@ -95,6 +95,7 @@ const fn host_status_name(s: NvHostStatus) -> &'static str {
         NvHostStatus::Cancelled => "Cancelled",
         NvHostStatus::IoError => "IoError",
         NvHostStatus::InternalError => "InternalError",
+        NvHostStatus::SchemaMismatch => "SchemaMismatch",
     }
 }
 

@@ -578,34 +578,14 @@ fn emit_swift_reply_decode(
     }
 }
 
-fn emit_swift_client_event(
-    out: &mut CodeWriter,
-    api: &mut GeneratedApi,
-    model: &DirectClientModel<'_>,
-    ev: &DirectClientEvent<'_>,
-    _spec: &HybridFileSpec,
-) {
-    let pascal = &model.pascal;
-    let client = &model.client_name;
-    let ev_prop = swift_ident(&ev.camel_name);
-    let ev_struct = &ev.event_struct_name;
+fn emit_swift_client_event(out: &mut CodeWriter, api: &mut GeneratedApi, model: &DirectClientModel<'_>, ev: &DirectClientEvent<'_>, _spec: &HybridFileSpec) {
+    let (pascal, client, ev_prop, ev_struct) = (&model.pascal, &model.client_name, swift_ident(&ev.camel_name), &ev.event_struct_name);
     let ev_const = format!("{pascal}DirectConstants.event{}", to_pascal_case(&ev.spec.name));
     let sig = format!("public var {ev_prop}: AsyncThrowingStream<{ev_struct}, Error>");
-    let pkg_name = if model.is_rust_impl {
-        format!("NativeView{pascal}Direct")
-    } else {
-        format!("NativeView{pascal}Apple")
-    };
-
+    let pkg_name = if model.is_rust_impl { format!("NativeView{pascal}Direct") } else { format!("NativeView{pascal}Apple") };
     write_sdk_triple_slash_doc(out, "    ", ev.spec.doc.as_deref(), "swift");
     writeln!(out, "    {sig} {{");
-    api.push_member(
-        client,
-        &ev.camel_name,
-        GeneratedApiKind::Event,
-        sig,
-        ev.spec.doc.as_deref(),
-    );
+    api.push_member(client, &ev.camel_name, GeneratedApiKind::Event, sig, ev.spec.doc.as_deref());
     writeln!(out, "        guard let _router = _eventTransport ?? (_useRegistryEvents ? NvServiceRegistry.shared.eventTransport(for: {pascal}DirectConstants.serviceId) : nil) else {{");
     writeln!(out, "            let _msg: String");
     writeln!(out, "            if case .unconfigured = _transport {{");
@@ -632,28 +612,12 @@ fn emit_swift_client_event(
 fn emit_swift_event_decode(out: &mut CodeWriter, ind: &str, ev: &DirectClientEvent<'_>) {
     let ev_struct = &ev.event_struct_name;
     match &ev.wire_shape {
-        WirePayloadShape::Empty => {
-            writeln!(out, "{ind}if _item.payload.isEmpty {{ _cont.yield({ev_struct}()) }}");
-        }
-        WirePayloadShape::RawStr => {
-            let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}if let _s = try? nvDecodeRawStr(_item.payload) {{ _cont.yield({ev_struct}({field}: _s)) }}");
-        }
-        WirePayloadShape::RawBytes => {
-            let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}_cont.yield({ev_struct}({field}: _item.payload))");
-        }
-        WirePayloadShape::OptRawStr => {
-            let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}if let _s = try? nvDecodeOptRawStr(_item.payload) {{ _cont.yield({ev_struct}({field}: _s)) }}");
-        }
-        WirePayloadShape::OptRawBytes => {
-            let field = swift_label(&ev.spec.params[0].name);
-            writeln!(out, "{ind}if let _b = try? nvDecodeOptRawBytes(_item.payload) {{ _cont.yield({ev_struct}({field}: _b)) }}");
-        }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
+        WirePayloadShape::Empty => writeln!(out, "{ind}if _item.payload.isEmpty {{ _cont.yield({ev_struct}()) }}"),
+        WirePayloadShape::RawStr => writeln!(out, "{ind}if let _s = try? nvDecodeRawStr(_item.payload) {{ _cont.yield({ev_struct}({}: _s)) }}", swift_label(&ev.spec.params[0].name)),
+        WirePayloadShape::RawBytes => writeln!(out, "{ind}_cont.yield({ev_struct}({}: _item.payload))", swift_label(&ev.spec.params[0].name)),
+        WirePayloadShape::OptRawStr => writeln!(out, "{ind}if let _s = try? nvDecodeOptRawStr(_item.payload) {{ _cont.yield({ev_struct}({}: _s)) }}", swift_label(&ev.spec.params[0].name)),
+        WirePayloadShape::OptRawBytes => writeln!(out, "{ind}if let _b = try? nvDecodeOptRawBytes(_item.payload) {{ _cont.yield({ev_struct}({}: _b)) }}", swift_label(&ev.spec.params[0].name)),
+        WirePayloadShape::FixedScalar(_) | WirePayloadShape::FixedStruct { .. } | WirePayloadShape::Positional => {
             writeln!(out, "{ind}var _r = WireReader(_item.payload)");
             writeln!(out, "{ind}if let _v = try? {ev_struct}.decodeWire(from: &_r), (try? _r.requireEnd()) != nil {{ _cont.yield(_v) }}");
         }

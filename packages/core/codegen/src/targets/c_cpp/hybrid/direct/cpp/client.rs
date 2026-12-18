@@ -595,31 +595,14 @@ fn emit_cpp_reply_decode(
     }
 }
 
-fn emit_cpp_client_event(
-    out: &mut CodeWriter,
-    api: &mut GeneratedApi,
-    model: &DirectClientModel<'_>,
-    ev: &DirectClientEvent<'_>,
-) {
-    let pascal = &model.pascal;
-    let snake = to_snake_case(&model.module.name);
-    let client = &model.client_name;
-    let fn_name = format!("on_{}", ev.snake_name);
-    let ev_struct = &ev.event_struct_name;
+fn emit_cpp_client_event(out: &mut CodeWriter, api: &mut GeneratedApi, model: &DirectClientModel<'_>, ev: &DirectClientEvent<'_>) {
+    let (pascal, snake, client) = (&model.pascal, to_snake_case(&model.module.name), &model.client_name);
+    let (fn_name, ev_struct) = (format!("on_{}", ev.snake_name), &ev.event_struct_name);
     let ev_const = mod_event_id_const(&model.module.name, &ev.spec.name);
-    let sig = format!(
-        "[[nodiscard]] nv::host::Expected<nv::host::EventSubscription, DirectError> {fn_name}(std::function<void(const {ev_struct}&)> on_event) const"
-    );
-
+    let sig = format!("[[nodiscard]] nv::host::Expected<nv::host::EventSubscription, DirectError> {fn_name}(std::function<void(const {ev_struct}&)> on_event) const");
     write_sdk_triple_slash_doc(out, "  ", ev.spec.doc.as_deref(), "cpp");
     writeln!(out, "  {sig} {{");
-    api.push_member(
-        client,
-        &fn_name,
-        GeneratedApiKind::Event,
-        sig,
-        ev.spec.doc.as_deref(),
-    );
+    api.push_member(client, &fn_name, GeneratedApiKind::Event, sig, ev.spec.doc.as_deref());
     writeln!(out, "    if (!on_event) return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_INVALID_ARG, \"event callback must not be empty\"));");
     writeln!(out, "    auto _tx = transport_ ? transport_ : (use_registry_events_ ? nv::host::ServiceRegistry::event_transport(kServiceId) : nullptr);");
     writeln!(out, "    if (!_tx) {{");
@@ -628,10 +611,7 @@ fn emit_cpp_client_event(
     }
     writeln!(out, "      return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, \"{pascal} is not available: link the nv::{snake} target or attach a Native View runtime.\"));");
     writeln!(out, "    }}");
-    writeln!(
-        out,
-        "    return _tx->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, std::span<const uint8_t> _payload) {{"
-    );
+    writeln!(out, "    return _tx->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, std::span<const uint8_t> _payload) {{");
     writeln!(out, "      if (_eid != {ev_const}) return;");
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
@@ -639,24 +619,18 @@ fn emit_cpp_client_event(
             writeln!(out, "      {ev_struct} _v{{}}; cb(_v);");
         }
         WirePayloadShape::RawStr => {
-            let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_raw_str(_payload, _v.{f})) cb(_v);");
+            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_raw_str(_payload, _v.{})) cb(_v);", cpp_ident(&ev.spec.params[0].name));
         }
         WirePayloadShape::RawBytes => {
-            let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}}; _v.{f}.assign(_payload.begin(), _payload.end()); cb(_v);");
+            writeln!(out, "      {ev_struct} _v{{}}; _v.{0}.assign(_payload.begin(), _payload.end()); cb(_v);", cpp_ident(&ev.spec.params[0].name));
         }
         WirePayloadShape::OptRawStr => {
-            let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_opt_raw_str(_payload, _v.{f})) cb(_v);");
+            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_opt_raw_str(_payload, _v.{})) cb(_v);", cpp_ident(&ev.spec.params[0].name));
         }
         WirePayloadShape::OptRawBytes => {
-            let f = cpp_ident(&ev.spec.params[0].name);
-            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_opt_raw_bytes(_payload, _v.{f})) cb(_v);");
+            writeln!(out, "      {ev_struct} _v{{}}; if (nv::host::decode_opt_raw_bytes(_payload, _v.{})) cb(_v);", cpp_ident(&ev.spec.params[0].name));
         }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
+        WirePayloadShape::FixedScalar(_) | WirePayloadShape::FixedStruct { .. } | WirePayloadShape::Positional => {
             writeln!(out, "      WireReader _r(_payload);");
             writeln!(out, "      auto _v = {ev_struct}::decode_wire(_r);");
             writeln!(out, "      if (_r.ok() && _r.require_end()) cb(_v);");

@@ -583,35 +583,16 @@ fn emit_dart_req_encode(
     }
 }
 
-fn emit_dart_reply_decode(
-    out: &mut CodeWriter,
-    ind: &str,
-    cm: &DirectClientMethod<'_>,
-    model: &DirectClientModel<'_>,
-    spec: &HybridFileSpec,
-) {
+fn emit_dart_reply_decode(out: &mut CodeWriter, ind: &str, cm: &DirectClientMethod<'_>, model: &DirectClientModel<'_>, spec: &HybridFileSpec) {
     match &cm.reply_wire_shape {
-        WirePayloadShape::Empty => {
-            writeln!(out, "{ind}if (_reply.isNotEmpty) throw DirectException(ModStatus.codec.code, 'expected empty reply');");
-        }
-        WirePayloadShape::RawStr => {
-            writeln!(out, "{ind}return nvDecodeRawStr(_reply);");
-        }
-        WirePayloadShape::RawBytes => {
-            writeln!(out, "{ind}return _borrowed && _reply.isNotEmpty ? Uint8List.fromList(_reply) : _reply;");
-        }
-        WirePayloadShape::OptRawStr => {
-            writeln!(out, "{ind}return nvDecodeOptRawStr(_reply);");
-        }
-        WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}return nvDecodeOptRawBytes(_reply, copy: _borrowed);");
-        }
-        WirePayloadShape::FixedScalar(_)
-        | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
-            let ok_ty = dart_type(cm.ok_ty);
+        WirePayloadShape::Empty => writeln!(out, "{ind}if (_reply.isNotEmpty) throw DirectException(ModStatus.codec.code, 'expected empty reply');"),
+        WirePayloadShape::RawStr => writeln!(out, "{ind}return nvDecodeRawStr(_reply);"),
+        WirePayloadShape::RawBytes => writeln!(out, "{ind}return _borrowed && _reply.isNotEmpty ? Uint8List.fromList(_reply) : _reply;"),
+        WirePayloadShape::OptRawStr => writeln!(out, "{ind}return nvDecodeOptRawStr(_reply);"),
+        WirePayloadShape::OptRawBytes => writeln!(out, "{ind}return nvDecodeOptRawBytes(_reply, copy: _borrowed);"),
+        WirePayloadShape::FixedScalar(_) | WirePayloadShape::FixedStruct { .. } | WirePayloadShape::Positional => {
             writeln!(out, "{ind}final _r = WireReader(_reply, borrowed: _borrowed);");
-            writeln!(out, "{ind}final {ok_ty} _val;");
+            writeln!(out, "{ind}final {} _val;", dart_type(cm.ok_ty));
             emit_dart_wire_read(out, ind, "_r", "_val", cm.ok_ty, spec);
             writeln!(out, "{ind}_r.requireEnd();");
             emit_dart_bind_returned_handles(out, ind, "_val", cm.ok_ty, model, spec);
@@ -620,48 +601,20 @@ fn emit_dart_reply_decode(
     }
 }
 
-fn emit_dart_client_event(
-    out: &mut CodeWriter,
-    api: &mut GeneratedApi,
-    model: &DirectClientModel<'_>,
-    ev: &DirectClientEvent<'_>,
-) {
-    let pascal = &model.pascal;
-    let client = &model.client_name;
-    let ename = dart_ident(&ev.camel_name);
-    let ev_struct = &ev.event_struct_name;
+fn emit_dart_client_event(out: &mut CodeWriter, api: &mut GeneratedApi, model: &DirectClientModel<'_>, ev: &DirectClientEvent<'_>) {
+    let (pascal, client, ename, ev_struct) = (&model.pascal, &model.client_name, dart_ident(&ev.camel_name), &ev.event_struct_name);
     let sig = format!("Stream<{ev_struct}> get {ename}");
-
     write_sdk_triple_slash_doc(out, "  ", ev.spec.doc.as_deref(), "dart");
     writeln!(out, "  {sig} {{");
-    api.push_member(
-        client,
-        &ev.camel_name,
-        GeneratedApiKind::Event,
-        sig,
-        ev.spec.doc.as_deref(),
-    );
+    api.push_member(client, &ev.camel_name, GeneratedApiKind::Event, sig, ev.spec.doc.as_deref());
     let snake = to_snake_case(&model.module.name);
-    writeln!(
-        out,
-        "    final _t = _transport ?? (_useRegistryEvents ? NvServiceRegistry.eventTransport({pascal}DirectConstants.serviceId) : null);"
-    );
+    writeln!(out, "    final _t = _transport ?? (_useRegistryEvents ? NvServiceRegistry.eventTransport({pascal}DirectConstants.serviceId) : null);");
     if model.has_in_process_host {
-        writeln!(
-            out,
-            "    if (_t == null) return Stream<{ev_struct}>.error(DirectException(ModStatus.unsupported.code, _inProcess != null ? '{pascal} events are not available: no event source or Native View runtime attached.' : '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.'));"
-        );
+        writeln!(out, "    if (_t == null) return Stream<{ev_struct}>.error(DirectException(ModStatus.unsupported.code, _inProcess != null ? '{pascal} events are not available: no event source or Native View runtime attached.' : '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.'));");
     } else {
-        writeln!(
-            out,
-            "    if (_t == null) return Stream<{ev_struct}>.error(DirectException(ModStatus.unsupported.code, '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.'));"
-        );
+        writeln!(out, "    if (_t == null) return Stream<{ev_struct}>.error(DirectException(ModStatus.unsupported.code, '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.'));");
     }
-    writeln!(
-        out,
-        "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event{}).expand((_e) {{",
-        to_pascal_case(&ev.spec.name)
-    );
+    writeln!(out, "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event{}).expand((_e) {{", to_pascal_case(&ev.spec.name));
     writeln!(out, "      try {{");
     writeln!(out, "        return <{ev_struct}>[{ev_struct}.decodeWire(_e.payload)];");
     writeln!(out, "      }} on DirectException {{");
