@@ -15,7 +15,7 @@ use nativeview_abi::{NvModStatus, OwnedHostOps};
 use nativeview_splash::{
     validate_image_width_dp, validate_splash_exit_if_unchecked, validate_splash_metrics,
     NvModSplashHostOps, SplashBackend, SplashExit, SplashExitKind, SplashMetrics, SplashService,
-    SplashState, DEFAULT_IMAGE_WIDTH_DP,
+    SplashState, DEFAULT_IMAGE_WIDTH_DP, EXIT_SCALE_IDENTITY_X1000,
 };
 
 pub use paint::SkiaSplashPaintLayer;
@@ -490,7 +490,7 @@ impl SplashBackend for SkiaSplashHost {
         inner.active_exit = Some(ActiveExit {
             kind: exit.kind,
             duration_ms: exit.duration_ms,
-            target_scale: exit.scale_x1000 as f32 / 1000.0,
+            target_scale: exit.scale_x1000 as f32 / EXIT_SCALE_IDENTITY_X1000 as f32,
             started_at_ms: None,
             progress: 0.0,
         });

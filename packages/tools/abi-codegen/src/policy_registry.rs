@@ -35,6 +35,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_share::contract::SHARE_POLICY,
     &nativeview_slider::policy::SLIDER_POLICY,
     &nativeview_splash::contract::SPLASH_POLICY,
+    &nativeview_splash::contract::SPLASH_EXIT_KIND_POLICY,
     &nativeview_stepper::policy::STEPPER_POLICY,
     &nativeview_text_input::controlled::TEXT_INPUT_CONTROLLED_POLICY,
     &nativeview_text_input::conversation::TEXT_INPUT_CONVERSATION_POLICY,

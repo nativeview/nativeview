@@ -13,7 +13,7 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.window.SplashScreenView;
 
-import io.github.nativeview.splash.generated.NvSplashPolicy;
+import io.github.nativeview.splash.generated.NvSplashExitKindPolicy;
 
 import java.lang.ref.WeakReference;
 
@@ -31,9 +31,9 @@ public final class NativeSplashHost {
     public static final int STATE_HIDING = 2;
     public static final int STATE_HIDDEN = 3;
 
-    public static final int EXIT_INSTANT = NvSplashPolicy.EXIT_KIND_INSTANT;
-    public static final int EXIT_FADE = NvSplashPolicy.EXIT_KIND_FADE;
-    public static final int EXIT_SCALE_FADE = NvSplashPolicy.EXIT_KIND_SCALE_FADE;
+    public static final int EXIT_INSTANT = NvSplashExitKindPolicy.EXIT_KIND_INSTANT;
+    public static final int EXIT_FADE = NvSplashExitKindPolicy.EXIT_KIND_FADE;
+    public static final int EXIT_SCALE_FADE = NvSplashExitKindPolicy.EXIT_KIND_SCALE_FADE;
 
     private static final long SAFETY_FINISH_MARGIN_MS = 500L;
 

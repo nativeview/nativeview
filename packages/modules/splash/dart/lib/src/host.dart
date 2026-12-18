@@ -85,7 +85,7 @@ final class SplashClient {
         const SplashExit(
           kind: SplashExitKind.instant,
           durationMs: 0,
-          scaleX1000: 1000,
+          scaleX1000: NvSplashPolicy.exitScaleIdentityX1000,
         ),
       );
 
@@ -93,7 +93,7 @@ final class SplashClient {
         SplashExit(
           kind: SplashExitKind.fade,
           durationMs: durationMs ?? NvSplashPolicy.defaultExitDurationMs,
-          scaleX1000: 1000,
+          scaleX1000: NvSplashPolicy.exitScaleIdentityX1000,
         ),
       );
 

@@ -11,9 +11,6 @@ static_assert(NV_SPLASH_APPLE_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 static_assert(static_cast<uint8_t>(nv::hybrid::SplashState::Visible) == NV_SPLASH_STATE_VISIBLE);
 static_assert(static_cast<uint8_t>(nv::hybrid::SplashState::Hiding) == NV_SPLASH_STATE_HIDING);
 static_assert(static_cast<uint8_t>(nv::hybrid::SplashState::Hidden) == NV_SPLASH_STATE_HIDDEN);
-static_assert(static_cast<uint8_t>(nv::hybrid::SplashExitKind::Instant) == NV_SPLASH_EXIT_INSTANT);
-static_assert(static_cast<uint8_t>(nv::hybrid::SplashExitKind::Fade) == NV_SPLASH_EXIT_FADE);
-static_assert(static_cast<uint8_t>(nv::hybrid::SplashExitKind::ScaleFade) == NV_SPLASH_EXIT_SCALE_FADE);
 
 namespace nv::splash::apple {
 

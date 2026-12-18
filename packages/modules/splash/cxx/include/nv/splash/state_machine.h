@@ -25,11 +25,6 @@ extern "C" {
 #define NV_SPLASH_STATE_HIDING ((uint8_t)2u)
 #define NV_SPLASH_STATE_HIDDEN ((uint8_t)3u)
 
-/* Canonical exit kinds matching `SplashExitKind` (`spec.rs`). */
-#define NV_SPLASH_EXIT_INSTANT ((uint8_t)1u)
-#define NV_SPLASH_EXIT_FADE ((uint8_t)2u)
-#define NV_SPLASH_EXIT_SCALE_FADE ((uint8_t)3u)
-
 /* Geometry and visibility snapshot returned by `nv_splash_sm_metrics`. */
 typedef struct NvSplashMetricsData {
   uint8_t visible;
@@ -92,9 +87,9 @@ static inline void nv_splash_sm_init(NvSplashStateMachine* sm) {
   sm->icon_width = 0.0f;
   sm->icon_height = 0.0f;
   sm->exit_active = 0u;
-  sm->exit_kind = NV_SPLASH_EXIT_INSTANT;
+  sm->exit_kind = NV_EXIT_KIND_INSTANT;
   sm->exit_duration_ms = 0u;
-  sm->exit_scale_x1000 = 1000u;
+  sm->exit_scale_x1000 = NV_EXIT_SCALE_IDENTITY_X1000;
   sm->exit_start_time_ms = 0u;
 }
 
@@ -189,9 +184,9 @@ static inline uint8_t nv_splash_sm_on_first_frame(NvSplashStateMachine* sm) {
   if (sm->hold_manual != 0u || sm->auto_hide_prevented != 0u) return 0u;
   sm->state = NV_SPLASH_STATE_HIDDEN;
   sm->exit_active = 0u;
-  sm->exit_kind = NV_SPLASH_EXIT_INSTANT;
+  sm->exit_kind = NV_EXIT_KIND_INSTANT;
   sm->exit_duration_ms = 0u;
-  sm->exit_scale_x1000 = 1000u;
+  sm->exit_scale_x1000 = NV_EXIT_SCALE_IDENTITY_X1000;
   sm->exit_start_time_ms = 0u;
   return 1u;
 }
@@ -223,9 +218,9 @@ static inline int32_t nv_splash_sm_begin_hide(
 
   uint8_t effective_kind = kind;
   uint32_t effective_scale_x1000 = scale_x1000;
-  if (sm->reduced_motion != 0u && effective_kind == NV_SPLASH_EXIT_SCALE_FADE) {
-    effective_kind = NV_SPLASH_EXIT_FADE;
-    effective_scale_x1000 = 1000u;
+  if (sm->reduced_motion != 0u && effective_kind == NV_EXIT_KIND_SCALE_FADE) {
+    effective_kind = NV_EXIT_KIND_FADE;
+    effective_scale_x1000 = NV_EXIT_SCALE_IDENTITY_X1000;
   }
 
   sm->exit_kind = effective_kind;
@@ -233,7 +228,7 @@ static inline int32_t nv_splash_sm_begin_hide(
   sm->exit_scale_x1000 = effective_scale_x1000;
   sm->exit_start_time_ms = now_ms;
 
-  if (effective_kind == NV_SPLASH_EXIT_INSTANT || duration_ms == 0u) {
+  if (effective_kind == NV_EXIT_KIND_INSTANT || duration_ms == 0u) {
     sm->state = NV_SPLASH_STATE_HIDDEN;
     sm->exit_active = 0u;
     if (out_transitioned_to_hidden) *out_transitioned_to_hidden = 1u;
@@ -260,8 +255,8 @@ static inline NvSplashExitSample nv_splash_sm_sample_exit(
   if (!sm) return out;
 
   const uint8_t use_scale =
-      (sm->exit_kind == NV_SPLASH_EXIT_SCALE_FADE && sm->reduced_motion == 0u) ? 1u : 0u;
-  const double target_scale = use_scale ? ((double)sm->exit_scale_x1000 / 1000.0) : 1.0;
+      (sm->exit_kind == NV_EXIT_KIND_SCALE_FADE && sm->reduced_motion == 0u) ? 1u : 0u;
+  const double target_scale = use_scale ? nv_splash_scale_from_x1000(sm->exit_scale_x1000) : 1.0;
 
   if (sm->state == NV_SPLASH_STATE_VISIBLE) {
     out.opacity = 1.0f;
@@ -278,7 +273,7 @@ static inline NvSplashExitSample nv_splash_sm_sample_exit(
   }
 
   /* NV_SPLASH_STATE_HIDING */
-  if (sm->exit_active == 0u || sm->exit_kind == NV_SPLASH_EXIT_INSTANT ||
+  if (sm->exit_active == 0u || sm->exit_kind == NV_EXIT_KIND_INSTANT ||
       sm->exit_duration_ms == 0u) {
     out.opacity = 0.0f;
     out.scale = (float)target_scale;

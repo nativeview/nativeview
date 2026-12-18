@@ -15,12 +15,6 @@ static_assert(NV_SPLASH_STATE_HIDING == NV_HYBRID_SPLASH_STATE_HIDING,
               "Linux splash Hiding state mismatch");
 static_assert(NV_SPLASH_STATE_HIDDEN == NV_HYBRID_SPLASH_STATE_HIDDEN,
               "Linux splash Hidden state mismatch");
-static_assert(NV_SPLASH_EXIT_INSTANT == NV_HYBRID_SPLASH_EXIT_KIND_INSTANT,
-              "Linux splash Instant exit mismatch");
-static_assert(NV_SPLASH_EXIT_FADE == NV_HYBRID_SPLASH_EXIT_KIND_FADE,
-              "Linux splash Fade exit mismatch");
-static_assert(NV_SPLASH_EXIT_SCALE_FADE == NV_HYBRID_SPLASH_EXIT_KIND_SCALE_FADE,
-              "Linux splash ScaleFade exit mismatch");
 
 LinuxSplashHost::LinuxSplashHost() : raw_(nv_splash_linux_create()) {}
 

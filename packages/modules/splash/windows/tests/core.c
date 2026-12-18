@@ -105,7 +105,7 @@ static void* win_stress_worker(void* arg) {
     NvSplashMetricsData m;
     assert(nv_splash_win_state(w->host, &st) == NV_SPLASH_OK);
     assert(nv_splash_win_metrics(w->host, &m) == NV_SPLASH_OK);
-    (void)nv_splash_win_hide(w->host, NV_SPLASH_EXIT_FADE, 200u, 1000u);
+    (void)nv_splash_win_hide(w->host, NV_EXIT_KIND_FADE, 200u, 1000u);
     (void)nv_splash_win_complete_hide(w->host);
   }
   return NULL;
@@ -187,15 +187,15 @@ int main(void) {
   assert(pctx.hide_complete_calls == 0);
 
   /* Invalid exit rejected cleanly. */
-  assert(nv_splash_win_hide(host, NV_SPLASH_EXIT_SCALE_FADE, 200u, 3001u) == NV_SPLASH_INVALID_ARG);
+  assert(nv_splash_win_hide(host, NV_EXIT_KIND_SCALE_FADE, 200u, 3001u) == NV_SPLASH_INVALID_ARG);
 
   /* Fade over 300ms animates and a second hide() while Hiding is an idempotent no-op. */
-  assert(nv_splash_win_hide(host, NV_SPLASH_EXIT_FADE, 300u, 1000u) == NV_SPLASH_OK);
+  assert(nv_splash_win_hide(host, NV_EXIT_KIND_FADE, 300u, 1000u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
   assert(pctx.hide_complete_calls == 0);
 
   clk.now_ms = 2150u;
-  assert(nv_splash_win_hide(host, NV_SPLASH_EXIT_SCALE_FADE, 500u, 1200u) == NV_SPLASH_OK);
+  assert(nv_splash_win_hide(host, NV_EXIT_KIND_SCALE_FADE, 500u, 1200u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
 
   NvSplashExitSample sample;
@@ -229,9 +229,9 @@ int main(void) {
   pctx.host = host2;
   nv_splash_win_set_presenter(host2, &presenter);
   nv_splash_win_set_reduced_motion(host2, 1u);
-  assert(nv_splash_win_hide(host2, NV_SPLASH_EXIT_SCALE_FADE, 200u, 1200u) == NV_SPLASH_OK);
+  assert(nv_splash_win_hide(host2, NV_EXIT_KIND_SCALE_FADE, 200u, 1200u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
-  assert(pctx.last_kind == NV_SPLASH_EXIT_FADE);
+  assert(pctx.last_kind == NV_EXIT_KIND_FADE);
   assert(pctx.last_scale_x1000 == 1000u);
   assert(pctx.hide_complete_calls == 0);
   clk.now_ms = 4100u;
@@ -253,7 +253,7 @@ int main(void) {
   pctx.host = host3;
   pctx.complete_synchronously = 1;
   nv_splash_win_set_presenter(host3, &presenter);
-  assert(nv_splash_win_hide(host3, NV_SPLASH_EXIT_FADE, 200u, 1000u) == NV_SPLASH_OK);
+  assert(nv_splash_win_hide(host3, NV_EXIT_KIND_FADE, 200u, 1000u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
   assert(pctx.hide_complete_calls == 1);
   assert(nv_splash_win_state(host3, &st) == NV_SPLASH_OK);

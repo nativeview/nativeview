@@ -16,6 +16,8 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import io.github.nativeview.splash.generated.NvSplashPolicy;
+
 /**
  * Shared exit-animation builder (Fade / ScaleFade) and API 24–30 fallback {@link FrameLayout}
  * overlay mounting helper for {@link NativeSplashHost}. Pure Android SDK, zero AndroidX.
@@ -82,7 +84,7 @@ final class SplashLegacyOverlay {
 
         final Animator animator;
         if (kind == NativeSplashHost.EXIT_SCALE_FADE) {
-            final float scale = scaleX1000 / 1000f;
+            final float scale = scaleX1000 / (float) NvSplashPolicy.EXIT_SCALE_IDENTITY_X1000;
             final ObjectAnimator sx = ObjectAnimator.ofFloat(scaleTarget, View.SCALE_X, 1f, scale);
             final ObjectAnimator sy = ObjectAnimator.ofFloat(scaleTarget, View.SCALE_Y, 1f, scale);
             sx.setDuration(durationMs);

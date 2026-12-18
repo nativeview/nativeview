@@ -42,12 +42,36 @@ nativeview_abi::nv_policy! {
     pub const DEFAULT_EXIT_DURATION_MS: u32 = 240;
     /// Maximum allowed exit transition duration in milliseconds.
     pub const MAX_EXIT_DURATION_MS: u32 = 5_000;
+    /// The unscaled `1.00x` exit scale, which is also the `scale_x1000` fixed-point denominator
+    /// (`scale = scale_x1000 / EXIT_SCALE_IDENTITY_X1000`).
+    pub const EXIT_SCALE_IDENTITY_X1000: u32 = 1_000;
     /// Default `ScaleFade` exit target scale factor multiplied by 1000 (`1.08x`).
     pub const DEFAULT_EXIT_SCALE_X1000: u32 = 1_080;
     /// Minimum allowed `ScaleFade` exit target scale factor multiplied by 1000 (`0.50x`).
     pub const MIN_EXIT_SCALE_X1000: u32 = 500;
     /// Maximum allowed `ScaleFade` exit target scale factor multiplied by 1000 (`3.00x`).
     pub const MAX_EXIT_SCALE_X1000: u32 = 3_000;
+}
+
+nativeview_abi::nv_policy! {
+    /// [`SplashExitKind`] wire discriminants for the hosts that receive the exit kind as a raw
+    /// integer instead of a generated hybrid enum: the C state machine (`NV_EXIT_KIND_*`), the
+    /// Android Java host (JNI `kindRaw`), and the browser host. Dart and Swift switch on their
+    /// generated `SplashExitKind` enums instead.
+    pub policy SPLASH_EXIT_KIND_POLICY = "splash-exit-kind" in PolicyHome::Module("splash"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/splash/cxx/include/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/splash/web/js/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/splash/android/src/main/java/io/github/nativeview/splash/",
+        },
+    ];
     /// Wire discriminant for [`SplashExitKind::Instant`].
     pub const EXIT_KIND_INSTANT: u32 = 1;
     /// Wire discriminant for [`SplashExitKind::Fade`].

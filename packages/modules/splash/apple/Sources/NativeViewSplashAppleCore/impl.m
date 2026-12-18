@@ -375,7 +375,7 @@ int32_t nv_splash_apple_hide(
       pthread_mutex_unlock(&s->mu);
       return NV_SPLASH_APPLE_OK;
     }
-    if (kind == NV_SPLASH_EXIT_INSTANT || duration_ms == 0u) {
+    if (kind == NV_EXIT_KIND_INSTANT || duration_ms == 0u) {
       atomic_store_explicit(&s->state, NV_SPLASH_STATE_HIDDEN, memory_order_release);
       s->cached_metrics.visible = 0u;
       pthread_mutex_unlock(&s->mu);
@@ -390,7 +390,7 @@ int32_t nv_splash_apple_hide(
     pthread_mutex_unlock(&s->mu);
 
     const NSTimeInterval durationSec = ((NSTimeInterval)duration_ms) / 1000.0;
-    const CGFloat targetScale = ((CGFloat)scale_x1000) / 1000.0;
+    const CGFloat targetScale = (CGFloat)nv_splash_scale_from_x1000(scale_x1000);
     nv_splash_run_on_main_async(^{
       if (atomic_load_explicit(&s->destroyed, memory_order_acquire) != 0u) return;
       const BOOL reduceMotion = nv_splash_reduce_motion_on_main(s);
@@ -403,7 +403,7 @@ int32_t nv_splash_apple_hide(
       [UIView animateWithDuration:durationSec delay:0.0 options:UIViewAnimationOptionCurveEaseOut
           animations:^{
             overlay.alpha = 0.0;
-            if (kind == NV_SPLASH_EXIT_SCALE_FADE && !reduceMotion)
+            if (kind == NV_EXIT_KIND_SCALE_FADE && !reduceMotion)
               overlay.transform = CGAffineTransformMakeScale(targetScale, targetScale);
           }
           completion:^(__unused BOOL finished) {
@@ -417,7 +417,7 @@ int32_t nv_splash_apple_hide(
       pthread_mutex_unlock(&s->mu);
       if (overlay == nil) { nv_splash_schedule_finish(s, duration_ms); return; }
       overlay.passThroughInput = YES;
-      if (kind == NV_SPLASH_EXIT_SCALE_FADE && !reduceMotion && overlay.layer != nil) {
+      if (kind == NV_EXIT_KIND_SCALE_FADE && !reduceMotion && overlay.layer != nil) {
         CALayer *layer = overlay.layer;
         const NSRect frame = overlay.frame;
         [CATransaction begin];

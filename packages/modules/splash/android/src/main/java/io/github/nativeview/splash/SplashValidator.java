@@ -1,5 +1,6 @@
 package io.github.nativeview.splash;
 
+import io.github.nativeview.splash.generated.NvSplashExitKindPolicy;
 import io.github.nativeview.splash.generated.NvSplashPolicy;
 
 /**
@@ -30,13 +31,13 @@ public final class SplashValidator {
         if (durationMs < 0 || durationMs > NvSplashPolicy.MAX_EXIT_DURATION_MS) {
             return false;
         }
-        if (kindRaw == NvSplashPolicy.EXIT_KIND_INSTANT) {
+        if (kindRaw == NvSplashExitKindPolicy.EXIT_KIND_INSTANT) {
             return durationMs == 0;
         }
-        if (kindRaw == NvSplashPolicy.EXIT_KIND_FADE) {
+        if (kindRaw == NvSplashExitKindPolicy.EXIT_KIND_FADE) {
             return true;
         }
-        if (kindRaw == NvSplashPolicy.EXIT_KIND_SCALE_FADE) {
+        if (kindRaw == NvSplashExitKindPolicy.EXIT_KIND_SCALE_FADE) {
             return scaleX1000 >= NvSplashPolicy.MIN_EXIT_SCALE_X1000
                     && scaleX1000 <= NvSplashPolicy.MAX_EXIT_SCALE_X1000;
         }

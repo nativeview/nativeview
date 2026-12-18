@@ -15,12 +15,6 @@ static_assert(NV_SPLASH_STATE_HIDING == NV_HYBRID_SPLASH_STATE_HIDING,
               "Windows splash Hiding state mismatch");
 static_assert(NV_SPLASH_STATE_HIDDEN == NV_HYBRID_SPLASH_STATE_HIDDEN,
               "Windows splash Hidden state mismatch");
-static_assert(NV_SPLASH_EXIT_INSTANT == NV_HYBRID_SPLASH_EXIT_KIND_INSTANT,
-              "Windows splash Instant exit mismatch");
-static_assert(NV_SPLASH_EXIT_FADE == NV_HYBRID_SPLASH_EXIT_KIND_FADE,
-              "Windows splash Fade exit mismatch");
-static_assert(NV_SPLASH_EXIT_SCALE_FADE == NV_HYBRID_SPLASH_EXIT_KIND_SCALE_FADE,
-              "Windows splash ScaleFade exit mismatch");
 
 WindowsSplashHost::WindowsSplashHost() : raw_(nv_splash_win_create()) {}
 

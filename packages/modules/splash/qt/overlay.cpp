@@ -123,11 +123,11 @@ class QtSplashOverlay::SurfaceWidget final : public QWidget {
     });
     opacity_anim_->start();
 
-    if (kind == NV_SPLASH_EXIT_SCALE_FADE) {
+    if (kind == NV_EXIT_KIND_SCALE_FADE) {
       scale_anim_ = new QVariantAnimation(this);
       scale_anim_->setDuration(static_cast<int>(duration_ms));
       scale_anim_->setStartValue(1.0);
-      scale_anim_->setEndValue(static_cast<double>(scale_x1000) / 1000.0);
+      scale_anim_->setEndValue(nv_splash_scale_from_x1000(scale_x1000));
       scale_anim_->setEasingCurve(QEasingCurve::OutCubic);
       QObject::connect(
           scale_anim_, &QVariantAnimation::valueChanged, this, [guard](const QVariant& val) {

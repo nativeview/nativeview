@@ -82,8 +82,9 @@ pub use contract::{
     is_in_splash_contract_scope, validate_image_width_dp, validate_splash_exit,
     validate_splash_exit_if_unchecked, validate_splash_metrics, SplashRules,
     DEFAULT_EXIT_DURATION_MS, DEFAULT_EXIT_SCALE_X1000, DEFAULT_IMAGE_WIDTH_DP,
-    MAX_EXIT_DURATION_MS, MAX_EXIT_SCALE_X1000, MAX_IMAGE_WIDTH_DP, MIN_EXIT_SCALE_X1000,
-    MIN_IMAGE_WIDTH_DP, SPLASH_POLICY, WEB_OVERLAY_ELEMENT_ID,
+    EXIT_SCALE_IDENTITY_X1000, MAX_EXIT_DURATION_MS, MAX_EXIT_SCALE_X1000, MAX_IMAGE_WIDTH_DP,
+    MIN_EXIT_SCALE_X1000, MIN_IMAGE_WIDTH_DP, SPLASH_EXIT_KIND_POLICY, SPLASH_POLICY,
+    WEB_OVERLAY_ELEMENT_ID,
 };
 pub use memory::MemorySplash;
 pub use spec::{
@@ -211,7 +212,7 @@ impl SplashExit {
         Self {
             kind: SplashExitKind::Instant,
             duration_ms: 0,
-            scale_x1000: 1_000,
+            scale_x1000: EXIT_SCALE_IDENTITY_X1000,
         }
     }
 
@@ -222,7 +223,7 @@ impl SplashExit {
         Self {
             kind: SplashExitKind::Fade,
             duration_ms,
-            scale_x1000: 1_000,
+            scale_x1000: EXIT_SCALE_IDENTITY_X1000,
         }
     }
 
@@ -237,14 +238,14 @@ impl SplashExit {
     ///
     /// Converts `scale` safely into `scale_x1000`: non-finite or negative values map to `0` (which
     /// [`validate_splash_exit`] rejects with [`SplashError::Validation`]), and values above
-    /// `u32::MAX / 1000` saturate to `u32::MAX` (also rejected by validation).
+    /// `u32::MAX / EXIT_SCALE_IDENTITY_X1000` saturate to `u32::MAX` (also rejected by validation).
     #[must_use]
     #[inline]
     pub fn scale_fade(duration_ms: u32, scale: f32) -> Self {
         let scale_x1000 = if !scale.is_finite() || scale < 0.0 {
             0
         } else {
-            let scaled = (scale as f64 * 1000.0).round();
+            let scaled = (scale as f64 * f64::from(EXIT_SCALE_IDENTITY_X1000)).round();
             if scaled >= u32::MAX as f64 {
                 u32::MAX
             } else {

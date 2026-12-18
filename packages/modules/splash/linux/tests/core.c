@@ -104,7 +104,7 @@ static void* stress_hide_and_metrics_worker(void* arg) {
     NvSplashMetricsData m;
     assert(nv_splash_linux_state(w->host, &st) == NV_SPLASH_OK);
     assert(nv_splash_linux_metrics(w->host, &m) == NV_SPLASH_OK);
-    (void)nv_splash_linux_hide(w->host, NV_SPLASH_EXIT_FADE, 200u, 1000u);
+    (void)nv_splash_linux_hide(w->host, NV_EXIT_KIND_FADE, 200u, 1000u);
     (void)nv_splash_linux_complete_hide(w->host);
   }
   return NULL;
@@ -193,21 +193,21 @@ int main(void) {
   assert(approx_eq(m.icon_x, 440.0f) && approx_eq(m.viewport_width, 1000.0f));
 
   /* Validation rejects out-of-range duration and scale. */
-  assert(nv_splash_linux_hide(host, NV_SPLASH_EXIT_INSTANT, 10u, 1000u) == NV_SPLASH_INVALID_ARG);
-  assert(nv_splash_linux_hide(host, NV_SPLASH_EXIT_SCALE_FADE, 200u, 499u) == NV_SPLASH_INVALID_ARG);
-  assert(nv_splash_linux_hide(host, NV_SPLASH_EXIT_FADE, NV_MAX_EXIT_DURATION_MS + 1u, 1000u) ==
+  assert(nv_splash_linux_hide(host, NV_EXIT_KIND_INSTANT, 10u, 1000u) == NV_SPLASH_INVALID_ARG);
+  assert(nv_splash_linux_hide(host, NV_EXIT_KIND_SCALE_FADE, 200u, 499u) == NV_SPLASH_INVALID_ARG);
+  assert(nv_splash_linux_hide(host, NV_EXIT_KIND_FADE, NV_MAX_EXIT_DURATION_MS + 1u, 1000u) ==
          NV_SPLASH_INVALID_ARG);
 
   /* ScaleFade animates through Hiding; a second hide() while Hiding is an idempotent no-op. */
-  assert(nv_splash_linux_hide(host, NV_SPLASH_EXIT_SCALE_FADE, 200u, 1100u) == NV_SPLASH_OK);
+  assert(nv_splash_linux_hide(host, NV_EXIT_KIND_SCALE_FADE, 200u, 1100u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
-  assert(pctx.last_kind == NV_SPLASH_EXIT_SCALE_FADE);
+  assert(pctx.last_kind == NV_EXIT_KIND_SCALE_FADE);
   assert(pctx.last_duration_ms == 200u);
   assert(pctx.last_scale_x1000 == 1100u);
   assert(pctx.hide_complete_calls == 0);
 
   clk.now_ms = 1100u;
-  assert(nv_splash_linux_hide(host, NV_SPLASH_EXIT_FADE, 50u, 1000u) == NV_SPLASH_OK);
+  assert(nv_splash_linux_hide(host, NV_EXIT_KIND_FADE, 50u, 1000u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
 
   NvSplashExitSample sample;
@@ -239,9 +239,9 @@ int main(void) {
   pctx.host = host_rm;
   nv_splash_linux_set_presenter(host_rm, &presenter);
   nv_splash_linux_set_reduced_motion(host_rm, 1u);
-  assert(nv_splash_linux_hide(host_rm, NV_SPLASH_EXIT_SCALE_FADE, 200u, 1250u) == NV_SPLASH_OK);
+  assert(nv_splash_linux_hide(host_rm, NV_EXIT_KIND_SCALE_FADE, 200u, 1250u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
-  assert(pctx.last_kind == NV_SPLASH_EXIT_FADE);
+  assert(pctx.last_kind == NV_EXIT_KIND_FADE);
   assert(pctx.last_scale_x1000 == 1000u);
   clk.now_ms = 5100u;
   assert(nv_splash_linux_tick(host_rm, &sample) == NV_SPLASH_OK);
@@ -256,7 +256,7 @@ int main(void) {
   pctx.host = host2;
   pctx.complete_synchronously = 1;
   nv_splash_linux_set_presenter(host2, &presenter);
-  assert(nv_splash_linux_hide(host2, NV_SPLASH_EXIT_FADE, 240u, 1000u) == NV_SPLASH_OK);
+  assert(nv_splash_linux_hide(host2, NV_EXIT_KIND_FADE, 240u, 1000u) == NV_SPLASH_OK);
   assert(pctx.hide_start_calls == 1);
   assert(pctx.hide_complete_calls == 1);
   assert(nv_splash_linux_state(host2, &st) == NV_SPLASH_OK);

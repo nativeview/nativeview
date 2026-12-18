@@ -21,11 +21,6 @@ extern "C" {
 #define NV_SPLASH_STATE_HIDING 2u
 #define NV_SPLASH_STATE_HIDDEN 3u
 
-/* Exit transition kinds matching `SplashExitKind`. */
-#define NV_SPLASH_EXIT_INSTANT 1u
-#define NV_SPLASH_EXIT_FADE 2u
-#define NV_SPLASH_EXIT_SCALE_FADE 3u
-
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
 #ifdef NV_SPLASH_APPLE_RUST_BUILD
 #define nv_splash_apple_is_supported nv_splash_apple_rs_is_supported

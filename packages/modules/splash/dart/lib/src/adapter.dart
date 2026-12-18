@@ -1,6 +1,7 @@
 /// Web-safe splash platform adapter contracts and deterministic in-memory adapter (zero `dart:ffi`).
 library;
 
+import 'nv_splash_policy.generated.dart';
 import 'splash_hybrid_types.generated.dart';
 import 'validation.dart';
 
@@ -142,7 +143,7 @@ final class InMemorySplashAdapter implements SplashPlatformAdapter {
       return;
     }
     final effective = (reducedMotion && exit.kind == SplashExitKind.scaleFade)
-        ? SplashExit(kind: SplashExitKind.fade, durationMs: exit.durationMs, scaleX1000: 1000)
+        ? SplashExit(kind: SplashExitKind.fade, durationMs: exit.durationMs, scaleX1000: NvSplashPolicy.exitScaleIdentityX1000)
         : exit;
     _lastExit = effective;
     _exitHistory.add(effective);

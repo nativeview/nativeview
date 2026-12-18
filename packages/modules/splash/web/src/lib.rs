@@ -14,7 +14,7 @@ use nativeview_splash::{NvModSplashHostOps, SplashService};
 nativeview_splash::export_splash_web_host!(
     nativeview_splash::spec,
     "/js/host.js",
-    files = ["/js/nv_splash_policy.generated.js"]
+    files = ["/js/nv_splash_policy.generated.js", "/js/nv_splash_exit_kind_policy.generated.js"]
 );
 
 /// Browser splash backend for `wasm32`, enforcing [`nativeview_splash::SplashRules`] on direct

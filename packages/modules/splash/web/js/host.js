@@ -10,6 +10,7 @@
  * `prefers-reduced-motion: reduce` fallback, and exact `getBoundingClientRect()` icon metrics.
  */
 
+import { NvSplashExitKindPolicy } from './nv_splash_exit_kind_policy.generated.js';
 import { NvSplashPolicy } from './nv_splash_policy.generated.js';
 
 /** @typedef {import('../ts/splash_hybrid.generated.js').HybridSplashHost} HybridSplashHost */
@@ -26,10 +27,6 @@ export const WEB_SPLASH_HOLD_ATTR = 'data-nv-splash-hold';
 const STATE_VISIBLE = /** @type {SplashState} */ (1);
 const STATE_HIDING = /** @type {SplashState} */ (2);
 const STATE_HIDDEN = /** @type {SplashState} */ (3);
-
-const KIND_INSTANT = 1;
-const KIND_FADE = 2;
-const KIND_ZOOM_FADE = 3;
 
 export const SPLASH_DEFAULTS = Object.freeze({
   imageWidthDp: NvSplashPolicy.defaultImageWidthDp,
@@ -51,13 +48,13 @@ export function isValidSplashExit(exit) {
   if (exit.durationMs < 0 || exit.durationMs > NvSplashPolicy.maxExitDurationMs) {
     return false;
   }
-  if (exit.kind === KIND_INSTANT) {
+  if (exit.kind === NvSplashExitKindPolicy.exitKindInstant) {
     return exit.durationMs === 0;
   }
-  if (exit.kind === KIND_FADE) {
+  if (exit.kind === NvSplashExitKindPolicy.exitKindFade) {
     return true;
   }
-  if (exit.kind === KIND_ZOOM_FADE) {
+  if (exit.kind === NvSplashExitKindPolicy.exitKindScaleFade) {
     return (
       typeof exit.scaleX1000 === 'number' &&
       Number.isFinite(exit.scaleX1000) &&
@@ -233,7 +230,7 @@ export function createSplashHost(_events, rt) {
       }
 
       const reduced = prefersReducedMotion(win);
-      if (exit.kind === KIND_INSTANT || exit.durationMs === 0) {
+      if (exit.kind === NvSplashExitKindPolicy.exitKindInstant || exit.durationMs === 0) {
         finalizeHide(doc);
         return;
       }
@@ -244,8 +241,8 @@ export function createSplashHost(_events, rt) {
 
       /** @type {Keyframe[]} */
       let keyframes;
-      if (exit.kind === KIND_ZOOM_FADE && !reduced) {
-        const scale = exit.scaleX1000 / 1000;
+      if (exit.kind === NvSplashExitKindPolicy.exitKindScaleFade && !reduced) {
+        const scale = exit.scaleX1000 / NvSplashPolicy.exitScaleIdentityX1000;
         keyframes = [
           { opacity: 1, transform: 'scale(1)' },
           { opacity: 0, transform: `scale(${scale})` },

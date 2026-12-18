@@ -164,7 +164,9 @@ class _NvSplashOverlayState extends State<NvSplashOverlay> with SingleTickerProv
     }
 
     _activeExitKind = effectiveKind;
-    _targetScale = effectiveKind == SplashExitKind.scaleFade ? exit.scaleX1000 / 1000.0 : 1.0;
+    _targetScale = effectiveKind == SplashExitKind.scaleFade
+        ? exit.scaleX1000 / NvSplashPolicy.exitScaleIdentityX1000
+        : 1.0;
     _controller.duration = Duration(milliseconds: exit.durationMs);
     _controller.forward(from: 0.0);
     return true;
