@@ -505,6 +505,7 @@ class ShowcaseActivityTest {
         findByDesc(activity, "btn:Orient Land L").performClick()
         findByDesc(activity, "btn:Sample Linear").performClick()
         (findByDesc(activity, ShowcaseActivity.TAG_AUDIO_CHECK) as CheckBox).isChecked = true
+        (findByDesc(activity, ShowcaseActivity.TAG_QR_CHECK) as CheckBox).isChecked = true
 
         val recreated = activityController.recreate()
         val recreatedActivity = recreated.get()
@@ -513,6 +514,7 @@ class ShowcaseActivityTest {
         assertEquals(NvCameraTables.Values.CameraOrientationLock.LANDSCAPE_LEFT, recreatedActivity.controller.previewSpec.orientationLock)
         assertEquals(NvMediaFitValues.ImageSampling.LINEAR, recreatedActivity.controller.previewSpec.sampling)
         assertTrue(recreatedActivity.controller.includeAudio)
+        assertTrue(recreatedActivity.controller.barcodeScanEnabled)
 
         recreated.pause().stop().destroy()
         assertTrue(recreatedActivity.controller.isDisposed)

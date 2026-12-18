@@ -13,6 +13,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import io.github.nativeview.camera.ActivityCameraDelegate
 import io.github.nativeview.camera.CameraPolicySupport
+import io.github.nativeview.camera.NativeBarcodeDecoder
 import io.github.nativeview.camera.NvCameraPreviewView
 import io.github.nativeview.camera.generated.NvCameraTables
 import io.github.nativeview.hybrid.CameraTorchMode
@@ -42,6 +43,7 @@ class ShowcaseActivity : ComponentActivity() {
     private lateinit var ui: ShowcaseViews
 
     private lateinit var audioCheck: CheckBox
+    private lateinit var qrCheck: CheckBox
     private lateinit var statusText: TextView
     private lateinit var previewText: TextView
     private lateinit var opticsText: TextView
@@ -63,6 +65,7 @@ class ShowcaseActivity : ComponentActivity() {
                 sampling = state.getInt(KEY_SAMPLING, NvMediaFitValues.ImageSampling.AUTO),
             )
             controller.includeAudio = state.getBoolean(KEY_INCLUDE_AUDIO, false)
+            controller.barcodeScanEnabled = state.getBoolean(KEY_BARCODE_SCAN, false)
         }
 
         setContentView(buildUi())
@@ -84,6 +87,7 @@ class ShowcaseActivity : ComponentActivity() {
         outState.putInt(KEY_ORIENTATION, spec.orientationLock)
         outState.putInt(KEY_SAMPLING, spec.sampling)
         outState.putBoolean(KEY_INCLUDE_AUDIO, controller.includeAudio)
+        outState.putBoolean(KEY_BARCODE_SCAN, controller.barcodeScanEnabled)
     }
 
     override fun onDestroy() {
@@ -155,6 +159,18 @@ class ShowcaseActivity : ComponentActivity() {
             }
         }
         hwCard.addView(audioCheck)
+        qrCheck = CheckBox(this).apply {
+            contentDescription = TAG_QR_CHECK
+            text = "Scan QR Barcodes (Zero-Copy Direct)"
+            setTextColor(palette.primaryText)
+            buttonTintList = ColorStateList.valueOf(palette.primaryText)
+            isChecked = controller.barcodeScanEnabled
+            setOnCheckedChangeListener { _, checked ->
+                controller.barcodeScanEnabled = checked
+                renderState()
+            }
+        }
+        hwCard.addView(qrCheck)
         hwCard.addView(
             ui.actionRow(
                 listOf(
@@ -323,7 +339,10 @@ class ShowcaseActivity : ComponentActivity() {
                 "permission=${controller.permissionState.name}  devices=${controller.devices.size}  " +
                 "formats=${controller.formats.size}  session=#${controller.sessionId} (${controller.sessionState.name})\n" +
                 "selected=${dev?.name ?: "(none)"}\n" +
-                "lastOp=${controller.lastOperation}" +
+                "qrScan=${controller.barcodeScanEnabled}  native=${NativeBarcodeDecoder.isNativeAvailable}  " +
+                "directCalls=${NativeBarcodeDecoder.directDecodeCount}  fallbackCopies=${NativeBarcodeDecoder.fallbackCopyCount}" +
+                (controller.lastBarcode?.let { "\nlastQr=$it" } ?: "") +
+                "\nlastOp=${controller.lastOperation}" +
                 (controller.lastError?.let { "\nerror=$it" } ?: "")
 
         val spec = controller.previewSpec
@@ -352,6 +371,7 @@ class ShowcaseActivity : ComponentActivity() {
         const val TAG_PREVIEW_SURFACE = "camera_preview_surface"
         const val TAG_OPTICS = "camera_optics"
         const val TAG_AUDIO_CHECK = "camera_audio_check"
+        const val TAG_QR_CHECK = "camera_qr_check"
         const val TAG_LOG = "camera_log"
 
         private const val KEY_FIT = "nv.camera.fit"
@@ -359,5 +379,6 @@ class ShowcaseActivity : ComponentActivity() {
         private const val KEY_ORIENTATION = "nv.camera.orientation"
         private const val KEY_SAMPLING = "nv.camera.sampling"
         private const val KEY_INCLUDE_AUDIO = "nv.camera.include_audio"
+        private const val KEY_BARCODE_SCAN = "nv.camera.barcode_scan"
     }
 }

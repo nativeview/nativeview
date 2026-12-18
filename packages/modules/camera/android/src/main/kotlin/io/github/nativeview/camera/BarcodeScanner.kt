@@ -70,6 +70,18 @@ object NativeBarcodeDecoder : CameraBarcodeDecoder {
     @Volatile
     private var libraryLoadAttempted = false
 
+    @Volatile
+    private var nativeAvailable = false
+
+    val isNativeAvailable: Boolean
+        get() = nativeAvailable
+
+    val directDecodeCount: Long
+        get() = directDecodeCallsForTest
+
+    val fallbackCopyCount: Long
+        get() = fallbackCopyCallsForTest
+
     private val wireLock = Any()
     private var outWireBuf: ByteBuffer =
         ByteBuffer.allocateDirect(INITIAL_OUT_WIRE_CAPACITY).order(ByteOrder.LITTLE_ENDIAN)
@@ -140,10 +152,13 @@ object NativeBarcodeDecoder : CameraBarcodeDecoder {
         return synchronized(wireLock) {
             directDecodeCallsForTest += 1L
             var rc = try {
-                nativeDecodeQrLumaDirect(
+                val res = nativeDecodeQrLumaDirect(
                     sessionId, luma, offset, len, width, height, rowStride, pixelStride, outWireBuf,
                 )
+                nativeAvailable = true
+                res
             } catch (_: UnsatisfiedLinkError) {
+                nativeAvailable = false
                 return@synchronized emptyList()
             }
             if (rc == 0 || rc == Int.MIN_VALUE) {

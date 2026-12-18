@@ -19,12 +19,17 @@ endif()
 
 if(ANDROID)
   # Bundle `Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect` into
-  # `libnv_camera_barcode_jni.so` inside `nativeview-camera-android`'s AAR. The pure-Rust
-  # `nv_camera_decode_qr_luma_strided_into` symbol resolves dynamically from the host/app Rust
-  # shared library at runtime.
+  # `libnv_camera_barcode_jni.so` inside `nativeview-camera-android`'s AAR. When
+  # `NV_CAMERA_RUST_STATICLIB` is provided (e.g. standalone showcase builds), link the Rust
+  # `nativeview-camera` staticlib directly; otherwise `nv_camera_decode_qr_luma_strided_into`
+  # resolves dynamically from the host/app Rust shared library at runtime.
   add_library(nv_camera_barcode_jni_shared SHARED $<TARGET_OBJECTS:nv_camera_barcode_jni>)
   set_target_properties(nv_camera_barcode_jni_shared PROPERTIES OUTPUT_NAME "nv_camera_barcode_jni")
-  target_link_options(nv_camera_barcode_jni_shared PRIVATE "-Wl,--unresolved-symbols=ignore-all")
+  if(DEFINED NV_CAMERA_RUST_STATICLIB AND EXISTS "${NV_CAMERA_RUST_STATICLIB}")
+    target_link_libraries(nv_camera_barcode_jni_shared PRIVATE "${NV_CAMERA_RUST_STATICLIB}" log dl m)
+  else()
+    target_link_options(nv_camera_barcode_jni_shared PRIVATE "-Wl,--unresolved-symbols=ignore-all")
+  endif()
 else()
   find_package(JNI REQUIRED)
   target_include_directories(nv_camera_barcode_jni PRIVATE ${JNI_INCLUDE_DIRS})

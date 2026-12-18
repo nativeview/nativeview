@@ -5,6 +5,9 @@ import io.github.nativeview.camera.AndroidCameraHost
 import io.github.nativeview.camera.CameraEventObserver
 import io.github.nativeview.camera.CameraPreviewSpec
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.BarcodeDetected
+import io.github.nativeview.hybrid.BarcodeFormat
+import io.github.nativeview.hybrid.BarcodeScanConfig
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraFormatInfo
@@ -65,6 +68,18 @@ class ShowcaseController(
             synchronized(stateLock) { _includeAudio = value }
             refreshHardware()
         }
+
+    private var _barcodeScanEnabled: Boolean = false
+    var barcodeScanEnabled: Boolean
+        get() = synchronized(stateLock) { _barcodeScanEnabled }
+        set(value) {
+            synchronized(stateLock) { _barcodeScanEnabled = value }
+            notifyChanged()
+        }
+
+    private var _lastBarcode: String? = null
+    val lastBarcode: String?
+        get() = synchronized(stateLock) { _lastBarcode }
 
     private var _devices: List<CameraDeviceInfo> = emptyList()
     val devices: List<CameraDeviceInfo>
@@ -207,6 +222,15 @@ class ShowcaseController(
                 if (disposed) return
                 _lastError = "Event error($code): $message"
                 log.record("event", "error #$sessionId code=$code $message", "ERR")
+            }
+            notifyChanged()
+        }
+
+        override fun onBarcodeDetected(targetToken: Long, barcode: BarcodeDetected) {
+            synchronized(stateLock) {
+                if (disposed) return
+                _lastBarcode = "${barcode.format.name}: ${barcode.value}"
+                log.record("barcode", "${barcode.format.name} val='${barcode.value}'", "OK")
             }
             notifyChanged()
         }
@@ -583,6 +607,11 @@ class ShowcaseController(
         enableAudio = includeAud,
         zoom = dev?.neutralZoom?.takeIf { it > 0f } ?: 1.0f,
         active = true,
+        barcodeScan = BarcodeScanConfig(
+            enabled = barcodeScanEnabled,
+            formats = listOf(BarcodeFormat.Qr),
+            throttleMs = 250,
+        ),
     )
 
     internal fun allocateRequestId(): Long = synchronized(stateLock) { nextRequestId++ }

@@ -27,12 +27,21 @@ android {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
         if (nvEnableCameraNativeBuild) {
+            val rustStaticLib = providers.gradleProperty("nvCameraRustStaticLib").orNull
+                ?: System.getenv("NV_CAMERA_RUST_STATICLIB")
             ndk {
-                abiFilters += listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+                if (!rustStaticLib.isNullOrEmpty()) {
+                    abiFilters += listOf("arm64-v8a")
+                } else {
+                    abiFilters += listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+                }
             }
             externalNativeBuild {
                 cmake {
                     targets("nv_camera_barcode_jni_shared")
+                    if (!rustStaticLib.isNullOrEmpty()) {
+                        arguments("-DNV_CAMERA_RUST_STATICLIB=$rustStaticLib")
+                    }
                 }
             }
         }
