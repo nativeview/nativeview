@@ -49,6 +49,7 @@ struct FilterStage {
 struct FilterStages {
   std::array<FilterStage, NV_FILTER_MAX_STAGES> items{};
   uint32_t count{0};
+  uint32_t material_hint{NV_BLUR_MATERIAL_NONE};
 
   [[nodiscard]] bool empty() const noexcept { return count == 0; }
   [[nodiscard]] const FilterStage *begin() const noexcept { return items.data(); }
@@ -56,7 +57,7 @@ struct FilterStages {
   /// How far the chain can move paint outside its input (`filter_paint_outset`).
   [[nodiscard]] float paint_outset() const noexcept;
   bool operator==(const FilterStages &other) const noexcept {
-    if (count != other.count) return false;
+    if (count != other.count || material_hint != other.material_hint) return false;
     for (uint32_t i = 0; i < count; ++i) {
       if (!(items[i] == other.items[i])) return false;
     }
@@ -90,11 +91,14 @@ inline float FilterStages::paint_outset() const noexcept { return filter_paint_o
   const size_t words = bytes.size() / 4u;
   const uint32_t count = word(1);
   const size_t offset = word(2);
+  const uint32_t material_hint = word(3);
   if (count > NV_FILTER_MAX_STAGES || offset < NV_FILTER_HEADER_WORDS ||
+      material_hint > NV_BLUR_MATERIAL_MAX ||
       offset + size_t(count) * NV_FILTER_STAGE_WORDS != words) {
     return std::nullopt;
   }
   FilterStages out;
+  out.material_hint = material_hint;
   for (uint32_t i = 0; i < count; ++i) {
     const size_t at = offset + size_t(i) * NV_FILTER_STAGE_WORDS;
     FilterStage s;

@@ -347,17 +347,20 @@ fn resource_round_trip_and_validation() {
     let view = FilterListView::new(&words).unwrap();
     assert_eq!(view.functions(), list);
     assert_eq!(view.stages(), list.lower());
-    assert_eq!(words.len(), 3 + (2 + 2 + 6 + 21 + 2) + list.lower().len() * 22);
+    assert_eq!(words.len(), 4 + (2 + 2 + 6 + 21 + 2) + list.lower().len() * 22);
 
     // Corruptions.
     assert!(!FilterListRes::validate(&words[..words.len() - 1]));
     assert!(!FilterListRes::validate(&[]));
-    assert!(!FilterListRes::validate(&[9, 0, 3]));
+    assert!(!FilterListRes::validate(&[9, 0, 4, 0]));
     let mut w = words.clone();
-    w[3] = 99; // unknown tag
+    w[3] = nativeview_abi::NV_BLUR_MATERIAL_MAX + 1; // out-of-range material hint
     assert!(!FilterListRes::validate(&w));
     let mut w = words.clone();
-    w[4] = f32::INFINITY.to_bits(); // blur value
+    w[4] = 99; // unknown tag
+    assert!(!FilterListRes::validate(&w));
+    let mut w = words.clone();
+    w[5] = f32::INFINITY.to_bits(); // blur value
     assert!(!FilterListRes::validate(&w));
     let mut w = words.clone();
     let off = w[2] as usize;
@@ -370,7 +373,7 @@ fn resource_round_trip_and_validation() {
     // The empty list.
     let mut empty = Vec::new();
     assert!(FilterListRes(FilterList::NONE).write_words(&mut empty));
-    assert_eq!(empty, [0, 0, 3]);
+    assert_eq!(empty, [0, 0, 4, 0]);
     assert!(FilterListRes::validate(&empty));
 
     // The largest payload fits MAX_WORDS.
@@ -379,6 +382,18 @@ fn resource_round_trip_and_validation() {
     FilterListRes::encode(&big, &mut w);
     assert!(w.len() <= FilterListRes::MAX_WORDS);
     assert!(FilterListRes::validate(&w));
+
+    // BlurMaterial preset round-trips both its filter stages and native material hint.
+    let mat_list = FilterList::material(super::BlurMaterial::Thick, 0.5);
+    assert_eq!(mat_list.material_hint(), Some(super::BlurMaterial::Thick));
+    assert_eq!(mat_list.as_slice()[0], Filter::Blur(12.0));
+    let mut mw = Vec::new();
+    FilterListRes::encode(&mat_list, &mut mw);
+    assert!(FilterListRes::validate(&mw));
+    let mv = FilterListView::new(&mw).unwrap();
+    assert_eq!(mv.material_hint(), Some(super::BlurMaterial::Thick));
+    assert_eq!(mv.functions(), mat_list);
+    assert_eq!(mv.stages().len(), 2);
 }
 
 #[test]

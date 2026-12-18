@@ -10,13 +10,16 @@ import '../generated/nv_abi_const.generated.dart';
 
 /// Zero-copy view over the stages of a validated `nv.res.filter_list` payload.
 final class NvFilterStagesView {
-  NvFilterStagesView._(this._data, this._offset, this.length);
+  NvFilterStagesView._(this._data, this._offset, this.length, this.materialHint);
 
   final ByteData _data;
   final int _offset;
 
   /// Number of stages.
   final int length;
+
+  /// Native blur material hint (`nvBlurMaterial*`).
+  final int materialHint;
 
   bool get isEmpty => length == 0;
 
@@ -27,7 +30,8 @@ final class NvFilterStagesView {
     final words = bytes.length ~/ 4;
     final count = data.getUint32(4, Endian.little);
     final offset = data.getUint32(8, Endian.little);
-    if (count > nvFilterMaxStages || offset < nvFilterHeaderWords || offset + count * nvFilterStageWords != words) {
+    final materialHint = data.getUint32(12, Endian.little);
+    if (count > nvFilterMaxStages || offset < nvFilterHeaderWords || materialHint > nvBlurMaterialMax || offset + count * nvFilterStageWords != words) {
       return null;
     }
     for (var i = 0; i < count; i++) {
@@ -38,7 +42,7 @@ final class NvFilterStagesView {
         if (!data.getFloat32(at + 4 + k * 4, Endian.little).isFinite) return null;
       }
     }
-    return NvFilterStagesView._(data, offset, count);
+    return NvFilterStagesView._(data, offset, count, materialHint);
   }
 
   int _at(int i) => (_offset + i * nvFilterStageWords) * 4;

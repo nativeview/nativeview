@@ -78,7 +78,7 @@ abi_consts! {
     /// Number of `NV_OVERRIDE_RES_*` fields.
     pub const NV_OVERRIDE_RES_FIELDS: u32 = 3;
     /// Maximum payload words of one resource override (an 8-matrix filter list with 8 stages).
-    pub const NV_OVERRIDE_RES_MAX_WORDS: u32 = 347;
+    pub const NV_OVERRIDE_RES_MAX_WORDS: u32 = 348;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x400F;
     /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.

@@ -37,7 +37,7 @@ h::FilterStage stage(uint32_t kind, std::initializer_list<float> f, uint32_t rgb
 
 /// An `nv.res.filter_list` payload carrying only lowered stages (native hosts read nothing else).
 std::vector<uint8_t> filter_list(std::initializer_list<h::FilterStage> stages) {
-  std::vector<uint32_t> words{0u, static_cast<uint32_t>(stages.size()), NV_FILTER_HEADER_WORDS};
+  std::vector<uint32_t> words{0u, static_cast<uint32_t>(stages.size()), NV_FILTER_HEADER_WORDS, NV_BLUR_MATERIAL_NONE};
   for (const h::FilterStage& s : stages) {
     words.push_back(s.kind);
     for (const float v : s.f) words.push_back(std::bit_cast<uint32_t>(v));

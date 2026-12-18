@@ -30,8 +30,10 @@ public enum NvFilterStagesView {
         let words = bytes.count / 4
         let count = Int(loadU32(bytes, at: 4))
         let offset = Int(loadU32(bytes, at: 8))
+        let materialHint = loadU32(bytes, at: 12)
         let stride = Int(nvFilterStageWords)
-        guard count <= Int(nvFilterMaxStages), offset >= Int(nvFilterHeaderWords), offset + count * stride == words else {
+        guard count <= Int(nvFilterMaxStages), offset >= Int(nvFilterHeaderWords),
+              materialHint <= nvBlurMaterialMax, offset + count * stride == words else {
             return nil
         }
         var out: [NvFilterStage] = []

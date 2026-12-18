@@ -163,7 +163,7 @@ pub use nativeview_tables::shape::{
     ShapeCmd, pct, px,
 };
 pub use nativeview_tables::tables::Side;
-pub use nativeview_tables::filter::{ColorMatrix, Filter, FilterList};
+pub use nativeview_tables::filter::{BlurMaterial, ColorMatrix, Filter, FilterList};
 
 use std::sync::Arc;
 

@@ -12,7 +12,7 @@ use nativeview_abi::{
 };
 use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
-use super::{ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages};
+use super::{BlurMaterial, ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages};
 
 const HEADER: usize = NV_FILTER_HEADER_WORDS as usize;
 const STAGE: usize = NV_FILTER_STAGE_WORDS as usize;
@@ -41,7 +41,12 @@ impl FilterListRes {
         let list = list.sanitized();
         let stages = list.lower();
         let start = out.len();
-        out.extend_from_slice(&[list.len() as u32, stages.len() as u32, 0]);
+        out.extend_from_slice(&[
+            list.len() as u32,
+            stages.len() as u32,
+            0,
+            BlurMaterial::to_hint_word(list.material_hint()),
+        ]);
         for f in list.as_slice() {
             out.push(f.kind().as_u32());
             match *f {
@@ -127,7 +132,10 @@ impl FlatResource for FilterListRes {
     }
 
     fn validate(words: &[u32]) -> bool {
-        let [count, stages, offset, ..] = *words else { return false };
+        let [count, stages, offset, hint, ..] = *words else { return false };
+        if !BlurMaterial::is_valid_hint_word(hint) {
+            return false;
+        }
         let (count, stages, offset) = (count as usize, stages as usize, offset as usize);
         if count > FilterList::CAPACITY || stages > FilterList::CAPACITY {
             return false;
@@ -170,12 +178,21 @@ impl<'a> FilterListView<'a> {
         self.0
     }
 
-    /// The typed functions.
+    /// Optional native [`BlurMaterial`] hint stored in header word 3.
+    #[inline]
+    pub const fn material_hint(self) -> Option<BlurMaterial> {
+        match BlurMaterial::from_hint_word(self.0[3]) {
+            Ok(hint) => hint,
+            Err(()) => None,
+        }
+    }
+
+    /// The typed functions (preserving [`Self::material_hint`]).
     #[must_use]
     pub fn functions(self) -> FilterList {
         let w = self.0;
         let f = |i: usize| f32::from_bits(w[i]);
-        let mut list = FilterList::NONE;
+        let mut list = FilterList::NONE.with_material_hint(self.material_hint());
         let mut at = HEADER;
         for _ in 0..w[0] {
             let Some(kind) = FilterKind::try_from_u32(w[at]) else { break };

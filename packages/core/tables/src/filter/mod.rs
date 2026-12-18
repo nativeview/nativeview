@@ -17,6 +17,7 @@
 mod interp;
 mod list;
 mod lower;
+mod material;
 mod matrix;
 mod resource;
 
@@ -25,5 +26,6 @@ mod tests;
 
 pub use list::{Filter, FilterKind, FilterList};
 pub use lower::{FilterStage, FilterStages};
+pub use material::{sanitize_blur_intensity, BlurMaterial};
 pub use matrix::ColorMatrix;
 pub use resource::{FilterListRes, FilterListView};

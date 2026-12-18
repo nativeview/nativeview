@@ -27,18 +27,20 @@ public final class FilterStages {
     /** Stage kind: directional blur, {@code f(0)} deviation, {@code f(1)} angle in degrees. */
     public static final int DIRECTIONAL_BLUR = NvRuntimeAbi.FILTER_STAGE_DIRECTIONAL_BLUR;
     /** The empty chain. */
-    public static final FilterStages NONE = new FilterStages(new int[0], new float[0], new int[0]);
+    public static final FilterStages NONE = new FilterStages(new int[0], new float[0], new int[0], NvRuntimeAbi.BLUR_MATERIAL_NONE);
 
     private static final int STRIDE = NvRuntimeAbi.FILTER_STAGE_WORDS;
 
     private final int[] kinds;
     private final float[] params; // 20 per stage
     private final int[] colors;
+    private final int materialHint;
 
-    private FilterStages(int[] kinds, float[] params, int[] colors) {
+    private FilterStages(int[] kinds, float[] params, int[] colors, int materialHint) {
         this.kinds = kinds;
         this.params = params;
         this.colors = colors;
+        this.materialHint = materialHint;
     }
 
     /** Decodes a payload; {@code null} when malformed. */
@@ -50,7 +52,9 @@ public final class FilterStages {
         final int words = bytes / 4;
         final int count = b.getInt(base + 4);
         final int offset = b.getInt(base + 8);
+        final int materialHint = b.getInt(base + 12);
         if (count < 0 || count > NvRuntimeAbi.FILTER_MAX_STAGES || offset < NvRuntimeAbi.FILTER_HEADER_WORDS
+                || materialHint < 0 || materialHint > NvRuntimeAbi.BLUR_MATERIAL_MAX
                 || (long) offset + (long) count * STRIDE != words) {
             return null;
         }
@@ -69,8 +73,12 @@ public final class FilterStages {
             }
             colors[i] = b.getInt(at + 84);
         }
-        return count == 0 ? NONE : new FilterStages(kinds, params, colors);
+        return (count == 0 && materialHint == NvRuntimeAbi.BLUR_MATERIAL_NONE)
+                ? NONE : new FilterStages(kinds, params, colors, materialHint);
     }
+
+    /** Native blur material hint ({@code NvRuntimeAbi.BLUR_MATERIAL_*}). */
+    public int materialHint() { return materialHint; }
 
     public int count() { return kinds.length; }
 
@@ -104,11 +112,12 @@ public final class FilterStages {
         if (this == o) return true;
         if (!(o instanceof FilterStages)) return false;
         final FilterStages s = (FilterStages) o;
-        return Arrays.equals(kinds, s.kinds) && Arrays.equals(params, s.params) && Arrays.equals(colors, s.colors);
+        return materialHint == s.materialHint
+                && Arrays.equals(kinds, s.kinds) && Arrays.equals(params, s.params) && Arrays.equals(colors, s.colors);
     }
 
     @Override
     public int hashCode() {
-        return 31 * (31 * Arrays.hashCode(kinds) + Arrays.hashCode(params)) + Arrays.hashCode(colors);
+        return 31 * (31 * (31 * Arrays.hashCode(kinds) + Arrays.hashCode(params)) + Arrays.hashCode(colors)) + materialHint;
     }
 }

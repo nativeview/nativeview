@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::Rgba;
-use nativeview_tables::filter::{Filter, FilterList};
+use nativeview_tables::filter::{BlurMaterial, Filter, FilterList};
 
 use crate::pending_patch::PendingStylePatch;
 use crate::TypedStyle;
@@ -199,6 +199,18 @@ macro_rules! filter_builders {
             #[inline]
             pub fn backdrop_sepia(self, amount: f32) -> Self {
                 self.filter_upsert(FilterTarget::Backdrop, Filter::Sepia(amount))
+            }
+            /// `backdrop-filter` preset for a platform [`BlurMaterial`] tier at full intensity
+            /// (`blur` + `saturate` + native material hint).
+            #[inline]
+            pub fn backdrop_material(self, material: BlurMaterial) -> Self {
+                self.filter_set(FilterTarget::Backdrop, material.backdrop_filter(1.0))
+            }
+            /// `backdrop-filter` preset for a platform [`BlurMaterial`] tier scaled by `intensity`
+            /// (`0.0..=1.0`, non-finite defaults to `1.0`).
+            #[inline]
+            pub fn backdrop_material_intensity(self, material: BlurMaterial, intensity: f32) -> Self {
+                self.filter_set(FilterTarget::Backdrop, material.backdrop_filter(intensity))
             }
         }
     };

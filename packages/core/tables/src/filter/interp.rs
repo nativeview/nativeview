@@ -69,7 +69,7 @@ impl FilterList {
         }
         let (a, b) = (self.as_slice(), to.as_slice());
         let n = a.len().max(b.len());
-        let mut out = Self::NONE;
+        let mut out = Self::NONE.with_material_hint(if t < 0.5 { self.material_hint() } else { to.material_hint() });
         for i in 0..n {
             let (from, end) = match (a.get(i), b.get(i)) {
                 (Some(x), Some(y)) => (*x, *y),
