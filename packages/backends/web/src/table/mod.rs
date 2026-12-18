@@ -505,7 +505,7 @@ impl WebStoreRenderer {
         #[cfg(target_arch = "wasm32")] live_dom: Option<&HashMap<NodeId, web_sys::Element>>,
         retag_live: Option<&HashMap<NodeId, E>>,
         retagged: &[NodeId],
-        on_sync: impl FnMut(&dyn WebTableEntry, NodeId, &E),
+        on_sync: impl FnMut(&dyn WebTableEntry, NodeId, &str, &E),
     ) -> u32 {
         let written_after = self.write_seq;
         let mut mutations = self.detach_plugins_step1(changes, id_scope, #[cfg(target_arch = "wasm32")] live_dom);
@@ -537,7 +537,7 @@ impl WebStoreRenderer {
         store: &NodeStore,
         live: &HashMap<NodeId, E>,
         retagged: &[NodeId],
-        on_sync: impl FnMut(&dyn WebTableEntry, NodeId, &E),
+        on_sync: impl FnMut(&dyn WebTableEntry, NodeId, &str, &E),
     ) {
         if retagged.is_empty() {
             return;
@@ -554,8 +554,8 @@ impl WebStoreRenderer {
         live: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
     ) {
-        self.replay_retagged_nodes_with(store, live, retagged, |sys, nid, el| {
-            sys.sync_retagged_element(store, nid, el);
+        self.replay_retagged_nodes_with(store, live, retagged, |sys, nid, tag, el| {
+            sys.sync_retagged_element(store, nid, tag, el);
         });
     }
 
@@ -569,8 +569,8 @@ impl WebStoreRenderer {
     ) -> u32 {
         #[cfg(target_arch = "wasm32")]
         {
-            self.commit_plugins_active_with(store, changes, id_scope, live_elements, live_elements, retagged, |sys, nid, el| {
-                sys.sync_retagged_element(store, nid, el);
+            self.commit_plugins_active_with(store, changes, id_scope, live_elements, live_elements, retagged, |sys, nid, tag, el| {
+                sys.sync_retagged_element(store, nid, tag, el);
             })
         }
         #[cfg(not(target_arch = "wasm32"))]

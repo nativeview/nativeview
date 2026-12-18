@@ -22,6 +22,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::menu::{CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, render_menu_html};
+use crate::panel::PanelHit;
 use crate::wasm_cascade::CascadeDom;
 
 fn rgba_hex(c: Rgba) -> String {
@@ -358,56 +359,36 @@ fn open_popover_for_node(
         let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
             return;
         };
-        let Ok(Some(btn)) = target.closest("button") else {
-            return;
-        };
-        if btn.has_attribute("data-nv-cm-back") {
-            ACTIVE_POPOVER.with(|slot| {
-                if let Some(active) = slot.borrow_mut().as_mut() {
-                    let map = specs_click.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some((s, _)) = map.get(&active.node_id) {
-                        let _ = active.nav.handle_key(s, "ArrowLeft");
-                        let mut html = String::new();
-                        render_menu_html(s, &active.nav, &mut html);
-                        active.element.set_inner_html(&html);
-                        focus_active_item(&active.element);
-                    }
+        // Drilling in or out re-renders the panel; an action is emitted after the borrow ends
+        // (closing the popover takes it out of `ACTIVE_POPOVER`).
+        let action = ACTIVE_POPOVER.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let active = guard.as_mut()?;
+            let map = specs_click.lock().unwrap_or_else(|e| e.into_inner());
+            let (s, _) = map.get(&active.node_id)?;
+            let child = nativeview_backend_web::owned_child_index(&active.element, &target)?;
+            match active.nav.panel_hits(s, true).get(child).copied()? {
+                PanelHit::DisabledAction | PanelHit::Inert => return None,
+                PanelHit::Action { id, keep_open } => return Some((active.node_id, id, keep_open)),
+                PanelHit::Back => {
+                    let _ = active.nav.handle_key(s, "ArrowLeft");
                 }
-            });
-            return;
-        }
-        if let Some(sub_str) = btn.get_attribute("data-nv-cm-submenu")
-            && let Ok(sub_id) = sub_str.parse::<u32>()
-        {
-            ACTIVE_POPOVER.with(|slot| {
-                if let Some(active) = slot.borrow_mut().as_mut() {
-                    let map = specs_click.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some((s, _)) = map.get(&active.node_id) {
-                        active.nav.submenu_path.push(sub_id);
-                        let rows = active.nav.active_rows(s);
-                        active.nav.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
-                        let mut html = String::new();
-                        render_menu_html(s, &active.nav, &mut html);
-                        active.element.set_inner_html(&html);
-                        focus_active_item(&active.element);
-                    }
+                PanelHit::Submenu(sub_id) => {
+                    active.nav.submenu_path.push(sub_id);
+                    let rows = active.nav.active_rows(s);
+                    active.nav.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
                 }
-            });
-            return;
-        }
-        if let Some(id_str) = btn.get_attribute("data-nv-cm-id")
-            && let Ok(item_id) = id_str.parse::<u32>()
-        {
-            if btn.get_attribute("aria-disabled").as_deref() == Some("true") {
-                return;
             }
-            let keep_open = btn.get_attribute("data-keeps-open").as_deref() == Some("true");
-            let active_node = ACTIVE_POPOVER.with(|slot| slot.borrow().as_ref().map(|a| a.node_id));
-            if let Some(nid) = active_node {
-                sinks_click.emit(|q, sid, ts| q.push_context_menu_action(sid, nid, ts, item_id));
-                if !keep_open {
-                    close_open_popover(true);
-                }
+            let mut html = String::new();
+            render_menu_html(s, &active.nav, &mut html);
+            active.element.set_inner_html(&html);
+            focus_active_item(&active.element);
+            None
+        });
+        if let Some((nid, item_id, keep_open)) = action {
+            sinks_click.emit(|q, sid, ts| q.push_context_menu_action(sid, nid, ts, item_id));
+            if !keep_open {
+                close_open_popover(true);
             }
         }
     });

@@ -469,7 +469,7 @@ title: "Camera Showcase"
     // SSR appearance diff between Dark and Light MUST succeed with zero structural mismatch
     // and emit `display:none`/`display:block` overrides so Light OS never flashes dark.
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     let base_snap = SsrBaseStyleSnapshot::new(
         h_dark.surface.store(),
         web.table_registry(),

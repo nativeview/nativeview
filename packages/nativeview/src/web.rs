@@ -44,7 +44,7 @@ pub fn register_default_web_systems(registry: &mut WebTableRegistry) {
     #[cfg(feature = "web-link")]
     nativeview_linking_web::register_linking_web_tables(registry);
     #[cfg(feature = "web-image")]
-    registry.register(nativeview_image_web::ImageWebSystem);
+    registry.register(nativeview_image_web::ImageWebSystem::new());
     #[cfg(feature = "web-svg")]
     registry.register(nativeview_svg_web::SvgWebSystem);
     #[cfg(feature = "web-motion")]

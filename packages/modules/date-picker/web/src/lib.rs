@@ -434,23 +434,15 @@ impl WebTableSystem for DatePickerWebSystem {
         let sinks = ctx.sinks.clone();
         let committed = Arc::clone(&self.committed_states);
         ctx.on_root("change", false, move |ev| {
-            use wasm_bindgen::JsCast;
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            let Some((inp, chain)) =
+                nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
+            else {
                 return;
             };
-            if !el.has_attribute("data-nv-date-picker") {
+            let target_id = chain[0].0;
+            if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
                 return;
             }
-            let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
-                return;
-            };
-            if !inp.type_().eq_ignore_ascii_case("date") {
-                return;
-            }
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            let Some(&(target_id, _)) = chain.first() else {
-                return;
-            };
             let snap_to_committed = |inp: &web_sys::HtmlInputElement| {
                 if let Some(expected) = committed
                     .lock()
@@ -463,7 +455,7 @@ impl WebTableSystem for DatePickerWebSystem {
                 }
             };
             if inp.disabled() {
-                snap_to_committed(inp);
+                snap_to_committed(&inp);
                 return;
             }
             let Some((min_d, max_d)) = committed
@@ -480,16 +472,16 @@ impl WebTableSystem for DatePickerWebSystem {
             let parsed = parse_dom_date_change(&inp.value(), min_d, max_d);
             if let (Some(id), Some(packed)) = (listener, parsed) {
                 sinks.emit(|q, sid, ts| q.push_date_picker_change(sid, id, ts, packed));
-                snap_to_committed(inp);
+                snap_to_committed(&inp);
             } else {
-                snap_to_committed(inp);
+                snap_to_committed(&inp);
             }
         });
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        if !should_sync_retagged_date_picker(store, node, &el.tag_name()) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
+        if !should_sync_retagged_date_picker(store, node, tag) {
             self.committed_states
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

@@ -453,23 +453,12 @@ impl WebTableSystem for ColorPickerWebSystem {
             let committed = Arc::clone(&self.committed_states);
             let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
-                use wasm_bindgen::JsCast;
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                let Some((inp, chain)) =
+                    nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
+                else {
                     return;
                 };
-                if !el.has_attribute("data-nv-color-picker") {
-                    return;
-                }
-                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
-                    return;
-                };
-                if !inp.type_().eq_ignore_ascii_case("color") {
-                    return;
-                }
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                let Some(&(target_id, _)) = chain.first() else {
-                    return;
-                };
+                let target_id = chain[0].0;
                 let Some(state) = committed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -479,7 +468,7 @@ impl WebTableSystem for ColorPickerWebSystem {
                     return;
                 };
                 if inp.disabled() || state.disabled {
-                    snap_now(&committed, target_id, inp);
+                    snap_now(&committed, target_id, &inp);
                     return;
                 }
                 let listener = sinks
@@ -511,7 +500,7 @@ impl WebTableSystem for ColorPickerWebSystem {
                         });
                     }
                 } else {
-                    snap_now(&committed, target_id, inp);
+                    snap_now(&committed, target_id, &inp);
                 }
             });
         };
@@ -521,8 +510,8 @@ impl WebTableSystem for ColorPickerWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        if !should_sync_retagged_color_picker(store, node, &el.tag_name()) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
+        if !should_sync_retagged_color_picker(store, node, tag) {
             self.committed_states
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

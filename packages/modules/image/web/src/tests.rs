@@ -36,7 +36,7 @@ fn image_web_system_emits_void_img_attrs_and_structural_css() {
     };
 
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     web.commit(&store, &changes).expect("commit");
 
     assert_eq!(web.table_registry().resolve_tag(&store, safe_node), ("img", None));
@@ -127,7 +127,7 @@ fn lazy_loading_is_opt_in_and_emitted_before_src() {
     };
 
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     web.commit(&store, &changes).expect("commit");
 
     // Eager default image and data: URI do NOT get `loading="lazy"`.
@@ -203,7 +203,7 @@ fn intrinsic_dimensions_emit_html_width_and_height_in_ssr_and_dom() {
     };
 
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     web.commit(&store, &changes).expect("commit");
 
     let attr = |web: &WebBackend, id: NodeId, name: &str| -> Option<String> {
@@ -269,7 +269,7 @@ fn image_sampling_emits_pixelated_only_for_nearest() {
     };
 
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     for (mode, want_pixelated) in [
         (ImageSampling::Auto, false),
         (ImageSampling::Nearest, true),
@@ -346,7 +346,7 @@ fn commit_node_gates_on_dirty_words_and_propagates_in_place_resource_changes() {
     let res_id = store.row::<Image>(node).src();
 
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     web.commit(&store, &init).expect("init commit");
 
     let attr = |web: &WebBackend, name: &str| -> Option<String> {
@@ -491,7 +491,7 @@ fn url_sanitization_and_alt_html_escaping() {
     }
 
     let mut web = WebBackend::new();
-    web.register_table_system(ImageWebSystem);
+    web.register_table_system(ImageWebSystem::new());
     web.commit(&store, &changes).expect("commit");
 
     for ((url, expected), &nid) in cases.iter().zip(nodes.iter()) {
@@ -552,7 +552,7 @@ fn intrinsic_dimensions_emit_auto_cross_axis_only_for_single_axis_constraints() 
             tx.commit_into(&mut changes);
         }
         let mut web = WebBackend::new();
-        web.register_table_system(ImageWebSystem);
+        web.register_table_system(ImageWebSystem::new());
         web.commit(&store, &changes).expect("commit");
         web.render_ssr(&store).style_css
     };

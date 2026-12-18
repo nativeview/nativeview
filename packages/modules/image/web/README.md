@@ -22,7 +22,7 @@ declarations. Bundled `asset://<rel>` sources map to document-base-relative `ass
 
 ```rust
 let mut web = nativeview_backend_web::WebBackend::new();
-web.table_registry_mut().register(nativeview_image_web::ImageWebSystem);
+web.table_registry_mut().register(nativeview_image_web::ImageWebSystem::new());
 ```
 
 ## License

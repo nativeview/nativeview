@@ -251,9 +251,11 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn trim_memory(&self, _level: nativeview_abi::MemoryPressureLevel) {}
 
     /// Re-synchronizes imperative live DOM state (e.g. repainting a freshly created `<canvas>`)
-    /// after an element's tag was replaced without changing this table's row.
+    /// after an element's tag was replaced without changing this table's row. `tag` is the tag the
+    /// backend resolved and created `el` with, so no plugin reads it back from the element
+    /// ([INV:web-no-dom-readback]).
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, _el: &web_sys::Element) {}
+    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, _tag: &str, _el: &web_sys::Element) {}
 
     /// Synchronizes imperative state that needs a document-connected element (`showModal()`,
     /// `showPopover()`), run after child reconciliation (Step 6).

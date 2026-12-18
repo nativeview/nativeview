@@ -1,77 +1,107 @@
-//! Shared inline CSS size locks and HiDPI geometry helpers for [`super::WebTableSystem`] leaves
-//! declaring [`super::WebTableCaps::INLINE_CSS`].
+//! Inline CSS a plugin measures in the browser ([`LiveInlineCss`]) and HiDPI geometry helpers
+//! for [`super::WebTableSystem`] leaves declaring [`super::WebTableCaps::INLINE_CSS`].
 //!
-//! When raising a replaced element's physical backing buffer at `dpr > 1` would expand an
-//! unconstrained (`auto`) CSS axis, the leaf locks that axis to its logical CSS pixel size here
-//! and emits it via `write_inline_css`, so core inline-style writes never drop it and
-//! `ResizeObserver` never enters a feedback growth loop (`[INV:web-no-dom-readback]`).
+//! Some declarations depend on live layout, not on the store: when raising a replaced element's
+//! physical backing buffer at `dpr > 1` would expand an unconstrained (`auto`) CSS axis, the leaf
+//! locks that axis to its logical CSS pixel size (so `ResizeObserver` never enters a feedback
+//! growth loop); an `object-view-box` emulation places the image from its measured box. The leaf
+//! applies them through CSSOM in the frame it measures them and re-emits them from
+//! `write_inline_css`, so the core's inline-style write keeps them: the core owns `style`
+//! ([INV:web-plugin-dom-ownership]) and nobody reads it back ([INV:web-no-dom-readback]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use nativeview_store::NodeId;
 
-/// Pinned CSS width/height in logical pixels (`None` means that axis is unconstrained).
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct CssSizeLock {
-    /// Locked inline CSS `width` in px, if any.
-    pub w: Option<f64>,
-    /// Locked inline CSS `height` in px, if any.
-    pub h: Option<f64>,
-}
-
-/// Per-module table of `(system_id, node_id)` -> [`CssSizeLock`] entries.
+/// Per-module table of the live inline declarations of `(system_id, node_id)`.
 #[derive(Default)]
-pub struct InlineCssLocks {
-    locks: RefCell<HashMap<(u64, NodeId), CssSizeLock>>,
+pub struct LiveInlineCss {
+    decls: RefCell<HashMap<(u64, NodeId), Vec<(&'static str, String)>>>,
 }
 
-impl InlineCssLocks {
-    /// Creates an empty inline CSS lock store.
+impl LiveInlineCss {
+    /// Creates an empty store.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Returns the active [`CssSizeLock`] for `(system, node)`.
+    /// Whether `(system, node)` currently holds a declaration of `prop`.
     #[must_use]
-    pub fn get(&self, system: u64, node: NodeId) -> CssSizeLock {
-        self.locks
-            .borrow()
-            .get(&(system, node))
-            .copied()
-            .unwrap_or_default()
+    pub fn has(&self, system: u64, node: NodeId, prop: &str) -> bool {
+        self.decls.borrow().get(&(system, node)).is_some_and(|d| d.iter().any(|(p, _)| *p == prop))
     }
 
-    /// Mutates the lock for `(system, node)`, pruning default/empty entries automatically.
-    pub fn update(&self, system: u64, node: NodeId, f: impl FnOnce(&mut CssSizeLock)) {
-        let mut m = self.locks.borrow_mut();
-        let lock = m.entry((system, node)).or_default();
-        f(lock);
-        if *lock == CssSizeLock::default() {
+    /// Records `prop: value` (`None` drops it) for `(system, node)` without touching any element;
+    /// returns whether the record changed.
+    pub fn record(&self, system: u64, node: NodeId, prop: &'static str, value: Option<&str>) -> bool {
+        let mut m = self.decls.borrow_mut();
+        let decls = m.entry((system, node)).or_default();
+        let pos = decls.iter().position(|(p, _)| *p == prop);
+        let changed = match (pos, value) {
+            (Some(i), Some(v)) if decls[i].1 == v => false,
+            (Some(i), Some(v)) => {
+                decls[i].1.clear();
+                decls[i].1.push_str(v);
+                true
+            }
+            (None, Some(v)) => {
+                decls.push((prop, v.to_owned()));
+                true
+            }
+            (Some(i), None) => {
+                decls.remove(i);
+                true
+            }
+            (None, None) => false,
+        };
+        if decls.is_empty() {
             m.remove(&(system, node));
         }
+        changed
     }
 
-    /// Removes any lock stored for `(system, node)`.
+    /// Records `prop: value` and applies it to `el` through CSSOM.
+    #[cfg(target_arch = "wasm32")]
+    pub fn set(&self, system: u64, node: NodeId, el: &web_sys::HtmlElement, prop: &'static str, value: &str) {
+        self.record(system, node, prop, Some(value));
+        let _ = el.style().set_property(prop, value);
+    }
+
+    /// [`Self::set`] of `px` logical CSS pixels.
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_px(&self, system: u64, node: NodeId, el: &web_sys::HtmlElement, prop: &'static str, px: f64) {
+        let mut value = String::with_capacity(16);
+        nativeview_abi::num::write_f64(&mut value, px);
+        value.push_str("px");
+        self.set(system, node, el, prop, &value);
+    }
+
+    /// Drops `prop` and removes it from `el` through CSSOM.
+    #[cfg(target_arch = "wasm32")]
+    pub fn remove(&self, system: u64, node: NodeId, el: &web_sys::HtmlElement, prop: &'static str) {
+        self.record(system, node, prop, None);
+        let _ = el.style().remove_property(prop);
+    }
+
+    /// Drops every declaration of `(system, node)` (its element is gone or no longer tracked).
     pub fn forget(&self, system: u64, node: NodeId) {
-        self.locks.borrow_mut().remove(&(system, node));
+        self.decls.borrow_mut().remove(&(system, node));
     }
 
-    /// Removes all locks belonging to `system`.
+    /// Drops every declaration of `system`.
     pub fn forget_system(&self, system: u64) {
-        self.locks.borrow_mut().retain(|&(s, _), _| s != system);
+        self.decls.borrow_mut().retain(|&(s, _), _| s != system);
     }
 
-    /// Appends the lock's inline CSS declarations (`width:...px;height:...px;`) to `out`.
+    /// Appends the declarations of `(system, node)` (`prop:value;`) to `out`.
     pub fn write_css(&self, system: u64, node: NodeId, out: &mut String) {
-        let lock = self.get(system, node);
-        if let Some(w) = lock.w {
-            let _ = write!(out, "width:{w}px;");
-        }
-        if let Some(h) = lock.h {
-            let _ = write!(out, "height:{h}px;");
+        for (prop, value) in self.decls.borrow().get(&(system, node)).into_iter().flatten() {
+            out.push_str(prop);
+            out.push(':');
+            out.push_str(value);
+            out.push(';');
         }
     }
 }

@@ -234,19 +234,13 @@ pub(crate) fn apply_backing_with_css_lock(
     if canvas.width() != pw {
         canvas.set_width(pw);
         if auto_axis_needs_css_lock(metrics.logical_w, f64::from(canvas.client_width()), pw) {
-            let _ = canvas
-                .style()
-                .set_property("width", &format!("{}px", metrics.logical_w));
-            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |x| x.w = Some(metrics.logical_w)));
+            crate::SHADER_LOCKS.with(|l| l.set_px(system_id, node, canvas, "width", metrics.logical_w));
         }
     }
     if canvas.height() != ph {
         canvas.set_height(ph);
         if auto_axis_needs_css_lock(metrics.logical_h, f64::from(canvas.client_height()), ph) {
-            let _ = canvas
-                .style()
-                .set_property("height", &format!("{}px", metrics.logical_h));
-            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |x| x.h = Some(metrics.logical_h)));
+            crate::SHADER_LOCKS.with(|l| l.set_px(system_id, node, canvas, "height", metrics.logical_h));
         }
     }
 }

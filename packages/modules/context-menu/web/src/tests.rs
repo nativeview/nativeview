@@ -189,3 +189,76 @@ fn web_cascade_corridor_holds_diagonal_and_switches_outside_or_on_click() {
     );
     assert_eq!(state.on_row_click(Some(20)), CascadeHoverAction::Open(20));
 }
+
+/// Top-level children of rendered panel HTML: every child is a `<button>` or `<div>`, and their
+/// contents are only `<span>`s.
+fn top_level_children(html: &str) -> usize {
+    html.matches("<button").count() + html.matches("<div").count()
+}
+
+#[test]
+fn panel_hits_name_every_rendered_child_in_order() {
+    use crate::menu::render_cascade_panel_html;
+    use crate::PanelHit;
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    ContextMenuValue {
+        spec: Some(
+            ContextMenuSpec::new(vec![
+                MenuAction::new(1, "Pin").keeps_menu_presented().into(),
+                MenuAction::new(2, "Unavailable").disabled().into(),
+                MenuSubmenu::new(10, "Share", vec![MenuAction::new(11, "Copy Link").into()]).into(),
+                ContextMenuItem::Separator,
+                ContextMenuItem::Deferred { deferred_id: 55 },
+                MenuAction::new(99, "Delete").destructive().into(),
+            ])
+            .title("Item Menu"),
+        ),
+        deferred_resolution: None,
+        disabled: false,
+        label: String::new(),
+    }
+    .write(&mut tx, n);
+    tx.commit_into(&mut ChangeSet::default());
+    let row = store.try_row::<ContextMenu>(n).expect("row");
+    let cached = CachedMenuSpec::from_views(
+        read_context_menu_spec(&store, row.spec()).expect("spec"),
+        read_context_menu_deferred(&store, row.deferred_resolution()),
+    );
+
+    // Root panel: title, then one child per row.
+    let mut nav = MenuNavState::open(&cached, 10.0, 10.0, 220.0, 200.0, 1000.0, 760.0);
+    let hits = nav.panel_hits(&cached, true);
+    assert_eq!(
+        hits,
+        [
+            PanelHit::Inert,
+            PanelHit::Action { id: 1, keep_open: true },
+            PanelHit::DisabledAction,
+            PanelHit::Submenu(10),
+            PanelHit::Inert,
+            PanelHit::Inert,
+            PanelHit::Action { id: 99, keep_open: false },
+        ]
+    );
+    let mut html = String::new();
+    render_menu_html(&cached, &nav, &mut html);
+    assert_eq!(top_level_children(&html), hits.len());
+
+    // Drilled into "Share": the Back button leads, the cascade panel of the same level has rows only.
+    assert_eq!(nav.handle_key(&cached, "ArrowDown"), MenuNavOutcome::Updated);
+    assert_eq!(nav.handle_key(&cached, "ArrowRight"), MenuNavOutcome::Updated);
+    let hits = nav.panel_hits(&cached, true);
+    assert_eq!(hits, [PanelHit::Back, PanelHit::Action { id: 11, keep_open: false }]);
+    html.clear();
+    render_menu_html(&cached, &nav, &mut html);
+    assert_eq!(top_level_children(&html), hits.len());
+    let cascade = nav.panel_hits(&cached, false);
+    assert_eq!(cascade, [PanelHit::Action { id: 11, keep_open: false }]);
+    html.clear();
+    render_cascade_panel_html(&cached, &nav, &mut html);
+    assert_eq!(top_level_children(&html), cascade.len());
+}

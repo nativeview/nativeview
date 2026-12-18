@@ -77,7 +77,7 @@ impl MultiBackendHarness {
         register_web_html_systems(web.table_registry_mut());
         nativeview_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
         nativeview_linking_web::register_linking_web_tables(web.table_registry_mut());
-        web.register_table_system(nativeview_image_web::ImageWebSystem);
+        web.register_table_system(nativeview_image_web::ImageWebSystem::new());
         web.register_table_system(CanvasWebSystem::new());
         web.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
         headless.set_viewport(SurfaceId::ROOT, viewport);

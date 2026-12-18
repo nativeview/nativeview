@@ -450,20 +450,15 @@ impl WebTableSystem for SelectWebSystem {
         let sinks = ctx.sinks.clone();
         let committed = Arc::clone(&self.committed_states);
         ctx.on_root("change", false, move |ev| {
-            use wasm_bindgen::JsCast;
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            let Some((sel, chain)) =
+                nativeview_backend_web::node_element_target::<web_sys::HtmlSelectElement>(&ev, &r)
+            else {
                 return;
             };
-            if !el.has_attribute("data-nv-select") {
+            let target_id = chain[0].0;
+            if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
                 return;
             }
-            let Some(sel) = el.dyn_ref::<web_sys::HtmlSelectElement>() else {
-                return;
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            let Some(&(target_id, _)) = chain.first() else {
-                return;
-            };
             let snap_to_committed = |sel: &web_sys::HtmlSelectElement| {
                 if let Some(expected) = committed
                     .lock()
@@ -476,7 +471,7 @@ impl WebTableSystem for SelectWebSystem {
                 }
             };
             if sel.disabled() {
-                snap_to_committed(sel);
+                snap_to_committed(&sel);
                 return;
             }
             let Some(state) = committed
@@ -497,16 +492,16 @@ impl WebTableSystem for SelectWebSystem {
             );
             if let (Some(id), Some(opt_idx)) = (listener, mapped) {
                 sinks.emit(|q, sid, ts| q.push_select_change(sid, id, ts, opt_idx));
-                snap_to_committed(sel);
+                snap_to_committed(&sel);
             } else {
-                snap_to_committed(sel);
+                snap_to_committed(&sel);
             }
         });
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        if !should_sync_retagged_select(store, node, &el.tag_name()) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
+        if !should_sync_retagged_select(store, node, tag) {
             self.committed_states
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

@@ -385,21 +385,13 @@ mod dom {
         if canvas.width() != backing_w {
             canvas.set_width(backing_w);
             if auto_axis_needs_css_lock(logical_w, f64::from(canvas.client_width()), backing_w) {
-                let mut px = String::with_capacity(16);
-                nativeview_abi::num::write_f64(&mut px, logical_w);
-                px.push_str("px");
-                let _ = canvas.style().set_property("width", &px);
-                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.w = Some(logical_w)));
+                crate::CANVAS_LOCKS.with(|l| l.set_px(system_id, node, canvas, "width", logical_w));
             }
         }
         if canvas.height() != backing_h {
             canvas.set_height(backing_h);
             if auto_axis_needs_css_lock(logical_h, f64::from(canvas.client_height()), backing_h) {
-                let mut px = String::with_capacity(16);
-                nativeview_abi::num::write_f64(&mut px, logical_h);
-                px.push_str("px");
-                let _ = canvas.style().set_property("height", &px);
-                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.h = Some(logical_h)));
+                crate::CANVAS_LOCKS.with(|l| l.set_px(system_id, node, canvas, "height", logical_h));
             }
         }
 
@@ -454,15 +446,13 @@ mod dom {
                 geometry.explicit_h = Some(f64::from(l.height().value()));
             }
             // Release any auto-axis inline CSS lock once `Layout` supplies an explicit CSS size.
-            let lock = crate::CANVAS_LOCKS.with(|l| l.get(system_id, node));
-            if !l.width().is_auto() && lock.w.is_some() {
-                let _ = canvas.style().remove_property("width");
-                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.w = None));
-            }
-            if !l.height().is_auto() && lock.h.is_some() {
-                let _ = canvas.style().remove_property("height");
-                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.h = None));
-            }
+            crate::CANVAS_LOCKS.with(|locks| {
+                for (prop, auto) in [("width", l.width().is_auto()), ("height", l.height().is_auto())] {
+                    if !auto && locks.has(system_id, node, prop) {
+                        locks.remove(system_id, node, canvas, prop);
+                    }
+                }
+            });
         }
         let has_direct = direct.is_some_and(|reg| reg.contains(node));
         let draw_list = if has_direct {

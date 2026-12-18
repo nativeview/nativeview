@@ -467,15 +467,13 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
         if l.height().is_points() && l.height().value().is_finite() && l.height().value() > 0.0 {
             explicit_h = Some(f64::from(l.height().value()));
         }
-        let lock = crate::SHADER_LOCKS.with(|l| l.get(system_id, node));
-        if !l.width().is_auto() && lock.w.is_some() {
-            let _ = canvas.style().remove_property("width");
-            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |lk| lk.w = None));
-        }
-        if !l.height().is_auto() && lock.h.is_some() {
-            let _ = canvas.style().remove_property("height");
-            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |lk| lk.h = None));
-        }
+        crate::SHADER_LOCKS.with(|locks| {
+            for (prop, auto) in [("width", l.width().is_auto()), ("height", l.height().is_auto())] {
+                if !auto && locks.has(system_id, node, prop) {
+                    locks.remove(system_id, node, &canvas, prop);
+                }
+            }
+        });
     }
 
     let preset = row.preset();

@@ -10,6 +10,7 @@ use wasm_bindgen::closure::Closure;
 
 use crate::cascade::{CascadeHoverAction, CascadeHoverState};
 use crate::menu::{CachedMenuSpec, MenuNavState, render_cascade_panel_html};
+use crate::panel::PanelHit;
 
 /// Live side-by-side cascading submenu DOM state owned by [`super::wasm::ActivePopover`].
 #[derive(Default)]
@@ -85,17 +86,21 @@ impl CascadeDom {
         };
         let cursor = Point::new(me.client_x() as f32, me.client_y() as f32);
 
-        let hovered_btn = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|el| el.closest("button.nv-cm-item").ok().flatten());
-        let Some(btn) = hovered_btn else {
+        let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
             return;
         };
-
-        let hovered_sub_id = btn
-            .get_attribute("data-nv-cm-submenu")
-            .and_then(|s| s.parse::<u32>().ok());
+        let Some(child) = nativeview_backend_web::owned_child_index(parent_el, &target) else {
+            return;
+        };
+        // Only item rows (actions, submenu triggers) move the cascade.
+        let hovered_sub_id = match parent_nav.panel_hits(spec, true).get(child).copied() {
+            Some(PanelHit::Submenu(id)) => Some(id),
+            Some(PanelHit::Action { .. } | PanelHit::DisabledAction) => None,
+            Some(PanelHit::Back | PanelHit::Inert) | None => return,
+        };
+        let Some(btn) = parent_el.children().item(child as u32) else {
+            return;
+        };
         let sub_rect = self.sub_rect();
 
         match self.state.on_row_hover(hovered_sub_id, cursor, sub_rect) {
@@ -189,22 +194,17 @@ impl CascadeDom {
             el.add_event_listener_with_callback("pointerenter", enter_cb.as_ref().unchecked_ref());
 
         let sinks_click = sinks.clone();
+        // The panel is re-rendered (and this listener replaced) whenever its rows change.
+        let hits = sub_nav.panel_hits(spec, false);
+        let panel = el.clone();
         let click_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
             ev.stop_propagation();
             let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok())
             else {
                 return;
             };
-            let Ok(Some(btn)) = target.closest("button") else {
-                return;
-            };
-            if let Some(id_str) = btn.get_attribute("data-nv-cm-id")
-                && let Ok(item_id) = id_str.parse::<u32>()
-            {
-                if btn.get_attribute("aria-disabled").as_deref() == Some("true") {
-                    return;
-                }
-                let keep_open = btn.get_attribute("data-keeps-open").as_deref() == Some("true");
+            let child = nativeview_backend_web::owned_child_index(&panel, &target);
+            if let Some(&PanelHit::Action { id: item_id, keep_open }) = child.and_then(|i| hits.get(i)) {
                 sinks_click
                     .emit(|q, sid, ts| q.push_context_menu_action(sid, node_id, ts, item_id));
                 if !keep_open {

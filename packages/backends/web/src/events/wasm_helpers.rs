@@ -64,6 +64,28 @@ pub fn collect_ancestors_into(
     }
 }
 
+/// `ev`'s target cast to `E` when it is the own element of a node (not something inside one),
+/// with the owned ancestor chain (innermost first: `chain[0].0` is that node). Root listeners of
+/// native-control plugins tell their nodes apart by that id in their Rust state, never by markers
+/// read back from the element ([INV:web-no-dom-readback]).
+pub fn node_element_target<E: JsCast>(
+    ev: &web_sys::Event,
+    root: &web_sys::Element,
+) -> Option<(E, Vec<(NodeId, web_sys::Element)>)> {
+    let el = target_to_element(ev.target())?.dyn_into::<E>().ok()?;
+    let el_ref: &web_sys::Element = el.unchecked_ref();
+    let chain = collect_ancestors(el_ref, root);
+    chain.first()?.1.is_same_node(Some(el_ref)).then_some((el, chain))
+}
+
+/// Index of the child of `container` that is or contains `target`: the inner children a plugin
+/// renders into its node's element are identified by position, and what each one means stays in
+/// the plugin's Rust state ([INV:web-no-dom-readback]).
+pub fn owned_child_index(container: &web_sys::Element, target: &web_sys::Element) -> Option<usize> {
+    let children = container.children();
+    (0..children.length()).find(|&i| children.item(i).is_some_and(|c| c.contains(Some(target)))).map(|i| i as usize)
+}
+
 /// Visits every `data-nv-id` element from `start` up to `root` (leaf first); returns whether the
 /// walk reached `root` without crossing a nested mount root (`false`: a foreign target, whose
 /// visited elements the caller discards).

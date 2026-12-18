@@ -47,7 +47,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(ImageWebSystem);
+        web.table_registry_mut().register(ImageWebSystem::new());
 
         c.bench_function("image_web_ssr_render_32_images", |b| {
             b.iter(|| {

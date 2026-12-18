@@ -394,23 +394,15 @@ impl WebTableSystem for CheckboxWebSystem {
             let committed = Arc::clone(&self.committed_states);
             let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
-                use wasm_bindgen::JsCast;
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                let Some((inp, chain)) =
+                    nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
+                else {
                     return;
                 };
-                if !el.has_attribute("data-nv-checkbox-state") {
+                let target_id = chain[0].0;
+                if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
                     return;
                 }
-                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
-                    return;
-                };
-                if !inp.type_().eq_ignore_ascii_case("checkbox") {
-                    return;
-                }
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                let Some(&(target_id, _)) = chain.first() else {
-                    return;
-                };
                 if defer_microtask {
                     let committed = Arc::clone(&committed);
                     let inp = inp.clone();
@@ -420,16 +412,17 @@ impl WebTableSystem for CheckboxWebSystem {
                         }
                     });
                 } else {
-                    snap_now(&committed, target_id, inp);
+                    snap_now(&committed, target_id, &inp);
                 }
             });
         };
         attach_snap(ctx, "click", true);
         attach_snap(ctx, "change", false);
-        // Prevent browser default Space toggle on raw `<input type="checkbox" data-nv-checkbox-state>`
+        // Prevent browser default Space toggle on raw standalone `<input type="checkbox">`
         // (even without explicit `role="checkbox"`) whenever a Rust `KeyDown` listener handles it.
         let r_key = ctx.root.clone();
         let sinks_key = ctx.sinks.clone();
+        let committed_key = Arc::clone(&self.committed_states);
         ctx.on_root("keydown", false, move |ev| {
             use wasm_bindgen::JsCast;
             let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
@@ -445,17 +438,14 @@ impl WebTableSystem for CheckboxWebSystem {
             ) {
                 return;
             }
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            let Some((_, chain)) =
+                nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r_key)
+            else {
                 return;
             };
-            if !el.has_attribute("data-nv-checkbox-state")
-                || !el
-                    .dyn_ref::<web_sys::HtmlInputElement>()
-                    .is_some_and(|inp| inp.type_().eq_ignore_ascii_case("checkbox"))
-            {
+            if !committed_key.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&chain[0].0) {
                 return;
             }
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r_key);
             if sinks_key
                 .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown))
                 .is_some()
@@ -466,9 +456,9 @@ impl WebTableSystem for CheckboxWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Checkbox>(node) {
-            if el.tag_name().eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
+            if tag.eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
                 self.committed_states
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

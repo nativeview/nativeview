@@ -16,7 +16,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
 #[cfg(any(target_arch = "wasm32", test))]
-use nativeview_backend_web::table_system::css_lock::InlineCssLocks;
+use nativeview_backend_web::table_system::css_lock::LiveInlineCss;
 use nativeview_backend_web::{
     MemoryPressureLevel, ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
@@ -32,7 +32,7 @@ pub(crate) const MAX_BACKING_DIM: u32 = 4096;
 
 #[cfg(any(target_arch = "wasm32", test))]
 thread_local! {
-    pub(crate) static SHADER_LOCKS: InlineCssLocks = InlineCssLocks::new();
+    pub(crate) static SHADER_LOCKS: LiveInlineCss = LiveInlineCss::new();
 }
 
 /// `WebTableSystem` plugin for [`Shader`] (`nv.shader`).
@@ -235,7 +235,7 @@ impl WebTableSystem for ShaderWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
         webgl::render_shader_dom(self.system_id, el, store, node);
     }
 

@@ -196,10 +196,10 @@ fn hidpi_css_lock_prevents_auto_axis_growth_loop_and_declares_inline_css_cap() {
     assert!(!css_lock::auto_axis_needs_css_lock(300.0, 300.0, bw));
 
     SHADER_LOCKS.with(|locks| {
-        locks.update(sid, node, |l| {
-            l.w = Some(300.0);
-            l.h = Some(150.0);
-        });
+        assert!(locks.record(sid, node, "width", Some("300px")));
+        assert!(locks.record(sid, node, "height", Some("150px")));
+        assert!(!locks.record(sid, node, "width", Some("300px")), "an unchanged value is no change");
+        assert!(locks.has(sid, node, "height"));
         let mut css = String::new();
         locks.write_css(sid, node, &mut css);
         assert_eq!(css, "width:300px;height:150px;");
@@ -210,7 +210,10 @@ fn hidpi_css_lock_prevents_auto_axis_growth_loop_and_declares_inline_css_cap() {
         locks.write_css(sid, node, &mut css);
         assert!(css.is_empty());
 
-        locks.update(sid, node, |l| l.w = Some(128.0));
+        locks.record(sid, node, "width", Some("128px"));
+        assert!(locks.record(sid, node, "width", None));
+        assert!(!locks.has(sid, node, "width"));
+        locks.record(sid, node, "width", Some("128px"));
         locks.forget_system(sid);
         css.clear();
         locks.write_css(sid, node, &mut css);

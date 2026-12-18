@@ -377,23 +377,13 @@ impl WebTableSystem for StepperWebSystem {
                 || watched_only
                 || (dirty_words & (STEP_STATE_MASK | STEP_DISABLED_MASK)) != 0)
         {
+            let mut html = String::with_capacity(192);
+            write_stepper_buttons_html(st, &mut html);
+            // Patch the two rendered buttons in place, keeping keyboard focus across boundaries.
             #[cfg(target_arch = "wasm32")]
-            let patched_in_place = if !is_new
-                && !ctx.is_retagged()
-                && let Some(el) = ctx.live_element
-            {
-                dom::patch_stepper_in_place(el, st)
-            } else {
-                false
-            };
+            ctx.patch_inner_html(node, html, |el| dom::patch_stepper_in_place(el, st));
             #[cfg(not(target_arch = "wasm32"))]
-            let patched_in_place = false;
-
-            if !patched_in_place {
-                let mut html = String::with_capacity(192);
-                write_stepper_buttons_html(st, &mut html);
-                ctx.set_inner_html(node, html);
-            }
+            ctx.set_inner_html(node, html);
         }
 
         if sync_all || watched_only || (dirty_words & STEP_DISABLED_MASK) != 0 {
@@ -441,8 +431,8 @@ impl WebTableSystem for StepperWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        dom::sync_retagged_element(&self.committed_states, store, node, el);
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, _el: &web_sys::Element) {
+        dom::sync_retagged_element(&self.committed_states, store, node, tag);
     }
 }
 

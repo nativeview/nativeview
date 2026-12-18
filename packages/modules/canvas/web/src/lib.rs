@@ -20,7 +20,7 @@ use std::sync::Arc;
 use dpr_watcher::CanvasDprTracker;
 use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
 #[cfg(target_arch = "wasm32")]
-use nativeview_backend_web::table_system::css_lock::InlineCssLocks;
+use nativeview_backend_web::table_system::css_lock::LiveInlineCss;
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
@@ -28,7 +28,7 @@ use nativeview_tables::tables::Layout;
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
-    pub(crate) static CANVAS_LOCKS: InlineCssLocks = InlineCssLocks::new();
+    pub(crate) static CANVAS_LOCKS: LiveInlineCss = LiveInlineCss::new();
 }
 
 /// `WebTableSystem` plugin for [`Canvas`] (`nv.canvas`).

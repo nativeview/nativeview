@@ -50,7 +50,7 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     fn reset(&self);
     fn trim_memory(&self, level: nativeview_abi::MemoryPressureLevel);
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element);
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element);
     #[cfg(target_arch = "wasm32")]
     fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element);
     #[cfg(target_arch = "wasm32")]
@@ -102,7 +102,7 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[inline] fn reset(&self) { <S as WebTableSystem>::reset(self) }
     #[inline] fn trim_memory(&self, level: nativeview_abi::MemoryPressureLevel) { <S as WebTableSystem>::trim_memory(self, level) }
     #[cfg(target_arch = "wasm32")]
-    #[inline] fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) { <S as WebTableSystem>::sync_retagged_element(self, store, node, el) }
+    #[inline] fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) { <S as WebTableSystem>::sync_retagged_element(self, store, node, tag, el) }
     #[cfg(target_arch = "wasm32")]
     #[inline] fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) { <S as WebTableSystem>::sync_connected(self, store, node, el) }
     #[cfg(target_arch = "wasm32")]

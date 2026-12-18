@@ -215,12 +215,12 @@ fn segmented_control_web_tracks_commits_suppresses_redundant_click_and_compact_h
     assert_eq!(sys.committed_selected_index(n), Some(Some(0)));
 
     // Click resolution rejects already-selected (0), disabled (1), out-of-bounds (3), and disabled control.
-    assert_eq!(resolve_clicked_segment_index("0", 3, 0b010, false, Some(0)), None);
-    assert_eq!(resolve_clicked_segment_index("0", 3, 0b010, false, Some(2)), Some(0));
-    assert_eq!(resolve_clicked_segment_index("1", 3, 0b010, false, Some(0)), None);
-    assert_eq!(resolve_clicked_segment_index("2", 3, 0b010, false, Some(0)), Some(2));
-    assert_eq!(resolve_clicked_segment_index("3", 3, 0b010, false, Some(0)), None);
-    assert_eq!(resolve_clicked_segment_index("2", 3, 0b010, true, Some(0)), None);
+    assert_eq!(resolve_clicked_segment_index(0, 3, 0b010, false, Some(0)), None);
+    assert_eq!(resolve_clicked_segment_index(0, 3, 0b010, false, Some(2)), Some(0));
+    assert_eq!(resolve_clicked_segment_index(1, 3, 0b010, false, Some(0)), None);
+    assert_eq!(resolve_clicked_segment_index(2, 3, 0b010, false, Some(0)), Some(2));
+    assert_eq!(resolve_clicked_segment_index(3, 3, 0b010, false, Some(0)), None);
+    assert_eq!(resolve_clicked_segment_index(2, 3, 0b010, true, Some(0)), None);
 
     // Compact hydration keeps @layer nv-base strictly before @layer nv-s.
     let mut compact_web = WebBackend::new();

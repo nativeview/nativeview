@@ -13,6 +13,7 @@
 
 pub mod cascade;
 pub mod menu;
+pub mod panel;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
@@ -35,6 +36,7 @@ pub use menu::{
     CachedMenuItem, CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level,
     render_menu_html,
 };
+pub use panel::PanelHit;
 
 const CM_SPEC_MASK: u32 =
     (1u32 << ContextMenu::SPEC.word()) | (1u32 << ContextMenu::DEFERRED_RESOLUTION.word());

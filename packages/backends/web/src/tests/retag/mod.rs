@@ -138,7 +138,7 @@ fn forgotten_attr_is_dropped_from_mirror_and_never_replayed_onto_a_retagged_elem
         None,
         Some(&live),
         &[n],
-        |_, _, _| {},
+        |_, _, _, _| {},
     );
     let replayed = live[&n].attrs.borrow();
     assert!(
@@ -196,7 +196,7 @@ fn watched_table_changes_recommit_watchers_only_on_nodes_carrying_their_table() 
         None,
         Some(&live),
         &[dialog],
-        |sys, nid, _| synced.push((sys.slot(), nid)),
+        |sys, nid, _, _| synced.push((sys.slot(), nid)),
     );
     assert_eq!(WATCHED.load(Ordering::Relaxed), base + 2);
     assert!(
@@ -364,7 +364,7 @@ fn retag_replay_skips_values_written_by_this_commit() {
         None,
         Some(&live),
         &[a, b],
-        |_, _, _| {},
+        |_, _, _, _| {},
     );
     assert_eq!(
         *live[&a].attrs.borrow(),
@@ -417,7 +417,7 @@ fn retag_replay_gates_inner_html_by_write_seq() {
         None,
         Some(&live),
         &[a, b],
-        |_, _, _| {},
+        |_, _, _, _| {},
     );
     assert_eq!(
         *live[&a].attrs.borrow(),
@@ -505,7 +505,7 @@ fn set_attr_short_circuits_only_newest_data_attrs_and_never_skips_open_or_retag(
         None,
         Some(&live),
         &[n],
-        |_, _, _| {},
+        |_, _, _, _| {},
     );
     let seq_retag = renderer.latest_attr_seq_for_test(n, "data-shared");
     assert!(seq_retag > seq_data_1, "retag must write unchanged data-*");
@@ -574,7 +574,7 @@ fn non_realize_tag_transitions_update_mirror_and_step5_inline_retag_replays_plug
     let mut live: HashMap<NodeId, MockEl> = HashMap::default();
     live.insert(c, MockEl::default());
     let mut sync_calls = 0usize;
-    renderer.replay_retagged_nodes_with(&store, &live, &[c], |sys, nid, _el| {
+    renderer.replay_retagged_nodes_with(&store, &live, &[c], |sys, nid, _tag, _el| {
         if sys.slot() == Disclosure::slot() && nid == c {
             sync_calls += 1;
         }

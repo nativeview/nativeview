@@ -10,7 +10,7 @@
 //!
 //! ```rust
 //! let mut web = nativeview_backend_web::WebBackend::new();
-//! web.table_registry_mut().register(nativeview_image_web::ImageWebSystem);
+//! web.table_registry_mut().register(nativeview_image_web::ImageWebSystem::new());
 //! ```
 
 use std::borrow::Cow;
@@ -129,14 +129,30 @@ const fn image_fit_css(fit: ImageFit) -> &'static str {
 ///   ([`nativeview_backend_web::WebCap::ObjectViewBox`]), a cropped image hides its own content
 ///   under the matching `@supports not (...)` rule and is painted from the shared placement by
 ///   the live emulation (background + padding clip, `ResizeObserver` while tracked).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ImageWebSystem;
+#[derive(Debug, Clone)]
+pub struct ImageWebSystem {
+    /// Tells this surface's nodes from other surfaces' in the shared emulation state.
+    #[cfg(target_arch = "wasm32")]
+    system_id: u64,
+}
+
+impl Default for ImageWebSystem {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl ImageWebSystem {
     #[must_use]
     #[inline]
-    pub const fn new() -> Self {
-        Self
+    pub fn new() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        static NEXT_SYSTEM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            #[cfg(target_arch = "wasm32")]
+            system_id: NEXT_SYSTEM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
     }
 }
 
@@ -156,6 +172,7 @@ impl WebTableSystem for ImageWebSystem {
         WebTableCaps::TAG
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::STRUCTURAL_CSS
+            | WebTableCaps::INLINE_CSS
             | WebTableCaps::STYLE | WebTableCaps::STYLE_BY_ROW
             | WebTableCaps::FRAME_HOOKS
     }
@@ -196,6 +213,12 @@ impl WebTableSystem for ImageWebSystem {
             write_attr("width", format_u16(w, &mut w_buf), out);
             write_attr("height", format_u16(h, &mut h_buf), out);
         }
+    }
+
+    /// The live `object-view-box` emulation's placement, so the core's inline-style write keeps it.
+    fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {
+        #[cfg(target_arch = "wasm32")]
+        emulation::write_inline_css(self.system_id, _node, _out);
     }
 
     fn write_structural_css(
@@ -256,12 +279,12 @@ impl WebTableSystem for ImageWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         if let Some(img) = store.try_row::<Image>(node) {
-            emulation::sync(el, img.framing());
+            emulation::sync(self.system_id, node, el, img.framing());
         }
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
         self.sync_connected(store, node, el);
     }
 

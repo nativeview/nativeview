@@ -1,5 +1,8 @@
 //! Live `wasm32` DOM in-place button patching and lazy root click/keydown listeners for
 //! [`crate::StepperWebSystem`].
+//!
+//! The two `<button>`s are the plugin's own inner HTML (`write_stepper_buttons_html`): child 0
+//! decrements, child 1 increments; nothing is read back from them ([INV:web-no-dom-readback]).
 
 use std::sync::{Arc, Mutex};
 
@@ -12,35 +15,21 @@ use wasm_bindgen::JsCast;
 
 use crate::{
     CommittedStepperState, CoreStepperAttrs, resolve_stepper_state, should_sync_retagged_stepper,
-    write_stepper_buttons_html,
 };
 
-pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStepperState) -> bool {
+/// Patches the buttons `write_stepper_buttons_html` rendered to `state` (the caller,
+/// [`nativeview_backend_web::WebSystemCommitCtx::patch_inner_html`], only runs it while they are
+/// mounted unchanged).
+pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStepperState) {
     let children = el.children();
-    if children.length() != 2 {
-        return false;
-    }
-    let Some(dec_el) = children.item(0) else {
-        return false;
+    let (Some(dec_el), Some(inc_el)) = (children.item(0), children.item(1)) else {
+        return;
     };
-    let Some(inc_el) = children.item(1) else {
-        return false;
-    };
-    if dec_el.get_attribute("data-nv-stepper-op").as_deref() != Some("dec")
-        || inc_el.get_attribute("data-nv-stepper-op").as_deref() != Some("inc")
-    {
-        return false;
-    }
     let sync_btn = |btn_el: &web_sys::Element, is_disabled: bool| {
         if is_disabled {
             let _ = btn_el.set_attribute("disabled", "");
         } else {
             let _ = btn_el.remove_attribute("disabled");
-        }
-        if let Some(btn) = btn_el.dyn_ref::<web_sys::HtmlButtonElement>()
-            && btn.disabled() != is_disabled
-        {
-            btn.set_disabled(is_disabled);
         }
         match state.button_tab_index {
             Some(ti) => {
@@ -64,12 +53,7 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
 
     // Preserve keyboard focus when a boundary disables the currently focused button by moving
     // focus to the opposite still-enabled button before disabling it (supports Shadow DOM roots).
-    let active_el = el
-        .get_root_node()
-        .dyn_ref::<web_sys::ShadowRoot>()
-        .and_then(|sr| sr.active_element())
-        .or_else(|| el.owner_document().and_then(|d| d.active_element()));
-    if let Some(active) = active_el.as_ref() {
+    if let Some(active) = nativeview_backend_web::root_active_element(el) {
         let dec_focused = active.is_same_node(Some(dec_el.as_ref()));
         let inc_focused = active.is_same_node(Some(inc_el.as_ref()));
         if dec_focused && state.dec_disabled && !state.inc_disabled {
@@ -89,7 +73,26 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
     if state.inc_disabled {
         sync_btn(&inc_el, true);
     }
-    true
+}
+
+/// The standalone stepper an event inside it targets: its ancestor chain (`chain[0]` is the
+/// stepper), committed state, and the step of the button containing the target (`-1` for the
+/// decrement button, `1` for the increment button, `0` elsewhere).
+fn stepper_target(
+    committed: &Mutex<HashMap<NodeId, CommittedStepperState>>,
+    ev: &web_sys::Event,
+    root: &web_sys::Element,
+) -> Option<(Vec<(NodeId, web_sys::Element)>, CommittedStepperState, i32)> {
+    let el = nativeview_backend_web::target_to_element(ev.target())?;
+    let chain = nativeview_backend_web::collect_ancestors(&el, root);
+    let (id, group) = chain.first()?;
+    let state = committed.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied()?;
+    let delta = match nativeview_backend_web::owned_child_index(group, &el) {
+        Some(0) => -1,
+        Some(1) => 1,
+        _ => 0,
+    };
+    Some((chain, state, delta))
 }
 
 fn emit_stepper_value(
@@ -125,39 +128,16 @@ pub(crate) fn sync_root_listeners(
         return;
     }
 
-    // Pointer / native button click on `<button data-nv-stepper-op="dec|inc">`.
+    // Pointer / native button click on the decrement or increment button.
     {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         let committed = Arc::clone(committed_states);
         ctx.on_root("click", false, move |ev| {
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            let Some((chain, state, delta)) = stepper_target(&committed, &ev, &r) else {
                 return;
             };
-            let Ok(Some(btn)) = el.closest("button[data-nv-stepper-op]") else {
-                return;
-            };
-            let Ok(Some(group)) = btn.closest("[data-nv-stepper]") else {
-                return;
-            };
-            let delta = match btn.get_attribute("data-nv-stepper-op").as_deref() {
-                Some("dec") => -1,
-                Some("inc") => 1,
-                _ => return,
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&group, &r);
-            let Some(&(target_id, _)) = chain.first() else {
-                return;
-            };
-            let Some(state) = committed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
-                .copied()
-            else {
-                return;
-            };
-            if state.disabled {
+            if delta == 0 || state.disabled {
                 return;
             }
             if let Some(next) = step_stepper_value(
@@ -192,29 +172,14 @@ pub(crate) fn sync_root_listeners(
             ) {
                 return;
             }
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            let Ok(Some(group)) = el.closest("[data-nv-stepper]") else {
-                return;
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&group, &r);
-            let Some(&(target_id, _)) = chain.first() else {
-                return;
-            };
-            let Some(state) = committed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
-                .copied()
-            else {
+            let Some((chain, state, _)) = stepper_target(&committed, &ev, &r) else {
                 return;
             };
             if state.disabled {
                 return;
             }
             kev.prevent_default();
-            let eff_rtl = group.matches(":dir(rtl)").unwrap_or(state.is_rtl);
+            let eff_rtl = chain[0].1.matches(":dir(rtl)").unwrap_or(state.is_rtl);
             if let Some(next) = resolve_stepper_nav_key(
                 &key,
                 state.value,
@@ -230,30 +195,22 @@ pub(crate) fn sync_root_listeners(
     }
 }
 
+/// A retagged element already holds the replayed buttons (the inner HTML mirror is kept exact by
+/// `patch_inner_html`), so only the committed state is refreshed.
 pub(crate) fn sync_retagged_element(
     committed_states: &Arc<Mutex<HashMap<NodeId, CommittedStepperState>>>,
     store: &NodeStore,
     node: NodeId,
-    el: &web_sys::Element,
+    tag: &str,
 ) {
-    if !should_sync_retagged_stepper(store, node, &el.tag_name()) {
-        committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
-        return;
-    }
-    if let Some(row) = store.try_row::<Stepper>(node) {
-        let core = CoreStepperAttrs::resolve(store, node, row.disabled());
-        let st = resolve_stepper_state(store, node, &row, &core);
-        committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(node, st);
-        if !patch_stepper_in_place(el, st) {
-            let mut html = String::new();
-            write_stepper_buttons_html(st, &mut html);
-            el.set_inner_html(&html);
+    let mut committed = committed_states.lock().unwrap_or_else(|e| e.into_inner());
+    match store.try_row::<Stepper>(node) {
+        Some(row) if should_sync_retagged_stepper(store, node, tag) => {
+            let core = CoreStepperAttrs::resolve(store, node, row.disabled());
+            committed.insert(node, resolve_stepper_state(store, node, &row, &core));
+        }
+        _ => {
+            committed.remove(&node);
         }
     }
 }

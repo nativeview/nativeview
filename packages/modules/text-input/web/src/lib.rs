@@ -495,7 +495,7 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
         use wasm_bindgen::JsCast;
         let Some(ti) = store.try_row::<TextInput>(node) else {
             self.backdrops

@@ -35,7 +35,7 @@ pub fn register_all_web_systems(web: &mut WebBackend) {
         nativeview_stepper_web::register(reg);
         nativeview_segmented_control_web::register(reg);
         nativeview_color_picker_web::register(reg);
-        reg.register(nativeview_image_web::ImageWebSystem);
+        reg.register(nativeview_image_web::ImageWebSystem::new());
         reg.register(nativeview_camera_web::CameraWebSystem::new());
         reg.register(nativeview_canvas_web::CanvasWebSystem::new());
         reg.register(nativeview_svg_web::SvgWebSystem);

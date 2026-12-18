@@ -14,7 +14,7 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     nativeview_web_html_web::register_web_html_systems(registry);
     nativeview_accessibility_web::register_accessibility_web_tables(registry);
     nativeview_linking_web::register_linking_web_tables(registry);
-    registry.register(nativeview_image_web::ImageWebSystem);
+    registry.register(nativeview_image_web::ImageWebSystem::new());
     registry.register(nativeview_text_input_web::TextInputWebSystem::new());
 }
 

@@ -356,6 +356,27 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
+    /// [`Self::set_inner_html`] for a plugin that patches the children it rendered in place
+    /// (keeping focus, hover and CSS transitions): when the live element still holds exactly the
+    /// inner HTML this slot last wrote, `patch` updates those children to match `html`, which
+    /// becomes the mirror (replayed on retag, compared by the next write) without a DOM write;
+    /// otherwise (retag, SSR adoption, another owner) `html` is written. The plugin knows the
+    /// children from what it rendered, never from reading them back ([INV:web-no-dom-readback]).
+    #[cfg(target_arch = "wasm32")]
+    pub fn patch_inner_html(&mut self, node: NodeId, html: String, patch: impl FnOnce(&web_sys::Element)) {
+        let own = !self.is_retagged
+            && self.dom_shadow.ssr_inner_hash(node).is_none()
+            && self.slot_data.get(node).and_then(|d| d.inner_html.as_ref()).is_some_and(|&(_, slot, _)| slot == self.current_slot);
+        let Some(el) = self.live_element.filter(|_| own) else {
+            return self.set_inner_html(node, html);
+        };
+        if self.slot_data.inner_html(node) != Some(html.as_str()) {
+            patch(el);
+        }
+        let seq = self.next_seq();
+        self.slot_data.entry_mut(node).inner_html = Some((html, self.current_slot, seq));
+    }
+
     /// Clears plugin-owned `innerHTML` on `node`.
     pub fn clear_inner_html(&mut self, node: NodeId) {
         let _owned = self.slot_data.get_mut(node).is_some_and(|d| {
@@ -534,16 +555,21 @@ pub(crate) fn dispatch_retagged_sync<E>(
     retagged: &[NodeId],
     live: &HashMap<NodeId, E>,
     committed: &HashMap<NodeId, u128>,
-    mut on_sync: impl FnMut(&dyn crate::table_system::WebTableEntry, NodeId, &E),
+    mut on_sync: impl FnMut(&dyn crate::table_system::WebTableEntry, NodeId, &str, &E),
 ) {
     for &nid in retagged {
         let Some(el) = live.get(&nid) else {
             continue;
         };
-        let committed_mask = committed.get(&nid).copied().unwrap_or(0);
-        let active = registry.active_mask(store, nid) & !committed_mask;
+        let all = registry.active_mask(store, nid);
+        let active = all & !committed.get(&nid).copied().unwrap_or(0);
+        if active == 0 {
+            continue;
+        }
+        // The tag the element was just created with: plugins never read it back.
+        let (tag, _) = registry.resolve_tag_with_active(store, nid, all);
         registry.for_each_in_mask(active, |sys| {
-            on_sync(sys.as_ref(), nid, el);
+            on_sync(sys.as_ref(), nid, tag, el);
         });
     }
 }

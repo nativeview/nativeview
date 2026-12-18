@@ -31,7 +31,7 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     nativeview_accessibility_web::register_accessibility_web_tables(registry);
     nativeview_linking_web::register_linking_web_tables(registry);
     registry
-        .register(nativeview_image_web::ImageWebSystem)
+        .register(nativeview_image_web::ImageWebSystem::new())
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_text_input_web::TextInputWebSystem::new());
     #[cfg(feature = "web-blur")]

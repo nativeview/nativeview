@@ -142,7 +142,7 @@ impl WebTableSystem for WebViewWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, _tag: &str, el: &web_sys::Element) {
         Self::request_bind(el);
     }
 

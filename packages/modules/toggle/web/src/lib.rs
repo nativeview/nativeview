@@ -369,23 +369,15 @@ impl WebTableSystem for ToggleWebSystem {
             let committed = Arc::clone(&self.committed_checked);
             let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
-                use wasm_bindgen::JsCast;
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                let Some((inp, chain)) =
+                    nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
+                else {
                     return;
                 };
-                if !el.has_attribute("data-nv-toggle-checked") {
+                let target_id = chain[0].0;
+                if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
                     return;
                 }
-                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
-                    return;
-                };
-                if !inp.type_().eq_ignore_ascii_case("checkbox") {
-                    return;
-                }
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                let Some(&(target_id, _)) = chain.first() else {
-                    return;
-                };
                 if defer_microtask {
                     let committed = Arc::clone(&committed);
                     let inp = inp.clone();
@@ -395,7 +387,7 @@ impl WebTableSystem for ToggleWebSystem {
                         }
                     });
                 } else {
-                    snap_now(&committed, target_id, inp);
+                    snap_now(&committed, target_id, &inp);
                 }
             });
         };
@@ -404,9 +396,9 @@ impl WebTableSystem for ToggleWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Toggle>(node) {
-            if el.tag_name().eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
+            if tag.eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
                 self.committed_checked
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

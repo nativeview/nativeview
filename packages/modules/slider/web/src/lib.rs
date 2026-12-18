@@ -500,23 +500,15 @@ impl WebTableSystem for SliderWebSystem {
             let sinks = ctx.sinks.clone();
             let committed = Arc::clone(&self.committed_values);
             ctx.on_root(dom_event, false, move |ev| {
-                use wasm_bindgen::JsCast;
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                let Some((inp, chain)) =
+                    nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
+                else {
                     return;
                 };
-                if !el.has_attribute("data-nv-slider") {
+                let target_id = chain[0].0;
+                if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
                     return;
                 }
-                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
-                    return;
-                };
-                if !inp.type_().eq_ignore_ascii_case("range") {
-                    return;
-                }
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                let Some(&(target_id, _)) = chain.first() else {
-                    return;
-                };
                 let snap_to_committed = |inp: &web_sys::HtmlInputElement| {
                     if let Some(expected) = committed
                         .lock()
@@ -529,7 +521,7 @@ impl WebTableSystem for SliderWebSystem {
                     }
                 };
                 if inp.disabled() {
-                    snap_to_committed(inp);
+                    snap_to_committed(&inp);
                     return;
                 }
                 let listener = sinks
@@ -542,9 +534,9 @@ impl WebTableSystem for SliderWebSystem {
                         SliderEvent::Commit => q.push_slider_commit(sid, id, ts, val),
                     });
                     // Snap back if Rust rejected, clamped, or quantized the value differently.
-                    snap_to_committed(inp);
+                    snap_to_committed(&inp);
                 } else {
-                    snap_to_committed(inp);
+                    snap_to_committed(&inp);
                 }
             });
         };
@@ -556,6 +548,7 @@ impl WebTableSystem for SliderWebSystem {
         // whenever a Rust `InteractionEvent::KeyDown` listener handles keyboard navigation.
         let r_key = ctx.root.clone();
         let sinks_key = ctx.sinks.clone();
+        let committed_key = Arc::clone(&self.committed_values);
         ctx.on_root("keydown", false, move |ev| {
             use wasm_bindgen::JsCast;
             let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
@@ -570,17 +563,14 @@ impl WebTableSystem for SliderWebSystem {
             ) {
                 return;
             }
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            let Some((_, chain)) =
+                nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r_key)
+            else {
                 return;
             };
-            if !el.has_attribute("data-nv-slider")
-                || !el
-                    .dyn_ref::<web_sys::HtmlInputElement>()
-                    .is_some_and(|inp| inp.type_().eq_ignore_ascii_case("range"))
-            {
+            if !committed_key.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&chain[0].0) {
                 return;
             }
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r_key);
             if sinks_key
                 .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown))
                 .is_some()
@@ -591,7 +581,7 @@ impl WebTableSystem for SliderWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Slider>(node) {
             let (_, _, _, val) = resolve_range(&row);
             let mut num = [0u8; 24];

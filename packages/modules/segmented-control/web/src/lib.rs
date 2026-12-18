@@ -197,13 +197,13 @@ pub(crate) fn write_segments_html(
     }
 }
 
-/// Parses a `data-nv-seg-idx` attribute string and checks it against the committed control state.
+/// Checks the clicked segment button's index against the committed control state.
 ///
 /// Returns `Some(idx)` only when the control is enabled, `idx < segment_count`, segment `idx` is
 /// not disabled, and `Some(idx) != current_selected`.
 #[inline]
 pub fn resolve_clicked_segment_index(
-    raw_idx: &str,
+    idx: usize,
     segment_count: usize,
     disabled_mask: u32,
     control_disabled: bool,
@@ -212,7 +212,6 @@ pub fn resolve_clicked_segment_index(
     if control_disabled {
         return None;
     }
-    let idx: usize = raw_idx.parse().ok()?;
     if idx >= segment_count || idx >= MAX_SEGMENTS {
         return None;
     }
@@ -441,23 +440,18 @@ impl WebTableSystem for SegmentedControlWebSystem {
                     p.options_res != st.options_res || p.segment_count != st.segment_count
                 });
 
+            let mut html = String::new();
+            write_segments_html(store, &row, st, &mut html);
+            // Same segments: patch the rendered buttons in place (keeps focus and transitions).
             #[cfg(target_arch = "wasm32")]
-            let patched_in_place = if !options_changed
-                && let Some(el) = ctx.live_element
-            {
-                dom::patch_segments_in_place(el, st)
+            if options_changed {
+                ctx.set_inner_html(node, html);
             } else {
-                false
-            };
+                ctx.patch_inner_html(node, html, |el| dom::patch_segments_in_place(el, st));
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            let patched_in_place = {
+            {
                 let _ = options_changed;
-                false
-            };
-
-            if !patched_in_place {
-                let mut html = String::new();
-                write_segments_html(store, &row, st, &mut html);
                 ctx.set_inner_html(node, html);
             }
 
@@ -514,8 +508,8 @@ impl WebTableSystem for SegmentedControlWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        dom::sync_retagged_element(&self.committed_states, store, node, el);
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, _el: &web_sys::Element) {
+        dom::sync_retagged_element(&self.committed_states, store, node, tag);
     }
 }
 

@@ -88,7 +88,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
         None,
         Some(&live),
         &[n],
-        |sys, nid, _| synced_slots.push((sys.slot(), nid)),
+        |sys, nid, _, _| synced_slots.push((sys.slot(), nid)),
     );
 
     let el = live.get(&n).unwrap();
@@ -138,7 +138,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
         None,
         Some(&live3),
         &[n],
-        |sys, nid, _| synced_slots.push((sys.slot(), nid)),
+        |sys, nid, _, _| synced_slots.push((sys.slot(), nid)),
     );
     assert_eq!(
         synced_slots,

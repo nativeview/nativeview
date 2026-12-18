@@ -321,7 +321,7 @@ impl WebTableSystem for ChartWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Chart>(node) {
             sync_live_selection(el, chart_selection_of(row));
         }

@@ -225,7 +225,7 @@ mod tests {
             tx.commit_into(&mut changes);
         }
         let mut web = WebBackend::new();
-        web.register_table_system(ImageWebSystem);
+        web.register_table_system(ImageWebSystem::new());
         web.commit(&store, &changes).expect("commit");
         let ssr = web.render_ssr(&store);
         let css = &ssr.style_css;
