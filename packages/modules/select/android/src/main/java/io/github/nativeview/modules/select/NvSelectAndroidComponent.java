@@ -424,6 +424,10 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         }
         if (sp.getBackground() != st.layeredBackground) {
             sp.setBackground(st.layeredBackground);
+            // The theme's stock Spinner background left its padding behind (an end inset for the
+            // stock arrow) and the layered background reports none, so it would stay: the adapter's
+            // rows own every inset (text padding plus the chevron), so the Spinner keeps none.
+            sp.setPaddingRelative(0, 0, 0, 0);
         }
         if (!st.popupBgAttached) {
             sp.setPopupBackgroundDrawable(st.popupBackground);
