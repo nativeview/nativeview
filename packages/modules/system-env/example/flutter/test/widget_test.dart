@@ -66,6 +66,21 @@ void main() {
       tester.widget<Text>(find.byKey(const ValueKey<String>('readout-locale-tag'))).data,
       'de-DE',
     );
+
+    // Live PlatformDispatcher brightness + locale changes propagate through SystemEnvClient Streams.
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    tester.platformDispatcher.localeTestValue = const Locale('ar', 'EG');
+    await tester.pumpAndSettle();
+
+    expect(controller.activeTheme.colorScheme, nv.RawColorScheme.light);
+    expect(controller.activeLocale.tag, 'ar-EG');
+    expect(controller.activeLocale.textDirection, nv.TextDirection.rtl);
+    expect(controller.themeEventCount, 2);
+    expect(controller.localeEventCount, 2);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey<String>('readout-color-scheme'))).data,
+      'Light',
+    );
   });
 
   testWidgets('locale presets including RTL ar-EG and he-IL update Directionality and retained log',

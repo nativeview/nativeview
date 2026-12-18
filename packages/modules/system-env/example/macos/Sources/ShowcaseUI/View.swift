@@ -30,10 +30,13 @@ public struct SystemEnvShowcaseView: View {
     }
 
     private var preferredScheme: ColorScheme? {
-        switch controller.activeTheme.colorScheme {
-        case .light: .light
-        case .dark: .dark
-        case .unspecified: nil
+        guard let override = controller.overrideTheme else {
+            return nil
+        }
+        switch override.colorScheme {
+        case .light: return .light
+        case .dark: return .dark
+        case .unspecified: return nil
         }
     }
 

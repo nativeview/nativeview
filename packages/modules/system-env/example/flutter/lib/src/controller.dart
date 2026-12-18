@@ -3,11 +3,14 @@
 /// and simulation overrides (zero `dart:ffi`).
 library;
 
+import 'dart:async';
 import 'dart:collection' show UnmodifiableListView;
+import 'dart:typed_data';
 import 'dart:ui' show Color, Locale;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter/widgets.dart' show MediaQueryData;
+import 'package:nativeview_host/nativeview_host.dart' as host;
 import 'package:nativeview_system_env_dart/web.dart' as nv;
 
 import 'presets.dart';
@@ -52,20 +55,109 @@ final class SystemEnvEventEntry {
   final bool retained;
 }
 
-/// Interactive controller driving [FlutterSystemEnvProvider] and web-safe SystemEnv wire codecs.
+final class _ProviderInProcessHost implements nv.SystemEnvInProcessHost {
+  _ProviderInProcessHost(this._provider);
+  final FlutterSystemEnvProvider _provider;
+  @override
+  nv.RawThemeSnapshot getTheme() => _provider.readTheme();
+  @override
+  nv.LocaleSnapshot getLocale() => _provider.readLocale();
+}
+
+final class _ShowcaseEventTransport implements host.NvServiceTransport {
+  final _ctrl = StreamController<host.NvRawHostEvent>.broadcast(sync: true);
+  int lastWireBytes = 0;
+
+  @override
+  Uint8List invokeSync(int serviceId, int methodId, Uint8List request) =>
+      throw host.DirectException(host.ModStatus.unsupported.code, 'use in-process client');
+
+  @override
+  Future<Uint8List> invokeAsync(int serviceId, int methodId, Uint8List request) async =>
+      invokeSync(serviceId, methodId, request);
+
+  @override
+  Stream<host.NvRawHostEvent> events(int serviceId) => _ctrl.stream;
+
+  void pushTheme(nv.RawThemeSnapshot snapshot) {
+    final bytes = nv.SystemEnvThemeChangedEvent(snapshot: snapshot).encodeWire();
+    lastWireBytes = bytes.length;
+    if (!_ctrl.isClosed) {
+      _ctrl.add(
+        host.NvRawHostEvent(
+          serviceId: nv.SystemEnvDirectConstants.serviceId,
+          eventId: nv.SystemEnvDirectConstants.event_themeChanged,
+          flags: host.nvDirectEventFlagRetained,
+          payload: bytes,
+        ),
+      );
+    }
+  }
+
+  void pushLocale(nv.LocaleSnapshot locale) {
+    final bytes = nv.SystemEnvLocaleChangedEvent(locale: locale).encodeWire();
+    lastWireBytes = bytes.length;
+    if (!_ctrl.isClosed) {
+      _ctrl.add(
+        host.NvRawHostEvent(
+          serviceId: nv.SystemEnvDirectConstants.serviceId,
+          eventId: nv.SystemEnvDirectConstants.event_localeChanged,
+          flags: host.nvDirectEventFlagRetained,
+          payload: bytes,
+        ),
+      );
+    }
+  }
+
+  void close() {
+    if (!_ctrl.isClosed) {
+      _ctrl.close();
+    }
+  }
+}
+
+/// Interactive controller dogfooding [nv.SystemEnvClient] for reads and `themeChanged`/`localeChanged` Streams.
 final class SystemEnvShowcaseController extends ChangeNotifier {
   SystemEnvShowcaseController({
     FlutterSystemEnvProvider? provider,
     void Function(nv.RawThemeSnapshot snapshot)? onThemeChanged,
     void Function(nv.LocaleSnapshot locale)? onLocaleChanged,
-    this.backendSummary = 'SystemEnvSnapshotProvider -> FlutterSystemEnvProvider',
+    this.backendSummary = 'SystemEnvClient -> FlutterSystemEnvProvider',
   })  : _provider = provider ?? FlutterSystemEnvProvider(),
         _themeListener = onThemeChanged,
-        _localeListener = onLocaleChanged;
+        _localeListener = onLocaleChanged {
+    _client = nv.SystemEnvClient.inProcess(_ProviderInProcessHost(_provider), events: _eventTransport);
+    _themeSub = _client.themeChanged.listen((ev) {
+      _themeEventCount += 1;
+      _lastError = null;
+      _record(
+        kind: SystemEnvEventKind.themeChanged,
+        source: _pendingSource,
+        summary: SystemEnvCatalog.themeSummary(ev.snapshot),
+        wireBytesCount: _eventTransport.lastWireBytes,
+      );
+      _themeListener?.call(ev.snapshot);
+    });
+    _localeSub = _client.localeChanged.listen((ev) {
+      _localeEventCount += 1;
+      _lastError = null;
+      _record(
+        kind: SystemEnvEventKind.localeChanged,
+        source: _pendingSource,
+        summary: SystemEnvCatalog.localeSummary(ev.locale),
+        wireBytesCount: _eventTransport.lastWireBytes,
+      );
+      _localeListener?.call(ev.locale);
+    });
+  }
 
   static const int maxHistoryCount = 60;
 
   final FlutterSystemEnvProvider _provider;
+  final _ShowcaseEventTransport _eventTransport = _ShowcaseEventTransport();
+  late final nv.SystemEnvClient _client;
+  late final StreamSubscription<nv.SystemEnvThemeChangedEvent> _themeSub;
+  late final StreamSubscription<nv.SystemEnvLocaleChangedEvent> _localeSub;
   final String backendSummary;
   void Function(nv.RawThemeSnapshot snapshot)? _themeListener;
   void Function(nv.LocaleSnapshot locale)? _localeListener;
@@ -82,8 +174,8 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   FlutterSystemEnvProvider get provider => _provider;
   bool get isDisposed => _disposed;
 
-  nv.RawThemeSnapshot get activeTheme => _provider.readTheme();
-  nv.LocaleSnapshot get activeLocale => _provider.readLocale();
+  nv.RawThemeSnapshot get activeTheme => _client.getTheme();
+  nv.LocaleSnapshot get activeLocale => _client.getLocale();
   nv.RawThemeSnapshot get liveTheme => _provider.liveTheme;
   nv.LocaleSnapshot get liveLocale => _provider.liveLocale;
 
@@ -332,31 +424,11 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   }
 
   void _emitThemeSnapshot(nv.RawThemeSnapshot snapshot) {
-    final wireBytes = nv.SystemEnvThemeChangedEvent(snapshot: snapshot).encodeWire();
-    final decoded = nv.SystemEnvThemeChangedEvent.decodeWire(wireBytes).snapshot;
-    _themeEventCount += 1;
-    _lastError = null;
-    _record(
-      kind: SystemEnvEventKind.themeChanged,
-      source: _pendingSource,
-      summary: SystemEnvCatalog.themeSummary(decoded),
-      wireBytesCount: wireBytes.length,
-    );
-    _themeListener?.call(decoded);
+    _eventTransport.pushTheme(snapshot);
   }
 
   void _emitLocaleSnapshot(nv.LocaleSnapshot locale) {
-    final wireBytes = nv.SystemEnvLocaleChangedEvent(locale: locale).encodeWire();
-    final decoded = nv.SystemEnvLocaleChangedEvent.decodeWire(wireBytes).locale;
-    _localeEventCount += 1;
-    _lastError = null;
-    _record(
-      kind: SystemEnvEventKind.localeChanged,
-      source: _pendingSource,
-      summary: SystemEnvCatalog.localeSummary(decoded),
-      wireBytesCount: wireBytes.length,
-    );
-    _localeListener?.call(decoded);
+    _eventTransport.pushLocale(locale);
   }
 
   void _record({
@@ -384,6 +456,9 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _themeSub.cancel();
+    _localeSub.cancel();
+    _eventTransport.close();
     _themeListener = null;
     _localeListener = null;
     super.dispose();

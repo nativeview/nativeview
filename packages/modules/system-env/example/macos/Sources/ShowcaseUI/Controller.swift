@@ -44,9 +44,11 @@ public struct SystemEnvEventEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-private final class DirectEventSinkBridge: @unchecked Sendable {
+private final class DirectEventSinkBridge: NvServiceTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (@Sendable (UInt32, UInt32, Data) -> Void)?
+    private var nextSubId: UInt64 = 0
+    private var streamSubscribers: [UInt64: AsyncStream<NvRawHostEvent>.Continuation] = [:]
 
     func setHandler(_ handler: (@Sendable (UInt32, UInt32, Data) -> Void)?) {
         lock.lock()
@@ -55,7 +57,42 @@ private final class DirectEventSinkBridge: @unchecked Sendable {
     }
 
     func invalidate() {
-        setHandler(nil)
+        lock.lock()
+        self.handler = nil
+        let subs = Array(streamSubscribers.values)
+        streamSubscribers.removeAll()
+        lock.unlock()
+        for cont in subs {
+            cont.finish()
+        }
+    }
+
+    func invokeSync(serviceId _: UInt32, methodId _: UInt32, request _: [UInt8]) throws -> [UInt8] {
+        throw DirectError.status(ModStatus.unsupported.rawValue)
+    }
+
+    func invokeAsync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) async throws -> [UInt8] {
+        try invokeSync(serviceId: serviceId, methodId: methodId, request: request)
+    }
+
+    func events(serviceId: UInt32) -> AsyncStream<NvRawHostEvent> {
+        AsyncStream { cont in
+            guard serviceId == SystemEnvDirectConstants.serviceId else {
+                cont.finish()
+                return
+            }
+            lock.lock()
+            nextSubId &+= 1
+            let id = nextSubId
+            streamSubscribers[id] = cont
+            lock.unlock()
+            cont.onTermination = { [weak self] _ in
+                guard let self else { return }
+                self.lock.lock()
+                self.streamSubscribers.removeValue(forKey: id)
+                self.lock.unlock()
+            }
+        }
     }
 
     func makeSink() -> NvDirectEventSink {
@@ -80,8 +117,20 @@ private final class DirectEventSinkBridge: @unchecked Sendable {
     private func dispatch(eventId: UInt32, flags: UInt32, payload: Data) {
         lock.lock()
         let current = handler
+        let subs = Array(streamSubscribers.values)
         lock.unlock()
         current?(eventId, flags, payload)
+        if !subs.isEmpty {
+            let ev = NvRawHostEvent(
+                serviceId: SystemEnvDirectConstants.serviceId,
+                eventId: eventId,
+                flags: flags,
+                payload: [UInt8](payload)
+            )
+            for cont in subs {
+                cont.yield(ev)
+            }
+        }
     }
 }
 
@@ -113,14 +162,19 @@ public final class SystemEnvShowcaseController: ObservableObject {
     @Published public private(set) var events: [SystemEnvEventEntry] = []
     @Published public private(set) var themeEventCount: Int = 0
     @Published public private(set) var localeEventCount: Int = 0
+    @Published public private(set) var clientStreamThemeCount: Int = 0
+    @Published public private(set) var clientStreamLocaleCount: Int = 0
     @Published public private(set) var isObservingOS: Bool = false
     @Published public private(set) var lastError: String?
 
     public let surface: NvSurfaceToken
     public let hostDescription: String
+    /// Generated `SystemEnvClient` handling direct reads and live `themeChanged`/`localeChanged` streams.
+    public let client: SystemEnvClient
 
     private nonisolated let host: any HybridSystemEnvHost
     private nonisolated let sinkBridge = DirectEventSinkBridge()
+    private var streamTasks: [Task<Void, Never>] = []
     private var nextEventId: Int = 1
     private var pendingEventSource: SystemEnvEventSource = .liveOS
 
@@ -151,9 +205,10 @@ public final class SystemEnvShowcaseController: ObservableObject {
     ) {
         self.host = host
         self.surface = surface
+        self.client = SystemEnvClient(inProcess: host, surface: surface, events: sinkBridge)
         self.hostDescription = host is AppleSystemEnvHost
-            ? "AppleSystemEnvHost (NativeViewSystemEnvAppleCore)"
-            : String(describing: type(of: host))
+            ? "SystemEnvClient -> AppleSystemEnvHost"
+            : "SystemEnvClient -> \(type(of: host))"
 
         sinkBridge.setHandler { [weak self] eventId, flags, payload in
             if Thread.isMainThread {
@@ -166,6 +221,19 @@ public final class SystemEnvShowcaseController: ObservableObject {
                 }
             }
         }
+
+        let themeStream = client.themeChanged
+        let localeStream = client.localeChanged
+        streamTasks.append(Task { [weak self] in
+            for await _ in themeStream {
+                self?.clientStreamThemeCount += 1
+            }
+        })
+        streamTasks.append(Task { [weak self] in
+            for await _ in localeStream {
+                self?.clientStreamLocaleCount += 1
+            }
+        })
 
         queryLiveHostOnly()
         if autoObserve {
@@ -295,8 +363,8 @@ public final class SystemEnvShowcaseController: ObservableObject {
     @discardableResult
     private func queryLiveHostOnly() -> Bool {
         do {
-            liveTheme = try host.getTheme(surface: surface)
-            liveLocale = try host.getLocale(surface: surface)
+            liveTheme = try client.getTheme()
+            liveLocale = try client.getLocale()
             lastError = nil
             return true
         } catch {

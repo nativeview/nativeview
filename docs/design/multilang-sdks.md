@@ -38,3 +38,27 @@ Status: in progress. Decision (user, 2026-12-18): option B. Every module's API c
 | 4 | Roll out to the other 20 spec modules (parallel by family) | same checks per module |
 | 5 | Specs for spec-less modules (decision 5) | same |
 | 6 | UI component export docs per language | screenshots + check |
+
+## Phase 4 rollout checklist (per spec module)
+
+Every `binding = "direct"` spec module (`packages/modules/<cap>/src/spec.rs`) already receives generated `<Pascal>Client` code in all 5 foreign languages from `cargo xtask codegen abi`. Module-family delegates follow this exact per-module checklist (reference pilots: `clipboard` for request/reply + async/cancel, `system-env` for `#[event]` streams):
+
+1. **Client tests (auto-discovered by `scripts/module-sdk-tests.sh` & `scripts/host-runtimes.sh` — zero registration lists):**
+   - **C++20**: `packages/modules/<cap>/cxx/tests/client_test.cpp` — cover in-process host, wire `ServiceTransport`, live `libnv_runtime` `RuntimeRouterTransport` (via `#include <nv/host/testing/runtime_loader.hpp>`), errors, async/cancel, and (if `#[event]`) RAII `EventSubscription`, multi-subscriber, retained replay, and lifetime safety.
+   - **Swift 6**: `packages/modules/<cap>/apple/Tests/<TestTarget>/Client.swift` (ensure `NativeViewHostAbi` is in `Package.swift` test target deps) — cover `init(inProcess:)`, `init(transport:)`, live `NvRuntimeRouterTransport` (via `NvRuntimeLibrary.openFromEnv()`), errors, `async throws`/cancellation, and (if `#[event]`) `AsyncSequence` multi-subscriber, buffering policy, and `Task.cancel()`.
+   - **Kotlin/Android**: `packages/modules/<cap>/android/src/test/kotlin/io/github/nativeview/<pkg>/<Pascal>ClientTest.kt` (ensure Robolectric + JUnit deps in `android/build.gradle.kts`) — cover in-process `Android<Pascal>Host`, `NvTransport` wire round-trip, `Result` + `suspend` wrappers, and (if `#[event]`) `EventFlow` `subscribe`, `buffered(N).collect`, multi-subscriber, and cleanup.
+   - **Dart**: `packages/modules/<cap>/dart/test/client_test.dart` — cover `Dart<Pascal>Host.toClient()`, `<Pascal>Client.transport(...)`, live `RuntimeSession.routerTransport()` (`NV_RUNTIME_LIB`), and (if `#[event]`) `Stream` pause/resume buffering, `cancel()`, multi-subscriber, and malformed frame resilience.
+   - **TypeScript**: `packages/modules/<cap>/js/test/client.test.ts` (update `js/tsconfig.json` `paths` + `include` for `test/*.ts` and `host-ts/test/node.d.ts`) — cover `fromHost`, `fromTransport`, `AbortSignal` cancel, and (if `#[event]`) `AsyncIterable`, `NvEventChannel` bounded `maxBuffer`, early `break`, and multi-subscriber.
+   - Fix any codegen or transport bug in the shared emitter (`packages/core/codegen`) or `packages/core/host-*`, never per module.
+2. **Compiled standalone examples (auto-discovered & executed by `scripts/module-sdk-tests.sh`):**
+   - `packages/modules/<cap>/examples/cpp/main.cpp`
+   - `packages/modules/<cap>/examples/swift/Package.swift` + `Sources/<Pascal>SwiftExample/main.swift`
+   - `packages/modules/<cap>/examples/kotlin/Main.kt` (standalone desktop JVM, zero Android SDK imports)
+   - `packages/modules/<cap>/examples/dart/main.dart`
+   - `packages/modules/<cap>/examples/typescript/main.ts`
+3. **Showcase dogfooding:** update the module's existing showcase controllers (`example/{macos,android,flutter,web}/`) to call `<Pascal>Client` instead of hand-encoding wire frames or calling internal host thunks directly.
+4. **Docs `<LangTabs>` from compiled examples:** update `packages/modules/<cap>/docs/*.mdx` to include snippets via `file=` + `region=` from `packages/modules/<cap>/examples/<lang>/` (plus Rust example), remove `<cap>` from the `[INV:langtabs-complete]` allowlist, and verify `cargo xtask docs-site check`.
+5. **Verification & landing:**
+   - Run `scripts/module-sdk-tests.sh <cap>` (verifies all 5 languages' client tests + compiled examples).
+   - Run live OS checks on macOS, iOS Simulator, Android Emulator (T3 `device_*` tools), Web (Chrome CDP), and Flutter.
+   - Commit & `land` in small slices; run `test_changed` (`scripts/module-sdk-tests.sh --files ...` runs automatically via `.pi/land.json` and `scripts/test-affected.sh`) and fix any red forward.

@@ -54,6 +54,11 @@ class ShowcaseActivity : Activity() {
         renderState()
     }
 
+    override fun onDestroy() {
+        model.close()
+        super.onDestroy()
+    }
+
     private fun buildUi(): View {
         rootScroll = ScrollView(this)
         rootColumn = LinearLayout(this).apply {

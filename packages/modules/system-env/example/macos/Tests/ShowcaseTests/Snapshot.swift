@@ -84,10 +84,16 @@ final class SystemEnvSnapshotTests: XCTestCase {
         XCTAssertEqual(controller.events.count, 2)
         XCTAssertTrue(controller.events.allSatisfy { $0.retained && $0.source == .liveOS })
 
-        // Posting a real macOS locale notification delivers another retained locale_changed event.
+        // Posting a real macOS locale notification delivers another retained locale_changed event
+        // through both the direct sink and `SystemEnvClient.localeChanged` (`AsyncSequence`).
         NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        let deadline = Date(timeIntervalSinceNow: 0.5)
+        while Date() < deadline && (controller.clientStreamThemeCount < 1 || controller.clientStreamLocaleCount < 2) {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
         XCTAssertGreaterThanOrEqual(controller.localeEventCount, 2)
+        XCTAssertGreaterThanOrEqual(controller.clientStreamThemeCount, 1)
+        XCTAssertGreaterThanOrEqual(controller.clientStreamLocaleCount, 2)
     }
 
     func testThemePresetsTogglesAndSlidersClampAndEmitWireEvents() {

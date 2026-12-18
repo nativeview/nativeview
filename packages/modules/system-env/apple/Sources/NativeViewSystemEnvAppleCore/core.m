@@ -44,15 +44,20 @@ static void nv_read_live_theme_impl(NvSystemEnvAppleTheme* out) {
     for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
       if (![scene isKindOfClass:[UIWindowScene class]]) continue;
       UIWindowScene* ws = (UIWindowScene*)scene;
-      for (UIWindow* w in ws.windows) {
-        if (w.isKeyWindow || !w.hidden) {
-          traits = w.traitCollection;
+      if (ws.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        traits = ws.traitCollection;
+      }
 #if !(defined(TARGET_OS_VISION) && TARGET_OS_VISION)
-          display_scale = ws.screen.scale;
+      display_scale = ws.screen.scale;
 #else
-          display_scale = traits.displayScale;
+      display_scale = ws.traitCollection.displayScale;
 #endif
-          if (w.isKeyWindow) break;
+      if (traits.userInterfaceStyle == UIUserInterfaceStyleUnspecified) {
+        for (UIWindow* w in ws.windows) {
+          if (w.isKeyWindow || !w.hidden) {
+            traits = w.traitCollection;
+            if (w.isKeyWindow) break;
+          }
         }
       }
       if (display_scale > 0.0) break;
@@ -260,6 +265,9 @@ static int kNvCoreAppearanceKvoContext = 0;
   NSMutableArray<id<NSObject>>* _workspaceTokens;
   NSMutableArray<id<NSObject>>* _distributedTokens;
   BOOL _observingAppAppearance;
+#elif TARGET_OS_IPHONE && !TARGET_OS_WATCH
+  NSMapTable<UIWindowScene*, id<UITraitChangeRegistration>>* _sceneTraitRegs API_AVAILABLE(ios(17.0), tvos(17.0), visionos(1.0));
+  uint8_t _lastObservedScheme;
 #endif
 }
 
@@ -281,6 +289,11 @@ static int kNvCoreAppearanceKvoContext = 0;
     _workspaceTokens = [NSMutableArray array];
     _distributedTokens = [NSMutableArray array];
     _observingAppAppearance = NO;
+#elif TARGET_OS_IPHONE && !TARGET_OS_WATCH
+    if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
+      _sceneTraitRegs = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    _lastObservedScheme = 0u;
 #endif
   }
   return self;
@@ -364,6 +377,27 @@ static int kNvCoreAppearanceKvoContext = 0;
   addDefault(UIAccessibilityReduceTransparencyStatusDidChangeNotification, NO);
   addDefault(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NO);
   addDefault(UIContentSizeCategoryDidChangeNotification, NO);
+
+  void (^attachScenes)(void) = ^{
+    NvAppleSystemEnvCoreObserver* strongSelf = weakSelf;
+    if (strongSelf == nil) return;
+    [strongSelf _attachUiKitTraitObservers];
+  };
+  for (NSNotificationName name in @[
+         UISceneWillConnectNotification,
+         UISceneDidActivateNotification,
+         UIWindowDidBecomeKeyNotification,
+       ]) {
+    id<NSObject> tok = [dc addObserverForName:name
+                                       object:nil
+                                        queue:mainQueue
+                                   usingBlock:^(NSNotification* note) {
+                                     (void)note;
+                                     attachScenes();
+                                   }];
+    if (tok != nil) [_defaultTokens addObject:tok];
+  }
+  [self _attachUiKitTraitObservers];
 #elif TARGET_OS_OSX
   addDefault(NSApplicationDidChangeScreenParametersNotification, NO);
   addDefault(NSSystemColorsDidChangeNotification, NO);
@@ -426,8 +460,57 @@ static int kNvCoreAppearanceKvoContext = 0;
                   context:&kNvCoreAppearanceKvoContext];
   }
   _observingAppAppearance = NO;
+#elif TARGET_OS_IPHONE && !TARGET_OS_WATCH
+  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
+    for (UIWindowScene* ws in _sceneTraitRegs) {
+      id<UITraitChangeRegistration> reg = [_sceneTraitRegs objectForKey:ws];
+      if (reg != nil) [ws unregisterForTraitChanges:reg];
+    }
+    [_sceneTraitRegs removeAllObjects];
+  }
+  _lastObservedScheme = 0u;
 #endif
 }
+
+#if TARGET_OS_IPHONE && !TARGET_OS_WATCH
+- (void)_attachUiKitTraitObservers {
+  NvSystemEnvAppleTheme cur;
+  nv_read_live_theme_impl(&cur);
+  BOOL schemeChanged = (_lastObservedScheme != 0u && cur.color_scheme != _lastObservedScheme);
+  _lastObservedScheme = cur.color_scheme;
+
+  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
+    __weak NvAppleSystemEnvCoreObserver* weakSelf = self;
+    NSArray<UITrait>* traits = @[
+      UITraitUserInterfaceStyle.class,
+      UITraitAccessibilityContrast.class,
+      UITraitDisplayScale.class,
+      UITraitPreferredContentSizeCategory.class,
+    ];
+    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+      if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+      UIWindowScene* ws = (UIWindowScene*)scene;
+      if ([_sceneTraitRegs objectForKey:ws] != nil) continue;
+      id<UITraitChangeRegistration> reg = [ws registerForTraitChanges:traits
+                                                          withHandler:^(__kindof id<UITraitEnvironment> env,
+                                                                        UITraitCollection* prev) {
+                                                            (void)env;
+                                                            (void)prev;
+                                                            NvAppleSystemEnvCoreObserver* strongSelf = weakSelf;
+                                                            if (strongSelf == nil) return;
+                                                            NvSystemEnvAppleTheme next;
+                                                            nv_read_live_theme_impl(&next);
+                                                            strongSelf->_lastObservedScheme = next.color_scheme;
+                                                            [strongSelf _fireTheme];
+                                                          }];
+      if (reg != nil) [_sceneTraitRegs setObject:reg forKey:ws];
+    }
+  }
+  if (schemeChanged) {
+    [self _fireTheme];
+  }
+}
+#endif
 
 - (void)startObserving {
   pthread_mutex_lock(&_mu);

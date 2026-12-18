@@ -2,16 +2,21 @@ package io.github.nativeview.systemenv.showcase
 
 import android.content.Context
 import android.content.res.Configuration
+import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.hybrid.LocaleSnapshot
 import io.github.nativeview.hybrid.RawColorScheme
 import io.github.nativeview.hybrid.RawContrastLevel
 import io.github.nativeview.hybrid.RawThemeSnapshot
+import io.github.nativeview.hybrid.SystemEnvClient
+import io.github.nativeview.hybrid.SystemEnvDirectConstants
 import io.github.nativeview.hybrid.SystemEnvLocaleChangedEvent
 import io.github.nativeview.hybrid.SystemEnvThemeChangedEvent
 import io.github.nativeview.hybrid.TextDirection
 import io.github.nativeview.systemenv.AndroidSystemEnvHost
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 
 data class EventRecord(
     val sequence: Int,
@@ -107,14 +112,65 @@ enum class LocalePreset(val label: String, val snapshot: LocaleSnapshot) {
     ),
 }
 
+private class ShowcaseEventTransport : NvTransport {
+    private val listeners = CopyOnWriteArrayList<NvTransport.EventListener>()
+    @Volatile var lastWireBytes: Int = 0
+        private set
+
+    override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray =
+        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "use in-process client")
+
+    override fun invokeAsync(
+        serviceId: Int,
+        methodId: Int,
+        request: ByteArray,
+        onComplete: NvTransport.Completion,
+    ): NvTransport.CancelHandle {
+        onComplete.onComplete(WireCodec.ModStatus.UNSUPPORTED.code, null)
+        return NvTransport.CancelHandle {}
+    }
+
+    override fun subscribeEvents(
+        serviceId: Int,
+        listener: NvTransport.EventListener,
+    ): NvTransport.EventSubscription {
+        if (serviceId != SystemEnvDirectConstants.SERVICE_ID) return NvTransport.EventSubscription {}
+        listeners.add(listener)
+        return NvTransport.EventSubscription { listeners.remove(listener) }
+    }
+
+    fun emitTheme(snapshot: RawThemeSnapshot): Int {
+        val w = WireCodec.Writer()
+        SystemEnvThemeChangedEvent(snapshot).encodeWire(w)
+        val bytes = w.toByteArray()
+        lastWireBytes = bytes.size
+        for (l in listeners) {
+            l.onEvent(SystemEnvDirectConstants.EVENT_THEME_CHANGED, NvAbi.DIRECT_EVENT_FLAG_RETAINED, bytes)
+        }
+        return WireCodec.ModStatus.OK.code
+    }
+
+    fun emitLocale(locale: LocaleSnapshot): Int {
+        val w = WireCodec.Writer()
+        SystemEnvLocaleChangedEvent(locale).encodeWire(w)
+        val bytes = w.toByteArray()
+        lastWireBytes = bytes.size
+        for (l in listeners) {
+            l.onEvent(SystemEnvDirectConstants.EVENT_LOCALE_CHANGED, NvAbi.DIRECT_EVENT_FLAG_RETAINED, bytes)
+        }
+        return WireCodec.ModStatus.OK.code
+    }
+}
+
 /**
- * Stateful model wrapping [AndroidSystemEnvHost] with live OS configuration reads,
- * interactive preset overrides, generated wire round-trip verification, and a bounded event log.
+ * Stateful model dogfooding [SystemEnvClient] over [AndroidSystemEnvHost] (zero-FFI reads) and
+ * `themeChangedEvents()` / `localeChangedEvents()` streams for live OS configuration changes.
  */
 class ShowcaseModel(context: Context) {
     private val _events = ArrayDeque<EventRecord>()
     private var nextSeq = 1
     private var activeSource = "OS Live"
+    private val eventTransport = ShowcaseEventTransport()
 
     var themeOverride: RawThemeSnapshot? = null
         private set
@@ -133,46 +189,54 @@ class ShowcaseModel(context: Context) {
 
     val host: AndroidSystemEnvHost = AndroidSystemEnvHost(
         context = context,
-        themeEmitter = { _, snapshot ->
-            val decoded = roundTripThemeEvent(snapshot)
-            recordEvent("theme_changed", activeSource, formatThemeSummary(decoded.first), decoded.second)
-            WireCodec.ModStatus.OK.code
-        },
-        localeEmitter = { _, locale ->
-            val decoded = roundTripLocaleEvent(locale)
-            recordEvent("locale_changed", activeSource, formatLocaleSummary(decoded.first), decoded.second)
-            WireCodec.ModStatus.OK.code
-        },
+        themeEmitter = { _, snapshot -> eventTransport.emitTheme(snapshot) },
+        localeEmitter = { _, locale -> eventTransport.emitLocale(locale) },
     )
 
+    val client: SystemEnvClient = SystemEnvClient(host, SURFACE_TOKEN, eventTransport)
+
+    private val themeSub: NvTransport.EventSubscription
+    private val localeSub: NvTransport.EventSubscription
+
     init {
-        currentTheme = host.getTheme(SURFACE_TOKEN)
-        currentLocale = host.getLocale(SURFACE_TOKEN)
+        themeSub = client.themeChangedEvents().subscribe { ev ->
+            recordEvent("theme_changed", activeSource, formatThemeSummary(ev.snapshot), eventTransport.lastWireBytes)
+        }
+        localeSub = client.localeChangedEvents().subscribe { ev ->
+            recordEvent("locale_changed", activeSource, formatLocaleSummary(ev.locale), eventTransport.lastWireBytes)
+        }
+        currentTheme = client.getTheme()
+        currentLocale = client.getLocale()
         activeSource = "OS Startup"
         host.emitCurrentSnapshots(SURFACE_TOKEN)
+    }
+
+    fun close() {
+        themeSub.close()
+        localeSub.close()
     }
 
     fun refreshFromOs(config: Configuration? = null) {
         themeOverride = null
         localeOverride = null
         activeSource = if (config != null) "OS ConfigChange" else "OS Refresh"
-        currentTheme = if (config != null) host.snapshotTheme(config) else host.getTheme(SURFACE_TOKEN)
-        currentLocale = if (config != null) host.snapshotLocale(config) else host.getLocale(SURFACE_TOKEN)
+        currentTheme = if (config != null) host.snapshotTheme(config) else client.getTheme()
+        currentLocale = if (config != null) host.snapshotLocale(config) else client.getLocale()
         host.onConfigurationChanged(config, SURFACE_TOKEN)
     }
 
     fun applyThemePreset(preset: ThemePreset) {
         themeOverride = preset.snapshot
         currentTheme = preset.snapshot
-        val (decoded, bytes) = roundTripThemeEvent(preset.snapshot)
-        recordEvent("theme_changed", "Preset: ${preset.label}", formatThemeSummary(decoded), bytes)
+        activeSource = "Preset: ${preset.label}"
+        eventTransport.emitTheme(preset.snapshot)
     }
 
     fun applyLocalePreset(preset: LocalePreset) {
         localeOverride = preset.snapshot
         currentLocale = preset.snapshot
-        val (decoded, bytes) = roundTripLocaleEvent(preset.snapshot)
-        recordEvent("locale_changed", "Preset: ${preset.label}", formatLocaleSummary(decoded), bytes)
+        activeSource = "Preset: ${preset.label}"
+        eventTransport.emitLocale(preset.snapshot)
     }
 
     fun adjustFontScale(deltaX1000: Int) {
@@ -183,8 +247,8 @@ class ShowcaseModel(context: Context) {
         val updated = currentTheme.copy(fontScaleX1000 = clamped)
         themeOverride = updated
         currentTheme = updated
-        val (decoded, bytes) = roundTripThemeEvent(updated)
-        recordEvent("theme_changed", "Font Scale", formatThemeSummary(decoded), bytes)
+        activeSource = "Font Scale"
+        eventTransport.emitTheme(updated)
     }
 
     fun adjustDensityScale(deltaX100: Int) {
@@ -195,16 +259,16 @@ class ShowcaseModel(context: Context) {
         val updated = currentTheme.copy(scaleFactorX100 = clamped)
         themeOverride = updated
         currentTheme = updated
-        val (decoded, bytes) = roundTripThemeEvent(updated)
-        recordEvent("theme_changed", "Display Scale", formatThemeSummary(decoded), bytes)
+        activeSource = "Display Scale"
+        eventTransport.emitTheme(updated)
     }
 
     fun toggleReducedMotion() {
         val updated = currentTheme.copy(reducedMotion = !currentTheme.reducedMotion)
         themeOverride = updated
         currentTheme = updated
-        val (decoded, bytes) = roundTripThemeEvent(updated)
-        recordEvent("theme_changed", "Reduced Motion", formatThemeSummary(decoded), bytes)
+        activeSource = "Reduced Motion"
+        eventTransport.emitTheme(updated)
     }
 
     fun clearEvents() {
