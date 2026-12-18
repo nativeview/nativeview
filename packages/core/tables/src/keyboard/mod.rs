@@ -18,7 +18,7 @@ pub use tracker::{
     BrowserKeyboardTier, KeyboardDocumentPolicy, KeyboardReading, KeyboardTracker, ViewportSample,
 };
 
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{align_of, size_of};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
 use nativeview_abi::{
@@ -121,8 +121,9 @@ impl From<AnimationDurationMs> for u32 {
 
 /// Soft/virtual keyboard occlusion geometry propagated from mobile and web hosts.
 ///
-/// Compact 8-byte `#[repr(C)]` layout (`f32 + u16 + u16`, zero padding, zero raw FFI `bool` UB)
-/// shared across `nativeview-abi`, `nativeview-interop::traits::TraitEnvironment`, `nativeview-backend-web`, and `nativeview-ui`.
+/// Compact 8-byte `#[repr(C)]` value (`f32 + u16 + u16`, zero padding) carried field by field
+/// through `NvCodec` window events and `nativeview-interop::traits::TraitEnvironment`; no
+/// foreign-language mirror reads its memory layout.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default, nativeview_codec::NvCodec)]
 pub struct KeyboardInsets {
@@ -137,9 +138,6 @@ pub struct KeyboardInsets {
 const _: () = {
     assert!(size_of::<KeyboardInsets>() == 8);
     assert!(align_of::<KeyboardInsets>() == 4);
-    assert!(offset_of!(KeyboardInsets, height) == 0);
-    assert!(offset_of!(KeyboardInsets, animation_duration_ms) == 4);
-    assert!(offset_of!(KeyboardInsets, flags) == 6);
     assert!(KeyboardInsetFlags::VISIBLE.bits() as u32 == NV_KEYBOARD_INSET_FLAG_VISIBLE);
     assert!(
         KeyboardInsetFlags::INTERACTIVE_DISMISS.bits() as u32

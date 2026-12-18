@@ -21,8 +21,6 @@ const MAGIC: &[u8; 4] = b"NVPC";
 const FORMAT_VERSION: u32 = 1;
 const MAX_ENTRIES: usize = 512;
 const MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
-const CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET: usize = 3 * std::mem::size_of::<*const c_void>();
-const CONTEXT_OPTIONS_MIN_STAGING_OFFSET: usize = 5 * std::mem::size_of::<*const c_void>();
 
 /// Runtime statistics for the persistent Skia shader cache.
 #[cfg(test)]
@@ -351,28 +349,6 @@ mod native_bridge {
     pub(super) fn verify_skia_abi() -> bool {
         static OK: OnceLock<bool> = OnceLock::new();
         *OK.get_or_init(|| {
-            if std::mem::offset_of!(ContextOptions, minimum_staging_buffer_size)
-                != CONTEXT_OPTIONS_MIN_STAGING_OFFSET
-            {
-                return false;
-            }
-            #[cfg(target_pointer_width = "64")]
-            if std::mem::size_of::<ContextOptions>() != 144 {
-                return false;
-            }
-            let default_opts = ContextOptions::new();
-            // SAFETY: `CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET` sits two pointer slots before
-            // `minimum_staging_buffer_size` (verified above) in `#[repr(C)]` `ContextOptions`.
-            let initial_slot = unsafe {
-                *std::ptr::from_ref(&default_opts)
-                    .cast::<u8>()
-                    .add(CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET)
-                    .cast::<*mut c_void>()
-            };
-            if !initial_slot.is_null() {
-                return false;
-            }
-
             const PROBE: &[u8] = b"NV_SKIA_ABI_PROBE";
             let raw = PointerWrapper::unwrap(Data::new_copy(PROBE)).cast::<c_void>();
             if raw.is_null() {
@@ -470,18 +446,19 @@ mod native_bridge {
         Some((cache, cpp_ptr))
     }
 
-    /// Attaches `cpp_ptr` to `opts.persistent_cache` (verified private slot in `ContextOptions`).
+    /// Attaches `cpp_ptr` as the options' `GrContextOptions::fPersistentCache`.
+    ///
+    /// `skia-safe` keeps that field private (its `PersistentCache` binding is a TODO), so this
+    /// writes it through the `skia-bindings` `GrContextOptions` that `skia-safe` declares
+    /// layout-compatible with [`ContextOptions`] (`native_transmutable!` asserts it at compile time).
     pub(super) fn attach_to_options(opts: &mut ContextOptions, cpp_ptr: *mut c_void) {
-        // SAFETY: `ContextOptions` is `#[repr(C)]`, and `verify_skia_abi()` verified that
-        // `minimum_staging_buffer_size` sits at `5 * ptr_size` and the slot at `3 * ptr_size`
-        // starts null, matching `skia-bindings` `GrContextOptions::fPersistentCache`.
-        unsafe {
-            let slot = std::ptr::from_mut(opts)
-                .cast::<u8>()
-                .add(CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET)
-                .cast::<*mut c_void>();
-            *slot = cpp_ptr;
-        }
+        // SAFETY: `ContextOptions` and `skia_bindings::GrContextOptions` are layout-compatible
+        // (asserted by `skia-safe`), and `cpp_ptr` is a leaked, process-lifetime
+        // `GrContextOptions::PersistentCache*` created by `nv_skia_persistent_cache_create`.
+        let native = unsafe {
+            &mut *std::ptr::from_mut(opts).cast::<skia_bindings::GrContextOptions>()
+        };
+        native.fPersistentCache = cpp_ptr.cast();
     }
 
     pub(super) fn flush_all_native() {

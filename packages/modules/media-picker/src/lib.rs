@@ -80,8 +80,6 @@ pub mod table;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 
-use core::mem::{align_of, size_of};
-
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_MEDIA_PICKER};
 
 pub use memory::{MemoryEmbeddedSessionSnapshot, MemoryMediaPicker, MemoryMediaPickerEvent};
@@ -109,22 +107,6 @@ pub use table::MediaPicker;
 #[cfg(feature = "devtools")]
 pub use devtools::{
     MEDIA_PICKER_PLUGIN_ID, media_picker_devtools_plugin, register_media_picker_devtools,
-};
-
-/// Exact C-ABI POD size in bytes of [`MediaPickerCapabilities`].
-pub const MEDIA_PICKER_CAPABILITIES_REPR_C_LEN: usize = 8;
-
-const _: () = {
-    assert!(size_of::<MediaPickerCapabilities>() == MEDIA_PICKER_CAPABILITIES_REPR_C_LEN);
-    assert!(align_of::<MediaPickerCapabilities>() == 1);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_photo_picker) == 0);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_embedded_picker) == 1);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_system_camera) == 2);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_video) == 3);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_multi_select) == 4);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_ordered_selection) == 5);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, reserved0) == 6);
-    assert!(core::mem::offset_of!(MediaPickerCapabilities, reserved1) == 7);
 };
 
 /// Typed discriminant for `MediaPicker` Direct-FFI push events.

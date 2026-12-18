@@ -1,7 +1,7 @@
 //! Minimal zero-dependency JNI 1.6 C-ABI definitions and UTF-16 <-> UTF-8 conversion helpers.
 //!
-//! Vtable slot indices match the standard JDK / Android NDK `JNINativeInterface_` layout and are
-//! verified at compile time via `core::mem::offset_of!`.
+//! The vtable layout is derived from the standard JDK / Android NDK `JNINativeInterface_` slot
+//! indices in [`slot`].
 
 use core::ffi::c_void;
 use core::mem::size_of;
@@ -72,60 +72,102 @@ type FnGetStringRegion = unsafe extern "system" fn(
 );
 type FnExceptionCheck = unsafe extern "system" fn(env: JniEnvPtr) -> JBoolean;
 
-/// Exact prefix of the JNI 1.6 `JNINativeInterface_` function pointer table up through slot 228
-/// (`ExceptionCheck`). Unused slots are opaque `*const c_void` padding.
+/// `JNINativeInterface_` slot indices (JNI 1.6 specification order) of the functions this crate
+/// calls. [`JniNativeInterface`] derives every padding run from these, so each field sits at
+/// `slot * size_of::<*const c_void>()` by construction.
+pub mod slot {
+    /// `ExceptionClear`.
+    pub const EXCEPTION_CLEAR: usize = 17;
+    /// `NewString`.
+    pub const NEW_STRING: usize = 163;
+    /// `GetStringLength`.
+    pub const GET_STRING_LENGTH: usize = 164;
+    /// `GetArrayLength`.
+    pub const GET_ARRAY_LENGTH: usize = 171;
+    /// `NewByteArray`.
+    pub const NEW_BYTE_ARRAY: usize = 176;
+    /// `GetByteArrayRegion`.
+    pub const GET_BYTE_ARRAY_REGION: usize = 200;
+    /// `SetByteArrayRegion`.
+    pub const SET_BYTE_ARRAY_REGION: usize = 208;
+    /// `GetStringRegion`.
+    pub const GET_STRING_REGION: usize = 220;
+    /// `ExceptionCheck` (the last slot this crate reads).
+    pub const EXCEPTION_CHECK: usize = 228;
+}
+
+/// Opaque padding covering the unused slots strictly between `prev` and `next`.
+const fn gap(prev: usize, next: usize) -> usize {
+    next - prev - 1
+}
+
+/// Prefix of the JNI 1.6 `JNINativeInterface_` function pointer table up through
+/// [`slot::EXCEPTION_CHECK`]. Unused slots are opaque `*const c_void` padding sized from [`slot`].
 #[repr(C)]
 pub struct JniNativeInterface {
-    /// Slots `0..17` (`reserved0..3` through `ExceptionDescribe`).
-    pub _pad0: [*const c_void; 17],
-    /// Slot `17`: `ExceptionClear`.
+    /// Slots before [`slot::EXCEPTION_CLEAR`] (`reserved0..3` through `ExceptionDescribe`).
+    pub _pad0: [*const c_void; slot::EXCEPTION_CLEAR],
+    /// [`slot::EXCEPTION_CLEAR`]: `ExceptionClear`.
     pub exception_clear: Option<FnExceptionClear>,
-    /// Slots `18..163`.
-    pub _pad1: [*const c_void; 145],
-    /// Slot `163`: `NewString`.
+    /// Unused slots.
+    pub _pad1: [*const c_void; gap(slot::EXCEPTION_CLEAR, slot::NEW_STRING)],
+    /// [`slot::NEW_STRING`]: `NewString`.
     pub new_string: Option<FnNewString>,
-    /// Slot `164`: `GetStringLength`.
+    /// [`slot::GET_STRING_LENGTH`]: `GetStringLength` (directly follows `NewString`).
     pub get_string_length: Option<FnGetStringLength>,
-    /// Slots `165..171`.
-    pub _pad2: [*const c_void; 6],
-    /// Slot `171`: `GetArrayLength`.
+    /// Unused slots.
+    pub _pad2: [*const c_void; gap(slot::GET_STRING_LENGTH, slot::GET_ARRAY_LENGTH)],
+    /// [`slot::GET_ARRAY_LENGTH`]: `GetArrayLength`.
     pub get_array_length: Option<FnGetArrayLength>,
-    /// Slots `172..176`.
-    pub _pad3: [*const c_void; 4],
-    /// Slot `176`: `NewByteArray`.
+    /// Unused slots.
+    pub _pad3: [*const c_void; gap(slot::GET_ARRAY_LENGTH, slot::NEW_BYTE_ARRAY)],
+    /// [`slot::NEW_BYTE_ARRAY`]: `NewByteArray`.
     pub new_byte_array: Option<FnNewByteArray>,
-    /// Slots `177..200`.
-    pub _pad4: [*const c_void; 23],
-    /// Slot `200`: `GetByteArrayRegion`.
+    /// Unused slots.
+    pub _pad4: [*const c_void; gap(slot::NEW_BYTE_ARRAY, slot::GET_BYTE_ARRAY_REGION)],
+    /// [`slot::GET_BYTE_ARRAY_REGION`]: `GetByteArrayRegion`.
     pub get_byte_array_region: Option<FnGetByteArrayRegion>,
-    /// Slots `201..208`.
-    pub _pad5: [*const c_void; 7],
-    /// Slot `208`: `SetByteArrayRegion`.
+    /// Unused slots.
+    pub _pad5: [*const c_void; gap(slot::GET_BYTE_ARRAY_REGION, slot::SET_BYTE_ARRAY_REGION)],
+    /// [`slot::SET_BYTE_ARRAY_REGION`]: `SetByteArrayRegion`.
     pub set_byte_array_region: Option<FnSetByteArrayRegion>,
-    /// Slots `209..220`.
-    pub _pad6: [*const c_void; 11],
-    /// Slot `220`: `GetStringRegion`.
+    /// Unused slots.
+    pub _pad6: [*const c_void; gap(slot::SET_BYTE_ARRAY_REGION, slot::GET_STRING_REGION)],
+    /// [`slot::GET_STRING_REGION`]: `GetStringRegion`.
     pub get_string_region: Option<FnGetStringRegion>,
-    /// Slots `221..228`.
-    pub _pad7: [*const c_void; 7],
-    /// Slot `228`: `ExceptionCheck`.
+    /// Unused slots.
+    pub _pad7: [*const c_void; gap(slot::GET_STRING_REGION, slot::EXCEPTION_CHECK)],
+    /// [`slot::EXCEPTION_CHECK`]: `ExceptionCheck`.
     pub exception_check: Option<FnExceptionCheck>,
 }
 
-const PTR_SIZE: usize = size_of::<*const c_void>();
+impl JniNativeInterface {
+    /// A table with every slot null (fill the used ones with struct-update syntax).
+    pub const EMPTY: Self = Self {
+        _pad0: [core::ptr::null(); slot::EXCEPTION_CLEAR],
+        exception_clear: None,
+        _pad1: [core::ptr::null(); gap(slot::EXCEPTION_CLEAR, slot::NEW_STRING)],
+        new_string: None,
+        get_string_length: None,
+        _pad2: [core::ptr::null(); gap(slot::GET_STRING_LENGTH, slot::GET_ARRAY_LENGTH)],
+        get_array_length: None,
+        _pad3: [core::ptr::null(); gap(slot::GET_ARRAY_LENGTH, slot::NEW_BYTE_ARRAY)],
+        new_byte_array: None,
+        _pad4: [core::ptr::null(); gap(slot::NEW_BYTE_ARRAY, slot::GET_BYTE_ARRAY_REGION)],
+        get_byte_array_region: None,
+        _pad5: [core::ptr::null(); gap(slot::GET_BYTE_ARRAY_REGION, slot::SET_BYTE_ARRAY_REGION)],
+        set_byte_array_region: None,
+        _pad6: [core::ptr::null(); gap(slot::SET_BYTE_ARRAY_REGION, slot::GET_STRING_REGION)],
+        get_string_region: None,
+        _pad7: [core::ptr::null(); gap(slot::GET_STRING_REGION, slot::EXCEPTION_CHECK)],
+        exception_check: None,
+    };
+}
+
+// `NewString` and `GetStringLength` are adjacent slots, and the table ends at `ExceptionCheck`.
 const _: () = {
-    use core::mem::offset_of;
-    // 229 pointer slots: indices 0..=228 (up through JNI 1.6 `ExceptionCheck`).
-    assert!(size_of::<JniNativeInterface>() == 229 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, exception_clear) == 17 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, new_string) == 163 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, get_string_length) == 164 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, get_array_length) == 171 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, new_byte_array) == 176 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, get_byte_array_region) == 200 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, set_byte_array_region) == 208 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, get_string_region) == 220 * PTR_SIZE);
-    assert!(offset_of!(JniNativeInterface, exception_check) == 228 * PTR_SIZE);
+    assert!(slot::GET_STRING_LENGTH == slot::NEW_STRING + 1);
+    assert!(size_of::<JniNativeInterface>() == (slot::EXCEPTION_CHECK + 1) * size_of::<*const c_void>());
 };
 
 #[inline]

@@ -319,19 +319,22 @@ struct ICoreWebView2Profile {
   const ICoreWebView2ProfileVtbl* lpVtbl;
 };
 
+// Vtable slot indices from the WebView2 SDK; the opaque padding below is sized from them, so each
+// method sits at `slot * sizeof(void*)` by construction.
+inline constexpr std::size_t kIUnknownSlots = 3u;
+inline constexpr std::size_t kProfile8DeleteSlot = 24u;    // ICoreWebView2Profile8::Delete
+inline constexpr std::size_t kWebView13GetProfileSlot = 105u;  // ICoreWebView2_13::get_Profile
+
 struct ICoreWebView2Profile8Vtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Profile8*, REFIID, void**);
   ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Profile8*);
   ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2Profile8*);
-  // Slots 3..23: ICoreWebView2Profile..ICoreWebView2Profile7.
-  void* reserved_profile1_to_7[21];
-  // Slot 24: ICoreWebView2Profile8::Delete.
+  // ICoreWebView2Profile..ICoreWebView2Profile7.
+  void* reserved_profile1_to_7[kProfile8DeleteSlot - kIUnknownSlots];
   HRESULT(STDMETHODCALLTYPE* Delete)(ICoreWebView2Profile8*);
   HRESULT(STDMETHODCALLTYPE* add_Deleted)(ICoreWebView2Profile8*, void*, EventRegistrationToken*);
   HRESULT(STDMETHODCALLTYPE* remove_Deleted)(ICoreWebView2Profile8*, EventRegistrationToken);
 };
-static_assert(offsetof(ICoreWebView2Profile8Vtbl, Delete) == 24u * sizeof(void*),
-              "ICoreWebView2Profile8::Delete vtable slot mismatch");
 struct ICoreWebView2Profile8 {
   const ICoreWebView2Profile8Vtbl* lpVtbl;
 };
@@ -340,13 +343,10 @@ struct ICoreWebView2_13Vtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2_13*, REFIID, void**);
   ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2_13*);
   ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2_13*);
-  // Slots 3..104: ICoreWebView2..ICoreWebView2_12 + ICoreWebView2_13 prefix.
-  void* reserved_wv1_to_12[102];
-  // Slot 105: ICoreWebView2_13::get_Profile.
+  // ICoreWebView2..ICoreWebView2_12 + ICoreWebView2_13 prefix.
+  void* reserved_wv1_to_12[kWebView13GetProfileSlot - kIUnknownSlots];
   HRESULT(STDMETHODCALLTYPE* get_Profile)(ICoreWebView2_13*, ICoreWebView2Profile**);
 };
-static_assert(offsetof(ICoreWebView2_13Vtbl, get_Profile) == 105u * sizeof(void*),
-              "ICoreWebView2_13::get_Profile vtable slot mismatch");
 struct ICoreWebView2_13 {
   const ICoreWebView2_13Vtbl* lpVtbl;
 };

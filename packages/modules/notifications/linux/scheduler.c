@@ -65,7 +65,7 @@ int nv_linux_schedule_is_deferred(const NvNotifCShowRequest* req) {
 }
 
 long nv_linux_schedule_find(const NvLinuxSchedule* s, const uint8_t* id, size_t id_len) {
-  return nv_linux_owned_find(s->entries, s->count, sizeof(s->entries[0]), id, id_len);
+  return nv_linux_owned_find(&s->entries[0].owned, s->count, sizeof(s->entries[0]), id, id_len);
 }
 
 static void nv_linux_schedule_erase(NvLinuxSchedule* s, size_t idx) {
@@ -100,7 +100,7 @@ int nv_linux_schedule_remove(NvLinuxSchedule* s, const uint8_t* id, size_t id_le
 }
 
 void nv_linux_schedule_clear(NvLinuxSchedule* s) {
-  nv_linux_owned_free_all(s->entries, s->count, sizeof(s->entries[0]));
+  nv_linux_owned_free_all(&s->entries[0].owned, s->count, sizeof(s->entries[0]));
   s->count = 0u;
 }
 

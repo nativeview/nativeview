@@ -18,6 +18,4 @@ pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[
     ("packages/framework/sync/src/presence/mod.rs", "PresenceSlotMeta"),
     ("packages/framework/sync/src/wire/presence_frame.rs", "PresenceFrameHeader"),
     ("packages/framework/sync/src/wire/presence_frame.rs", "PresenceEntryHeader"),
-    // Rust-only binary window-event payload structs (no C struct mirror).
-    ("packages/core/tables/src/keyboard.rs", "KeyboardInsets"),
 ];

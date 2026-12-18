@@ -173,23 +173,16 @@ unsafe extern "system" fn mock_set_byte_array_region(
 
 fn make_mock_vtable() -> JniNativeInterface {
     JniNativeInterface {
-        _pad0: [core::ptr::null(); 17],
         exception_clear: Some(mock_exception_clear),
-        _pad1: [core::ptr::null(); 145],
         new_string: Some(mock_new_string),
         get_string_length: Some(mock_get_string_length),
-        _pad2: [core::ptr::null(); 6],
         get_array_length: Some(mock_get_array_length),
-        _pad3: [core::ptr::null(); 4],
         new_byte_array: Some(mock_new_byte_array),
-        _pad4: [core::ptr::null(); 23],
         get_byte_array_region: Some(mock_get_byte_array_region),
-        _pad5: [core::ptr::null(); 7],
         set_byte_array_region: Some(mock_set_byte_array_region),
-        _pad6: [core::ptr::null(); 11],
         get_string_region: Some(mock_get_string_region),
-        _pad7: [core::ptr::null(); 7],
         exception_check: Some(mock_exception_check),
+        ..JniNativeInterface::EMPTY
     }
 }
 
