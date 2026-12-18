@@ -13,14 +13,15 @@
 
 #include <nv/canvas/gtk/paint_component.hpp>
 #include <nv/canvas/testing/parity_96x96.hpp>
+#include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::canvas::showcase;
-
-using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
-using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
+namespace test = nv::host::testing;
 
 struct CairoRaster {
   int width = 0;
@@ -61,9 +62,9 @@ std::vector<uint8_t> extract_unpremul_rgba(cairo_surface_t* surface, int width, 
 CairoRaster rasterize_cairo(std::span<const uint8_t> bytes, int width, int height) {
   CairoRaster out{};
   if (width <= 0 || height <= 0) return out;
-  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
   if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return out;
-  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
   const nv::canvas::DrawListDecodeResult res =
       nv::canvas_gtk::render_draw_list_to_cairo(cr.get(), static_cast<double>(width), static_cast<double>(height), bytes);
   cr.reset();
@@ -75,18 +76,6 @@ CairoRaster rasterize_cairo(std::span<const uint8_t> bytes, int width, int heigh
     out.rgba = extract_unpremul_rgba(surface.get(), width, height);
   }
   return out;
-}
-
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  if (sc::count_differing_pixels(a, b) == 0u) {
-    std::cerr << "FAIL: buffers identical for " << label << "\n";
-    return false;
-  }
-  return true;
 }
 
 struct GuiState {
@@ -172,7 +161,7 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
       cr, static_cast<double>(width), static_cast<double>(height), st->encoded.bytes);
 }
 
-int run_self_test_impl() {
+int run_self_test() {
   constexpr int kW = static_cast<int>(sc::kCanvasWidth);
   constexpr int kH = static_cast<int>(sc::kCanvasHeight);
 
@@ -188,14 +177,14 @@ int run_self_test_impl() {
       return 1;
     }
     scene_rasters[i] = rasterize_cairo(encoded.bytes, kW, kH);
-    if (sc::count_non_zero_bytes(scene_rasters[i].rgba) == 0u) {
+    if (test::count_non_zero_bytes(scene_rasters[i].rgba) == 0u) {
       std::cerr << "FAIL: blank Cairo buffer for " << sc::scene_label(p.scene) << "\n";
       return 1;
     }
   }
   for (size_t i = 0u; i < scene_rasters.size(); ++i) {
     for (size_t j = i + 1u; j < scene_rasters.size(); ++j) {
-      if (!verify_distinct("scene pair", scene_rasters[i].rgba, scene_rasters[j].rgba)) return 1;
+      if (!test::verify_distinct("scene pair", scene_rasters[i].rgba, scene_rasters[j].rgba)) return 1;
     }
   }
 
@@ -216,15 +205,15 @@ int run_self_test_impl() {
   forest.palette = sc::ShowcasePalette::Forest;
   const std::vector<uint8_t> forest_px = raster_params(forest);
 
-  if (!verify_distinct("Ocean vs Sunset", ocean, sunset_px) ||
-      !verify_distinct("Ocean vs Forest", ocean, forest_px) ||
-      !verify_distinct("Sunset vs Forest", sunset_px, forest_px)) {
+  if (!test::verify_distinct("Ocean vs Sunset", ocean, sunset_px) ||
+      !test::verify_distinct("Ocean vs Forest", ocean, forest_px) ||
+      !test::verify_distinct("Sunset vs Forest", sunset_px, forest_px)) {
     return 1;
   }
 
   sc::SceneParams clipped = base;
   clipped.clip_enabled = true;
-  if (!verify_distinct("Clip Mask off vs on", ocean, raster_params(clipped))) return 1;
+  if (!test::verify_distinct("Clip Mask off vs on", ocean, raster_params(clipped))) return 1;
 
   sc::SceneParams zoom75 = base;
   zoom75.zoom_percent = 75u;
@@ -232,15 +221,15 @@ int run_self_test_impl() {
   zoom125.zoom_percent = 125u;
   const std::vector<uint8_t> z75_px = raster_params(zoom75);
   const std::vector<uint8_t> z125_px = raster_params(zoom125);
-  if (!verify_distinct("Zoom 75% vs 100%", z75_px, ocean) ||
-      !verify_distinct("Zoom 100% vs 125%", ocean, z125_px) ||
-      !verify_distinct("Zoom 75% vs 125%", z75_px, z125_px)) {
+  if (!test::verify_distinct("Zoom 75% vs 100%", z75_px, ocean) ||
+      !test::verify_distinct("Zoom 100% vs 125%", ocean, z125_px) ||
+      !test::verify_distinct("Zoom 75% vs 125%", z75_px, z125_px)) {
     return 1;
   }
 
   sc::SceneParams stepped = base;
   stepped.phase_step = 1u;
-  if (!verify_distinct("Step Frame 0 vs 1", ocean, raster_params(stepped))) return 1;
+  if (!test::verify_distinct("Step Frame 0 vs 1", ocean, raster_params(stepped))) return 1;
 
   // 3. Verify all 12 canonical 96x96 parity probes via single-source fixture.
   const std::vector<uint8_t> parity_bytes = nv::canvas::testing::build_canonical_parity_96x96();
@@ -290,9 +279,9 @@ int run_self_test_impl() {
       } else {
         probe_state.encoded = {};
       }
-      CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kW, kH), &cairo_surface_destroy);
+      test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kW, kH), &cairo_surface_destroy);
       if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-      CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+      test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
       on_draw(nullptr, cr.get(), kW, kH, &probe_state);
       cr.reset();
       cairo_surface_flush(surface.get());
@@ -300,11 +289,11 @@ int run_self_test_impl() {
     };
     const std::vector<uint8_t> draw_a = render_on_draw(sc::kAllScenes[0], false);
     const std::vector<uint8_t> draw_b = render_on_draw(sc::kAllScenes[1], true);
-    if (sc::count_non_zero_bytes(draw_a) == 0u || sc::count_non_zero_bytes(draw_b) == 0u) {
+    if (test::count_non_zero_bytes(draw_a) == 0u || test::count_non_zero_bytes(draw_b) == 0u) {
       std::cerr << "FAIL: on_draw produced blank output\n";
       return 1;
     }
-    if (!verify_distinct("on_draw scene A vs B", draw_a, draw_b)) return 1;
+    if (!test::verify_distinct("on_draw scene A vs B", draw_a, draw_b)) return 1;
   }
 
   bool widget_checked = false;
@@ -326,18 +315,6 @@ int run_self_test_impl() {
   return 0;
 }
 
-int run_self_test() noexcept {
-  try {
-    return run_self_test_impl();
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
-}
-
 void on_scene_toggled(GtkToggleButton* btn, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr || !st->active || !gtk_toggle_button_get_active(btn)) return;
@@ -355,17 +332,6 @@ void on_palette_toggled(GtkToggleButton* btn, gpointer user_data) {
   st->queue_redraw();
 }
 
-void on_zoom_clicked(GtkButton*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st == nullptr || !st->active) return;
-  st->params.zoom_percent = sc::SceneParams::next_zoom(st->params.zoom_percent);
-  if (st->zoom_button != nullptr) {
-    const std::string label = "Zoom: " + std::to_string(st->params.zoom_percent) + "%";
-    gtk_button_set_label(GTK_BUTTON(st->zoom_button), label.c_str());
-  }
-  st->queue_redraw();
-}
-
 void on_clip_toggled(GtkToggleButton* btn, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr || !st->active) return;
@@ -378,11 +344,6 @@ void on_step_clicked(GtkButton*, gpointer user_data) {
   if (st == nullptr || !st->active) return;
   ++st->params.phase_step;
   st->queue_redraw();
-}
-
-void on_window_destroy(GtkWidget*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
 }
 
 void on_activate(GtkApplication* app, gpointer user_data) {
@@ -446,7 +407,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
 
   GtkWidget* zoom_btn = gtk_button_new_with_label("Zoom: 100%");
   st->zoom_button = zoom_btn;
-  g_signal_connect(zoom_btn, "clicked", G_CALLBACK(on_zoom_clicked), st);
+  g_signal_connect(zoom_btn, "clicked", G_CALLBACK(test::step_zoom_on_click<GuiState>), st);
   gtk_box_append(GTK_BOX(ctrl_row), zoom_btn);
 
   GtkWidget* clip_btn = gtk_toggle_button_new_with_label("Clip Mask");
@@ -476,34 +437,15 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   st->active = true;
   st->refresh(sc::kCanvasWidth, sc::kCanvasHeight);
 
-  g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
+  g_signal_connect(window, "destroy", G_CALLBACK(test::teardown_on_signal<GuiState>), st);
   gtk_window_set_child(GTK_WINDOW(window), root);
   gtk_window_present(GTK_WINDOW(window));
 }
 
-void on_app_shutdown(GApplication*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
-}
-
 int run_gui(int argc, char** argv) {
-  GuiState state{};
-  GtkApplication* app = gtk_application_new("io.github.nativeview.canvas.gtk", G_APPLICATION_NON_UNIQUE);
-  g_signal_connect(app, "activate", G_CALLBACK(on_activate), &state);
-  g_signal_connect(app, "shutdown", G_CALLBACK(on_app_shutdown), &state);
-  const int rc = g_application_run(G_APPLICATION(app), argc, argv);
-  state.teardown();
-  g_object_unref(app);
-  return rc;
+  return test::run_gtk_showcase<GuiState>("io.github.nativeview.canvas.gtk", argc, argv, on_activate);
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

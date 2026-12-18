@@ -19,6 +19,7 @@
 #include <nv/host/component_registry.hpp>
 #include <nv/host/scene_reader.hpp>
 #include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
 #include <nv/host/testing/showcase_pixels.hpp>
 #include "../scenes.hpp"
 
@@ -41,23 +42,6 @@ std::vector<uint8_t> rasterize_cairo_date_text(const nv::date_text::DateTextEntr
   cr.reset();
   if (!drawn) return {};
   return test::extract_cairo_surface_rgba(surface.get(), width, height);
-}
-
-void draw_left_caption(cairo_t* cr, double x, double y, const std::string& text, double px, PangoWeight weight,
-                       double r, double g, double b) noexcept {
-  if (cr == nullptr || text.empty()) return;
-  PangoLayout* layout = pango_cairo_create_layout(cr);
-  PangoFontDescription* desc = pango_font_description_new();
-  pango_font_description_set_family(desc, "sans-serif");
-  pango_font_description_set_weight(desc, weight);
-  pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
-  pango_layout_set_font_description(layout, desc);
-  pango_layout_set_text(layout, text.data(), static_cast<int>(text.size()));
-  cairo_set_source_rgb(cr, r, g, b);
-  cairo_move_to(cr, x, y);
-  pango_cairo_show_layout(cr, layout);
-  pango_font_description_free(desc);
-  g_object_unref(layout);
 }
 
 struct GuiState {
@@ -146,8 +130,8 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
   (void)nv::date_text_gtk::render_date_text_to_cairo(cr, prim_w, prim_h, prim_entry, now_epoch_s);
   cairo_restore(cr);
 
-  draw_left_caption(cr, prim_x, prim_y + prim_h + 8.0, sc::format_stage_metadata(st->params), 11.0,
-                    PANGO_WEIGHT_NORMAL, 148.0 / 255.0, 163.0 / 255.0, 184.0 / 255.0);
+  test::draw_pango_caption(cr, prim_x, prim_y + prim_h + 8.0, sc::format_stage_metadata(st->params), 11.0,
+                           PANGO_WEIGHT_NORMAL, 148.0 / 255.0, 163.0 / 255.0, 184.0 / 255.0);
 
   // 6-mode live comparison strip.
   const double strip_y = card_y + card_h + 14.0;
@@ -174,9 +158,9 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
     cairo_rectangle(cr, ix, strip_y, item_w, item_h);
     cairo_stroke(cr);
 
-    draw_left_caption(cr, ix + 8.0, strip_y + 8.0, sc::mode_label(item), 11.0, PANGO_WEIGHT_SEMIBOLD,
-                      selected ? 56.0 / 255.0 : 148.0 / 255.0, selected ? 189.0 / 255.0 : 163.0 / 255.0,
-                      selected ? 248.0 / 255.0 : 184.0 / 255.0);
+    test::draw_pango_caption(cr, ix + 8.0, strip_y + 8.0, sc::mode_label(item), 11.0, PANGO_WEIGHT_SEMIBOLD,
+                             selected ? 56.0 / 255.0 : 148.0 / 255.0, selected ? 189.0 / 255.0 : 163.0 / 255.0,
+                             selected ? 248.0 / 255.0 : 184.0 / 255.0);
 
     const nv::date_text::DateTextEntry item_entry = sc::build_entry(st->params, item, false);
     cairo_save(cr);
@@ -537,24 +521,10 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   gtk_window_present(GTK_WINDOW(window));
 }
 
-void on_app_shutdown(GApplication*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
-}
-
 int run_gui(int argc, char** argv) {
-  GuiState state{};
-  GtkApplication* app = gtk_application_new("io.github.nativeview.date_text.gtk", G_APPLICATION_NON_UNIQUE);
-  g_signal_connect(app, "activate", G_CALLBACK(on_activate), &state);
-  g_signal_connect(app, "shutdown", G_CALLBACK(on_app_shutdown), &state);
-  const int rc = g_application_run(G_APPLICATION(app), argc, argv);
-  state.teardown();
-  g_object_unref(app);
-  return rc;
+  return test::run_gtk_showcase<GuiState>("io.github.nativeview.date_text.gtk", argc, argv, on_activate);
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
-}
+NV_SHOWCASE_MAIN(run_self_test_impl, run_gui)

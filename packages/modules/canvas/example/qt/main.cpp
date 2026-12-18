@@ -24,11 +24,14 @@
 
 #include <nv/canvas/qt/paint_component.hpp>
 #include <nv/canvas/testing/parity_96x96.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::canvas::showcase;
+namespace test = nv::host::testing;
 
 class CanvasStageWidget final : public QWidget {
  public:
@@ -80,41 +83,13 @@ class CanvasStageWidget final : public QWidget {
   std::function<void(const sc::SceneParams&, const sc::EncodedScene&)> on_metrics_changed_;
 };
 
-std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
-  const QImage premul = img.format() == QImage::Format_RGBA8888_Premultiplied
-                            ? img
-                            : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-  const int w = premul.width();
-  const int h = premul.height();
-  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  for (int y = 0; y < h; ++y) {
-    const uint8_t* row = premul.constScanLine(y);
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, row,
-                static_cast<size_t>(w) * 4u);
-  }
-  return out;
-}
-
 std::array<uint8_t, 4> fetch_unpremul_qt(const QImage& img, int x, int y) noexcept {
   if (img.isNull() || x < 0 || y < 0 || x >= img.width() || y >= img.height()) return {0u, 0u, 0u, 0u};
   const uint8_t* px = img.constScanLine(y) + static_cast<size_t>(x) * 4u;
   return nv::canvas::testing::unpremul_rgba(px[0], px[1], px[2], px[3]);
 }
 
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  if (sc::count_differing_pixels(a, b) == 0u) {
-    std::cerr << "FAIL: buffers identical for " << label << "\n";
-    return false;
-  }
-  return true;
-}
-
-int run_self_test_impl(int& argc, char** argv) {
+int run_self_test(int& argc, char** argv) {
   if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
   }
@@ -138,23 +113,24 @@ int run_self_test_impl(int& argc, char** argv) {
       std::cerr << "FAIL: rasterize_draw_list returned invalid image for " << sc::scene_label(p.scene) << "\n";
       return 1;
     }
-    scene_buffers[i] = image_to_tight_rgba(img);
-    if (sc::count_non_zero_bytes(scene_buffers[i]) == 0u) {
+    scene_buffers[i] = test::qimage_to_tight_rgba(img, test::Alpha::Premultiplied);
+    if (test::count_non_zero_bytes(scene_buffers[i]) == 0u) {
       std::cerr << "FAIL: blank pixel buffer for " << sc::scene_label(p.scene) << "\n";
       return 1;
     }
   }
   for (size_t i = 0u; i < scene_buffers.size(); ++i) {
     for (size_t j = i + 1u; j < scene_buffers.size(); ++j) {
-      if (!verify_distinct("scene pair", scene_buffers[i], scene_buffers[j])) return 1;
+      if (!test::verify_distinct("scene pair", scene_buffers[i], scene_buffers[j])) return 1;
     }
   }
 
   // 2. Verify palette, clip mask, zoom, and phase step visibly change rasterized pixels.
   auto raster_params = [](const sc::SceneParams& p) -> std::vector<uint8_t> {
     const sc::EncodedScene enc = sc::build_showcase_draw_list(sc::kCanvasWidth, sc::kCanvasHeight, p);
-    return image_to_tight_rgba(
-        nv::canvas_qt::rasterize_draw_list(enc.bytes, QSizeF(sc::kCanvasWidth, sc::kCanvasHeight), 1.0));
+    return test::qimage_to_tight_rgba(
+        nv::canvas_qt::rasterize_draw_list(enc.bytes, QSizeF(sc::kCanvasWidth, sc::kCanvasHeight), 1.0),
+        test::Alpha::Premultiplied);
   };
 
   sc::SceneParams base{};
@@ -168,15 +144,15 @@ int run_self_test_impl(int& argc, char** argv) {
   forest.palette = sc::ShowcasePalette::Forest;
   const std::vector<uint8_t> forest_px = raster_params(forest);
 
-  if (!verify_distinct("Ocean vs Sunset", ocean, sunset_px) ||
-      !verify_distinct("Ocean vs Forest", ocean, forest_px) ||
-      !verify_distinct("Sunset vs Forest", sunset_px, forest_px)) {
+  if (!test::verify_distinct("Ocean vs Sunset", ocean, sunset_px) ||
+      !test::verify_distinct("Ocean vs Forest", ocean, forest_px) ||
+      !test::verify_distinct("Sunset vs Forest", sunset_px, forest_px)) {
     return 1;
   }
 
   sc::SceneParams clipped = base;
   clipped.clip_enabled = true;
-  if (!verify_distinct("Clip Mask off vs on", ocean, raster_params(clipped))) return 1;
+  if (!test::verify_distinct("Clip Mask off vs on", ocean, raster_params(clipped))) return 1;
 
   sc::SceneParams zoom75 = base;
   zoom75.zoom_percent = 75u;
@@ -184,15 +160,15 @@ int run_self_test_impl(int& argc, char** argv) {
   zoom125.zoom_percent = 125u;
   const std::vector<uint8_t> z75_px = raster_params(zoom75);
   const std::vector<uint8_t> z125_px = raster_params(zoom125);
-  if (!verify_distinct("Zoom 75% vs 100%", z75_px, ocean) ||
-      !verify_distinct("Zoom 100% vs 125%", ocean, z125_px) ||
-      !verify_distinct("Zoom 75% vs 125%", z75_px, z125_px)) {
+  if (!test::verify_distinct("Zoom 75% vs 100%", z75_px, ocean) ||
+      !test::verify_distinct("Zoom 100% vs 125%", ocean, z125_px) ||
+      !test::verify_distinct("Zoom 75% vs 125%", z75_px, z125_px)) {
     return 1;
   }
 
   sc::SceneParams stepped = base;
   stepped.phase_step = 1u;
-  if (!verify_distinct("Step Frame 0 vs 1", ocean, raster_params(stepped))) return 1;
+  if (!test::verify_distinct("Step Frame 0 vs 1", ocean, raster_params(stepped))) return 1;
 
   // 3. Verify all 12 canonical 96x96 parity probes via single-source fixture.
   const std::vector<uint8_t> parity_bytes = nv::canvas::testing::build_canonical_parity_96x96();
@@ -242,30 +218,18 @@ int run_self_test_impl(int& argc, char** argv) {
     QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
     widget_img.fill(Qt::transparent);
     stage.render(&widget_img);
-    return image_to_tight_rgba(widget_img);
+    return test::qimage_to_tight_rgba(widget_img, test::Alpha::Premultiplied);
   };
   const std::vector<uint8_t> stage_a = render_stage(sc::kAllScenes[0]);
   const std::vector<uint8_t> stage_b = render_stage(sc::kAllScenes[1]);
-  if (sc::count_non_zero_bytes(stage_a) == 0u || sc::count_non_zero_bytes(stage_b) == 0u) {
+  if (test::count_non_zero_bytes(stage_a) == 0u || test::count_non_zero_bytes(stage_b) == 0u) {
     std::cerr << "FAIL: CanvasStageWidget::render produced blank output\n";
     return 1;
   }
-  if (!verify_distinct("CanvasStageWidget::render scene A vs B", stage_a, stage_b)) return 1;
+  if (!test::verify_distinct("CanvasStageWidget::render scene A vs B", stage_a, stage_b)) return 1;
 
   std::cout << "PASS: canvas_qt_self_test (4 scenes, 3 palettes, clip/zoom/step, 12 parity probes)\n";
   return 0;
-}
-
-int run_self_test(int& argc, char** argv) noexcept {
-  try {
-    return run_self_test_impl(argc, argv);
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 int run_gui(int& argc, char** argv) {
@@ -363,11 +327,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

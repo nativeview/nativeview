@@ -279,24 +279,4 @@ inline std::string format_status(const SceneParams& params, size_t cached_surfac
   return oss.str();
 }
 
-inline size_t count_non_zero_bytes(std::span<const uint8_t> rgba) noexcept {
-  size_t count = 0u;
-  for (uint8_t b : rgba) {
-    if (b != 0u) ++count;
-  }
-  return count;
-}
-
-inline size_t count_differing_pixels(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept {
-  const size_t n = std::min(a.size(), b.size()) / 4u;
-  size_t diff = 0u;
-  for (size_t i = 0u; i < n; ++i) {
-    const size_t o = i * 4u;
-    if (a[o] != b[o] || a[o + 1u] != b[o + 1u] || a[o + 2u] != b[o + 2u] || a[o + 3u] != b[o + 3u]) {
-      ++diff;
-    }
-  }
-  return diff;
-}
-
 }  // namespace nv::shader_cxx::showcase

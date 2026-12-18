@@ -25,6 +25,7 @@
 #include <unistd.h>
 #endif
 
+#include <nv/host/testing/direct_probe.hpp>
 #include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
 #include <nv/filesystem/helpers.hpp>
 #include <nv/filesystem/helpers_c.h>
@@ -46,22 +47,6 @@ inline constexpr std::array<StandardPathEntry, 6> kStandardPaths{{
     {nv::hybrid::StandardPathKind::Documents, "Documents"},
     {nv::hybrid::StandardPathKind::Downloads, "Downloads"},
 }};
-
-template <typename Fn>
-inline bool expect_status(Fn&& fn, int32_t expected_status, const char* label) {
-  try {
-    fn();
-    std::cerr << "FAIL: probe '" << label << "' unexpectedly succeeded\n";
-    return false;
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() != expected_status) {
-      std::cerr << "FAIL: probe '" << label << "' returned status=" << err.code()
-                << " (expected " << expected_status << ")\n";
-      return false;
-    }
-    return true;
-  }
-}
 
 inline std::vector<nv::hybrid::FileFilter> make_sample_filters() {
   return {
@@ -301,8 +286,8 @@ inline bool verify_wire_and_enum_probes(
     if (err != nullptr) *err = "invalid StandardPathKind accepted";
     return false;
   }
-  if (!expect_status([] { (void)nv::hybrid::decode_StandardPathKind(99u); }, NV_MOD_CODEC,
-                     "decode_StandardPathKind(99)")) {
+  if (!host::testing::check_direct_error(NV_MOD_CODEC,
+      [] { (void)nv::hybrid::decode_StandardPathKind(99u); }, "decode_StandardPathKind(99)")) {
     if (err != nullptr) *err = "decode_StandardPathKind(99) did not throw NV_MOD_CODEC";
     return false;
   }

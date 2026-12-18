@@ -19,6 +19,7 @@
 #include <QWidget>
 #include <QtGlobal>
 
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/clipboard/qt/host.hpp>
 #include "../presets.hpp"
 
@@ -26,6 +27,7 @@ namespace {
 
 using nv::clipboard_qt::QtClipboardHost;
 namespace sc = nv::clipboard::showcase;
+namespace test = nv::host::testing;
 
 int run_self_test_impl(int& argc, char** argv) {
   // Isolate `--self-test` from the user's live desktop pasteboard when launched directly.
@@ -50,25 +52,23 @@ int run_self_test_impl(int& argc, char** argv) {
   }
 
   // 2. Validation probes must reject with NV_MOD_INVALID_ARG and preserve prior clipboard text.
-  if (!sc::expect_status([&] { host.writeText(sc::kSurface, sc::make_nul_text()); },
-                         NV_MOD_INVALID_ARG, "nul_text")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeText(sc::kSurface, sc::make_nul_text()); }, "nul_text")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.writeImagePng(sc::kSurface, sc::make_invalid_png()); },
-                         NV_MOD_INVALID_ARG, "bad_png")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeImagePng(sc::kSurface, sc::make_invalid_png()); }, "bad_png")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.writeFiles(sc::kSurface, {}); },
-                         NV_MOD_INVALID_ARG, "empty_files")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG, [&] { host.writeFiles(sc::kSurface, {}); }, "empty_files")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.writeFiles(sc::kSurface, sc::make_over_cap_files()); },
-                         NV_MOD_INVALID_ARG, "over_cap_files")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeFiles(sc::kSurface, sc::make_over_cap_files()); }, "over_cap_files")) {
     return 1;
   }
-  if (!sc::expect_status(
-          [&] { host.writeRich(sc::kSurface, nv::hybrid::RichClipboardPayload{}); },
-          NV_MOD_INVALID_ARG, "empty_rich")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeRich(sc::kSurface, nv::hybrid::RichClipboardPayload{}); }, "empty_rich")) {
     return 1;
   }
   const auto preserved = host.readText(sc::kSurface);
@@ -321,11 +321,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

@@ -27,6 +27,7 @@ target_include_directories(linking_qt_showcase PRIVATE
 
 target_link_libraries(linking_qt_showcase PRIVATE
   nv_host_cxx
+  nv_host_test_support
   nv::runtime
   Qt6::Widgets
 )

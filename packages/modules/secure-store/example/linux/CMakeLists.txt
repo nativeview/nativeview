@@ -30,6 +30,7 @@ target_compile_definitions(secure_store_linux_showcase PRIVATE
 
 target_link_libraries(secure_store_linux_showcase PRIVATE
   nv_host_cxx
+  nv_host_test_support
   PkgConfig::GTK4
   PkgConfig::GIO
 )

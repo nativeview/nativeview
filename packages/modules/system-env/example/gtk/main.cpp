@@ -10,6 +10,9 @@
 
 #include <gtk/gtk.h>
 
+#include <nv/host/testing/direct_probe.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/system_env/gtk/host.hpp>
 #include <nv/system_env/locale_parser.hpp>
 #include "../presets.hpp"
@@ -18,10 +21,9 @@ namespace {
 
 using nv::system_env_gtk::GtkSystemEnvHost;
 namespace sc = nv::system_env::showcase;
+namespace test = nv::host::testing;
 
-void drain_glib_events() {
-  while (g_main_context_iteration(nullptr, FALSE)) {}
-}
+using nv::host::testing::drain_glib_events;
 
 struct EventCollector {
   std::vector<sc::DecodedEvent> events;
@@ -29,23 +31,10 @@ struct EventCollector {
   GtkLabel* snapshot_label = nullptr;
   GtkSystemEnvHost* host = nullptr;
 
-  void append_log(const std::string& line) {
-    if (log_buffer == nullptr) return;
-    GtkTextIter end{};
-    gtk_text_buffer_get_end_iter(log_buffer, &end);
-    const std::string text = line + "\n";
-    gtk_text_buffer_insert(log_buffer, &end, text.c_str(), static_cast<int>(text.size()));
-  }
+  void append_log(const std::string& line) { nv::host::testing::append_text_line(log_buffer, line); }
 
   void safe_append_log(std::string_view prefix, const char* detail = nullptr) noexcept {
-    try {
-      std::string line(prefix);
-      if (detail != nullptr) {
-        line += detail;
-      }
-      append_log(line);
-    } catch (...) {
-    }
+    nv::host::testing::append_log_line(log_buffer, prefix, detail);
   }
 
   void refresh_snapshot_label() {
@@ -75,33 +64,6 @@ struct EventCollector {
   }
 };
 
-struct WireCapture {
-  bool done = false;
-  uint64_t req_id = 0u;
-  int32_t status = -999;
-  std::vector<uint8_t> bytes;
-};
-
-void on_wire_done(
-    void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
-  auto* cap = static_cast<WireCapture*>(ctx);
-  if (cap == nullptr) return;
-  try {
-    cap->done = true;
-    cap->req_id = req_id;
-    cap->status = status;
-    cap->bytes.clear();
-    if (ptr != nullptr && len > 0u) {
-      cap->bytes.assign(ptr, ptr + len);
-    }
-  } catch (...) {
-    cap->done = true;
-    cap->req_id = req_id;
-    cap->status = NV_MOD_INTERNAL_ERROR;
-    cap->bytes.clear();
-  }
-}
-
 int run_self_test() {
   // Exercise `GtkSystemEnvHost` directly without requiring an X11/Wayland display:
   // `sample_theme_on_ui_thread` gracefully handles `gtk_settings_get_default() == nullptr`,
@@ -122,11 +84,11 @@ int run_self_test() {
 
   // Generated C-ABI registration + wire bridge round-trip (`GET_THEME`, `GET_LOCALE`, invalid).
   nv::hybrid::SystemEnvHostRegistration reg(host);
-  WireCapture theme_wire{};
+  test::WireCapture theme_wire{};
   if (nv::hybrid::SystemEnvHostRegistration::wire_to_direct_system_env(
           reg.ops(), sc::kSurface, 201u, NV_MOD_SYSTEM_ENV_METHOD_GET_THEME, nullptr, 0u,
-          &on_wire_done, &theme_wire) != NV_MOD_OK ||
-      !theme_wire.done || theme_wire.status != NV_MOD_OK) {
+          &test::WireCapture::done, &theme_wire) != NV_MOD_OK ||
+      !theme_wire.finished || theme_wire.status != NV_MOD_OK) {
     std::cerr << "FAIL: wire GET_THEME failed\n";
     return 1;
   }
@@ -138,11 +100,11 @@ int run_self_test() {
       return 1;
     }
   }
-  WireCapture locale_wire{};
+  test::WireCapture locale_wire{};
   if (nv::hybrid::SystemEnvHostRegistration::wire_to_direct_system_env(
           reg.ops(), sc::kSurface, 202u, NV_MOD_SYSTEM_ENV_METHOD_GET_LOCALE, nullptr, 0u,
-          &on_wire_done, &locale_wire) != NV_MOD_OK ||
-      !locale_wire.done || locale_wire.status != NV_MOD_OK) {
+          &test::WireCapture::done, &locale_wire) != NV_MOD_OK ||
+      !locale_wire.finished || locale_wire.status != NV_MOD_OK) {
     std::cerr << "FAIL: wire GET_LOCALE failed\n";
     return 1;
   }
@@ -154,9 +116,9 @@ int run_self_test() {
       return 1;
     }
   }
-  WireCapture bad_wire{};
+  test::WireCapture bad_wire{};
   const int32_t bad_rc = nv::hybrid::SystemEnvHostRegistration::wire_to_direct_system_env(
-      reg.ops(), sc::kSurface, 203u, 9999u, nullptr, 0u, &on_wire_done, &bad_wire);
+      reg.ops(), sc::kSurface, 203u, 9999u, nullptr, 0u, &test::WireCapture::done, &bad_wire);
   if (bad_rc != NV_MOD_UNSUPPORTED) {
     std::cerr << "FAIL: invalid method returned " << bad_rc << " (expected NV_MOD_UNSUPPORTED)\n";
     return 1;
@@ -442,11 +404,4 @@ int run_gui(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

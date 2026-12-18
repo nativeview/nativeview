@@ -212,26 +212,6 @@ class SvgPictureEncoder {
   bool has_current_color_ = false;
 };
 
-inline size_t count_non_zero_bytes(std::span<const uint8_t> rgba) noexcept {
-  size_t count = 0u;
-  for (uint8_t b : rgba) {
-    if (b != 0u) ++count;
-  }
-  return count;
-}
-
-inline size_t count_differing_pixels(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept {
-  const size_t n = std::min(a.size(), b.size()) / 4u;
-  size_t diff = 0u;
-  for (size_t i = 0u; i < n; ++i) {
-    const size_t o = i * 4u;
-    if (a[o] != b[o] || a[o + 1u] != b[o + 1u] || a[o + 2u] != b[o + 2u] || a[o + 3u] != b[o + 3u]) {
-      ++diff;
-    }
-  }
-  return diff;
-}
-
 /// Verifies horizontal pixel mirror symmetry: `ltr(x, y)` matches `rtl(width - 1 - x, y)`
 /// across nearly all pixels AND the horizontal center of mass flips across the midpoint.
 inline bool verify_horizontal_mirror_flip(std::span<const uint8_t> ltr, std::span<const uint8_t> rtl, int width,

@@ -7,28 +7,13 @@
 #include <string>
 #include <vector>
 
+#include <nv/host/testing/direct_probe.hpp>
 #include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
 #include <nv/clipboard/nv_clipboard_policy.generated.h>
 
 namespace nv::clipboard::showcase {
 
 inline constexpr NvSurfaceToken kSurface{1u, 1u};
-
-template <typename Fn>
-inline bool expect_status(Fn&& fn, int32_t expected_status, const char* label) {
-  try {
-    fn();
-    std::cerr << "FAIL: probe '" << label << "' unexpectedly succeeded\n";
-    return false;
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() != expected_status) {
-      std::cerr << "FAIL: probe '" << label << "' returned status=" << err.code()
-                << " (expected " << expected_status << ")\n";
-      return false;
-    }
-    return true;
-  }
-}
 
 inline std::vector<uint8_t> make_valid_1x1_png() {
   // Minimal valid 1x1 RGBA PNG starting with the generated single-source 8-byte signature.

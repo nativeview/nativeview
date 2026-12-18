@@ -16,6 +16,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/desktop_menu/qt/host.hpp>
 #include "../presets.hpp"
 
@@ -303,11 +304,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

@@ -20,6 +20,9 @@
 #include <QWidget>
 #include <QtGlobal>
 
+#include <nv/host/testing/direct_probe.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include <nv/system_env/qt/host.hpp>
 #include "../presets.hpp"
 
@@ -27,6 +30,7 @@ namespace {
 
 using nv::system_env_qt::QtSystemEnvHost;
 namespace sc = nv::system_env::showcase;
+namespace test = nv::host::testing;
 
 double primary_screen_refresh_hz() noexcept {
   if (const QScreen* screen = QGuiApplication::primaryScreen(); screen != nullptr) {
@@ -67,46 +71,6 @@ struct EventCollector {
   }
 };
 
-struct WireCapture {
-  bool done = false;
-  uint64_t req_id = 0u;
-  int32_t status = -999;
-  std::vector<uint8_t> bytes;
-};
-
-void safe_append_log(
-    QPlainTextEdit* log_view, std::string_view prefix, const char* detail = nullptr) noexcept {
-  if (log_view == nullptr) return;
-  try {
-    std::string line(prefix);
-    if (detail != nullptr) {
-      line += detail;
-    }
-    log_view->appendPlainText(QString::fromStdString(line));
-  } catch (...) {
-  }
-}
-
-void on_wire_done(
-    void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
-  auto* cap = static_cast<WireCapture*>(ctx);
-  if (cap == nullptr) return;
-  try {
-    cap->done = true;
-    cap->req_id = req_id;
-    cap->status = status;
-    cap->bytes.clear();
-    if (ptr != nullptr && len > 0u) {
-      cap->bytes.assign(ptr, ptr + len);
-    }
-  } catch (...) {
-    cap->done = true;
-    cap->req_id = req_id;
-    cap->status = NV_MOD_INTERNAL_ERROR;
-    cap->bytes.clear();
-  }
-}
-
 int run_self_test(int& argc, char** argv) {
   QApplication app(argc, argv);
 
@@ -136,11 +100,11 @@ int run_self_test(int& argc, char** argv) {
 
   // 2. Generated C-ABI registration + wire bridge round-trip (`GET_THEME`, `GET_LOCALE`, invalid).
   nv::hybrid::SystemEnvHostRegistration reg(host);
-  WireCapture theme_wire{};
+  test::WireCapture theme_wire{};
   if (nv::hybrid::SystemEnvHostRegistration::wire_to_direct_system_env(
           reg.ops(), sc::kSurface, 101u, NV_MOD_SYSTEM_ENV_METHOD_GET_THEME, nullptr, 0u,
-          &on_wire_done, &theme_wire) != NV_MOD_OK ||
-      !theme_wire.done || theme_wire.status != NV_MOD_OK) {
+          &test::WireCapture::done, &theme_wire) != NV_MOD_OK ||
+      !theme_wire.finished || theme_wire.status != NV_MOD_OK) {
     std::cerr << "FAIL: wire GET_THEME failed\n";
     return 1;
   }
@@ -152,11 +116,11 @@ int run_self_test(int& argc, char** argv) {
       return 1;
     }
   }
-  WireCapture locale_wire{};
+  test::WireCapture locale_wire{};
   if (nv::hybrid::SystemEnvHostRegistration::wire_to_direct_system_env(
           reg.ops(), sc::kSurface, 102u, NV_MOD_SYSTEM_ENV_METHOD_GET_LOCALE, nullptr, 0u,
-          &on_wire_done, &locale_wire) != NV_MOD_OK ||
-      !locale_wire.done || locale_wire.status != NV_MOD_OK) {
+          &test::WireCapture::done, &locale_wire) != NV_MOD_OK ||
+      !locale_wire.finished || locale_wire.status != NV_MOD_OK) {
     std::cerr << "FAIL: wire GET_LOCALE failed\n";
     return 1;
   }
@@ -168,9 +132,9 @@ int run_self_test(int& argc, char** argv) {
       return 1;
     }
   }
-  WireCapture invalid_wire{};
+  test::WireCapture invalid_wire{};
   const int32_t bad_rc = nv::hybrid::SystemEnvHostRegistration::wire_to_direct_system_env(
-      reg.ops(), sc::kSurface, 103u, 9999u, nullptr, 0u, &on_wire_done, &invalid_wire);
+      reg.ops(), sc::kSurface, 103u, 9999u, nullptr, 0u, &test::WireCapture::done, &invalid_wire);
   if (bad_rc != NV_MOD_UNSUPPORTED) {
     std::cerr << "FAIL: invalid method returned " << bad_rc << " (expected NV_MOD_UNSUPPORTED)\n";
     return 1;
@@ -277,15 +241,15 @@ int run_gui(int& argc, char** argv) {
     } catch (const nv::host::DirectError& err) {
       try {
         const std::string code_str = std::to_string(err.code());
-        safe_append_log(log_view, "snapshot -> status=", code_str.c_str());
+        test::append_log_line(log_view, "snapshot -> status=", code_str.c_str());
       } catch (...) {
       }
       return false;
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "snapshot -> ", err.what());
+      test::append_log_line(log_view, "snapshot -> ", err.what());
       return false;
     } catch (...) {
-      safe_append_log(log_view, "snapshot -> unknown error");
+      test::append_log_line(log_view, "snapshot -> unknown error");
       return false;
     }
   };
@@ -309,9 +273,9 @@ int run_gui(int& argc, char** argv) {
         log_view->appendPlainText("refresh -> snapshot updated");
       }
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "refresh -> ", err.what());
+      test::append_log_line(log_view, "refresh -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "refresh -> unknown error");
+      test::append_log_line(log_view, "refresh -> unknown error");
     }
   });
 
@@ -329,9 +293,9 @@ int run_gui(int& argc, char** argv) {
         log_view->appendPlainText("subscription -> started");
       }
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "subscription -> ", err.what());
+      test::append_log_line(log_view, "subscription -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "subscription -> unknown error");
+      test::append_log_line(log_view, "subscription -> unknown error");
     }
   });
 
@@ -339,9 +303,9 @@ int run_gui(int& argc, char** argv) {
     try {
       host.notify_theme_changed(true);
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "notify_theme_changed -> ", err.what());
+      test::append_log_line(log_view, "notify_theme_changed -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "notify_theme_changed -> unknown error");
+      test::append_log_line(log_view, "notify_theme_changed -> unknown error");
     }
   });
 
@@ -349,9 +313,9 @@ int run_gui(int& argc, char** argv) {
     try {
       host.notify_locale_changed(true);
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "notify_locale_changed -> ", err.what());
+      test::append_log_line(log_view, "notify_locale_changed -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "notify_locale_changed -> unknown error");
+      test::append_log_line(log_view, "notify_locale_changed -> unknown error");
     }
   });
 
@@ -367,11 +331,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

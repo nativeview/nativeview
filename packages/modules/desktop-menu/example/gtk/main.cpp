@@ -8,6 +8,8 @@
 
 #include <gtk/gtk.h>
 
+#include <nv/host/testing/showcase_gtk.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/desktop_menu/gtk/host.hpp>
 #include "../presets.hpp"
 
@@ -42,9 +44,7 @@ struct EventCollector {
   }
 };
 
-void drain_glib_events() {
-  while (g_main_context_iteration(nullptr, FALSE)) {}
-}
+using nv::host::testing::drain_glib_events;
 
 int run_self_test() {
   EventCollector collector{};
@@ -433,11 +433,4 @@ int run_gui(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

@@ -20,6 +20,7 @@ add_subdirectory(
 add_executable(svg_gtk_showcase main.cpp)
 target_link_libraries(svg_gtk_showcase PRIVATE
   nv::svg_gtk
+  nv::host_test_support
   PkgConfig::GTK4
 )
 nv_set_desktop_warnings(svg_gtk_showcase)

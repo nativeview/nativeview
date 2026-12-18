@@ -17,6 +17,7 @@
 #include <nv/gtk/host.hpp>
 #include <nv/host/testing/scripted_app.hpp>
 #include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
 #include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/image/gtk/component.hpp>
 #include <nv/media_fit/placement.hpp>
@@ -117,23 +118,6 @@ bool paint_texture_to_cairo(cairo_t* cr, double bx, double by, double bw, double
   cairo_paint(cr);
   cairo_restore(cr);
   return cairo_status(cr) == CAIRO_STATUS_SUCCESS;
-}
-
-void draw_caption(cairo_t* cr, double x, double y, const std::string& text, double px,
-                  PangoWeight weight, double r, double g, double b) noexcept {
-  if (cr == nullptr || text.empty()) return;
-  PangoLayout* layout = pango_cairo_create_layout(cr);
-  PangoFontDescription* desc = pango_font_description_new();
-  pango_font_description_set_family(desc, "sans-serif");
-  pango_font_description_set_weight(desc, weight);
-  pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
-  pango_layout_set_font_description(layout, desc);
-  pango_layout_set_text(layout, text.data(), static_cast<int>(text.size()));
-  cairo_set_source_rgb(cr, r, g, b);
-  cairo_move_to(cr, x, y);
-  pango_cairo_show_layout(cr, layout);
-  pango_font_description_free(desc);
-  g_object_unref(layout);
 }
 
 struct GuiState {
@@ -247,9 +231,9 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
     cairo_rectangle(cr, ix, strip_y, item_w, item_h);
     cairo_stroke(cr);
 
-    draw_caption(cr, ix + 8.0, strip_y + 6.0, sc::fit_label(item_fit), 11.0, PANGO_WEIGHT_SEMIBOLD,
-                 selected ? 56.0 / 255.0 : 148.0 / 255.0, selected ? 189.0 / 255.0 : 163.0 / 255.0,
-                 selected ? 248.0 / 255.0 : 184.0 / 255.0);
+    test::draw_pango_caption(cr, ix + 8.0, strip_y + 6.0, sc::fit_label(item_fit), 11.0, PANGO_WEIGHT_SEMIBOLD,
+                             selected ? 56.0 / 255.0 : 148.0 / 255.0, selected ? 189.0 / 255.0 : 163.0 / 255.0,
+                             selected ? 248.0 / 255.0 : 184.0 / 255.0);
 
     const double tx = ix + 8.0;
     const double ty = strip_y + 26.0;
@@ -380,8 +364,7 @@ int run_self_test_impl(int&, char**) {
 
     scripted.w.set_children(kRootId, {});
     scripted.w.remove(kImageNodeId);
-    (void)host.session().dispatch(test::ScriptedApp::flush_event(host.surface_id()));
-    (void)host.pump();
+    test::ScriptedApp::flush(host);
     while (g_main_context_pending(nullptr)) g_main_context_iteration(nullptr, FALSE);
     if (host.widget_for_node_id(kImageNodeId) != nullptr) {
       std::cerr << "FAIL: NvGtkHost did not unmount nv.image GtkPicture cleanly\n";
@@ -573,6 +556,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
-}
+NV_SHOWCASE_MAIN(run_self_test_impl, run_gui)

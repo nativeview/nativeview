@@ -20,6 +20,7 @@ add_subdirectory(
 add_executable(canvas_gtk_showcase main.cpp)
 target_link_libraries(canvas_gtk_showcase PRIVATE
   nv::canvas_gtk
+  nv::host_test_support
   PkgConfig::GTK4
 )
 nv_set_desktop_warnings(canvas_gtk_showcase)

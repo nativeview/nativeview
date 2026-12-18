@@ -27,11 +27,14 @@
 #include <QtGlobal>
 
 #include <nv/shader/qt/paint_component.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::shader_cxx::showcase;
+namespace test = nv::host::testing;
 
 class ShaderStageWidget final : public QWidget {
  public:
@@ -141,21 +144,6 @@ class ShaderStageWidget final : public QWidget {
   bool status_update_queued_ = false;
 };
 
-std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
-  const QImage premul = img.format() == QImage::Format_RGBA8888_Premultiplied
-                            ? img
-                            : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-  const int w = premul.width();
-  const int h = premul.height();
-  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, premul.constScanLine(y),
-                static_cast<size_t>(w) * 4u);
-  }
-  return out;
-}
-
 QImage render_shader_qt(nv::shader_qt::QtShaderPaintComponent& comp, sc::ShaderShowcaseSession& session,
                         const sc::SceneParams& params, int width, int height, bool full = false) {
   if (width <= 0 || height <= 0 || !session.sync(comp, params, full)) return {};
@@ -172,19 +160,7 @@ QImage render_shader_qt(nv::shader_qt::QtShaderPaintComponent& comp, sc::ShaderS
   return img;
 }
 
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  if (sc::count_differing_pixels(a, b) == 0u) {
-    std::cerr << "FAIL: buffers identical for " << label << "\n";
-    return false;
-  }
-  return true;
-}
-
-int run_self_test_impl(int& argc, char** argv) {
+int run_self_test(int& argc, char** argv) {
   if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
   }
@@ -207,15 +183,15 @@ int run_self_test_impl(int& argc, char** argv) {
       std::cerr << "FAIL: paint returned false for preset " << sc::preset_label(p.preset) << "\n";
       return 1;
     }
-    preset_buffers[i] = image_to_tight_rgba(img);
-    if (sc::count_non_zero_bytes(preset_buffers[i]) == 0u) {
+    preset_buffers[i] = test::qimage_to_tight_rgba(img, test::Alpha::Premultiplied);
+    if (test::count_non_zero_bytes(preset_buffers[i]) == 0u) {
       std::cerr << "FAIL: blank pixels for preset " << sc::preset_label(p.preset) << "\n";
       return 1;
     }
   }
   for (size_t i = 0u; i < preset_buffers.size(); ++i) {
     for (size_t j = i + 1u; j < preset_buffers.size(); ++j) {
-      if (!verify_distinct("preset pair", preset_buffers[i], preset_buffers[j])) return 1;
+      if (!test::verify_distinct("preset pair", preset_buffers[i], preset_buffers[j])) return 1;
     }
   }
 
@@ -224,26 +200,30 @@ int run_self_test_impl(int& argc, char** argv) {
   base.preset = nv::shader_cxx::ShaderPreset::MeshGradient;
   base.clip_to_bounds = false;
   base.time_s = 0.0f;
-  const auto oceanic_px = image_to_tight_rgba(render_shader_qt(comp, session, base, kW, kH));
+  const auto oceanic_px =
+      test::qimage_to_tight_rgba(render_shader_qt(comp, session, base, kW, kH), test::Alpha::Premultiplied);
 
   sc::SceneParams sunset = base;
   sunset.palette = sc::ShaderPalette::Sunset;
-  const auto sunset_px = image_to_tight_rgba(render_shader_qt(comp, session, sunset, kW, kH));
+  const auto sunset_px =
+      test::qimage_to_tight_rgba(render_shader_qt(comp, session, sunset, kW, kH), test::Alpha::Premultiplied);
 
   sc::SceneParams emerald = base;
   emerald.palette = sc::ShaderPalette::Emerald;
-  const auto emerald_px = image_to_tight_rgba(render_shader_qt(comp, session, emerald, kW, kH));
+  const auto emerald_px =
+      test::qimage_to_tight_rgba(render_shader_qt(comp, session, emerald, kW, kH), test::Alpha::Premultiplied);
 
-  if (!verify_distinct("Oceanic vs Sunset", oceanic_px, sunset_px) ||
-      !verify_distinct("Oceanic vs Emerald", oceanic_px, emerald_px) ||
-      !verify_distinct("Sunset vs Emerald", sunset_px, emerald_px)) {
+  if (!test::verify_distinct("Oceanic vs Sunset", oceanic_px, sunset_px) ||
+      !test::verify_distinct("Oceanic vs Emerald", oceanic_px, emerald_px) ||
+      !test::verify_distinct("Sunset vs Emerald", sunset_px, emerald_px)) {
     return 1;
   }
 
   sc::SceneParams later = base;
   later.time_s = 1.25f;
-  const auto later_px = image_to_tight_rgba(render_shader_qt(comp, session, later, kW, kH));
-  if (!verify_distinct("iTime 0.0s vs 1.25s", oceanic_px, later_px)) return 1;
+  const auto later_px =
+      test::qimage_to_tight_rgba(render_shader_qt(comp, session, later, kW, kH), test::Alpha::Premultiplied);
+  if (!test::verify_distinct("iTime 0.0s vs 1.25s", oceanic_px, later_px)) return 1;
 
   // 3. Verify rounded (Circular) and G2 Continuous clipping masks corners while unclipped fills corners.
   sc::SceneParams unclipped = base;
@@ -274,8 +254,9 @@ int run_self_test_impl(int& argc, char** argv) {
     std::cerr << "FAIL: continuous clip did not mask corner cleanly\n";
     return 1;
   }
-  if (!verify_distinct("Circular vs Continuous corner clip", image_to_tight_rgba(circ_img),
-                       image_to_tight_rgba(cont_img))) {
+  if (!test::verify_distinct("Circular vs Continuous corner clip",
+                            test::qimage_to_tight_rgba(circ_img, test::Alpha::Premultiplied),
+                            test::qimage_to_tight_rgba(cont_img, test::Alpha::Premultiplied))) {
     return 1;
   }
 
@@ -310,30 +291,18 @@ int run_self_test_impl(int& argc, char** argv) {
     QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
     widget_img.fill(Qt::transparent);
     stage.render(&widget_img);
-    return image_to_tight_rgba(widget_img);
+    return test::qimage_to_tight_rgba(widget_img, test::Alpha::Premultiplied);
   };
   const std::vector<uint8_t> stage_a = render_stage(sc::kAllPresets[0]);
   const std::vector<uint8_t> stage_b = render_stage(sc::kAllPresets[1]);
-  if (sc::count_non_zero_bytes(stage_a) == 0u || sc::count_non_zero_bytes(stage_b) == 0u) {
+  if (test::count_non_zero_bytes(stage_a) == 0u || test::count_non_zero_bytes(stage_b) == 0u) {
     std::cerr << "FAIL: ShaderStageWidget::render produced blank output\n";
     return 1;
   }
-  if (!verify_distinct("ShaderStageWidget::render preset A vs B", stage_a, stage_b)) return 1;
+  if (!test::verify_distinct("ShaderStageWidget::render preset A vs B", stage_a, stage_b)) return 1;
 
   std::cout << "PASS: shader_qt_self_test (5 presets, 3 palettes, iTime, circular/continuous clip, cache eviction)\n";
   return 0;
-}
-
-int run_self_test(int& argc, char** argv) noexcept {
-  try {
-    return run_self_test_impl(argc, argv);
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 int run_gui(int& argc, char** argv) {
@@ -455,11 +424,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

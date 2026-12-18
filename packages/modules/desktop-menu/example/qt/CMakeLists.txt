@@ -32,6 +32,7 @@ target_include_directories(desktop_menu_qt_showcase PRIVATE
 
 target_link_libraries(desktop_menu_qt_showcase PRIVATE
   nv_host_cxx
+  nv_host_test_support
   Qt6::Widgets
 )
 

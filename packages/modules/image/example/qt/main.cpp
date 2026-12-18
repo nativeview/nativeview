@@ -446,6 +446,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
-}
+NV_SHOWCASE_MAIN(run_self_test_impl, run_gui)

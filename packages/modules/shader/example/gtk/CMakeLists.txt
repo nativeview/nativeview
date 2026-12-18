@@ -21,6 +21,7 @@ add_subdirectory(
 add_executable(shader_gtk_showcase main.cpp)
 target_link_libraries(shader_gtk_showcase PRIVATE
   nv::shader_gtk
+  nv::host_test_support
   PkgConfig::GTK4
 )
 nv_set_desktop_warnings(shader_gtk_showcase)

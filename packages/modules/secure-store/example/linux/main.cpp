@@ -15,10 +15,13 @@
 
 #include <gtk/gtk.h>
 
+#include <nv/host/testing/direct_probe.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/secure_store/linux/host.hpp>
 
 namespace {
 
+namespace test = nv::host::testing;
 using nv::secure_store_linux::LinuxSecureStoreHost;
 
 inline constexpr NvSurfaceToken kSurface{1u, 1u};
@@ -82,22 +85,6 @@ void append_hex(std::string& out, std::span<const uint8_t> bytes) {
   }
 }
 
-template <typename Fn>
-bool expect_status(Fn&& fn, int32_t expected, const char* label) {
-  try {
-    fn();
-    std::cerr << "FAIL: probe '" << label << "' unexpectedly succeeded\n";
-    return false;
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() != expected) {
-      std::cerr << "FAIL: probe '" << label << "' returned status=" << err.code()
-                << " (expected " << expected << ")\n";
-      return false;
-    }
-    return true;
-  }
-}
-
 int run_self_test() {
   // Isolate D-Bus and display env so direct `--self-test` invocations outside CTest are
   // deterministic and never touch a live desktop session keyring.
@@ -118,32 +105,32 @@ int run_self_test() {
       {"service", nul_account},
   };
   for (const auto& [svc, acct] : bad_keys) {
-    if (!expect_status([&] { (void)host.get(kSurface, svc, acct); },
-                       NV_MOD_INVALID_ARG, "get_invalid_key")) {
+    if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+        [&] { (void)host.get(kSurface, svc, acct); }, "get_invalid_key")) {
       return 1;
     }
-    if (!expect_status([&] { host.set(kSurface, svc, acct, payload); },
-                       NV_MOD_INVALID_ARG, "set_invalid_key")) {
+    if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+        [&] { host.set(kSurface, svc, acct, payload); }, "set_invalid_key")) {
       return 1;
     }
-    if (!expect_status([&] { (void)host.delete_(kSurface, svc, acct); },
-                       NV_MOD_INVALID_ARG, "delete_invalid_key")) {
+    if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+        [&] { (void)host.delete_(kSurface, svc, acct); }, "delete_invalid_key")) {
       return 1;
     }
   }
 
   // 2. Without a session D-Bus Secret Service daemon, valid operations must fail honestly
   //    with NV_MOD_UNSUPPORTED (zero plaintext fallback).
-  if (!expect_status([&] { host.set(kSurface, "nv.showcase.demo", "token", payload); },
-                     NV_MOD_UNSUPPORTED, "headless_set_binary")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { host.set(kSurface, "nv.showcase.demo", "token", payload); }, "headless_set_binary")) {
     return 1;
   }
-  if (!expect_status([&] { (void)host.get(kSurface, "nv.showcase.demo", "token"); },
-                     NV_MOD_UNSUPPORTED, "headless_get")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { (void)host.get(kSurface, "nv.showcase.demo", "token"); }, "headless_get")) {
     return 1;
   }
-  if (!expect_status([&] { (void)host.delete_(kSurface, "nv.showcase.demo", "token"); },
-                     NV_MOD_UNSUPPORTED, "headless_delete")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { (void)host.delete_(kSurface, "nv.showcase.demo", "token"); }, "headless_delete")) {
     return 1;
   }
 
@@ -469,11 +456,4 @@ int run_gui(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

@@ -28,6 +28,7 @@ target_include_directories(filesystem_gtk_showcase PRIVATE
 
 target_link_libraries(filesystem_gtk_showcase PRIVATE
   nv_host_cxx
+  nv_host_test_support
   PkgConfig::GTK4
 )
 

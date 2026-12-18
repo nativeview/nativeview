@@ -74,6 +74,14 @@ class ScriptedApp {
     return ev;
   }
 
+  /// Dispatches [`flush_event`] to `host` (`session()`, `surface_id()`, `pump()`) and pumps it, so
+  /// ops written outside `on_event` render.
+  template <class Host>
+  static void flush(Host& host) {
+    (void)host.session().dispatch(flush_event(host.surface_id()));
+    (void)host.pump();
+  }
+
   Nv02Writer w;
   std::vector<RecordedEvent> events;
   std::function<void(ScriptedApp&, const RecordedEvent&)> on_event;

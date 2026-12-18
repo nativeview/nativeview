@@ -12,6 +12,7 @@
 
 #include <gtk/gtk.h>
 
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/clipboard/gtk/host.hpp>
 #include "../presets.hpp"
 
@@ -19,66 +20,60 @@ namespace {
 
 using nv::clipboard_gtk::GtkClipboardHost;
 namespace sc = nv::clipboard::showcase;
+namespace test = nv::host::testing;
 
 int run_self_test_impl() {
   // Exercise single-source validation, async cancellation tombstones, and honest headless
   // display checks without touching any desktop pasteboard (`display == nullptr`).
   GtkClipboardHost host(nullptr);
 
-  if (!sc::expect_status([&] { host.writeText(sc::kSurface, sc::make_nul_text()); },
-                         NV_MOD_INVALID_ARG, "nul_text")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeText(sc::kSurface, sc::make_nul_text()); }, "nul_text")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.writeImagePng(sc::kSurface, sc::make_invalid_png()); },
-                         NV_MOD_INVALID_ARG, "bad_png")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeImagePng(sc::kSurface, sc::make_invalid_png()); }, "bad_png")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.writeFiles(sc::kSurface, {}); },
-                         NV_MOD_INVALID_ARG, "empty_files")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG, [&] { host.writeFiles(sc::kSurface, {}); }, "empty_files")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.writeFiles(sc::kSurface, sc::make_over_cap_files()); },
-                         NV_MOD_INVALID_ARG, "over_cap_files")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeFiles(sc::kSurface, sc::make_over_cap_files()); }, "over_cap_files")) {
     return 1;
   }
-  if (!sc::expect_status(
-          [&] { host.writeRich(sc::kSurface, nv::hybrid::RichClipboardPayload{}); },
-          NV_MOD_INVALID_ARG, "empty_rich")) {
+  if (!test::check_direct_error(NV_MOD_INVALID_ARG,
+      [&] { host.writeRich(sc::kSurface, nv::hybrid::RichClipboardPayload{}); }, "empty_rich")) {
     return 1;
   }
 
   // When no GdkDisplay is initialized, display-backed operations fail honestly with NV_MOD_UNSUPPORTED.
-  if (!sc::expect_status([&] { host.writeText(sc::kSurface, "headless check"); },
-                         NV_MOD_UNSUPPORTED, "headless_write_text")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { host.writeText(sc::kSurface, "headless check"); }, "headless_write_text")) {
     return 1;
   }
-  if (!sc::expect_status([&] { (void)host.readText(sc::kSurface); },
-                         NV_MOD_UNSUPPORTED, "headless_read_text")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED, [&] { (void)host.readText(sc::kSurface); }, "headless_read_text")) {
     return 1;
   }
-  if (!sc::expect_status([&] { (void)host.hasText(sc::kSurface); },
-                         NV_MOD_UNSUPPORTED, "headless_has_text")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED, [&] { (void)host.hasText(sc::kSurface); }, "headless_has_text")) {
     return 1;
   }
-  if (!sc::expect_status(
-          [&] { (void)host.hasFormat(sc::kSurface, nv::hybrid::ClipboardFormat::ImagePng); },
-          NV_MOD_UNSUPPORTED, "headless_has_format_png")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { (void)host.hasFormat(sc::kSurface, nv::hybrid::ClipboardFormat::ImagePng); }, "headless_has_format_png")) {
     return 1;
   }
-  if (!sc::expect_status([&] { (void)host.readRich(sc::kSurface); },
-                         NV_MOD_UNSUPPORTED, "headless_read_rich")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED, [&] { (void)host.readRich(sc::kSurface); }, "headless_read_rich")) {
     return 1;
   }
-  if (!sc::expect_status([&] { (void)host.readImagePng(sc::kSurface); },
-                         NV_MOD_UNSUPPORTED, "headless_read_png")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { (void)host.readImagePng(sc::kSurface); }, "headless_read_png")) {
     return 1;
   }
-  if (!sc::expect_status([&] { (void)host.readFiles(sc::kSurface); },
-                         NV_MOD_UNSUPPORTED, "headless_read_files")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED,
+      [&] { (void)host.readFiles(sc::kSurface); }, "headless_read_files")) {
     return 1;
   }
-  if (!sc::expect_status([&] { host.clear(sc::kSurface); },
-                         NV_MOD_UNSUPPORTED, "headless_clear")) {
+  if (!test::check_direct_error(NV_MOD_UNSUPPORTED, [&] { host.clear(sc::kSurface); }, "headless_clear")) {
     return 1;
   }
 
@@ -409,11 +404,4 @@ int run_gui(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

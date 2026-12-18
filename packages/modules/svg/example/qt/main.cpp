@@ -24,11 +24,14 @@
 #include <QtGlobal>
 
 #include <nv/svg/qt/paint_component.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::svg::showcase;
+namespace test = nv::host::testing;
 
 class SvgStageWidget final : public QWidget {
  public:
@@ -82,21 +85,6 @@ class SvgStageWidget final : public QWidget {
   std::function<void(const sc::SceneParams&, const sc::EncodedPicture&)> on_metrics_changed_;
 };
 
-std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
-  const QImage premul = img.format() == QImage::Format_RGBA8888_Premultiplied
-                            ? img
-                            : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-  const int w = premul.width();
-  const int h = premul.height();
-  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, premul.constScanLine(y),
-                static_cast<size_t>(w) * 4u);
-  }
-  return out;
-}
-
 std::vector<uint8_t> rasterize_qt_svg(const sc::SceneParams& params, int width, int height) {
   if (width <= 0 || height <= 0) return {};
   const sc::EncodedPicture pic = sc::build_showcase_picture(params);
@@ -109,22 +97,10 @@ std::vector<uint8_t> rasterize_qt_svg(const sc::SceneParams& params, int width, 
         p, QRectF(fit.x, fit.y, fit.w, fit.h), pic.bytes, sc::effective_tint(params.tint), params.rtl_mirror);
     if (!ok) return {};
   }
-  return image_to_tight_rgba(img);
+  return test::qimage_to_tight_rgba(img, test::Alpha::Premultiplied);
 }
 
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  if (sc::count_differing_pixels(a, b) == 0u) {
-    std::cerr << "FAIL: buffers identical for " << label << "\n";
-    return false;
-  }
-  return true;
-}
-
-int run_self_test_impl(int& argc, char** argv) {
+int run_self_test(int& argc, char** argv) {
   if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
   }
@@ -145,14 +121,14 @@ int run_self_test_impl(int& argc, char** argv) {
       return 1;
     }
     scene_buffers[i] = rasterize_qt_svg(p, kW, kH);
-    if (sc::count_non_zero_bytes(scene_buffers[i]) == 0u) {
+    if (test::count_non_zero_bytes(scene_buffers[i]) == 0u) {
       std::cerr << "FAIL: blank pixel buffer for scene " << sc::scene_label(p.scene) << "\n";
       return 1;
     }
   }
   for (size_t i = 0u; i < scene_buffers.size(); ++i) {
     for (size_t j = i + 1u; j < scene_buffers.size(); ++j) {
-      if (!verify_distinct("scene pair", scene_buffers[i], scene_buffers[j])) return 1;
+      if (!test::verify_distinct("scene pair", scene_buffers[i], scene_buffers[j])) return 1;
     }
   }
 
@@ -163,14 +139,14 @@ int run_self_test_impl(int& argc, char** argv) {
     p.scene = sc::SvgScene::IconsTint;
     p.tint = sc::kAllTints[i];
     tint_buffers[i] = rasterize_qt_svg(p, kW, kH);
-    if (sc::count_non_zero_bytes(tint_buffers[i]) == 0u) {
+    if (test::count_non_zero_bytes(tint_buffers[i]) == 0u) {
       std::cerr << "FAIL: blank pixel buffer for tint " << sc::tint_label(p.tint) << "\n";
       return 1;
     }
   }
   for (size_t i = 0u; i < tint_buffers.size(); ++i) {
     for (size_t j = i + 1u; j < tint_buffers.size(); ++j) {
-      if (!verify_distinct("tint pair", tint_buffers[i], tint_buffers[j])) return 1;
+      if (!test::verify_distinct("tint pair", tint_buffers[i], tint_buffers[j])) return 1;
     }
   }
 
@@ -183,8 +159,8 @@ int run_self_test_impl(int& argc, char** argv) {
   const auto px_z75 = rasterize_qt_svg(z75, kW, kH);
   const auto px_z100 = rasterize_qt_svg(z100, kW, kH);
   const auto px_z125 = rasterize_qt_svg(z125, kW, kH);
-  if (!verify_distinct("Zoom 75% vs 100%", px_z75, px_z100) ||
-      !verify_distinct("Zoom 100% vs 125%", px_z100, px_z125)) {
+  if (!test::verify_distinct("Zoom 75% vs 100%", px_z75, px_z100) ||
+      !test::verify_distinct("Zoom 100% vs 125%", px_z100, px_z125)) {
     return 1;
   }
 
@@ -192,8 +168,8 @@ int run_self_test_impl(int& argc, char** argv) {
   fit_sq.fit = sc::FitMode::Square;
   sc::SceneParams fit_lb{};
   fit_lb.fit = sc::FitMode::Letterbox;
-  if (!verify_distinct("Fit Wide vs Square", px_z100, rasterize_qt_svg(fit_sq, kW, kH)) ||
-      !verify_distinct("Fit Wide vs Letterbox", px_z100, rasterize_qt_svg(fit_lb, kW, kH))) {
+  if (!test::verify_distinct("Fit Wide vs Square", px_z100, rasterize_qt_svg(fit_sq, kW, kH)) ||
+      !test::verify_distinct("Fit Wide vs Letterbox", px_z100, rasterize_qt_svg(fit_lb, kW, kH))) {
     return 1;
   }
 
@@ -205,7 +181,7 @@ int run_self_test_impl(int& argc, char** argv) {
   rtl_mirrored.rtl_mirror = true;
   const auto px_ltr = rasterize_qt_svg(rtl_ltr, kW, kH);
   const auto px_rtl = rasterize_qt_svg(rtl_mirrored, kW, kH);
-  if (!verify_distinct("RTL LTR vs Mirrored", px_ltr, px_rtl)) return 1;
+  if (!test::verify_distinct("RTL LTR vs Mirrored", px_ltr, px_rtl)) return 1;
   std::string failure;
   if (!sc::verify_horizontal_mirror_flip(px_ltr, px_rtl, kW, kH, &failure)) {
     std::cerr << "FAIL: RTL horizontal mirror symmetry failed: " << failure << "\n";
@@ -222,30 +198,18 @@ int run_self_test_impl(int& argc, char** argv) {
     QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
     widget_img.fill(Qt::transparent);
     stage.render(&widget_img);
-    return image_to_tight_rgba(widget_img);
+    return test::qimage_to_tight_rgba(widget_img, test::Alpha::Premultiplied);
   };
   const std::vector<uint8_t> stage_a = render_stage(sc::kAllScenes[0]);
   const std::vector<uint8_t> stage_b = render_stage(sc::kAllScenes[1]);
-  if (sc::count_non_zero_bytes(stage_a) == 0u || sc::count_non_zero_bytes(stage_b) == 0u) {
+  if (test::count_non_zero_bytes(stage_a) == 0u || test::count_non_zero_bytes(stage_b) == 0u) {
     std::cerr << "FAIL: SvgStageWidget::render produced blank output\n";
     return 1;
   }
-  if (!verify_distinct("SvgStageWidget::render scene A vs B", stage_a, stage_b)) return 1;
+  if (!test::verify_distinct("SvgStageWidget::render scene A vs B", stage_a, stage_b)) return 1;
 
   std::cout << "PASS: svg_qt_self_test (4 scenes, 4 tints, zoom/fit, RTL horizontal symmetry)\n";
   return 0;
-}
-
-int run_self_test(int& argc, char** argv) noexcept {
-  try {
-    return run_self_test_impl(argc, argv);
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 int run_gui(int& argc, char** argv) {
@@ -344,11 +308,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

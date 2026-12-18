@@ -9,9 +9,13 @@
 #include <exception>
 #include <iostream>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace nv::host::testing {
+
+/// Alpha encoding of extracted `RGBA8` pixels.
+enum class Alpha : uint8_t { Straight, Premultiplied };
 
 [[nodiscard]] inline bool has_non_uniform_pixels(std::span<const uint8_t> rgba) noexcept {
   if (rgba.size() < 8u || (rgba.size() % 4u) != 0u) return false;
@@ -22,6 +26,14 @@ namespace nv::host::testing {
     }
   }
   return false;
+}
+
+[[nodiscard]] inline size_t count_non_zero_bytes(std::span<const uint8_t> bytes) noexcept {
+  size_t count = 0u;
+  for (const uint8_t b : bytes) {
+    if (b != 0u) ++count;
+  }
+  return count;
 }
 
 [[nodiscard]] inline size_t count_differing_pixels(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept {
@@ -81,14 +93,30 @@ template <class Fn>
   }
 }
 
+/// Runs `self_test` (exceptions reported as `FAIL`) when `argv` holds `--self-test`, else `gui`.
+/// `self_test` takes `(int& argc, char** argv)` (toolkits that need an application object) or
+/// nothing.
 template <class SelfTestFn, class GuiFn>
 [[nodiscard]] inline int run_showcase_entry(int& argc, char** argv, SelfTestFn&& self_test, GuiFn&& gui) {
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_caught_self_test([&]() { return self_test(argc, argv); });
+      return run_caught_self_test([&]() {
+        if constexpr (std::is_invocable_v<SelfTestFn&, int&, char**>) {
+          return self_test(argc, argv);
+        } else {
+          return self_test();
+        }
+      });
     }
   }
   return gui(argc, argv);
 }
 
 }  // namespace nv::host::testing
+
+/// Defines a showcase's `main`: `--self-test` runs `self_test`, anything else `gui`
+/// ([`nv::host::testing::run_showcase_entry`]).
+#define NV_SHOWCASE_MAIN(self_test, gui)                                                \
+  int main(int argc, char** argv) {                                                     \
+    return ::nv::host::testing::run_showcase_entry(argc, argv, (self_test), (gui));     \
+  }

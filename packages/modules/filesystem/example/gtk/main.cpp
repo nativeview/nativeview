@@ -13,6 +13,8 @@
 
 #include <gtk/gtk.h>
 
+#include <nv/host/testing/showcase_gtk.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/filesystem/gtk/host.hpp>
 #include "../presets.hpp"
 
@@ -21,9 +23,7 @@ namespace {
 using nv::filesystem_gtk::GtkFilesystemHost;
 namespace sc = nv::filesystem::showcase;
 
-void drain_glib_events() {
-  while (g_main_context_iteration(nullptr, FALSE)) {}
-}
+using nv::host::testing::drain_glib_events;
 
 int run_self_test() {
   // Exercise `GtkFilesystemHost` standard paths, sandbox temp-dir I/O, filter sanitization,
@@ -138,23 +138,10 @@ struct GuiState {
   uint64_t next_request_id = 1u;
   uint64_t active_request_id = 0u;
 
-  void append_log(const std::string& line) {
-    if (log_buffer == nullptr) return;
-    GtkTextIter end{};
-    gtk_text_buffer_get_end_iter(log_buffer, &end);
-    const std::string text = line + "\n";
-    gtk_text_buffer_insert(log_buffer, &end, text.c_str(), static_cast<int>(text.size()));
-  }
+  void append_log(const std::string& line) { nv::host::testing::append_text_line(log_buffer, line); }
 
   void safe_append_log(std::string_view prefix, const char* detail = nullptr) noexcept {
-    try {
-      std::string line(prefix);
-      if (detail != nullptr) {
-        line += detail;
-      }
-      append_log(line);
-    } catch (...) {
-    }
+    nv::host::testing::append_log_line(log_buffer, prefix, detail);
   }
 
   void refresh_paths() {
@@ -403,11 +390,4 @@ int run_gui(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

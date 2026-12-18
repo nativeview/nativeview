@@ -4,6 +4,8 @@
 
 #include <cairo.h>
 
+#include <nv/host/testing/showcase_pixels.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -16,8 +18,10 @@ namespace nv::host::testing {
 using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
 using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
 
-/// Flushes an `CAIRO_FORMAT_ARGB32` image surface and returns tightly packed unpremultiplied RGBA8.
-[[nodiscard]] inline std::vector<uint8_t> extract_cairo_surface_rgba(cairo_surface_t* surface, int width, int height) {
+/// Flushes a `CAIRO_FORMAT_ARGB32` image surface and returns tightly packed RGBA8: unpremultiplied
+/// by default, or Cairo's premultiplied channels as stored.
+[[nodiscard]] inline std::vector<uint8_t> extract_cairo_surface_rgba(cairo_surface_t* surface, int width, int height,
+                                                                    Alpha alpha = Alpha::Straight) {
   if (surface == nullptr || width <= 0 || height <= 0) return {};
   if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE ||
       cairo_image_surface_get_format(surface) != CAIRO_FORMAT_ARGB32) {
@@ -42,7 +46,7 @@ using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
       uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
       uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
       uint8_t b = static_cast<uint8_t>(argb & 0xFFu);
-      if (a > 0u && a < 255u) {
+      if (alpha == Alpha::Straight && a > 0u && a < 255u) {
         r = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(r) * 255u + a / 2u) / a));
         g = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(g) * 255u + a / 2u) / a));
         b = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(b) * 255u + a / 2u) / a));

@@ -21,6 +21,7 @@ add_executable(canvas_qt_showcase main.cpp)
 target_compile_definitions(canvas_qt_showcase PRIVATE QT_NO_KEYWORDS)
 target_link_libraries(canvas_qt_showcase PRIVATE
   nv::canvas_qt
+  nv::host_test_support
   Qt6::Widgets
 )
 nv_set_desktop_warnings(canvas_qt_showcase QT_MSVC)

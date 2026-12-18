@@ -15,6 +15,7 @@
 
 #include <nv/gauge/gtk/paint_component.hpp>
 #include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
 #include <nv/host/testing/showcase_pixels.hpp>
 #include "../scenes.hpp"
 
@@ -274,18 +275,6 @@ void on_capacity_clicked(GtkButton*, gpointer user_data) {
   st->queue_redraw();
 }
 
-void on_drawing_area_destroy(GtkWidget* area, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr && st->drawing_area == area) {
-    st->drawing_area = nullptr;
-  }
-}
-
-void on_window_destroy(GtkWidget*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
-}
-
 void on_activate(GtkApplication* app, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (app == nullptr || st == nullptr) return;
@@ -358,7 +347,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   gtk_widget_set_hexpand(area, TRUE);
   gtk_widget_set_vexpand(area, TRUE);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, st, nullptr);
-  g_signal_connect(area, "destroy", G_CALLBACK(on_drawing_area_destroy), st);
+  g_signal_connect(area, "destroy", G_CALLBACK((test::forget_on_destroy<GuiState, &GuiState::drawing_area>)), st);
   st->drawing_area = area;
   gtk_box_append(GTK_BOX(root), area);
 
@@ -370,30 +359,16 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   st->active = true;
   st->sync_labels();
 
-  g_signal_connect(root, "destroy", G_CALLBACK(on_window_destroy), st);
-  g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
+  g_signal_connect(root, "destroy", G_CALLBACK(test::teardown_on_signal<GuiState>), st);
+  g_signal_connect(window, "destroy", G_CALLBACK(test::teardown_on_signal<GuiState>), st);
   gtk_window_set_child(GTK_WINDOW(window), root);
   gtk_window_present(GTK_WINDOW(window));
 }
 
-void on_app_shutdown(GApplication*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
-}
-
 int run_gui(int argc, char** argv) {
-  GuiState state{};
-  GtkApplication* app = gtk_application_new("io.github.nativeview.gauge.gtk", G_APPLICATION_NON_UNIQUE);
-  g_signal_connect(app, "activate", G_CALLBACK(on_activate), &state);
-  g_signal_connect(app, "shutdown", G_CALLBACK(on_app_shutdown), &state);
-  const int rc = g_application_run(G_APPLICATION(app), argc, argv);
-  state.teardown();
-  g_object_unref(app);
-  return rc;
+  return test::run_gtk_showcase<GuiState>("io.github.nativeview.gauge.gtk", argc, argv, on_activate);
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
-}
+NV_SHOWCASE_MAIN(run_self_test_impl, run_gui)

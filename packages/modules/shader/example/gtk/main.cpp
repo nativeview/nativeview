@@ -12,14 +12,15 @@
 #include <gtk/gtk.h>
 
 #include <nv/shader/gtk/paint_component.hpp>
+#include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::shader_cxx::showcase;
-
-using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
-using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
+namespace test = nv::host::testing;
 
 struct CairoRaster {
   int width = 0;
@@ -34,32 +35,14 @@ struct CairoRaster {
   }
 };
 
-std::vector<uint8_t> extract_surface_rgba(cairo_surface_t* surface, int width, int height) {
-  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-  const unsigned char* data = cairo_image_surface_get_data(surface);
-  const int stride = cairo_image_surface_get_stride(surface);
-  for (int y = 0; y < height; ++y) {
-    const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
-    for (int x = 0; x < width; ++x) {
-      const uint32_t argb = row[x];
-      const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
-      out[dst + 0u] = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
-      out[dst + 1u] = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
-      out[dst + 2u] = static_cast<uint8_t>(argb & 0xFFu);
-      out[dst + 3u] = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
-    }
-  }
-  return out;
-}
-
 CairoRaster render_shader_cairo(nv::shader_gtk::GtkShaderPaintComponent& comp, sc::ShaderShowcaseSession& session,
                                 const sc::SceneParams& params, int width, int height, bool full = false) {
   CairoRaster out{};
   if (width <= 0 || height <= 0 || !session.sync(comp, params, full)) return out;
 
-  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
   if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return out;
-  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
   cairo_set_operator(cr.get(), CAIRO_OPERATOR_CLEAR);
   cairo_paint(cr.get());
   cairo_set_operator(cr.get(), CAIRO_OPERATOR_OVER);
@@ -73,21 +56,9 @@ CairoRaster render_shader_cairo(nv::shader_gtk::GtkShaderPaintComponent& comp, s
   if (ok) {
     out.width = width;
     out.height = height;
-    out.rgba = extract_surface_rgba(surface.get(), width, height);
+    out.rgba = test::extract_cairo_surface_rgba(surface.get(), width, height, test::Alpha::Premultiplied);
   }
   return out;
-}
-
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  if (sc::count_differing_pixels(a, b) == 0u) {
-    std::cerr << "FAIL: buffers identical for " << label << "\n";
-    return false;
-  }
-  return true;
 }
 
 struct GuiState {
@@ -187,7 +158,7 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
   st->schedule_status_update();
 }
 
-int run_self_test_impl() {
+int run_self_test() {
   constexpr int kW = 96;
   constexpr int kH = 64;
 
@@ -201,7 +172,7 @@ int run_self_test_impl() {
     p.preset = sc::kAllPresets[i];
     p.clip_to_bounds = false;
     const CairoRaster r = render_shader_cairo(comp, session, p, kW, kH, i == 0u);
-    if (r.rgba.empty() || sc::count_non_zero_bytes(r.rgba) == 0u) {
+    if (r.rgba.empty() || test::count_non_zero_bytes(r.rgba) == 0u) {
       std::cerr << "FAIL: blank Cairo pixels for preset " << sc::preset_label(p.preset) << "\n";
       return 1;
     }
@@ -209,7 +180,7 @@ int run_self_test_impl() {
   }
   for (size_t i = 0u; i < preset_buffers.size(); ++i) {
     for (size_t j = i + 1u; j < preset_buffers.size(); ++j) {
-      if (!verify_distinct("preset pair", preset_buffers[i], preset_buffers[j])) return 1;
+      if (!test::verify_distinct("preset pair", preset_buffers[i], preset_buffers[j])) return 1;
     }
   }
 
@@ -228,16 +199,16 @@ int run_self_test_impl() {
   emerald.palette = sc::ShaderPalette::Emerald;
   const auto emerald_r = render_shader_cairo(comp, session, emerald, kW, kH);
 
-  if (!verify_distinct("Oceanic vs Sunset", oceanic.rgba, sunset_r.rgba) ||
-      !verify_distinct("Oceanic vs Emerald", oceanic.rgba, emerald_r.rgba) ||
-      !verify_distinct("Sunset vs Emerald", sunset_r.rgba, emerald_r.rgba)) {
+  if (!test::verify_distinct("Oceanic vs Sunset", oceanic.rgba, sunset_r.rgba) ||
+      !test::verify_distinct("Oceanic vs Emerald", oceanic.rgba, emerald_r.rgba) ||
+      !test::verify_distinct("Sunset vs Emerald", sunset_r.rgba, emerald_r.rgba)) {
     return 1;
   }
 
   sc::SceneParams later = base;
   later.time_s = 1.25f;
   const auto later_r = render_shader_cairo(comp, session, later, kW, kH);
-  if (!verify_distinct("iTime 0.0s vs 1.25s", oceanic.rgba, later_r.rgba)) return 1;
+  if (!test::verify_distinct("iTime 0.0s vs 1.25s", oceanic.rgba, later_r.rgba)) return 1;
 
   // 3. Verify rounded (Circular) and G2 Continuous clipping masks corners while unclipped fills corners.
   if (oceanic.rgba.empty() || oceanic.alpha_at(0, 0) != 255u) {
@@ -262,7 +233,7 @@ int run_self_test_impl() {
     std::cerr << "FAIL: continuous clip did not mask corner cleanly\n";
     return 1;
   }
-  if (!verify_distinct("Circular vs Continuous corner clip", circ_r.rgba, cont_r.rgba)) return 1;
+  if (!test::verify_distinct("Circular vs Continuous corner clip", circ_r.rgba, cont_r.rgba)) return 1;
 
   // 4. Verify cache eviction on memory pressure and clear().
   if (comp.cached_surface_count() == 0u) {
@@ -276,12 +247,12 @@ int run_self_test_impl() {
   }
   comp.clear();
   {
-    CairoSurfacePtr surf(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kW, kH), &cairo_surface_destroy);
+    test::CairoSurfacePtr surf(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kW, kH), &cairo_surface_destroy);
     if (!surf || cairo_surface_status(surf.get()) != CAIRO_STATUS_SUCCESS) {
       std::cerr << "FAIL: could not create Cairo surface for clear() check\n";
       return 1;
     }
-    CairoContextPtr cr(cairo_create(surf.get()), &cairo_destroy);
+    test::CairoContextPtr cr(cairo_create(surf.get()), &cairo_destroy);
     nv::gtk::GtkPaintContext ctx{cr.get()};
     const bool painted =
         comp.paint(ctx, session.node_id(), NvLayoutRect{0.0f, 0.0f, static_cast<float>(kW), static_cast<float>(kH)});
@@ -300,23 +271,23 @@ int run_self_test_impl() {
     auto render_on_draw = [&](nv::shader_cxx::ShaderPreset preset, bool full) -> std::vector<uint8_t> {
       probe_state.params.preset = preset;
       if (!probe_state.session.sync(probe_state.component, probe_state.params, full)) return {};
-      CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kStageW, kStageH),
-                              &cairo_surface_destroy);
+      test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kStageW, kStageH),
+                                    &cairo_surface_destroy);
       if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-      CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+      test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
       on_draw(nullptr, cr.get(), kStageW, kStageH, &probe_state);
       cr.reset();
       cairo_surface_flush(surface.get());
-      return extract_surface_rgba(surface.get(), kStageW, kStageH);
+      return test::extract_cairo_surface_rgba(surface.get(), kStageW, kStageH, test::Alpha::Premultiplied);
     };
     const std::vector<uint8_t> draw_a = render_on_draw(sc::kAllPresets[0], true);
     const std::vector<uint8_t> draw_b = render_on_draw(sc::kAllPresets[1], false);
     probe_state.teardown();
-    if (sc::count_non_zero_bytes(draw_a) == 0u || sc::count_non_zero_bytes(draw_b) == 0u) {
+    if (test::count_non_zero_bytes(draw_a) == 0u || test::count_non_zero_bytes(draw_b) == 0u) {
       std::cerr << "FAIL: on_draw produced blank output\n";
       return 1;
     }
-    if (!verify_distinct("on_draw preset A vs B", draw_a, draw_b)) return 1;
+    if (!test::verify_distinct("on_draw preset A vs B", draw_a, draw_b)) return 1;
   }
 
   bool widget_checked = false;
@@ -337,18 +308,6 @@ int run_self_test_impl() {
                "widget="
             << (widget_checked ? "checked" : "headless") << ")\n";
   return 0;
-}
-
-int run_self_test() noexcept {
-  try {
-    return run_self_test_impl();
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 void on_preset_toggled(GtkToggleButton* btn, gpointer user_data) {
@@ -420,11 +379,6 @@ void on_trim_cache(GtkButton*, gpointer user_data) {
   st->component.on_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND);
   st->update_status();
   if (st->drawing_area != nullptr) gtk_widget_queue_draw(st->drawing_area);
-}
-
-void on_window_destroy(GtkWidget*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
 }
 
 void on_activate(GtkApplication* app, gpointer user_data) {
@@ -526,34 +480,15 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   st->active = true;
   st->sync_and_redraw(true);
 
-  g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
+  g_signal_connect(window, "destroy", G_CALLBACK(test::teardown_on_signal<GuiState>), st);
   gtk_window_set_child(GTK_WINDOW(window), root);
   gtk_window_present(GTK_WINDOW(window));
 }
 
-void on_app_shutdown(GApplication*, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr) st->teardown();
-}
-
 int run_gui(int argc, char** argv) {
-  GuiState state{};
-  GtkApplication* app = gtk_application_new("io.github.nativeview.shader.gtk", G_APPLICATION_NON_UNIQUE);
-  g_signal_connect(app, "activate", G_CALLBACK(on_activate), &state);
-  g_signal_connect(app, "shutdown", G_CALLBACK(on_app_shutdown), &state);
-  const int rc = g_application_run(G_APPLICATION(app), argc, argv);
-  state.teardown();
-  g_object_unref(app);
-  return rc;
+  return test::run_gtk_showcase<GuiState>("io.github.nativeview.shader.gtk", argc, argv, on_activate);
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)

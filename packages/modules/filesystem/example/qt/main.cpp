@@ -19,6 +19,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include <nv/filesystem/qt/host.hpp>
 #include "../presets.hpp"
 
@@ -26,19 +28,7 @@ namespace {
 
 using nv::filesystem_qt::QtFilesystemHost;
 namespace sc = nv::filesystem::showcase;
-
-void safe_append_log(
-    QPlainTextEdit* log_view, std::string_view prefix, const char* detail = nullptr) noexcept {
-  if (log_view == nullptr) return;
-  try {
-    std::string line(prefix);
-    if (detail != nullptr) {
-      line += detail;
-    }
-    log_view->appendPlainText(QString::fromStdString(line));
-  } catch (...) {
-  }
-}
+namespace test = nv::host::testing;
 
 void pump_qt(QApplication& app, int rounds = 8) {
   for (int i = 0; i < rounds; ++i) {
@@ -182,9 +172,9 @@ int run_gui(int& argc, char** argv) {
       refresh_paths();
       log_view->appendPlainText("standardPath -> refreshed all 6 kinds");
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "standardPath -> ", err.what());
+      test::append_log_line(log_view, "standardPath -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "standardPath -> unknown error");
+      test::append_log_line(log_view, "standardPath -> unknown error");
     }
   });
 
@@ -196,9 +186,9 @@ int run_gui(int& argc, char** argv) {
       log_view->appendPlainText(
           QString::fromStdString(std::string("sandbox -> ") + (ok ? "OK: " : "FAIL: ") + detail));
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "sandbox -> ", err.what());
+      test::append_log_line(log_view, "sandbox -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "sandbox -> unknown error");
+      test::append_log_line(log_view, "sandbox -> unknown error");
     }
   });
 
@@ -225,9 +215,9 @@ int run_gui(int& argc, char** argv) {
                        }
                      });
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "pickFiles -> ", err.what());
+      test::append_log_line(log_view, "pickFiles -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "pickFiles -> unknown error");
+      test::append_log_line(log_view, "pickFiles -> unknown error");
     }
   });
 
@@ -254,9 +244,9 @@ int run_gui(int& argc, char** argv) {
                       }
                     });
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "saveFile -> ", err.what());
+      test::append_log_line(log_view, "saveFile -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "saveFile -> unknown error");
+      test::append_log_line(log_view, "saveFile -> unknown error");
     }
   });
 
@@ -271,9 +261,9 @@ int run_gui(int& argc, char** argv) {
         log_view->appendPlainText("cancel -> no active request");
       }
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "cancel -> ", err.what());
+      test::append_log_line(log_view, "cancel -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "cancel -> unknown error");
+      test::append_log_line(log_view, "cancel -> unknown error");
     }
   });
 
@@ -290,9 +280,9 @@ int run_gui(int& argc, char** argv) {
           wire_ok ? "probes -> PASS: extension sanitization + NV_MOD_INVALID_ARG/CODEC/UNSUPPORTED"
                   : ("probes -> FAIL: " + detail)));
     } catch (const std::exception& err) {
-      safe_append_log(log_view, "probes -> ", err.what());
+      test::append_log_line(log_view, "probes -> ", err.what());
     } catch (...) {
-      safe_append_log(log_view, "probes -> unknown error");
+      test::append_log_line(log_view, "probes -> unknown error");
     }
   });
 
@@ -303,11 +293,4 @@ int run_gui(int& argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
-}
+NV_SHOWCASE_MAIN(run_self_test, run_gui)
