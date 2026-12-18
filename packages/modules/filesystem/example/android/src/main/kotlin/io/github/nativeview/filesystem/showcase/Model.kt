@@ -4,6 +4,7 @@ import io.github.nativeview.filesystem.AndroidFilesystemHost
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
+import io.github.nativeview.hybrid.FilesystemClient
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
 import io.github.nativeview.showcase.BoundedLog
@@ -38,6 +39,7 @@ enum class ValidationProbe(val label: String) {
 class ShowcaseModel(
     val host: AndroidFilesystemHost,
 ) {
+    private val client: FilesystemClient = FilesystemClient(host, SURFACE_TOKEN)
     private val resolvedDirectories = LinkedHashMap<StandardPathKind, String>()
     private val logEntries = BoundedLog<ResultLogEntry>(MAX_LOG_ENTRIES)
     private var nextRequestId = 1L
@@ -72,7 +74,7 @@ class ShowcaseModel(
         get() = logEntries.snapshot
 
     fun sandboxRoot(): File {
-        val dataPath = host.standardPath(SURFACE_TOKEN, StandardPathKind.Data)
+        val dataPath = client.standardPath(StandardPathKind.Data)
         val root = File(dataPath, "showcase_sandbox")
         if (!root.exists() && !root.mkdirs() && !root.exists()) {
             throw WireCodec.DirectException(
@@ -85,7 +87,7 @@ class ShowcaseModel(
 
     fun queryDirectory(kind: StandardPathKind): String? {
         return try {
-            val path = host.standardPath(SURFACE_TOKEN, kind)
+            val path = client.standardPath(kind)
             resolvedDirectories[kind] = path
             clearError()
             statusText = "${kind.name} -> $path"
@@ -101,7 +103,7 @@ class ShowcaseModel(
         var count = 0
         for (kind in StandardPathKind.entries) {
             try {
-                resolvedDirectories[kind] = host.standardPath(SURFACE_TOKEN, kind)
+                resolvedDirectories[kind] = client.standardPath(kind)
                 count += 1
             } catch (e: WireCodec.DirectException) {
                 recordDirectError("standardPath(${kind.name})", e)

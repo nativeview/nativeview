@@ -1,0 +1,306 @@
+#include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
+#include <nv/host/testing/runtime_loader.hpp>
+
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+using nv::host::DirectError;
+using nv::host::Expected;
+using nv::host::ServiceRegistry;
+using nv::host::ServiceTransport;
+using nv::host::Unexpected;
+using nv::host::WireReader;
+using nv::host::WireWriter;
+using nv::hybrid::FileFilter;
+using nv::hybrid::FilePickerOptions;
+using nv::hybrid::FilesystemClient;
+using nv::hybrid::FilesystemHostRegistration;
+using nv::hybrid::FilesystemProvider;
+using nv::hybrid::SaveFileOptions;
+using nv::hybrid::StandardPathKind;
+
+class StubFilesystemProvider final : public FilesystemProvider {
+ public:
+  std::string standardPath(NvSurfaceToken, StandardPathKind kind) override {
+    switch (kind) {
+      case StandardPathKind::Data: return "/mem/data";
+      case StandardPathKind::Cache: return "/mem/cache";
+      case StandardPathKind::Config: return "/mem/config";
+      case StandardPathKind::Temp: return "/mem/tmp";
+      case StandardPathKind::Documents: return "/mem/documents";
+      case StandardPathKind::Downloads:
+        throw DirectError(NV_MOD_UNSUPPORTED, "downloads unavailable");
+    }
+    throw DirectError(NV_MOD_INVALID_ARG, "invalid kind");
+  }
+
+  void pickFiles(NvSurfaceToken, uint64_t request_id, const FilePickerOptions& opts,
+                 std::function<void(int32_t, std::vector<std::string>)> on_done) override {
+    if (hold_pending) {
+      pending_pick_id = request_id;
+      pending_pick_cb = std::move(on_done);
+      return;
+    }
+    if (opts.pickDirectories) {
+      on_done(NV_MOD_OK, {opts.initialDir.value_or("/mem/workspace")});
+      return;
+    }
+    on_done(NV_MOD_OK, {"/mem/documents/a.txt", "/mem/documents/b.md"});
+  }
+
+  void saveFile(NvSurfaceToken, uint64_t, const SaveFileOptions& opts,
+                std::function<void(int32_t, std::optional<std::string>)> on_done) override {
+    if (dismiss_save) {
+      on_done(NV_MOD_OK_NONE, std::nullopt);
+      return;
+    }
+    const std::string dir = opts.initialDir.value_or("/mem/documents");
+    const std::string name = opts.defaultName.value_or("export.txt");
+    on_done(NV_MOD_OK, dir + "/" + name);
+  }
+
+  void cancel(NvSurfaceToken, uint64_t request_id) override {
+    cancelled_ids.push_back(request_id);
+    if (pending_pick_cb && pending_pick_id == request_id) {
+      auto cb = std::move(pending_pick_cb);
+      pending_pick_id = 0u;
+      cb(NV_MOD_CANCELLED, {});
+    }
+  }
+
+  bool hold_pending = false;
+  bool dismiss_save = false;
+  uint64_t pending_pick_id = 0u;
+  std::function<void(int32_t, std::vector<std::string>)> pending_pick_cb;
+  std::vector<uint64_t> cancelled_ids;
+};
+
+class MockFilesystemTransport final : public ServiceTransport {
+ public:
+  Expected<std::vector<uint8_t>, DirectError> invoke_sync(
+      uint32_t service_id, uint32_t method_id, std::span<const uint8_t> request) override {
+    assert(service_id == FilesystemClient::kServiceId);
+    if (method_id == NV_MOD_FILESYSTEM_METHOD_STANDARD_PATH) {
+      WireReader r(request);
+      const uint8_t raw = r.read_u8();
+      if (!r.ok() || !r.require_end()) return Unexpected<DirectError>(DirectError(NV_MOD_CODEC, "bad kind"));
+      if (raw == static_cast<uint8_t>(StandardPathKind::Downloads)) {
+        return Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, "unsupported"));
+      }
+      const std::string s = "/mock/documents";
+      return std::vector<uint8_t>(s.begin(), s.end());
+    }
+    return Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, "unknown sync method"));
+  }
+
+  nv::host::AsyncCallHandle invoke_async(
+      uint32_t service_id, uint32_t method_id, std::span<const uint8_t> request,
+      std::function<void(Expected<std::vector<uint8_t>, DirectError>)> on_done) override {
+    assert(service_id == FilesystemClient::kServiceId);
+    if (method_id == NV_MOD_FILESYSTEM_METHOD_PICK_FILES) {
+      WireReader r(request);
+      const auto opts = FilePickerOptions::decode_wire(r);
+      if (!r.ok() || !r.require_end()) {
+        on_done(Unexpected<DirectError>(DirectError(NV_MOD_CODEC, "bad opts")));
+        return {};
+      }
+      WireWriter w;
+      w.put_u32(1u);
+      w.put_str(opts.initialDir.value_or("/mock") + "/picked.txt");
+      const auto b = w.bytes();
+      on_done(std::vector<uint8_t>(b.begin(), b.end()));
+      return nv::host::AsyncCallHandle([this]() { cancelled = true; });
+    }
+    if (method_id == NV_MOD_FILESYSTEM_METHOD_SAVE_FILE) {
+      WireReader r(request);
+      const auto opts = SaveFileOptions::decode_wire(r);
+      if (!r.ok() || !r.require_end()) {
+        on_done(Unexpected<DirectError>(DirectError(NV_MOD_CODEC, "bad opts")));
+        return {};
+      }
+      if (!opts.defaultName.has_value()) {
+        // OptRawStr None tag = 0
+        on_done(std::vector<uint8_t>{0u});
+        return {};
+      }
+      const std::string path = "/mock/" + *opts.defaultName;
+      std::vector<uint8_t> out;
+      out.push_back(1u);
+      out.insert(out.end(), path.begin(), path.end());
+      on_done(std::move(out));
+      return {};
+    }
+    on_done(Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, "unknown async method")));
+    return {};
+  }
+
+  nv::host::EventSubscription subscribe_events(
+      uint32_t, std::function<void(uint32_t, uint32_t, std::span<const uint8_t>)>) override {
+    return {};
+  }
+
+  bool cancelled = false;
+};
+
+void test_in_process_and_cancel() {
+  auto provider = std::make_shared<StubFilesystemProvider>();
+  ServiceRegistry::register_provider(FilesystemClient::kServiceId, provider);
+
+  FilesystemClient client;
+  assert(client.standard_path(StandardPathKind::Documents).value() == "/mem/documents");
+  auto dl = client.standard_path(StandardPathKind::Downloads);
+  assert(!dl && dl.error().code() == NV_MOD_UNSUPPORTED);
+
+  FilePickerOptions opts{};
+  opts.title = "Open";
+  opts.filters = {FileFilter{"Text", {"txt", "md"}}};
+  opts.allowMultiple = true;
+
+  bool picked = false;
+  (void)client.pick_files(opts, [&](auto res) {
+    assert(res && res->size() == 2u && (*res)[0] == "/mem/documents/a.txt");
+    picked = true;
+  });
+  assert(picked);
+
+  SaveFileOptions save{};
+  save.initialDir = "/mem/documents";
+  save.defaultName = "report.txt";
+  bool saved = false;
+  (void)client.save_file(save, [&](auto res) {
+    assert(res && res->has_value() && **res == "/mem/documents/report.txt");
+    saved = true;
+  });
+  assert(saved);
+
+  provider->dismiss_save = true;
+  bool dismissed = false;
+  (void)client.save_file(save, [&](auto res) {
+    assert(res && !res->has_value());
+    dismissed = true;
+  });
+  assert(dismissed);
+
+  provider->hold_pending = true;
+  int32_t cancel_code = 0;
+  auto h = client.pick_files(opts, [&](auto res) {
+    assert(!res);
+    cancel_code = res.error().code();
+  });
+  h.cancel();
+  assert(cancel_code == NV_MOD_CANCELLED);
+  assert(provider->cancelled_ids.size() == 1u);
+
+  ServiceRegistry::unregister_provider(FilesystemClient::kServiceId);
+}
+
+void test_mock_transport() {
+  auto tx = std::make_shared<MockFilesystemTransport>();
+  FilesystemClient client(tx);
+
+  assert(client.standard_path(StandardPathKind::Documents).value() == "/mock/documents");
+  assert(client.standard_path(StandardPathKind::Downloads).error().code() == NV_MOD_UNSUPPORTED);
+
+  FilePickerOptions opts{};
+  opts.initialDir = "/mock/docs";
+  bool ok = false;
+  auto h = client.pick_files(opts, [&](auto res) {
+    assert(res && res->size() == 1u && (*res)[0] == "/mock/docs/picked.txt");
+    ok = true;
+  });
+  h.cancel();
+  assert(ok && tx->cancelled);
+
+  SaveFileOptions none_opts{};
+  bool got_none = false;
+  (void)client.save_file(none_opts, [&](auto res) {
+    assert(res && !res->has_value());
+    got_none = true;
+  });
+  assert(got_none);
+}
+
+void test_live_runtime_router() {
+  auto rt = nv::host::testing::DynamicRuntime::open_from_env();
+  assert(rt.has_value());
+  auto session = rt->create_session();
+  assert(session.has_value());
+
+  StubFilesystemProvider provider;
+  FilesystemHostRegistration reg(provider);
+  assert(reg.register_with(rt->api()->register_host_ops, rt->api()->unregister_host_ops) >= 0);
+
+  struct SyncWireReply {
+    int32_t status = NV_MOD_INTERNAL_ERROR;
+    std::vector<uint8_t> bytes;
+  };
+  NvHostCallbacks hcb{};
+  hcb.host_ctx = const_cast<NvModFilesystemHostOps*>(reg.ops());
+  hcb.invoke = [](void* ctx, uint32_t service_id, uint32_t method_id, uint64_t request_id,
+                  NvBufferSlice req, uint8_t* out_buf, size_t out_cap, size_t* out_len) -> int32_t {
+    if (service_id != FilesystemClient::kServiceId) return NV_HOST_UNSUPPORTED;
+    SyncWireReply reply{};
+    auto on_done = [](void* done_ctx, uint64_t, int32_t st, const uint8_t* ptr, size_t len) noexcept {
+      auto* r = static_cast<SyncWireReply*>(done_ctx);
+      r->status = st;
+      if (ptr != nullptr && len > 0u) r->bytes.assign(ptr, ptr + len);
+    };
+    const int32_t rc = FilesystemHostRegistration::wire_to_direct_filesystem(
+        ctx, {0u, 0u}, request_id, method_id, req.ptr, req.len, on_done, &reply);
+    if (rc < 0) return rc;
+    if (reply.status < 0) return reply.status;
+    if (out_len != nullptr) *out_len = reply.bytes.size();
+    if (reply.bytes.size() > out_cap) return NV_HOST_BUFFER_TOO_SMALL;
+    if (!reply.bytes.empty() && out_buf != nullptr) {
+      std::memcpy(out_buf, reply.bytes.data(), reply.bytes.size());
+    }
+    return NV_HOST_OK;
+  };
+  assert(session->set_host_callbacks(&hcb) == NV_RUNTIME_OK);
+
+  auto tx = std::make_shared<nv::host::RuntimeRouterTransport>(*session);
+  FilesystemClient client(tx);
+
+  assert(client.standard_path(StandardPathKind::Cache).value() == "/mem/cache");
+  FilePickerOptions opts{};
+  opts.pickDirectories = true;
+  opts.initialDir = "/mem/project";
+  bool picked = false;
+  (void)client.pick_files(opts, [&](auto res) {
+    assert(res && res->size() == 1u && (*res)[0] == "/mem/project");
+    picked = true;
+  });
+  assert(picked);
+
+  SaveFileOptions save{};
+  save.initialDir = "/mem/out";
+  save.defaultName = "saved.json";
+  bool saved = false;
+  (void)client.save_file(save, [&](auto res) {
+    assert(res && res->has_value() && **res == "/mem/out/saved.json");
+    saved = true;
+  });
+  assert(saved);
+
+  tx->shutdown();
+  (void)session->clear_host_callbacks();
+  reg.unregister();
+}
+
+}  // namespace
+
+int main() {
+  test_in_process_and_cancel();
+  test_mock_transport();
+  test_live_runtime_router();
+  std::cout << "filesystem C++ FilesystemClient tests passed\n";
+  return 0;
+}

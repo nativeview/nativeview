@@ -48,6 +48,7 @@ let package = Package(
                 "NativeViewFilesystemApple",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewFilesystemAppleTests"
         ),

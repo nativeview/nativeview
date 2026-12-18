@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
-import 'package:nativeview_host/ffi.dart' show nvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'driver.dart';
@@ -30,6 +29,7 @@ final class NativeFilesystemDriver implements FilesystemShowcaseDriver {
     if (_host.pickerDelegate == null) {
       _host.attachPicker(_pickerDelegate);
     }
+    _client = _host.toClient();
     _seedSamples();
   }
 
@@ -37,7 +37,9 @@ final class NativeFilesystemDriver implements FilesystemShowcaseDriver {
   final Directory _sandboxDir;
   late final String _resolvedRoot;
   late final DartFilesystemHost _host;
+  late final FilesystemClient _client;
   late final ShowcaseFilePickerDelegate _pickerDelegate;
+  final Map<int, NvCancelToken> _activeTokens = <int, NvCancelToken>{};
   bool _disposed = false;
 
   DartFilesystemHost get host => _host;
@@ -74,18 +76,39 @@ final class NativeFilesystemDriver implements FilesystemShowcaseDriver {
   }
 
   @override
-  String standardPath(StandardPathKind kind) => _host.standardPath(nvSurfaceToken(), kind);
+  String standardPath(StandardPathKind kind) => _client.standardPath(kind);
 
   @override
-  Future<List<String>> pickFiles(FilePickerOptions options, {int requestId = 0}) =>
-      _host.pickFiles(nvSurfaceToken(), options, requestId: requestId);
+  Future<List<String>> pickFiles(FilePickerOptions options, {int requestId = 0}) {
+    final token = NvCancelToken();
+    if (requestId != 0) _activeTokens[requestId] = token;
+    return _client.pickFiles(options, cancelToken: token).whenComplete(() {
+      if (requestId != 0 && identical(_activeTokens[requestId], token)) {
+        _activeTokens.remove(requestId);
+      }
+    });
+  }
 
   @override
-  Future<String?> saveFile(SaveFileOptions options, {int requestId = 0}) =>
-      _host.saveFile(nvSurfaceToken(), options, requestId: requestId);
+  Future<String?> saveFile(SaveFileOptions options, {int requestId = 0}) {
+    final token = NvCancelToken();
+    if (requestId != 0) _activeTokens[requestId] = token;
+    return _client.saveFile(options, cancelToken: token).whenComplete(() {
+      if (requestId != 0 && identical(_activeTokens[requestId], token)) {
+        _activeTokens.remove(requestId);
+      }
+    });
+  }
 
   @override
-  void cancelPicker(int requestId) => _host.cancel(requestId);
+  void cancelPicker(int requestId) {
+    final token = _activeTokens.remove(requestId);
+    if (token != null) {
+      token.cancel();
+    } else {
+      _host.cancel(requestId);
+    }
+  }
 
   @override
   WorkspaceFileEntry writeFileBytes(String relativePath, Uint8List bytes) {

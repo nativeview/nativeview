@@ -1,6 +1,10 @@
 /// Web-safe (zero `dart:ffi`, zero `dart:io`) Filesystem delegate contracts and path helpers.
 library;
 
+import 'dart:async';
+
+import 'package:nativeview_host/nativeview_host.dart';
+
 import 'filesystem_hybrid_types.generated.dart';
 
 /// Optional platform override resolving well-known directories (e.g. mobile sandbox paths).
@@ -100,4 +104,108 @@ String? sanitizeFilterExtension(String raw) {
     }
   }
   return s;
+}
+
+/// Deterministic in-memory [FilesystemLocalProvider] for pure-Dart tests and headless apps.
+final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
+  InMemoryFilesystemLocalProvider({
+    Map<StandardPathKind, String>? paths,
+    this.pickerDelegate,
+  }) : _paths = <StandardPathKind, String>{
+          StandardPathKind.data: '/mem/data',
+          StandardPathKind.cache: '/mem/cache',
+          StandardPathKind.config: '/mem/config',
+          StandardPathKind.temp: '/mem/tmp',
+          StandardPathKind.documents: '/mem/documents',
+          StandardPathKind.downloads: '/mem/downloads',
+          ...?paths,
+        };
+
+  final Map<StandardPathKind, String> _paths;
+  FilePickerDelegate? pickerDelegate;
+  int _nextReqId = 1;
+
+  @override
+  String standardPath(StandardPathKind kind) {
+    final p = _paths[kind];
+    if (p == null || p.isEmpty) {
+      throw DirectException(ModStatus.notFound.code, 'standard path ${kind.name} unavailable');
+    }
+    return normalizeDirectoryPath(p);
+  }
+
+  @override
+  Future<List<String>> pickFiles(FilePickerOptions opts, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<List<String>>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    final delegate = pickerDelegate;
+    if (delegate == null) {
+      return Future<List<String>>.error(DirectException(ModStatus.unsupported.code, 'no file picker attached'));
+    }
+    final reqId = _nextReqId++;
+    final completer = Completer<List<String>>();
+    final unreg = cancelToken?.onCancel(() {
+      try {
+        delegate.cancel(reqId);
+      } on Object catch (_) {}
+      if (!completer.isCompleted) {
+        completer.completeError(DirectException(ModStatus.cancelled.code, 'cancelled'));
+      }
+    });
+    delegate.pickFiles(opts, requestId: reqId).then(
+      (res) {
+        unreg?.call();
+        if (!completer.isCompleted) completer.complete(res ?? const <String>[]);
+      },
+      onError: (Object err, StackTrace st) {
+        unreg?.call();
+        if (!completer.isCompleted) completer.completeError(err, st);
+      },
+    );
+    return completer.future;
+  }
+
+  @override
+  Future<String?> saveFile(SaveFileOptions opts, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<String?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    final delegate = pickerDelegate;
+    if (delegate == null) {
+      return Future<String?>.error(DirectException(ModStatus.unsupported.code, 'no file picker attached'));
+    }
+    final reqId = _nextReqId++;
+    final completer = Completer<String?>();
+    final unreg = cancelToken?.onCancel(() {
+      try {
+        delegate.cancel(reqId);
+      } on Object catch (_) {}
+      if (!completer.isCompleted) {
+        completer.completeError(DirectException(ModStatus.cancelled.code, 'cancelled'));
+      }
+    });
+    delegate.saveFile(opts, requestId: reqId).then(
+      (res) {
+        unreg?.call();
+        if (!completer.isCompleted) completer.complete(res);
+      },
+      onError: (Object err, StackTrace st) {
+        unreg?.call();
+        if (!completer.isCompleted) completer.completeError(err, st);
+      },
+    );
+    return completer.future;
+  }
+}
+
+/// Adapts any [FilesystemLocalProvider] into a zero-FFI [FilesystemClient].
+extension FilesystemLocalProviderClientExt on FilesystemLocalProvider {
+  /// Returns an in-process [FilesystemClient] backed by this provider (web-safe, zero FFI hop).
+  FilesystemClient toClient() => FilesystemClient.inProcess(this);
+
+  /// Registers this provider as the default in-process provider for `FilesystemClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(FilesystemDirectConstants.serviceId, this);
+  }
 }

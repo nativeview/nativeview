@@ -1,0 +1,161 @@
+package io.github.nativeview.filesystem
+
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.NvServiceRegistry
+import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.FileFilter
+import io.github.nativeview.hybrid.FilePickerOptions
+import io.github.nativeview.hybrid.FilesystemClient
+import io.github.nativeview.hybrid.FilesystemDirectConstants
+import io.github.nativeview.hybrid.SaveFileOptions
+import io.github.nativeview.hybrid.StandardPathKind
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class FilesystemClientTest {
+    @After
+    fun tearDown() {
+        NvServiceRegistry.clear()
+    }
+
+    private class StubPickerDelegate(
+        private val holdPending: Boolean = false,
+    ) : DocumentPickerDelegate {
+        var cleared = false
+
+        override fun launchOpenSingle(mimeTypes: Array<String>, onResult: (Uri?) -> Unit) {
+            if (!holdPending) onResult(Uri.parse("content://example/doc/1"))
+        }
+
+        override fun launchOpenMultiple(mimeTypes: Array<String>, onResult: (List<Uri>) -> Unit) {
+            if (!holdPending) {
+                onResult(listOf(Uri.parse("content://example/doc/1"), Uri.parse("content://example/doc/2")))
+            }
+        }
+
+        override fun launchOpenTree(onResult: (Uri?) -> Unit) {
+            if (!holdPending) onResult(Uri.parse("content://example/tree/root"))
+        }
+
+        override fun launchCreateDocument(suggestedName: String, mimeType: String, onResult: (Uri?) -> Unit) {
+            if (!holdPending) onResult(Uri.parse("content://example/saved/$suggestedName"))
+        }
+
+        override fun clearCallbacks() {
+            cleared = true
+        }
+    }
+
+    private class MockFilesystemTransport : NvTransport {
+        override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
+            assertEquals(FilesystemDirectConstants.SERVICE_ID, serviceId)
+            if (methodId == FilesystemDirectConstants.METHOD_STANDARD_PATH) {
+                val r = WireCodec.Reader(request)
+                val kind = StandardPathKind.fromRaw(r.readU8())
+                r.requireEnd()
+                return "/mock/${kind.name.lowercase()}".toByteArray(Charsets.UTF_8)
+            }
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown sync")
+        }
+
+        override fun invokeAsync(
+            serviceId: Int,
+            methodId: Int,
+            request: ByteArray,
+            onDone: NvTransport.Completion,
+        ): NvTransport.CancelHandle {
+            assertEquals(FilesystemDirectConstants.SERVICE_ID, serviceId)
+            when (methodId) {
+                FilesystemDirectConstants.METHOD_PICK_FILES -> {
+                    val w = WireCodec.Writer()
+                    w.putU32(1)
+                    w.putStr("content://mock/picked.txt")
+                    onDone.onComplete(WireCodec.ModStatus.OK.code, w.toByteArray())
+                }
+                FilesystemDirectConstants.METHOD_SAVE_FILE -> {
+                    val r = WireCodec.Reader(request)
+                    val opts = SaveFileOptions.decodeWire(r)
+                    r.requireEnd()
+                    if (opts.defaultName == null) {
+                        onDone.onComplete(WireCodec.ModStatus.OK.code, byteArrayOf(0))
+                    } else {
+                        val bytes = "content://mock/${opts.defaultName}".toByteArray(Charsets.UTF_8)
+                        onDone.onComplete(WireCodec.ModStatus.OK.code, byteArrayOf(1) + bytes)
+                    }
+                }
+                else -> onDone.onComplete(WireCodec.ModStatus.UNSUPPORTED.code, null)
+            }
+            return NvTransport.CancelHandle {}
+        }
+
+        override fun subscribeEvents(
+            serviceId: Int,
+            listener: NvTransport.EventListener,
+        ): NvTransport.EventSubscription = NvTransport.EventSubscription {}
+    }
+
+    @Test
+    fun inProcessAndDefaultRegistryClientUsesAndroidFilesystemHost() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val host = AndroidFilesystemHost(
+            context = ctx,
+            pickerDelegate = StubPickerDelegate(),
+            mainExecutor = Executor { it.run() },
+        )
+        NvServiceRegistry.registerProvider(FilesystemDirectConstants.SERVICE_ID, host)
+
+        val client = FilesystemClient()
+        val dataPath = client.standardPath(StandardPathKind.Data)
+        assertTrue(dataPath.isNotEmpty())
+
+        val picked = client.pickFiles(
+            FilePickerOptions(
+                title = "Open",
+                filters = listOf(FileFilter("Text", listOf("txt"))),
+                allowMultiple = true,
+                pickDirectories = false,
+            ),
+        )
+        assertEquals(2, picked.size)
+        assertEquals("content://example/doc/1", picked[0])
+
+        val saved = client.saveFile(SaveFileOptions(title = "Save", defaultName = "report.txt"))
+        assertEquals("content://example/saved/report.txt", saved)
+
+        // Coroutine cancellation cancels pending host request.
+        val hangingHost = AndroidFilesystemHost(
+            context = ctx,
+            pickerDelegate = StubPickerDelegate(holdPending = true),
+            mainExecutor = Executor { it.run() },
+        )
+        val hangingClient = FilesystemClient(hangingHost)
+        val job = async { hangingClient.pickFiles(FilePickerOptions()) }
+        testScheduler.runCurrent()
+        job.cancel()
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun mockTransportClientRoundTripsStandardPathPickAndSave() = runTest {
+        val client = FilesystemClient(MockFilesystemTransport())
+        assertEquals("/mock/cache", client.standardPath(StandardPathKind.Cache))
+        assertEquals(listOf("content://mock/picked.txt"), client.pickFiles(FilePickerOptions()))
+        assertEquals("content://mock/export.csv", client.saveFile(SaveFileOptions(defaultName = "export.csv")))
+        assertNull(client.saveFile(SaveFileOptions(defaultName = null)))
+    }
+}

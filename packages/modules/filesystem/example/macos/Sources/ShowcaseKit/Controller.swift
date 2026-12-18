@@ -50,6 +50,7 @@ public final class FilesystemShowcaseController: ObservableObject {
     private let appleHost: any FilesystemProvider
     private let mockHost: MockFilesystemHost
     private var activeHost: any FilesystemProvider
+    private var activeClient: FilesystemClient
     private var nextRequestId: UInt64 = 1
     private var nextLogId: Int = 1
 
@@ -92,8 +93,11 @@ public final class FilesystemShowcaseController: ObservableObject {
         self.mode = mode
         if let host {
             self.activeHost = host
+            self.activeClient = FilesystemClient(provider: host, surface: surface)
         } else {
-            self.activeHost = mode == .appleHost ? resolvedApple : resolvedMock
+            let initialHost: any FilesystemProvider = mode == .appleHost ? resolvedApple : resolvedMock
+            self.activeHost = initialHost
+            self.activeClient = FilesystemClient(provider: initialHost, surface: surface)
         }
         if let initError {
             self.lastError = initError
@@ -110,6 +114,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         cancelPendingDialog()
         mode = newMode
         activeHost = newMode == .appleHost ? appleHost : mockHost
+        activeClient = FilesystemClient(provider: activeHost, surface: surface)
         validationErrors = []
         lastError = nil
         standardPaths = [:]
@@ -125,7 +130,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         validationErrors = []
         selectedPathKind = kind
         do {
-            let path = try activeHost.standardPath(surface: surface, kind: kind)
+            let path = try activeClient.standardPath(kind)
             standardPaths[kind] = path
             standardPathNotes[kind] = nil
             lastResolvedPath = path
@@ -153,7 +158,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         var firstError: String?
         for kind in allStandardPathKinds {
             do {
-                let path = try activeHost.standardPath(surface: surface, kind: kind)
+                let path = try activeClient.standardPath(kind)
                 standardPaths[kind] = path
                 standardPathNotes[kind] = nil
                 if kind == selectedPathKind {

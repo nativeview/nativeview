@@ -27,13 +27,12 @@ pub mod ffi {
         pub extensions: Vec<String>,
     }
 
-    /// Options for `DirectFilesystemClient::pick_files`.
+    /// Options for picking files or directories.
     #[nv_hybrid_struct]
     pub struct FilePickerOptions {
-        /// Dialog window title, e.g. `Some("Choose images".into())`; `None` uses the default.
+        /// Optional dialog window title; omitted uses the OS default.
         pub title: Option<String>,
-        /// Directory the dialog opens in, e.g. `Some("/Users/ann/Pictures".into())`; `None` leaves
-        /// the choice to the OS.
+        /// Optional directory the dialog opens in; omitted leaves the choice to the OS.
         pub initial_dir: Option<String>,
         /// Filters offered in the dialog; empty means no filter.
         pub filters: Vec<FileFilter>,
@@ -43,15 +42,14 @@ pub mod ffi {
         pub pick_directories: bool,
     }
 
-    /// Options for `DirectFilesystemClient::save_file`.
+    /// Options for the native save-file dialog.
     #[nv_hybrid_struct]
     pub struct SaveFileOptions {
-        /// Dialog window title, e.g. `Some("Export report".into())`; `None` uses the default.
+        /// Optional dialog window title; omitted uses the OS default.
         pub title: Option<String>,
-        /// Suggested file name, e.g. `Some("report.pdf".into())`; `None` suggests none.
+        /// Optional suggested file name; omitted suggests none.
         pub default_name: Option<String>,
-        /// Directory the dialog opens in, e.g. `Some("/Users/ann/Documents".into())`; `None`
-        /// leaves the choice to the OS.
+        /// Optional directory the dialog opens in; omitted leaves the choice to the OS.
         pub initial_dir: Option<String>,
         /// Filters offered in the dialog; empty means no filter.
         pub filters: Vec<FileFilter>,
@@ -68,11 +66,11 @@ pub mod ffi {
         /// `"/Users/ann/Documents"`, or an error status if it cannot be resolved.
         fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus>;
         /// Shows the native open dialog and waits for the user. Returns the chosen paths, e.g.
-        /// `["/Users/ann/a.png"]`, `Err(NvModStatus::Cancelled)` if the user cancelled, or
+        /// `["/Users/ann/a.png"]`, or fails with `Cancelled` if the user cancelled, or
         /// another error status on failure.
         async fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NvModStatus>;
         /// Shows the native save dialog and waits for the user. Returns the chosen path,
-        /// or `None` if the user cancelled.
+        /// or null/absent if the user cancelled.
         async fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NvModStatus>;
     }
 }

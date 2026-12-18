@@ -8,7 +8,7 @@ import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
 
 import 'adapter.dart';
 import 'filesystem_hybrid.generated.dart';
@@ -423,5 +423,45 @@ final class DartFilesystemHost extends FilesystemProvider {
       return DirectException(mapFileSystemExceptionStatus(err).code, err.message);
     }
     return err;
+  }
+
+  /// Returns an in-process [FilesystemClient] backed by this native `dart:io` host.
+  FilesystemClient toClient() => FilesystemClient.inProcess(_DartHostLocalProvider(this));
+
+  /// Registers this host as the default in-process provider for `FilesystemClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(
+      FilesystemDirectConstants.serviceId,
+      _DartHostLocalProvider(this),
+    );
+  }
+}
+
+final class _DartHostLocalProvider implements FilesystemLocalProvider {
+  _DartHostLocalProvider(this._host);
+  final DartFilesystemHost _host;
+  int _nextReqId = 1;
+
+  @override
+  String standardPath(StandardPathKind kind) => _host.standardPath(nvSurfaceToken(), kind);
+
+  @override
+  Future<List<String>> pickFiles(FilePickerOptions opts, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<List<String>>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    final reqId = _nextReqId++;
+    final unreg = cancelToken?.onCancel(() => _host.cancel(reqId));
+    return _host.pickFiles(nvSurfaceToken(), opts, requestId: reqId).whenComplete(() => unreg?.call());
+  }
+
+  @override
+  Future<String?> saveFile(SaveFileOptions opts, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<String?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    final reqId = _nextReqId++;
+    final unreg = cancelToken?.onCancel(() => _host.cancel(reqId));
+    return _host.saveFile(nvSurfaceToken(), opts, requestId: reqId).whenComplete(() => unreg?.call());
   }
 }

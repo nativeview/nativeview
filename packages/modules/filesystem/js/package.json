@@ -1,0 +1,11 @@
+{
+  "name": "@nativeview/filesystem",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}

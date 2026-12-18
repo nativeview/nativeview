@@ -23,7 +23,6 @@ const MIN_EXPECTED_SPEC_MODULES: usize = 15;
 const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[
     "app-scene",
     "desktop-menu",
-    "filesystem",
     "media-picker",
     "notifications",
     "secure-store",
