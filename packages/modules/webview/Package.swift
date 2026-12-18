@@ -70,6 +70,18 @@ let package = Package(
             path: "swiftui/Sources/NativeViewWebViewSwiftUI"
         ),
         .testTarget(
+            name: "NativeViewWebViewAppleTests",
+            dependencies: [
+                "NativeViewWebViewApple",
+                "WebviewHybridAbi",
+                "NativeViewWebViewAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Tests/NativeViewWebViewAppleTests"
+        ),
+        .testTarget(
             name: "NativeViewWebViewSwiftUITests",
             dependencies: [
                 "NativeViewWebViewSwiftUI",

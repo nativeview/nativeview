@@ -6,6 +6,7 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.WebViewCapabilities
+import io.github.nativeview.hybrid.WebViewClient
 import io.github.nativeview.hybrid.WebViewConfig
 import io.github.nativeview.hybrid.WebViewNavigationState
 import io.github.nativeview.showcase.formatDirectError
@@ -96,6 +97,8 @@ class ShowcaseController(
 
     var onChanged: (() -> Unit)? = null
 
+    private val client = WebViewClient(host, surfaceToken)
+
     init {
         host.setEventSink(this)
     }
@@ -112,7 +115,7 @@ class ShowcaseController(
 
     fun queryCapabilities() {
         try {
-            val caps = host.capabilities(surfaceToken)
+            val caps = client.capabilities()
             capabilities = caps
             clearError()
             operationCount += 1
@@ -145,12 +148,11 @@ class ShowcaseController(
                 pageTitle = ""
                 navState = WebViewNavigationState()
                 stageContainer?.let { host.detachSessionView(existing, it) }
-                host.closeSession(surfaceToken, existing)
+                client.closeSession(existing)
             }
 
             val ua = if (customUserAgentEnabled) customUserAgent.trim().ifEmpty { null } else null
-            val sid = host.createSession(
-                surfaceToken,
+            val sid = client.createSession(
                 WebViewConfig(
                     initialUrl = initialUrl,
                     allowsBackForward = allowsBackForward,
@@ -162,7 +164,7 @@ class ShowcaseController(
             applyDomStorageSetting(sid)
             stageContainer?.let { host.attachSessionView(sid, it, scrollable) }
             if (loadDefaultHtml) {
-                host.loadHtml(surfaceToken, sid, Presets.interactiveHtml, Presets.DEFAULT_BASE_URL)
+                client.loadHtml(sid, Presets.interactiveHtml, Presets.DEFAULT_BASE_URL)
             }
             clearError()
             operationCount += 1
@@ -200,7 +202,7 @@ class ShowcaseController(
         navState = WebViewNavigationState()
         try {
             stageContainer?.let { host.detachSessionView(sid, it) }
-            host.closeSession(surfaceToken, sid)
+            client.closeSession(sid)
             clearError()
             operationCount += 1
             record("Closed session #$sid")
@@ -244,7 +246,7 @@ class ShowcaseController(
             return
         }
         try {
-            host.setAllowsBackForward(surfaceToken, sid, enabled)
+            client.setAllowsBackForward(sid, enabled)
             clearError()
             operationCount += 1
             record("Set allowsBackForward=$enabled on session #$sid")
@@ -271,7 +273,7 @@ class ShowcaseController(
     fun navigate(url: String) {
         val sid = requireActiveSession("Navigate") ?: return
         try {
-            host.navigate(surfaceToken, sid, url)
+            client.navigate(sid, url)
             clearError()
             operationCount += 1
             record("Navigated #$sid -> $url")
@@ -287,7 +289,7 @@ class ShowcaseController(
     fun loadHtml(html: String, baseUrl: String? = Presets.DEFAULT_BASE_URL, label: String = "Inline HTML") {
         val sid = requireActiveSession("Load HTML") ?: return
         try {
-            host.loadHtml(surfaceToken, sid, html, baseUrl)
+            client.loadHtml(sid, html, baseUrl)
             clearError()
             operationCount += 1
             record("Loaded $label into #$sid (base=${baseUrl ?: "about:blank"})")
@@ -303,7 +305,7 @@ class ShowcaseController(
     fun goBack() {
         val sid = requireActiveSession("Go Back") ?: return
         try {
-            host.goBack(surfaceToken, sid)
+            client.goBack(sid)
             clearError()
             operationCount += 1
             record("Go Back on #$sid")
@@ -319,7 +321,7 @@ class ShowcaseController(
     fun goForward() {
         val sid = requireActiveSession("Go Forward") ?: return
         try {
-            host.goForward(surfaceToken, sid)
+            client.goForward(sid)
             clearError()
             operationCount += 1
             record("Go Forward on #$sid")
@@ -335,7 +337,7 @@ class ShowcaseController(
     fun reload() {
         val sid = requireActiveSession("Reload") ?: return
         try {
-            host.reload(surfaceToken, sid)
+            client.reload(sid)
             clearError()
             operationCount += 1
             record("Reloaded #$sid")
@@ -351,7 +353,7 @@ class ShowcaseController(
     fun stopLoading() {
         val sid = requireActiveSession("Stop Loading") ?: return
         try {
-            host.stopLoading(surfaceToken, sid)
+            client.stopLoading(sid)
             clearError()
             operationCount += 1
             record("Stopped loading #$sid")
@@ -367,7 +369,7 @@ class ShowcaseController(
     fun postMessage(message: String) {
         val sid = requireActiveSession("Post Message") ?: return
         try {
-            host.postMessage(surfaceToken, sid, message)
+            client.postMessage(sid, message)
             clearError()
             operationCount += 1
             record("Posted message to #$sid (${message.toByteArray(Charsets.UTF_8).size} B)")

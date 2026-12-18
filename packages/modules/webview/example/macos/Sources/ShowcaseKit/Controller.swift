@@ -30,6 +30,7 @@ public final class WebViewShowcaseController: ObservableObject {
     @Published public private(set) var events: [LogEventEntry] = []
 
     nonisolated private let host: AppleWebViewHost
+    nonisolated private let client: WebViewClient
     nonisolated private let sinkBridge = EventSinkBridge()
     nonisolated private let activeSurface = NvSurfaceToken(surface_id: activeSurfaceId, reload_gen: 1)
     private var nextEvalRequestId: UInt64 = 1
@@ -37,7 +38,9 @@ public final class WebViewShowcaseController: ObservableObject {
     private var nextEventId: Int = 1
 
     public init(isolated: Bool = true, autoStartDemo: Bool = false) {
-        self.host = AppleWebViewHost(isolated: isolated)
+        let host = AppleWebViewHost(isolated: isolated)
+        self.host = host
+        self.client = WebViewClient(provider: host, surface: NvSurfaceToken(surface_id: Self.activeSurfaceId, reload_gen: 1))
 
         let onPush: @Sendable (DecodedWebViewPushEvent) -> Void = { [weak self] event in
             if Thread.isMainThread {
@@ -70,10 +73,10 @@ public final class WebViewShowcaseController: ObservableObject {
     /// Underlying registry pointer passed to `WebViewSurfaceRepresentable`.
     public var registryRef: OpaquePointer { host.registryRef }
 
-    /// Queries native WebView capabilities (`AppleWebViewHost.capabilities`).
+    /// Queries native WebView capabilities (`WebViewClient.capabilities`).
     public func queryCapabilities() {
         do {
-            let caps = try host.capabilities(surface: activeSurface)
+            let caps = try client.capabilities()
             capabilities = caps
             lastError = nil
             lastOperation = "Queried capabilities"
@@ -103,14 +106,14 @@ public final class WebViewShowcaseController: ObservableObject {
             userAgent: nil
         )
         do {
-            let created = try host.createSession(surface: activeSurface, config: config)
+            let created = try client.createSession(config)
             if let reqId = pendingEvalRequestId {
                 host.cancel(surface: activeSurface, requestId: reqId)
                 pendingEvalRequestId = nil
                 isEvaluating = false
             }
             if sessionId != 0 {
-                try? host.closeSession(surface: activeSurface, sessionId: sessionId)
+                try? client.closeSession(sessionId)
             }
             sessionId = created
             self.allowsBackForward = allowBF
@@ -138,7 +141,7 @@ public final class WebViewShowcaseController: ObservableObject {
             ? "\(DemoDocuments.defaultBaseUrl)/secondary"
             : DemoDocuments.defaultBaseUrl
         do {
-            try host.loadHtml(surface: activeSurface, sessionId: sessionId, html: html, baseUrl: baseUrl)
+            try client.loadHtml(sessionId: sessionId, html: html, baseUrl: baseUrl)
             lastError = nil
             lastOperation = secondary ? "Loaded secondary HTML" : "Loaded interactive HTML"
             appendLog(kind: .control, summary: "loadHtml", detail: "session #\(sessionId) base=\(baseUrl)")
@@ -153,7 +156,7 @@ public final class WebViewShowcaseController: ObservableObject {
         guard ensureActiveSession(for: "navigate") else { return }
         let target = url ?? urlInput
         do {
-            try host.navigate(surface: activeSurface, sessionId: sessionId, url: target)
+            try client.navigate(sessionId: sessionId, url: target)
             lastError = nil
             lastOperation = "Navigated to \(target)"
             appendLog(kind: .control, summary: "navigate", detail: target)
@@ -167,7 +170,7 @@ public final class WebViewShowcaseController: ObservableObject {
     public func reload() {
         guard ensureActiveSession(for: "reload") else { return }
         do {
-            try host.reload(surface: activeSurface, sessionId: sessionId)
+            try client.reload(sessionId)
             lastError = nil
             lastOperation = "Reloaded session #\(sessionId)"
             appendLog(kind: .control, summary: "reload", detail: "session #\(sessionId)")
@@ -181,7 +184,7 @@ public final class WebViewShowcaseController: ObservableObject {
     public func stopLoading() {
         guard ensureActiveSession(for: "stopLoading") else { return }
         do {
-            try host.stopLoading(surface: activeSurface, sessionId: sessionId)
+            try client.stopLoading(sessionId)
             lastError = nil
             lastOperation = "Stopped loading"
             appendLog(kind: .control, summary: "stopLoading", detail: "session #\(sessionId)")
@@ -191,11 +194,11 @@ public final class WebViewShowcaseController: ObservableObject {
         }
     }
 
-    /// Steps backward in history (`AppleWebViewHost.goBack`).
+    /// Steps backward in history (`WebViewClient.goBack`).
     public func goBack() {
         guard ensureActiveSession(for: "goBack") else { return }
         do {
-            try host.goBack(surface: activeSurface, sessionId: sessionId)
+            try client.goBack(sessionId)
             lastError = nil
             lastOperation = "Went back"
             appendLog(kind: .control, summary: "goBack", detail: "session #\(sessionId)")
@@ -205,11 +208,11 @@ public final class WebViewShowcaseController: ObservableObject {
         }
     }
 
-    /// Steps forward in history (`AppleWebViewHost.goForward`).
+    /// Steps forward in history (`WebViewClient.goForward`).
     public func goForward() {
         guard ensureActiveSession(for: "goForward") else { return }
         do {
-            try host.goForward(surface: activeSurface, sessionId: sessionId)
+            try client.goForward(sessionId)
             lastError = nil
             lastOperation = "Went forward"
             appendLog(kind: .control, summary: "goForward", detail: "session #\(sessionId)")
@@ -228,7 +231,7 @@ public final class WebViewShowcaseController: ObservableObject {
             return
         }
         do {
-            try host.setAllowsBackForward(surface: activeSurface, sessionId: sessionId, enabled: enabled)
+            try client.setAllowsBackForward(sessionId: sessionId, enabled: enabled)
             allowsBackForward = enabled
             lastError = nil
             lastOperation = "allowsBackForward = \(enabled)"
@@ -247,8 +250,8 @@ public final class WebViewShowcaseController: ObservableObject {
             return
         }
         do {
-            let state = try host.navigationState(surface: activeSurface, sessionId: sessionId)
-            let url = try host.currentUrl(surface: activeSurface, sessionId: sessionId)
+            let state = try client.navigationState(sessionId)
+            let url = try client.currentUrl(sessionId)
             navigationState = state
             currentUrl = url
             if recordLog {
@@ -270,7 +273,7 @@ public final class WebViewShowcaseController: ObservableObject {
         guard ensureActiveSession(for: "postMessage") else { return }
         let body = message ?? messageInput
         do {
-            try host.postMessage(surface: activeSurface, sessionId: sessionId, message: body)
+            try client.postMessage(sessionId: sessionId, message: body)
             postedMessageCount += 1
             lastError = nil
             lastOperation = "Posted message"
@@ -329,7 +332,7 @@ public final class WebViewShowcaseController: ObservableObject {
             isEvaluating = false
         }
         do {
-            try host.closeSession(surface: activeSurface, sessionId: closingId)
+            try client.closeSession(closingId)
             sessionId = 0
             navigationState = nil
             currentUrl = ""
@@ -349,7 +352,7 @@ public final class WebViewShowcaseController: ObservableObject {
             return
         }
         do {
-            try host.navigate(surface: activeSurface, sessionId: sessionId, url: probe.candidateUrl)
+            try client.navigate(sessionId: sessionId, url: probe.candidateUrl)
             lastError = "Unexpectedly allowed \(probe.label)"
         } catch {
             recordError(action: "probe(\(probe.label))", error: error)

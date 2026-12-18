@@ -66,12 +66,12 @@ pub mod ffi {
         pub allows_back_forward: bool,
         /// `true` runs JavaScript in loaded pages; `false` blocks page scripts.
         pub javascript_enabled: bool,
-        /// Custom `User-Agent` header, e.g. `Some("MyApp/1.2".into())`. `None` or an empty
-        /// string uses the platform default.
+        /// Custom `User-Agent` header, e.g. `"MyApp/1.2"`. When omitted or empty, uses the
+        /// platform default.
         pub user_agent: Option<String>,
         /// Optional origin/app storage and cookie partition identifier (`1..=128` ASCII
-        /// `[A-Za-z0-9._-]`, no `"."` or `".."`). When `Some(id)` and `ephemeral == false`,
-        /// isolates persistent cookies, cache, and web storage under `id`. When `None` and
+        /// `[A-Za-z0-9._-]`, no `"."` or `".."`). When set and `ephemeral == false`,
+        /// isolates persistent cookies, cache, and web storage under that id. When omitted and
         /// `ephemeral == false`, uses the platform default store.
         pub data_partition: Option<String>,
         /// When `true`, forces an in-memory / non-persistent cookie, cache, and web-storage

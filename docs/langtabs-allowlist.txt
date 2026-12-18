@@ -16,11 +16,8 @@ camera
 desktop-menu
 gpu-canvas
 http
-media-picker
 notifications
 storage
 system-env
-video
 web-auth
-webview
 widgets
