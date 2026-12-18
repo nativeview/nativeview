@@ -127,27 +127,118 @@ final class NvSegmentedControlFlutterOverlay
   bool ownsNativePointer(NvSegmentedControlOverlaySnapshot snapshot) =>
       snapshot.visible && !snapshot.disabled && !snapshot.pointerEventsNone;
 
+  /// The mounted control's natural sizes, shared by every overlay instance.
+  static final NvNativeLeafProbe _probe = NvNativeLeafProbe(defaultHeight: nvSegmentedControlDefaultHeight);
+
+  /// Sizes the control to the real [SegmentedButton] it mounts, laid out offscreen with every
+  /// segment label (`sizing_labels`), so segments never truncate and the leaf keeps the button's
+  /// own height. Without a natural size it falls back to the shared content measure (equal segments
+  /// fitting the widest label) at the last natural height.
   @override
   Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
     if (input.hasVisualChildren) return null;
-    // Equal segments fitting the widest `sizing_labels` line (every segment label).
     final fontSize = input.fontSize.isFinite && input.fontSize > 0.0 ? input.fontSize : 13.0;
     final fontWeight = input.fontWeight > 0 ? input.fontWeight : 500;
-    final labels = nvLeafMeasureLines(textMeasurer, input.rowStr(SegmentedControlTable.sizingLabels),
-        fontSize: fontSize, fontWeight: fontWeight);
-    final minSegW = NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx.toDouble();
-    final padX = NvSegmentedControlPolicy.segmentedControlSegmentPaddingXPx.toDouble();
-    final inset = NvSegmentedControlPolicy.segmentedControlInnerInsetPx.toDouble();
-    final count = labels.count > 0 ? labels.count : 1;
-    final labelSegW = labels.maxWidth + padX * 2.0;
-    final segW = labels.count == 0 || labelSegW < minSegW ? minSegW : labelSegW;
-    final sz = input.measureClampedBox(
-      count * segW + inset * 2.0,
-      NvSegmentedControlPolicy.segmentedControlDefaultHeightPx.toDouble(),
-      minWidth: count * minSegW + inset * 2.0,
+    final labels = input.rowStr(SegmentedControlTable.sizingLabels);
+    final labelList = labels.isEmpty ? const <String>[] : labels.split('\n');
+    final count = math.min(labelList.length, nvMaxSegments);
+    final selected = input.rowBits(SegmentedControlTable.selectedIndex, fallback: 0xFFFFFFFF).toSigned(32);
+    final borderWidth = input.borderWidth.isFinite && input.borderWidth > 0.0 ? input.borderWidth : 1.0;
+    final sz = _probe.measure(
+      input,
+      key: (labels, selected, fontSize, fontWeight, borderWidth),
+      build: () => _probeControl(labelList.sublist(0, count), selected, fontSize, fontWeight, borderWidth),
+      minWidth: (naturalWidth) => math.min(naturalWidth, _segmentWidths(count, 0.0).min),
+      fallback: (minHeight) => _measureContent(input, textMeasurer, fontSize, fontWeight, minHeight),
     );
     return sz == null ? null : Size(sz.width, sz.height);
   }
+
+  /// Preferred and minimum border-box widths of [count] equal segments the widest [widestLabel]
+  /// wide (`0`: one minimum segment).
+  static ({double preferred, double min}) _segmentWidths(int count, double widestLabel) {
+    final minSegW = nvSegmentedControlMinSegmentWidth;
+    final inset = nvSegmentedControlInnerInset;
+    final n = count > 0 ? count : 1;
+    final labelSegW = widestLabel + nvSegmentedControlSegmentPaddingX * 2.0;
+    final segW = count == 0 || labelSegW < minSegW ? minSegW : labelSegW;
+    return (preferred: n * segW + inset * 2.0, min: n * minSegW + inset * 2.0);
+  }
+
+  /// Shared content measure: equal segments fitting the widest label, [minHeight] tall.
+  static NvLeafMeasureSize? _measureContent(
+      NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer, double fontSize, int fontWeight, double minHeight) {
+    final labels = nvLeafMeasureLines(textMeasurer, input.rowStr(SegmentedControlTable.sizingLabels),
+        fontSize: fontSize, fontWeight: fontWeight);
+    final widths = _segmentWidths(labels.count, labels.maxWidth);
+    return input.measureClampedBox(widths.preferred, minHeight, minWidth: widths.min);
+  }
+
+  /// The control [buildOverlay] mounts, shrink-wrapped to its labels, for [measureLeaf].
+  static Widget _probeControl(List<String> labels, int selected, double fontSize, int fontWeight, double borderWidth) {
+    if (labels.isEmpty) return const SizedBox.shrink();
+    const color = Color(0xFF000000);
+    return Material(
+      type: MaterialType.transparency,
+      child: SegmentedButton<int>(
+        segments: <ButtonSegment<int>>[
+          for (var i = 0; i < labels.length; i++)
+            _segment(i, labels[i], fontSize, fontWeight, null, selected: i == selected, enabled: true),
+        ],
+        selected: selected >= 0 && selected < labels.length ? <int>{selected} : const <int>{},
+        emptySelectionAllowed: true,
+        showSelectedIcon: false,
+        style: _buttonStyle(
+          background: (_) => color,
+          foreground: (_) => color,
+          border: color,
+          borderWidth: borderWidth,
+          radius: nvSegmentedControlOuterRadius,
+        ),
+      ),
+    );
+  }
+
+  /// One segment showing [label] (bolder while [selected]).
+  static ButtonSegment<int> _segment(int value, String label, double fontSize, int fontWeight, String? family,
+          {required bool selected, required bool enabled}) =>
+      ButtonSegment<int>(
+        value: value,
+        enabled: enabled,
+        label: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: nvFontWeight(selected ? math.max(fontWeight, 600) : fontWeight),
+            fontFamily: family,
+          ),
+        ),
+      );
+
+  /// The compact, shrink-wrapped segment style the control mounts with.
+  static ButtonStyle _buttonStyle({
+    required Color? Function(Set<WidgetState>) background,
+    required Color? Function(Set<WidgetState>) foreground,
+    required Color border,
+    required double borderWidth,
+    required double radius,
+  }) =>
+      ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith<Color?>(background),
+        foregroundColor: WidgetStateProperty.resolveWith<Color?>(foreground),
+        side: WidgetStatePropertyAll<BorderSide>(BorderSide(color: border, width: borderWidth)),
+        shape: WidgetStatePropertyAll<OutlinedBorder>(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+        ),
+        padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+          EdgeInsets.symmetric(horizontal: math.min(nvSegmentedControlSegmentPaddingX, 8.0)),
+        ),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        minimumSize: const WidgetStatePropertyAll<Size>(Size.zero),
+      );
 
   @override
   NvSegmentedControlOverlaySnapshot? capture(
@@ -232,7 +323,6 @@ final class NvSegmentedControlFlutterOverlay
     final count = math.min(snapshot.options.length, nvMaxSegments);
     final hasSelection = snapshot.selectedIndex >= 0 && snapshot.selectedIndex < count;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fontWeight = nvFontWeight(snapshot.fontWeight);
     final rawFamily = snapshot.textStyle.fontFamily;
     final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 
@@ -248,30 +338,13 @@ final class NvSegmentedControlFlutterOverlay
     } else {
       final segments = <ButtonSegment<int>>[
         for (var i = 0; i < count; i++)
-          ButtonSegment<int>(
-            value: i,
-            enabled: enabled && !snapshot.options[i].disabled,
-            label: Text(
-              snapshot.options[i].label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: snapshot.fontSize,
-                fontWeight: i == snapshot.selectedIndex
-                    ? nvFontWeight(math.max(snapshot.fontWeight, 600))
-                    : fontWeight,
-                fontFamily: fontFamily,
-              ),
-            ),
-          ),
+          _segment(i, snapshot.options[i].label, snapshot.fontSize, snapshot.fontWeight, fontFamily,
+              selected: i == snapshot.selectedIndex, enabled: enabled && !snapshot.options[i].disabled),
       ];
       final selectedSet = hasSelection ? <int>{snapshot.selectedIndex} : const <int>{};
-      final buttonStyle = ButtonStyle(
-        backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
-          if (states.contains(WidgetState.selected)) return nvColor(pillRgba);
-          return nvColor(trackRgba);
-        }),
-        foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
+      final buttonStyle = _buttonStyle(
+        background: (states) => states.contains(WidgetState.selected) ? nvColor(pillRgba) : nvColor(trackRgba),
+        foreground: (states) {
           final base = states.contains(WidgetState.selected)
               ? nvColor(selectedTextRgba)
               : nvColor(textRgba);
@@ -279,19 +352,10 @@ final class NvSegmentedControlFlutterOverlay
             return base.withValues(alpha: base.a * nvSegmentedControlDisabledOpacity);
           }
           return base;
-        }),
-        side: WidgetStatePropertyAll<BorderSide>(
-          BorderSide(color: nvColor(borderRgba), width: st.borderWidth),
-        ),
-        shape: WidgetStatePropertyAll<OutlinedBorder>(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(st.outerRadius)),
-        ),
-        padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
-          EdgeInsets.symmetric(horizontal: math.min(nvSegmentedControlSegmentPaddingX, 8.0)),
-        ),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
-        minimumSize: const WidgetStatePropertyAll<Size>(Size.zero),
+        },
+        border: nvColor(borderRgba),
+        borderWidth: st.borderWidth,
+        radius: st.outerRadius,
       );
 
       control = SegmentedButton<int>(

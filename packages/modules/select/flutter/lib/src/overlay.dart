@@ -111,6 +111,9 @@ final class NvSelectOverlaySnapshot extends NvOverlayNodeSnapshot {
 final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapshot> {
   const NvSelectFlutterOverlay();
 
+  /// The mounted trigger's natural sizes, shared by every overlay instance.
+  static final NvNativeLeafProbe _probe = NvNativeLeafProbe(defaultHeight: nvSelectDefaultHeight);
+
   @override
   Key64 get tableKey => SelectTable.key;
 
@@ -120,17 +123,80 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
   @override
   bool get hasLeafMeasurer => true;
 
+  /// Sizes the trigger to the real [DropdownButton] it mounts, laid out offscreen with every option
+  /// label (`sizing_labels`) and the placeholder while unselected, so the leaf gets the dropdown's
+  /// own dense height and the width of its widest label. Without a natural size it falls back to
+  /// the shared content measure at the last natural height.
   @override
   Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
     if (input.hasVisualChildren) return null;
-    // The trigger fits the widest of its option labels (`sizing_labels`).
-    final fontSize = input.hasExplicitFontSize && input.fontSize.isFinite && input.fontSize > 0.0
-        ? input.fontSize
-        : nvSelectFontSize;
-    final fontWeight = input.hasExplicitFontWeight && input.fontWeight > 0 ? input.fontWeight : 400;
+    final fontSize = _fontSizeOf(input);
+    final fontWeight = _fontWeightOf(input);
+    final labels = input.rowStr(SelectTable.sizingLabels);
+    final labelList = labels.isEmpty ? const <String>[] : labels.split('\n');
+    // The placeholder only shows (and so only sizes the trigger) without a valid selection.
+    final selected = input.rowBits(SelectTable.selectedIndex, fallback: 0xFFFFFFFF).toSigned(32);
+    final placeholder = selected >= 0 && selected < labelList.length ? '' : input.rowStr(SelectTable.placeholder);
+    final borderWidth = input.borderWidth.isFinite && input.borderWidth > 0.0 ? input.borderWidth : 1.0;
+    final sz = _probe.measure(
+      input,
+      key: (labels, placeholder, fontSize, fontWeight, borderWidth),
+      build: () => _probeTrigger(labelList, placeholder, fontSize, fontWeight, borderWidth),
+      minWidth: (_) => nvSelectMinWidth,
+      fallback: (minHeight) => _measureContent(input, textMeasurer, fontSize, fontWeight, minHeight),
+    );
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  static double _fontSizeOf(NvLeafMeasureInput input) =>
+      input.hasExplicitFontSize && input.fontSize.isFinite && input.fontSize > 0.0 ? input.fontSize : nvSelectFontSize;
+
+  static int _fontWeightOf(NvLeafMeasureInput input) =>
+      input.hasExplicitFontWeight && input.fontWeight > 0 ? input.fontWeight : 400;
+
+  /// The trigger [buildOverlay] mounts, shrink-wrapped to its widest label, for [measureLeaf].
+  static Widget _probeTrigger(
+      List<String> labels, String placeholder, double fontSize, int fontWeight, double borderWidth) {
+    const color = Color(0xFF000000);
+    final weight = _fontWeight(fontWeight);
+    return Localizations(
+      locale: const Locale('en'),
+      delegates: const <LocalizationsDelegate<dynamic>>[
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      child: Material(
+        type: MaterialType.transparency,
+        child: _triggerBox(
+          bg: color,
+          border: color,
+          radius: 0.0,
+          borderWidth: borderWidth,
+          child: DropdownButtonHideUnderline(
+            child: _dropdown(
+              value: null,
+              expanded: false,
+              items: <DropdownMenuItem<int>>[
+                for (var i = 0; i < labels.length; i++)
+                  DropdownMenuItem<int>(value: i, child: _label(labels[i], fontSize, weight, null, color)),
+              ],
+              hint: placeholder.isEmpty ? null : _label(placeholder, fontSize, weight, null, color),
+              disabledHint: null,
+              dropdownColor: null,
+              iconColor: color,
+              onChanged: null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Shared content measure: the widest label at [fontSize] / [fontWeight], at least [minHeight].
+  static NvLeafMeasureSize? _measureContent(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer,
+      double fontSize, int fontWeight, double minHeight) {
     final labels =
         nvLeafMeasureLines(textMeasurer, input.rowStr(SelectTable.sizingLabels), fontSize: fontSize, fontWeight: fontWeight);
-    // The placeholder only shows (and so only sizes the trigger) without a valid selection.
     final selected = input.rowBits(SelectTable.selectedIndex, fallback: 0xFFFFFFFF).toSigned(32);
     final placeholder = selected >= 0 && selected < labels.count
         ? const NvLeafLineWidths()
@@ -140,13 +206,64 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
     final paddingX = NvLeafMeasureInput.clampNonNeg(input.paddingX);
     final borderWidth = NvLeafMeasureInput.clampNonNeg(input.borderWidth);
     final insetY = NvLeafMeasureInput.clampNonNeg(input.paddingY) + borderWidth * 2.0;
-    final sz = input.measureClampedBox(
+    return input.measureClampedBox(
       nvSelectPreferredTriggerWidth(textW, paddingX: paddingX, borderWidth: borderWidth),
-      textH + insetY > nvSelectDefaultHeight ? textH + insetY : nvSelectDefaultHeight,
+      textH + insetY > minHeight ? textH + insetY : minHeight,
       minWidth: nvSelectMinWidth,
     );
-    return sz == null ? null : Size(sz.width, sz.height);
   }
+
+  /// One label line as the trigger and its menu show it.
+  static Text _label(String text, double fontSize, FontWeight weight, String? family, Color color) => Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: fontSize, fontWeight: weight, fontFamily: family, color: color),
+      );
+
+  /// The trigger's bordered box (policy horizontal padding) around [child].
+  static Widget _triggerBox({
+    required Color bg,
+    required Color border,
+    required double radius,
+    required double borderWidth,
+    required Widget child,
+  }) =>
+      Container(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: border, width: borderWidth),
+        ),
+        padding: EdgeInsets.symmetric(horizontal: nvSelectPaddingX),
+        alignment: AlignmentDirectional.centerStart,
+        child: child,
+      );
+
+  /// The dense Material dropdown the trigger mounts.
+  static DropdownButton<int> _dropdown({
+    required int? value,
+    required bool expanded,
+    required List<DropdownMenuItem<int>> items,
+    required Widget? hint,
+    required Widget? disabledHint,
+    required Color? dropdownColor,
+    required Color iconColor,
+    required ValueChanged<int?>? onChanged,
+  }) =>
+      DropdownButton<int>(
+        value: value,
+        hint: hint,
+        disabledHint: disabledHint,
+        isExpanded: expanded,
+        isDense: true,
+        dropdownColor: dropdownColor,
+        iconEnabledColor: iconColor,
+        iconDisabledColor: iconColor,
+        iconSize: nvSelectChevronSize + 4.0,
+        items: items,
+        onChanged: onChanged,
+      );
 
   @override
   NvSelectOverlaySnapshot? capture(
@@ -251,60 +368,34 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
         DropdownMenuItem<int>(
           value: i,
           enabled: !snapshot.options[i].disabled,
-          child: Text(
+          child: _label(
             snapshot.options[i].label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: snapshot.fontSize,
-              fontWeight: fontWeight,
-              fontFamily: fontFamily,
-              color: snapshot.options[i].disabled
-                  ? nvColor(textRgba).withValues(alpha: nvSelectDisabledOpacity)
-                  : nvColor(textRgba),
-            ),
+            snapshot.fontSize,
+            fontWeight,
+            fontFamily,
+            snapshot.options[i].disabled
+                ? nvColor(textRgba).withValues(alpha: nvSelectDisabledOpacity)
+                : nvColor(textRgba),
           ),
         ),
     ];
 
-    final hintWidget = Text(
-      snapshot.placeholder,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: snapshot.fontSize,
-        fontWeight: fontWeight,
-        fontFamily: fontFamily,
-        color: nvColor(placeholderRgba),
-      ),
-    );
+    final hintWidget = _label(snapshot.placeholder, snapshot.fontSize, fontWeight, fontFamily, nvColor(placeholderRgba));
     final selectedTextWidget = hasSelection
-        ? Text(
-            snapshot.options[snapshot.selectedIndex].label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: snapshot.fontSize,
-              fontWeight: fontWeight,
-              fontFamily: fontFamily,
-              color: nvColor(textRgba),
-            ),
-          )
+        ? _label(snapshot.options[snapshot.selectedIndex].label, snapshot.fontSize, fontWeight, fontFamily,
+            nvColor(textRgba))
         : hintWidget;
 
     final Widget triggerChild = hasMaterialLocalizations
         ? DropdownButtonHideUnderline(
-            child: DropdownButton<int>(
+            child: _dropdown(
               value: currentVal,
+              expanded: true,
+              items: items,
               hint: hintWidget,
               disabledHint: selectedTextWidget,
-              isExpanded: true,
-              isDense: true,
               dropdownColor: dropdownColor,
-              iconEnabledColor: nvColor(chevronRgba),
-              iconDisabledColor: nvColor(chevronRgba),
-              iconSize: nvSelectChevronSize + 4.0,
-              items: items,
+              iconColor: nvColor(chevronRgba),
               onChanged: (interactive && hasNavigator && snapshot.options.isNotEmpty)
                   ? (int? idx) {
                       if (idx == null ||
@@ -339,17 +430,11 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
 
     final dropdown = Directionality(
       textDirection: textDir,
-      child: Container(
-        decoration: BoxDecoration(
-          color: nvColor(bgRgba),
-          borderRadius: BorderRadius.circular(st.radius),
-          border: Border.all(
-            color: nvColor(borderRgba),
-            width: st.borderWidth,
-          ),
-        ),
-        padding: EdgeInsets.symmetric(horizontal: nvSelectPaddingX),
-        alignment: AlignmentDirectional.centerStart,
+      child: _triggerBox(
+        bg: nvColor(bgRgba),
+        border: nvColor(borderRgba),
+        radius: st.radius,
+        borderWidth: st.borderWidth,
         child: triggerChild,
       ),
     );

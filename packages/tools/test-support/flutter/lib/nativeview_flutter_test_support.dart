@@ -1,7 +1,8 @@
 /// Shared dev-only test helpers for Flutter backend, module, and pack tests: a fake
 /// [NvCanvasController], rasterization / PNG helpers (`rasterize`, `pixelAt`, `packRgba`,
-/// `makeSolidPngBytes`), and a re-export of the in-memory scene authoring API (`SceneBuilder`,
-/// `TableShape`, `InMemorySceneResources`) that showcase apps share with tests.
+/// `makeSolidPngBytes`), leaf measurer inputs (`leafMeasureInput`), and a re-export of the
+/// in-memory scene authoring API (`SceneBuilder`, `TableShape`, `InMemorySceneResources`) that
+/// showcase apps share with tests.
 library;
 
 import 'dart:convert';
@@ -27,6 +28,7 @@ export 'package:nativeview_flutter/web.dart'
         transformShape,
         typographyShape,
         visualShape;
+export 'src/leaf_input.dart';
 
 /// [NvSceneCanvasController] for Flutter overlay and painter widget tests: serves [payloads] as
 /// its resources and records every dispatched event.
