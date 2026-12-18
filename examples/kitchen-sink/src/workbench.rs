@@ -8,15 +8,16 @@ use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    AnchorPlacement, AriaRole, AriaTriState, CursorKind, FlexWrap, Interaction, Overflow,
+    AnchorPlacement, AriaRole, AriaTriState, CursorKind, FlexWrap, Overflow,
     TextTransform,
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, Layer, PlatformLook, Theme, ThemeMode};
-use nativeview_view::{component, table_fn, AnyView, AriaProps, Node, Show, Text, View};
+use nativeview_ui::{themed_icon, use_theme, Layer, PlatformLook, Theme, ThemeMode};
+use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::i18n_copy::copy;
-use crate::icons::{self, ks_icon};
+use crate::icons;
+use crate::sections;
 use crate::shell::AppHandle;
 use crate::state::{
     density_id, density_label, next_theme_mode, AccentPreset, DensityPreset, LocalePreset,
@@ -30,14 +31,6 @@ const WORKBENCH_LOOKS: [PlatformLook; 5] = [
     PlatformLook::Fluent,
     PlatformLook::Adwaita,
 ];
-
-fn focusable_mod() -> impl nativeview_view::Modifier + 'static {
-    table_fn(|tx, node| {
-        tx.edit::<Interaction>(node)
-            .focusable(true)
-            .tab_index(Some(0));
-    })
-}
 
 fn tri(on: bool) -> Option<AriaTriState> {
     Some(if on { AriaTriState::True } else { AriaTriState::False })
@@ -108,11 +101,11 @@ fn segment_btn(
         Node::new()
             .test_id(test_id)
             .aria(aria)
-            .with(focusable_mod())
+            .with(sections::focusable_mod())
             .style(move || segment_item_style(&use_theme(), selected()))
             .on_press(move |_| on_press())
             .child(icon_pic.map(|pic| {
-                ks_icon(pic, 13.0, move |t| {
+                themed_icon(pic, 13.0, move |t| {
                     if selected() { t.text.primary } else { t.text.secondary }
                 })
             }))
@@ -137,7 +130,7 @@ fn switch_row(
         Node::new()
             .test_id(test_id)
             .aria(AriaProps::new().role(AriaRole::Switch).label(aria_label).checked(move || tri(on())))
-            .with(focusable_mod())
+            .with(sections::focusable_mod())
             .style(move || {
                 let theme = use_theme();
                 let (hover, focus) = (theme.state.hover, theme.border.focus);
@@ -221,7 +214,7 @@ fn appearance_section(handle: AppHandle, pseudo: Memo<bool>) -> AnyView {
     let cycle_pill = Node::new()
         .test_id("ks-theme-toggle")
         .aria(AriaProps::new().role(AriaRole::Button).label("Cycle color theme"))
-        .with(focusable_mod())
+        .with(sections::focusable_mod())
         .style(move || {
             let theme = use_theme();
             let hover = theme.state.hover;
@@ -301,7 +294,7 @@ fn look_and_accent_sections(handle: AppHandle, pseudo: Memo<bool>) -> (AnyView, 
                             .label(format!("Accent {}", preset.label()))
                             .pressed(move || tri(selected())),
                     )
-                    .with(focusable_mod())
+                    .with(sections::focusable_mod())
                     .style(move || {
                         let theme = use_theme();
                         let on = selected();
@@ -322,7 +315,7 @@ fn look_and_accent_sections(handle: AppHandle, pseudo: Memo<bool>) -> (AnyView, 
                     })
                     .on_press(move |_| handle.update(|st| st.accent = preset))
                     .child(Show::new(selected, move || {
-                        ks_icon(icons::CHECK, 12.0, move |_| check_ink)
+                        themed_icon(icons::CHECK, 12.0, move |_| check_ink)
                     })),
             )
         })
@@ -443,7 +436,7 @@ fn locale_section(handle: AppHandle, pseudo: Memo<bool>) -> AnyView {
                     Node::new()
                         .test_id("ks-pseudo-toggle")
                         .aria(AriaProps::new().role(AriaRole::Button).pressed(move || tri(pseudo.get())))
-                        .with(focusable_mod())
+                        .with(sections::focusable_mod())
                         .style(move || {
                             let theme = use_theme();
                             let on = pseudo.get();
@@ -531,7 +524,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                 .label("Open workbench controls")
                 .expanded(move || tri(open.get())),
         )
-        .with(focusable_mod())
+        .with(sections::focusable_mod())
         .style(move || {
             let theme = use_theme();
             let is_open = open.get();
@@ -556,7 +549,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
             if is_open { st.z_index(Layer::Popover.z()) } else { st }
         })
         .on_press(move |_| open.set(!open.get()))
-        .child(ks_icon(icons::SLIDERS, 14.0, move |t| {
+        .child(themed_icon(icons::SLIDERS, 14.0, move |t| {
             if open.get() { t.text.primary } else { t.text.secondary }
         }))
         .child(

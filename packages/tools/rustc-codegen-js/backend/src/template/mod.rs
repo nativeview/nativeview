@@ -31,6 +31,7 @@ use std::fmt::Write as _;
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::TyCtxt;
 
+use crate::constant::abbreviated;
 use crate::cgu::CguCx;
 use crate::constant::read::{self, ConstVal};
 use crate::item::{ItemKind, JsItem, JsName, Linkage, SourceOrder};
@@ -303,19 +304,6 @@ fn parse_path(path: &str) -> Result<Vec<Step>, String> {
             )),
         })
         .collect()
-}
-
-/// A string as a one line header comment: escaped, and cut short if it is long.
-fn abbreviated(text: &str) -> String {
-    const LIMIT: usize = 48;
-    let mut end = LIMIT.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    match end == text.len() {
-        true => format!("{text:?}"),
-        false => format!("{:?}...", &text[..end]),
-    }
 }
 
 /// The local binding a dom-expressions runtime name is imported under.

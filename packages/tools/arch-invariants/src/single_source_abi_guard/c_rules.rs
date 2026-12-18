@@ -57,7 +57,7 @@ pub(super) fn scan_c_offsetof_asserts_tokens(
                     && tokens.is(k + 1, "(")
             });
             if has_offsetof {
-                let start_line = line_number_at(text, tokens.toks[i].offset as usize);
+                let start_line = crate::line_of_offset(text, tokens.toks[i].offset as usize);
                 violations.push(Violation::new(
                     rel,
                     start_line,
@@ -203,12 +203,12 @@ pub(super) fn extract_header_nv_definitions_tokens(
             && is_nv_type_name(name)
             && seen.insert(name.to_owned())
         {
-            out.push((name.to_owned(), line_number_at(text, off)));
+            out.push((name.to_owned(), crate::line_of_offset(text, off)));
         }
         if is_typedef && let Some(close_idx) = tokens.partner(brace_idx) {
             for (alias, off) in extract_typedef_value_aliases(tokens, close_idx + 1) {
                 if is_nv_type_name(alias) && seen.insert(alias.to_owned()) {
-                    out.push((alias.to_owned(), line_number_at(text, off)));
+                    out.push((alias.to_owned(), crate::line_of_offset(text, off)));
                 }
             }
         }
@@ -285,11 +285,4 @@ fn extract_typedef_value_aliases<'a>(tokens: &Tokens<'a>, start: usize) -> Vec<(
         i += 1;
     }
     aliases
-}
-
-fn line_number_at(text: &str, byte_offset: usize) -> usize {
-    1 + text.as_bytes()[..byte_offset.min(text.len())]
-        .iter()
-        .filter(|&&b| b == b'\n')
-        .count()
 }

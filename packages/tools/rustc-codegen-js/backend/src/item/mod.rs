@@ -373,7 +373,7 @@ impl ItemMap {
 }
 
 /// The index of `value` in `list`, appending it if it is not there yet.
-fn intern(list: &mut Vec<String>, value: &str) -> u32 {
+pub(crate) fn intern(list: &mut Vec<String>, value: &str) -> u32 {
     match list.iter().position(|entry| entry == value) {
         Some(index) => index as u32,
         None => {

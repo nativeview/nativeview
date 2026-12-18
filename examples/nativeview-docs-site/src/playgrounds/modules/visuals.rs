@@ -260,7 +260,7 @@ pub fn ModuleSvgDemo() -> impl View {
         ))
         .demo(preview_box)
         .stat(DemoStat::new("pg-mod-svg-readout", "Rendered", move || {
-            format!("{} · {} · {}px", icon.get().label(), super::format_hex(tint.get().color()), size_px.get())
+            format!("{} · {} · {}px", icon.get().label(), tint.get().color().hex_rgb(), size_px.get())
         }))
         .build()
 }

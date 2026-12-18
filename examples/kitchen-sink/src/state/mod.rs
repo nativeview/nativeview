@@ -22,9 +22,9 @@ pub use codec::{
 pub use nativeview_ui::ThemeMode;
 pub use presets::{
     density_id, density_label, next_density, next_theme_mode, parse_theme_mode, AccentPreset,
-    ChromeMode, DensityPreset, GalleryGroup, GallerySection, LocalePreset, SpringPreset,
-    TextScalePreset,
+    ChromeMode, DensityPreset, GalleryGroup, GallerySection, LocalePreset, TextScalePreset,
 };
+pub use nativeview_motion::SpringPreset;
 
 /// The gallery's showcase date (default selection, calendar "today", and fallback for
 /// date-dependent readouts).

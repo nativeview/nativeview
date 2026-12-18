@@ -6211,6 +6211,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-cargo",
+ "nativeview-codec",
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "png",
@@ -7244,6 +7245,7 @@ dependencies = [
 name = "nativeview-progress-schema"
 version = "0.1.0"
 dependencies = [
+ "nativeview-codec",
  "nativeview-workspace-hack",
  "serde",
  "serde_json",
@@ -9257,6 +9259,7 @@ dependencies = [
  "brotli",
  "brotli-decompressor",
  "flate2",
+ "nativeview-abi",
  "nativeview-hash",
  "nativeview-web-delivery",
  "nativeview-workspace-hack",

@@ -104,31 +104,12 @@ fn checkbox_label(state: CheckboxState) -> &'static str {
     }
 }
 
-fn next_checkbox_state(state: CheckboxState) -> CheckboxState {
-    match state {
-        CheckboxState::Indeterminate => CheckboxState::Checked,
-        CheckboxState::Checked => CheckboxState::Unchecked,
-        CheckboxState::Unchecked => CheckboxState::Indeterminate,
-    }
-}
-
-fn format_date(date: Option<CalendarDate>) -> String {
-    match date {
-        Some(d) => format!("{:04}-{:02}-{:02}", d.year, d.month, d.day),
-        None => "none".to_owned(),
-    }
-}
-
 fn format_time(time: Option<CalendarTime>, use_24h: bool) -> String {
     let mode = if use_24h { "24h" } else { "12h" };
     match time {
         Some(t) => format!("{:02}:{:02} ({mode})", t.hour, t.minute),
         None => format!("none ({mode})"),
     }
-}
-
-fn format_hex(c: ColorRgba) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
 fn section_heading(title: &'static str) -> impl View {
@@ -378,7 +359,7 @@ pub fn NativeControlsDemo() -> impl View {
                 disabled: disabled_all,
                 label: "Tri-state selection (click to cycle)",
                 presentation: PresentationPolicy::NATIVE,
-                on_change: move |_: bool| checkbox_state.set(next_checkbox_state(checkbox_state.peek())),
+                on_change: move |_: bool| checkbox_state.set(checkbox_state.peek().cycle_tri_state()),
             )
         }),
     );
@@ -529,7 +510,7 @@ pub fn NativeControlsDemo() -> impl View {
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-date-readout",
-                label: move || format_date(picked_date.get()),
+                label: move || picked_date.get().map_or_else(|| "none".to_owned(), |d| d.to_string()),
                 variant: BadgeVariant::Neutral,
             )
         }),
@@ -582,7 +563,7 @@ pub fn NativeControlsDemo() -> impl View {
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-color-readout",
-                label: move || format!("{} · {} commits", format_hex(picked_color.get()), color_commits.get()),
+                label: move || format!("{} · {} commits", picked_color.get().hex_rgb(), color_commits.get()),
                 variant: BadgeVariant::Neutral,
             )
         }),
@@ -600,7 +581,7 @@ pub fn NativeControlsDemo() -> impl View {
                     },
                     nv_style: TypedStyle::new().flex_shrink(0.0),
                 )
-                Text(move || format!("Selected: {}", format_hex(picked_color.get())), style: label_text_style)
+                Text(move || format!("Selected: {}", picked_color.get().hex_rgb()), style: label_text_style)
             }
         }),
     );

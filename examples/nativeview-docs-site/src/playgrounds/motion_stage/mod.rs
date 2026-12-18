@@ -20,7 +20,7 @@ use nativeview_motion::value::{
 };
 use nativeview_motion::{
     MotionPreference, MotionValue, MotionValues, ReducedMotionSharedMode, SharedElementConfig,
-    SharedLayer, SpringSpec,
+    SharedLayer, SpringPreset, SpringSpec,
 };
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
 use nativeview_store::Rgba;
@@ -31,7 +31,7 @@ use nativeview_ui::{Accent, NativeSlider, Orientation, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
 use adaptive::{MotionChapter, apply_motion_command, chapter_bar};
-pub(crate) use curve::{CURVE_H, SpringPreset, build_response_curve_svg, format_readout};
+pub(crate) use curve::{CURVE_H, build_response_curve_svg, format_readout};
 use curve::DETENTS;
 use flip::flip_section;
 use rail::spring_rail;
@@ -44,7 +44,7 @@ const EMERALD: ColorRgba = Accent::EMERALD.srgb();
 pub const MODULE_MOTION_SOURCE: &str = r#"use nativeview_motion::projection::LayoutGroup;
 use nativeview_motion::value::{use_motion_value, use_spring, with_spring};
 use nativeview_motion::{
-    DecaySpec, DragAxis, DragConfig, NodeMotionExt, RubberBandSpec, SpringSpec,
+    DecaySpec, DragAxis, DragConfig, NodeMotionExt, RubberBandSpec, SpringPreset, SpringSpec,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_view::{component, ForKeyed, Node, View};
@@ -171,7 +171,7 @@ fn preset_tab_bar(
         .into_iter()
         .map(|choice| {
             let is_active = move || {
-                SpringPreset::from_params(
+                SpringPreset::matching(
                     stiffness.get() as f32,
                     damping.get() as f32,
                     mass.get() as f32,
@@ -361,7 +361,7 @@ pub fn MotionStageDemo() -> impl View {
         SpringSpec::new(stiffness.get() as f32, damping.get() as f32, mass.get() as f32)
     };
     let current_preset = move || {
-        SpringPreset::from_params(stiffness.get() as f32, damping.get() as f32, mass.get() as f32)
+        SpringPreset::matching(stiffness.get() as f32, damping.get() as f32, mass.get() as f32)
     };
 
     let puck_x = use_motion_value(0.0);

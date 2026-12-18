@@ -7,7 +7,7 @@ use std::path::Path;
 
 use nativeview_progress_schema::{
     LeafStatus, Level, ModuleCategory, ModuleEntry, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH,
-    ProgressDisposition, ProgressDoc, extract_interface_id, format_history_jsonl,
+    ProgressDisposition, ProgressDoc, extract_interface_id, format_history_jsonl, is_ident_byte,
     parse_history_jsonl, parse_progress_json,
 };
 
@@ -202,10 +202,6 @@ fn strip_kotlin_line_comment(line: &str) -> &str {
         }
     }
     line
-}
-
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 fn find_word_bounded(haystack: &str, needle: &str) -> Option<usize> {

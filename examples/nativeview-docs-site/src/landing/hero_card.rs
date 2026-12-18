@@ -4,7 +4,7 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_docs::{DocsState, syntax_color, use_docs_state};
 use nativeview_mdx::highlight_code;
 use nativeview_motion::value::{use_motion_value, with_spring};
-use nativeview_motion::{NodeMotionExt, SpringSpec};
+use nativeview_motion::{NodeMotionExt, SpringPreset, SpringSpec};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_svg::Svg;
@@ -13,7 +13,7 @@ use nativeview_ui::{NativeSlider, Orientation, use_theme, with_pressable_states,
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component, table_effect};
 
 use crate::playgrounds::motion_stage::{
-    CURVE_H, SpringPreset, build_response_curve_svg, format_readout,
+    CURVE_H, build_response_curve_svg, format_readout,
 };
 
 const HERO_RUST_SAMPLE: &str = r#"#[component]
@@ -36,12 +36,8 @@ const PRESETS: [(&str, &str, SpringPreset); 3] = [
 ];
 
 fn matched_preset(spec: SpringSpec) -> Option<SpringPreset> {
-    PRESETS.into_iter().map(|(_, _, p)| p).find(|p| {
-        let s = p.spec();
-        (s.stiffness - spec.stiffness).abs() < 0.5
-            && (s.damping - spec.damping).abs() < 0.25
-            && (s.mass - spec.mass).abs() < 0.04
-    })
+    SpringPreset::matching(spec.stiffness, spec.damping, spec.mass)
+        .filter(|p| PRESETS.iter().any(|(_, _, q)| q == p))
 }
 
 fn render_code_panel(state: DocsState) -> AnyView {

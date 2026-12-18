@@ -8,6 +8,7 @@ description = "Renderer-agnostic golden pixel diffing over RGBA views, checked-i
 
 [dependencies]
 nativeview-cargo = { workspace = true }
+nativeview-codec = { workspace = true }
 png = "0.18"
 
 [dev-dependencies]

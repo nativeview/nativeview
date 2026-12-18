@@ -110,10 +110,9 @@ impl StudioStyle {
             .map_or_else(TypedStyle::new, |x| TypedStyle::new().border(1.0, x.row))
     }
 
-    /// X-Ray border overlay for interactive controls (empty `TypedStyle` when X-Ray is off).
+    /// X-Ray border overlay for interactive controls: the row outline (empty when X-Ray is off).
     pub fn xray_control(&self) -> TypedStyle {
-        self.xray
-            .map_or_else(TypedStyle::new, |x| TypedStyle::new().border(1.0, x.row))
+        self.xray_row()
     }
 
     /// Inner rows and header strips outline (used by custom tone badges in X-Ray mode).

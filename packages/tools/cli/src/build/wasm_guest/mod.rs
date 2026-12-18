@@ -180,15 +180,7 @@ pub(crate) fn validate_lib_name(lib_name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Prefixes relative paths starting with `-` with `./` so external CLI tools (`wasm-opt`, `brotli`)
-/// never misinterpret them as option flags.
-pub(crate) fn safe_cli_path(path: &Path) -> PathBuf {
-    if path.is_relative() && path.as_os_str().as_encoded_bytes().starts_with(b"-") {
-        Path::new(".").join(path)
-    } else {
-        path.to_path_buf()
-    }
-}
+pub(crate) use nativeview_web_pack::wasm_opt::safe_cli_path;
 
 fn next_temp_path(out_dir: &Path, stem: &str) -> PathBuf {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);

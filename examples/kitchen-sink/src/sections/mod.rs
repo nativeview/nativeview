@@ -26,6 +26,7 @@ pub mod virtualization;
 
 use nativeview_abi::Dimension;
 use nativeview_style::TypedStyle;
+use nativeview_tables::tables::Interaction;
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator, Theme};
 use nativeview_view::{
@@ -107,6 +108,13 @@ pub(crate) fn tv_data_attrs_reactive(
 /// `nativeview-tv-web` preserves per-shelf focus memory when moving across rails and rows.
 pub(crate) fn tv_focus_group(name: &'static str) -> impl Modifier + 'static {
     tv_data_attrs(vec![("data-nv-focus-group", name.to_owned())])
+}
+
+/// Makes a custom chrome control keyboard-focusable in document tab order.
+pub(crate) fn focusable_mod() -> impl Modifier + 'static {
+    table_fn(|tx, node| {
+        tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0));
+    })
 }
 
 /// Clean Kitchen Sink v2 section header: display title, concise subtitle, and a single bottom

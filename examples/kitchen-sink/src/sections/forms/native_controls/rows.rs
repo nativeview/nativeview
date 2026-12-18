@@ -39,10 +39,6 @@ pub(super) const COLOR_PRESETS: &[(&str, &str, ColorRgba)] = &[
     ("rose", "Rose", Theme::LIGHT.status.danger.text),
 ];
 
-pub(super) fn format_color_hex(c: ColorRgba) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-}
-
 fn next_enabled_segment(cur: usize, key: &str, is_rtl: bool) -> Option<usize> {
     let len = RANGE_SEGMENTS.len();
     let step: isize = match key {
@@ -309,7 +305,7 @@ pub(super) fn ColorPickerRow(
         })
         .child(view! {
             Text(
-                move || format_color_hex(color.get()),
+                move || color.get().hex_rgb().to_string(),
                 test_id: "ks-styled-color-hex",
                 style: ui_bold_style,
             )
@@ -356,7 +352,7 @@ pub(super) fn ColorPickerRow(
     view! {
         ComparisonRow(
             title: move || copy("9. ColorPicker (NativeColorPicker vs. Styled Swatches)", pseudo.get()),
-            detail: move || format!("{} · commits={}", format_color_hex(color.get()), commits.get()),
+            detail: move || format!("{} · commits={}", color.get().hex_rgb(), commits.get()),
             pseudo: pseudo,
             native_col: AnyView::new(view! {
                 Node(
@@ -380,7 +376,7 @@ pub(super) fn ColorPickerRow(
                         nv_style: TypedStyle::new().flex_shrink(0.0),
                     )
                     Text(
-                        move || format_color_hex(color.get()),
+                        move || color.get().hex_rgb().to_string(),
                         test_id: "ks-native-color-hex",
                         style: ui_text_style,
                     )

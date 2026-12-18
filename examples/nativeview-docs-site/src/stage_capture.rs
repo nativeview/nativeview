@@ -65,21 +65,10 @@ impl StageDemoKind {
     }
 }
 
-fn parse_color_scheme(raw: &str) -> Option<ColorScheme> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("dark") {
-        Some(ColorScheme::Dark)
-    } else if s.eq_ignore_ascii_case("light") {
-        Some(ColorScheme::Light)
-    } else {
-        None
-    }
-}
-
 fn theme_override_from_env() -> Option<ColorScheme> {
     std::env::var("NV_COLOR_SCHEME")
         .ok()
-        .and_then(|v| parse_color_scheme(&v))
+        .and_then(|v| ColorScheme::parse(&v))
 }
 
 fn resolve_stage_theme(
@@ -276,7 +265,7 @@ impl NvApp for StageCaptureApp {
                     self.theme_override = None;
                     needs_rebuild = true;
                 }
-            } else if let Some(scheme) = parse_color_scheme(trimmed) {
+            } else if let Some(scheme) = ColorScheme::parse(trimmed) {
                 recognized = true;
                 if self.theme_override != Some(scheme) {
                     self.theme_override = Some(scheme);

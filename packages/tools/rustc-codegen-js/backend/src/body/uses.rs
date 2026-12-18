@@ -203,11 +203,7 @@ impl<'tcx> Collector<'tcx> {
     where
         T: TypeFoldable<TyCtxt<'tcx>> + Copy,
     {
-        self.instance.instantiate_mir_and_normalize_erasing_regions(
-            self.tcx,
-            typing_env(),
-            ty::EarlyBinder::bind(self.tcx, value),
-        )
+        crate::base::monomorphize(self.tcx, self.instance, value)
     }
 
     /// Whether a place still names its local: every projection on it produces no JavaScript at

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::source_lexer::{strip, Lang, Strip};
+use crate::is_ident_char;
 
 /// How one language spells a `(name, value)` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,17 +62,13 @@ pub fn block<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
     None
 }
 
-fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// `(identifier, rest)` when `s` starts with an identifier.
 fn ident(s: &str) -> Option<(&str, &str)> {
     let first = s.chars().next()?;
     if !(first.is_ascii_alphabetic() || first == '_') {
         return None;
     }
-    let end = s.find(|c: char| !is_ident(c)).unwrap_or(s.len());
+    let end = s.find(|c: char| !is_ident_char(c)).unwrap_or(s.len());
     Some((&s[..end], &s[end..]))
 }
 
@@ -88,7 +85,7 @@ fn integer(s: &str) -> Option<(i64, &str)> {
     }
     let value: i64 = digits[..end].parse().ok()?;
     let rest = digits[end..].strip_prefix('u').unwrap_or(&digits[end..]);
-    if rest.starts_with(is_ident) {
+    if rest.starts_with(is_ident_char) {
         return None;
     }
     Some((if neg { -value } else { value }, rest))
@@ -120,7 +117,7 @@ pub fn declarations(body: &str, syntax: Syntax) -> Vec<(String, i64)> {
     let mut i = 0;
     while i < body.len() {
         let at = &body[i..];
-        let starts_token = body[..i].chars().next_back().is_none_or(|c| !is_ident(c));
+        let starts_token = body[..i].chars().next_back().is_none_or(|c| !is_ident_char(c));
         if let (true, Some((name, rest))) = (starts_token, ident(at)) {
             let parsed = rest.trim_start().strip_prefix(open).and_then(|r| {
                 if open == "=" && r.starts_with('=') {
@@ -194,7 +191,7 @@ pub fn declared_values(text: &str, name: &str) -> Vec<i64> {
     for (at, _) in text.match_indices(name) {
         let before = text[..at].chars().next_back();
         let rest = &text[at + name.len()..];
-        if before.is_some_and(is_ident) || rest.starts_with(is_ident) {
+        if before.is_some_and(is_ident_char) || rest.starts_with(is_ident_char) {
             continue;
         }
         let define = text[..at].trim_end().ends_with("#define");
@@ -228,7 +225,7 @@ pub fn forbidden_identifiers(body: &str, forbidden: &[&str]) -> Vec<String> {
     let mut i = 0;
     while i < code.len() {
         let at = &code[i..];
-        let boundary = code[..i].chars().next_back().is_none_or(|c| !is_ident(c));
+        let boundary = code[..i].chars().next_back().is_none_or(|c| !is_ident_char(c));
         if let (true, Some((name, _))) = (boundary, ident(at)) {
             if forbidden.contains(&name) && !found.iter().any(|f| f == name) {
                 found.push(name.to_owned());

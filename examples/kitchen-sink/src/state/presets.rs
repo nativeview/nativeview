@@ -3,7 +3,6 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_i18n::{Currency, LocaleId};
-use nativeview_motion::SpringSpec;
 use nativeview_tables::LayoutDirection;
 use nativeview_ui::{Accent, ThemeMode, UiDensity};
 
@@ -460,49 +459,6 @@ impl TextScalePreset {
             Self::Scale150 => 1.5,
             Self::Scale200 => 2.0,
             Self::Scale300 => 3.0,
-        }
-    }
-}
-
-/// Interactive `SpringSpec` preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
-#[repr(u8)]
-pub enum SpringPreset {
-    #[default]
-    Snappy = 0,
-    Gentle = 1,
-    Bouncy = 2,
-    Stiff = 3,
-}
-
-impl SpringPreset {
-    #[inline]
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Snappy => "snappy",
-            Self::Gentle => "gentle",
-            Self::Bouncy => "bouncy",
-            Self::Stiff => "stiff",
-        }
-    }
-
-    #[inline]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Snappy => "Snappy",
-            Self::Gentle => "Gentle",
-            Self::Bouncy => "Bouncy",
-            Self::Stiff => "Stiff",
-        }
-    }
-
-    #[inline]
-    pub const fn spec(self) -> SpringSpec {
-        match self {
-            Self::Snappy => SpringSpec::snappy(),
-            Self::Gentle => SpringSpec::gentle(),
-            Self::Bouncy => SpringSpec::bouncy(),
-            Self::Stiff => SpringSpec::stiff(),
         }
     }
 }

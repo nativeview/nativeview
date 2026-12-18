@@ -8,7 +8,7 @@ use nativeview_docs::{DemoPanel, DemoStat, demo_action, demo_choice};
 use nativeview_ui::{Accent, NativeColorPicker, NativeDatePicker, NativeTimePicker, use_theme};
 use nativeview_view::{View, component, view};
 
-use super::super::{format_hex, row_wrap_style};
+use super::super::row_wrap_style;
 
 const INITIAL_COLOR: ColorRgba = Accent::BLUE.srgb();
 const INITIAL_DATE: CalendarDate = CalendarDate {
@@ -41,13 +41,6 @@ const MAX_TIME: CalendarTime = CalendarTime {
     minute: 0,
     second: 0,
 };
-
-fn format_date(date: Option<CalendarDate>) -> String {
-    match date {
-        Some(d) => format!("{:04}-{:02}-{:02}", d.year, d.month, d.day),
-        None => "none".to_owned(),
-    }
-}
 
 fn format_time(time: Option<CalendarTime>, use_24h: bool) -> String {
     match time {
@@ -120,7 +113,7 @@ pub fn ModuleColorPickerDemo() -> impl View {
         .control(demo_action("pg-mod-color-emerald", "Emerald", move || color.set(Accent::EMERALD.srgb())))
         .control(demo_action("pg-mod-color-rose", "Rose", move || color.set(Accent::ROSE.srgb())))
         .demo(picker)
-        .stat(DemoStat::new("pg-mod-color-readout", "Hex", move || format_hex(color.get())))
+        .stat(DemoStat::new("pg-mod-color-readout", "Hex", move || color.get().hex_rgb().to_string()))
         .stat(DemoStat::new("pg-mod-color-rgb", "RGB", move || {
             let c = color.get();
             format!("{}, {}, {}", c.r, c.g, c.b)
@@ -170,7 +163,7 @@ pub fn ModuleDatePickerDemo() -> impl View {
         .control(demo_action("pg-mod-date-q1", "Q1 end", move || date.set(Some(CalendarDate { year: 2026, month: 3, day: 31 }))))
         .control(demo_action("pg-mod-date-clear", "Clear", move || date.set(None)))
         .demo(picker)
-        .stat(DemoStat::new("pg-mod-date-readout", "ISO-8601", move || format_date(date.get())))
+        .stat(DemoStat::new("pg-mod-date-readout", "ISO-8601", move || date.get().map_or_else(|| "none".to_owned(), |d| d.to_string())))
         .stat(DemoStat::new("pg-mod-date-range", "Range", || "2026-01-01 – 2026-12-31".to_owned()))
         .build()
 }

@@ -13,7 +13,7 @@ use nativeview_reactive::{
     StoredValue,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Interaction, Overflow, Scroll};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, Scroll};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_is_apple_platform, use_shortcut, use_theme, Button, ButtonSize, ButtonVariant,
@@ -21,7 +21,7 @@ use nativeview_ui::{
     Separator, Sheet, SheetSide, ShortcutProvider, ShortcutSpec, ThemeProvider, ToastProvider,
 };
 use nativeview_view::{
-    component, table_effect, table_fn, view, AriaProps, ScrollProps, Show, TraitScope, View,
+    component, table_effect, view, AriaProps, ScrollProps, Show, TraitScope, View,
 };
 
 use crate::i18n_copy::copy;
@@ -314,11 +314,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                             Node(
                                 debug_id: format!("ks-mobile-tab-{}", sec.id()),
                                 test_id: format!("ks-mobile-tab-{}", sec.id()),
-                                with: table_fn(|tx, node| {
-                                    tx.edit::<Interaction>(node)
-                                        .focusable(true)
-                                        .tab_index(Some(0));
-                                }),
+                                with: sections::focusable_mod(),
                                 aria: AriaProps::new().role(AriaRole::Button),
                                 style: move || {
                                     let theme = use_theme();

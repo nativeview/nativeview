@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::line_at;
 use crate::source_lexer::{lex_spans, strip, Lang, SpanKind, Strip};
+pub(super) use crate::line_of_offset;
 
 /// One cross-layer dependency or path reference extracted from a manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,10 +54,6 @@ pub fn normalize_rel_path(base_dir: &str, raw: &str) -> Option<String> {
 
 pub(super) fn manifest_dir(rel: &str) -> &str {
     rel.rsplit_once('/').map_or("", |(d, _)| d)
-}
-
-pub(super) fn line_of_offset(text: &str, offset: usize) -> usize {
-    text[..offset.min(text.len())].bytes().filter(|&b| b == b'\n').count() + 1
 }
 
 /// Canonicalizes a path pointing into `hosts/<dir>` (or bare `hosts`) or `packages/modules/<cap>`.

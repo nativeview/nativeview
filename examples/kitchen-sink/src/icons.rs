@@ -1,11 +1,7 @@
 //! Compile-time Lucide SVG icons for Kitchen Sink v2 shell chrome and section navigation.
 
-use nativeview_abi::ColorRgba;
-use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
 use nativeview_svg_macros::svg_picture;
-use nativeview_ui::{use_theme, Icon, IconSize, IconSource, Theme};
-use nativeview_view::View;
 
 use crate::state::GallerySection;
 
@@ -37,21 +33,4 @@ pub const fn section_icon(section: GallerySection) -> SvgPicture {
         GallerySection::Vector => PENCIL,
         GallerySection::Markdown => FILE_TEXT,
     }
-}
-
-/// Decorative Lucide vector icon tinted reactively from the active [`Theme`].
-pub fn ks_icon(
-    picture: SvgPicture,
-    px: f32,
-    color: impl Fn(&Theme) -> ColorRgba + 'static,
-) -> impl View {
-    Icon::new(IconSource::Picture {
-        picture,
-        mirror_rtl: false,
-    })
-    .size(IconSize::Px(px))
-    .nv_style(move || {
-        let theme = use_theme();
-        Some(TypedStyle::new().color(color(&theme)).flex_shrink(0.0))
-    })
 }

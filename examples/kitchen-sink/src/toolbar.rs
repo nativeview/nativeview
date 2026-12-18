@@ -6,13 +6,13 @@ use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_interop::traits::{use_trait, SafeAreaInsets};
 use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, Interaction};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, Input, Layer};
-use nativeview_view::{component, table_fn, view, AriaProps, View};
+use nativeview_ui::{themed_icon, use_theme, Input, Layer};
+use nativeview_view::{component, view, AriaProps, View};
 
 use crate::i18n_copy::copy;
-use crate::icons::{self, ks_icon};
+use crate::icons;
 use crate::sections;
 use crate::shell::AppHandle;
 use crate::workbench::KitchenSinkWorkbench;
@@ -42,14 +42,6 @@ fn icon_btn_style(active: bool) -> TypedStyle {
         .duration_ms(u32::from(theme.motion.fast_ms))
         .on_hover_with(|p| p.bg(hover))
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-1.0))
-}
-
-fn focusable_mod() -> impl nativeview_view::Modifier + 'static {
-    table_fn(|tx, node| {
-        tx.edit::<Interaction>(node)
-            .focusable(true)
-            .tab_index(Some(0));
-    })
 }
 
 #[component]
@@ -114,7 +106,7 @@ pub(crate) fn KitchenSinkToolbar(
                                 AriaTriState::False
                             })
                         }),
-                    with: focusable_mod(),
+                    with: sections::focusable_mod(),
                     style: move || icon_btn_style(handle.mobile_drawer_open.get()),
                     on_press: move |_| {
                         handle
@@ -122,7 +114,7 @@ pub(crate) fn KitchenSinkToolbar(
                             .set(!handle.mobile_drawer_open.peek());
                     },
                 ) {
-                    {ks_icon(icons::MENU, 16.0, |t| t.text.primary)}
+                    {themed_icon(icons::MENU, 16.0, |t| t.text.primary)}
                 }
 
                 // App mark + title
@@ -179,7 +171,7 @@ pub(crate) fn KitchenSinkToolbar(
                                 AriaTriState::True
                             })
                         }),
-                    with: focusable_mod(),
+                    with: sections::focusable_mod(),
                     style: move || icon_btn_style(!handle.sidebar_collapsed.get()),
                     on_press: move |_| {
                         handle
@@ -187,7 +179,7 @@ pub(crate) fn KitchenSinkToolbar(
                             .set(!handle.sidebar_collapsed.peek());
                     },
                 ) {
-                    {ks_icon(icons::PANEL_LEFT, 15.0, move |t| {
+                    {themed_icon(icons::PANEL_LEFT, 15.0, move |t| {
                         if handle.sidebar_collapsed.get() {
                             t.text.secondary
                         } else {
@@ -228,7 +220,7 @@ pub(crate) fn KitchenSinkToolbar(
                         },
                     )
                     Node(class: "flex-row items-center shrink-0") {
-                        {ks_icon(icons::CHEVRON_RIGHT, 12.0, |t| t.text.tertiary)}
+                        {themed_icon(icons::CHEVRON_RIGHT, 12.0, |t| t.text.tertiary)}
                     }
                     Text(
                         move || {

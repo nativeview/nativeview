@@ -11,7 +11,7 @@ use nativeview_ui::primitives::context_menu::{
     use_context_menu_presentation,
 };
 use nativeview_ui::{
-    Button, ButtonSize, ButtonVariant, PresentationMode, PresentationPolicy, use_theme,
+    Button, ButtonSize, ButtonVariant, PresentationMode, PresentationPresetKey, use_theme,
 };
 use nativeview_view::{AnyView, ChildrenFn, Node, Text, View, component};
 
@@ -74,31 +74,12 @@ pub fn ContextMenuDemo() -> impl View {
         .build()
 }"#;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PolicyChoice {
-    Custom,
-    Adaptive,
-    NativePopup,
-    Native,
-}
-
-impl PolicyChoice {
-    const OPTIONS: [(Self, &'static str, &'static str); 4] = [
-        (Self::Custom, "custom", "Custom"),
-        (Self::Adaptive, "adaptive", "Adaptive"),
-        (Self::NativePopup, "native-popup", "Native popup"),
-        (Self::Native, "native", "Native"),
-    ];
-
-    const fn to_policy(self) -> PresentationPolicy {
-        match self {
-            Self::Custom => PresentationPolicy::CUSTOM,
-            Self::Adaptive => PresentationPolicy::ADAPTIVE,
-            Self::NativePopup => PresentationPolicy::NATIVE_POPUP,
-            Self::Native => PresentationPolicy::NATIVE,
-        }
-    }
-}
+const POLICY_OPTIONS: [(PresentationPresetKey, &str, &str); 4] = [
+    (PresentationPresetKey::Custom, "custom", "Custom"),
+    (PresentationPresetKey::Adaptive, "adaptive", "Adaptive"),
+    (PresentationPresetKey::NativePopup, "native-popup", "Native popup"),
+    (PresentationPresetKey::Native, "native", "Native"),
+];
 
 /// What the chosen policy resolved to on this host (the toolbar shows the request).
 const fn mode_label(mode: PresentationMode) -> &'static str {
@@ -117,7 +98,7 @@ fn ResolvedModeProbe(out: LocalSignal<&'static str>) -> impl View {
 
 #[component]
 pub fn ModuleContextMenuDemo() -> impl View {
-    let policy_choice = LocalSignal::new(PolicyChoice::Custom);
+    let policy_choice = LocalSignal::new(PresentationPresetKey::Custom);
     let resolved = LocalSignal::new(mode_label(PresentationMode::Custom));
     let open = LocalSignal::new(false);
     let pinned = LocalSignal::new(true);
@@ -313,7 +294,7 @@ pub fn ModuleContextMenuDemo() -> impl View {
         .control(demo_choice(
             "pg-cm-policy",
             "Presentation policy",
-            &PolicyChoice::OPTIONS,
+            &POLICY_OPTIONS,
             move || policy_choice.get(),
             move |choice| {
                 open.set(false);

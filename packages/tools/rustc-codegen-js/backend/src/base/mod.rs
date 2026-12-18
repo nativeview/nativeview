@@ -230,11 +230,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     where
         T: TypeFoldable<TyCtxt<'tcx>> + Copy,
     {
-        self.instance.instantiate_mir_and_normalize_erasing_regions(
-            self.tcx,
-            typing_env(),
-            ty::EarlyBinder::bind(self.tcx, value),
-        )
+        monomorphize(self.tcx, self.instance, value)
     }
 
     /// The span lowering is currently at.
@@ -339,4 +335,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
     }
 
+}
+
+/// Substitutes `instance`'s generic arguments into `value`, read off its MIR body.
+pub(crate) fn monomorphize<'tcx, T>(tcx: TyCtxt<'tcx>, instance: Instance<'tcx>, value: T) -> T
+where
+    T: TypeFoldable<TyCtxt<'tcx>> + Copy,
+{
+    instance.instantiate_mir_and_normalize_erasing_regions(tcx, typing_env(), ty::EarlyBinder::bind(tcx, value))
 }

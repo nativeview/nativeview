@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use rustc_session::Session;
 
-use crate::item::LinkItem;
+use crate::item::{intern, LinkItem};
 
 /// The stand-in source for generated glue: mapped so that no line is unattributed, and named in
 /// `ignoreList` so that a debugger steps over it.
@@ -128,17 +128,6 @@ pub(crate) fn build(
     write_json_string(&mut json, &mappings);
     json.push_str("}\n");
     json
-}
-
-/// The index of `value` in `list`, appending it if it is not there yet.
-fn intern(list: &mut Vec<String>, value: &str) -> u32 {
-    match list.iter().position(|entry| entry == value) {
-        Some(index) => index as u32,
-        None => {
-            list.push(value.to_owned());
-            (list.len() - 1) as u32
-        }
-    }
 }
 
 /// The text of each source, for the ones this compilation still holds.

@@ -160,7 +160,7 @@ pub fn decode_kitchen_sink_state(bytes: &[u8]) -> Option<KitchenSinkState> {
     if flags & (1 << 7) != 0 {
         return None;
     }
-    let spring_preset = SpringPreset::try_from_u8(read_u8(bytes, &mut pos)?)?;
+    let spring_preset = SpringPreset::ALL.get(usize::from(read_u8(bytes, &mut pos)?)).copied()?;
     let counter = read_i32(bytes, &mut pos)?;
 
     let selected_date = match read_u8(bytes, &mut pos)? {

@@ -236,6 +236,16 @@ pub fn line_at(src: &str, line_1based: usize) -> &str {
         .unwrap_or("")
 }
 
+/// 1-based line number of byte `offset` in `src` (clamped to its end).
+pub fn line_of_offset(src: &str, offset: usize) -> usize {
+    src[..offset.min(src.len())].bytes().filter(|&b| b == b'\n').count() + 1
+}
+
+/// `true` for an ASCII identifier character (`[A-Za-z0-9_]`).
+pub fn is_ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
 /// Panics with [`violations_report`] unless `violations` is empty.
 pub fn assert_no_violations(invariant: &str, violations: &[Violation]) {
     if violations.is_empty() {

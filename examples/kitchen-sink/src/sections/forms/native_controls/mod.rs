@@ -25,7 +25,7 @@ mod rows;
 mod time_stepper;
 
 use self::rows::{
-    format_color_hex, ColorPickerRow, ComparisonRow, SegmentedControlRow, INITIAL_PICKED_COLOR,
+    ColorPickerRow, ComparisonRow, SegmentedControlRow, INITIAL_PICKED_COLOR,
 };
 use self::time_stepper::{
     format_time_hm, StepperRow, TimePickerRow, INITIAL_STEPPER_VALUE, INITIAL_TIME,
@@ -61,26 +61,11 @@ const MAX_DATE: CalendarDate = CalendarDate {
     day: 31,
 };
 
-fn format_date_iso(date: Option<CalendarDate>) -> String {
-    match date {
-        Some(d) => format!("{:04}-{:02}-{:02}", d.year, d.month, d.day),
-        None => "none".to_owned(),
-    }
-}
-
 fn checkbox_state_label(state: CheckboxState) -> &'static str {
     match state {
         CheckboxState::Checked => "checked",
         CheckboxState::Unchecked => "unchecked",
         CheckboxState::Indeterminate => "indeterminate",
-    }
-}
-
-fn next_tri_state(current: CheckboxState) -> CheckboxState {
-    match current {
-        CheckboxState::Indeterminate => CheckboxState::Checked,
-        CheckboxState::Checked => CheckboxState::Unchecked,
-        CheckboxState::Unchecked => CheckboxState::Indeterminate,
     }
 }
 
@@ -114,7 +99,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
     ];
 
     let cycle_checkbox = move |_: bool| {
-        checkbox_state.set(next_tri_state(checkbox_state.peek()));
+        checkbox_state.set(checkbox_state.peek().cycle_tri_state());
     };
 
     view! {
@@ -441,7 +426,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             // 7. DatePicker (with min/max bounds 2026-01-01 ..= 2026-12-31)
             ComparisonRow(
                 title: move || copy("7. DatePicker (NativeDatePicker vs. DatePicker)", pseudo.get()),
-                detail: move || format!("2026-01-01..=2026-12-31 · {}", format_date_iso(picked_date.get())),
+                detail: move || format!("2026-01-01..=2026-12-31 · {}", picked_date.get().map_or_else(|| "none".to_owned(), |d| d.to_string())),
                 pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     NativeDatePicker(
@@ -497,9 +482,9 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     let target = selected_target
                         .get()
                         .unwrap_or_else(|| "none".to_owned());
-                    let date = format_date_iso(picked_date.get());
+                    let date = picked_date.get().map_or_else(|| "none".to_owned(), |d| d.to_string());
                     let range = selected_range.get();
-                    let hex = format_color_hex(picked_color.get());
+                    let hex = picked_color.get().hex_rgb();
                     let time = format_time_hm(picked_time.get());
                     format!(
                         "presses={} switch={} checkbox={} slider={} commits={} progress={}% select={} date={} segment={} color={} color_commits={} time={} time_24h={} stepper={} stepper_commits={}",

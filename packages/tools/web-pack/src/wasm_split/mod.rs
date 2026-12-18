@@ -47,28 +47,7 @@ pub const SPLIT_FN_EXPORT_PREFIX: &str = "__nv_sp_fn_";
 /// Internal Primary export prefix for primary globals imported by secondary chunks.
 pub const SPLIT_GLOBAL_EXPORT_PREFIX: &str = "__nv_sp_g_";
 
-/// Maximum byte length of a valid WASM split `chunk_id` (matches `nativeview-view`).
-pub const MAX_CHUNK_ID_LEN: usize = 128;
-
-/// Returns `true` iff `id` is a valid non-empty WASM split chunk identifier (`[a-z0-9_-]`, <= 128B).
-#[inline]
-#[must_use]
-pub const fn is_valid_chunk_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    if bytes.is_empty() || bytes.len() > MAX_CHUNK_ID_LEN {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let ok = b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
-        if !ok {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
+pub use nativeview_abi::{is_valid_chunk_id, MAX_CHUNK_ID_LEN};
 
 /// Error returned by [`split_wasm_module`].
 #[derive(Debug, Clone, PartialEq, Eq)]

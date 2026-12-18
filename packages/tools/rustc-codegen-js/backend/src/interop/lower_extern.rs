@@ -46,8 +46,7 @@ fn walk(root: Expr, steps: &[&str]) -> Expr {
 
 /// The descriptor `def_id` carries, or `None` for anything that is not a declaration.
 pub(crate) fn extern_section(tcx: TyCtxt<'_>, def_id: rustc_hir::def_id::DefId) -> Option<String> {
-    let section = tcx.codegen_fn_attrs(def_id).link_section?;
-    section.as_str().strip_prefix(PREFIX).map(str::to_owned)
+    super::link_section_payload(tcx, def_id, PREFIX)
 }
 
 impl<'tcx> FnCx<'_, 'tcx> {

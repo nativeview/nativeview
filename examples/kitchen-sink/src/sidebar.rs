@@ -7,11 +7,11 @@ use nativeview_reactive::{Callback, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaCurrent, AriaRole, CursorKind, Interaction, TextTransform};
 use nativeview_tables::StylePatchExt;
-use nativeview_ui::{use_theme, Separator};
-use nativeview_view::{component, table_fn, view, AriaProps, Prop, TypedEventModifier, View};
+use nativeview_ui::{themed_icon, use_theme, Separator};
+use nativeview_view::{component, view, AriaProps, Prop, TypedEventModifier, View};
 
 use crate::i18n_copy::copy;
-use crate::icons::{ks_icon, section_icon};
+use crate::icons::section_icon;
 use crate::sections;
 use crate::shell::AppHandle;
 use crate::state::GallerySection;
@@ -78,11 +78,7 @@ pub(crate) fn SidebarNavItem(
         Node(
             debug_id: nav_id.clone(),
             test_id: nav_id,
-            with: table_fn(|tx, node| {
-                tx.edit::<Interaction>(node)
-                    .focusable(true)
-                    .tab_index(Some(0));
-            }),
+            with: sections::focusable_mod(),
             aria: AriaProps::new()
                 .role(AriaRole::Button)
                 .current(move || active.get().then_some(AriaCurrent::Page)),
@@ -126,7 +122,7 @@ pub(crate) fn SidebarNavItem(
             },
         ) {
             Node(class: "flex-row items-center gap-2 min-w-0 shrink") {
-                {ks_icon(section_icon(section), 15.0, move |t| {
+                {themed_icon(section_icon(section), 15.0, move |t| {
                     if active.get() {
                         t.text.primary
                     } else {

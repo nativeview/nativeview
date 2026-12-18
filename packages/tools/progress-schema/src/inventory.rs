@@ -143,11 +143,7 @@ impl RepoInventory {
     }
 }
 
-/// Returns `true` when `b` is an ASCII identifier byte (`[A-Za-z0-9_]`).
-#[inline]
-pub const fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
+pub use nativeview_codec::is_ident_byte;
 
 /// Extracts the first `interface_id = 0x…` integer literal from a Rust `spec.rs` source string,
 /// ignoring line comments (`//`), nested block comments (`/* … */`), and string literals (`"…"`),

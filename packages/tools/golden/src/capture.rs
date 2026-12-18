@@ -130,108 +130,14 @@ pub fn from_premultiplied_rgba8_strided(
     RgbaImage::from_rgba(width, height, out)
 }
 
-#[inline]
-fn decode_b64_sextet(b: u8) -> Option<u8> {
-    match b {
-        b'A'..=b'Z' => Some(b - b'A'),
-        b'a'..=b'z' => Some(b - b'a' + 26),
-        b'0'..=b'9' => Some(b - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
-}
-
-/// Strict RFC 4648 standard base64 decoder (zero external crates; rejects non-alphabet bytes,
-/// misaligned lengths, interior `=`, and non-zero trailing pad bits).
-fn decode_base64_strict(input: &str) -> Result<Vec<u8>, GoldenDiffError> {
-    let bytes = input.as_bytes();
-    if bytes.is_empty() {
-        return Err(GoldenDiffError::Base64Decode("empty base64 payload".into()));
-    }
-    if !bytes.len().is_multiple_of(4) {
-        return Err(GoldenDiffError::Base64Decode(format!(
-            "base64 length {} is not a multiple of 4",
-            bytes.len()
-        )));
-    }
-    let groups = bytes.len() / 4;
-    let mut out = Vec::with_capacity(groups * 3);
-    for (idx, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let is_last = idx + 1 == groups;
-        let [c0, c1, c2, c3] = *chunk;
-        let Some(v0) = decode_b64_sextet(c0) else {
-            return Err(GoldenDiffError::Base64Decode(format!(
-                "invalid base64 byte 0x{c0:02x} at offset {}",
-                idx * 4
-            )));
-        };
-        let Some(v1) = decode_b64_sextet(c1) else {
-            return Err(GoldenDiffError::Base64Decode(format!(
-                "invalid base64 byte 0x{c1:02x} at offset {}",
-                idx * 4 + 1
-            )));
-        };
-        match (c2, c3) {
-            (b'=', b'=') => {
-                if !is_last {
-                    return Err(GoldenDiffError::Base64Decode(
-                        "unexpected '=' padding before final base64 quantum".into(),
-                    ));
-                }
-                if (v1 & 0x0f) != 0 {
-                    return Err(GoldenDiffError::Base64Decode(
-                        "non-zero trailing bits before '==' padding".into(),
-                    ));
-                }
-                out.push((v0 << 2) | (v1 >> 4));
-            }
-            (_, b'=') => {
-                if !is_last {
-                    return Err(GoldenDiffError::Base64Decode(
-                        "unexpected '=' padding before final base64 quantum".into(),
-                    ));
-                }
-                let Some(v2) = decode_b64_sextet(c2) else {
-                    return Err(GoldenDiffError::Base64Decode(format!(
-                        "invalid base64 byte 0x{c2:02x} at offset {}",
-                        idx * 4 + 2
-                    )));
-                };
-                if (v2 & 0x03) != 0 {
-                    return Err(GoldenDiffError::Base64Decode(
-                        "non-zero trailing bits before '=' padding".into(),
-                    ));
-                }
-                out.push((v0 << 2) | (v1 >> 4));
-                out.push((v1 << 4) | (v2 >> 2));
-            }
-            _ => {
-                let Some(v2) = decode_b64_sextet(c2) else {
-                    return Err(GoldenDiffError::Base64Decode(format!(
-                        "invalid base64 byte 0x{c2:02x} at offset {}",
-                        idx * 4 + 2
-                    )));
-                };
-                let Some(v3) = decode_b64_sextet(c3) else {
-                    return Err(GoldenDiffError::Base64Decode(format!(
-                        "invalid base64 byte 0x{c3:02x} at offset {}",
-                        idx * 4 + 3
-                    )));
-                };
-                out.push((v0 << 2) | (v1 >> 4));
-                out.push((v1 << 4) | (v2 >> 2));
-                out.push((v2 << 6) | v3);
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// Decodes a Chrome DevTools Protocol (`Page.captureScreenshot`) base64 PNG string into a tight
 /// straight-alpha [`RgbaImage`].
 pub fn from_cdp_base64_png(base64_png: &str) -> Result<RgbaImage, GoldenDiffError> {
-    let png_bytes = decode_base64_strict(base64_png)?;
+    if base64_png.is_empty() {
+        return Err(GoldenDiffError::Base64Decode("empty base64 payload".into()));
+    }
+    let png_bytes = nativeview_codec::base64::decode(base64_png)
+        .map_err(|e| GoldenDiffError::Base64Decode(e.to_string()))?;
     decode_png(&png_bytes)
 }
 

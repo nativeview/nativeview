@@ -15,6 +15,7 @@ use nativeview_hash::Key64;
 use super::svg::{check_unit_coverage, unit_dir_of, Required};
 use crate::source_lexer::{strip_path, Strip};
 use crate::{is_self_invariant_file, RepoIndex, Violation};
+use crate::is_ident_char;
 
 /// Resource kind of `nv.res.box_shape`; hosts take it from generated constants or `Key64::of`.
 pub const BOX_SHAPE_KIND: Key64 = Key64::of("nv.res.box_shape");
@@ -216,15 +217,11 @@ pub fn scan_file(rel: &str, text: &str) -> Vec<Violation> {
     out
 }
 
-fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// `word` occurs in `line` with no identifier character on either side.
 fn contains_word(line: &str, word: &str) -> bool {
     line.match_indices(word).any(|(at, _)| {
-        let before = line[..at].chars().next_back().is_none_or(|c| !is_ident(c));
-        let after = line[at + word.len()..].chars().next().is_none_or(|c| !is_ident(c));
+        let before = line[..at].chars().next_back().is_none_or(|c| !is_ident_char(c));
+        let after = line[at + word.len()..].chars().next().is_none_or(|c| !is_ident_char(c));
         before && after
     })
 }
@@ -232,7 +229,7 @@ fn contains_word(line: &str, word: &str) -> bool {
 /// `hex` (`0x…`, lowercase) occurs in `line` and is not the prefix of a longer hex literal.
 fn contains_hex(line: &str, hex: &str) -> bool {
     line.match_indices(hex).any(|(at, _)| {
-        let before = line[..at].chars().next_back().is_none_or(|c| !is_ident(c));
+        let before = line[..at].chars().next_back().is_none_or(|c| !is_ident_char(c));
         let after = line[at + hex.len()..].chars().next().is_none_or(|c| !c.is_ascii_hexdigit());
         before && after
     })

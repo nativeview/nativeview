@@ -575,7 +575,7 @@ fn str_expr<'tcx>(
 ///
 /// The escaping is what keeps a literal containing a newline from ending the comment early and
 /// spilling the rest of the text into the program as JavaScript.
-fn abbreviated(text: &str) -> String {
+pub(crate) fn abbreviated(text: &str) -> String {
     const LIMIT: usize = 48;
     let mut end = LIMIT.min(text.len());
     while !text.is_char_boundary(end) {

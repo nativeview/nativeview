@@ -4,14 +4,14 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::state::{DocsState, StageCommand};
 use nativeview_docs::tokens::text;
-use nativeview_motion::MotionValue;
+use nativeview_motion::{MotionValue, SpringPreset};
 use nativeview_motion::value::with_spring;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_ui::{Separator, use_theme};
 use nativeview_view::{AnyView, Match, Node, Text};
 
-use super::curve::{DETENTS, SpringPreset};
+use super::curve::DETENTS;
 
 /// Adaptive focus chapter for `/docs/modules/motion*` routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,12 +82,7 @@ pub(super) fn apply_motion_command(
     let val = cmd.value.as_deref().unwrap_or_default();
     match cmd.action.as_str() {
         "motion.preset" => {
-            let preset = match val.to_ascii_lowercase().as_str() {
-                "gentle" => SpringPreset::Gentle,
-                "bouncy" => SpringPreset::Bouncy,
-                "stiff" => SpringPreset::Stiff,
-                _ => SpringPreset::Snappy,
-            };
+            let preset = SpringPreset::parse(val).unwrap_or_default();
             let s = preset.spec();
             stiffness.set(f64::from(s.stiffness));
             damping.set(f64::from(s.damping));

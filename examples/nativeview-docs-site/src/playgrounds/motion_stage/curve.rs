@@ -2,7 +2,7 @@
 //! for the Motion interactive stage.
 
 use nativeview_motion::{
-    DecaySpec, DragAxis, DragConfig, RubberBandSpec, SpringSpec, SpringState,
+    DecaySpec, DragAxis, DragConfig, RubberBandSpec, SpringPreset, SpringSpec, SpringState,
 };
 use nativeview_svg::{SvgPicture, VectorPathCmd, VectorShape};
 use nativeview_ui::Theme;
@@ -16,55 +16,6 @@ pub(crate) const CURVE_W: f32 = 350.0;
 pub(crate) const CURVE_H: f32 = 44.0;
 const CURVE_SAMPLES: usize = 72;
 const CURVE_WINDOW_S: f32 = 1.1;
-
-/// Built-in [`SpringSpec`] presets offered in the stage's segmented selector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SpringPreset {
-    Snappy,
-    Gentle,
-    Bouncy,
-    Stiff,
-}
-
-impl SpringPreset {
-    pub(super) const ALL: [Self; 4] = [Self::Snappy, Self::Gentle, Self::Bouncy, Self::Stiff];
-
-    pub(super) const fn id(self) -> &'static str {
-        match self {
-            Self::Snappy => "snappy",
-            Self::Gentle => "gentle",
-            Self::Bouncy => "bouncy",
-            Self::Stiff => "stiff",
-        }
-    }
-
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Snappy => "Snappy",
-            Self::Gentle => "Gentle",
-            Self::Bouncy => "Bouncy",
-            Self::Stiff => "Stiff",
-        }
-    }
-
-    pub(crate) const fn spec(self) -> SpringSpec {
-        match self {
-            Self::Snappy => SpringSpec::snappy(),
-            Self::Gentle => SpringSpec::gentle(),
-            Self::Bouncy => SpringSpec::bouncy(),
-            Self::Stiff => SpringSpec::stiff(),
-        }
-    }
-
-    pub(super) fn from_params(stiffness: f32, damping: f32, mass: f32) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| {
-            let s = p.spec();
-            (s.stiffness - stiffness).abs() < 0.5
-                && (s.damping - damping).abs() < 0.25
-                && (s.mass - mass).abs() < 0.04
-        })
-    }
-}
 
 /// Sampled unit step response `(samples, peak_overshoot_pct)` computed with `SpringState::eval_at`.
 pub(crate) fn sample_spring_curve(spec: SpringSpec) -> ([f32; CURVE_SAMPLES], f32) {
@@ -225,9 +176,9 @@ mod tests {
 
     #[test]
     fn preset_lookup_distinguishes_presets_and_custom_params() {
-        assert_eq!(SpringPreset::from_params(400.0, 30.0, 1.0), Some(SpringPreset::Snappy));
-        assert_eq!(SpringPreset::from_params(320.0, 14.0, 1.0), Some(SpringPreset::Bouncy));
-        assert_eq!(SpringPreset::from_params(250.0, 12.0, 1.4), None);
+        assert_eq!(SpringPreset::matching(400.0, 30.0, 1.0), Some(SpringPreset::Snappy));
+        assert_eq!(SpringPreset::matching(320.0, 14.0, 1.0), Some(SpringPreset::Bouncy));
+        assert_eq!(SpringPreset::matching(250.0, 12.0, 1.4), None);
     }
 
     #[test]

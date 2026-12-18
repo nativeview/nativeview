@@ -143,14 +143,6 @@ fn find_matching_bracket(bytes: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-fn line_number_at(src: &str, byte_offset: usize) -> usize {
-    src[..byte_offset.min(src.len())]
-        .bytes()
-        .filter(|&b| b == b'\n')
-        .count()
-        + 1
-}
-
 /// Scans one `Package.swift` source and appends violations if `Package(platforms: [...])` is
 /// missing or omits any of the 5 Apple OS platforms.
 pub fn scan_package_swift_platforms(rel: &str, src: &str, out: &mut Vec<Violation>) {
@@ -173,7 +165,7 @@ pub fn scan_package_swift_platforms(rel: &str, src: &str, out: &mut Vec<Violatio
         .collect();
 
     if !missing.is_empty() {
-        let line = line_number_at(src, start);
+        let line = crate::line_of_offset(src, start);
         out.push(Violation::at(
             rel,
             src,

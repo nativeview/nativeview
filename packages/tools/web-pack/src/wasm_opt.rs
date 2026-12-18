@@ -416,7 +416,9 @@ fn resolve_tool_bin(explicit: Option<&str>, env_var: &str, default_bin: &str) ->
     (default_bin.to_owned(), false)
 }
 
-fn safe_cli_path(path: &Path) -> PathBuf {
+/// Prefixes relative paths starting with `-` with `./` so external CLI tools (`wasm-opt`, `brotli`)
+/// never misinterpret them as option flags.
+pub fn safe_cli_path(path: &Path) -> PathBuf {
     if path.is_relative() && path.as_os_str().as_encoded_bytes().starts_with(b"-") {
         Path::new(".").join(path)
     } else {

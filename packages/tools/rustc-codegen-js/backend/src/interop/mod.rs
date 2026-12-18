@@ -10,3 +10,14 @@ pub(crate) mod descriptor;
 pub(crate) mod lower_block;
 pub(crate) mod lower_extern;
 pub(crate) mod map;
+
+/// The payload after `prefix` in the `link_section` of `def_id`, or `None` when it has none or
+/// another prefix: how a marker function hands its format to the backend.
+pub(crate) fn link_section_payload(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
+    def_id: rustc_hir::def_id::DefId,
+    prefix: &str,
+) -> Option<String> {
+    let section = tcx.codegen_fn_attrs(def_id).link_section?;
+    section.as_str().strip_prefix(prefix).map(str::to_owned)
+}

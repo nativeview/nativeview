@@ -56,11 +56,7 @@ struct PrimaryReencoder<'a> {
 
 impl PrimaryReencoder<'_> {
     fn take_error(&mut self) -> Result<(), SplitError> {
-        if let Some(err) = self.error.take() {
-            Err(SplitError::Encode(err))
-        } else {
-            Ok(())
-        }
+        take_encode_error(&mut self.error)
     }
 }
 
@@ -438,11 +434,7 @@ struct SecondaryReencoder {
 
 impl SecondaryReencoder {
     fn take_error(&mut self) -> Result<(), SplitError> {
-        if let Some(err) = self.error.take() {
-            Err(SplitError::Encode(err))
-        } else {
-            Ok(())
-        }
+        take_encode_error(&mut self.error)
     }
 }
 
@@ -644,4 +636,9 @@ fn emit_secondary(
 
     reenc.take_error()?;
     Ok(out.finish())
+}
+
+/// Surfaces the first error a reencoder recorded while its `Reencode` callbacks could not fail.
+fn take_encode_error(error: &mut Option<String>) -> Result<(), SplitError> {
+    error.take().map_or(Ok(()), |err| Err(SplitError::Encode(err)))
 }

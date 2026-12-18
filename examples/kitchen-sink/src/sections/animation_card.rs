@@ -18,7 +18,7 @@ use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVa
 use nativeview_view::{component, view, AnyView, AriaProps, Show, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::DemoStage;
+use crate::sections::{ui_muted_style, DemoStage};
 use crate::shell::AppHandle;
 
 const TABS: [&str; 3] = ["Inbox", "Drafts", "Sent"];
@@ -26,14 +26,6 @@ const TAB_W: f32 = 84.0;
 const BARS: usize = 6;
 const BAR_REST: f32 = 0.25;
 const TRAVEL: f32 = 96.0;
-
-fn label_style() -> TypedStyle {
-    let theme = use_theme();
-    TypedStyle::new()
-        .font_size(theme.typography.ui.size)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .color(theme.text.tertiary)
-}
 
 pub(crate) fn row() -> TypedStyle {
     TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(10.0)
@@ -162,7 +154,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                             copy("Presence enter/exit, shared-element tab pill, keyframes, and staggered Timeline.", pseudo())
                         }
                     },
-                    style: label_style,
+                    style: ui_muted_style,
                 )
                 Badge(
                     label: move || {
@@ -238,7 +230,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                 ) {
                     {tab_views}
                 }
-                Text(t("The pill is one shared element (layout_id) moving between tabs."), style: label_style)
+                Text(t("The pill is one shared element (layout_id) moving between tabs."), style: ui_muted_style)
             }
 
             Node(style: row()) {
