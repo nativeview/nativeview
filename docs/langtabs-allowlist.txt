@@ -13,7 +13,6 @@
 ai
 app-scene
 camera
-clipboard
 desktop-menu
 filesystem
 gpu-canvas

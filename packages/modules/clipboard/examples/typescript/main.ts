@@ -20,6 +20,7 @@ async function main(): Promise<void> {
     ownedSession: _nv.ownedSession,
   }) as unknown as HybridClipboardHost;
 
+  // #region quickstart
   const clipboard = ClipboardClient.fromHost(host);
 
   clipboard.writeText('Hello from TypeScript ClipboardClient');
@@ -39,6 +40,7 @@ async function main(): Promise<void> {
   }
 
   clipboard.clear();
+  // #endregion quickstart
   console.log(`TypeScript ClipboardClient example passed: ${text}`);
 }
 

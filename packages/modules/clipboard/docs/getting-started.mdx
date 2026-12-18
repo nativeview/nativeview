@@ -6,6 +6,55 @@ order: 1
 
 # Installation & Basics
 
+## Quick Start
+
+Read and write plain text, async clipboard entries, and rich HTML payloads using the generated `ClipboardClient` (or `ClipboardBackend` in Rust). Switch the language picker in the top navigation bar to view the matching SDK snippet; each non-Rust snippet is included directly from its compiled example under `packages/modules/clipboard/examples/`.
+
+<LangTabs>
+
+```rust
+use nativeview_clipboard::{
+    ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
+};
+
+let clipboard = MemoryClipboard::new();
+
+clipboard.write_text("Hello from Rust Clipboard").unwrap();
+assert!(clipboard.has_text().unwrap());
+assert_eq!(
+    clipboard.read_text().unwrap().as_deref(),
+    Some("Hello from Rust Clipboard")
+);
+
+let rich = RichClipboardPayload {
+    plain_text: Some("Native View".to_owned()),
+    html: Some("<strong>Native View</strong>".to_owned()),
+    rtf: None,
+};
+clipboard.write_rich(&rich).unwrap();
+assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
+assert_eq!(clipboard.read_rich().unwrap(), Some(rich));
+
+clipboard.clear().unwrap();
+```
+
+```swift file=../examples/swift/Sources/ClipboardSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Adding the Dependency
 
 Add `nativeview-clipboard` to your crate's `Cargo.toml`. Leave the default `spec` feature active in application libraries and hot-reloaded `cdylib` crates; enable `native` only in the host executable that links OS frameworks.

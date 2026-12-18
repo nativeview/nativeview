@@ -77,6 +77,7 @@ class ExampleClipboardHost final : public nv::hybrid::HybridClipboardHost {
 }  // namespace
 
 int main() {
+  // #region quickstart
   auto host = std::make_shared<ExampleClipboardHost>();
   nv::hybrid::ClipboardClient clipboard(host);
 
@@ -98,6 +99,7 @@ int main() {
   assert(async_text == "Native View");
 
   assert(clipboard.clear().has_value());
+  // #endregion quickstart
   std::cout << "C++ ClipboardClient example passed: " << *async_text << "\n";
   return 0;
 }

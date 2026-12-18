@@ -3,6 +3,7 @@ import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
 /// Demonstrates calling [ClipboardClient] from Dart using an in-process [DartClipboardHost]
 /// (zero FFI hop). On Flutter desktop/mobile, pass your platform adapter or [NvRuntimeRouterTransport].
 Future<void> main() async {
+  // #region quickstart
   final host = DartClipboardHost(adapter: InMemoryClipboardAdapter());
   final clipboard = host.toClient();
 
@@ -24,5 +25,6 @@ Future<void> main() async {
   assert(clipboard.readRich()?.html == '<strong>Native View</strong>');
 
   clipboard.clear();
+  // #endregion quickstart
   print('Dart ClipboardClient example passed: $asyncText');
 }

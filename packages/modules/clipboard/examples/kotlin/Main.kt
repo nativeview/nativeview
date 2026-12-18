@@ -67,6 +67,7 @@ private class InMemoryClipboardHost : HybridClipboardHost {
 }
 
 fun main() {
+    // #region quickstart
     // On Android, pass `AndroidClipboardHost(context)` (in-process, zero FFI hop)
     // or `JniNvTransport(runtimeHandle)` to call a service registered in another language.
     val clipboard = ClipboardClient(InMemoryClipboardHost())
@@ -93,5 +94,6 @@ fun main() {
     check(asyncText == "Hello suspend from Kotlin")
 
     clipboard.clear()
+    // #endregion quickstart
     println("Kotlin ClipboardClient example passed: $asyncText")
 }

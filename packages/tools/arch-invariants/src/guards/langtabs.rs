@@ -260,20 +260,29 @@ const x = 1;
             "expected missing language violation for probe-bad: {bad_v:?}"
         );
 
-        // 3. Making an allowlisted module (`clipboard`) complete fails until removed from allowlist.
+        // 3. Making an allowlisted module complete fails until removed from allowlist.
+        let sample_slug = parse_langtabs_allowlist(
+            &base
+                .read_text(LANGTABS_ALLOWLIST_PATH)
+                .expect("allowlist present"),
+        )
+        .into_iter()
+        .next()
+        .expect("at least one allowlisted module");
         let stale_idx = base.overlaid(
             [(
-                "packages/modules/clipboard/docs/getting-started.mdx".into(),
+                format!("packages/modules/{sample_slug}/docs/getting-started.mdx"),
                 COMPLETE_MDX.into(),
             )],
             &dir.join("stale"),
         );
         let stale_v = check_langtabs_complete(&stale_idx);
+        let expected_reason = format!("Stale allowlist entry `{sample_slug}`");
         assert!(
             stale_v
                 .iter()
-                .any(|v| v.path == LANGTABS_ALLOWLIST_PATH && v.reason.contains("Stale allowlist entry `clipboard`")),
-            "expected stale allowlist violation when clipboard becomes complete: {stale_v:?}"
+                .any(|v| v.path == LANGTABS_ALLOWLIST_PATH && v.reason.contains(&expected_reason)),
+            "expected stale allowlist violation when {sample_slug} becomes complete: {stale_v:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

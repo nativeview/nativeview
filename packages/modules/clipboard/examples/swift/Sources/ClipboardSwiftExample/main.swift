@@ -7,6 +7,7 @@ import NativeViewHost
 @main
 struct ClipboardSwiftExample {
     static func main() async throws {
+        // #region quickstart
         // Use a dedicated pasteboard name here so the example never overwrites the user's clipboard;
         // omit `pasteboardName` (or pass `nil`) to target the system general pasteboard.
         let pbName = "io.github.nativeview.example.clipboard.\(ProcessInfo.processInfo.processIdentifier)"
@@ -34,6 +35,7 @@ struct ClipboardSwiftExample {
         precondition(readRich == rich, "expected rich payload")
 
         try clipboard.clear()
+        // #endregion quickstart
         print("Swift ClipboardClient example passed: \(asyncText ?? "")")
     }
 }
