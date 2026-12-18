@@ -6,10 +6,9 @@ use std::hint::black_box;
 use nativeview_style::{
     define_tokens, recipe, tw, StyleEnv, StyleSpec, ThemeStyleCache, ThemeValues,
 };
-use nativeview_test_support::{measure_allocs, CountingAlloc};
+use nativeview_test_support::measure_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_control_detects_heap_allocation() {
