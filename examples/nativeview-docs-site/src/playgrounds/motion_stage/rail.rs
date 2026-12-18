@@ -148,7 +148,7 @@ pub(super) fn spring_rail(
                                     .width_px(2.0)
                                     .height_px(10.0)
                                     .radius(1.0)
-                                    .bg(ColorRgba::rgba(255, 255, 255, 190)),
+                                    .bg(ColorRgba::WHITE.with_alpha(190)),
                             )
                         };
 
@@ -173,7 +173,7 @@ pub(super) fn spring_rail(
                                             .height_px(TRAIL_SIZE)
                                             .radius(TRAIL_SIZE * 0.5)
                                             .bg(with_alpha(theme.status.accent.solid, 46))
-                                            .border(1.5, with_alpha(theme.status.accent.solid, 140))
+                                            .border(1.5, with_alpha(theme.status.accent.text, 140))
                                     }),
                             )
                             .child(
@@ -206,12 +206,8 @@ pub(super) fn spring_rail(
                                             .gap(3.0)
                                             .border(
                                                 1.5,
-                                                ColorRgba::rgba(
-                                                    255,
-                                                    255,
-                                                    255,
-                                                    if theme.is_dark() { 90 } else { 180 },
-                                                ),
+                                                ColorRgba::WHITE
+                                                    .with_alpha(if theme.is_dark() { 90 } else { 180 }),
                                             )
                                             .box_shadows([BoxShadow::new(
                                                 0.0,

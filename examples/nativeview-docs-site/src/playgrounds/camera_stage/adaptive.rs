@@ -73,7 +73,7 @@ fn pill_button(
                     .radius(999.0)
                     .cursor(CursorKind::Pointer);
                 if on {
-                    s = s.border(1.0, theme.status.accent.solid);
+                    s = s.border(1.0, theme.status.accent.text);
                 }
                 s
             })
@@ -404,7 +404,7 @@ fn devices_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                                     .border(
                                         1.0,
                                         if on {
-                                            theme.status.accent.solid
+                                            theme.status.accent.text
                                         } else {
                                             theme.border.subtle
                                         },

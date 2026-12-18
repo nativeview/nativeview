@@ -161,7 +161,7 @@ fn zoom_bar(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                                     .border(1.0, ink(if on { 90 } else { 30 }))
                             })
                             .child(Text(zoom_label(z)).style(move || {
-                                text(11.0, 700, if active() { optics().status.warning.solid } else { ink(230) })
+                                text(11.0, 700, if active() { optics().status.warning.text } else { ink(230) })
                             })),
                     )
                 })
@@ -315,7 +315,7 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
         .child(Match::new(
             move || {
                 let optics = optics();
-                (live(), optics.text.primary, optics.status.warning.solid)
+                (live(), optics.text.primary, optics.status.warning.text)
             },
             |&(on, ink, accent): &(bool, ColorRgba, ColorRgba)| {
                 picture_layer(if on { art::live_overlay(ink, accent) } else { art::idle_overlay(ink) })

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_engine::devtools::{DevToolsPluginMeta, PluginActionDesc, PluginValue};
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_router::{QueryParams, Routable, RouterState};
@@ -137,15 +137,19 @@ pub(super) fn OrderCardApp(
     let c_settings = Arc::clone(&console);
     let c_warn = Arc::clone(&console);
 
-    let btn_style = |bg: ColorRgba, fg: ColorRgba| {
-        TypedStyle::new()
-            .cursor(CursorKind::Pointer)
-            .padding_xy(8.0, 5.0)
-            .border_radius(6.0)
-            .bg(bg)
-            .text_color(fg)
-            .font_size(11.0)
-            .font_weight(600)
+    let theme = signals.theme;
+    let btn_style = move |bg: SemanticColor, fg: SemanticColor| {
+        move || {
+            let tv = theme.get();
+            TypedStyle::new()
+                .cursor(CursorKind::Pointer)
+                .padding_xy(8.0, 5.0)
+                .border_radius(6.0)
+                .bg(tv.color(bg))
+                .text_color(tv.color(fg))
+                .font_size(11.0)
+                .font_weight(600)
+        }
     };
 
     view! {
@@ -198,7 +202,7 @@ pub(super) fn OrderCardApp(
                         test_id: "order-title",
                         style: TypedStyle::new().font_size(13.0).font_weight(700),
                     ) {
-                        Text("Order #1042")
+                        Text("Order 1042")
                     }
                     Node(
                         test_id: "order-priority-badge",
@@ -214,7 +218,7 @@ pub(super) fn OrderCardApp(
                                     tv.color(SemanticColor::Secondary)
                                 })
                                 .text_color(if urgent {
-                                    ColorRgba::rgb(15, 23, 42)
+                                    tv.color(SemanticColor::WarningForeground)
                                 } else {
                                     tv.color(SemanticColor::Foreground)
                                 })
@@ -264,7 +268,7 @@ pub(super) fn OrderCardApp(
             ) {
                 Node(
                     test_id: "sandbox-btn-add",
-                    style: btn_style(ColorRgba::rgb(37, 99, 235), ColorRgba::WHITE),
+                    style: btn_style(SemanticColor::Primary, SemanticColor::PrimaryForeground),
                     on_press: move |_| {
                         let next = s_inc.cart_items.get() + 1;
                         s_inc.cart_items.set(next);
@@ -276,7 +280,7 @@ pub(super) fn OrderCardApp(
                 }
                 Node(
                     test_id: "sandbox-btn-priority",
-                    style: btn_style(ColorRgba::rgb(71, 85, 105), ColorRgba::WHITE),
+                    style: btn_style(SemanticColor::Secondary, SemanticColor::SecondaryForeground),
                     on_press: move |_| {
                         let next = !s_toggle.priority.get();
                         s_toggle.priority.set(next);
@@ -295,7 +299,7 @@ pub(super) fn OrderCardApp(
                 }
                 Node(
                     test_id: "sandbox-btn-order42",
-                    style: btn_style(ColorRgba::rgb(15, 118, 110), ColorRgba::WHITE),
+                    style: btn_style(SemanticColor::Success, SemanticColor::SuccessForeground),
                     on_press: move |_| {
                         let _ = r_order.borrow_mut().push(MiniRoute::Order(42));
                         s_nav_order.route_rev.set(s_nav_order.route_rev.get() + 1);
@@ -306,7 +310,7 @@ pub(super) fn OrderCardApp(
                 }
                 Node(
                     test_id: "sandbox-btn-settings",
-                    style: btn_style(ColorRgba::rgb(100, 116, 139), ColorRgba::WHITE),
+                    style: btn_style(SemanticColor::Info, SemanticColor::InfoForeground),
                     on_press: move |_| {
                         let _ = r_settings.borrow_mut().push(MiniRoute::Settings);
                         s_nav_settings
@@ -319,7 +323,7 @@ pub(super) fn OrderCardApp(
                 }
                 Node(
                     test_id: "sandbox-btn-warn",
-                    style: btn_style(ColorRgba::rgb(180, 83, 9), ColorRgba::WHITE),
+                    style: btn_style(SemanticColor::Warning, SemanticColor::WarningForeground),
                     on_press: move |_| {
                         c_warn.warn("inventory", "Low stock warning on SKU-42");
                     },

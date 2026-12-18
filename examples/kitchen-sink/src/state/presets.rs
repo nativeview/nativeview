@@ -128,16 +128,11 @@ impl AccentPreset {
         self.resolved_accent().srgb()
     }
 
-    /// Contrasting checkmark ink over [`Self::swatch_color`] derived from the OKLCH solid
-    /// lightness: dark ink (`#0B0F19`) on bright swatches (Cyan/Violet/Green/Amber), white on
-    /// deeper swatches (Cobalt/Red).
+    /// Contrasting checkmark ink over [`Self::swatch_color`]: the theme's near-black `on_solid` ink
+    /// on bright swatches (Cyan/Violet/Green/Amber), white on deeper swatches (Cobalt/Red).
     #[inline]
     pub const fn swatch_ink(self) -> ColorRgba {
-        if self.resolved_accent().solid_l >= 0.65 {
-            ColorRgba::rgb(11, 15, 25)
-        } else {
-            ColorRgba::WHITE
-        }
+        self.resolved_accent().on_srgb()
     }
 }
 
@@ -518,7 +513,8 @@ mod tests {
 
     #[test]
     fn accent_swatch_ink_matches_oklch_lightness_contrast() {
-        let dark_ink = ColorRgba::rgb(11, 15, 25);
+        let dark_ink = AccentPreset::Cyan.swatch_ink();
+        assert_ne!(dark_ink, ColorRgba::WHITE);
         assert_eq!(AccentPreset::Default.swatch_ink(), ColorRgba::WHITE);
         assert_eq!(AccentPreset::Red.swatch_ink(), ColorRgba::WHITE);
         assert_eq!(AccentPreset::Cyan.swatch_ink(), dark_ink);

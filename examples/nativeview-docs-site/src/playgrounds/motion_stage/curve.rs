@@ -1,7 +1,6 @@
 //! Closed-form spring curve sampling, SVG rendering, presets, and drag physics configuration
 //! for the Motion interactive stage.
 
-use nativeview_abi::ColorRgba;
 use nativeview_motion::{
     DecaySpec, DragAxis, DragConfig, RubberBandSpec, SpringSpec, SpringState,
 };
@@ -88,9 +87,9 @@ pub(crate) fn build_response_curve_svg(spec: SpringSpec, reduced: bool, theme: &
     let (x0, x1) = (6.0, CURVE_W - 6.0);
     let (y_base, y_target, y_top) = (CURVE_H - 7.0, 18.0, 4.0);
     let span = y_base - y_target;
-    let accent = theme.status.accent.solid;
+    let accent = theme.status.accent.text;
     let ink = theme.text.primary;
-    let amber = ColorRgba::rgb(245, 158, 11);
+    let amber = super::AMBER;
 
     let (samples, overshoot_pct) = sample_spring_curve(spec);
     let max_val = samples.iter().copied().fold(1.25_f32, f32::max).max(1.25);
@@ -163,7 +162,7 @@ pub(crate) fn build_response_curve_svg(spec: SpringSpec, reduced: bool, theme: &
         let settle_x = x0 + (x1 - x0) * (settle_t / CURVE_WINDOW_S);
         shapes.push(VectorShape::filled(
             circle_cmds(settle_x, y_target, 3.0),
-            ColorRgba::rgb(16, 185, 129),
+            super::EMERALD,
         ));
     }
 

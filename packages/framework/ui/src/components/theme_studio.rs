@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
+use nativeview_abi::{ColorScheme, ContrastLevel};
 use nativeview_interop::traits::UiDensity;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::{tw, SemanticColor};
@@ -29,8 +29,8 @@ const ACCENT_SWATCHES: [(&str, &str, Option<Accent>); 6] = [
     ("Cobalt", "cobalt", Some(Accent::COBALT)),
     ("Cyan", "cyan", Some(Accent::CYAN)),
     ("Indigo", "indigo", Some(Accent::INDIGO)),
-    ("Emerald", "emerald", Some(Accent::from_srgb(ColorRgba::rgb(0x10, 0xb9, 0x81)))),
-    ("Rose", "rose", Some(Accent::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48)))),
+    ("Emerald", "emerald", Some(Accent::EMERALD)),
+    ("Rose", "rose", Some(Accent::ROSE)),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

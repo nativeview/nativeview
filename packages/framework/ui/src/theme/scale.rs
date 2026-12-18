@@ -111,6 +111,10 @@ impl Accent {
     pub const AMBER: Self = Self::new(75.0, 0.16, 0.8);
     /// Red danger accent preset.
     pub const RED: Self = Self::new(25.0, 0.2, 0.53);
+    /// Emerald accent preset.
+    pub const EMERALD: Self = Self::new(163.0, 0.15, 0.75);
+    /// Rose accent preset.
+    pub const ROSE: Self = Self::new(12.0, 0.22, 0.53);
 
     /// Constructs a contrast-safe [`Accent`], sanitizing non-finite values and snapping `solid_l`
     /// out of the low-contrast `0.54..0.75` band.
@@ -146,6 +150,11 @@ impl Accent {
     /// The accent's (contrast-snapped) solid seed in sRGB, e.g. for `ThemeContext::accent_rgba`.
     pub const fn srgb(self) -> ColorRgba {
         Oklch::new(self.solid_l, self.chroma, self.hue).to_srgb()
+    }
+
+    /// Contrasting ink (white or the near-black `on_solid` ink) over [`Self::srgb`].
+    pub const fn on_srgb(self) -> ColorRgba {
+        best_foreground(self.srgb(), ColorRgba::WHITE, ON_SOLID_INK)
     }
 }
 

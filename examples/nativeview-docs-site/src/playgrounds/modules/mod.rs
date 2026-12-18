@@ -280,6 +280,11 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     );
 }
 
+/// `#rrggbb` of `c`, for playground readouts.
+pub(crate) fn format_hex(c: nativeview_abi::ColorRgba) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+}
+
 pub(crate) fn row_wrap_style() -> TypedStyle {
     TypedStyle::new()
         .min_width_px(0.0)

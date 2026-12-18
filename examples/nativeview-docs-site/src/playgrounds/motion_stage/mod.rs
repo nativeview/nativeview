@@ -27,7 +27,7 @@ use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::Svg;
 use nativeview_tables::tables::{AriaRole, BoxShadow, FlexWrap, TextAlign};
-use nativeview_ui::{NativeSlider, Orientation, use_theme, with_alpha};
+use nativeview_ui::{Accent, NativeSlider, Orientation, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
 use adaptive::{MotionChapter, apply_motion_command, chapter_bar};
@@ -35,6 +35,10 @@ pub(crate) use curve::{CURVE_H, SpringPreset, build_response_curve_svg, format_r
 use curve::DETENTS;
 use flip::flip_section;
 use rail::spring_rail;
+
+/// Signal hues of the stage (accent presets of the theme): reduced motion on, settled.
+const AMBER: ColorRgba = Accent::AMBER.srgb();
+const EMERALD: ColorRgba = Accent::EMERALD.srgb();
 
 /// Verified source code shown in the Code tab for `module-motion`.
 pub const MODULE_MOTION_SOURCE: &str = r#"use nativeview_motion::projection::LayoutGroup;
@@ -89,7 +93,7 @@ pub(super) fn action_pill(
             .style(move || {
                 let theme = use_theme();
                 let is_on = active();
-                let amber = ColorRgba::rgb(245, 158, 11);
+                let amber = AMBER;
                 TypedStyle::row()
                     .flex_shrink(0.0)
                     .align_items(FlexAlign::Center)
@@ -125,7 +129,7 @@ fn reduced_motion_pill(
             .style(move || {
                 let theme = use_theme();
                 let is_on = active();
-                let amber = ColorRgba::rgb(245, 158, 11);
+                let amber = AMBER;
                 TypedStyle::row()
                     .flex_shrink(0.0)
                     .align_items(FlexAlign::Center)
@@ -144,11 +148,7 @@ fn reduced_motion_pill(
             })
             .on_press(move |_| on_press())
             .child(Node::new().style(move || {
-                let dot = if active() {
-                    ColorRgba::rgb(245, 158, 11)
-                } else {
-                    ColorRgba::rgb(16, 185, 129)
-                };
+                let dot = if active() { AMBER } else { EMERALD };
                 TypedStyle::new().width_px(6.0).height_px(6.0).radius(3.0).bg(dot)
             }))
             .child(
@@ -374,7 +374,7 @@ pub fn MotionStageDemo() -> impl View {
         puck_x,
         ColorMapping::interpolate(
             &DETENTS,
-            &[ColorRgba::rgb(99, 102, 241), ColorRgba::rgb(37, 99, 235), ColorRgba::rgb(16, 185, 129)],
+            &[Accent::INDIGO.srgb(), Accent::BLUE.srgb(), EMERALD],
             Extrapolation::Clamp,
         ),
     );

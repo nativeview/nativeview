@@ -11,7 +11,7 @@ use nativeview_motion::{
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
-use nativeview_ui::{use_theme, with_alpha};
+use nativeview_ui::{Accent, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, ForKeyed, Node, Show, Text, table_effect};
 
 use super::action_pill;
@@ -26,22 +26,22 @@ const FLIP_CHIPS: [FlipChipSpec; 4] = [
     FlipChipSpec {
         label: "Spring",
         detail: "Closed-form damped oscillator",
-        swatch: ColorRgba::rgb(59, 130, 246),
+        swatch: Accent::BLUE.srgb(),
     },
     FlipChipSpec {
         label: "Decay",
         detail: "Momentum fling + rubber band",
-        swatch: ColorRgba::rgb(16, 185, 129),
+        swatch: super::EMERALD,
     },
     FlipChipSpec {
         label: "FLIP",
         detail: "Compositor bounds projection",
-        swatch: ColorRgba::rgb(168, 85, 247),
+        swatch: Accent::VIOLET.srgb(),
     },
     FlipChipSpec {
         label: "Group",
         detail: "Scoped layout_id handoff",
-        swatch: ColorRgba::rgb(245, 158, 11),
+        swatch: super::AMBER,
     },
 ];
 

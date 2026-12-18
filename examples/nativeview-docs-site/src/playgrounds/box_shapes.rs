@@ -251,8 +251,8 @@ pub fn BoxShapesDemo() -> impl View {
             }
             if shadow.get() {
                 style = style.box_shadows([
-                    BoxShadow::new(0.0, 10.0, 24.0, with_alpha(theme.status.accent.solid, 70).into()),
-                    BoxShadow::new(0.0, -6.0, 14.0, with_alpha(theme.status.accent.solid, 40).into())
+                    BoxShadow::new(0.0, 10.0, 24.0, with_alpha(theme.status.accent.text, 70).into()),
+                    BoxShadow::new(0.0, -6.0, 14.0, with_alpha(theme.status.accent.text, 40).into())
                         .inset(),
                 ]);
             }

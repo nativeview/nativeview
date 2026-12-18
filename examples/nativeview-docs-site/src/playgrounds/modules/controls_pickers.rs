@@ -5,12 +5,12 @@ use nativeview_i18n::{CalendarDate, CalendarTime};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_docs::{DemoPanel, DemoStat, demo_action, demo_choice};
-use nativeview_ui::{NativeColorPicker, NativeDatePicker, NativeTimePicker, use_theme};
+use nativeview_ui::{Accent, NativeColorPicker, NativeDatePicker, NativeTimePicker, use_theme};
 use nativeview_view::{View, component, view};
 
-use super::row_wrap_style;
+use super::{format_hex, row_wrap_style};
 
-const INITIAL_COLOR: ColorRgba = ColorRgba::rgb(0x25, 0x63, 0xEB);
+const INITIAL_COLOR: ColorRgba = Accent::BLUE.srgb();
 const INITIAL_DATE: CalendarDate = CalendarDate {
     year: 2026,
     month: 6,
@@ -41,10 +41,6 @@ const MAX_TIME: CalendarTime = CalendarTime {
     minute: 0,
     second: 0,
 };
-
-fn format_hex(c: ColorRgba) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-}
 
 fn format_date(date: Option<CalendarDate>) -> String {
     match date {
@@ -120,9 +116,9 @@ pub fn ModuleColorPickerDemo() -> impl View {
     };
 
     DemoPanel::new("pg-mod-color-root")
-        .control(demo_action("pg-mod-color-blue", "Blue", move || color.set(ColorRgba::rgb(0x25, 0x63, 0xEB))))
-        .control(demo_action("pg-mod-color-emerald", "Emerald", move || color.set(ColorRgba::rgb(0x10, 0xB9, 0x81))))
-        .control(demo_action("pg-mod-color-rose", "Rose", move || color.set(ColorRgba::rgb(0xF4, 0x3F, 0x5E))))
+        .control(demo_action("pg-mod-color-blue", "Blue", move || color.set(INITIAL_COLOR)))
+        .control(demo_action("pg-mod-color-emerald", "Emerald", move || color.set(Accent::EMERALD.srgb())))
+        .control(demo_action("pg-mod-color-rose", "Rose", move || color.set(Accent::ROSE.srgb())))
         .demo(picker)
         .stat(DemoStat::new("pg-mod-color-readout", "Hex", move || format_hex(color.get())))
         .stat(DemoStat::new("pg-mod-color-rgb", "RGB", move || {

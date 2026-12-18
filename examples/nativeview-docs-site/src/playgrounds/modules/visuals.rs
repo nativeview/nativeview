@@ -7,7 +7,7 @@ use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture};
 use nativeview_docs::{DemoPanel, DemoStat, demo_choice, demo_toggle};
-use nativeview_ui::{ChartView, use_theme};
+use nativeview_ui::{Accent, ChartView, use_theme};
 use nativeview_view::modifier::table_effect;
 use nativeview_view::{Node, View, component};
 
@@ -182,20 +182,17 @@ enum SvgTint {
 }
 
 impl SvgTint {
-    const fn rgba(self) -> Rgba {
+    const fn color(self) -> nativeview_abi::ColorRgba {
         match self {
-            Self::Blue => Rgba::rgb(0x25, 0x63, 0xEB),
-            Self::Emerald => Rgba::rgb(0x10, 0xB9, 0x81),
-            Self::Amber => Rgba::rgb(0xF5, 0x9E, 0x0B),
+            Self::Blue => Accent::BLUE.srgb(),
+            Self::Emerald => Accent::EMERALD.srgb(),
+            Self::Amber => Accent::AMBER.srgb(),
         }
     }
 
-    const fn hex(self) -> &'static str {
-        match self {
-            Self::Blue => "#2563eb",
-            Self::Emerald => "#10b981",
-            Self::Amber => "#f59e0b",
-        }
+    const fn rgba(self) -> Rgba {
+        let c = self.color();
+        Rgba::new(c.r, c.g, c.b, c.a)
     }
 }
 
@@ -263,7 +260,7 @@ pub fn ModuleSvgDemo() -> impl View {
         ))
         .demo(preview_box)
         .stat(DemoStat::new("pg-mod-svg-readout", "Rendered", move || {
-            format!("{} · {} · {}px", icon.get().label(), tint.get().hex(), size_px.get())
+            format!("{} · {} · {}px", icon.get().label(), super::format_hex(tint.get().color()), size_px.get())
         }))
         .build()
 }

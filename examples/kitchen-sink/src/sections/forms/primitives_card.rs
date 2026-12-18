@@ -468,7 +468,7 @@ pub fn HeadlessFormPrimitivesCard(pseudo: Prop<bool>) -> impl View {
                                 Some(
                                     PendingStylePatch::new()
                                         .bg(t.status.accent.subtle)
-                                        .border(2.0, t.status.accent.solid),
+                                        .border(1.0, t.status.accent.text),
                                 )
                             },
                             nv_style: move || {

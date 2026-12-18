@@ -474,6 +474,18 @@ impl<'ast> Visit<'ast> for SolidVisitor {
         self.with_sink(sink, |v| v.visit_expr(&assign.right));
     }
 
+    /// An equality test reads `solid` without painting it (`bg == theme.status.accent.solid`).
+    fn visit_expr_binary(&mut self, bin: &'ast syn::ExprBinary) {
+        if matches!(bin.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) {
+            self.with_sink(Sink::Fill, |v| {
+                v.visit_expr(&bin.left);
+                v.visit_expr(&bin.right);
+            });
+        } else {
+            visit::visit_expr_binary(self, bin);
+        }
+    }
+
     fn visit_expr_method_call(&mut self, mc: &'ast ExprMethodCall) {
         self.visit_expr(&mc.receiver);
         let name = mc.method.to_string();

@@ -130,7 +130,17 @@ fn fallback_token_walker_catches_ungrouped_solid_preserves_call_sinks_and_errors
         "expected `bg_box`/`fill_swatch` allowed and `border_box`/`stroke_swatch` flagged, got {call_hits:?}"
     );
 
-    // 3. Unparseable Rust source returns Err loudly instead of silently returning empty.
+    // 3. Comparing against `solid` paints nothing; the compared value's own sink still counts.
+    let compare = r#"
+        fn compare(theme: &Theme, bg: ColorRgba) {
+            let is_solid_accent = bg.a == 255 && bg == theme.status.accent.solid;
+            let differs = theme.status.accent.solid != bg;
+            let border = if bg == theme.surface.base { theme.status.accent.solid } else { bg };
+        }
+    "#;
+    assert_eq!(non_fill_solid_lines(compare).unwrap(), vec![5], "only the border read is a sink");
+
+    // 4. Unparseable Rust source returns Err loudly instead of silently returning empty.
     assert!(
         non_fill_solid_lines("fn broken( {").is_err(),
         "syntax errors must fail loudly instead of silently returning empty"

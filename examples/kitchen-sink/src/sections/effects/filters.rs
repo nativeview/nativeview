@@ -9,7 +9,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::{Filter, FilterList, TypedStyle};
 use nativeview_tables::paint::GradientStop;
 use nativeview_abi::ColorRgba;
-use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant, Slider};
+use nativeview_ui::{use_theme, Accent, Button, ButtonSize, ButtonVariant, Slider};
 use nativeview_view::{component, view, AnyView, View};
 
 use crate::i18n_copy::copy;
@@ -28,6 +28,12 @@ const CHIPS: [(&str, Filter, Filter); 7] = [
     ("Motion", Filter::DirectionalBlur { angle: 90.0, blur: 0.0 }, Filter::DirectionalBlur { angle: 90.0, blur: 6.0 }),
 ];
 const TILE: f32 = 132.0;
+/// The artwork's hues: the theme's accent presets, so every function has vivid color to act on.
+const RED: ColorRgba = Accent::RED.srgb();
+const AMBER: ColorRgba = Accent::AMBER.srgb();
+const GREEN: ColorRgba = Accent::GREEN.srgb();
+const BLUE: ColorRgba = Accent::BLUE.srgb();
+const VIOLET: ColorRgba = Accent::VIOLET.srgb();
 const MORPH_MS: u32 = 600;
 
 /// The tile's list for the chips in `on` (bit `i` = chip `i`): every chip keeps its slot.
@@ -82,14 +88,14 @@ fn artwork(test_id: &'static str, filter: impl Fn() -> TypedStyle + 'static) -> 
                     .align_items(nativeview_abi::FlexAlign::Center)
                     .justify_content(nativeview_abi::FlexJustify::Center)
                     .linear_gradient(135.0, [
-                        GradientStop::new(0.0, ColorRgba::rgb(255, 94, 58)),
-                        GradientStop::new(0.5, ColorRgba::rgb(255, 205, 0)),
-                        GradientStop::new(1.0, ColorRgba::rgb(0, 160, 255)),
+                        GradientStop::new(0.0, RED),
+                        GradientStop::new(0.5, AMBER),
+                        GradientStop::new(1.0, BLUE),
                     ])
             },
         ) {
-            Node(style: disc(ColorRgba::rgb(20, 180, 90))) {}
-            Node(style: disc(ColorRgba::rgb(130, 60, 220))) {}
+            Node(style: disc(GREEN)) {}
+            Node(style: disc(VIOLET)) {}
             Node(style: disc(ColorRgba::WHITE)) {}
         }
     }
@@ -103,10 +109,11 @@ fn sticker(on: LocalSignal<u8>) -> impl View {
             test_id: "ks-filter-sticker",
             style: move || {
                 let spread = if on.get() != 0 { 6.0 } else { 0.0 };
+                let shadow = use_theme().scrim.with_alpha(90);
                 TypedStyle::new()
                     .filter([
                         Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread, color: ColorRgba::WHITE.into() },
-                        Filter::DropShadow { x: 0.0, y: 4.0, blur: 6.0, spread: 0.0, color: ColorRgba::rgba(0, 0, 0, 90).into() },
+                        Filter::DropShadow { x: 0.0, y: 4.0, blur: 6.0, spread: 0.0, color: shadow.into() },
                     ])
                     .transition_filter()
                     .duration_ms(MORPH_MS)
@@ -117,23 +124,16 @@ fn sticker(on: LocalSignal<u8>) -> impl View {
                     .align_items(nativeview_abi::FlexAlign::Center)
             },
         ) {
-            Node(style: disc(ColorRgba::rgb(255, 94, 58))) {}
-            Node(style: disc(ColorRgba::rgb(0, 160, 255))) {}
-            Node(style: disc(ColorRgba::rgb(130, 60, 220))) {}
+            Node(style: disc(RED)) {}
+            Node(style: disc(BLUE)) {}
+            Node(style: disc(VIOLET)) {}
         }
     }
 }
 
 /// Hard-edged vertical stripes, so a backdrop blur over them is easy to see.
 fn stripes() -> Vec<GradientStop> {
-    const COLORS: [ColorRgba; 6] = [
-        ColorRgba::rgb(255, 94, 58),
-        ColorRgba::rgb(255, 205, 0),
-        ColorRgba::rgb(20, 180, 90),
-        ColorRgba::rgb(0, 160, 255),
-        ColorRgba::rgb(130, 60, 220),
-        ColorRgba::rgb(255, 255, 255),
-    ];
+    const COLORS: [ColorRgba; 6] = [RED, AMBER, GREEN, BLUE, VIOLET, ColorRgba::WHITE];
     let n = 12;
     (0..n)
         .flat_map(|i| {
@@ -187,8 +187,8 @@ pub fn FiltersCard(handle: AppHandle) -> impl View {
                                 .width_pct(100.0)
                                 .height_pct(100.0)
                                 .radius(14.0)
-                                .bg(ColorRgba::rgba(255, 255, 255, 46))
-                                .border(1.0, ColorRgba::rgba(255, 255, 255, 120))
+                                .bg(ColorRgba::WHITE.with_alpha(46))
+                                .border(1.0, ColorRgba::WHITE.with_alpha(120))
                                 .backdrop_blur(blur)
                                 .backdrop_saturate(if on.get() != 0 { 1.8 } else { 1.0 })
                                 .transition_filter()
