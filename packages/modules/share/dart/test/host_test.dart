@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:nativeview_host/nativeview_host.dart' show DirectException, ModStatus;
+import 'package:nativeview_host/nativeview_host.dart' show DirectException, ModStatus, NvCancelToken;
 import 'package:nativeview_share_dart/ffi.dart';
 import 'package:test/test.dart';
 
@@ -8,7 +8,8 @@ void main() {
   test('MemoryShareHost & ShareClient complete and support cancellation', () async {
     final gate = Completer<ShareResult>();
     final host = MemoryShareHost(asyncShareHook: (_) => gate.future);
-    final client = ShareClient(host);
+    final client = host.toClient();
+    final token = NvCancelToken();
 
     expect(client.canShare(), isTrue);
     final pending = client.share(
@@ -19,10 +20,10 @@ void main() {
         filePaths: <String>[],
         subject: null,
       ),
-      requestId: 9,
+      cancelToken: token,
     );
     expect(host.pendingRequestCount, 1);
-    client.cancel(9);
+    token.cancel();
     await expectLater(
       pending,
       throwsA(

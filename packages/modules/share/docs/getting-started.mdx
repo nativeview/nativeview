@@ -1,29 +1,76 @@
 ---
 title: "Getting Started & Sharing"
-description: "Install nativeview-share, build and validate text, URL, and file payloads, wire DirectShareClient, and handle ShareOutcome and ShareError."
+description: "Add the Share module to your project, build and validate text, URL, and file payloads across all 6 SDK languages, and handle share outcomes and errors."
 order: 1
 ---
 
 # Getting Started & Sharing
 
-## Installation
+## Adding the Dependency
 
-Add `nativeview-share` to your app crate. Leave the `native` feature disabled on shared UI crates and dynamically loaded app libraries so only the host process links the OS share cores.
+Add the Share package to your project:
 
-```toml
-# App / UI crate (spec, SharePayload, DirectShareClient, MemoryShare)
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# App / UI crate (spec, SharePayload, DirectShareClient, MemoryShare):
 [dependencies]
-nativeview-share = { workspace = true }
+nativeview-share = "0.1"
+
+# Desktop / mobile host binary (links Apple, Linux, and Windows OS share cores):
+[dependencies]
+nativeview-share = { version = "0.1", features = ["native"] }
 ```
 
-Enable the `native` feature only in desktop or mobile host binaries that register `NativeShare` directly, and add `nativeview-share-web` in WASM web hosts:
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/share"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewShareApple", package: "share"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/share/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-share-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_share_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/share)
+target_link_libraries(my_app PRIVATE nv_mod_share)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/share": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+For WASM web hosts, add `nativeview-share-web` (`navigator.share` / `navigator.canShare`):
 
 ```toml
-# Desktop / mobile host binary (links Apple, Linux, and Windows OS share cores)
-[dependencies]
-nativeview-share = { workspace = true, features = ["native"] }
-
-# Web host crate (bridges navigator.share / navigator.canShare)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nativeview-share-web = { workspace = true }
 ```
@@ -32,9 +79,66 @@ nativeview-share-web = { workspace = true }
   On targets other than macOS, iOS, Linux, and Windows, `NativeShare` still compiles when the `native` feature is enabled, reports `can_share() == Ok(false)`, and settles `share(...)` with `NvModStatus::Unsupported`.
 </Callout>
 
+</LangOnly>
+
+## Quick Start
+
+Check whether the platform can present a share sheet, then share a title, message, and URL:
+
+<LangTabs>
+
+```rust
+use nativeview_share::{MemoryShare, ShareAsyncBackend, ShareBackend, ShareOutcome, SharePayload};
+
+let share = MemoryShare::new();
+let available = share.can_share()?;
+
+let payload = SharePayload::url("https://nativeview.dev/docs")
+    .with_title("NativeView Docs")
+    .with_text("Cross-platform native UI")
+    .with_subject("NativeView");
+
+let _req_id = share.share(payload, Box::new(|result| {
+    if let Ok(res) = result {
+        let _completed = res.outcome == ShareOutcome::Completed;
+    }
+}));
+```
+
+```swift file=../examples/swift/Sources/ShareSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Validation Limits
+
+All host leaves enforce the same limits before dispatching to the OS:
+
+| Field | Rule / Limit |
+| :--- | :--- |
+| Content requirement | At least one of visible `text`, valid `url`, or non-empty `filePaths`. |
+| `title` / `subject` | Optional, up to `256` UTF-8 bytes. No NUL, ASCII control, or Unicode C1/Bidi control characters. |
+| `text` | Optional, up to `32,768` UTF-8 bytes. Allows `\n`, `\r`, and `\t`; rejects NUL and other control/Bidi characters. |
+| `url` | Optional, up to `8,192` UTF-8 bytes. Only `http://`, `https://`, and `mailto:` schemes with a non-empty host/remainder; rejects `javascript:`, `data:`, `file:`, whitespace, and control/Bidi characters. |
+| `filePaths` | Up to `16` entries, each `1..=4,096` UTF-8 bytes with visible characters and no NUL/control/Bidi characters. |
+
+<LangOnly lang="rust">
+
 ## Building and Validating Payloads
 
-Every share request takes a `SharePayload` containing at least one of visible `text`, a valid `url`, or one or more `file_paths`. Use the builder methods to construct payloads cleanly and call `.validate()` if you want to check user input before invoking the host:
+Use the builder methods on `SharePayload` and call `.validate()` to check user input before invoking the host:
 
 ```rust
 use nativeview_share::{ShareError, SharePayload};
@@ -60,18 +164,6 @@ assert_eq!(
 );
 ```
 
-### Validation Limits (`ShareRules`)
-
-All host leaves enforce the same limits before dispatching to the OS:
-
-| Field | Rule / Limit |
-| :--- | :--- |
-| Content requirement | At least one of visible `text`, valid `url`, or non-empty `file_paths`. |
-| `title` / `subject` | Optional, up to `256` UTF-8 bytes (`MAX_SHARE_TITLE_BYTES`, `MAX_SHARE_SUBJECT_BYTES`). No NUL, ASCII control, or Unicode C1/Bidi control characters. |
-| `text` | Optional, up to `32,768` UTF-8 bytes (`MAX_SHARE_TEXT_BYTES`). Allows `\n`, `\r`, and `\t`; rejects NUL and other control/Bidi characters. |
-| `url` | Optional, up to `8,192` UTF-8 bytes (`MAX_SHARE_URL_BYTES`). Only `http://`, `https://`, and `mailto:` schemes with a non-empty host/remainder; rejects `javascript:`, `data:`, `file:`, whitespace, and control/Bidi characters. |
-| `file_paths` | Up to `16` entries (`MAX_SHARE_FILE_PATHS`), each `1..=4,096` UTF-8 bytes (`MAX_SHARE_FILE_PATH_BYTES`) with visible characters and no NUL/control/Bidi characters. |
-
 ## Wiring in a NativeView App
 
 ### Inside a UI Component (`DirectShareClient`)
@@ -96,21 +188,11 @@ let host = use_direct_host();
             let _request_id = client.share(
                 payload,
                 Box::new(|result| match result.map_err(ShareError::from) {
-                    Ok(res) if res.outcome == ShareOutcome::Completed => {
-                        // Inspect `res.activity_type` if the OS reported a target.
-                    }
-                    Ok(_) => {
-                        // User dismissed the share sheet without sharing.
-                    }
-                    Err(ShareError::PermissionDenied) => {
-                        // e.g. Web Share called outside a user click/tap gesture.
-                    }
-                    Err(ShareError::Unsupported) => {
-                        // Platform or payload combination is unsupported (e.g. files on Web/Windows).
-                    }
-                    Err(_err) => {
-                        // Validation, Cancelled, Io, or Internal host failure.
-                    }
+                    Ok(res) if res.outcome == ShareOutcome::Completed => {}
+                    Ok(_) => {}
+                    Err(ShareError::PermissionDenied) => {}
+                    Err(ShareError::Unsupported) => {}
+                    Err(_err) => {}
                 }),
             );
         }
@@ -129,8 +211,6 @@ use nativeview_share::{
     box_share_host_ops, DirectShareClient, MemoryShare, ShareBackend,
 };
 
-// In a desktop/mobile host with `features = ["native"]`, pass `Arc::new(NativeShare::new())`.
-// On Web, use `nativeview_share_web::web_share_host_ops(nativeview_share_web::web_share())`.
 let owned_ops = box_share_host_ops(Arc::new(MemoryShare::new()));
 let client = DirectShareClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
     .expect("valid share ops table");
@@ -180,6 +260,8 @@ assert_eq!(
 
 - `Some(request_id)` on asynchronous hosts (macOS, iOS, Linux, Android, Web, Dart/Flutter): pass `request_id` to `cancel(request_id)` to suppress the completion callback and cancel pending host state if the initiating view unmounts.
 - `None` when the backend settled synchronously (validation failures, `MemoryShare`, and Windows).
+
+</LangOnly>
 
 ## Popover & Window Positioning
 

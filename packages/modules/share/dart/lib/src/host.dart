@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'adapter.dart';
@@ -136,21 +136,4 @@ final class MemoryShareHost extends DartShareHost {
   final InMemoryShareAdapter memory;
 
   List<SharePayload> get sharedPayloads => memory.sharedPayloads;
-}
-
-/// Typed Dart client facade over a [ShareProvider] bound to a surface token.
-final class ShareClient {
-  ShareClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
-
-  final ShareProvider host;
-  final NvSurfaceToken? _surface;
-
-  NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();
-
-  bool canShare() => host.canShare(_effectiveSurface);
-
-  Future<ShareResult> share(SharePayload payload, {int requestId = 0}) =>
-      host.share(_effectiveSurface, payload, requestId: requestId);
-
-  void cancel(int requestId) => host.cancel(requestId);
 }

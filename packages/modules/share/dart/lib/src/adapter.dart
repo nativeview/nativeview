@@ -1,9 +1,11 @@
 /// Web-safe share payload validation and platform adapter contracts (zero `dart:ffi`).
 library;
 
+import 'dart:async';
 import 'dart:convert' show utf8;
 
-import 'package:nativeview_host/nativeview_host.dart' show DirectException, ModStatus;
+import 'package:nativeview_host/nativeview_host.dart'
+    show DirectException, ModStatus, NvCancelToken, NvServiceRegistry;
 
 import 'nv_share_policy.generated.dart';
 import 'share_hybrid_types.generated.dart';
@@ -193,5 +195,49 @@ final class InMemoryShareAdapter implements SharePlatformAdapter {
       return hook(payload);
     }
     return nextResult;
+  }
+}
+
+final class _AdapterLocalProvider implements ShareLocalProvider {
+  _AdapterLocalProvider(this._adapter);
+  final SharePlatformAdapter _adapter;
+
+  @override
+  bool canShare() => _adapter.canShareSync();
+
+  @override
+  Future<ShareResult> share(SharePayload payload, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<ShareResult>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+    }
+    validateSharePayload(payload);
+    final completer = Completer<ShareResult>();
+    final unreg = cancelToken?.onCancel(() {
+      if (!completer.isCompleted) {
+        completer.completeError(DirectException(ModStatus.cancelled.code, 'cancelled'));
+      }
+    });
+    _adapter.shareAsync(payload).then(
+      (res) {
+        unreg?.call();
+        if (!completer.isCompleted) completer.complete(res);
+      },
+      onError: (Object err, StackTrace st) {
+        unreg?.call();
+        if (!completer.isCompleted) completer.completeError(err, st);
+      },
+    );
+    return completer.future;
+  }
+}
+
+/// Adapts any pure-Dart/Flutter [SharePlatformAdapter] into a zero-FFI [ShareClient].
+extension SharePlatformAdapterClientExt on SharePlatformAdapter {
+  /// Returns an in-process [ShareClient] backed by this adapter (web-safe, zero FFI hop).
+  ShareClient toClient() => ShareClient.inProcess(_AdapterLocalProvider(this));
+
+  /// Registers this adapter as the default in-process provider for `ShareClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(ShareDirectConstants.serviceId, _AdapterLocalProvider(this));
   }
 }
