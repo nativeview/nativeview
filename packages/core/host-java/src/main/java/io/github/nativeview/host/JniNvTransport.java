@@ -1,13 +1,7 @@
 package io.github.nativeview.host;
 
-import io.github.nativeview.host.generated.NvAbi;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -24,38 +18,8 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
 
     private final long runtimeHandle;
     private final long ownerTag;
-    private final Object eventHookLock = new Object();
-    private final List<SubEntry> subscribers = new CopyOnWriteArrayList<>();
-    private final Map<Long, RetainedEvent> retainedEvents = new ConcurrentHashMap<>();
-    private boolean eventCallbackInstalled = false;
-    private boolean hookSyncInProgress = false;
-    private Thread hookSyncThread = null;
-    private long hookGen = 0L;
+    private final HostEventHub eventHub;
     private final AtomicBoolean closed = new AtomicBoolean(false);
-
-    private static final class SubEntry {
-        final int serviceId;
-        final EventListener listener;
-
-        SubEntry(int serviceId, EventListener listener) {
-            this.serviceId = serviceId;
-            this.listener = listener;
-        }
-    }
-
-    private static final class RetainedEvent {
-        final int serviceId;
-        final int eventId;
-        final int flags;
-        final byte[] payload;
-
-        RetainedEvent(int serviceId, int eventId, int flags, byte[] payload) {
-            this.serviceId = serviceId;
-            this.eventId = eventId;
-            this.flags = flags;
-            this.payload = payload;
-        }
-    }
 
     public JniNvTransport(long runtimeHandle) {
         this(runtimeHandle, allocOwnerTag());
@@ -64,6 +28,8 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
     public JniNvTransport(long runtimeHandle, long ownerTag) {
         this.runtimeHandle = runtimeHandle;
         this.ownerTag = ownerTag;
+        this.eventHub = new HostEventHub(installed ->
+                NativeRuntime.setHostEventCallback(runtimeHandle, installed ? this::dispatchEvent : null));
     }
 
     private static long allocOwnerTag() {
@@ -146,98 +112,11 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
 
     @Override
     public EventSubscription subscribeEvents(int serviceId, EventListener listener) {
-        Objects.requireNonNull(listener, "listener");
-        if (closed.get()) {
-            return () -> {};
-        }
-        final SubEntry entry = new SubEntry(serviceId, listener);
-        final List<RetainedEvent> toReplay = new ArrayList<>();
-        synchronized (eventHookLock) {
-            if (closed.get()) {
-                return () -> {};
-            }
-            if (eventCallbackInstalled) {
-                for (RetainedEvent ev : retainedEvents.values()) {
-                    if (ev.serviceId == serviceId) {
-                        toReplay.add(ev);
-                    }
-                }
-            } else {
-                hookGen++;
-            }
-            subscribers.add(entry);
-        }
-        syncEventHook();
-        for (RetainedEvent ev : toReplay) {
-            try {
-                listener.onEvent(ev.eventId, ev.flags, ev.payload);
-            } catch (Throwable ignored) {
-                // Keep event replay isolated per listener.
-            }
-        }
-        return () -> {
-            synchronized (eventHookLock) {
-                subscribers.remove(entry);
-                if (subscribers.isEmpty()) {
-                    retainedEvents.clear();
-                    hookGen++;
-                }
-            }
-            syncEventHook();
-        };
-    }
-
-    private void syncEventHook() {
-        final Thread me = Thread.currentThread();
-        while (true) {
-            final boolean want;
-            final long targetGen;
-            synchronized (eventHookLock) {
-                if (hookSyncInProgress) {
-                    return;
-                }
-                want = !closed.get() && !subscribers.isEmpty();
-                if (want == eventCallbackInstalled) {
-                    return;
-                }
-                hookSyncInProgress = true;
-                hookSyncThread = me;
-                targetGen = hookGen;
-            }
-            try {
-                NativeRuntime.setHostEventCallback(runtimeHandle, want ? this::dispatchEvent : null);
-            } finally {
-                synchronized (eventHookLock) {
-                    eventCallbackInstalled = want;
-                    hookSyncInProgress = false;
-                    hookSyncThread = null;
-                    eventHookLock.notifyAll();
-                }
-            }
-            synchronized (eventHookLock) {
-                final boolean nowWant = !closed.get() && !subscribers.isEmpty();
-                if (nowWant == eventCallbackInstalled && hookGen == targetGen) {
-                    return;
-                }
-            }
-        }
+        return eventHub.subscribe(serviceId, listener);
     }
 
     private void dispatchEvent(int serviceId, int eventId, int flags, byte[] payload) {
-        final byte[] safePayload = payload != null ? payload : EMPTY;
-        if ((flags & NvAbi.DIRECT_EVENT_FLAG_RETAINED) != 0) {
-            final long key = (Integer.toUnsignedLong(serviceId) << 32) | Integer.toUnsignedLong(eventId);
-            retainedEvents.put(key, new RetainedEvent(serviceId, eventId, flags, safePayload.clone()));
-        }
-        for (SubEntry entry : subscribers) {
-            if (entry.serviceId == serviceId) {
-                try {
-                    entry.listener.onEvent(eventId, flags, safePayload);
-                } catch (Throwable ignored) {
-                    // One failing listener must not starve sibling subscribers.
-                }
-            }
-        }
+        eventHub.dispatch(serviceId, eventId, flags, payload);
     }
 
     @Override
@@ -245,21 +124,7 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        final Thread me = Thread.currentThread();
-        synchronized (eventHookLock) {
-            subscribers.clear();
-            retainedEvents.clear();
-            hookGen++;
-            while (hookSyncInProgress && hookSyncThread != me) {
-                try {
-                    eventHookLock.wait();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-        }
-        syncEventHook();
+        eventHub.close();
         if (ownerTag != 0L) {
             NativeRuntime.cancelHostRequest(runtimeHandle, ownerTag, 0L);
         }

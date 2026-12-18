@@ -12,10 +12,8 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -120,16 +118,6 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         final MemorySegment outReqId = arena.allocate(ValueLayout.JAVA_LONG);
     }
 
-    private static final class SubEntry {
-        final int serviceId;
-        final EventListener listener;
-
-        SubEntry(int serviceId, EventListener listener) {
-            this.serviceId = serviceId;
-            this.listener = listener;
-        }
-    }
-
     /** Resolved FFM downcall handles for one loaded {@code libnv_runtime} / {@code libnv_android_shell}. */
     public static final class RuntimeBindings {
         final MethodHandle invokeHostService;
@@ -176,9 +164,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     private final ThreadLocal<ThreadScratch> tls = ThreadLocal.withInitial(ThreadScratch::new);
     private final ConcurrentHashMap<Long, Completion> pending = new ConcurrentHashMap<>();
     private final AtomicLong nextCtxId = new AtomicLong(1L);
-    private final List<SubEntry> subscribers = new CopyOnWriteArrayList<>();
-    private final Object eventLock = new Object();
-    private boolean eventCallbackInstalled;
+    private final HostEventHub eventHub;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     // Auto-managed upcall arena prevents teardown crashes if a background completion races close().
     private final Arena upcallArena = Arena.ofAuto();
@@ -206,6 +192,8 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         this.ownerTag = ownerTag;
         this.completeStub = LINKER.upcallStub(ON_COMPLETE_TARGET.bindTo(this), DESC_ON_COMPLETE, upcallArena);
         this.eventStub = LINKER.upcallStub(ON_EVENT_TARGET.bindTo(this), DESC_ON_EVENT, upcallArena);
+        this.eventHub = new HostEventHub(installed ->
+                callSetEventCallback(installed ? eventStub : MemorySegment.NULL, MemorySegment.NULL));
     }
 
     private static long allocOwnerTag() {
@@ -338,27 +326,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
 
     @Override
     public EventSubscription subscribeEvents(int serviceId, EventListener listener) {
-        Objects.requireNonNull(listener, "listener");
-        final SubEntry entry = new SubEntry(serviceId, listener);
-        synchronized (eventLock) {
-            if (closed.get()) {
-                return () -> {};
-            }
-            subscribers.add(entry);
-            if (!eventCallbackInstalled) {
-                callSetEventCallback(eventStub, MemorySegment.NULL);
-                eventCallbackInstalled = true;
-            }
-        }
-        return () -> {
-            synchronized (eventLock) {
-                subscribers.remove(entry);
-                if (subscribers.isEmpty() && eventCallbackInstalled) {
-                    eventCallbackInstalled = false;
-                    callSetEventCallback(MemorySegment.NULL, MemorySegment.NULL);
-                }
-            }
-        };
+        return eventHub.subscribe(serviceId, listener);
     }
 
     @Override
@@ -366,13 +334,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        synchronized (eventLock) {
-            subscribers.clear();
-            if (eventCallbackInstalled) {
-                eventCallbackInstalled = false;
-                callSetEventCallback(MemorySegment.NULL, MemorySegment.NULL);
-            }
-        }
+        eventHub.close();
         if (ownerTag != 0L) {
             callCancel(0L);
         }
@@ -390,13 +352,8 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     @SuppressWarnings("unused") // Invoked via FFM upcall stub.
     private void onNativeEvent(
             MemorySegment ctx, int serviceId, int eventId, int flags, MemorySegment payloadSlice) {
-        if (subscribers.isEmpty()) return;
-        final byte[] bytes = copySlice(payloadSlice);
-        for (SubEntry entry : subscribers) {
-            if (entry.serviceId == serviceId) {
-                entry.listener.onEvent(eventId, flags, bytes);
-            }
-        }
+        if (!eventHub.hasSubscribers()) return;
+        eventHub.dispatch(serviceId, eventId, flags, copySlice(payloadSlice));
     }
 
     private int callInvoke(

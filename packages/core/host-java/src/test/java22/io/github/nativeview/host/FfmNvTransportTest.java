@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -117,16 +118,47 @@ public final class FfmNvTransportTest {
             }
             check(cancelStatus2.get() == HybridRuntime.HostStatus.CANCELLED.code, "tx2 bulk close cancel");
 
-            // 5. Push events + filtering + unsubscribe
+            // 5. Push events + filtering + listener exception isolation + unsubscribe
             final List<String> received = new ArrayList<>();
+            final NvTransport.EventSubscription badSub = tx1.subscribeEvents(SVC_TEST, (evId, flags, payload) -> {
+                throw new RuntimeException("intentional listener failure");
+            });
             final NvTransport.EventSubscription sub = tx1.subscribeEvents(SVC_TEST, (evId, flags, payload) ->
                     received.add(evId + ":" + new String(payload, StandardCharsets.UTF_8)));
             NativeRuntime.pushHostEvent(handle, SVC_TEST, 7, "hello-ev".getBytes(StandardCharsets.UTF_8));
             NativeRuntime.pushHostEvent(handle, SVC_TEST + 1, 9, "other-svc".getBytes(StandardCharsets.UTF_8));
-            check(received.size() == 1 && "7:hello-ev".equals(received.get(0)), "event delivery & service filter");
+            check(received.size() == 1 && "7:hello-ev".equals(received.get(0)), "event delivery, isolation & service filter");
+            badSub.close();
             sub.close();
             NativeRuntime.pushHostEvent(handle, SVC_TEST, 8, "after-unsub".getBytes(StandardCharsets.UTF_8));
             check(received.size() == 1, "no events after unsubscribe");
+
+            // 6. Concurrent subscribe/unsubscribe + push stress across 4 worker threads + emitter
+            final AtomicBoolean stopStress = new AtomicBoolean(false);
+            final AtomicInteger stressHits = new AtomicInteger(0);
+            final Thread[] workers = new Thread[4];
+            for (int w = 0; w < workers.length; w++) {
+                workers[w] = new Thread(() -> {
+                    for (int i = 0; i < 60; i++) {
+                        final NvTransport.EventSubscription s = tx1.subscribeEvents(SVC_TEST, (evId, fl, p) ->
+                                stressHits.incrementAndGet());
+                        Thread.yield();
+                        s.close();
+                    }
+                });
+                workers[w].start();
+            }
+            final byte[] stressBytes = "stress".getBytes(StandardCharsets.UTF_8);
+            final Thread emitter = new Thread(() -> {
+                while (!stopStress.get()) {
+                    NativeRuntime.pushHostEvent(handle, SVC_TEST, 11, stressBytes);
+                }
+            });
+            emitter.start();
+            for (Thread w : workers) w.join(10_000);
+            stopStress.set(true);
+            emitter.join(10_000);
+            check(stressHits.get() > 0, "FFM event stress delivered zero events");
         } finally {
             NativeRuntime.setHostCallbackBridge(handle, null);
             NativeRuntime.destroy(handle);
