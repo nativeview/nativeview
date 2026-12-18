@@ -1,5 +1,5 @@
 // Thin move-only C++20 RAII wrapper over the single-source `nv_wm_*` C ABI
-// (`packages/core/runtime/src/wm_c_api/`), consumed by `macos-shell`, `windows-shell`,
+// (`packages/core/runtime/src/c_api/wm/`), consumed by `macos-shell`, `windows-shell`,
 // `gtk-shell`, and `qt-shell` so zero hosts duplicate window-graph / modal / cascade-close /
 // flyout-placement / toggle-debounce policy (`[INV:window-manager-single-source]`).
 #pragma once

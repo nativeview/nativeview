@@ -2,6 +2,8 @@
 //! `DirectHostRegistry` bridge (`PairHostRegistration`) forwarding host capability calls from
 //! `nv pair` apps to the connected remote device over lossless `NvWireKind::Rpc` / `Push` frames.
 
+mod reg;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -16,7 +18,7 @@ use nativeview_wire::{
     NvWireServer, MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 
-pub use crate::pair_host_reg::PairHostRegistration;
+pub use reg::PairHostRegistration;
 
 const DEFAULT_SYNC_CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_OUTBOUND_QUEUE: usize = 1024;

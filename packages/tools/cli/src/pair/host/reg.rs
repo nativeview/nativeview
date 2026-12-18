@@ -12,7 +12,7 @@ use nativeview_linking::{box_linking_host_ops, NvModLinkingHostOps};
 use nativeview_system_env::spec::wire::WireSystemEnvClient;
 use nativeview_system_env::{box_system_env_host_ops, NvModSystemEnvHostOps};
 
-use crate::pair_host::PairByteTransport;
+use super::PairByteTransport;
 
 /// RAII owner of Wave-1 OS capability `OwnedHostOps` tables backed by a [`PairByteTransport`].
 ///

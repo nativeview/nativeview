@@ -232,8 +232,8 @@ mod mdx_doctests {
     mod index {}
     #[doc = include_str!("../docs/getting-started.mdx")]
     mod getting_started {}
-    #[doc = include_str!("../docs/chart-types-and-styling.mdx")]
-    mod chart_types_and_styling {}
+    #[doc = include_str!("../docs/types-and-styling.mdx")]
+    mod types_and_styling {}
     #[doc = include_str!("../docs/testing-and-platforms.mdx")]
     mod testing_and_platforms {}
 }

@@ -88,11 +88,9 @@ mod mask;
 mod merge;
 #[cfg(feature = "physics")]
 mod transition;
-mod override_mask;
 mod paint;
 mod pending_patch;
 mod spec;
-mod state_builders;
 mod text_ext;
 mod font_features;
 mod transform;
@@ -144,7 +142,7 @@ pub use mask::{
     S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
     S_VISUAL_BITS, S_Z_INDEX,
 };
-pub use override_mask::{
+pub use mask::overrides::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
     OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,

@@ -5,7 +5,7 @@ use nativeview_docs::{DemoPanel, DemoStat, demo_action};
 use nativeview_ui::{Input, ListOption, NativeSegmentedControl, PresentationPolicy, Select};
 use nativeview_view::{View, component, view};
 
-use super::muted_text_style;
+use super::super::muted_text_style;
 
 // ---------------------------------------------------------------------------
 // 6. module-select

@@ -1,6 +1,6 @@
 // Single-source C ABI (`nv_wm_*`) function declarations for `WindowManager`, zero-alloc
 // `compute_flyout_rect`, `snap_rect_to_scale`, and `ToggleDebounce`
-// (`packages/core/runtime/src/wm_c_api/`), exported by `libnv_runtime`.
+// (`packages/core/runtime/src/c_api/wm/`), exported by `libnv_runtime`.
 //
 // All POD structs (`NvWmRect`, `NvWmOpenDesc`, `NvWmEvent`, `NvWmToggleDebounce`), status
 // enums (`NvWmStatus`), constants (`NV_WM_*`), and layout `NV_STATIC_ASSERT`s are single-sourced

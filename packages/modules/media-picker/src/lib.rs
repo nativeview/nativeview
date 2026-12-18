@@ -139,8 +139,8 @@ mod mdx_doctests {
     mod index {}
     #[doc = include_str!("../docs/getting-started.mdx")]
     mod getting_started {}
-    #[doc = include_str!("../docs/embedded-picker.mdx")]
-    mod embedded_picker {}
+    #[doc = include_str!("../docs/embedded.mdx")]
+    mod embedded {}
     #[doc = include_str!("../docs/progressive-camera-upgrade.mdx")]
     mod progressive_camera_upgrade {}
     #[doc = include_str!("../docs/testing-and-platforms.mdx")]

@@ -1,5 +1,5 @@
 // JNI bridge for the single-source `nv_box_shape_resolve` / `nv_box_shape_contains_point` C ABI
-// exported by `libnv_runtime` (`packages/core/runtime/src/box_shape_c_api.rs`).
+// exported by `libnv_runtime` (`packages/core/runtime/src/c_api/box_shape.rs`).
 #include <jni.h>
 
 #include <nv/host/box_shape.hpp>

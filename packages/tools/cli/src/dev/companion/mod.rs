@@ -2,7 +2,6 @@
 //! shortcut), strict `nv://pair?...` URI validation, and optional LAN mDNS discovery wiring.
 
 pub(crate) mod mdns;
-mod mdns_wire;
 
 use std::path::Path;
 use std::process::Command;
@@ -501,7 +500,5 @@ pub(crate) fn maybe_start_dev_mdns(
     mdns::start_mdns_advertisement(&record, log, shutdown)
 }
 
-#[cfg(test)]
-mod mdns_tests;
 #[cfg(test)]
 mod tests;

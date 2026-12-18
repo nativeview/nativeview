@@ -60,10 +60,8 @@ pub mod codegen;
 /// Declarative `nativeview.toml` schema parser and platform manifest emitters.
 pub mod manifest;
 /// Remote `nv pair` host-capability forwarding bridge.
-#[path = "pair/host.rs"]
+#[path = "pair/host/mod.rs"]
 pub mod pair_host;
-#[path = "pair/host_reg.rs"]
-mod pair_host_reg;
 /// Portable WGSL/WESL fragment shader validator and multi-target compiler (`nv shader`).
 pub mod shader;
 /// CSS theme importer and WCAG contrast auditor (`nv theme import`).

@@ -4,7 +4,7 @@
 use nativeview_abi::NvLayoutRect;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{SCROLLBAR_THUMB_COLOR, scrollbar_thumbs};
-use nv_runtime::scrollbar_c_api::{
+use nv_runtime::c_api::scrollbar::{
     nv_scrollbar_drag_offset, nv_scrollbar_thumb_rgba, nv_scrollbar_thumbs,
 };
 

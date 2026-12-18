@@ -485,7 +485,7 @@ mod tests {
             "nativeview-backend-web and hosts/web-shell: Option 5 structural CSS cache, semantic HTML5 SSR, zero-flicker progressive island hydration, and per-app production bundles (studio and kitchen-sink).",
             &para("packages/backends/web compiles the exact same NodeStore / NV02 pipeline to wasm32-unknown-unknown (browser DOM + CSS Flexbox/Grid + HTML5 canvas) and native Rust (static HTML5 SSR). hosts/web-shell packages it into one production bundle per app (Cargo features app-studio / app-kitchen-sink) plus a dev bundle with hot reload."),
         ));
-        // embedded-picker.mdx
+        // media-picker embedded.mdx
         assert!(!description_repeats_opening_paragraph(
             "Mount a live zero-permission photo grid inside a view! layout using open_embedded and the nv.media_picker table.",
             &para("Tier 2 embeds the OS photo picker directly inside your own sheet, drawer, or popover rather than presenting a full-screen modal. Your app retains control over chrome, detents, tabs, and shared-element transitions while the OS renders the photo grid out-of-process with zero photo-library permissions."),

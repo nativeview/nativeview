@@ -171,7 +171,7 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         );
     }
     check.require_tokens(
-        "packages/core/runtime/src/wm_c_api/mod.rs",
+        "packages/core/runtime/src/c_api/wm/mod.rs",
         &[
             "pub extern \"C\" fn nv_wm_create(",
             "pub unsafe extern \"C\" fn nv_wm_destroy(",

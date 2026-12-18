@@ -26,7 +26,7 @@ use crate::mask::{
     E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X,
     E_POSITION, E_ROW_GAP, L_GAP, L_MAR_LEFT, L_MAR_RIGHT, L_PAD_LEFT, L_PAD_RIGHT,
 };
-use crate::override_mask::{
+use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_CONTAINER_RULES, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
 };
 use crate::pending_patch::{commit_staged_rules, staged_rules_unchanged};

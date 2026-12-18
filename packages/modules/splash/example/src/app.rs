@@ -8,7 +8,7 @@ use nativeview_view::{component, view, View};
 
 use crate::cards::{HandoffMode, NavTab, WalletCard, LAYOUT_GROUP_NAME};
 use crate::home_view::home_screen;
-use crate::splash_view::splash_screen;
+use crate::launch::splash_screen;
 
 /// Resolves the active [`SplashHandle`] and publishes it into context for the child views.
 fn resolve_splash_handle() -> SplashHandle {

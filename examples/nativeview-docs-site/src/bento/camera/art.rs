@@ -14,8 +14,8 @@ pub const ICON_CENTER_STAGE: SvgPicture = svg_picture!("assets/bento/camera/cent
 /// Portrait 6-blade aperture icon baked at compile time from `assets/bento/camera/portrait.svg`.
 pub const ICON_PORTRAIT: SvgPicture = svg_picture!("assets/bento/camera/portrait.svg");
 
-/// Optical camera lens emblem baked at compile time from `assets/bento/camera/camera-lens.svg`.
-pub const ICON_CAMERA_LENS: SvgPicture = svg_picture!("assets/bento/camera/camera-lens.svg");
+/// Optical camera lens emblem baked at compile time from `assets/bento/camera/lens.svg`.
+pub const ICON_CAMERA_LENS: SvgPicture = svg_picture!("assets/bento/camera/lens.svg");
 
 /// Iconic AF/AE focus reticle + EV sun baked at compile time from `assets/bento/camera/af-reticle.svg`.
 pub const ICON_AF_RETICLE: SvgPicture = svg_picture!("assets/bento/camera/af-reticle.svg");

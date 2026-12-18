@@ -276,7 +276,7 @@ rasterize_svg_to_png() {
   local height="${5:-$HEIGHT}"
 
   if command -v node >/dev/null 2>&1; then
-    if node "$ROOT/scripts/capture/web-capture.mjs" \
+    if node "$ROOT/scripts/capture/web.mjs" \
       --mode svg \
       --input "$svg_path" \
       --theme "$theme" \

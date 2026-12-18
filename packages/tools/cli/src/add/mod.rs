@@ -7,13 +7,7 @@
 
 pub mod recipes;
 pub mod registry;
-mod templates_blocks;
-mod templates_blocks_ext;
-mod templates_core;
-mod templates_hooks_themes;
-mod templates_interactive;
-mod templates_motion;
-mod templates_overlay;
+mod templates;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

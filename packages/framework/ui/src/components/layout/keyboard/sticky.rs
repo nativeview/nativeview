@@ -6,7 +6,7 @@ use nativeview_view::{
     component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,
 };
 
-use crate::components::layout::keyboard_avoiding::{
+use super::avoiding::{
     effective_bottom_inset, use_keyboard_insets, KeyboardInsets,
 };
 use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};

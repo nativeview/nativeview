@@ -3,7 +3,7 @@
 
 pub mod console_plugin;
 pub mod kit;
-mod mirror_view;
+mod mirror;
 mod plugin;
 mod theme_plugin;
 mod trace;
@@ -12,7 +12,7 @@ pub use console_plugin::{
     console_devtools_plugin, devtools_console, ConsoleLevelCounts, ConsoleLogEntry,
     ConsoleLogLevel, DevToolsConsoleLog, DEFAULT_CONSOLE_CAPACITY,
 };
-pub use mirror_view::{PluginSurfaceMirrorHandle, PluginSurfaceView, PluginTestHost};
+pub use mirror::{PluginSurfaceMirrorHandle, PluginSurfaceView, PluginTestHost};
 pub use plugin::{
     plugin_action, plugin_arg, plugin_arg_bool, plugin_arg_f32, plugin_arg_str, plugin_param,
     PluginUiContext, ViewDevToolsPlugin,

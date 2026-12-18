@@ -6,6 +6,10 @@
 //! forced signals never orphan the child), falling back cleanly to a pure-Rust RFC 6762/6763 UDP
 //! multicast responder & announcer (or skipping gracefully if multicast is unavailable).
 
+#[cfg(test)]
+mod tests;
+mod wire;
+
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::process::{Child, Command, Stdio};
@@ -16,14 +20,14 @@ use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
-use super::super::shutdown::{BackgroundChildRegistration, DevShutdownCoordinator};
-use super::super::tty::DevLogSink;
+use crate::dev::shutdown::{BackgroundChildRegistration, DevShutdownCoordinator};
+use crate::dev::tty::DevLogSink;
 #[cfg(test)]
-pub(crate) use super::mdns_wire::{
+pub(crate) use wire::{
     encode_mdns_announcement_packet, match_mdns_query, resolve_srv_target_labels,
     sanitize_instance_name, MdnsQueryMatch, MDNS_SERVICE_DOMAIN,
 };
-pub(crate) use super::mdns_wire::{
+pub(crate) use wire::{
     encode_mdns_response_for_query, MdnsServiceRecord, MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE,
 };
 
@@ -54,7 +58,7 @@ pub(crate) fn plan_mdns_command_for_os(
                 "-R".to_owned(),
                 record.name.clone(),
                 MDNS_SERVICE_TYPE.to_owned(),
-                super::mdns_wire::MDNS_SERVICE_DOMAIN.to_owned(),
+                wire::MDNS_SERVICE_DOMAIN.to_owned(),
                 port_str,
             ];
             args.extend(txt);
@@ -178,8 +182,8 @@ pub(crate) fn start_udp_mdns_on_socket(
 ) -> Option<MdnsAdvertisementGuard> {
     let _ = sock.set_read_timeout(Some(MDNS_RECV_POLL_TIMEOUT));
     let announce_pkt =
-        super::mdns_wire::encode_mdns_announcement_packet(&record, MDNS_DEFAULT_TTL_SECS);
-    let goodbye_pkt = super::mdns_wire::encode_mdns_announcement_packet(&record, 0);
+        wire::encode_mdns_announcement_packet(&record, MDNS_DEFAULT_TTL_SECS);
+    let goodbye_pkt = wire::encode_mdns_announcement_packet(&record, 0);
     if sock.send_to(&announce_pkt, dest).is_err() {
         return None;
     }
@@ -197,7 +201,7 @@ pub(crate) fn start_udp_mdns_on_socket(
             while !stop_ref.load(Ordering::Acquire) {
                 match sock.recv_from(&mut buf) {
                     Ok((n, src)) => {
-                        if let Some(matched) = super::mdns_wire::match_mdns_query(&buf[..n], &record)
+                        if let Some(matched) = wire::match_mdns_query(&buf[..n], &record)
                         {
                             let legacy_unicast = src.port() != MDNS_PORT;
                             if matched.unicast_response || legacy_unicast {

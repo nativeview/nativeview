@@ -1,4 +1,4 @@
-//! Shared 1,001-node / 301-container 1D flex UI fixture used by `tests/flex1d_zero_alloc.rs`
+//! Shared 1,001-node / 301-container 1D flex UI fixture used by `tests/suite/zero_alloc/flex1d.rs`
 //! and `benches/flex.rs`.
 //!
 //! Topology: `NodeId::ROOT` (Column) → 100 cards (Row) → `[icon, body (Column), trailing]`,

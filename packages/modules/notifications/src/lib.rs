@@ -398,8 +398,8 @@ mod mdx_doctests {
     mod scheduling {}
     #[doc = include_str!("../docs/actions-and-content.mdx")]
     mod actions_and_content {}
-    #[doc = include_str!("../docs/live-notifications.mdx")]
-    mod live_notifications {}
+    #[doc = include_str!("../docs/live.mdx")]
+    mod live {}
     #[doc = include_str!("../docs/deep-links.mdx")]
     mod deep_links {}
     #[doc = include_str!("../docs/remote-push.mdx")]

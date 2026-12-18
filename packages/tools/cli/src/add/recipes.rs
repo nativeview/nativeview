@@ -3,30 +3,30 @@
 use nativeview_style_syntax::closest_match;
 
 use super::registry::{RegistryFile, RegistryItem, RegistryItemKind, REGISTRY_SCHEMA_VERSION};
-use super::templates_blocks::{
+use super::templates::blocks::{
     AI_CHAT_THREAD_BLOCK, AUTH_CARD_BLOCK, DASHBOARD_SHELL_BLOCK, SETTINGS_PANEL_BLOCK,
     SIDEBAR_SHELL_BLOCK,
 };
-use super::templates_blocks_ext::{
+use super::templates::blocks_ext::{
     COMMAND_DIALOG_BLOCK, DATA_TABLE_VIEW_BLOCK, FILE_DROPZONE_BLOCK,
 };
-use super::templates_core::{
+use super::templates::controls::{
     BADGE_TEMPLATE, BUTTON_TEMPLATE, CARD_TEMPLATE, CHECKBOX_TEMPLATE, GAUGE_TEMPLATE,
     INPUT_TEMPLATE, PROGRESS_TEMPLATE, SEPARATOR_TEMPLATE, SWITCH_TEMPLATE,
 };
-use super::templates_hooks_themes::{
+use super::templates::hooks_themes::{
     THEME_EMERALD_TEMPLATE, THEME_ROSE_TEMPLATE, THEME_SHADCN_ZINC_TEMPLATE, USE_DEBOUNCE_HOOK,
     USE_MEDIA_QUERY_HOOK,
 };
-use super::templates_interactive::{
+use super::templates::interactive::{
     ACCORDION_TEMPLATE, COLLAPSIBLE_TEMPLATE, NAVBAR_TEMPLATE, RADIO_GROUP_TEMPLATE,
     SLIDER_TEMPLATE, TABS_TEMPLATE, TOOLBAR_TEMPLATE,
 };
-use super::templates_motion::{
+use super::templates::motion::{
     ANIMATED_TABS_PILL_EFFECT, BENTO_GRID_EFFECT, MARQUEE_EFFECT, NUMBER_TICKER_EFFECT,
     SHIMMER_BUTTON_EFFECT, SPOTLIGHT_CARD_EFFECT,
 };
-use super::templates_overlay::{
+use super::templates::overlay::{
     DIALOG_TEMPLATE, DROPDOWN_MENU_TEMPLATE, HOVER_CARD_TEMPLATE, POPOVER_TEMPLATE,
     SELECT_TEMPLATE, SHEET_TEMPLATE, TOAST_TEMPLATE, TOOLTIP_TEMPLATE,
 };

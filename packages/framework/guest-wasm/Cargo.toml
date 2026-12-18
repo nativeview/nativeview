@@ -50,7 +50,7 @@ criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
-name = "guest_wasm"
+name = "lifecycle"
 harness = false
 
 [lints]

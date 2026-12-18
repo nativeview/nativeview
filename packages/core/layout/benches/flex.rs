@@ -7,7 +7,7 @@
 //! - `flex_1k/dirty_full_tree_width`: root `padding_left` edit invalidating `CacheTree` across
 //!   all 301 flex containers and moving all 1,000 non-root nodes.
 //!
-//! Zero-allocation enforcement lives in `tests/flex1d_zero_alloc.rs` (keeping this publishable
+//! Zero-allocation enforcement lives in `tests/suite/zero_alloc/flex1d.rs` (keeping this publishable
 //! crate's `[[bench]]` targets free of `publish = false` dev crates).
 
 #[cfg(target_arch = "wasm32")]

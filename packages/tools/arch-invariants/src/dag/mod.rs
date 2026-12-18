@@ -17,9 +17,7 @@ mod os_native;
 pub mod rpc;
 pub mod style_syntax;
 pub mod wasm_guest;
-mod web_backend;
-pub mod web_no_taffy;
-pub mod web_slim;
+pub mod web;
 mod zero_dioxus;
 
 pub use os_native::{
@@ -33,9 +31,9 @@ pub use style_syntax::{
 pub use wasm_guest::{
     check_wasm_guest_zero_web_sys, BANNED_WASM_GUEST_CRATES, WASM_GUEST_CLEAN_CRATES,
 };
-pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
-pub use web_no_taffy::{check_web_no_taffy, WEB_NO_TAFFY_CRATES};
-pub use web_slim::{
+pub use web::backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
+pub use web::no_taffy::{check_web_no_taffy, WEB_NO_TAFFY_CRATES};
+pub use web::slim::{
     check_core_view_minimal_deps, check_ui_minimal_deps, check_web_client_no_ssr,
     ALLOWED_SSR_WEB_MODULE_LEAVES, CORE_VIEW_BANNED_DEPS, CORE_VIEW_MINIMAL_CRATES,
     MARKDOWN_DEFAULT_BANNED_DEPS, PRIMITIVES_NO_DEFAULT_BANNED_DEPS, UI_DEFAULT_BANNED_DEPS,

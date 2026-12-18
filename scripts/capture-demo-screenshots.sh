@@ -208,7 +208,7 @@ capture_skia() {
 }
 
 # ---------------------------------------------------------------------------
-# Driver 2: Web (headless Chrome CDP via scripts/capture/web-capture.mjs)
+# Driver 2: Web (headless Chrome CDP via scripts/capture/web.mjs)
 # ---------------------------------------------------------------------------
 capture_web() {
   log "=== Capturing platform: web (${WIDTH}x${HEIGHT} @ ${SCALE}x) ==="
@@ -272,7 +272,7 @@ capture_web() {
       )
       [ -n "$hide_sel" ] && args+=(--hide-selector "$hide_sel")
       [ -n "$wait_expr" ] && args+=(--wait-expr "$wait_expr")
-      node "$ROOT/scripts/capture/web-capture.mjs" "${args[@]}"
+      node "$ROOT/scripts/capture/web.mjs" "${args[@]}"
       finalize_capture "$tmp_png" "$DEMO_ID" "web" "$theme"
     done
   done

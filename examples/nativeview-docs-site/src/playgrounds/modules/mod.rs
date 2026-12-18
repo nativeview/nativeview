@@ -2,9 +2,7 @@
 //! module's `packages/modules/<slug>/docs/index.mdx`.
 
 pub mod ai;
-pub mod controls_basic;
-pub mod controls_pickers;
-pub mod controls_select;
+pub mod controls;
 pub mod indicators;
 pub mod visuals;
 
@@ -15,16 +13,16 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::use_theme;
 
 use ai::{MODULE_AI_SOURCE, ModuleAiDemo};
-use controls_basic::{
+use controls::basic::{
     MODULE_BUTTON_SOURCE, MODULE_CHECKBOX_SOURCE, MODULE_SLIDER_SOURCE, MODULE_STEPPER_SOURCE,
     MODULE_TOGGLE_SOURCE, ModuleButtonDemo, ModuleCheckboxDemo, ModuleSliderDemo,
     ModuleStepperDemo, ModuleToggleDemo,
 };
-use controls_pickers::{
+use controls::pickers::{
     MODULE_COLOR_PICKER_SOURCE, MODULE_DATE_PICKER_SOURCE, MODULE_TIME_PICKER_SOURCE,
     ModuleColorPickerDemo, ModuleDatePickerDemo, ModuleTimePickerDemo,
 };
-use controls_select::{
+use controls::select::{
     MODULE_SEGMENTED_CONTROL_SOURCE, MODULE_SELECT_SOURCE, MODULE_TEXT_INPUT_SOURCE,
     ModuleSegmentedControlDemo, ModuleSelectDemo, ModuleTextInputDemo,
 };

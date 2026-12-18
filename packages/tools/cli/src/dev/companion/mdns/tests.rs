@@ -8,7 +8,7 @@ use crate::dev::control::WatchTrigger;
 use crate::dev::session::{now_unix_ms, DevSessionFiles};
 use crate::dev::shutdown::DevShutdownCoordinator;
 
-use super::mdns::{
+use super::{
     encode_mdns_announcement_packet, match_mdns_query, plan_mdns_command_for_os,
     resolve_srv_target_labels, sanitize_instance_name, start_udp_mdns_on_socket,
     MdnsAdvertisementGuard, MdnsQueryMatch, MdnsServiceRecord, MDNS_SERVICE_DOMAIN,

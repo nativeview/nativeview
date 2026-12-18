@@ -348,7 +348,7 @@ mod camera_preview_tests;
 mod conformance_tests;
 mod headless_multi_window_tests;
 mod hidpi_isolation_tests;
-mod host_env_tests;
+mod env_tests;
 mod reload_tests;
 mod services_tests;
 mod inspector_e2e_tests;

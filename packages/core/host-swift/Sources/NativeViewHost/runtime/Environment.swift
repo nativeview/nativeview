@@ -2,7 +2,7 @@
 /// which toolkit it renders with (`NV_HOST_TOOLKIT_*`) and which node tables it realizes. Controls
 /// with an OS-native leaf choose it only when the host declares that leaf's table; the runtime
 /// replays the latest report to every app it attaches, so hosts send it after registering their
-/// components and again whenever the set changes (Swift twin of `nv/host/host_environment.hpp`).
+/// components and again whenever the set changes (Swift twin of `nv/host/environment.hpp`).
 public enum NvHostEnvironment {
     /// Little-endian payload for `toolkit` and `tableKeys`: the `u32` toolkit, the `u32` key count,
     /// then each `u64` key (keys past `NV_HOST_ENVIRONMENT_MAX_TABLES` are dropped).

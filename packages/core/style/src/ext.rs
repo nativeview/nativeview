@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use nativeview_store::{NodeId, Transaction};
 
-use crate::override_mask::color_channels_from_style_mask;
+use crate::mask::overrides::color_channels_from_style_mask;
 use crate::TypedStyle;
 
 /// Core color-channel bitmask: background color (`Visual::background`).

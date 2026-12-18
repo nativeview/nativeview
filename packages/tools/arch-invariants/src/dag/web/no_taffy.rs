@@ -15,8 +15,8 @@ use guppy::PackageId;
 
 use crate::Violation;
 
-use super::wasm_guest::shortest_chain_in_set;
-use super::{platform_spec, rel_manifest};
+use crate::dag::wasm_guest::shortest_chain_in_set;
+use crate::dag::{platform_spec, rel_manifest};
 
 /// Workspace crates that must never pull `taffy` in their normal `wasm32-unknown-unknown`
 /// dependency closure (`[INV:web-no-taffy]`).

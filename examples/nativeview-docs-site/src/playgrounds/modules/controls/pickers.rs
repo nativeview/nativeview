@@ -8,7 +8,7 @@ use nativeview_docs::{DemoPanel, DemoStat, demo_action, demo_choice};
 use nativeview_ui::{Accent, NativeColorPicker, NativeDatePicker, NativeTimePicker, use_theme};
 use nativeview_view::{View, component, view};
 
-use super::{format_hex, row_wrap_style};
+use super::super::{format_hex, row_wrap_style};
 
 const INITIAL_COLOR: ColorRgba = Accent::BLUE.srgb();
 const INITIAL_DATE: CalendarDate = CalendarDate {

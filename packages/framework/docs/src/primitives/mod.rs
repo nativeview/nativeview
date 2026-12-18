@@ -5,7 +5,7 @@
 //! ([`LangTabs`], [`LanguageMenu`]), module pages ([`PageModule`]), and crate API docs
 //! ([`CrateDocSource`]).
 
-pub mod crate_doc;
+pub mod rustdoc;
 pub mod demo;
 pub mod lang;
 pub mod module;
@@ -18,7 +18,7 @@ pub mod surface;
 pub mod tabs;
 pub mod zoom;
 
-pub use crate_doc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
+pub use rustdoc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
 pub use demo::{demo_action, demo_choice, demo_toggle, DemoPanel, DemoStat};
 pub use lang::{select_language, LangTabs, LanguageMenu, LANG_TABS_TAG};
 pub use module::{module_zoom_key, page_module, PageModule};

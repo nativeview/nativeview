@@ -22,7 +22,7 @@ pub const BOX_SHAPE_KIND: Key64 = Key64::of("nv.res.box_shape");
 /// Language bindings of the stateless `nv_box_shape_*` C ABI and its Rust implementation.
 pub const KERNEL_BINDINGS: &[Required] = &[
     Required {
-        file: "packages/core/runtime/src/box_shape_c_api.rs",
+        file: "packages/core/runtime/src/c_api/box_shape.rs",
         tokens: &["emit_box_shape_view(", "box_shape_view_contains_point"],
     },
     Required {

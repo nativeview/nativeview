@@ -71,7 +71,7 @@ function parseArgs(argv) {
       case "-h":
       case "--help":
         console.log(
-          "Usage: node scripts/capture/web-capture.mjs --mode <web|svg> --out <out.png> [options]"
+          "Usage: node scripts/capture/web.mjs --mode <web|svg> --out <out.png> [options]"
         );
         process.exit(0);
       default:

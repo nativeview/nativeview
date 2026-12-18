@@ -10,7 +10,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'event_batch.dart';
-import 'host_environment.dart';
+import 'environment.dart';
 import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
 import '../generated/nv_runtime_abi.generated.dart' hide NvLeafMeasureInput;

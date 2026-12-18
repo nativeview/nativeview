@@ -5,6 +5,8 @@
 //! during builder chaining (`.on_hover_with(...).on_active_with(...)`), and zero-alloc `Arc::clone`
 //! on reactive toggles.
 
+mod state;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 

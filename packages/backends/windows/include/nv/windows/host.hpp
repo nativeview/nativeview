@@ -2,7 +2,7 @@
 
 #include <nv/windows/visual_tree.hpp>
 
-#include <nv/host/host_environment.hpp>
+#include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>

@@ -100,17 +100,17 @@ impl<'tcx> FnCx<'_, 'tcx> {
             // A `#[js_extern]` declaration is recognized here for the same reason, and it has to be
             // here rather than later: its marker is an ordinary Rust function, so without this it
             // would resolve and emit a call to a body whose only statement is `unreachable!`.
-            // See `crate::interop::js_extern`.
+            // See `crate::interop::lower_extern`.
             ty::FnDef(def_id, _)
-                if crate::interop::js_extern::extern_section(tcx, def_id).is_some() =>
+                if crate::interop::lower_extern::extern_section(tcx, def_id).is_some() =>
             {
-                let body = crate::interop::js_extern::extern_section(tcx, def_id).expect("just matched");
+                let body = crate::interop::lower_extern::extern_section(tcx, def_id).expect("just matched");
                 return self.codegen_js_extern(&body, args, destination);
             }
             // A `js!{}` block's marker, recognized here for exactly the same reason and told apart
-            // from the two above by its section prefix alone. See `crate::interop::js_block`.
-            ty::FnDef(def_id, _) if crate::interop::js_block::block_section(tcx, def_id).is_some() => {
-                let body = crate::interop::js_block::block_section(tcx, def_id).expect("just matched");
+            // from the two above by its section prefix alone. See `crate::interop::lower_block`.
+            ty::FnDef(def_id, _) if crate::interop::lower_block::block_section(tcx, def_id).is_some() => {
+                let body = crate::interop::lower_block::block_section(tcx, def_id).expect("just matched");
                 return self.codegen_js_block(&body, args, destination);
             }
             ty::FnDef(def_id, generic_args) => {

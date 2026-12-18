@@ -566,6 +566,6 @@ fn emit_pair_error(log_err: Option<&PairErrorLog>, msg: &str) {
 #[cfg(test)]
 mod close_request_tests;
 #[cfg(test)]
-mod host_events_tests;
+mod events_tests;
 #[cfg(test)]
 mod tests;

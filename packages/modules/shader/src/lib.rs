@@ -366,8 +366,8 @@ mod mdx_doctests {
     mod index {}
     #[doc = include_str!("../docs/presets-and-uniforms.mdx")]
     mod presets_and_uniforms {}
-    #[doc = include_str!("../docs/wesl-and-custom-shaders.mdx")]
-    mod wesl_and_custom_shaders {}
+    #[doc = include_str!("../docs/wesl-and-custom.mdx")]
+    mod wesl_and_custom {}
     #[doc = include_str!("../docs/validation-and-limits.mdx")]
     mod validation_and_limits {}
     #[doc = include_str!("../docs/animation-clipping-and-views.mdx")]

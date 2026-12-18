@@ -17,7 +17,7 @@ use crate::mask::{
     S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNER_CURVE, S_OUTLINE_COLOR,
     S_TEXT_COLOR,
 };
-use crate::override_mask::StyleOverrideMask;
+use crate::mask::overrides::StyleOverrideMask;
 use crate::pending_patch::RuleBase;
 use crate::TypedStyle;
 

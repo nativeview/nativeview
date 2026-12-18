@@ -13,10 +13,10 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::InteractionProps;
-use crate::components::layout::keyboard_avoiding::{
+use super::avoiding::{
     sanitize_inset, use_keyboard_insets, KeyboardAccessoryInset, KeyboardInsets,
 };
-use crate::components::layout::keyboard_sticky::KeyboardStickyView;
+use super::sticky::KeyboardStickyView;
 use crate::focus::current_focused_id;
 
 /// Controls when a [`KeyboardAccessoryView`]'s docked `accessory` bar is shown.

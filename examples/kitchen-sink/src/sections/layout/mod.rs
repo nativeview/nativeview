@@ -1,6 +1,8 @@
 //! Section 5: Layout & Virtualization — resizable `SplitPane`, `TabsRoot`/`TabList`/`TabTrigger`/
 //! `TabPanel`, `nativeview-virtual-list` showcase, and `KeyboardAvoidingView` preview.
 
+pub mod observer;
+
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_interop::traits::{use_trait, SafeAreaInsets};
 use nativeview_reactive::LocalSignal;
@@ -17,7 +19,7 @@ use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, Chi
 
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
-use crate::sections::layout_observer::LayoutObserverShowcase;
+use observer::LayoutObserverShowcase;
 use crate::sections::virtualization::VirtualizationShowcase;
 use crate::sections::{
     caption_muted_style, ui_bold_style, ui_muted_style, ui_secondary_style, ui_text_style,

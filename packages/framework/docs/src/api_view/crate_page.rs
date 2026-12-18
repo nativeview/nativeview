@@ -15,7 +15,7 @@ use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_item};
 use crate::api_view::{ApiKindBadge, api_kind_tone};
 use crate::primitives::CrateDocSource;
-use crate::primitives::crate_doc::{
+use crate::primitives::rustdoc::{
     CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items,
 };
 use crate::primitives::platform_showcase::PlatformShowcase;

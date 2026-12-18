@@ -1,5 +1,5 @@
 // X9 inbound C ABI for the shared bounded incoming deep-link queue
-// (`packages/core/runtime/src/linking_c_api.rs`), exported by `libnv_runtime`.
+// (`packages/core/runtime/src/c_api/linking.rs`), exported by `libnv_runtime`.
 #pragma once
 
 #include <stddef.h>

@@ -47,7 +47,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
 
 **Scope:** Low-risk robustness & power-efficiency wins in `packages/backends/tui` and `hosts/tui-shell`.
 
-1. **Plausible window-size clamping** (`packages/backends/tui/src/terminal/tty/mod.rs`, `lib.rs`, `table_system/store_backend.rs`):
+1. **Plausible window-size clamping** (`packages/backends/tui/src/terminal/tty/mod.rs`, `lib.rs`, `table_system/store.rs`):
    - Define `MAX_TERMINAL_DIM: u16 = 4096` and `MAX_TERMINAL_CELLS: usize = 1 << 20` (1 Mi cells).
    - Add `TerminalSize::is_plausible()` and `TerminalSize::clamp_plausible()`: clamp `cols` and `rows` to `1..=MAX_TERMINAL_DIM`, then enforce `rows = rows.min((MAX_TERMINAL_CELLS / usize::from(cols)).max(1) as u16)` so `cols * rows <= 1 Mi`.
    - Apply at all 4 allocation sites: `TtyDriver::window_size()`, `TuiBackend::with_layout()`, `TuiBackend::resize()`, and `StoreBackend::set_viewport()`.

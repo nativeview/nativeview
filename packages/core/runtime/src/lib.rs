@@ -76,7 +76,6 @@ extern crate nativeview_macos_dmg_installer;
 
 pub mod app;
 mod app_files;
-pub mod box_shape_c_api;
 pub mod builder;
 pub mod c_api;
 mod delta;
@@ -88,17 +87,14 @@ mod lock;
 mod memory_pressure;
 pub mod module;
 mod pair;
-pub mod linking_c_api;
 mod publish;
 pub mod retained;
 mod scene_fact_reader;
 mod scene_facts;
 mod state;
-pub mod scrollbar_c_api;
 pub mod surface;
 mod control_block;
 mod tick;
-pub mod wm_c_api;
 pub use nativeview_engine::wake;
 
 pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NvAppAdapter, RuntimeApp};

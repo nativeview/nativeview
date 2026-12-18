@@ -1,4 +1,4 @@
-// Unit tests for `nv/host/host_environment.hpp` (`encode_host_environment` byte layout, the
+// Unit tests for `nv/host/environment.hpp` (`encode_host_environment` byte layout, the
 // `NV_HOST_ENVIRONMENT_MAX_TABLES` cap, `push_host_environment` routing) and
 // `ComponentRegistry::table_keys` (the realized-table set the C++ hosts report).
 #include <cstdint>
@@ -8,7 +8,7 @@
 
 #include "../check.h"
 #include "nv/host/component_registry.hpp"
-#include "nv/host/host_environment.hpp"
+#include "nv/host/environment.hpp"
 
 namespace {
 

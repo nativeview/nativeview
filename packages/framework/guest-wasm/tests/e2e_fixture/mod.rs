@@ -1,5 +1,5 @@
 //! Shared real `wasm32-unknown-unknown` guest fixture compiler and synthetic WASM module
-//! builders used across `tests/e2e_guest.rs` and `tests/e2e_security.rs`.
+//! builders used across `tests/e2e.rs` and `tests/e2e_security.rs`.
 
 #![allow(dead_code)]
 

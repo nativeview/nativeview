@@ -1,4 +1,4 @@
-// Stateless single-source `nv_box_shape_*` C ABI (`packages/core/runtime/src/box_shape_c_api.rs`,
+// Stateless single-source `nv_box_shape_*` C ABI (`packages/core/runtime/src/c_api/box_shape.rs`,
 // exported by `libnv_runtime`) over `nativeview_tables`'s unified `BoxShape` geometry kernel, plus
 // zero-allocation stack-buffered C++ helpers for Windows D2D, Linux GTK/Qt, and C++ hosts.
 #pragma once

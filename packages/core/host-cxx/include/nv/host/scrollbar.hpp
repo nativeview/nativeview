@@ -1,5 +1,5 @@
 // Overlay scrollbar thumbs for self-drawing C++ backends (Windows D2D): declarations of the
-// single-source `nv_scrollbar_*` C ABI (`packages/core/runtime/src/scrollbar_c_api.rs`, exported by
+// single-source `nv_scrollbar_*` C ABI (`packages/core/runtime/src/c_api/scrollbar.rs`, exported by
 // `libnv_runtime`) over `nativeview_layout`'s thumb geometry, plus thin C++ wrappers. The Skia
 // backend paints the same geometry, so thumb size, placement, drag mapping, and colour never
 // diverge per host.

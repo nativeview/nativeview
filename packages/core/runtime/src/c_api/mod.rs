@@ -4,10 +4,14 @@
 //! and `RuntimeError` → status / thread-local `last_error` mapping live in one place.
 
 mod app_files;
+pub mod box_shape;
 mod hooks;
 mod host;
+pub mod linking;
 mod module;
+pub mod scrollbar;
 mod tick_hook;
+pub mod wm;
 
 use std::cell::RefCell;
 use std::ffi::c_void;

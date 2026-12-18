@@ -173,7 +173,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
       scene_text_slab:scene/text_slab
       window_manager:runtime/window_manager
       component_registry:runtime/component_registry
-      host_environment:runtime/host_environment
+      environment:runtime/environment
       managed_window_ops:runtime/managed_window_ops
     )
       string(REPLACE ":" ";" _parts "${_entry}")

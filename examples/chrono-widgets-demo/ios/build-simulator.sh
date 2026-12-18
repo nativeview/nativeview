@@ -104,13 +104,13 @@ JSON
 
 cat > "$META_TMP/appex/output-file-map.json" <<JSON
 {
-  "$SCRIPT_DIR/Sources/DemoBootstrap.swift": {
+  "$SCRIPT_DIR/Sources/Bootstrap.swift": {
     "object": "$META_TMP/appex/DemoBootstrap.o",
-    "const-values": "$META_TMP/appex/DemoBootstrap.swiftconstvalues"
+    "const-values": "$META_TMP/appex/Bootstrap.swiftconstvalues"
   },
-  "$SCRIPT_DIR/Sources/DemoExtension.swift": {
+  "$SCRIPT_DIR/Sources/Extension.swift": {
     "object": "$META_TMP/appex/DemoExtension.o",
-    "const-values": "$META_TMP/appex/DemoExtension.swiftconstvalues"
+    "const-values": "$META_TMP/appex/Extension.swiftconstvalues"
   }
 }
 JSON
@@ -119,8 +119,8 @@ xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
   -module-name NvChronoWidgetsDemo \
   -parse-as-library \
-  "$SCRIPT_DIR/Sources/DemoBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/DemoApp.swift" \
+  "$SCRIPT_DIR/Sources/Bootstrap.swift" \
+  "$SCRIPT_DIR/Sources/App.swift" \
   "${SWIFT_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -framework SwiftUI \
@@ -139,8 +139,8 @@ xcrun --sdk iphonesimulator swiftc \
   -emit-const-values \
   -const-gather-protocols-list "$PROTO_LIST" \
   -output-file-map "$META_TMP/appex/output-file-map.json" \
-  "$SCRIPT_DIR/Sources/DemoBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/DemoExtension.swift"
+  "$SCRIPT_DIR/Sources/Bootstrap.swift" \
+  "$SCRIPT_DIR/Sources/Extension.swift"
 
 xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
@@ -164,12 +164,12 @@ if [[ -f "$PROVIDER_METADATA" ]]; then
   printf '%s\n' "$PROVIDER_METADATA" >> "$META_TMP/static-metadata-files.txt"
 fi
 cat > "$META_TMP/appex/sources.txt" <<TXT
-$SCRIPT_DIR/Sources/DemoBootstrap.swift
-$SCRIPT_DIR/Sources/DemoExtension.swift
+$SCRIPT_DIR/Sources/Bootstrap.swift
+$SCRIPT_DIR/Sources/Extension.swift
 TXT
 cat > "$META_TMP/appex/constvals.txt" <<TXT
-$META_TMP/appex/DemoBootstrap.swiftconstvalues
-$META_TMP/appex/DemoExtension.swiftconstvalues
+$META_TMP/appex/Bootstrap.swiftconstvalues
+$META_TMP/appex/Extension.swiftconstvalues
 TXT
 
 xcrun appintentsmetadataprocessor \

@@ -18,11 +18,11 @@ use crate::bento::primitives::bento_svg;
 
 /// Machined dark-titanium Pro Camera Plateau (`320×276` viewBox with full 3σ grounded drop shadow).
 pub const PLATEAU_DARK: SvgPicture =
-    svg_picture!("assets/bento/camera/camera-plateau-dark.svg");
+    svg_picture!("assets/bento/camera/plateau-dark.svg");
 
 /// Machined natural-silver-titanium Pro Camera Plateau (`320×276` viewBox with full 3σ grounded shadow).
 pub const PLATEAU_LIGHT: SvgPicture =
-    svg_picture!("assets/bento/camera/camera-plateau-light.svg");
+    svg_picture!("assets/bento/camera/plateau-light.svg");
 
 const VIEW_W: f32 = 320.0;
 const VIEW_H: f32 = 276.0;

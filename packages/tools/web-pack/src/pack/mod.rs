@@ -1,5 +1,7 @@
 //! Unified web asset packing pipeline (`pack_web_bundle`).
 
+mod wasm;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -21,8 +23,8 @@ use crate::hosting::{
     HostingAdapter, HostingConfigOptions, HostingConfigOutcome, emit_hosting_config,
 };
 use crate::js_bundle::{JsBundleOptions, bundle_esm_entry};
-use crate::pack_wasm::pack_wasm_asset;
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
+use wasm::pack_wasm_asset;
 
 /// Error returned by [`pack_web_bundle`].
 #[derive(Debug)]

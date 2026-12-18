@@ -1,5 +1,5 @@
 #include <nv/gtk/internal.hpp>
-#include <nv/host/host_environment.hpp>
+#include <nv/host/environment.hpp>
 
 #include <algorithm>
 #include <atomic>

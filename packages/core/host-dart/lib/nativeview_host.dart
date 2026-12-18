@@ -15,7 +15,7 @@ export 'src/scene/font_settings.dart';
 export 'src/scene/resources.dart';
 export 'src/runtime/direct_hybrid.dart';
 export 'src/runtime/event_batch.dart';
-export 'src/runtime/host_environment.dart';
+export 'src/runtime/environment.dart';
 export 'src/generated/nv_abi_const.generated.dart';
 export 'src/generated/nv_gesture_policy.generated.dart';
 export 'src/generated/nv_tables.generated.dart';

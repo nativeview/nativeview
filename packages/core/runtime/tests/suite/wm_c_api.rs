@@ -3,7 +3,7 @@
 
 use nativeview_abi::SurfaceId;
 use nativeview_interop::{AppPresence, BarEdge, FlyoutEdge, SceneState, WindowFlags, WindowState};
-use nv_runtime::wm_c_api::{
+use nv_runtime::c_api::wm::{
     nv_wm_active_modal_blocker, nv_wm_close_window, nv_wm_compute_flyout_rect, nv_wm_create,
     nv_wm_destroy, nv_wm_drain_events, nv_wm_effective_presence, nv_wm_focus_window,
     nv_wm_focused_window, nv_wm_open_count, nv_wm_open_window, nv_wm_primary_window,

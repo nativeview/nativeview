@@ -22,9 +22,9 @@ use guppy::PackageId;
 
 use crate::Violation;
 
-use super::wasm_guest::shortest_chain_in_set;
-use super::web_no_taffy::named_features_filter;
-use super::{platform_spec, rel_manifest, workspace_rel_dir};
+use crate::dag::wasm_guest::shortest_chain_in_set;
+use super::no_taffy::named_features_filter;
+use crate::dag::{platform_spec, rel_manifest, workspace_rel_dir};
 
 /// Crates whose normal `wasm32-unknown-unknown` graph must contain neither `base64` nor
 /// `nativeview-backend-web/ssr` / `nativeview-backend-web-runtime/ssr` (`[INV:web-client-no-ssr]`).

@@ -1,5 +1,7 @@
 //! Typed field-presence bitmasks ([`LayoutMask`], [`StyleMask`], [`LayoutExtMask`]).
 
+pub(crate) mod overrides;
+
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 
 /// Typed bitmask tracking [`nativeview_tables::LayoutSnapshot`] fields set on a [`crate::TypedStyle`]

@@ -68,7 +68,7 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
         Some(ApiRouteMatch::Crate { crate_idx, .. }) => {
             let mut headings = Vec::new();
             let has_primary_key_items =
-                crate::primitives::crate_doc::crate_key_items(index, crate_idx)
+                crate::primitives::rustdoc::crate_key_items(index, crate_idx)
                     .into_iter()
                     .any(|idx| {
                         !crate::api_view::internals::is_host_internal_item(

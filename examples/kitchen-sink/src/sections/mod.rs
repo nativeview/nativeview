@@ -9,7 +9,6 @@ pub mod drag_drop;
 pub mod focus_shortcuts_card;
 pub mod forms;
 pub mod layout;
-pub mod layout_observer;
 pub mod lists_card;
 pub mod markdown;
 pub mod motion;

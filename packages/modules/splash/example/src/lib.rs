@@ -6,7 +6,7 @@ pub mod cards;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod desktop;
 pub mod home_view;
-pub mod splash_view;
+pub mod launch;
 pub mod wallet_deck;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod web_mount;

@@ -9,7 +9,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{View, component, view};
 
-use super::{control_row_style, label_text_style, row_wrap_style};
+use super::super::{control_row_style, label_text_style, row_wrap_style};
 
 // ---------------------------------------------------------------------------
 // 1. module-button

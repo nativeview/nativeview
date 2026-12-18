@@ -1,6 +1,6 @@
 #import "HostInternal.h"
 #import <nv/apple/text_layout.h>
-#include <nv/host/host_environment.hpp>
+#include <nv/host/environment.hpp>
 
 #include <algorithm>
 #include <cmath>

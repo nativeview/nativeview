@@ -8,7 +8,7 @@
 #include <nv/qt/semantics.hpp>
 
 #include <nv/host/core_resources.hpp>
-#include <nv/host/host_environment.hpp>
+#include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>

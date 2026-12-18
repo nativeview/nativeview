@@ -10,7 +10,7 @@ import Darwin
 import Glibc
 #endif
 
-/// Path verb tag matching `NV_PATH_VERB_*` in `packages/core/runtime/src/box_shape_c_api.rs`.
+/// Path verb tag matching `NV_PATH_VERB_*` in `packages/core/runtime/src/c_api/box_shape.rs`.
 public enum NvPathVerb: UInt8, Equatable, Sendable {
     case moveTo = 0
     case lineTo = 1
