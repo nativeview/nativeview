@@ -45,6 +45,7 @@ stage "host cdylibs" nv_cargo build --locked -p nativeview-example-kitchen-sink 
 # workspace; check any touched module's example with one shared target dir so examples never rot.
 if [ "${#files[@]}" -gt 0 ]; then
   stage "affected module examples" bash "$root/scripts/check-module-examples.sh" --files "${files[@]}"
+  stage "affected module SDK tests" bash "$root/scripts/module-sdk-tests.sh" --files "${files[@]}"
 fi
 if [ "$affected" = ALL ] && [ "${LAND_RUNNER:-}" = test_changed ]; then
   # An agent never runs the whole workspace (a lockfile or toolchain change selects ALL): build every

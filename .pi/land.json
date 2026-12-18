@@ -16,6 +16,14 @@
       "run": ["cargo nextest run --locked -p nativeview-arch-invariants --no-fail-fast -E 'not binary(module_scaffold_roundtrip)'"]
     },
     {
+      "match": [
+        "packages/modules/*/src/spec.rs",
+        "packages/modules/*/{cxx,apple,android,dart,js,ts,web}/**",
+        "packages/modules/*/examples/**"
+      ],
+      "run": ["scripts/module-sdk-tests.sh --files {files}"]
+    },
+    {
       "match": ["packages/core/abi/**", "packages/core/codegen/**", "packages/modules/*/src/spec.rs", "packages/tools/xtask/**", "packages/core/tables/**"],
       "run": ["cargo xtask codegen abi", "cargo xtask codegen abi --check", "scripts/check-all.sh --only host-cxx,host-ts"]
     },

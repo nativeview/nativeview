@@ -1,0 +1,490 @@
+# shellcheck shell=bash
+# Shared convention-based discovery & execution of multi-language module SDK client tests and
+# compiled examples under `packages/modules/<cap>/`.
+#
+# Conventions (zero per-module registration lists):
+#   cxx   - `packages/modules/<cap>/cxx/tests/{client,client_test}.cpp` (+ `client_*.cpp`, `*_client_test.cpp`)
+#           `packages/modules/<cap>/examples/cpp/main.cpp`
+#   swift - `packages/modules/<cap>/apple/Tests/*/*Client*.swift` (with root `Package.swift`)
+#           `packages/modules/<cap>/examples/swift/Package.swift`
+#   java  - `packages/modules/<cap>/android/src/test/kotlin/**/*ClientTest.kt` (batched Gradle)
+#           `packages/modules/<cap>/examples/kotlin/Main.kt` (desktop JVM via kotlinc + java)
+#   dart  - `packages/modules/<cap>/dart/test/web_parity_entry.dart` (pure-Dart VM + dart2js)
+#           `packages/modules/<cap>/dart/test/*client*_test.dart` (dart analyze + dart test)
+#           `packages/modules/<cap>/examples/dart/main.dart`
+#   ts    - `packages/modules/<cap>/{js,ts}/test/*.test.ts` (node --test + tsc --noEmit)
+#           `packages/modules/<cap>/examples/typescript/main.ts` (node + tsc --noEmit)
+
+MODULE_SDK_ROOT="${HOST_RT_ROOT:-${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}}"
+
+_msdk_dylib_ext() {
+  case "$(uname -s)" in
+    Darwin) printf 'dylib' ;;
+    MINGW*|MSYS*|CYGWIN*) printf 'dll' ;;
+    *) printf 'so' ;;
+  esac
+}
+
+# Ensures `NV_RUNTIME_LIB` points to a built `libnv_runtime.{dylib,so}` when cargo is available.
+_msdk_ensure_runtime_lib() {
+  if [ -n "${NV_RUNTIME_LIB:-}" ] && [ -f "$NV_RUNTIME_LIB" ]; then
+    return 0
+  fi
+  local target_dir="${CARGO_TARGET_DIR:-$MODULE_SDK_ROOT/target}/debug"
+  local ext
+  ext="$(_msdk_dylib_ext)"
+  local lib="$target_dir/libnv_runtime.$ext"
+  if [ ! -f "$lib" ] && command -v cargo >/dev/null 2>&1; then
+    (cd "$MODULE_SDK_ROOT" && cargo build --locked -p nativeview-runtime-cdylib) || return 1
+  fi
+  if [ -f "$lib" ]; then
+    export NV_RUNTIME_LIB="$lib"
+  fi
+}
+
+# Lists capability names under `packages/modules/` (filtered by optional args, sorted).
+_msdk_caps() {
+  if [ "$#" -gt 0 ]; then
+    local cap
+    for cap in "$@"; do
+      [ -d "$MODULE_SDK_ROOT/packages/modules/$cap" ] && printf '%s\n' "$cap"
+    done | LC_ALL=C sort -u
+  else
+    local d
+    for d in "$MODULE_SDK_ROOT"/packages/modules/*; do
+      [ -d "$d" ] || continue
+      printf '%s\n' "${d##*/}"
+    done | LC_ALL=C sort
+  fi
+}
+
+_msdk_has_tsc() {
+  command -v tsc >/dev/null 2>&1 || command -v npx >/dev/null 2>&1
+}
+
+_msdk_tsc() {
+  if command -v tsc >/dev/null 2>&1; then
+    tsc --noEmit -p "$1"
+  else
+    npx -y -p typescript@5.9 tsc --noEmit -p "$1"
+  fi
+}
+
+# Compiles and executes one C++20 module client test or example source file.
+_msdk_compile_and_run_cpp() {
+  local cap="$1" src="$2" out_bin="$3"
+  local cxx="${CXX:-c++}"
+  local flags=(-std=c++20 -Wall -Wextra -Werror)
+  local link_flags=()
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    Linux)
+      flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      link_flags+=(-fsanitize=address,undefined -ldl -pthread)
+      ;;
+    Darwin)
+      flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      link_flags+=(-fsanitize=address,undefined)
+      ;;
+  esac
+  mkdir -p "$(dirname "$out_bin")"
+  "$cxx" "${flags[@]}" \
+    -I"$MODULE_SDK_ROOT/packages/core/host-cxx/include" \
+    -I"$MODULE_SDK_ROOT/packages/core/host-cxx/tests/support/include" \
+    -I"$MODULE_SDK_ROOT/packages/modules/$cap/cxx/include" \
+    -I"$MODULE_SDK_ROOT/cxx/include" \
+    "$src" -o "$out_bin" "${link_flags[@]}" || return 1
+  "$out_bin" || return 1
+}
+
+# Discovers and runs every C++ module client test and `examples/cpp/main.cpp`.
+module_sdk_run_cxx() {
+  local cap src bin found=0
+  local caps=()
+  while IFS= read -r cap; do
+    [ -n "$cap" ] && caps+=("$cap")
+  done < <(_msdk_caps "$@")
+
+  local test_items=() ex_items=()
+  for cap in ${caps[@]+"${caps[@]}"}; do
+    local tdir="$MODULE_SDK_ROOT/packages/modules/$cap/cxx/tests"
+    if [ -d "$tdir" ]; then
+      while IFS= read -r src; do
+        [ -f "$src" ] || continue
+        test_items+=("$cap:$src")
+        found=1
+      done < <(find "$tdir" -maxdepth 1 -type f \( -name 'client.cpp' -o -name 'client_test.cpp' -o -name 'client_*.cpp' -o -name '*_client_test.cpp' \) | LC_ALL=C sort)
+    fi
+    local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/cpp/main.cpp"
+    if [ -f "$ex" ]; then
+      ex_items+=("$cap:$ex")
+      found=1
+    fi
+  done
+  [ "$found" -eq 1 ] || return 0
+
+  _msdk_ensure_runtime_lib || return 1
+
+  local item stem
+  for item in ${test_items[@]+"${test_items[@]}"}; do
+    cap="${item%%:*}"
+    src="${item#*:}"
+    stem="$(basename "$src" .cpp)"
+    bin="$BUILD_ROOT/module-cxx/$cap/$stem"
+    echo "[module-sdk:cxx] test $cap ($stem)"
+    _msdk_compile_and_run_cpp "$cap" "$src" "$bin" || return 1
+  done
+
+  for item in ${ex_items[@]+"${ex_items[@]}"}; do
+    cap="${item%%:*}"
+    src="${item#*:}"
+    bin="$BUILD_ROOT/module-cxx/$cap/example_cpp"
+    echo "[module-sdk:cxx] example $cap"
+    _msdk_compile_and_run_cpp "$cap" "$src" "$bin" || return 1
+  done
+}
+
+# Discovers and runs every Swift module client test and `examples/swift/Package.swift` (Darwin).
+module_sdk_run_swift() {
+  if [ "$(uname -s)" != "Darwin" ]; then
+    echo "note: skipping Apple Swift module client tests/examples on $(uname -s)"
+    return 0
+  fi
+  local cap found=0
+  local caps=()
+  while IFS= read -r cap; do
+    [ -n "$cap" ] && caps+=("$cap")
+  done < <(_msdk_caps "$@")
+
+  local test_caps=() ex_caps=()
+  for cap in ${caps[@]+"${caps[@]}"}; do
+    local mod="$MODULE_SDK_ROOT/packages/modules/$cap"
+    if [ -f "$mod/Package.swift" ] && [ -d "$mod/apple/Tests" ]; then
+      if find "$mod/apple/Tests" -maxdepth 2 -type f \( -name 'Client.swift' -o -name '*Client*.swift' \) | grep -q .; then
+        test_caps+=("$cap")
+        found=1
+      fi
+    fi
+    if [ -f "$mod/examples/swift/Package.swift" ]; then
+      ex_caps+=("$cap")
+      found=1
+    fi
+  done
+  [ "$found" -eq 1 ] || return 0
+
+  _msdk_ensure_runtime_lib || return 1
+
+  for cap in ${test_caps[@]+"${test_caps[@]}"}; do
+    echo "[module-sdk:swift] test $cap"
+    swift test \
+      --package-path "$MODULE_SDK_ROOT/packages/modules/$cap" \
+      --scratch-path "$BUILD_ROOT/module-swift/$cap" \
+      -Xswiftc -warnings-as-errors || return 1
+  done
+
+  for cap in ${ex_caps[@]+"${ex_caps[@]}"}; do
+    echo "[module-sdk:swift] example $cap"
+    swift run \
+      --package-path "$MODULE_SDK_ROOT/packages/modules/$cap/examples/swift" \
+      --scratch-path "$BUILD_ROOT/module-swift-ex/$cap" \
+      -Xswiftc -warnings-as-errors || return 1
+  done
+}
+
+# Detects whether an Android SDK exists locally for Robolectric Gradle tests.
+_msdk_has_android_sdk() {
+  if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ]; then return 0; fi
+  if [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "$ANDROID_SDK_ROOT" ]; then return 0; fi
+  local d
+  for d in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" "/usr/local/lib/android/sdk"; do
+    [ -d "$d" ] && return 0
+  done
+  return 1
+}
+
+# Discovers and runs Kotlin/Android module client tests (one batched Gradle call) and standalone
+# desktop JVM Kotlin examples (`packages/modules/<cap>/examples/kotlin/Main.kt`).
+module_sdk_run_java() {
+  local cap found=0
+  local caps=()
+  while IFS= read -r cap; do
+    [ -n "$cap" ] && caps+=("$cap")
+  done < <(_msdk_caps "$@")
+
+  local test_caps=() ex_caps=()
+  for cap in ${caps[@]+"${caps[@]}"}; do
+    local mod="$MODULE_SDK_ROOT/packages/modules/$cap"
+    if [ -d "$mod/android/src/test/kotlin" ]; then
+      if find "$mod/android/src/test/kotlin" -type f -name '*ClientTest.kt' | grep -q .; then
+        test_caps+=("$cap")
+        found=1
+      fi
+    fi
+    if [ -f "$mod/examples/kotlin/Main.kt" ]; then
+      ex_caps+=("$cap")
+      found=1
+    fi
+  done
+  [ "$found" -eq 1 ] || return 0
+
+  # 1. Standalone desktop JVM Kotlin examples (`kotlinc` + `java`).
+  if [ "${#ex_caps[@]}" -gt 0 ]; then
+    if ! command -v kotlinc >/dev/null 2>&1; then
+      if [ "${NV_HOST_RUNTIMES_OPTIONAL:-0}" = "1" ]; then
+        echo "note: kotlinc not on PATH; skipping Kotlin module examples"
+      else
+        echo "error: kotlinc is required to compile packages/modules/*/examples/kotlin/Main.kt" >&2
+        return 1
+      fi
+    else
+      local host_out="$BUILD_ROOT/host-java"
+      if [ ! -d "$host_out/io/github/nativeview/host" ]; then
+        local src java_sources=()
+        mkdir -p "$host_out"
+        while IFS= read -r -d '' src; do java_sources+=("$src"); done \
+          < <(find "$MODULE_SDK_ROOT/packages/core/host-java/src/main/java" -name '*.java' -print0)
+        javac --release 11 -Xlint:all -Werror -d "$host_out" "${java_sources[@]}" || return 1
+      fi
+      for cap in "${ex_caps[@]}"; do
+        local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/kotlin/Main.kt"
+        local kt_dir="$MODULE_SDK_ROOT/packages/modules/$cap/android/src/main/kotlin/io/github/nativeview/hybrid"
+        local kt_srcs=("$ex")
+        local f
+        for f in "$kt_dir"/*.generated.kt; do
+          [ -f "$f" ] && kt_srcs+=("$f")
+        done
+        local jar="$BUILD_ROOT/module-kotlin-ex/$cap.jar"
+        mkdir -p "$(dirname "$jar")"
+        local pkg main_cls
+        pkg="$(sed -nE 's/^package[[:space:]]+([A-Za-z0-9_.]+).*/\1/p' "$ex" | head -n 1)"
+        main_cls="${pkg:+${pkg}.}MainKt"
+        echo "[module-sdk:java] example $cap ($main_cls)"
+        kotlinc -cp "$host_out" -include-runtime -d "$jar" "${kt_srcs[@]}" || return 1
+        java -cp "$host_out:$jar" "$main_cls" || return 1
+      done
+    fi
+  fi
+
+  # 2. Android Robolectric client tests (single batched Gradle invocation for all discovered caps).
+  if [ "${#test_caps[@]}" -gt 0 ]; then
+    if _msdk_has_android_sdk && [ -x "$MODULE_SDK_ROOT/scripts/test-android.sh" ]; then
+      local tasks=()
+      for cap in "${test_caps[@]}"; do
+        tasks+=(":nativeview-${cap}-android:testDebugUnitTest")
+      done
+      echo "[module-sdk:java] gradle tests: ${tasks[*]}"
+      "$MODULE_SDK_ROOT/scripts/test-android.sh" --no-daemon --console=plain "${tasks[@]}" || return 1
+    else
+      echo "note: Android SDK unavailable; skipping Robolectric module client tests (${test_caps[*]})"
+    fi
+  fi
+}
+
+# Reads `name:` from a Dart `pubspec.yaml`.
+_msdk_dart_pkg_name() {
+  sed -nE 's/^name:[[:space:]]*([A-Za-z0-9_]+).*/\1/p' "$1" | head -n 1
+}
+
+# Reads sibling `nativeview_<mod>_dart` dependencies from a Dart `pubspec.yaml`.
+_msdk_dart_sibling_deps() {
+  sed -nE 's/^[[:space:]]*(nativeview_[A-Za-z0-9_]+_dart):.*/\1/p' "$1"
+}
+
+# Copies a Dart module directory into `$work/packages/modules/$cap/dart` (once).
+_msdk_dart_stage_mod() {
+  local work="$1" cap="$2"
+  local dst="$work/packages/modules/$cap/dart"
+  [ -f "$dst/pubspec.yaml" ] && return 0
+  mkdir -p "$dst"
+  (cd "$MODULE_SDK_ROOT/packages/modules/$cap/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
+    | (cd "$dst" && tar xf -)
+}
+
+# Discovers and runs every pure-Dart web-parity module (`web_parity_entry.dart`), every module
+# Dart client test (`*client*_test.dart`), and every Dart example (`examples/dart/main.dart`).
+# Expects `$1` to be the Dart workspace staging directory (`$work`, with `packages/core/host-dart`
+# already staged inside it; stages it if absent).
+module_sdk_run_dart() {
+  local work="$1"
+  shift
+  local cap found=0
+  local caps=()
+  while IFS= read -r cap; do
+    [ -n "$cap" ] && caps+=("$cap")
+  done < <(_msdk_caps "$@")
+
+  local parity_caps=() client_caps=() ex_caps=()
+  for cap in ${caps[@]+"${caps[@]}"}; do
+    local ddir="$MODULE_SDK_ROOT/packages/modules/$cap/dart"
+    if [ -f "$ddir/test/web_parity_entry.dart" ]; then
+      parity_caps+=("$cap")
+      found=1
+    fi
+    if [ -d "$ddir/test" ] && find "$ddir/test" -maxdepth 2 -type f -name '*client*_test.dart' | grep -q .; then
+      client_caps+=("$cap")
+      found=1
+    fi
+    if [ -f "$MODULE_SDK_ROOT/packages/modules/$cap/examples/dart/main.dart" ]; then
+      ex_caps+=("$cap")
+      found=1
+    fi
+  done
+  [ "$found" -eq 1 ] || return 0
+
+  # Ensure host-dart is staged in `$work`.
+  local host="$work/packages/core/host-dart"
+  if [ ! -f "$host/pubspec.yaml" ]; then
+    mkdir -p "$host"
+    (cd "$MODULE_SDK_ROOT/packages/core/host-dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
+      | (cd "$host" && tar xf -)
+  fi
+
+  # 1. Pure-Dart web-parity modules (VM + dart2js on node, offline zero pub.dev deps).
+  for cap in ${parity_caps[@]+"${parity_caps[@]}"}; do
+    _msdk_dart_stage_mod "$work" "$cap"
+    local mod_dir="$work/packages/modules/$cap/dart"
+    local pkg dep dep_cap extra_pkgs=""
+    pkg="$(_msdk_dart_pkg_name "$mod_dir/pubspec.yaml")"
+    while IFS= read -r dep; do
+      [ -n "$dep" ] || continue
+      [ "$dep" = "$pkg" ] && continue
+      dep_cap="${dep#nativeview_}"
+      dep_cap="${dep_cap%_dart}"
+      dep_cap="${dep_cap//_/-}"
+      if [ -d "$MODULE_SDK_ROOT/packages/modules/$dep_cap/dart" ]; then
+        _msdk_dart_stage_mod "$work" "$dep_cap"
+        extra_pkgs="${extra_pkgs},
+    { \"name\": \"$dep\", \"rootUri\": \"../../../$dep_cap/dart/\", \"packageUri\": \"lib/\", \"languageVersion\": \"3.6\" }"
+      fi
+    done < <(_msdk_dart_sibling_deps "$mod_dir/pubspec.yaml")
+    mkdir -p "$mod_dir/.dart_tool"
+    cat >"$mod_dir/.dart_tool/package_config.json" <<EOF
+{
+  "configVersion": 2,
+  "packages": [
+    { "name": "$pkg", "rootUri": "../", "packageUri": "lib/", "languageVersion": "3.6" },
+    { "name": "nativeview_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.6" }${extra_pkgs}
+  ]
+}
+EOF
+    echo "[module-sdk:dart] web-parity $cap"
+    (
+      cd "$mod_dir" &&
+      dart run --packages=.dart_tool/package_config.json --enable-asserts test/web_parity_entry.dart --vm &&
+      dart compile js --packages=.dart_tool/package_config.json -O2 -o "$BUILD_ROOT/${pkg}-web.js" test/web_parity_entry.dart &&
+      node "$BUILD_ROOT/${pkg}-web.js"
+    ) || return 1
+  done
+
+  # 2. Module Dart client tests + examples (resolved in one isolated workspace pub get).
+  if [ "${#client_caps[@]}" -gt 0 ] || [ "${#ex_caps[@]}" -gt 0 ]; then
+    _msdk_ensure_runtime_lib || return 1
+    local ws_caps=() seen=" "
+    for cap in ${client_caps[@]+"${client_caps[@]}"} ${ex_caps[@]+"${ex_caps[@]}"}; do
+      case "$seen" in
+        *" $cap "*) continue ;;
+      esac
+      seen="$seen$cap "
+      if [ -f "$MODULE_SDK_ROOT/packages/modules/$cap/dart/pubspec.yaml" ]; then
+        _msdk_dart_stage_mod "$work" "$cap"
+        ws_caps+=("$cap")
+      fi
+    done
+    local ws_yaml="$work/pubspec.yaml"
+    {
+      echo "name: _nativeview_host_dart_test_ws"
+      echo "publish_to: none"
+      echo "environment:"
+      echo "  sdk: ^3.6.0"
+      echo "workspace:"
+      echo "  - packages/core/host-dart"
+      for cap in ${ws_caps[@]+"${ws_caps[@]}"}; do
+        echo "  - packages/modules/$cap/dart"
+      done
+    } >"$ws_yaml"
+    (cd "$work" && (dart pub get --offline || dart pub get) >/dev/null) || return 1
+
+    for cap in ${client_caps[@]+"${client_caps[@]}"}; do
+      local mod_dir="$work/packages/modules/$cap/dart"
+      echo "[module-sdk:dart] client test $cap"
+      (
+        cd "$mod_dir" &&
+        dart analyze --fatal-infos &&
+        dart test
+      ) || return 1
+    done
+
+    for cap in ${ex_caps[@]+"${ex_caps[@]}"}; do
+      local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/dart/main.dart"
+      echo "[module-sdk:dart] example $cap"
+      dart run --enable-asserts --packages="$work/.dart_tool/package_config.json" "$ex" || return 1
+    done
+  fi
+}
+
+# Discovers and runs every TypeScript module test (`{js,ts}/test/*.test.ts`) and every
+# TypeScript example (`examples/typescript/main.ts`), including `tsc --noEmit`.
+module_sdk_run_ts() {
+  local host_ts="$MODULE_SDK_ROOT/packages/core/host-ts"
+  local cap found=0
+  local caps=()
+  while IFS= read -r cap; do
+    [ -n "$cap" ] && caps+=("$cap")
+  done < <(_msdk_caps "$@")
+
+  for cap in ${caps[@]+"${caps[@]}"}; do
+    local mod_dir=""
+    for sub in js ts; do
+      local cand="$MODULE_SDK_ROOT/packages/modules/$cap/$sub"
+      if [ -d "$cand/test" ] && find "$cand/test" -maxdepth 1 -type f -name '*.test.ts' | grep -q .; then
+        mod_dir="$cand"
+        found=1
+        echo "[module-sdk:ts] test $cap ($sub)"
+        node --import "$host_ts/test/resolve_source.mjs" --test "$cand"/test/*.test.ts || return 1
+        if [ -f "$cand/tsconfig.json" ]; then
+          _msdk_tsc "$cand/tsconfig.json" || return 1
+        fi
+      fi
+    done
+
+    local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/typescript/main.ts"
+    if [ -f "$ex" ]; then
+      found=1
+      echo "[module-sdk:ts] example $cap"
+      node --import "$host_ts/test/resolve_source.mjs" "$ex" || return 1
+      # Typecheck the standalone example against the module's tsconfig + host-ts sources.
+      local ex_cfg_dir="$BUILD_ROOT/module-ts-ex/$cap"
+      mkdir -p "$ex_cfg_dir"
+      cat >"$ex_cfg_dir/tsconfig.json" <<EOF
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024", "DOM"],
+    "types": [],
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@nativeview/host": [
+        "$host_ts/src/index.ts"
+      ]
+    }
+  },
+  "files": [
+    "$ex"
+  ]
+}
+EOF
+      _msdk_tsc "$ex_cfg_dir/tsconfig.json" || return 1
+    fi
+  done
+  [ "$found" -eq 1 ] || return 0
+}

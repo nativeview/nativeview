@@ -11,6 +11,8 @@ HOST_RUNTIME_SUITES="cxx swift java dart ts"
 
 # shellcheck source=scripts/cmake-configure.sh
 source "$(dirname "${BASH_SOURCE[0]}")/cmake-configure.sh"
+# shellcheck source=scripts/lib/module-sdk-tests.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/module-sdk-tests.sh"
 
 # Prints the first binary suite `$1` needs that is not on PATH (status 0), or nothing (status 1).
 host_runtime_missing_tool() {
@@ -68,6 +70,7 @@ suite_host_cxx() {
   cmake_configure "$HOST_RT_ROOT/packages/core/host-cxx" "$dir" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Debug -DNV_HOST_CXX_WITH_RUNTIME=ON
   cmake --build "$dir"
   ctest --test-dir "$dir" --output-on-failure
+  module_sdk_run_cxx
 }
 
 # Swift 6 strict concurrency, warnings as errors, debug and release (the allocation guard only means
@@ -86,6 +89,7 @@ suite_host_swift() {
   else
     echo "note: watchOS SDK not installed; arm64_32 compile check skipped"
   fi
+  module_sdk_run_swift
 }
 
 # `javac --release 11 -Xlint:all -Werror`, then the plain-main suite (plus JDK 22+ FFM check).
@@ -109,6 +113,7 @@ suite_host_java() {
   fi
   # From the package directory, like Gradle's `test` task: fixtures resolve relative to it.
   (cd "$HOST_RT_ROOT/packages/core/host-java" && java -cp "$out" io.github.nativeview.host.HostTestMain)
+  module_sdk_run_java
 }
 
 # Analyzer (fatal infos, avoid_js_rounded_ints), VM suite, then the same suite compiled to JS on node.
@@ -155,35 +160,8 @@ EOF
     dart compile js -O2 -o "$BUILD_ROOT/host-dart-web.js" test/web_parity_entry.dart
     node "$BUILD_ROOT/host-dart-web.js"
   )
-  # Pure-Dart module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
-  local mod pkg mod_dir extra_pkg
-  for mod in canvas svg blur charts date-text gauge progress toggle media-fit image text-input; do
-    pkg="nativeview_${mod//-/_}_dart"
-    mod_dir="$work/packages/modules/$mod/dart"
-    mkdir -p "$mod_dir/.dart_tool"
-    (cd "$HOST_RT_ROOT/packages/modules/$mod/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
-      | (cd "$mod_dir" && tar xf -)
-    extra_pkg=""
-    if [ "$mod" = "image" ]; then
-      extra_pkg=',
-    { "name": "nativeview_media_fit_dart", "rootUri": "../../../media-fit/dart/", "packageUri": "lib/", "languageVersion": "3.6" }'
-    fi
-    cat >"$mod_dir/.dart_tool/package_config.json" <<EOF
-{
-  "configVersion": 2,
-  "packages": [
-    { "name": "$pkg", "rootUri": "../", "packageUri": "lib/", "languageVersion": "3.6" },
-    { "name": "nativeview_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.6" }${extra_pkg}
-  ]
-}
-EOF
-    (
-      cd "$mod_dir"
-      dart run --enable-asserts test/web_parity_entry.dart --vm
-      dart compile js -O2 -o "$BUILD_ROOT/${pkg}-web.js" test/web_parity_entry.dart
-      node "$BUILD_ROOT/${pkg}-web.js"
-    )
-  done
+  # Convention-discovered pure-Dart web-parity leaves, client tests, and examples.
+  module_sdk_run_dart "$work"
 }
 
 host_runtime_tsc() {
@@ -194,18 +172,13 @@ host_runtime_tsc() {
   fi
 }
 
-# node:test suites, then `tsc --noEmit` (PATH `tsc`, else TypeScript via npx), of `host-ts` and of
-# every module npm package with tests (`packages/modules/*/js/test`), whose `@nativeview/host`
-# resolves to the host-ts sources through `test/resolve_source.mjs`.
+# node:test suites, then `tsc --noEmit` (PATH `tsc`, else TypeScript via npx), of `host-ts` and
+# convention-discovered module tests + examples (`module_sdk_run_ts`).
 suite_host_ts() {
-  local pkg="$HOST_RT_ROOT/packages/core/host-ts" mod
+  local pkg="$HOST_RT_ROOT/packages/core/host-ts"
   node --test "$pkg"/test/*.test.ts
   host_runtime_tsc "$pkg/tsconfig.json"
-  for mod in "$HOST_RT_ROOT"/packages/modules/*/js; do
-    [ -d "$mod/test" ] || continue
-    node --import "$pkg/test/resolve_source.mjs" --test "$mod"/test/*.test.ts
-    host_runtime_tsc "$mod/tsconfig.json"
-  done
+  module_sdk_run_ts
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
