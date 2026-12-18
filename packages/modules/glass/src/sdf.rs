@@ -2,7 +2,7 @@
 //! across Liquid Glass hosts (SkSL, AGSL, Flutter GLSL, Web SVG `feDisplacementMap`, and Direct2D
 //! `CLSID_D2D1DisplacementMap`).
 
-use super::{GLASS_LENS_BEVEL_HEIGHT, GLASS_LENS_CURVATURE};
+use crate::optics::{GLASS_LENS_BEVEL_HEIGHT, GLASS_LENS_CURVATURE};
 
 /// Signed distance from point `(px, py)` (relative to box center) to an axis-aligned rounded
 /// rectangle with half-extents `(half_w, half_h)` and corner radius `radius`.

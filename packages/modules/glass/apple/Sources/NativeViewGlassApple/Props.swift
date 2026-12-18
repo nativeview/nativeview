@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import NativeViewHost
 
-/// Single-source Liquid Glass variant matching `packages/core/tables/src/glass/mod.rs` and
+/// Single-source Liquid Glass variant matching `packages/modules/glass/src/optics.rs` and
 /// `NvAppleGlassVariant`.
 public typealias NvGlassVariant = NvGlassTables.Values.GlassVariant
 

@@ -1,4 +1,7 @@
-use super::*;
+use crate::{
+    resolve_glass_corner_radius, sanitize_glass_unit, sanitize_merge_spacing, sdf, GlassVariant,
+    GLASS_DEFAULT_MERGE_SPACING,
+};
 
 #[test]
 fn glass_variant_optics_and_sanitizing() {

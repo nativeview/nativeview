@@ -15,7 +15,6 @@ view = ["dep:nativeview-view", "dep:nativeview-reactive"]
 nativeview-abi = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
-nativeview-tables = { workspace = true }
 nativeview-view = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

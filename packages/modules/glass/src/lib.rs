@@ -10,14 +10,18 @@
 
 #![warn(missing_docs)]
 
+pub mod optics;
 pub mod policy;
+pub mod sdf;
+#[cfg(test)]
+mod optics_tests;
 #[cfg(feature = "view")]
 mod view_ext;
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, NvTable, Rgba, Transaction};
-pub use nativeview_tables::glass::{
-    resolve_glass_corner_radius, sanitize_glass_unit, sanitize_merge_spacing, sdf, GlassOptics,
+pub use optics::{
+    resolve_glass_corner_radius, sanitize_glass_unit, sanitize_merge_spacing, GlassOptics,
     GlassVariant, GLASS_DEFAULT_MERGE_SPACING, GLASS_FILL_LIGHT_ANGLE_RAD,
     GLASS_FLAG_CONTINUOUS_CORNERS, GLASS_FLAG_INTERACTIVE, GLASS_KEY_LIGHT_ANGLE_RAD,
     GLASS_LENS_BEVEL_HEIGHT, GLASS_LENS_CURVATURE, GLASS_MAX_MERGED_SIBLINGS,

@@ -1,13 +1,7 @@
-//! Core Liquid Glass material vocabulary, optical defaults, and signed-distance-field (SDF) math.
+//! Core Liquid Glass material vocabulary and optical defaults.
 //!
-//! Single source of truth for Liquid Glass parameters (`GlassVariant`, `GlassFlags`,
-//! `GlassOptics`) and lens-refraction / smooth-union shape-merging SDF math shared across core,
-//! `nativeview-glass`, `nativeview-ui`, `chrono-archive`, and all platform leaves.
-
-pub mod sdf;
-
-#[cfg(test)]
-mod tests;
+//! Single source of truth for Liquid Glass parameters (`GlassVariant`, `GLASS_FLAG_*`,
+//! `GlassOptics`) shared across `nativeview-glass`, `nativeview-ui`, and all platform leaves.
 
 use nativeview_store::{Rgba, WordEnum};
 
@@ -36,11 +30,11 @@ pub enum GlassVariant {
     Container = 3,
 }
 
-/// Bitflag on `Glass::flags`: enables interactive pointer/touch shimmer and lens response
+/// Bitflag on `Glass::glass_flags`: enables interactive pointer/touch shimmer and lens response
 /// (`UIGlassEffect.interactive`, `NSGlassEffectView.effectIsInteractive`, SwiftUI `.interactive()`).
 pub const GLASS_FLAG_INTERACTIVE: u8 = 1 << 0;
 
-/// Bitflag on `Glass::flags`: forces G2 continuous superellipse curvature even when
+/// Bitflag on `Glass::glass_flags`: forces G2 continuous superellipse curvature even when
 /// `Visual::corner_curve` is `Circular`.
 pub const GLASS_FLAG_CONTINUOUS_CORNERS: u8 = 1 << 1;
 
