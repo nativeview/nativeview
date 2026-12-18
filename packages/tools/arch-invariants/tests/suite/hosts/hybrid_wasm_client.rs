@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec_file};
 
 /// Tokens that mean a per-call copy, JS buffer, or wasm allocation.
 const BANNED: &[&str] = &[
@@ -61,8 +61,9 @@ fn generated_direct_wasm_clients_have_zero_copy_hot_paths() {
     let specs = rust_impl_specs();
     assert!(specs.len() >= 3, "expected storage + codegen fixtures, found {}", specs.len());
     let mut clients = 0;
-    for (path, src) in specs {
-        let spec = parse_hybrid_rust_spec(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for (path, _src) in specs {
+        let spec = parse_hybrid_rust_spec_file(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
         let content = &ts.files[0].content;
         clients += content.matches("DirectWasmClient implements").count();

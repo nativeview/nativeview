@@ -8,7 +8,7 @@ mod common;
 
 use std::path::Path;
 
-use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec_file};
 
 const TSCONFIG: &str = r#"{
   "compilerOptions": {
@@ -99,10 +99,9 @@ fn every_web_host_module_passes_its_node_tests() {
 /// `<dir>/<cap>/js/*.js` beside `<dir>/<cap>/ts/<stem>_hybrid.generated.ts`, mirroring the
 /// module's `web/js` + `web/ts` layout the host's imports and JSDoc imports resolve against.
 fn stage_module(dir: &Path, cap: &str, module: &Path, files: &[(String, String)]) {
-    let spec_src = std::fs::read_to_string(module.join("src/spec.rs"));
-    assert!(spec_src.is_ok(), "{cap}: web host without src/spec.rs: {:?}", spec_src.err());
-    let spec_src = spec_src.expect("checked above");
-    let spec = parse_hybrid_rust_spec(&spec_src);
+    let spec_path = module.join("src/spec.rs");
+    assert!(spec_path.is_file(), "{cap}: web host without src/spec.rs");
+    let spec = parse_hybrid_rust_spec_file(&spec_path);
     assert!(spec.is_ok(), "{cap}: parse spec: {:?}", spec.err());
     let spec = spec.expect("checked above");
     let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");

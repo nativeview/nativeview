@@ -53,6 +53,7 @@ fn apply_pkg_config(
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/spec.rs");
+    println!("cargo:rerun-if-changed=src/schema");
     println!("cargo:rerun-if-changed=src/policy.rs");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
 

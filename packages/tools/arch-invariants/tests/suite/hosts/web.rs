@@ -98,8 +98,10 @@ fn dead_browser_deps(module: &Path, files: &[PathBuf]) -> Result<Vec<&'static st
 }
 
 /// Snake-case names of the `impl = "host"` modules a spec declares.
-fn host_module_names(spec: &str) -> Vec<String> {
-    let Ok(parsed) = nativeview_codegen::parse_hybrid_rust_spec(spec) else { return Vec::new() };
+fn host_module_names(spec_path: &Path) -> Vec<String> {
+    let Ok(parsed) = nativeview_codegen::parse_hybrid_rust_spec_file(spec_path) else {
+        return Vec::new();
+    };
     parsed
         .modules
         .iter()
@@ -118,8 +120,11 @@ fn host_module_web_leaves_use_generated_bindings() {
     for entry in std::fs::read_dir(&modules).expect("read packages/modules").flatten() {
         let module = entry.path();
         let cap = entry.file_name().to_string_lossy().into_owned();
-        let Ok(spec) = std::fs::read_to_string(module.join("src/spec.rs")) else { continue };
-        let names = host_module_names(&spec);
+        let spec_path = module.join("src/spec.rs");
+        if !spec_path.is_file() {
+            continue;
+        }
+        let names = host_module_names(&spec_path);
         if names.is_empty() || !module.join("web/src").is_dir() {
             continue;
         }

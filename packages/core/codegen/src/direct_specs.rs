@@ -298,7 +298,7 @@ pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, Codege
             continue;
         }
         let spec_rel = format!("{MODULES_DIR}/{cap_dir}/src/spec.rs");
-        let parsed = crate::parse_hybrid_rust_spec(&source)
+        let parsed = crate::parse_hybrid_rust_spec_file(&spec)
             .map_err(|e| CodegenError::validation(format!("{spec_rel}: {e}")))?;
         let stem = parsed.stem_snake();
         let android_host_jni = parsed

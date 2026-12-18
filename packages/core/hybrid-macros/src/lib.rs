@@ -181,7 +181,14 @@ pub fn nativeview_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStre
         Err(err) => return err.into_compile_error().into(),
     };
 
-    let spec = match nativeview_hybrid_spec::parse_hybrid_mod(attr.into(), &item_mod) {
+    let base_dir = proc_macro::Span::call_site()
+        .local_file()
+        .and_then(|p| p.parent().map(std::path::PathBuf::from));
+    let (spec, included) = match nativeview_hybrid_spec::parse_hybrid_mod_in(
+        attr.into(),
+        &item_mod,
+        base_dir.as_deref(),
+    ) {
         Ok(s) => s,
         Err(err) => {
             let span = err.span().unwrap_or_else(|| item_mod.ident.span());
@@ -204,10 +211,14 @@ pub fn nativeview_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStre
     let (outer_attrs, inner_attrs) = format_module_attrs(&item_mod.attrs);
     let vis = format_visibility(&item_mod.vis);
     let ident = item_mod.ident.to_string();
-    let full_body = if inner_attrs.is_empty() {
+    let mut deps = String::new();
+    for rel in &included {
+        deps.push_str(&format!("const _: &[u8] = include_bytes!({rel:?});\n"));
+    }
+    let full_body = if inner_attrs.is_empty() && deps.is_empty() {
         body
     } else {
-        format!("{inner_attrs}{body}")
+        format!("{inner_attrs}{deps}{body}")
     };
     let wrapped = nativeview_hybrid_spec::wrap_rust_module(&outer_attrs, &vis, &ident, &full_body);
 

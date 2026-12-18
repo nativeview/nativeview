@@ -431,10 +431,8 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
     let mut batchable_specs = 0usize;
     let mut non_batchable_specs = 0usize;
     for rel in &spec_paths {
-        let Some(src) = idx.read_text(rel) else {
-            continue;
-        };
-        let spec = match nativeview_codegen::parse_hybrid_rust_spec(&src) {
+        let full_path = idx.fs_root.join(rel);
+        let spec = match nativeview_codegen::parse_hybrid_rust_spec_file(&full_path) {
             Ok(s) => s,
             Err(e) => {
                 violations.push(Violation::new(rel, 1, rel, format!("parse spec failed: {e}")));

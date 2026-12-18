@@ -71,8 +71,8 @@ pub mod writer;
 
 pub use error::SpecError;
 pub use frontend::{
-    SAFE_MODULE_ATTRS, parse_hybrid_mod, parse_hybrid_rust_spec, parse_hybrid_rust_spec_file,
-    source_has_hybrid_spec_attr,
+    SAFE_MODULE_ATTRS, parse_hybrid_mod, parse_hybrid_mod_in, parse_hybrid_rust_spec,
+    parse_hybrid_rust_spec_file, source_has_hybrid_spec_attr,
 };
 pub use rust_emit::{
     GeneratedRust, generate_hybrid_rust, generate_hybrid_rust_body,

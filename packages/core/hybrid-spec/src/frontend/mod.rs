@@ -14,7 +14,8 @@ mod items;
 mod stack;
 mod types;
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 
 use proc_macro2::TokenStream;
 use syn::spanned::Spanned;
@@ -37,28 +38,43 @@ pub fn parse_hybrid_mod(
     attr_tokens: TokenStream,
     item_mod: &ItemMod,
 ) -> Result<HybridFileSpec, SpecError> {
-    parse_hybrid_mod_inner(attr_tokens, item_mod, false)
+    parse_hybrid_mod_in(attr_tokens, item_mod, None).map(|(spec, _)| spec)
+}
+
+/// Like [`parse_hybrid_mod`], resolving `include!("rel/path.rs");` items relative to `base_dir`
+/// and returning the included relative paths so proc-macro callers can register rebuild deps.
+pub fn parse_hybrid_mod_in(
+    attr_tokens: TokenStream,
+    item_mod: &ItemMod,
+    base_dir: Option<&Path>,
+) -> Result<(HybridFileSpec, Vec<String>), SpecError> {
+    parse_hybrid_mod_inner(attr_tokens, item_mod, false, base_dir)
 }
 
 /// Parses a declarative Rust `.rs` hybrid specification source string into a validated
 /// [`HybridFileSpec`]. Requires a single `#[nativeview_hybrid_spec(...)] pub mod <name> { ... }` module.
 pub fn parse_hybrid_rust_spec(source: &str) -> Result<HybridFileSpec, SpecError> {
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
-    stack::parse_on_stack(body, |tokens| parse_tokens(tokens, body))
+    stack::parse_on_stack(body, |tokens| parse_tokens(tokens, body, None))
 }
 
 /// Reads and parses a `.rs` hybrid specification file on disk.
 pub fn parse_hybrid_rust_spec_file(path: &Path) -> Result<HybridFileSpec, SpecError> {
     let source = std::fs::read_to_string(path)
         .map_err(|e| SpecError::io(path.display().to_string(), e))?;
-    parse_hybrid_rust_spec(&source)
+    let body = source.strip_prefix('\u{feff}').unwrap_or(&source);
+    let base_dir = path.parent().map(Path::to_path_buf);
+    stack::parse_on_stack(body, |tokens| {
+        parse_tokens(tokens, body, base_dir.as_deref())
+    })
 }
 
 fn parse_hybrid_mod_inner(
     attr_tokens: TokenStream,
     item_mod: &ItemMod,
     allow_spec_attr: bool,
-) -> Result<HybridFileSpec, SpecError> {
+    base_dir: Option<&Path>,
+) -> Result<(HybridFileSpec, Vec<String>), SpecError> {
     if let Some(unsafety) = item_mod.unsafety {
         return Err(error_at(
             unsafety.span,
@@ -85,8 +101,13 @@ fn parse_hybrid_mod_inner(
         namespace,
         ..Default::default()
     };
+    let mut ctx = IncludeCtx {
+        base_dir,
+        included: Vec::new(),
+        visited: BTreeSet::new(),
+    };
     for item in items {
-        parse_item(item, &mut file)?;
+        parse_item(item, &mut file, &mut ctx)?;
     }
     file.resolve_named_types();
     if let Some(ns) = &file.namespace {
@@ -95,7 +116,13 @@ fn parse_hybrid_mod_inner(
     }
     file.validate()
         .map_err(|e| e.with_fallback_span(item_mod.ident.span()))?;
-    Ok(file)
+    Ok((file, ctx.included))
+}
+
+struct IncludeCtx<'a> {
+    base_dir: Option<&'a Path>,
+    included: Vec<String>,
+    visited: BTreeSet<PathBuf>,
 }
 
 /// Validates attributes on a `#[nativeview_hybrid_spec] mod <name> { ... }` module.
@@ -156,7 +183,11 @@ fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), 
 }
 
 /// Parses and lowers the lexed `body` (on the [`stack::parse_on_stack`] thread: `syn` recurses).
-fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecError> {
+fn parse_tokens(
+    tokens: TokenStream,
+    body: &str,
+    base_dir: Option<&Path>,
+) -> Result<HybridFileSpec, SpecError> {
     let ast: syn::File = syn::parse2(tokens).map_err(|e| syn_error(&e, body))?;
 
     let spec_mods: Vec<&ItemMod> = ast
@@ -211,7 +242,7 @@ fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecE
         }
     }
     let attr_tokens = extract_spec_attr_tokens(spec_mod)?;
-    parse_hybrid_mod_inner(attr_tokens, spec_mod, true)
+    parse_hybrid_mod_inner(attr_tokens, spec_mod, true, base_dir).map(|(spec, _)| spec)
 }
 
 fn extract_spec_attr_tokens(item_mod: &ItemMod) -> Result<TokenStream, SpecError> {
@@ -273,7 +304,11 @@ fn unannotated_item_error(span: proc_macro2::Span) -> SpecError {
     )
 }
 
-fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
+fn parse_item(
+    item: &Item,
+    file: &mut HybridFileSpec,
+    ctx: &mut IncludeCtx<'_>,
+) -> Result<(), SpecError> {
     let item_attrs = all_item_attrs(item);
     let (allowed, what) = markers_for(item);
     attrs::check_markers(item_attrs, allowed, what)?;
@@ -371,6 +406,9 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
                 foreign_fn(f, Some(&m.abi), file)?;
             }
         }
+        Item::Macro(m) if m.mac.path.is_ident("include") => {
+            parse_include_item(m, file, ctx)?;
+        }
         Item::Macro(m) => {
             let msg = if m.mac.path.is_ident("macro_rules") {
                 "`macro_rules!` is not supported in hybrid specs (Rust and foreign hosts must see identical items)"
@@ -405,5 +443,58 @@ fn foreign_fn(
     Args::parse(marker, keys::NONE)?;
     file.c_functions
         .push(items::c_function(&f.sig, attrs::docs(&f.attrs), abi)?);
+    Ok(())
+}
+
+/// Resolves `include!("relative/part.rs");` inside a `#[nativeview_hybrid_spec]` module.
+fn parse_include_item(
+    m: &syn::ItemMacro,
+    file: &mut HybridFileSpec,
+    ctx: &mut IncludeCtx<'_>,
+) -> Result<(), SpecError> {
+    let lit: syn::LitStr = syn::parse2(m.mac.tokens.clone()).map_err(|_| {
+        error_at(
+            m.span(),
+            "`include!` in hybrid specs expects a single relative string literal path (e.g. `include!(\"schema/enums.rs\");`)",
+        )
+    })?;
+    let rel = lit.value();
+    let rel_path = Path::new(&rel);
+    if rel.is_empty()
+        || !rel.ends_with(".rs")
+        || rel_path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(error_at(
+            lit.span(),
+            "hybrid spec `include!` path must be a relative `.rs` path within the spec directory without `..`",
+        ));
+    }
+    let Some(base_dir) = ctx.base_dir else {
+        return Err(error_at(
+            lit.span(),
+            "hybrid spec `include!` requires a file-backed spec parser (`parse_hybrid_rust_spec_file` or `parse_hybrid_mod_in`)",
+        ));
+    };
+    let full_path = base_dir.join(rel_path);
+    if !ctx.visited.insert(full_path.clone()) {
+        return Err(error_at(
+            lit.span(),
+            format!("duplicate or cyclic hybrid spec `include!(\"{rel}\")`"),
+        ));
+    }
+    let src = std::fs::read_to_string(&full_path)
+        .map_err(|e| error_at(lit.span(), format!("failed to read `{rel}`: {e}")))?;
+    let body = src.strip_prefix('\u{feff}').unwrap_or(&src);
+    let ast: syn::File = syn::parse_str(body).map_err(|e| syn_error(&e, body))?;
+    attrs::check_markers(&ast.attrs, &[], "an included hybrid spec file")?;
+    ctx.included.push(rel);
+    for item in &ast.items {
+        parse_item(item, file, ctx)?;
+    }
     Ok(())
 }

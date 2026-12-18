@@ -470,3 +470,44 @@ pub mod ffi {
         "got: {err_dup_file}"
     );
 }
+
+#[test]
+fn hybrid_spec_include_resolves_relative_parts_and_rejects_traversal() {
+    let err_traversal = parse_hybrid_rust_spec(
+        "#[nativeview_hybrid_spec(namespace = \"demo\")]\npub mod ffi {\n    include!(\"../escape.rs\");\n}",
+    )
+    .expect_err("parent traversal in include! must fail");
+    assert!(
+        err_traversal.message().contains("without `..`"),
+        "got: {err_traversal}"
+    );
+
+    let err_no_base = parse_hybrid_rust_spec(
+        "#[nativeview_hybrid_spec(namespace = \"demo\")]\npub mod ffi {\n    include!(\"schema/part.rs\");\n}",
+    )
+    .expect_err("include! without base_dir must fail");
+    assert!(
+        err_no_base.message().contains("file-backed"),
+        "got: {err_no_base}"
+    );
+
+    let dir = std::env::temp_dir().join(format!("nv_hybrid_include_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("schema")).expect("mkdir");
+    std::fs::write(
+        dir.join("schema/enums.rs"),
+        "#[repr(u8)]\n#[nv_hybrid_enum]\npub enum DemoMode { Auto = 0, Manual = 1 }\n",
+    )
+    .expect("write enums");
+    let spec_path = dir.join("spec.rs");
+    std::fs::write(
+        &spec_path,
+        "#[nativeview_hybrid_spec(namespace = \"demo\")]\npub mod ffi {\n    include!(\"schema/enums.rs\");\n}\n",
+    )
+    .expect("write spec");
+    let parsed = nativeview_hybrid_spec::parse_hybrid_rust_spec_file(&spec_path)
+        .expect("file-backed include! must parse");
+    assert_eq!(parsed.enums.len(), 1);
+    assert_eq!(parsed.enums[0].name, "DemoMode");
+    let _ = std::fs::remove_dir_all(&dir);
+}
