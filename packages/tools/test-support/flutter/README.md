@@ -2,6 +2,9 @@
 
 Shared Flutter test utilities for NativeView backends, capability modules, and packs.
 
-Provides synthetic scene construction (`SceneBuilder`, `TableShape`), in-memory
-`NvSceneResources` (`InMemorySceneResources`), and offscreen rasterization / pixel
-assertion helpers (`rasterize`, `pixelAt`, `packRgba`, `makeSolidPngBytes`).
+Provides a fake `NvCanvasController` (`FakeNvCanvasController`) and offscreen
+rasterization / pixel assertion helpers (`rasterize`, `pixelAt`, `packRgba`,
+`makeSolidPngBytes`), and re-exports the in-memory scene authoring API that tests
+share with showcase apps: `SceneBuilder` and `TableShape` (`nativeview_host`), and
+`InMemorySceneResources` plus the `Rect` / `NvSceneTree` builder extension
+(`nativeview_flutter`).

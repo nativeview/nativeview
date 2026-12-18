@@ -6,7 +6,9 @@ library;
 
 export 'src/codec/bin.dart';
 export 'src/scene/box_shape.dart';
+export 'src/scene/builder.dart';
 export 'src/scene/close_key_press.dart';
+export 'src/scene/field_write.dart';
 export 'src/scene/font_family.dart';
 export 'src/scene/filter_stages.dart';
 export 'src/scene/font_settings.dart';
