@@ -126,10 +126,11 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_inert(store, id)
 }
 
-/// Whether live `id` is itself a focus target (text entry, `focusable`, a `tab_index` or
-/// focus listeners), without the O(depth) ancestor checks of [`is_focusable_node`]: for callers
-/// that already pruned `display: none`, closed-overlay and disabled nodes and their subtrees
-/// (the [`first_matching_in_subtree`] DFS, tab-order walks).
+/// Whether live `id` is itself a focus target (text entry, `focusable`, a `tab_index`, focus
+/// listeners, or the `button` role, which every platform presents as a focusable control: the
+/// Web backend renders it as a native `<button>`), without the O(depth) ancestor checks of
+/// [`is_focusable_node`]: for callers that already pruned `display: none`, closed-overlay and
+/// disabled nodes and their subtrees (the [`first_matching_in_subtree`] DFS, tab-order walks).
 #[inline]
 pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
     if !store.is_live(id) {
@@ -144,7 +145,9 @@ pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
             || i.tab_index().is_some()
             || l.contains(nativeview_abi::InteractionEvent::Focus)
             || l.contains(nativeview_abi::InteractionEvent::Blur)
-    })
+    }) || store
+        .try_row::<Accessibility>(id)
+        .is_some_and(|a| a.role() == Some(AriaRole::Button))
 }
 
 /// Returns `true` when `id` is a composite roving-focus group (`Interaction::roving_focus_group`
@@ -302,6 +305,44 @@ mod tests {
         tx.commit_into(&mut changes);
         assert!(!is_text_entry_node(&store, text_host));
         assert!(!is_composite_aria_group(&store, roving));
+    }
+
+    #[test]
+    fn button_role_is_a_focus_target_like_the_native_button_it_renders_as() {
+        use nativeview_tables::semantics::StaticSemanticOracle;
+
+        let mut store = NodeStore::new();
+        let mut changes = nativeview_store::ChangeSet::default();
+        let mut tx = store.tx();
+        let button = tx.create();
+        let label = tx.create();
+        let pressable_div = tx.create();
+        let disabled_button = tx.create();
+        let heading = tx.create();
+        tx.edit::<Accessibility>(button).role(Some(AriaRole::Button));
+        tx.edit::<Interaction>(button).listen(nativeview_abi::InteractionEvent::Press);
+        tx.set_children(button, &[label]);
+        tx.edit::<Interaction>(pressable_div).listen(nativeview_abi::InteractionEvent::Press);
+        tx.edit::<Accessibility>(disabled_button).role(Some(AriaRole::Button));
+        tx.edit::<Interaction>(disabled_button).disabled(true);
+        tx.edit::<Accessibility>(heading).role(Some(AriaRole::Heading));
+        tx.set_children(NodeId::ROOT, &[button, pressable_div, disabled_button, heading]);
+        tx.commit_into(&mut changes);
+
+        assert!(is_focusable_self(&store, button));
+        assert!(is_tabbable_self(&store, button));
+        assert!(is_focusable_node(&store, &StaticSemanticOracle, button));
+        // A press on the label focuses the button, as a tap on a `<button>`'s text does on Web.
+        assert_eq!(
+            press_focus_target(&store, &StaticSemanticOracle, Some(label), None),
+            Some(button)
+        );
+        // A press listener alone is not a focus target (a `<div>` with a click handler).
+        assert!(!is_focusable_self(&store, pressable_div));
+        assert!(!is_focusable_self(&store, label));
+        assert!(!is_focusable_self(&store, heading));
+        assert!(is_focusable_self(&store, disabled_button));
+        assert!(!is_focusable_node(&store, &StaticSemanticOracle, disabled_button));
     }
 
     #[test]
