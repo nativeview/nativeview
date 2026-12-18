@@ -1,0 +1,250 @@
+//! [`KeepAliveSwitch`]: shows the view of one active key and retains the views of the others.
+
+use std::hash::Hash;
+use std::marker::PhantomData;
+use std::rc::Rc;
+
+use nativeview_reactive::{
+    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope, untrack,
+    with_scope_snapshot, LocalSignal, ScopeId,
+};
+use nativeview_store::NodeId;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{Display, Visibility};
+
+use super::{KeepAlive, RetainPolicy, RetainSet, RetainSlot, SuspendedHideMode};
+use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::modifier::AriaProps;
+use crate::node::Node;
+use crate::prop::{IntoProp, Prop};
+use crate::region::{RegionChild, RegionId};
+use crate::view::View;
+
+type KeepAliveFn<K> = Rc<dyn Fn(&K) -> KeepAlive>;
+
+/// Keyed view switcher that keeps views of inactive keys mounted but hidden.
+///
+/// Each key's view is mounted once into a wrapper node. Switching `active_key` hides the
+/// outgoing wrapper ([`SuspendedHideMode`], `aria-hidden`) and suspends its scope, so its effects
+/// do no work; switching back shows the same nodes and runs effects that became dirty while
+/// hidden once. Hidden views are bounded by a [`RetainPolicy`]; an evicted view is disposed after
+/// saving its `StateSlab` state and resumes from it when its key becomes active again.
+///
+/// ```rust
+/// use nativeview_reactive::Signal;
+/// use nativeview_view::{KeepAliveSwitch, Node, RetainPolicy, Text};
+///
+/// # nativeview_tables::tables::register_core_tables();
+/// # let mut surface = nativeview_view::ReactiveSurface::new(
+/// #     nativeview_abi::SurfaceId::from_raw_or_null(1), || {
+/// let tab = Signal::new(0u32);
+/// KeepAliveSwitch::new(tab, |&t: &u32| Node::new().child(Text(format!("Tab {t}"))))
+///     .retain(RetainPolicy::new(3))
+/// # });
+/// # surface.reconcile(nativeview_abi::FrameId(1));
+/// ```
+pub struct KeepAliveSwitch<K: 'static, V, F> {
+    active_key: Prop<K>,
+    render: F,
+    policy: RetainPolicy,
+    hide_mode: SuspendedHideMode,
+    keep_alive_for: Option<KeepAliveFn<K>>,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<K, V, F> KeepAliveSwitch<K, V, F>
+where
+    K: Clone + Eq + Hash + 'static,
+    V: View + 'static,
+    F: Fn(&K) -> V + 'static,
+{
+    /// Creates a switch showing `render(&key)` for the reactive `active_key`.
+    #[inline]
+    pub fn new<M>(active_key: impl IntoProp<K, M>, render: F) -> Self {
+        Self {
+            active_key: active_key.into_prop(),
+            render,
+            policy: RetainPolicy::default(),
+            hide_mode: SuspendedHideMode::default(),
+            keep_alive_for: None,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Bounds the hidden views ([`RetainPolicy::default`] keeps 7).
+    #[inline]
+    pub fn retain(mut self, policy: RetainPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Sets how hidden views are hidden.
+    #[inline]
+    pub fn hide_mode(mut self, hide_mode: SuspendedHideMode) -> Self {
+        self.hide_mode = hide_mode;
+        self
+    }
+
+    /// Classifies keys leaving the screen (e.g. pin one tab, unmount another).
+    #[inline]
+    pub fn keep_alive_for(mut self, f: impl Fn(&K) -> KeepAlive + 'static) -> Self {
+        self.keep_alive_for = Some(Rc::new(f));
+        self
+    }
+}
+
+struct SwitchSlot {
+    wrapper_scope: ScopeId,
+    content_scope: ScopeId,
+    region: RegionId,
+    active: LocalSignal<bool>,
+}
+
+impl RetainSlot for SwitchSlot {
+    fn scope(&self) -> ScopeId {
+        self.content_scope
+    }
+
+    fn owner_scope(&self) -> ScopeId {
+        self.wrapper_scope
+    }
+
+    fn region(&self) -> RegionId {
+        self.region
+    }
+
+    fn set_hidden(&self, hidden: bool) {
+        self.active.set(!hidden);
+    }
+}
+
+impl<K, V, F> View for KeepAliveSwitch<K, V, F>
+where
+    K: Clone + Eq + Hash + 'static,
+    V: View + 'static,
+    F: Fn(&K) -> V + 'static,
+{
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let parent = target.parent();
+        let container = target.push_group(cx);
+        let owner = current_scope_id();
+        let active_key = self.active_key;
+        let render = Rc::new(self.render);
+        let hide_mode = self.hide_mode;
+        let keep_alive_for = self.keep_alive_for;
+
+        let mut hidden = RetainSet::<K, SwitchSlot>::new(owner, self.policy);
+        let mut shown: Option<(K, SwitchSlot)> = None;
+        let mut order: Vec<RegionChild> = Vec::new();
+
+        create_effect_with_payload_in_scope(owner, move |payload| {
+            let pressure = hidden.track_pressure();
+            let next = active_key.with(Clone::clone);
+            untrack(|| {
+                let _ = with_mount_cx(payload, |cx| {
+                    if shown.as_ref().is_none_or(|(key, _)| *key != next) {
+                        if let Some((key, slot)) = shown.take() {
+                            let keep = keep_alive_for.as_ref().map_or(KeepAlive::Inherit, |f| f(&key));
+                            hidden.hide(cx, key, slot, keep);
+                        }
+                        let slot = match hidden.show(&next) {
+                            Some(slot) => Some(slot),
+                            None => {
+                                let snapshot = hidden.take_snapshot(&next);
+                                mount_slot(cx, parent, container, owner, &next, hide_mode, snapshot, &render)
+                            }
+                        };
+                        shown = slot.map(|slot| (next, slot));
+                    }
+                    hidden.trim(cx, pressure);
+
+                    order.clear();
+                    order.extend(hidden.iter().map(|(_, slot)| RegionChild::Group(slot.region)));
+                    order.extend(shown.iter().map(|(_, slot)| RegionChild::Group(slot.region)));
+                    cx.regions_mut().replace_group_children(container, &order);
+                });
+            });
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mount_slot<K, V, F>(
+    cx: &mut MountCx<'_>,
+    parent: NodeId,
+    container: RegionId,
+    owner: ScopeId,
+    key: &K,
+    hide_mode: SuspendedHideMode,
+    snapshot: Option<Vec<u8>>,
+    render: &Rc<F>,
+) -> Option<SwitchSlot>
+where
+    K: Clone + 'static,
+    V: View + 'static,
+    F: Fn(&K) -> V + 'static,
+{
+    let wrapper_scope = create_child_scope(owner)?;
+    let content_scope = create_child_scope(wrapper_scope)?;
+    let region = cx.regions_mut().create_detached_group(parent, container);
+    let active = LocalSignal::new_in_scope(wrapper_scope, true);
+    let content = ScopedMount {
+        scope: content_scope,
+        key: key.clone(),
+        snapshot,
+        render: Rc::clone(render),
+        _marker: PhantomData,
+    };
+    in_scope(wrapper_scope, || {
+        let wrapper = Node::new()
+            .style(move || {
+                if active.get() {
+                    TypedStyle::new()
+                        .display(Display::Flex)
+                        .flex_col()
+                        .width_pct(100.0)
+                        .flex_grow(1.0)
+                        .min_height_px(0.0)
+                        .visibility(Visibility::Visible)
+                } else {
+                    hide_mode.hidden_style()
+                }
+            })
+            .aria(AriaProps::new().hidden(move || !active.get()))
+            .child(content);
+        wrapper.mount(cx, &mut ChildTarget::region(parent, region));
+    });
+    Some(SwitchSlot {
+        wrapper_scope,
+        content_scope,
+        region,
+        active,
+    })
+}
+
+/// Mounts `render(&key)` inside `scope`, resuming `snapshot` state when present.
+struct ScopedMount<K, V, F> {
+    scope: ScopeId,
+    key: K,
+    snapshot: Option<Vec<u8>>,
+    render: Rc<F>,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<K: 'static, V: View + 'static, F: Fn(&K) -> V + 'static> View for ScopedMount<K, V, F> {
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let Self {
+            scope,
+            key,
+            snapshot,
+            render,
+            ..
+        } = self;
+        match snapshot {
+            Some(bytes) => {
+                let _ = with_scope_snapshot(scope, &bytes, || render(&key).mount(cx, target));
+            }
+            None => in_scope(scope, || render(&key).mount(cx, target)),
+        }
+    }
+}

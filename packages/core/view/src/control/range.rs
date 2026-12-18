@@ -16,8 +16,9 @@ use crate::prop::Prop;
 use crate::region::{RegionChild, RegionId};
 use crate::view::View;
 
-use super::keyed::KeyedRow;
-use super::list::row_faulted_or_boundary_tripped;
+use super::rows::{row_faulted_or_boundary_tripped, Row};
+
+type KeyedRow<K> = Row<K>;
 
 fn sync_range_region(
     cx: &mut MountCx<'_>,
@@ -125,6 +126,7 @@ where
                     key: idx,
                     scope: child_scope,
                     region: row_region,
+                    extra: (),
                 };
                 if push_front {
                     rows.push_front(row);

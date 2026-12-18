@@ -6,6 +6,8 @@ pub mod lazy;
 mod list;
 mod progressive;
 mod range;
+pub mod retain;
+mod rows;
 pub mod split;
 
 use core::marker::PhantomData;
@@ -26,6 +28,10 @@ pub use lazy::{LazyCache, LazyView};
 pub use list::For;
 pub use progressive::{Deferred, MountBudget, ProgressiveHandle, ProgressiveMount};
 pub use range::ForKeyedRange;
+pub use retain::{
+    KeepAlive, KeepAliveSwitch, MemoryPressurePolicy, RetainPolicy, RetainSet, RetainSlot,
+    SuspendedHideMode, DEFAULT_MAX_HIDDEN, DEFAULT_MAX_SNAPSHOTS,
+};
 pub use split::{
     clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
     reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,

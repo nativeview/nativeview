@@ -2,21 +2,9 @@
 
 use std::fmt::Debug;
 
-use crate::query::{percent_decode, percent_encode_into, QueryParams};
+use nativeview_view::KeepAlive;
 
-/// Per-route keep-alive override honored by [`crate::RetentionPolicy`] and [`crate::KeepAlivePolicy`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RouteKeepAlive {
-    /// Inherit the enclosing outlet's [`crate::KeepAlivePolicy::default_keep`] setting.
-    #[default]
-    Inherit,
-    /// Keep this route mounted (suspended) when navigating away, subject to LRU capacity.
-    Keep,
-    /// Unmount and dehydrate this route immediately when leaving it.
-    Unmount,
-    /// Pin this route in the keep-alive cache so neither LRU eviction nor memory pressure removes it.
-    Pin,
-}
+use crate::query::{percent_decode, percent_encode_into, QueryParams};
 
 /// Implemented by route enums to bidirectionally convert between typed Rust variants and URI paths.
 pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
@@ -36,9 +24,10 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
         None
     }
 
-    /// Per-route keep-alive retention hint (defaults to [`RouteKeepAlive::Inherit`]).
-    fn keep_alive(&self) -> RouteKeepAlive {
-        RouteKeepAlive::Inherit
+    /// How the outlet retains this route when navigating away (defaults to
+    /// [`KeepAlive::Inherit`]: the outlet's [`crate::RetentionPolicy`] decides).
+    fn keep_alive(&self) -> KeepAlive {
+        KeepAlive::Inherit
     }
 
     /// Convenience helper parsing a full relative URI (`"/issues/42?tab=comments#top"`).

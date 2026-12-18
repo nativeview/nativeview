@@ -71,6 +71,8 @@
 //! - [`Show`], [`Match`], [`MatchSwitch`], [`For`], [`ForKeyed`], [`KeyedRemount`],
 //!   [`SuspenseBoundary`], & [`ErrorBoundary`] — fine-grained control flow backed by
 //!   [`ChildGroupTree`] with zero wrapper nodes in `NodeStore`.
+//! - [`RetainPolicy`], [`For::retain`], & [`KeepAliveSwitch`] — keep views that leave the screen
+//!   mounted but hidden, with suspended effects, instead of disposing them.
 //! - [`Modifier`], [`ModifierList`], [`AriaProps`], [`DragProps`], [`ScrollProps`], &
 //!   [`EventRegistry`] — composable table/event/accessibility modifiers with automatic scope
 //!   cleanup.
@@ -114,10 +116,12 @@ pub use control::{
     reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
     split_export_symbol, validate_chunk_id,
     BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, Deferred, ErrorBoundary, For, ForKeyed,
-    ForKeyedRange, KeyedRemount, LazyCache, LazyView, LoadWasmChunkFuture, Match, MatchSwitch,
-    MountBudget, ProgressiveHandle, ProgressiveMount, Show, SplitChunk, SplitChunkError,
-    SuspenseBoundary, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
-    SPLIT_SYMBOL_PREFIX,
+    ForKeyedRange, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
+    LoadWasmChunkFuture, Match, MatchSwitch, MemoryPressurePolicy, MountBudget,
+    ProgressiveHandle, ProgressiveMount, RetainPolicy, RetainSet, RetainSlot, Show, SplitChunk,
+    SplitChunkError, SuspendedHideMode, SuspenseBoundary, DEFAULT_MAX_HIDDEN,
+    DEFAULT_MAX_SNAPSHOTS, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN,
+    SPLIT_HOST_OBJECT, SPLIT_SYMBOL_PREFIX,
 };
 pub use events::{
     on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
@@ -175,9 +179,9 @@ pub mod __macro_support {
 pub mod prelude {
     pub use crate::context::{ChildTarget, MountCx};
     pub use crate::control::{
-        BranchUpdate, Deferred, ErrorBoundary, For, ForKeyed, KeyedRemount, LazyCache, LazyView,
-        Match, MatchSwitch, MountBudget, ProgressiveHandle, ProgressiveMount, Show, SplitChunk,
-        SplitChunkError, SuspenseBoundary,
+        BranchUpdate, Deferred, ErrorBoundary, For, ForKeyed, KeepAlive, KeepAliveSwitch,
+        KeyedRemount, LazyCache, LazyView, Match, MatchSwitch, MountBudget, ProgressiveHandle,
+        ProgressiveMount, RetainPolicy, Show, SplitChunk, SplitChunkError, SuspenseBoundary,
     };
     pub use crate::{define_split_view, lazy_split_view};
     pub use crate::events::{

@@ -28,7 +28,6 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
     in_scope, on_activate_in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
 };
-use nativeview_router::{KeepAliveSwitch, DEFAULT_SNAPSHOT_LRU_CAPACITY};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
@@ -39,8 +38,8 @@ use nativeview_ui::{
     SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, with_mount_cx, AnyView, AriaProps, Modifier, MountCx, Node, Show,
-    TraitValueScope, View,
+    component, table_effect, with_mount_cx, AnyView, AriaProps, KeepAliveSwitch, Modifier,
+    MountCx, Node, RetainPolicy, Show, TraitValueScope, View, DEFAULT_MAX_SNAPSHOTS,
 };
 
 use crate::primitives::stage::{
@@ -117,7 +116,7 @@ impl Modifier for EntryScopedScrollModifier {
                         if let Some(pos) = snapshots.iter().position(|(id, _)| *id == old_id) {
                             snapshots.remove(pos);
                         }
-                        if snapshots.len() >= DEFAULT_SNAPSHOT_LRU_CAPACITY {
+                        if snapshots.len() >= DEFAULT_MAX_SNAPSHOTS {
                             snapshots.pop_front();
                         }
                         snapshots.push_back((old_id, bytes));
@@ -366,7 +365,7 @@ fn DocsShellRoot() -> impl View {
                                 .child(rendered)
                         },
                     )
-                    .max_entries(6),
+                    .retain(RetainPolicy::new(5)),
                 )
             } else {
                 let container_style = article_container_style;
@@ -458,7 +457,7 @@ fn DocsShellRoot() -> impl View {
             }
         },
     )
-    .max_entries(2);
+    .retain(RetainPolicy::new(1));
 
     Node::new()
         .test_id("docs-root")

@@ -41,10 +41,7 @@ pub(crate) use driver::{SharedDriver, SharedTabDriver};
 pub use driver::{NavDriver, WebHistoryNavDriver};
 pub use elements::{Link, ModalHost, Outlet};
 pub use hero::{try_use_hero_registry, use_hero_registry, Hero, HeroRegistry};
-pub use retention::{
-    KeepAlivePolicy, KeepAliveSwitch, MemoryPressurePolicy, RetentionPolicy, RouteKeepAlive,
-    SuspendedHideMode, DEFAULT_KEEP_STACK_MAX_ALIVE, DEFAULT_SNAPSHOT_LRU_CAPACITY,
-};
+pub use retention::{RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE};
 pub use split::{lazy_route, lazy_route_with_fallback, lazy_route_with_suspense};
 
 /// Cloneable route-rendering closure for [`RouterProvider`], [`Tabs`], and [`ModalHost`].
