@@ -32,12 +32,19 @@ pub enum DevToolsDockMode {
 impl DevToolsDockMode {
     /// Parses a CLI / URL dock mode string (`"right"`, `"bottom"`, `"detached"` / `"popout"`).
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "right" | "dock" | "docked" | "b" => Some(Self::Right),
-            "bottom" => Some(Self::Bottom),
-            "detached" | "popout" | "pop-out" | "window" | "a" => Some(Self::Detached),
-            _ => None,
-        }
+        const NAMES: [(&str, DevToolsDockMode); 10] = [
+            ("right", DevToolsDockMode::Right),
+            ("dock", DevToolsDockMode::Right),
+            ("docked", DevToolsDockMode::Right),
+            ("b", DevToolsDockMode::Right),
+            ("bottom", DevToolsDockMode::Bottom),
+            ("detached", DevToolsDockMode::Detached),
+            ("popout", DevToolsDockMode::Detached),
+            ("pop-out", DevToolsDockMode::Detached),
+            ("window", DevToolsDockMode::Detached),
+            ("a", DevToolsDockMode::Detached),
+        ];
+        nativeview_abi::lookup_ignore_ascii_case(&NAMES, raw.trim())
     }
 
     /// Canonical lowercase name of this dock mode.

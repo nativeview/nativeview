@@ -2,6 +2,7 @@
 //! isolated `ReactiveSurface` against a separate inspected app surface over `DevToolsTransport`,
 //! verifying zero observer effect, search/collapse, Mode B ↔ Mode A switching, live field edits,
 //! and reset.
+#![cfg(test)]
 
 use std::cell::RefCell;
 use std::rc::Rc;

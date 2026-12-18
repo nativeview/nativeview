@@ -4,6 +4,7 @@
 //! (`1280×760`), exercises live Pick + live `#ff0055` background override + Bottom dock switch,
 //! verifies pixels in both panes, and optionally exports a PNG screenshot via `NV_DEVTOOLS_SHOT`.
 
+#![cfg(test)]
 #![cfg(feature = "skia")]
 
 use std::path::Path;

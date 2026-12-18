@@ -208,12 +208,11 @@ fn devtools_ui_emits_valid_web_dom_and_live_override_mutates_inspected_web_css()
         let fx = fixture.borrow();
         fx.backend.render_ssr(fx.surface.store())
     };
-    let combined = format!("{}\n{}", app_ssr.style_css, app_ssr.html).to_ascii_lowercase();
+    let combined = format!("{}\n{}", app_ssr.style_css, app_ssr.html);
     assert!(
-        combined.contains("255, 0, 85")
-            || combined.contains("255,0,85")
-            || combined.contains("ff0055")
-            || combined.contains("rgb(255 0 85"),
+        ["255, 0, 85", "255,0,85", "ff0055", "rgb(255 0 85"]
+            .iter()
+            .any(|color| nativeview_abi::contains_ignore_ascii_case(&combined, color)),
         "expected inspected Web CSS/HTML to contain #ff0055 override, got:\n{}",
         app_ssr.style_css
     );

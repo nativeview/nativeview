@@ -61,6 +61,9 @@ pub enum DevToolsTab {
     Plugin(String),
 }
 
+/// Opens a resolved `SourceOrigin` (`file`, `line`, `col`) in the developer's editor.
+pub type OpenSourceFn = Rc<dyn Fn(&str, u32, u32)>;
+
 /// Optional host-level UI callbacks wired by the shell hosting [`crate::devtools_view`].
 #[derive(Clone, Default)]
 pub struct DevToolsCallbacks {
@@ -69,7 +72,7 @@ pub struct DevToolsCallbacks {
     /// Invoked when the user clicks the DevTools close (`×`) button.
     pub on_close: Option<Rc<dyn Fn()>>,
     /// Invoked when the user clicks a resolved `SourceOrigin` (`file`, `line`, `col`).
-    pub on_open_source: Option<Rc<dyn Fn(&str, u32, u32)>>,
+    pub on_open_source: Option<OpenSourceFn>,
 }
 
 /// Active inline field editor draft (`table`, `field`, `raw_text`).
@@ -552,7 +555,7 @@ impl DevToolsState {
             return Vec::new();
         };
         let query = self.search_query.get();
-        let needle = query.trim().to_ascii_lowercase();
+        let needle = query.trim();
         let collapsed = self.collapsed.get();
 
         if needle.is_empty() {
@@ -577,7 +580,7 @@ impl DevToolsState {
             tree.nodes.iter().map(|n| (n.node_id, n.parent_id)).collect();
         let mut keep = BTreeSet::new();
         for node in &tree.nodes {
-            if matches_query(node, &needle) {
+            if matches_query(node, needle) {
                 keep.insert(node.node_id);
                 let mut cur = node.node_id;
                 for _ in 0..128 {
@@ -599,30 +602,20 @@ impl DevToolsState {
     }
 }
 
+/// Whether `n` matches the tree search `needle` (`#<node id>`, or any of its table, component,
+/// test id, text preview, or source file containing `needle` ignoring ASCII case).
 fn matches_query(n: &TreeNodeInfo, needle: &str) -> bool {
     let id_str = format!("#{}", n.node_id);
-    if id_str.contains(needle) || n.primary_table.to_ascii_lowercase().contains(needle) {
-        return true;
-    }
-    if n.component
-        .as_deref()
-        .is_some_and(|c| c.to_ascii_lowercase().contains(needle))
-    {
-        return true;
-    }
-    if n.test_id
-        .as_deref()
-        .is_some_and(|t| t.to_ascii_lowercase().contains(needle))
-    {
-        return true;
-    }
-    if n.text_preview
-        .as_deref()
-        .is_some_and(|t| t.to_ascii_lowercase().contains(needle))
-    {
-        return true;
-    }
-    n.source
-        .as_ref()
-        .is_some_and(|s| s.file.to_ascii_lowercase().contains(needle))
+    let fields = [
+        Some(id_str.as_str()),
+        Some(n.primary_table.as_str()),
+        n.component.as_deref(),
+        n.test_id.as_deref(),
+        n.text_preview.as_deref(),
+        n.source.as_ref().map(|s| s.file.as_str()),
+    ];
+    fields
+        .into_iter()
+        .flatten()
+        .any(|s| nativeview_abi::contains_ignore_ascii_case(s, needle))
 }
