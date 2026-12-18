@@ -17,6 +17,7 @@ use cosmic_text::{fontdb, Fallback, FontSystem};
 use unicode_script::{Script, UnicodeScript};
 
 use super::fallback::{classify_cjk_locale, han_fallback_for, CjkLocale, NvPlatformFallback};
+use super::paragraph::{generic_css_family, unquote_family_token};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -422,27 +423,6 @@ fn is_emoji_candidate(ch: char) -> bool {
 }
 
 #[inline]
-fn is_generic_family_token(t: &str) -> bool {
-    const GENERICS: &[&str] = &[
-        "sans-serif", "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif",
-        "serif", "ui-serif", "monospace", "ui-monospace", "cursive", "fantasy",
-    ];
-    GENERICS.iter().any(|&g| t.eq_ignore_ascii_case(g))
-}
-
-#[inline]
-fn unquote_token(raw: &str) -> &str {
-    let t = raw.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        t[1..t.len() - 1].trim()
-    } else {
-        t
-    }
-}
-
-#[inline]
 fn db_has_family(db: &fontdb::Database, family: &str) -> bool {
     db.faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(family)))
 }
@@ -511,8 +491,8 @@ impl DemandFontState {
     pub(crate) fn ensure_css_family(&mut self, fs: &mut FontSystem, font_family: &str) -> bool {
         if !self.enabled || font_family.is_empty() { return false; }
         let mut added = false;
-        for token in font_family.split(',').map(unquote_token).filter(|s| !s.is_empty()) {
-            if is_generic_family_token(token) || db_has_family(fs.db(), token) {
+        for token in font_family.split(',').map(unquote_family_token).filter(|s| !s.is_empty()) {
+            if generic_css_family(token).is_some() || db_has_family(fs.db(), token) {
                 break;
             }
             if self.checked_families.iter().any(|s| s.eq_ignore_ascii_case(token)) {

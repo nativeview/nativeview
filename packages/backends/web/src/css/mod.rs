@@ -43,7 +43,7 @@ pub use text::{
 
 pub use values::{
     write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,
-    write_transform_decls, BackgroundValue, Keyword, WriteCss,
+    write_transform_decls, Keyword, WriteCss,
 };
 
 /// Compact CSS reset injected once into `<style data-nv-base>`.

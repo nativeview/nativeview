@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::sync::{OnceLock, RwLock};
 
 use nativeview_abi::SurfaceId;
+use nativeview_codec::json::push_string;
 use nativeview_backend_web::WebBackend;
 use nativeview_backend_web_runtime::WebAppSession;
 use nativeview_engine::Viewport;
@@ -80,29 +81,16 @@ pub fn find_app(slug: &str) -> Option<WebAppDescriptor> {
 
 pub fn schema_version_for_slug(slug: &str) -> Option<u32> { find_app(slug).map(|d| d.schema_version) }
 
-fn push_json_str(out: &mut String, s: &str) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""), '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"), '\r' => out.push_str("\\r"), '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => { let _ = write!(out, "\\u{:04x}", c as u32); }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// Serializes registered app descriptors as a compact JSON array (zero `serde_json` dep).
 pub fn registered_apps_json() -> String {
     let mut out = String::from("[");
     for (idx, a) in registered_apps().iter().enumerate() {
         if idx > 0 { out.push(','); }
-        out.push_str("{\"slug\":"); push_json_str(&mut out, a.slug);
-        out.push_str(",\"appName\":"); push_json_str(&mut out, a.app_name);
-        out.push_str(",\"label\":"); push_json_str(&mut out, a.label);
-        out.push_str(",\"title\":"); push_json_str(&mut out, a.title);
-        out.push_str(",\"brandTitle\":"); push_json_str(&mut out, a.brand_title);
+        out.push_str("{\"slug\":"); push_string(&mut out, a.slug);
+        out.push_str(",\"appName\":"); push_string(&mut out, a.app_name);
+        out.push_str(",\"label\":"); push_string(&mut out, a.label);
+        out.push_str(",\"title\":"); push_string(&mut out, a.title);
+        out.push_str(",\"brandTitle\":"); push_string(&mut out, a.brand_title);
         let _ = write!(out, ",\"schemaVersion\":{},\"supportsTvMode\":{}}}", a.schema_version, a.supports_tv_mode);
     }
     out.push(']'); out

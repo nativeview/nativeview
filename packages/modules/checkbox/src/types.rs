@@ -44,6 +44,16 @@ impl CheckboxState {
         matches!(self, Self::Indeterminate)
     }
 
+    /// Next state of a tri-state toggle cycle: indeterminate → checked → unchecked → indeterminate.
+    #[inline]
+    pub const fn cycle_tri_state(self) -> Self {
+        match self {
+            Self::Indeterminate => Self::Checked,
+            Self::Checked => Self::Unchecked,
+            Self::Unchecked => Self::Indeterminate,
+        }
+    }
+
     /// Returns the ARIA `aria-checked` attribute token (`"false"`, `"true"`, or `"mixed"`).
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {

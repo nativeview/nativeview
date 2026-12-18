@@ -210,15 +210,7 @@ fn merge_os_theme(dst: &mut ThemeSnapshot, os: ThemeSnapshot) -> bool {
 }
 
 fn env_color_scheme_override() -> Option<ColorScheme> {
-    let raw = std::env::var("NV_COLOR_SCHEME").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.eq_ignore_ascii_case("dark") {
-        Some(ColorScheme::Dark)
-    } else if trimmed.eq_ignore_ascii_case("light") {
-        Some(ColorScheme::Light)
-    } else {
-        None
-    }
+    ColorScheme::parse(&std::env::var("NV_COLOR_SCHEME").ok()?)
 }
 
 impl SkiaHostServices {

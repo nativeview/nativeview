@@ -22,8 +22,8 @@ pub use font_source::CosmicFontSource;
 use nativeview_resources::{MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant};
 use crate::font::BitmapFontTextMeasurer;
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
-use crate::text_cache::{line_height_for, sanitize_font_size, sanitize_font_weight, MeasureCacheEntry};
-pub use crate::text_cache::{parse_font_weight, SkiaShapedGlyph, SkiaShapedRuns, TextAlign, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER};
+use crate::text_cache::{sanitize_font_size, MeasureCacheEntry};
+pub use crate::text_cache::{line_height_for, parse_font_weight, sanitize_font_weight, SkiaShapedGlyph, SkiaShapedRuns, TextAlign, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER};
 
 const MAX_MEASURE_CACHE_ENTRIES: usize = 4096;
 const MAX_MEASURE_CACHE_BYTES: usize = 2 * 1024 * 1024;

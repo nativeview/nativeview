@@ -1,7 +1,7 @@
 //! [`ColorPickerEvent`] ABI, zero-allocation hex color codecs, and hue-stepping helpers for
 //! [`crate::ColorPicker`].
 
-use nativeview_abi::{EventEnum, NvAbi};
+use nativeview_abi::{hex_nibble, EventEnum, NvAbi};
 use nativeview_store::Rgba;
 
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
@@ -52,18 +52,8 @@ const fn write_hex_byte(b: u8, out: &mut [u8], pos: usize) {
 }
 
 #[inline]
-const fn parse_hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-#[inline]
 const fn parse_hex_byte(hi: u8, lo: u8) -> Option<u8> {
-    match (parse_hex_nibble(hi), parse_hex_nibble(lo)) {
+    match (hex_nibble(hi), hex_nibble(lo)) {
         (Some(h), Some(l)) => Some((h << 4) | l),
         _ => None,
     }
@@ -103,16 +93,16 @@ pub fn parse_hex_color(raw: &str) -> Option<Rgba> {
     let hex = &bytes[1..];
     match hex.len() {
         3 => {
-            let r = parse_hex_nibble(hex[0])? * 17;
-            let g = parse_hex_nibble(hex[1])? * 17;
-            let b = parse_hex_nibble(hex[2])? * 17;
+            let r = hex_nibble(hex[0])? * 17;
+            let g = hex_nibble(hex[1])? * 17;
+            let b = hex_nibble(hex[2])? * 17;
             Some(Rgba::rgb(r, g, b))
         }
         4 => {
-            let r = parse_hex_nibble(hex[0])? * 17;
-            let g = parse_hex_nibble(hex[1])? * 17;
-            let b = parse_hex_nibble(hex[2])? * 17;
-            let a = parse_hex_nibble(hex[3])? * 17;
+            let r = hex_nibble(hex[0])? * 17;
+            let g = hex_nibble(hex[1])? * 17;
+            let b = hex_nibble(hex[2])? * 17;
+            let a = hex_nibble(hex[3])? * 17;
             Some(Rgba::new(r, g, b, a))
         }
         6 => {

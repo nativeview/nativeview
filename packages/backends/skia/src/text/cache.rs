@@ -41,13 +41,15 @@ pub(crate) fn sanitize_font_size(font_size: f32) -> f32 {
     if font_size.is_finite() && font_size > 0.0 { canonical_f32(font_size.min(4096.0)) } else { DEFAULT_FONT_SIZE }
 }
 
+/// Clamps a CSS font weight to `100..=900` (`0` = [`DEFAULT_FONT_WEIGHT`]).
 #[inline]
-pub(crate) fn sanitize_font_weight(weight: u16) -> u16 {
+pub fn sanitize_font_weight(weight: u16) -> u16 {
     if weight == 0 { DEFAULT_FONT_WEIGHT } else { weight.clamp(100, 900) }
 }
 
+/// Default `normal` line height for `font_size` ([`LINE_HEIGHT_MULTIPLIER`], at least `font_size + 2`).
 #[inline]
-pub(crate) fn line_height_for(font_size: f32) -> f32 { (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0) }
+pub fn line_height_for(font_size: f32) -> f32 { (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0) }
 
 /// Sanitizes an optional line-wrap width (drops non-finite / `<= 0.0`, clamps huge finite values,
 /// canonicalizes `-0.0`).

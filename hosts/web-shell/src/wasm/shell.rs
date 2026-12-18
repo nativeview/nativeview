@@ -217,18 +217,10 @@ fn apply_props_to_session(session: &mut WebAppSession, props: &[(String, String)
 }
 
 fn pinned_theme_from_props(props: &[(String, String)]) -> Option<ColorScheme> {
-    props.iter().rev().find_map(|(k, v)| {
-        if k != "theme" {
-            return None;
-        }
-        if v.eq_ignore_ascii_case("dark") {
-            Some(ColorScheme::Dark)
-        } else if v.eq_ignore_ascii_case("light") {
-            Some(ColorScheme::Light)
-        } else {
-            None
-        }
-    })
+    props
+        .iter()
+        .rev()
+        .find_map(|(k, v)| if k == "theme" { ColorScheme::parse(v) } else { None })
 }
 
 fn browser_search_launch_props() -> Vec<(String, String)> {

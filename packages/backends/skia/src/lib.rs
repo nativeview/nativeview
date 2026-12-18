@@ -163,7 +163,8 @@ pub use table_system::{
     SkiaTableSystem, TextureFilter, TextureRects,
 };
 pub use text::{
-    parse_font_weight, CosmicFontSource, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT,
+    line_height_for, parse_font_weight, sanitize_font_weight, CosmicFontSource, CosmicTextEngine,
+    TextAlign, DEFAULT_FONT_WEIGHT,
 };
 pub use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,

@@ -358,7 +358,7 @@ fn studio_workspace_mounts_interacts_and_time_travels() {
         nativeview_studio_workspace_app::theme::Appearance::DARK,
     );
     let c = violet.status.accent.solid;
-    let violet_solid = format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
+    let violet_solid = c.hex_rgb().to_string();
     assert!(ssr_violet.style_css.contains(&violet_solid), "violet accent {violet_solid} must paint");
     assert!(ssr_violet.html.contains("Snapshot 5 / 5"));
 

@@ -5,7 +5,7 @@
 use nativeview_tables::media::MediaEnv;
 
 pub use nativeview_physics::{
-    DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY, SpringSpec, SpringState,
+    DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY, SpringPreset, SpringSpec, SpringState,
 };
 
 /// System/user motion preference driving reduced-motion snapping across springs and transitions.

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use nativeview_abi::ColorScheme;
+use nativeview_engine::LaunchProps;
 
 pub(crate) const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
 pub(crate) const DEFAULT_COLS: u16 = 80;
@@ -60,56 +61,6 @@ impl CliConfig {
     }
 }
 
-pub(crate) fn parse_theme_str(raw: &str) -> Result<(ColorScheme, &'static str), String> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("dark") {
-        Ok((ColorScheme::Dark, "dark"))
-    } else if s.eq_ignore_ascii_case("light") {
-        Ok((ColorScheme::Light, "light"))
-    } else {
-        Err(format!("invalid --theme '{s}' (expected 'dark' or 'light')"))
-    }
-}
-
-fn parse_chrome_str(raw: &str) -> Result<&'static str, String> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("full") {
-        Ok("full")
-    } else if s.eq_ignore_ascii_case("minimal") {
-        Ok("minimal")
-    } else {
-        Err(format!("invalid --chrome '{s}' (expected 'full' or 'minimal')"))
-    }
-}
-
-fn upsert_prop(props: &mut Vec<(String, String)>, key: &str, value: String) {
-    if let Some((_, existing)) = props.iter_mut().find(|(k, _)| k == key) {
-        *existing = value;
-    } else {
-        props.push((key.to_owned(), value));
-    }
-}
-
-fn apply_prop_kv(
-    props: &mut Vec<(String, String)>,
-    theme: &mut Option<ColorScheme>,
-    raw: &str,
-) -> Result<(), String> {
-    let Some((key, val)) = raw.split_once('=') else {
-        return Err(format!("invalid --prop '{raw}' (expected key=value)"));
-    };
-    if key.is_empty() {
-        return Err(format!("invalid --prop '{raw}' (key cannot be empty)"));
-    }
-    upsert_prop(props, key, val.to_owned());
-    if key == "theme"
-        && let Ok((scheme, _)) = parse_theme_str(val)
-    {
-        *theme = Some(scheme);
-    }
-    Ok(())
-}
-
 fn parse_pos_u16_str(raw: &str, flag: &str) -> Result<u16, String> {
     let val: u16 = raw
         .parse()
@@ -140,58 +91,13 @@ where
     let mut inline = false;
     let mut max_rows: Option<u16> = None;
     let mut screenshot_path: Option<PathBuf> = None;
-    let mut theme: Option<ColorScheme> = None;
-    let mut props: Vec<(String, String)> = Vec::new();
+    let mut launch = LaunchProps::default();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
-            "--demo" => {
-                if iter.peek().is_some_and(|next| !next.starts_with('-')) {
-                    let raw = iter.next().unwrap_or_default();
-                    let slug = raw.trim();
-                    if slug.is_empty() {
-                        return Err("--demo requires a non-empty slug argument".to_owned());
-                    }
-                    upsert_prop(&mut props, "demo", slug.to_owned());
-                } else {
-                    dylib = None;
-                }
-            }
-            arg if arg.starts_with("--demo=") => {
-                let slug = arg["--demo=".len()..].trim();
-                if slug.is_empty() {
-                    return Err("--demo requires a non-empty slug argument".to_owned());
-                }
-                upsert_prop(&mut props, "demo", slug.to_owned());
-            }
-            "--theme" => {
-                let raw = iter.next().ok_or("--theme requires 'dark' or 'light'")?;
-                let (scheme, canonical) = parse_theme_str(&raw)?;
-                theme = Some(scheme);
-                upsert_prop(&mut props, "theme", canonical.to_owned());
-            }
-            arg if arg.starts_with("--theme=") => {
-                let (scheme, canonical) = parse_theme_str(&arg["--theme=".len()..])?;
-                theme = Some(scheme);
-                upsert_prop(&mut props, "theme", canonical.to_owned());
-            }
-            "--chrome" => {
-                let raw = iter.next().ok_or("--chrome requires 'full' or 'minimal'")?;
-                let canonical = parse_chrome_str(&raw)?;
-                upsert_prop(&mut props, "chrome", canonical.to_owned());
-            }
-            arg if arg.starts_with("--chrome=") => {
-                let canonical = parse_chrome_str(&arg["--chrome=".len()..])?;
-                upsert_prop(&mut props, "chrome", canonical.to_owned());
-            }
-            "--prop" => {
-                let raw = iter.next().ok_or("--prop requires a key=value argument")?;
-                apply_prop_kv(&mut props, &mut theme, &raw)?;
-            }
-            arg if arg.starts_with("--prop=") => {
-                apply_prop_kv(&mut props, &mut theme, &arg["--prop=".len()..])?;
-            }
+            "--demo" if !iter.peek().is_some_and(|next| !next.starts_with('-')) => dylib = None,
+            arg if launch.parse_flag(arg, || iter.next())? => {}
             "--dylib" => {
                 dylib = Some(PathBuf::from(
                     iter.next().ok_or("--dylib requires a path argument")?,
@@ -256,8 +162,8 @@ where
         inline,
         max_rows,
         screenshot_path,
-        theme,
-        props,
+        theme: launch.theme,
+        props: launch.entries,
     }))
 }
 

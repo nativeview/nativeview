@@ -27,7 +27,7 @@ fn main() {
     let theme = cfg.theme.or_else(|| {
         std::env::var("NV_COLOR_SCHEME")
             .ok()
-            .and_then(|raw| cli::parse_theme_str(&raw).ok().map(|(s, _)| s))
+            .and_then(|raw| nativeview_abi::ColorScheme::parse(&raw))
     });
 
     let screen_mode = cfg.screen_mode();

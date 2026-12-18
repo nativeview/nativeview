@@ -9337,6 +9337,7 @@ dependencies = [
  "nativeview-checkbox-web",
  "nativeview-clipboard",
  "nativeview-clipboard-web",
+ "nativeview-codec",
  "nativeview-color-picker-web",
  "nativeview-date-picker-web",
  "nativeview-date-text-web",

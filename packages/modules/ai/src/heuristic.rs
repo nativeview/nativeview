@@ -3,6 +3,8 @@
 //! Analyzes the latest incoming (non-self) message in a conversation to produce sensible,
 //! concise reply suggestions even when no API keys, network access, or on-device LLM are present.
 
+use nativeview_abi::num::starts_with_ignore_ascii_case;
+
 use crate::provider::{effective_suggestion_limit, AiProvider, BoxFuture};
 use crate::spec::{
     AiAvailability, AiCapabilities, AiGenerationRequest, AiGenerationResponse, SmartReplyRequest,
@@ -221,13 +223,6 @@ fn rfind_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
     h.windows(n.len()).rposition(|w| w.eq_ignore_ascii_case(n))
 }
 
-fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
-
 fn contains_any_ascii_ci(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| find_ascii_ci(haystack, n).is_some())
 }
@@ -254,7 +249,7 @@ fn is_greeting(raw: &str) -> bool {
     GREETINGS.iter().any(|g| trimmed.eq_ignore_ascii_case(g))
         || CHECKIN_PREFIXES
             .iter()
-            .any(|p| starts_with_ascii_ci(raw, p))
+            .any(|p| starts_with_ignore_ascii_case(raw, p))
 }
 
 fn is_yes_no_question(raw: &str) -> bool {
@@ -276,7 +271,7 @@ fn is_yes_no_question(raw: &str) -> bool {
         "will you ",
         "would you ",
     ];
-    PREFIXES.iter().any(|p| starts_with_ascii_ci(raw, p))
+    PREFIXES.iter().any(|p| starts_with_ignore_ascii_case(raw, p))
 }
 
 /// Extracts short `"A or B"` options from a question like `"Coffee or tea?"` or `"Want pizza or tacos?"`.

@@ -6,8 +6,9 @@
 
 use cosmic_text::{Align, Attrs, Buffer, Family, Metrics, Shaping, Style, Weight, Wrap};
 use nativeview_abi::ColorRgba;
+use nativeview_backend_skia::text_paragraph::resolve_css_font_family;
 use nativeview_backend_skia::{
-    to_skia_color, DirectPaintCtx, PluginTextStyle, DEFAULT_FONT_WEIGHT,
+    line_height_for, sanitize_font_weight, to_skia_color, DirectPaintCtx, PluginTextStyle,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
@@ -15,74 +16,6 @@ use nativeview_text_input::{clamp_span_to_text, TextInputSpan, TextInputSpansVie
 
 use crate::paint::fill_rrect;
 use skia_safe::{Paint, PaintStyle, Point, TextBlobBuilder};
-
-const LINE_HEIGHT_MULTIPLIER: f32 = 1.35;
-#[inline]
-fn line_height_for(font_size: f32) -> f32 {
-    (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0)
-}
-
-#[inline]
-fn sanitize_weight(weight: u16) -> u16 {
-    if weight == 0 {
-        DEFAULT_FONT_WEIGHT
-    } else {
-        weight.clamp(100, 900)
-    }
-}
-
-#[inline]
-fn unquote_family_token(raw: &str) -> &str {
-    let t = raw.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"'))
-            || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        t[1..t.len() - 1].trim()
-    } else {
-        t
-    }
-}
-
-#[inline]
-fn generic_css_family(t: &str) -> Option<Family<'static>> {
-    const MAP: &[(&str, Family<'static>)] = &[
-        ("sans-serif", Family::SansSerif),
-        ("system-ui", Family::SansSerif),
-        ("-apple-system", Family::SansSerif),
-        ("blinkmacsystemfont", Family::SansSerif),
-        ("ui-sans-serif", Family::SansSerif),
-        ("serif", Family::Serif),
-        ("ui-serif", Family::Serif),
-        ("monospace", Family::Monospace),
-        ("ui-monospace", Family::Monospace),
-        ("cursive", Family::Cursive),
-        ("fantasy", Family::Fantasy),
-    ];
-    MAP.iter()
-        .find_map(|&(k, f)| t.eq_ignore_ascii_case(k).then_some(f))
-}
-
-fn resolve_css_family<'a>(db: &cosmic_text::fontdb::Database, raw: &'a str) -> Family<'a> {
-    for token in raw
-        .split(',')
-        .map(unquote_family_token)
-        .filter(|s| !s.is_empty())
-    {
-        if let Some(generic) = generic_css_family(token) {
-            return generic;
-        }
-        let installed = db.faces().any(|face| {
-            face.families
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(token))
-        });
-        if installed {
-            return Family::Name(token);
-        }
-    }
-    Family::SansSerif
-}
 
 /// Partitions `text` into contiguous non-overlapping styled/unstyled runs, adjusting span offsets
 /// when an active IME preedit slice is spliced into `text` at `preedit_range`.
@@ -191,7 +124,7 @@ pub(crate) fn draw_spanned_text(
     }
 
     let base_rgba = ColorRgba::from(base_color);
-    let base_w = sanitize_weight(base_weight);
+    let base_w = sanitize_font_weight(base_weight);
     let lh = line_height_for(font_size);
 
     if !ctx.text_engine().has_system_fonts() {
@@ -225,7 +158,7 @@ pub(crate) fn draw_spanned_text(
                     font_size,
                     font_weight: opt_span
                         .filter(|s| s.font_weight > 0)
-                        .map_or(base_w, |s| sanitize_weight(s.font_weight)),
+                        .map_or(base_w, |s| sanitize_font_weight(s.font_weight)),
                     color: Rgba::new(fg.r, fg.g, fg.b, fg.a),
                     monospace: opt_span.is_some_and(|s| s.flags.monospace()),
                 },
@@ -284,7 +217,7 @@ pub(crate) fn draw_spanned_text(
 
         {
             let db = font_system.db();
-            let base_family = resolve_css_family(db, font_family);
+            let base_family = resolve_css_font_family(db, font_family);
             let default_attrs = Attrs::new()
                 .family(base_family)
                 .weight(Weight(base_w))
@@ -297,7 +230,7 @@ pub(crate) fn draw_spanned_text(
                         attrs = attrs.family(Family::Monospace);
                     }
                     if sp.font_weight > 0 {
-                        attrs = attrs.weight(Weight(sanitize_weight(sp.font_weight)));
+                        attrs = attrs.weight(Weight(sanitize_font_weight(sp.font_weight)));
                     }
                     if sp.flags.italic() {
                         attrs = attrs.style(Style::Italic);
@@ -385,7 +318,7 @@ pub(crate) fn draw_spanned_text(
                 }
                 let weight = opt_span
                     .filter(|sp| sp.font_weight > 0)
-                    .map_or(base_w, |sp| sanitize_weight(sp.font_weight));
+                    .map_or(base_w, |sp| sanitize_font_weight(sp.font_weight));
                 let gx = g.x + g.font_size * g.x_offset;
                 let gy = line_y + g.y - g.font_size * g.y_offset;
                 if gx.is_finite() && gy.is_finite() && g.font_size.is_finite() {

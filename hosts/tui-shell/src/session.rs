@@ -37,10 +37,10 @@ const CELL_PIXEL_REPROBE_SEQ: &[u8] = b"\x1b[16t\x1b[14t";
 /// Resolves the initial headless screenshot [`ColorScheme`] from `NV_COLOR_SCHEME` (`dark`|`light`),
 /// defaulting to [`ColorScheme::Dark`].
 fn env_screenshot_color_scheme() -> ColorScheme {
-    match std::env::var("NV_COLOR_SCHEME").ok().as_deref() {
-        Some(v) if v.eq_ignore_ascii_case("light") => ColorScheme::Light,
-        _ => ColorScheme::Dark,
-    }
+    std::env::var("NV_COLOR_SCHEME")
+        .ok()
+        .and_then(|v| ColorScheme::parse(&v))
+        .unwrap_or(ColorScheme::Dark)
 }
 
 /// Renders one headless frame of `target` at `cols × rows` and writes the plain-text cell grid

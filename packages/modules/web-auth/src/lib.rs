@@ -82,7 +82,7 @@ pub use spec::{
     WebAuthResult, WebAuthService, NV_MOD_WEB_AUTH_SCHEMA_HASH, NV_MOD_WEB_AUTH_SERVICE_ID,
 };
 
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{hex_nibble, NvModStatus};
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_WEB_AUTH};
 
 /// Wire method ID for [`WebAuthBackend::can_authenticate`].
@@ -208,15 +208,6 @@ pub fn extract_query_param(callback_url: &str, key: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn percent_decode(input: &str) -> Option<String> {

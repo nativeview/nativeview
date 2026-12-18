@@ -166,7 +166,7 @@ impl SkiaShapedParagraph {
 
 /// Strips one matching pair of outer single or double quotes from a trimmed CSS font-family token.
 #[inline]
-fn unquote_family_token(raw: &str) -> &str {
+pub(crate) fn unquote_family_token(raw: &str) -> &str {
     let t = raw.trim();
     if t.len() >= 2
         && ((t.starts_with('"') && t.ends_with('"'))
@@ -179,7 +179,7 @@ fn unquote_family_token(raw: &str) -> &str {
 }
 
 #[inline]
-fn generic_css_family(t: &str) -> Option<Family<'static>> {
+pub(crate) fn generic_css_family(t: &str) -> Option<Family<'static>> {
     const MAP: &[(&str, Family<'static>)] = &[
         ("sans-serif", Family::SansSerif), ("system-ui", Family::SansSerif),
         ("-apple-system", Family::SansSerif), ("blinkmacsystemfont", Family::SansSerif),
@@ -193,7 +193,7 @@ fn generic_css_family(t: &str) -> Option<Family<'static>> {
 
 /// Resolves a comma-separated CSS `font-family` fallback list against `db`, returning the first
 /// generic CSS family keyword or installed `fontdb` family (case-insensitive match).
-pub(crate) fn resolve_css_font_family<'a>(
+pub fn resolve_css_font_family<'a>(
     db: &cosmic_text::fontdb::Database,
     raw: &'a str,
 ) -> Family<'a> {

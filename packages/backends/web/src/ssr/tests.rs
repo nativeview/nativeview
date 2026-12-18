@@ -116,11 +116,17 @@ fn favicon_emits_icon_link_with_inferred_mime_type() {
     );
     assert!(ico.contains("<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">"));
 
-    let unknown = web.render_ssr_document(
+    let webp = web.render_ssr_document(
         &store,
         &SsrDocumentOptions::default().with_favicon("/icon.webp"),
     );
-    assert!(unknown.contains("<link rel=\"icon\" href=\"/icon.webp\">"));
+    assert!(webp.contains("<link rel=\"icon\" type=\"image/webp\" href=\"/icon.webp\">"));
+
+    let unknown = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_favicon("/icon.nvicon"),
+    );
+    assert!(unknown.contains("<link rel=\"icon\" href=\"/icon.nvicon\">"));
 
     let blank = web.render_ssr_document(
         &store,

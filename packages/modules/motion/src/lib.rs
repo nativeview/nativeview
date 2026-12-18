@@ -120,7 +120,8 @@ pub use scroll_anim::{
     ScrollTimelineSource,
 };
 pub use spring::{
-    MotionPreference, SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY,
+    MotionPreference, SpringPreset, SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT,
+    DEFAULT_REST_VELOCITY,
 };
 #[cfg(feature = "style")]
 pub use style_ext::{

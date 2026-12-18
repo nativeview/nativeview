@@ -2,6 +2,8 @@
 //! tracking shared by [`crate::gpu::CpuSkiaSurface`] and offscreen [`crate::gpu::GaneshPresenter`].
 
 use nativeview_abi::ColorRgba;
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+use nativeview_compositor::BufferAgeRing;
 use nativeview_compositor::{DamageRegion, DAMAGE_HISTORY_LEN, MAX_DAMAGE_RECTS};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
@@ -71,48 +73,10 @@ impl RetainedSurfaceState {
     }
 }
 
-/// Fixed 4-frame ring of presented [`RetainedSurfaceState`]s for window-attached swapchain
-/// `buffer_age` validation (`None` slots represent overlays, display-list frames, or resets).
+/// Presented [`RetainedSurfaceState`]s of the last frames for window-attached swapchain
+/// `buffer_age` validation (`None` entries represent overlays, display-list frames, or resets).
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct PresentedFrameHistory {
-    ring: [Option<RetainedSurfaceState>; DAMAGE_HISTORY_LEN],
-    head: u8,
-    count: u8,
-}
-
-#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-impl PresentedFrameHistory {
-    #[inline]
-    pub(crate) fn clear(&mut self) {
-        self.head = 0;
-        self.count = 0;
-    }
-
-    #[inline]
-    pub(crate) fn push(&mut self, state: Option<RetainedSurfaceState>) {
-        if self.count == 0 {
-            self.head = 0;
-            self.ring[0] = state;
-            self.count = 1;
-        } else {
-            self.head = (self.head + 1) % (DAMAGE_HISTORY_LEN as u8);
-            self.ring[self.head as usize] = state;
-            if self.count < DAMAGE_HISTORY_LEN as u8 {
-                self.count += 1;
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn at_age(&self, age: u8) -> Option<RetainedSurfaceState> {
-        if age == 0 || age > self.count {
-            return None;
-        }
-        let idx = (self.head + DAMAGE_HISTORY_LEN as u8 + 1 - age) % (DAMAGE_HISTORY_LEN as u8);
-        self.ring[idx as usize]
-    }
-}
+pub(crate) type PresentedFrameHistory = BufferAgeRing<Option<RetainedSurfaceState>>;
 
 #[inline]
 fn f32_to_i32_clamped(v: f32) -> i32 {

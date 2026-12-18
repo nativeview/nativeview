@@ -3,10 +3,9 @@
 
 use core::fmt::Write as _;
 
-use crate::snapshot::{WebSnapshotPayload, SNAPSHOT_ENVELOPE_MAGIC, STATE_ENVELOPE_MAGIC};
+use nativeview_codec::base64;
 
-const B64_TABLE: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+use crate::snapshot::{WebSnapshotPayload, SNAPSHOT_ENVELOPE_MAGIC, STATE_ENVELOPE_MAGIC};
 
 impl WebSnapshotPayload {
     /// Encodes the payload into a compact, UTF-16 length-prefixed `NV_WEB_SNAPSHOT` envelope:
@@ -134,101 +133,14 @@ fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
     None
 }
 
-fn encode_base64_standard(input: &[u8], out: &mut String) {
-    let (chunks, remainder) = input.as_chunks::<3>();
-    for chunk in chunks {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
-        out.push(B64_TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(B64_TABLE[((n >> 12) & 0x3f) as usize] as char);
-        out.push(B64_TABLE[((n >> 6) & 0x3f) as usize] as char);
-        out.push(B64_TABLE[(n & 0x3f) as usize] as char);
-    }
-    match remainder {
-        [a] => {
-            let n = u32::from(*a) << 16;
-            out.push(B64_TABLE[((n >> 18) & 0x3f) as usize] as char);
-            out.push(B64_TABLE[((n >> 12) & 0x3f) as usize] as char);
-            out.push_str("==");
-        }
-        [a, b] => {
-            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
-            out.push(B64_TABLE[((n >> 18) & 0x3f) as usize] as char);
-            out.push(B64_TABLE[((n >> 12) & 0x3f) as usize] as char);
-            out.push(B64_TABLE[((n >> 6) & 0x3f) as usize] as char);
-            out.push('=');
-        }
-        _ => {}
-    }
-}
-
-#[inline]
-const fn decode_b64_char(b: u8) -> Option<u8> {
-    match b {
-        b'A'..=b'Z' => Some(b - b'A'),
-        b'a'..=b'z' => Some(b - b'a' + 26),
-        b'0'..=b'9' => Some(b - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
-}
-
-fn decode_base64_standard(input: &str) -> Option<Vec<u8>> {
-    let bytes = input.as_bytes();
-    if bytes.is_empty() {
-        return Some(Vec::new());
-    }
-    if !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let pad = if bytes.ends_with(b"==") {
-        2
-    } else if bytes.ends_with(b"=") {
-        1
-    } else {
-        0
-    };
-    let out_len = (bytes.len() / 4) * 3 - pad;
-    let mut out = Vec::with_capacity(out_len);
-    let full_chunks = if pad == 0 { bytes.len() } else { bytes.len() - 4 };
-    for chunk in bytes[..full_chunks].as_chunks::<4>().0 {
-        let v0 = decode_b64_char(chunk[0])?;
-        let v1 = decode_b64_char(chunk[1])?;
-        let v2 = decode_b64_char(chunk[2])?;
-        let v3 = decode_b64_char(chunk[3])?;
-        out.push((v0 << 2) | (v1 >> 4));
-        out.push((v1 << 4) | (v2 >> 2));
-        out.push((v2 << 6) | v3);
-    }
-    if pad > 0 {
-        let last = &bytes[full_chunks..];
-        let v0 = decode_b64_char(last[0])?;
-        let v1 = decode_b64_char(last[1])?;
-        if pad == 2 {
-            if (v1 & 0x0f) != 0 {
-                return None;
-            }
-            out.push((v0 << 2) | (v1 >> 4));
-        } else {
-            let v2 = decode_b64_char(last[2])?;
-            if (v2 & 0x03) != 0 {
-                return None;
-            }
-            out.push((v0 << 2) | (v1 >> 4));
-            out.push((v1 << 4) | (v2 >> 2));
-        }
-    }
-    Some(out)
-}
-
 /// Encodes binary application state bytes into a versioned `NV_WEB_STATE`
 /// base64 envelope suitable for UTF-16 `localStorage`.
 pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
     let mut out = String::with_capacity(
-        STATE_ENVELOPE_MAGIC.len() + 12 + (bytes.len().div_ceil(3) * 4),
+        STATE_ENVELOPE_MAGIC.len() + 12 + base64::encoded_len(bytes.len()),
     );
     let _ = write!(&mut out, "{STATE_ENVELOPE_MAGIC}|{schema_version}|");
-    encode_base64_standard(bytes, &mut out);
+    base64::encode_into(bytes, &mut out);
     out
 }
 
@@ -240,7 +152,7 @@ pub fn decode_state_envelope(raw: &str, expected_schema_version: u32) -> Option<
     if ver != expected_schema_version {
         return None;
     }
-    decode_base64_standard(b64)
+    base64::decode(b64).ok()
 }
 
 #[cfg(test)]
@@ -248,43 +160,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base64_standard_matches_rfc4648_vectors_and_rejects_malformed() {
-        for (plain, encoded) in [
-            (&b""[..], ""),
-            (b"f", "Zg=="),
-            (b"fo", "Zm8="),
-            (b"foo", "Zm9v"),
-            (b"foob", "Zm9vYg=="),
-            (b"fooba", "Zm9vYmE="),
-            (b"foobar", "Zm9vYmFy"),
-            (&[0x00, 0xff, 0xfb, 0x3e, 0x7f, 0x80], "AP/7Pn+A"),
-        ] {
-            let mut buf = String::new();
-            encode_base64_standard(plain, &mut buf);
-            assert_eq!(buf, encoded);
-            assert_eq!(decode_base64_standard(encoded).as_deref(), Some(plain));
-        }
-        // Round-trip all byte values across all mod-3 lengths.
+    fn state_envelope_round_trips_every_mod3_length_and_rejects_bad_payloads() {
         let all_bytes: Vec<u8> = (0u8..=255).collect();
         for len in 0..=32 {
             let slice = &all_bytes[..len];
             let env = encode_state_envelope(7, slice);
             assert_eq!(decode_state_envelope(&env, 7).as_deref(), Some(slice));
         }
-        for bad in [
-            "Z",
-            "Zg",
-            "Zg=",
-            "====",
-            "A===",
-            "AA=A",
-            "AA==AAAA",
-            "AB==",   // non-zero trailing 4 bits
-            "AAB=",   // non-zero trailing 2 bits
-            "Zm9!",   // invalid alphabet
-            "Zm9\n",  // whitespace rejected
-        ] {
-            assert_eq!(decode_base64_standard(bad), None, "expected reject for {bad:?}");
+        for bad in ["Zg=", "AB==", "Zm9\n"] {
+            assert_eq!(decode_state_envelope(&format!("{STATE_ENVELOPE_MAGIC}|7|{bad}"), 7), None, "{bad:?}");
         }
+        assert_eq!(decode_state_envelope(&encode_state_envelope(7, b"x"), 8), None);
     }
 }

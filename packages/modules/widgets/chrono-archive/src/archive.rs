@@ -76,7 +76,7 @@ impl FileArchiveWriter {
 
     /// Finalizes and serializes the complete `0xD1561A71` container.
     pub fn finish(&self) -> Vec<u8> {
-        let payload_estimate: usize = self.chunks.iter().map(|c| align_up(c.len(), CHUNK_ALIGN)).sum();
+        let payload_estimate: usize = self.chunks.iter().map(|c| c.len().next_multiple_of(CHUNK_ALIGN)).sum();
         let total_estimate =
             HEADER_BYTES + payload_estimate + self.chunks.len() * TOC_ENTRY_BYTES + TRAILER_BYTES;
         let mut out = Vec::with_capacity(total_estimate);
@@ -189,13 +189,8 @@ impl<'a> FileArchiveReader<'a> {
 }
 
 #[inline]
-const fn align_up(value: usize, align: usize) -> usize {
-    (value + align - 1) & !(align - 1)
-}
-
-#[inline]
 fn pad_to_align(buf: &mut Vec<u8>, align: usize) {
-    let target = align_up(buf.len(), align);
+    let target = buf.len().next_multiple_of(align);
     if target > buf.len() {
         buf.resize(target, 0);
     }

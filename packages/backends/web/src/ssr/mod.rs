@@ -160,7 +160,7 @@ pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> 
         return false;
     };
     out.push_str("<link rel=\"icon\"");
-    if let Some(mime) = favicon_mime_type(href) {
+    if let Some(mime) = nativeview_codec::media_type::for_url(&href).filter(|m| m.starts_with("image/")) {
         out.push_str(" type=\"");
         out.push_str(mime);
         out.push('"');
@@ -169,26 +169,6 @@ pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> 
     push_attr_escaped(href, out);
     out.push_str("\">");
     true
-}
-
-fn favicon_mime_type(href: &str) -> Option<&'static str> {
-    if href
-        .get(..5)
-        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
-    {
-        return None;
-    }
-    let path = href.split(['?', '#']).next().unwrap_or(href);
-    let (_, ext) = path.rsplit_once('.')?;
-    if ext.eq_ignore_ascii_case("svg") {
-        Some("image/svg+xml")
-    } else if ext.eq_ignore_ascii_case("png") {
-        Some("image/png")
-    } else if ext.eq_ignore_ascii_case("ico") {
-        Some("image/x-icon")
-    } else {
-        None
-    }
 }
 
 /// Appends `hashes` comma-joined and attribute-escaped (`data-nv-hashes="..."` payload).

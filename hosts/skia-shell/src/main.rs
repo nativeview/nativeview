@@ -20,6 +20,7 @@ use nativeview_backend_skia_desktop::{
     run_desktop_preview_with_bridge, run_paired_desktop_preview_with_bridge, BundleDefaults,
     DesktopPreviewOptions, LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
 };
+use nativeview_engine::LaunchProps;
 use nativeview_inspector_skia::InspectorFlags;
 use nativeview_linking::NativeLinking;
 use nativeview_wire::NvWireTransportKind;
@@ -97,63 +98,12 @@ fn parse_pos_f32(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<
     Ok(val)
 }
 
-fn parse_theme_str(raw: &str) -> Result<(ColorScheme, &'static str), String> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("dark") {
-        Ok((ColorScheme::Dark, "dark"))
-    } else if s.eq_ignore_ascii_case("light") {
-        Ok((ColorScheme::Light, "light"))
-    } else {
-        Err(format!("invalid --theme '{s}' (expected 'dark' or 'light')"))
-    }
-}
-
-fn parse_chrome_str(raw: &str) -> Result<&'static str, String> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("full") {
-        Ok("full")
-    } else if s.eq_ignore_ascii_case("minimal") {
-        Ok("minimal")
-    } else {
-        Err(format!("invalid --chrome '{s}' (expected 'full' or 'minimal')"))
-    }
-}
-
-fn upsert_prop(props: &mut Vec<(String, String)>, key: &str, value: String) {
-    if let Some((_, existing)) = props.iter_mut().find(|(k, _)| k == key) {
-        *existing = value;
-    } else {
-        props.push((key.to_owned(), value));
-    }
-}
-
-fn apply_theme_option(options: &mut DesktopPreviewOptions, scheme: ColorScheme, canonical: &'static str) {
-    options.initial_color_scheme = Some(scheme);
-    options.clear_color = match scheme {
+/// Window clear color matching the first frame of `scheme`.
+const fn clear_color_for(scheme: ColorScheme) -> ColorRgba {
+    match scheme {
         ColorScheme::Light => ColorRgba::rgb(248, 250, 252),
         ColorScheme::Dark => ColorRgba::rgb(15, 23, 42),
-    };
-    upsert_prop(&mut options.initial_props, "theme", canonical.to_owned());
-}
-
-fn apply_prop_kv(options: &mut DesktopPreviewOptions, raw: &str) -> Result<(), String> {
-    let Some((key, val)) = raw.split_once('=') else {
-        return Err(format!("invalid --prop '{raw}' (expected key=value)"));
-    };
-    if key.is_empty() {
-        return Err(format!("invalid --prop '{raw}' (key cannot be empty)"));
     }
-    upsert_prop(&mut options.initial_props, key, val.to_owned());
-    if key == "theme"
-        && let Ok((scheme, _)) = parse_theme_str(val)
-    {
-        options.initial_color_scheme = Some(scheme);
-        options.clear_color = match scheme {
-            ColorScheme::Light => ColorRgba::rgb(248, 250, 252),
-            ColorScheme::Dark => ColorRgba::rgb(15, 23, 42),
-        };
-    }
-    Ok(())
 }
 
 fn parse_args_with_bundle<I>(args: I, bundle: Option<BundleDefaults>) -> Result<Option<CliConfig>, String>
@@ -170,8 +120,12 @@ where
     };
     let mut screenshot_path: Option<PathBuf> = None;
     let mut launch_urls: Vec<String> = Vec::new();
+    let mut launch = LaunchProps::default();
 
     while let Some(arg) = iter.next() {
+        if launch.parse_flag(&arg, || iter.next())? {
+            continue;
+        }
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
             arg if arg.starts_with("-psn_") => {}
@@ -204,40 +158,6 @@ where
                 options.presence = parse_presence_str(&arg["--presence=".len()..])?;
                 explicit_pres = true;
             }
-            "--prop" => {
-                let raw = iter.next().ok_or("--prop requires a key=value argument")?;
-                apply_prop_kv(&mut options, &raw)?;
-            }
-            arg if arg.starts_with("--prop=") => apply_prop_kv(&mut options, &arg["--prop=".len()..])?,
-            "--demo" => {
-                let raw = iter.next().ok_or("--demo requires a non-empty slug argument")?;
-                let slug = raw.trim();
-                if slug.is_empty() { return Err("--demo requires a non-empty slug argument".to_owned()); }
-                upsert_prop(&mut options.initial_props, "demo", slug.to_owned());
-            }
-            arg if arg.starts_with("--demo=") => {
-                let slug = arg["--demo=".len()..].trim();
-                if slug.is_empty() { return Err("--demo requires a non-empty slug argument".to_owned()); }
-                upsert_prop(&mut options.initial_props, "demo", slug.to_owned());
-            }
-            "--theme" => {
-                let raw = iter.next().ok_or("--theme requires 'dark' or 'light'")?;
-                let (scheme, canonical) = parse_theme_str(&raw)?;
-                apply_theme_option(&mut options, scheme, canonical);
-            }
-            arg if arg.starts_with("--theme=") => {
-                let (scheme, canonical) = parse_theme_str(&arg["--theme=".len()..])?;
-                apply_theme_option(&mut options, scheme, canonical);
-            }
-            "--chrome" => {
-                let raw = iter.next().ok_or("--chrome requires 'full' or 'minimal'")?;
-                let canonical = parse_chrome_str(&raw)?;
-                upsert_prop(&mut options.initial_props, "chrome", canonical.to_owned());
-            }
-            arg if arg.starts_with("--chrome=") => {
-                let canonical = parse_chrome_str(&arg["--chrome=".len()..])?;
-                upsert_prop(&mut options.initial_props, "chrome", canonical.to_owned());
-            }
             "--inspector" => options.initial_debug_overlay_flags = InspectorFlags::ALL.bits(),
             "--no-hud" => options.show_hud = false,
             "--no-fast-launch" => options.disable_fast_launch = true,
@@ -253,6 +173,12 @@ where
             other => return Err(format!("unknown argument: '{other}'")),
         }
     }
+
+    if let Some(scheme) = launch.theme {
+        options.initial_color_scheme = Some(scheme);
+        options.clear_color = clear_color_for(scheme);
+    }
+    options.initial_props = launch.entries;
 
     if let Some(b) = bundle {
         if !explicit_ws { options.ws_url = None; }
@@ -305,14 +231,10 @@ fn main() {
     }
     config.options.fast_launch_start_ns = process_start_ns;
     if config.options.initial_color_scheme.is_none()
-        && let Ok(raw) = std::env::var("NV_COLOR_SCHEME")
+        && let Some(scheme) = std::env::var("NV_COLOR_SCHEME").ok().and_then(|raw| ColorScheme::parse(&raw))
     {
-        if raw.eq_ignore_ascii_case("light") {
-            config.options.initial_color_scheme = Some(ColorScheme::Light);
-            config.options.clear_color = ColorRgba::rgb(248, 250, 252);
-        } else if raw.eq_ignore_ascii_case("dark") {
-            config.options.initial_color_scheme = Some(ColorScheme::Dark);
-        }
+        config.options.initial_color_scheme = Some(scheme);
+        config.options.clear_color = clear_color_for(scheme);
     }
     let channel = target_linking_channel(&config.target);
     if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }

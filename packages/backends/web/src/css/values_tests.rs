@@ -4,7 +4,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::{GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
-use nativeview_tables::tables::BoxShadow;
+use nativeview_tables::tables::{BackgroundFillView, BoxShadow};
 use nativeview_tables::transform::Transform2D;
 use nativeview_store::Rgba;
 
@@ -83,12 +83,12 @@ fn gradients_and_colors_are_canonical_and_injection_free() {
 
     // Wide-gamut Display P3 and Linear sRGB HDR emit CSS Color 4 `background-color:color(...)`.
     use nativeview_tables::wide_color::WideColor;
-    let p3 = BackgroundFill::wide_solid(WideColor::display_p3(1.0, 0.25, 0.0));
+    let p3 = BackgroundFillView::WideSolid(WideColor::display_p3(1.0, 0.25, 0.0).sanitized());
     let mut decl = String::new();
     super::write_background_decl(&p3, false, &mut decl);
     assert_eq!(decl, "background-color:color(display-p3 1.00000 0.25000 0.00000);");
     decl.clear();
-    let hdr_alpha = BackgroundFill::wide_solid(WideColor::hdr_linear_srgb(2.0, 1.0, 0.5, 0.5));
+    let hdr_alpha = BackgroundFillView::WideSolid(WideColor::hdr_linear_srgb(2.0, 1.0, 0.5, 0.5).sanitized());
     super::write_background_decl(&hdr_alpha, true, &mut decl);
     assert_eq!(
         decl,

@@ -488,7 +488,7 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
         let retained = if !self.inner.is_window_attached() {
             self.retained_offscreen
         } else {
-            self.window_history.at_age(self.inner.buffer_age())
+            self.window_history.at_age(self.inner.buffer_age()).flatten()
         };
         let damage = RetainedSurfaceState::resolve_damage(
             retained,

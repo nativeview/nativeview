@@ -18,7 +18,7 @@ pub(crate) use ops::write_ops_svg_children_into;
 
 pub(crate) fn write_css_color(color: ColorRgba, out: &mut String) {
     if color.a == 255 {
-        let _ = write!(out, "#{:02x}{:02x}{:02x}", color.r, color.g, color.b);
+        let _ = write!(out, "{}", color.hex_rgb());
     } else {
         let _ = write!(
             out,
@@ -33,7 +33,7 @@ pub(crate) fn write_css_color(color: ColorRgba, out: &mut String) {
 
 #[inline]
 fn write_hex_rgb(color: ColorRgba, out: &mut String) {
-    let _ = write!(out, "#{:02x}{:02x}{:02x}", color.r, color.g, color.b);
+    let _ = write!(out, "{}", color.hex_rgb());
 }
 
 /// Formats `nv-{hash:016x}` into a 19-byte stack buffer with zero heap allocation.
