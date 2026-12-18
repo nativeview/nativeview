@@ -1,4 +1,4 @@
-//! Zero-dependency localhost HTTP server compiling the exact same full-NVE `view!` widget app
+//! Zero-dependency localhost HTTP server compiling the exact same full NativeView `view!` widget app
 //! on the host and streaming `0xD1561A71` `.chrono-timeline` archives straight into the iOS
 //! `.appex`'s staging-fd hook.
 //!

@@ -50,7 +50,7 @@ private struct HoloStudioWidget: Widget {
             NvChronoEmptyShellView()
         }
         .configurationDisplayName("NV Holo Studio")
-        .description("Full NVE Flexbox + CATransform3D m34 + 120fps animations + interactive tabs.")
+        .description("Full NativeView Flexbox + CATransform3D m34 + 120fps animations + interactive tabs.")
         .supportedFamilies([.systemMedium])
         .contentMarginsDisabled()
     }

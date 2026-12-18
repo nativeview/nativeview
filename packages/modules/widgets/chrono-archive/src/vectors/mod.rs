@@ -1,4 +1,4 @@
-//! Compilers for NVE paint resources and vector capability modules (`BackgroundFillRes`,
+//! Compilers for NativeView paint resources and vector capability modules (`BackgroundFillRes`,
 //! `BoxShapeRes`, `BoxShadows`, `Svg`, `Canvas`, `Charts`, `Gauge`, `Progress`, `Toggle`,
 //! `DateText`, `Image`) into iOS 27 `DisplayList` items & `RBPath` vector commands.
 

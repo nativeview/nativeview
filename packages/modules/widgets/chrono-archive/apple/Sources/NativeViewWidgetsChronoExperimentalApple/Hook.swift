@@ -128,7 +128,7 @@ public enum NvChronoExperimentalHook {
 ///
 /// Includes a 1×1 sentinel `Button(intent: NvChronoActionIntent(...))` so Apple's `WidgetArchiver`
 /// emits an authentic runtime-signed `LNAction` `NSKeyedArchiver` template that the Rust compiler
-/// clones and substitutes per interactive NVE button.
+/// clones and substitutes per interactive NativeView button.
 @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
 public struct NvChronoEmptyShellView: View {
     public nonisolated init() {}

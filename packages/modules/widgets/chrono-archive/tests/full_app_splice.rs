@@ -252,7 +252,7 @@ fn inspect_display_list(bytes: &[u8], audit: &mut DisplayListAudit) -> Result<()
 }
 
 #[test]
-fn full_nve_view_app_splices_into_valid_chrono_archive() -> Result<(), ChronoError> {
+fn full_view_app_splices_into_valid_chrono_archive() -> Result<(), ChronoError> {
     let dummy = build_synthetic_dummy_archive(true)?;
 
     // Verify direct ArchiveTemplate LNAction sentinel substitution before splicing.

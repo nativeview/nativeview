@@ -15,7 +15,7 @@ pub const CHRONO_EFFECT_METABALL_GROUP: u8 = 1 << 2;
 pub const CHRONO_EFFECT_TRANSFORM_3D: u8 = 1 << 3;
 
 /// Sparse table (`nv.chrono.effect`) attaching experimental `_ArchivedViewHost` GPU effects
-/// to any NVE node without modifying core tables.
+/// to any NativeView node without modifying core tables.
 #[derive(NvTable)]
 #[nv_table(name = "nv.chrono.effect", storage = "sparse", flags = "publish")]
 pub struct ChronoEffect {

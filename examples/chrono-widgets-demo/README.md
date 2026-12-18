@@ -1,4 +1,4 @@
-# Experimental `.chrono-timeline` Full-NVE Widgets Demo
+# Experimental `.chrono-timeline` Full NativeView Widgets Demo
 
 Opt-in experimental demo compiling full `native-view-engine` (`view!`, `TypedStyle`, Taffy Flexbox, `nv.motion` `@keyframes`, `nv.chrono.effect`, `nv.gauge`, `nv.progress`, `nv.canvas`, `nv.widget.action`, `nv.link`) apps directly into Apple `0xD1561A71` `.chrono-timeline` archives for SpringBoard's `_ArchivedViewHost`.
 
@@ -6,7 +6,7 @@ Opt-in experimental demo compiling full `native-view-engine` (`view!`, `TypedSty
 
 ## Widgets Included
 
-1. **`holo_studio` (`systemMedium`)**: Full NVE Flexbox card with a 3D `CATransform3D` `m34` levitating holographic pass (`Effect tag 22` + infinite `OffsetAnimation` tag 11), interactive `Mint Edition +1` and `Pass / Metrics` tab buttons (`ArchivableButtonAppIntentModifier`), and a live metrics tab (`Gauge` + `Progress` + `Canvas`).
+1. **`holo_studio` (`systemMedium`)**: Full NativeView Flexbox card with a 3D `CATransform3D` `m34` levitating holographic pass (`Effect tag 22` + infinite `OffsetAnimation` tag 11), interactive `Mint Edition +1` and `Pass / Metrics` tab buttons (`ArchivableButtonAppIntentModifier`), and a live metrics tab (`Gauge` + `Progress` + `Canvas`).
 2. **`live_glass` (`systemSmall`)**: Live `CABackdropLayer` refraction (`Content tag 11`) + `VariableBlurStyle` alpha-masked progressive blur (`Filter tag 18`) over drifting orbs + interactive `Refract` button.
 3. **`metaballs` (`systemSmall`)**: Real-time liquid metaballs (`CompositingGroup` + Gaussian blur + `AlphaThreshold` `Filter tag 21`) over oscillating circles + interactive palette button.
 

@@ -1,4 +1,4 @@
-//! Full-NVE experimental `.chrono-timeline` widget demo supporting both on-device compilation
+//! Full NativeView experimental `.chrono-timeline` widget demo supporting both on-device compilation
 //! and localhost HTTP server-driven streaming.
 
 pub mod app;

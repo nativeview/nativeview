@@ -20,7 +20,7 @@ The **Native View Companion Shell** is a single downloadable native application 
 | Axis | Decision | Rationale |
 | :--- | :--- | :--- |
 | **Guest ABI & Engine** | Dual-backend `GuestBackend` over one raw `wasm32-unknown-unknown` linear-memory NV ABI (`nv_host` imports + `nv_guest` exports): Apple `JavaScriptCore.framework` (`engine-jsc`) on iOS/macOS/tvOS/visionOS, and `wasmi` 2.0.x (`engine-wasmi`) on Android/Windows/Linux/watchOS | One `.wasm` binary serves all 5 OSes. Remote native `dlopen()` is ruled out by security (raw process RCE bypassing every origin/permission check), OS enforcement (iOS AMFI, Android API 29+ SELinux blocking `dlopen` in app data, notarized macOS Hardened Runtime Library Validation, Windows MSIX integrity), and a 7× cross-compile matrix. Layout, text shaping, compositing, GPU paint, shaders, declarative motion, image decoding, and native OS views all run at native machine speed outside WASM; WASM executes reactive state diffs and guest `MotionValue` tracks. On Apple platforms, `nativeview-companion` enables only `engine-jsc` (zero `wasmi` in `.ipa`/App Clip/macOS companion archives), linking the system `JavaScriptCore.framework` (0 bytes of VM overhead, Wasm LLInt on iOS, OMG JIT on macOS) with pre-instantiation Memory/Table limit clamping and deterministic `wasmparser` fuel instrumentation. On Android/Windows/Linux, `wasmi` 2.0.x provides a pure-Rust interpreter with zero C/sys/JIT/`fnv`/`serde_json`. |
-| **Native Host Shells** | All-native OS shells over `libnv_runtime`: `hosts/ios-shell` (UIKit), `hosts/macos-shell` (AppKit), `packages/packs/standard-android` (Compose `NvHostActivity`), `hosts/windows-shell` (Win32+D2D), `hosts/gtk-shell` (GTK4) | Real platform views (`UIView`, `NSView`, Compose, Win32, GTK4) plus real `WebView`, `Video`, and `Camera`. All 5 already support atomic live switching on `SurfaceRuntime` (`attach_app` ↔ `pair_connect`). Closing their small module/deep-link gaps benefits every NVE app built via `nv build`. |
+| **Native Host Shells** | All-native OS shells over `libnv_runtime`: `hosts/ios-shell` (UIKit), `hosts/macos-shell` (AppKit), `packages/packs/standard-android` (Compose `NvHostActivity`), `hosts/windows-shell` (Win32+D2D), `hosts/gtk-shell` (GTK4) | Real platform views (`UIView`, `NSView`, Compose, Win32, GTK4) plus real `WebView`, `Video`, and `Camera`. All 5 already support atomic live switching on `SurfaceRuntime` (`attach_app` ↔ `pair_connect`). Closing their small module/deep-link gaps benefits every NativeView app built via `nv build`. |
 | **iOS Distribution (v1)** | TestFlight / developer distribution for v1 | Using Apple's system `JavaScriptCore.framework` (`engine-jsc`) avoids embedding a third-party bytecode interpreter and aligns with the WebKit/JSC runtime requirement in App Store Review Guidelines 2.5.2 and 4.7. However, arbitrary third-party URL execution still triggers Guideline 4.7 (mini-app catalog, age-rating, and in-app purchase rules) and 2.5.2 review scrutiny, so v1 ships via TestFlight / developer distribution while retaining per-origin consent (4.7.3) and system-JSC execution so a scoped App Store Developer Companion channel can ship later without architectural changes. |
 | **Escape Hatch UX** | Host-isolated Dev Sheet (shake on mobile, `Cmd/Ctrl+Shift+K` + OS menu bar on desktop, optional dismissible corner pill) | Zero persistent chrome stealing safe-area or full-screen immersion; rendered in an isolated host-owned surface so a hung, trapped, or hostile guest cannot block exit or spoof permissions. |
 | **Rollout & Signing** | All 5 OSes in lockstep from Phase 2; full CI signing pipeline with graceful unsigned/ad-hoc fallback when CI secrets are unset | Keeps platform parity across desktop and mobile from day one without blocking CI before Apple/Android/Windows production certificates are provisioned. |
@@ -28,7 +28,7 @@ The **Native View Companion Shell** is a single downloadable native application 
 ### Non-Goals
 
 - Running untrusted remote native `.dylib` / `.so` / `.dll` binaries from `https://` URLs. (Local desktop `--dylib` loading already exists in `libnv_runtime` for local developer files on disk.)
-- Embedding `wasmi` or Companion Launcher code inside `packages/core/runtime` (standalone NVE apps built with `nv build` must pay zero binary or dependency overhead).
+- Embedding `wasmi` or Companion Launcher code inside `packages/core/runtime` (standalone NativeView apps built with `nv build` must pay zero binary or dependency overhead).
 - Implementing WASI Preview 2 / Component Model (`wit-bindgen`) in v1.
 - Shipping a public third-party consumer app store catalog inside the iOS App Store build.
 
@@ -322,7 +322,7 @@ Every shell already drives `libnv_runtime` and supports atomic `SurfaceRuntime` 
 
 ### Camera Barcode / QR Scanning Extension (`packages/modules/camera`)
 
-Extend `packages/modules/camera` cleanly so every NVE app gets native QR/barcode scanning:
+Extend `packages/modules/camera` cleanly so every NativeView app gets native QR/barcode scanning:
 
 - Add `BarcodeFormat` (`Qr`, `Aztec`, `DataMatrix`, `Ean13`, `Code128`, etc.), `BarcodeScanConfig { enabled: bool, formats: Vec<BarcodeFormat>, throttle_ms: u32 }` on `CameraSessionConfig`, and `BarcodeDetectedEvent { session_id, format, value, bounds_norm: [f32; 4] }` emitted via Direct-FFI events.
 - **Apple**: Native `AVCaptureMetadataOutput` (hardware-accelerated, zero CPU pixel copy).
@@ -334,7 +334,7 @@ Extend `packages/modules/camera` cleanly so every NVE app gets native QR/barcode
 
 ## 7. Distribution, Packaging & CI Signing Pipeline
 
-Extend `packages/tools/cli/src/build/` (so every NVE app benefits, including multi-ABI Android and `.aab` packaging) and add `.github/workflows/companion-release.yml` (installing the 5-OS Rust targets explicitly in CI via `dtolnay/rust-toolchain`, mirroring `release.yml`):
+Extend `packages/tools/cli/src/build/` (so every NativeView app benefits, including multi-ABI Android and `.aab` packaging) and add `.github/workflows/companion-release.yml` (installing the 5-OS Rust targets explicitly in CI via `dtolnay/rust-toolchain`, mirroring `release.yml`):
 
 | Platform | Deliverable Artifact | Packaging Mechanism (added to `nv build`) | Signing & Upload (Graceful Fallback When Secrets Unset) |
 | :--- | :--- | :--- | :--- |

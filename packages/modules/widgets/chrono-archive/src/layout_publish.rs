@@ -24,7 +24,7 @@ impl ResourceLookup for SceneReadGuard<'_> {
     }
 }
 
-/// Headless full-app layout runner for compiling NVE `view!` apps into `.chrono-timeline` states.
+/// Headless full-app layout runner for compiling NativeView `view!` apps into `.chrono-timeline` states.
 pub struct ChronoAppHost {
     runtime: SurfaceRuntime,
 }
@@ -54,7 +54,7 @@ impl ChronoAppHost {
         Self { runtime }
     }
 
-    /// Re-lays out the mounted NVE app for `slot` (viewport dimensions, scale, Light/Dark `@media`)
+    /// Re-lays out the mounted NativeView app for `slot` (viewport dimensions, scale, Light/Dark `@media`)
     /// and invokes `f` with the locked, laid-out [`NvSceneView`] and [`ResourceLookup`].
     pub fn with_laid_out_slot<R>(
         &mut self,
@@ -106,7 +106,7 @@ impl ChronoAppHost {
     }
 
     /// Compiles every `(entry × environment)` slot of `dummy_archive_bytes` using this mounted
-    /// full NVE app and returns the spliced `0xD1561A71` `.chrono-timeline` bytes.
+    /// full NativeView app and returns the spliced `0xD1561A71` `.chrono-timeline` bytes.
     pub fn splice_into_archive(
         &mut self,
         dummy_archive_bytes: &[u8],

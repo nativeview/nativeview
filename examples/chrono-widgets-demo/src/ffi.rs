@@ -21,7 +21,7 @@ pub unsafe extern "C" fn nv_chrono_demo_free(ptr: *mut u8, len: usize, cap: usiz
     }
 }
 
-/// Compiles the full NVE demo widget (`kind_utf8`) directly on-device into `dummy_ptr[..dummy_len]`
+/// Compiles the full NativeView demo widget (`kind_utf8`) directly on-device into `dummy_ptr[..dummy_len]`
 /// using persistent state loaded from `state_dir_utf8`.
 ///
 /// Writes `(ptr, len, cap)` into the out pointers and returns `0` on success, `-1` on error.

@@ -1,6 +1,6 @@
 //! Full `NvSceneView` -> iOS 27 `.chrono-timeline` compiler & archive splicer.
 //!
-//! Compiles an arbitrary laid-out NVE scene (flexbox/grid rects, fills, gradients, borders,
+//! Compiles an arbitrary laid-out NativeView scene (flexbox/grid rects, fills, gradients, borders,
 //! shadows, clips, typography, SVG/Canvas/Charts/Gauge/Progress/Toggle/Image, infinite `nv.motion`
 //! `@keyframes` tag-11 loops, `nv.blur_surface` / `Visual::backdrop_filter`, `nv.chrono.effect` 3D
 //! `m34` perspective / live glass / variable blur / metaballs, and interactive `nv.link` +

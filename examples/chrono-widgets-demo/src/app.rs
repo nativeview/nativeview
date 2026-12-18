@@ -26,7 +26,7 @@ use nativeview_widgets_chrono_archive::{
 use crate::model::DemoState;
 
 /// Compiles the requested widget kind (`holo_studio`, `live_glass`, `metaballs`) into the
-/// staging `.chrono-timeline` template using full NVE `view!` + Taffy layout.
+/// staging `.chrono-timeline` template using full NativeView `view!` + Taffy layout.
 pub fn compile_widget_archive(
     kind: &str,
     dummy_archive: &[u8],
@@ -118,7 +118,7 @@ fn infinite_float_mod(
     })
 }
 
-/// 1. Medium Widget: "NV Holo Studio" — full NVE Flexbox app with 3D `CATransform3D` `m34`
+/// 1. Medium Widget: "NV Holo Studio" — full NativeView Flexbox app with 3D `CATransform3D` `m34`
 /// levitating holographic pass, live metrics tab (Gauge + Progress + Canvas bars), and interactive
 /// AppIntent buttons.
 fn build_holo_studio_widget(state: DemoState) -> impl View {
@@ -207,7 +207,7 @@ fn build_holo_studio_widget(state: DemoState) -> impl View {
                 }
                 Node(style: TypedStyle::new().flex_col().gap(3.0)) {
                     Node(style: title_style) { Text("3D Floating Pass") }
-                    Node(style: subtitle_style) { Text("NVE Flexbox + m34 + 120fps loop") }
+                    Node(style: subtitle_style) { Text("NativeView Flexbox + m34 + 120fps loop") }
                 }
                 Node(style: btn_row) {
                     Node(style: mint_btn, with: button_action_mod("mint_edition", "1")) {
@@ -245,7 +245,7 @@ fn build_holo_studio_widget(state: DemoState) -> impl View {
                         ) {}
                         Node(style: TypedStyle::new().flex_col().gap(2.0)) {
                             Node(style: TypedStyle::new().font_size(10.0).font_weight(700).color(ColorRgba::rgba(240, 244, 255, 255))) {
-                                Text("NVE GPU")
+                                Text("NV GPU")
                             }
                             Node(style: TypedStyle::new().font_size(9.0).color(ColorRgba::rgba(148, 163, 184, 255))) {
                                 Text(format!("VIP #{edition_num:02}"))
