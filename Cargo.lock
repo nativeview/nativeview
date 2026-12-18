@@ -4785,6 +4785,7 @@ dependencies = [
 name = "nativeview-blur-skia"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-blur",
@@ -7155,6 +7156,7 @@ dependencies = [
 name = "nativeview-paint-effects"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-store",
  "nativeview-style",
@@ -7166,6 +7168,7 @@ dependencies = [
 name = "nativeview-paint-effects-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
@@ -8101,6 +8104,7 @@ dependencies = [
 name = "nativeview-stepper-skia"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",
@@ -8133,6 +8137,7 @@ dependencies = [
 name = "nativeview-stepper-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
@@ -8660,6 +8665,7 @@ dependencies = [
 name = "nativeview-time-picker-skia"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",
@@ -8692,6 +8698,7 @@ dependencies = [
 name = "nativeview-time-picker-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
@@ -8949,9 +8956,11 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
+ "criterion",
  "getrandom 0.4.4",
  "hkdf",
  "nativeview-secure-store",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "sha2 0.11.3",
  "subtle",
@@ -9448,6 +9457,7 @@ dependencies = [
 name = "nativeview-widgets-chrono-archive"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-adaptive-paint",
  "nativeview-app",

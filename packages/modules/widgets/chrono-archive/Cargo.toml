@@ -50,7 +50,12 @@ nativeview-view = { version = "=0.1.0", path = "../../../core/view", default-fea
 nativeview-style = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
 
 [lints]
 workspace = true
