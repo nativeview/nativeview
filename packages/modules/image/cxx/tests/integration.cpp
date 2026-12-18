@@ -26,7 +26,7 @@ void test_generated_abi_and_table_coexistence() {
   static_assert(NV_MEMORY_PRESSURE_BACKGROUND == 2);
   static_assert(NV_MEMORY_PRESSURE_CRITICAL == 3);
 
-  static_assert(NV_TABLE_IMAGE_WORDS == 7u);
+  static_assert(NV_TABLE_IMAGE_WORDS == 13u);
   static_assert(NV_TABLE_IMAGE_DENSE == 0);
   static_assert(nv::image::kImageSrcKind.value == NV_TABLE_IMAGE_SRC_RESOURCE_KIND);
   static_assert(nv::image::kImageSrcKind == nv::host::Key64::of("nv.res.image_src"));

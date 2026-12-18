@@ -51,6 +51,7 @@ final class FieldSpec {
     int valWord = noFieldSlot,
     int explicitBit = noFieldSlot,
     bool inherits = false,
+    Key64? resourceKind,
   }) {
     final twoWord = _isTwoWordKind(kind);
     final span = twoWord ? 2 : 1;
@@ -90,10 +91,23 @@ final class FieldSpec {
     } else if (inherits) {
       throw ArgumentError('inheriting field requires explicitBit in 0..31');
     }
-    return FieldSpec._(word, kind, shift, bits, opt, valWord, explicitBit, inherits);
+    if (resourceKind != null && kind != FieldKind.resource) {
+      throw ArgumentError('resourceKind is only valid for FieldKind.resource, got ${kind.name}');
+    }
+    return FieldSpec._(word, kind, shift, bits, opt, valWord, explicitBit, inherits, resourceKind);
   }
 
-  const FieldSpec._(this.word, this.kind, this.shift, this.bits, this.opt, this.valWord, this.explicitBit, this.inherits);
+  const FieldSpec._(
+    this.word,
+    this.kind,
+    this.shift,
+    this.bits,
+    this.opt,
+    this.valWord,
+    this.explicitBit,
+    this.inherits,
+    this.resourceKind,
+  );
 
   static bool _isTwoWordKind(FieldKind k) =>
       k == FieldKind.str || k == FieldKind.u64 || k == FieldKind.i64 || k == FieldKind.f64;
@@ -106,6 +120,9 @@ final class FieldSpec {
   final int valWord;
   final int explicitBit;
   final bool inherits;
+
+  /// `FlatResource::KIND` for `FieldKind.resource` fields, when known (`null` otherwise).
+  final Key64? resourceKind;
 
   bool get isTwoWord => _isTwoWordKind(kind);
   bool get isOptional => opt != OptEncoding.required;

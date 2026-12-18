@@ -5,7 +5,7 @@ import XCTest
 
 final class NativeViewImageAppleTests: XCTestCase {
     func testTableMetadataAndResourceWireCodecRoundTrip() {
-        XCTAssertEqual(NvImageTables.Image.words, 7)
+        XCTAssertEqual(NvImageTables.Image.words, 13)
         XCTAssertEqual(NvImageTables.Image.key, Key64.of("nv.image"))
         XCTAssertEqual(NvImageSource.kind, Key64.of("nv.res.image_src"))
 

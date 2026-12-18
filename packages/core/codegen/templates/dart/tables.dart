@@ -56,7 +56,7 @@ abstract final class {{ t.ident }}Table {
 {%- for w in t.desc.defaults %}0x{{ "{:08X}"|format(w) }}{% if !loop.last %}, {% endif %}{% endfor -%}
 ];
 {%- for f in t.fields %}
-  static final FieldSpec {{ spell::camel(f.name()) }} = FieldSpec({{ f.desc.word }}, FieldKind.{{ tables::kind::dart(f.desc.kind) }}, shift: {{ f.desc.shift }}, bits: {{ f.bits }}, opt: OptEncoding.{{ tables::opt::swift(f.desc.opt_encoding) }}, valWord: 0x{{ "{:02X}"|format(f.val_word) }}, explicitBit: 0x{{ "{:02X}"|format(f.explicit_bit) }}, inherits: {{ f.inherits }});
+  static final FieldSpec {{ spell::camel(f.name()) }} = FieldSpec({{ f.desc.word }}, FieldKind.{{ tables::kind::dart(f.desc.kind) }}, shift: {{ f.desc.shift }}, bits: {{ f.bits }}, opt: OptEncoding.{{ tables::opt::swift(f.desc.opt_encoding) }}, valWord: 0x{{ "{:02X}"|format(f.val_word) }}, explicitBit: 0x{{ "{:02X}"|format(f.explicit_bit) }}, inherits: {{ f.inherits }}{%- if f.resource_kind.is_some() %}, resourceKind: {{ spell::camel(f.name()) }}ResourceKind{%- endif %});
 {%- endfor %}
 {%- for (f, kind) in t.resource_fields() %}
   static const Key64 {{ spell::camel(f.name()) }}ResourceKind = Key64({{ kind.lo_hex() }}, {{ kind.hi_hex() }});

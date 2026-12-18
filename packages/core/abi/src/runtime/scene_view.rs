@@ -18,8 +18,8 @@ use super::{
 /// `NvTableView`s, and per-container `NvScrollOffset`s straight from the store's slabs (no
 /// per-node intermediate record).
 ///
-/// `align(8)` keeps one layout on every data model (`88 + 16 pointers + 8` bytes: 224 on 64-bit,
-/// 160 on 32-bit), also on i686, whose `u64` aligns to 4.
+/// `align(8)` keeps one layout on every data model (`88 + 18 pointers + 16` bytes: 248 on 64-bit,
+/// 176 on 32-bit), also on i686, whose `u64` aligns to 4.
 #[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, NvAbi)]
 pub struct NvSceneView {

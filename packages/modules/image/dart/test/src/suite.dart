@@ -29,7 +29,7 @@ final class ImageCheck {
 
 void runImageSuite(ImageCheck c) {
   // Generated table metadata + shared media-fit values coexist with zero collisions.
-  c.eq(ImageTable.words, 7, 'ImageTable.words');
+  c.eq(ImageTable.words, 13, 'ImageTable.words');
   c.eq(ImageTable.dense, false, 'ImageTable.dense');
   c.eq(ImageTable.srcResourceKind, imageSrcResourceKind, 'imageSrcResourceKind uses ImageTable');
   c.eq(ImageTable.srcResourceKind, constId('nv.res.image_src'), 'imageSrcResourceKind hash');

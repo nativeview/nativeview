@@ -43,6 +43,18 @@ void runHardening(Check c) {
   ]) {
     c.throwsA<ArgumentError>(() => FieldSpec(word, kind, shift: shift, bits: bits), 'bad spec $word/$shift/$bits');
   }
+  c.throwsA<ArgumentError>(
+    () => FieldSpec(0, FieldKind.u32, resourceKind: Key64.of('nv.res.box_shadows')),
+    'resourceKind rejected on non-resource field',
+  );
+  c.eq(TypographyTable.fontVariations.resourceKind, TypographyTable.fontVariationsResourceKind, 'fontVariations resourceKind');
+  c.eq(TypographyTable.fontFeatures.resourceKind, TypographyTable.fontFeaturesResourceKind, 'fontFeatures resourceKind');
+  c.eq(TypographyTable.fontFeatures.resourceKind, Key64.of('nv.res.font_features'), 'fontFeatures resourceKind hash');
+  for (final info in nvTables) {
+    for (final f in info.fields) {
+      c.eq(f.resourceKind != null, f.kind == FieldKind.resource, '${info.name} word ${f.word} resourceKind presence');
+    }
+  }
   final t = TableReader(key: visual, slot: 0, words: 6, rowCount: 2, rows: words(rowWords));
   c.throwsA<RangeError>(() => t.u32(0, FieldSpec(6, FieldKind.u32)), 'field past row');
   c.throwsA<RangeError>(() => t.i32(0, FieldSpec(31, FieldKind.i32)), 'i32 field past row');

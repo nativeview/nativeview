@@ -136,17 +136,6 @@ bool _sameBytes(Uint8List a, Uint8List b) {
   return true;
 }
 
-/// Resource kind of each core table's resource field(s), by table name.
-const _resourceKinds = {
-  'nv.grid': 'nv.res.grid_tracks',
-  'nv.visual': 'nv.res.box_shadows|nv.res.background_fill|nv.res.box_shape',
-  'nv.typography': 'nv.res.font_variations',
-  'nv.motion': 'nv.res.transitions|nv.res.scroll_animations',
-  'nv.responsive': 'nv.res.responsive_rules',
-  'nv.interaction': 'nv.res.state_rules',
-  'nv.accessibility': 'nv.res.aria_relations',
-};
-
 /// Slice 2B-0 embedding-host hooks against the kitchen sink.
 void _runtimeHooks(Check c, RuntimeSession session) {
   // ---- resource_payload: every published resource word resolves inside the scene read -----
@@ -160,8 +149,9 @@ void _runtimeHooks(Check c, RuntimeSession session) {
       if (table == null) {
         continue;
       }
-      final kinds = (_resourceKinds[info.name] ?? '').split('|').map(Key64.of).toSet();
       for (final field in info.fields.where((f) => f.kind == FieldKind.resource)) {
+        final expectedKind = field.resourceKind;
+        c.that(expectedKind != null, '${info.name} word ${field.word} has generated resourceKind');
         for (var row = 0; row < table.rowCount; row++) {
           final id = table.resource(row, field);
           if (id == 0) {
@@ -173,7 +163,7 @@ void _runtimeHooks(Check c, RuntimeSession session) {
             c.that(false, '${info.name} resource $id resolves');
             continue;
           }
-          c.that(kinds.contains(got.$1), '${info.name} resource $id kind ${got.$1}');
+          c.eq(got.$1, expectedKind, '${info.name} word ${field.word} resource $id kind');
           c.that(got.$2.isNotEmpty, '${info.name} resource $id payload is non-empty');
           c.that(_sameBytes(again.$2, got.$2), '${info.name} resource $id payload is stable within one read');
           n++;
