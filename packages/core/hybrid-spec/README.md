@@ -32,11 +32,11 @@ crate (`features = ["codegen"]` re-exports this crate under `nativeview::codegen
 ## Quick Start
 
 Parse a declarative `#[nativeview_hybrid_spec]` Rust source string into a validated
-[`HybridFileSpec`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=HybridFileSpec) and emit its Rust Direct-FFI bindings:
+[`HybridFileSpec`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=HybridFileSpec) and expand the Rust module body produced by the proc macro:
 
 ```rust
 use nativeview_hybrid_spec::{
-    generate_hybrid_rust, parse_hybrid_rust_spec,
+    generate_hybrid_rust_body, parse_hybrid_rust_spec,
 };
 
 let source = r#"
@@ -53,9 +53,8 @@ let spec = parse_hybrid_rust_spec(source).expect("valid hybrid spec");
 assert_eq!(spec.stem_snake(), "echo");
 assert_eq!(spec.modules.len(), 1);
 
-let rust = generate_hybrid_rust(&spec).expect("emit rust bindings");
-assert_eq!(rust.relative_path, "echo_hybrid.generated.rs");
-assert!(rust.content.contains("EchoHybrid"));
+let body = generate_hybrid_rust_body(&spec).expect("expand rust bindings");
+assert!(body.contains("EchoHybrid"));
 ```
 
 ## Architecture & Key Modules
@@ -67,8 +66,8 @@ assert!(rust.content.contains("EchoHybrid"));
   and standalone `.rs` spec files ([`parse_hybrid_rust_spec`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=parse_hybrid_rust_spec), [`parse_hybrid_rust_spec_file`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=parse_hybrid_rust_spec_file)).
 - [`model`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=model): Shared Direct-First ([`model::direct`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=model%3A%3Adirect)) and `#[batchable]` command-buffer
   ([`model::batch`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=model%3A%3Abatch)) lowering consumed by Rust and all foreign-host emitters.
-- [`rust_emit`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=rust_emit): Rust bindings emitter ([`generate_hybrid_rust`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=generate_hybrid_rust),
-  [`generate_hybrid_rust_body`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=generate_hybrid_rust_body), [`wrap_rust_module`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=wrap_rust_module)).
+- [`rust_emit`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=rust_emit): Proc-macro Rust expansion engine ([`generate_hybrid_rust_body`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=generate_hybrid_rust_body),
+  [`generate_hybrid_rust_body_validated`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=generate_hybrid_rust_body_validated), [`wrap_rust_module`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=wrap_rust_module)).
 - [`naming`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=naming) & [`writer`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=writer): Cross-language identifier/casing helpers and [`CodeWriter`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=CodeWriter).
 - [`error`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=error): Span-preserving [`SpecError`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/?search=SpecError) diagnostics.
 

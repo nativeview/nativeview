@@ -3,7 +3,8 @@
 //! `nativeview-codegen` turns Rust-first ABI descriptors (`nativeview-abi`), word-table schemas
 //! (`TableDesc`), policy tables (`nv_policy!`), React Native Fabric/TurboModule specs, and
 //! declarative `#[nativeview_hybrid_spec]` / `#[nv_hybrid_view]` specifications into matching
-//! C11/C++20, Rust, Swift 6, Kotlin/Java, Dart/Flutter, and TypeScript/Web bindings.
+//! C11/C++20, Swift 6, Kotlin/Java, Dart/Flutter, and TypeScript/Web bindings (plus `import-rn`
+//! Rust bindings; Rust hybrid specs expand inline via `#[nativeview_hybrid_spec]`).
 //!
 //! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 //! crate (`features = ["codegen"]` re-exports this crate under `nativeview::codegen::generator`).
@@ -166,8 +167,8 @@ pub use targets::{
     generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,
     generate_export_rn_with_ios_module, generate_export_swiftui, generate_export_web_component,
     generate_hybrid_all, generate_hybrid_cpp, generate_hybrid_dart, generate_hybrid_kotlin,
-    generate_hybrid_rust, generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts,
-    generate_import_rn, HybridGenerateOutput,
+    generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts, generate_import_rn,
+    HybridGenerateOutput,
 };
 
 // ===========================================================================

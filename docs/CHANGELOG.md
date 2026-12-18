@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Remove duplicate Rust hybrid codegen target (proc-macro is the single Rust path)
+
+- **Removed file-emitting Rust hybrid target (`nativeview-hybrid-spec`, `nativeview-codegen`, `nativeview-cli`, `nativeview-xtask`)**: removed `HybridTarget::Rust`, `GeneratedRust`, `generate_hybrid_rust`, `targets/rust/mod.rs::hybrid`, and `nv codegen hybrid --target rust`. `HybridTarget::ALL` now covers the 5 foreign targets (`cpp`, `swift`, `kotlin`, `dart`, `ts`), while Rust bindings expand exclusively in place through `#[nativeview_hybrid_spec]` (`nativeview_hybrid_spec::rust_emit`). Kept `targets/rust/import_rn` for React Native Fabric/TurboModule imports.
+- **Shared proc-macro test/bench harness (`nativeview-test-support`, `nativeview-codegen`, `nativeview-arch-invariants`)**: moved `Rustc` into `nativeview_test_support::rustc` with `build_hybrid_spec_lib`, `build_hybrid_spec_lib_with_args`, and `build_hybrid_spec_file_lib` (supporting sibling `.rmeta` externs under `-Z embed-metadata=no` and wasm32/wire-free builds), migrated all codegen tests and benchmarks (`direct_ffi`, `direct_batch`) to compile specs directly through `#[nativeview_hybrid_spec]`, and migrated string-inspection checks (`doc_forwarding`, `arch-invariants`, `surface_scoped`, `spec_and_targets`) to `generate_hybrid_rust_body`.
+- **Docs**: updated `docs/content/interop/codegen.mdx`, `docs/content/reference/cli.mdx`, `docs/content/getting-started/workspace-architecture.mdx`, `docs/architecture.md`, and `nativeview-hybrid-spec` / `nativeview-codegen` crate docs and READMEs.
+
 ## Cross-document Web View Transitions for SSR `Hero` and default-enabled native zoom transitions on iOS 18+ and Android
 
 - **Core ABI & table (`nativeview-abi`, `nativeview-tables`)**: adds `NV_HOST_CAP_NATIVE_ZOOM_TRANSITION` and sparse published core table `SharedTransition` (`nv.shared_transition`: `tag`, `HeroTransitionMode::{Native, CrossPlatform}`, `SharedTransitionRole::{Element, ZoomDestination}`), plus deterministic CSS-ident-safe `derive_view_transition_name` and `ViewTransitionNameScope` (`--dup2`, `--dup3`, ...). Regenerated across all C++, Swift, Java/Kotlin, Dart, and TypeScript host ABIs.

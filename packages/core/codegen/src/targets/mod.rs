@@ -26,7 +26,6 @@ pub use c_cpp::generate_hybrid_cpp;
 pub use dart::{generate_export_flutter, generate_hybrid_dart};
 pub use kotlin_java::{generate_export_compose, generate_hybrid_kotlin};
 pub use nitro_ui::generate_export_nitro_ui;
-pub use rust::generate_hybrid_rust;
 pub use swift::{generate_export_swiftui, generate_hybrid_swift};
 pub use typescript::{generate_export_web_component, generate_hybrid_ts};
 
@@ -57,7 +56,6 @@ pub fn generate_hybrid_target(
 ) -> Result<HybridGenerateOutput, CodegenError> {
     spec.validate()?;
     let files = match target {
-        HybridTarget::Rust => generate_hybrid_rust(spec)?,
         HybridTarget::Cpp => generate_hybrid_cpp(spec)?,
         HybridTarget::Swift => generate_hybrid_swift(spec)?,
         HybridTarget::Kotlin => generate_hybrid_kotlin(spec)?,

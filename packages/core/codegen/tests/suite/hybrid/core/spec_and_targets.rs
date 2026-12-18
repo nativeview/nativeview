@@ -38,12 +38,12 @@ fn parses_realistic_multi_item_rust_spec_accurately() {
 }
 
 #[test]
-fn generates_all_6_targets_deterministically_with_zero_json() {
+fn generates_all_5_foreign_targets_deterministically_with_zero_json() {
     let spec = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).expect("parse spec");
-    let first = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 6 targets");
+    let first = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 5 targets");
     let second = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate second pass");
 
-    assert_eq!(first.len(), 6);
+    assert_eq!(first.len(), 5);
     assert_eq!(first, second, "codegen output must be 100% deterministic");
 
     for output in &first {
@@ -59,7 +59,7 @@ fn generates_all_6_targets_deterministically_with_zero_json() {
                 "{} must obey the `<name>.generated.<ext>` naming convention",
                 file.relative_path
             );
-            // Guarantee no runtime JSON serialization across all 6 targets
+            // Guarantee no runtime JSON serialization across all 5 foreign targets
             assert!(
                 !file.content.contains("serde_json"),
                 "{} must not use serde_json",
@@ -90,9 +90,10 @@ fn generates_all_6_targets_deterministically_with_zero_json() {
 }
 
 /// `#[prop] fn metadata(&self) -> NvValue` (`HybridType::Value`) keeps its true `NvValue` tags on
-/// every target's `setProps` path: never encoded through a scratch `BinWriter` into a `Bytes` value.
+/// every target's `setProps` path (plus Rust proc-macro expansion): never encoded through a scratch
+/// `BinWriter` into a `Bytes` value.
 #[test]
-fn value_direct_props_keep_true_tags_on_all_6_targets() {
+fn value_direct_props_keep_true_tags_on_all_targets() {
     /// Per target: the `setProps` body (from `start` up to `end`), an optional line binding the
     /// prop's value to `{v}` (`prefix{v}suffix`), and the consecutive lines carrying it directly.
     struct Direct {
@@ -103,13 +104,6 @@ fn value_direct_props_keep_true_tags_on_all_6_targets() {
         lines: &'static [&'static str],
     }
     let direct = [
-        Direct {
-            target: HybridTarget::Rust,
-            start: "pub fn decode_props(",
-            end: "Ok(props)",
-            bind: None,
-            lines: &[r#""metadata" => props.metadata = nativeview_abi::hybrid::HybridCodec::decode_value_ref(value)?,"#],
-        },
         Direct {
             target: HybridTarget::Cpp,
             start: "void setProps(const VideoSurfaceProps& props) override {",
@@ -150,7 +144,21 @@ fn value_direct_props_keep_true_tags_on_all_6_targets() {
         },
     ];
     let spec = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).expect("parse spec");
-    let outputs = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 6 targets");
+    // Rust proc-macro expansion decodes `metadata` directly as `NvValue`, never via Bytes.
+    let rust_body = nativeview_hybrid_spec::generate_hybrid_rust_body(&spec).expect("expand rust");
+    let rust_decode = rust_body
+        .split_once("pub fn decode_props(")
+        .and_then(|(_, rest)| rest.split_once("Ok(props)"))
+        .map(|(body, _)| body)
+        .expect("Rust decode_props body");
+    assert!(
+        rust_decode
+            .lines()
+            .map(str::trim)
+            .any(|l| l == r#""metadata" => props.metadata = nativeview_abi::hybrid::HybridCodec::decode_value_ref(value)?,"#),
+        "Rust expansion must decode `metadata` directly via HybridCodec::decode_value_ref"
+    );
+    let outputs = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 5 targets");
     assert_eq!(outputs.len(), direct.len());
     for d in &direct {
         let output = outputs.iter().find(|o| o.target == d.target).expect("target generated");
@@ -320,17 +328,13 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
 
     dsl.validate().expect("programmatic spec should validate");
     let outputs = generate_hybrid_all(&dsl, HybridTarget::ALL).expect("generate all targets");
-    assert_eq!(outputs.len(), 6);
+    assert_eq!(outputs.len(), 5);
     assert_eq!(
         outputs[0].files[0].relative_path,
-        "mini_math_hybrid.generated.rs"
-    );
-    assert_eq!(
-        outputs[1].files[0].relative_path,
         "MiniMathHybridAbi.generated.h"
     );
     assert_eq!(
-        outputs[1].files[1].relative_path,
+        outputs[0].files[1].relative_path,
         "MiniMathHybridSpec.generated.hpp"
     );
 }

@@ -336,10 +336,6 @@ fn unique_stems(specs: Vec<DirectSpec>) -> Result<Vec<DirectSpec>, CodegenError>
     Ok(specs)
 }
 
-/// The host languages a Direct-FFI spec's bindings are generated for (Rust is built in-crate).
-const HOST_TARGETS: &[HybridTarget] =
-    &[HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::Kotlin, HybridTarget::TypeScript, HybridTarget::Dart];
-
 /// Every spec under each of `roots`, the first root winning a `spec_rel` several hold (an
 /// out-of-tree workspace overlaying a checkout), sorted by `spec_rel`.
 pub fn discover_direct_specs_in(roots: &[&Path]) -> Result<Vec<DirectSpec>, CodegenError> {
@@ -362,7 +358,7 @@ pub fn generate_direct_spec_host_files(specs: &[DirectSpec]) -> Result<Vec<Gener
     for spec in specs {
         let in_spec = |e: CodegenError| CodegenError::validation(format!("{}: {e}", spec.spec_rel));
         let parsed = crate::parse_hybrid_rust_spec_file(&spec.path).map_err(in_spec)?;
-        for bundle in crate::generate_hybrid_all(&parsed, HOST_TARGETS).map_err(in_spec)? {
+        for bundle in crate::generate_hybrid_all(&parsed, HybridTarget::ALL).map_err(in_spec)? {
             for file in bundle.files {
                 let leaf = match bundle.target {
                     HybridTarget::Cpp => ModuleLeaf::CxxInclude,
@@ -371,7 +367,6 @@ pub fn generate_direct_spec_host_files(specs: &[DirectSpec]) -> Result<Vec<Gener
                     HybridTarget::Kotlin => ModuleLeaf::Jni,
                     HybridTarget::TypeScript => ModuleLeaf::WebTs,
                     HybridTarget::Dart => ModuleLeaf::DartLib,
-                    HybridTarget::Rust => continue,
                 };
                 out.push(GeneratedFile {
                     relative_path: format!("{}/{}", spec.leaf_dir(leaf)?, file.relative_path),

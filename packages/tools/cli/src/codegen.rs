@@ -158,7 +158,7 @@ pub enum CodegenAction {
     Hybrid {
         /// Path to the declarative Rust `#[nativeview_hybrid_spec]` spec file (`.rs`).
         spec: PathBuf,
-        /// Target language(s): `rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`, or `all` (comma-separated allowed).
+        /// Target language(s): `cpp`, `swift`, `kotlin`, `dart`, `ts`, or `all` (comma-separated allowed).
         #[arg(long, default_value = "all")]
         target: String,
         /// Output root directory (each target writes into `<out>/<target>/`).
@@ -217,7 +217,7 @@ pub fn parse_hybrid_targets(target: &str) -> Result<Vec<HybridTarget>, String> {
         }
         let parsed = HybridTarget::from_name(trimmed).ok_or_else(|| {
             format!(
-                "invalid hybrid target '{trimmed}' (expected rust, cpp, swift, kotlin, dart, ts, or all)"
+                "invalid hybrid target '{trimmed}' (expected cpp, swift, kotlin, dart, ts, or all)"
             )
         })?;
         out.push(parsed);

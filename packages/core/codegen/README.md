@@ -15,7 +15,8 @@ Bi-directional & multi-target Native View Engine (NV) code generator.
 `nativeview-codegen` turns Rust-first ABI descriptors (`nativeview-abi`), word-table schemas
 (`TableDesc`), policy tables (`nv_policy!`), React Native Fabric/TurboModule specs, and
 declarative `#[nativeview_hybrid_spec]` / `#[nv_hybrid_view]` specifications into matching
-C11/C++20, Rust, Swift 6, Kotlin/Java, Dart/Flutter, and TypeScript/Web bindings.
+C11/C++20, Swift 6, Kotlin/Java, Dart/Flutter, and TypeScript/Web bindings (plus `import-rn`
+Rust bindings; Rust hybrid specs expand inline via `#[nativeview_hybrid_spec]`).
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate (`features = ["codegen"]` re-exports this crate under `nativeview::codegen::generator`).

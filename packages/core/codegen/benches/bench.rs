@@ -1,6 +1,6 @@
 //! Criterion benchmarks for `nativeview-codegen`: every generated host file (ABI, the 17 core tables,
 //! XXH64 vectors) across 5 languages, the merged C ABI header alone, the core tables alone, the
-//! `syn` hybrid spec frontend, and a realistic hybrid spec across all 6 targets. Emitted byte
+//! `syn` hybrid spec frontend, and a realistic hybrid spec across all 5 foreign targets. Emitted byte
 //! counts are printed once; every benchmark observes its output bytes.
 
 #[cfg(target_arch = "wasm32")]
@@ -45,7 +45,7 @@ mod native {
         let hybrid_bytes: usize = hybrid.iter().map(|o| bytes(&o.files)).sum();
         assert!(hybrid_bytes > 0, "hybrid codegen emitted nothing");
         println!(
-            "parse_hybrid_rust_spec: {} source bytes; codegen_hybrid_all_6_targets: {hybrid_bytes} bytes",
+            "parse_hybrid_rust_spec: {} source bytes; codegen_hybrid_all_5_targets: {hybrid_bytes} bytes",
             REALISTIC_HYBRID_SPEC.len()
         );
 
@@ -68,7 +68,7 @@ mod native {
                     .len()
             });
         });
-        c.bench_function("codegen_hybrid_all_6_targets", |b| {
+        c.bench_function("codegen_hybrid_all_5_targets", |b| {
             b.iter(|| {
                 let outputs =
                     generate_hybrid_all(black_box(&spec), HybridTarget::ALL).expect("hybrid");

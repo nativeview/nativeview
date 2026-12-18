@@ -78,7 +78,7 @@ pub mod ffi {
 }
 
 #[test]
-fn hybrid_emitters_escape_interpolation_quotes_and_newlines_across_all_6_targets() {
+fn hybrid_emitters_escape_interpolation_quotes_and_newlines_across_all_targets() {
     let adversarial_spec = r#"
 #[nativeview_hybrid_spec]
 pub mod ffi {
@@ -110,8 +110,8 @@ pub mod ffi {
         Some(HybridDefaultValue::Int(i64::MIN))
     );
 
-    let all = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 6 targets");
-    assert_eq!(all.len(), 6);
+    let all = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 5 foreign targets");
+    assert_eq!(all.len(), 5);
 
     // 1. Kotlin: `$` must be escaped to `\$` so `$HOME`, `${USER}`, `$price` never interpolate.
     let kt_out = generate_hybrid_target(&spec, HybridTarget::Kotlin).unwrap();

@@ -1,6 +1,6 @@
 ---
 title: "Bi-Directional Codegen"
-description: "nativeview-codegen: single-source Core & Scene ABI generation with --check drift lock, Nitro-style 6-target hybrid FFI, RN import-rn, and 6-target #[nv_hybrid_view] export."
+description: "nativeview-codegen: single-source Core & Scene ABI generation with --check drift lock, 5-target hybrid FFI (plus Rust via proc-macro), RN import-rn, and 6-target #[nv_hybrid_view] export."
 order: 1
 ---
 
@@ -9,7 +9,7 @@ order: 1
 `packages/core/codegen` depends on `nativeview-abi` / `nativeview-hash`, `serde` derives, `askama` (templates), and `syn` / `proc-macro2` (the hybrid spec frontend), and powers four code generation pipelines:
 
 1. **Host ABI data (`cargo xtask codegen abi`)** — Renders the colocated `#[derive(NvAbi)]` descriptors and the core `TableDesc`s through Askama templates into 15 gitignored files across C, Swift, Java, Dart, and TypeScript, next to the static `packages/core/host-*` runtimes.
-2. **Nitro-style 6-target Hybrid FFI (`cargo nv codegen hybrid`)** — Parses declarative Rust `#[nv_hybrid_*]` specs and emits direct binary FFI bindings for `rust`, `cpp`, `swift`, `kotlin`, `dart`, and `ts`.
+2. **Hybrid FFI (`cargo nv codegen hybrid`)** — Parses declarative Rust `#[nativeview_hybrid_spec]` specs and emits direct binary FFI bindings for the 5 foreign targets (`cpp`, `swift`, `kotlin`, `dart`, and `ts`); Rust bindings expand inline via the `#[nativeview_hybrid_spec]` proc macro.
 3. **React Native Import (`cargo nv codegen import-rn`)** — Parses RN Fabric `*NativeComponent.{ts,js}` and TurboModule `Native*.{ts,js}` specs (TypeScript or Flow) into zero-JS Rust `nativeview-abi` props/event bindings, plus a std-only C++20 TurboModule host interface for TurboModules.
 4. **6-Target Component Export (`cargo nv codegen export`)** — Exports `#[nv_hybrid_view]` traits from a Rust `#[nativeview_hybrid_spec]` file into drop-in wrappers for React Native Fabric, Nitro UI, Web (Custom Element + React `.tsx`), SwiftUI, Jetpack Compose, and Flutter.
 
@@ -82,10 +82,10 @@ cargo nv codegen export src/spec.rs --target all --out generated/export
 cargo nv codegen export src/spec.rs --target rn,nitro-ui,web --out generated/export
 ```
 
-## Nitro-Style Hybrid FFI (`hybrid`)
+## Hybrid FFI (`hybrid`)
 
-Author custom native modules once in a Rust `src/spec.rs` module annotated with `#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "...")]` and `#[nv_hybrid_module]` / `#[nv_hybrid_view]`, compiling Rust bindings inline via proc-macro while generating type-safe binary FFI bindings across 6 languages (`rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`):
+Author custom native modules once in a Rust `src/spec.rs` module annotated with `#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "...")]` and `#[nv_hybrid_module]` / `#[nv_hybrid_view]`. Rust bindings expand inline via the proc macro, while `cargo nv codegen hybrid` generates matching binary FFI bindings for the 5 foreign targets (`cpp`, `swift`, `kotlin`, `dart`, `ts`):
 
-```bash title="Generate 6-language binary hybrid FFI bindings"
+```bash title="Generate 5-target foreign binary hybrid FFI bindings"
 cargo nv codegen hybrid packages/modules/my-audio/src/spec.rs --target all --out generated/hybrid
 ```

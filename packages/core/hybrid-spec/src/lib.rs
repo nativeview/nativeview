@@ -16,11 +16,11 @@
 //! ## Quick Start
 //!
 //! Parse a declarative `#[nativeview_hybrid_spec]` Rust source string into a validated
-//! [`HybridFileSpec`] and emit its Rust Direct-FFI bindings:
+//! [`HybridFileSpec`] and expand the Rust module body produced by the proc macro:
 //!
 //! ```rust
 //! use nativeview_hybrid_spec::{
-//!     generate_hybrid_rust, parse_hybrid_rust_spec,
+//!     generate_hybrid_rust_body, parse_hybrid_rust_spec,
 //! };
 //!
 //! let source = r#"
@@ -37,9 +37,8 @@
 //! assert_eq!(spec.stem_snake(), "echo");
 //! assert_eq!(spec.modules.len(), 1);
 //!
-//! let rust = generate_hybrid_rust(&spec).expect("emit rust bindings");
-//! assert_eq!(rust.relative_path, "echo_hybrid.generated.rs");
-//! assert!(rust.content.contains("EchoHybrid"));
+//! let body = generate_hybrid_rust_body(&spec).expect("expand rust bindings");
+//! assert!(body.contains("EchoHybrid"));
 //! ```
 //!
 //! ## Architecture & Key Modules
@@ -51,8 +50,8 @@
 //!   and standalone `.rs` spec files ([`parse_hybrid_rust_spec`], [`parse_hybrid_rust_spec_file`]).
 //! - [`model`]: Shared Direct-First ([`model::direct`]) and `#[batchable]` command-buffer
 //!   ([`model::batch`]) lowering consumed by Rust and all foreign-host emitters.
-//! - [`rust_emit`]: Rust bindings emitter ([`generate_hybrid_rust`],
-//!   [`generate_hybrid_rust_body`], [`wrap_rust_module`]).
+//! - [`rust_emit`]: Proc-macro Rust expansion engine ([`generate_hybrid_rust_body`],
+//!   [`generate_hybrid_rust_body_validated`], [`wrap_rust_module`]).
 //! - [`naming`] & [`writer`]: Cross-language identifier/casing helpers and [`CodeWriter`].
 //! - [`error`]: Span-preserving [`SpecError`] diagnostics.
 
@@ -75,8 +74,7 @@ pub use frontend::{
     parse_hybrid_rust_spec_file, source_has_hybrid_spec_attr,
 };
 pub use rust_emit::{
-    GeneratedRust, generate_hybrid_rust, generate_hybrid_rust_body,
-    generate_hybrid_rust_body_validated, wrap_rust_module,
+    generate_hybrid_rust_body, generate_hybrid_rust_body_validated, wrap_rust_module,
 };
 pub use schema::{
     DefaultLiteral, HybridAliasSpec, HybridBinding, HybridConstSpec, HybridDefaultValue,

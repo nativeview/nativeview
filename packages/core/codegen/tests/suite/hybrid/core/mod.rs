@@ -1,5 +1,5 @@
 //! Deep unit, validation, determinism, and real-compiler verification tests for NV's
-//! Nitro-inspired Rust-first 6-target Hybrid FFI code generator.
+//! Rust-first Hybrid FFI code generator (5 foreign targets + Rust via `#[nativeview_hybrid_spec]`).
 
 use crate::common;
 

@@ -46,11 +46,13 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert_eq!(parse_hybrid_targets("all").unwrap(), HybridTarget::ALL);
     assert_eq!(parse_hybrid_targets(" ALL ").unwrap(), HybridTarget::ALL);
     assert_eq!(
-        parse_hybrid_targets("rust,cpp,swift,kotlin,dart,ts").unwrap(),
+        parse_hybrid_targets("cpp,swift,kotlin,dart,ts").unwrap(),
         HybridTarget::ALL
     );
+    assert!(parse_hybrid_targets("rust").is_err());
+    assert!(parse_hybrid_targets("rs").is_err());
     assert!(parse_hybrid_targets("unknown-target").is_err());
-    assert!(parse_hybrid_targets("rust,").is_err());
+    assert!(parse_hybrid_targets("cpp,").is_err());
 
     let tmp = std::env::temp_dir().join(format!(
         "nv_cli_codegen_e2e_{}",
@@ -302,8 +304,8 @@ pub mod ffi {
     .unwrap();
     let hybrid_out = tmp.join("hybrid_out");
     let summary = run_codegen_hybrid(&spec_file, "all", &hybrid_out).expect("hybrid gen");
-    assert_eq!(summary.len(), 6);
-    assert!(hybrid_out.join("rust/greeter_hybrid.generated.rs").exists());
+    assert_eq!(summary.len(), 5);
+    assert!(!hybrid_out.join("rust").exists());
     assert!(hybrid_out.join("cpp/GreeterHybridAbi.generated.h").exists());
     assert!(hybrid_out.join("cpp/GreeterHybridSpec.generated.hpp").exists());
     assert!(hybrid_out.join("cpp/GreeterHybridWire.generated.h").exists());

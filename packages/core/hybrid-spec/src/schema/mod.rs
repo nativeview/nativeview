@@ -101,11 +101,12 @@ pub fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
     InterfaceId(NV_HYBRID_INTERFACE_ID_BASE | folded)
 }
 
-/// Target languages emitted by the Hybrid FFI generator.
+/// Foreign target languages emitted by the Hybrid FFI code generator.
+///
+/// Rust bindings are not a file-emitting codegen target: `#[nativeview_hybrid_spec]` expands
+/// `src/spec.rs` in place via [`crate::rust_emit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HybridTarget {
-    /// Rust bindings (`<stem>_hybrid.generated.rs`).
-    Rust,
     /// C11 / C++20 headers and stubs.
     Cpp,
     /// Swift 6 C-interop bindings.
@@ -159,9 +160,8 @@ impl HybridImpl {
 }
 
 impl HybridTarget {
-    /// All six supported Hybrid FFI target languages in canonical order.
+    /// All five supported foreign Hybrid FFI target languages in canonical order.
     pub const ALL: &'static [Self] = &[
-        Self::Rust,
         Self::Cpp,
         Self::Swift,
         Self::Kotlin,
@@ -169,10 +169,9 @@ impl HybridTarget {
         Self::TypeScript,
     ];
 
-    /// Output subdirectory name for this target (`"rust"`, `"cpp"`, `"swift"`, `"kotlin"`, `"dart"`, `"ts"`).
+    /// Output subdirectory name for this target (`"cpp"`, `"swift"`, `"kotlin"`, `"dart"`, `"ts"`).
     pub const fn dir_name(self) -> &'static str {
         match self {
-            Self::Rust => "rust",
             Self::Cpp => "cpp",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
@@ -181,12 +180,10 @@ impl HybridTarget {
         }
     }
 
-    /// Parses a target name or common alias (case-insensitive, e.g. `"rs"`, `"c++"`, `"kt"`, `"ts"`).
+    /// Parses a target name or common alias (case-insensitive, e.g. `"c++"`, `"kt"`, `"ts"`).
     pub fn from_name(raw: &str) -> Option<Self> {
         let s = raw.trim();
-        if s.eq_ignore_ascii_case("rust") || s.eq_ignore_ascii_case("rs") {
-            Some(Self::Rust)
-        } else if s.eq_ignore_ascii_case("cpp")
+        if s.eq_ignore_ascii_case("cpp")
             || s.eq_ignore_ascii_case("c++")
             || s.eq_ignore_ascii_case("c")
             || s.eq_ignore_ascii_case("cxx")
