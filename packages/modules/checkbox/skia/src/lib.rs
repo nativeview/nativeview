@@ -51,7 +51,7 @@ impl SkiaTableSystem for CheckboxSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        TableSet::of([Visual::slot(), Interaction::slot(), Layout::slot()])
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

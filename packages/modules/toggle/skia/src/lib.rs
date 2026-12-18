@@ -16,25 +16,10 @@
 #![warn(missing_docs)]
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, Layout, Visual, has_visual_children};
 use nativeview_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
-
-#[inline]
-fn scale_alpha(c: Rgba, factor: f32) -> Rgba {
-    let a = (f32::from(c.a()) * factor.clamp(0.0, 1.0)).round() as u8;
-    Rgba::new(c.r(), c.g(), c.b(), a)
-}
-
-#[inline]
-fn positive_points(len: Length) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        0.0
-    }
-}
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Toggle`] (`nv.toggle`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
@@ -58,7 +43,7 @@ impl SkiaTableSystem for ToggleSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        TableSet::of([Visual::slot(), Interaction::slot(), Layout::slot()])
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -85,10 +70,10 @@ impl SkiaTableSystem for ToggleSkiaSystem {
             .try_row::<Layout>(node)
             .map_or((0.0, 0.0, 0.0, 0.0), |l| {
                 (
-                    positive_points(l.padding_left()),
-                    positive_points(l.padding_right()),
-                    positive_points(l.padding_top()),
-                    positive_points(l.padding_bottom()),
+                    l.padding_left().positive_points_or(0.0),
+                    l.padding_right().positive_points_or(0.0),
+                    l.padding_top().positive_points_or(0.0),
+                    l.padding_bottom().positive_points_or(0.0),
                 )
             });
         let ix = pl + bw;
@@ -130,7 +115,7 @@ impl SkiaTableSystem for ToggleSkiaSystem {
         } else {
             Rgba::new(142, 142, 147, 96)
         };
-        let track_rgba = scale_alpha(track_base, disabled_alpha);
+        let track_rgba = track_base.scale_alpha(disabled_alpha);
 
         let canvas = target.canvas();
         let mut paint = Paint::default();

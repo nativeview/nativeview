@@ -38,7 +38,7 @@ use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::tables::paint_watched_slots;
 
 use self::render::{render_chart_surface, CachedChartSurface, ChartRenderParams, MAX_CHART_EDGE};
 
@@ -270,7 +270,7 @@ impl CompositorTableSystem for ChartsTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 }
 

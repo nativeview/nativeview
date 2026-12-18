@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 use crate::id::ResourceId;
 pub(crate) mod ingress;
 mod intern;
+pub(crate) mod option_list;
 mod wire;
 
 pub use ingress::{words_as_le_bytes, FlatResource};

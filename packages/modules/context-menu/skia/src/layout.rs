@@ -1,336 +1,70 @@
-//! Menu tree representation and vertical row flattening for `nativeview-context-menu-skia`.
+//! Vertical row layout of a menu panel for `nativeview-context-menu-skia`.
 
-use nativeview_context_menu::{
-    ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, CONTEXT_MENU_MAX_DEPTH,
-    MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
-};
+use nativeview_context_menu::MenuRowKind;
+use nativeview_context_menu::policy::{menu_item_height, menu_separator_height};
 
-/// Owned menu tree node inside an active Skia popup.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkiaMenuItem {
-    /// Invocable action.
-    Action {
-        /// Action ID.
-        id: u32,
-        /// Primary label.
-        title: String,
-        /// Optional subtitle.
-        subtitle: Option<String>,
-        /// Attributes bitflags.
-        attributes: MenuActionAttributes,
-        /// Checkmark state.
-        state: MenuItemState,
-    },
-    /// Submenu or inline section.
-    Submenu {
-        /// Submenu ID.
-        id: u32,
-        /// Submenu title.
-        title: String,
-        /// Options bitflags.
-        options: MenuSubmenuOptions,
-        /// Child entries.
-        children: Vec<SkiaMenuItem>,
-    },
-    /// Visual separator.
-    Separator,
-    /// Unresolved deferred placeholder.
-    Deferred {
-        /// Deferred placeholder ID.
-        deferred_id: u32,
-    },
-}
+/// Height of the popup title header row.
+const TITLE_HEADER_HEIGHT: f32 = 26.0;
+/// Height of an inline section header row.
+const SECTION_HEADER_HEIGHT: f32 = 24.0;
+/// Extra height of an action row with a subtitle line.
+const SUBTITLE_EXTRA_HEIGHT: f32 = 14.0;
 
-/// Flattened row laid out vertically inside the active popup panel.
+/// Flattened row laid out vertically inside a popup panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkiaMenuRow {
-    /// Vertical offset in popup-local logical px.
+    /// Vertical offset in panel-local logical px.
     pub y: f32,
     /// Row height in logical px.
     pub height: f32,
     /// Row payload.
-    pub kind: SkiaMenuRowKind,
+    pub kind: MenuRowKind,
 }
 
-/// Kind of laid-out popup row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkiaMenuRowKind {
-    /// Non-interactive title / inline section header.
-    Header(String),
-    /// Interactive back button when inside a nested submenu.
-    Back,
-    /// Visual separator line.
-    Separator,
-    /// Action leaf.
-    Action {
-        /// Action ID.
-        id: u32,
-        /// Title.
-        title: String,
-        /// Optional subtitle.
-        subtitle: Option<String>,
-        /// Attributes.
-        attributes: MenuActionAttributes,
-        /// Check state.
-        state: MenuItemState,
-    },
-    /// Nested submenu trigger.
-    Submenu {
-        /// Submenu ID.
-        id: u32,
-        /// Submenu title.
-        title: String,
-        /// Destructive submenu flag.
-        destructive: bool,
-    },
-    /// Pending deferred loading row.
-    Deferred {
-        /// Deferred ID.
-        deferred_id: u32,
-    },
+/// Rows of a laid-out panel plus the content extent its width and height derive from.
+#[derive(Debug, Default)]
+pub(crate) struct PanelLayout {
+    pub rows: Vec<SkiaMenuRow>,
+    /// Bottom of the last row (panel-local logical px, before bottom padding).
+    pub bottom: f32,
+    /// Longest label in characters (at least the caller's minimum).
+    pub max_chars: usize,
 }
 
-impl SkiaMenuRowKind {
-    /// Returns `true` when this row can be focused or clicked.
-    #[inline]
-    pub const fn is_interactive(&self) -> bool {
-        match self {
-            Self::Action { attributes, .. } => !attributes.is_disabled(),
-            Self::Submenu { .. } | Self::Back => true,
-            Self::Header(_) | Self::Separator | Self::Deferred { .. } => false,
+/// Stacks `kinds` downwards from `top`. A leading `Header` is the popup title when `titled`.
+pub(crate) fn layout_rows(kinds: Vec<MenuRowKind>, top: f32, titled: bool, min_chars: usize) -> PanelLayout {
+    let item_h = menu_item_height();
+    let mut y = top;
+    let mut max_chars = min_chars;
+    let mut rows = Vec::with_capacity(kinds.len());
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let height = match &kind {
+            MenuRowKind::Separator => menu_separator_height(),
+            MenuRowKind::Header(_) if titled && i == 0 => TITLE_HEADER_HEIGHT,
+            MenuRowKind::Header(_) => SECTION_HEADER_HEIGHT,
+            MenuRowKind::Action { subtitle: Some(_), .. } => item_h + SUBTITLE_EXTRA_HEIGHT,
+            _ => item_h,
+        };
+        if let Some(title) = kind.title() {
+            max_chars = max_chars.max(title.chars().count());
         }
+        rows.push(SkiaMenuRow { y, height, kind });
+        y += height;
     }
+    PanelLayout { rows, bottom: y, max_chars }
 }
 
-pub(crate) fn active_level<'a>(root: &'a [SkiaMenuItem], path: &[u32]) -> &'a [SkiaMenuItem] {
-    let mut cur = root;
-    for &sub_id in path {
-        if let Some(next) = find_sub(cur, sub_id) {
-            cur = next;
-        } else {
-            break;
-        }
+/// Index of the row of `rows` (laid out from `(origin_x, origin_y)` in a `width` x `height`
+/// panel) under surface point `(x, y)`.
+pub(crate) fn hit_row(
+    rows: &[SkiaMenuRow],
+    (origin_x, origin_y, width, height): (f32, f32, f32, f32),
+    x: f32,
+    y: f32,
+) -> Option<usize> {
+    if x < origin_x || x > origin_x + width || y < origin_y || y > origin_y + height {
+        return None;
     }
-    cur
-}
-
-fn find_sub(items: &[SkiaMenuItem], target_id: u32) -> Option<&[SkiaMenuItem]> {
-    for item in items {
-        if let SkiaMenuItem::Submenu {
-            id,
-            options,
-            children,
-            ..
-        } = item
-        {
-            if *id == target_id {
-                return Some(children);
-            }
-            if options.is_display_inline()
-                && let Some(found) = find_sub(children, target_id)
-            {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-pub(crate) fn flatten_skia_level(
-    items: &[SkiaMenuItem],
-    out: &mut Vec<SkiaMenuRow>,
-    y: &mut f32,
-    item_h: f32,
-    sep_h: f32,
-    max_chars: &mut usize,
-) {
-    for item in items {
-        match item {
-            SkiaMenuItem::Action {
-                id,
-                title,
-                subtitle,
-                attributes,
-                state,
-            } => {
-                if attributes.is_hidden() {
-                    continue;
-                }
-                *max_chars = (*max_chars).max(title.chars().count());
-                let h = if subtitle.is_some() {
-                    item_h + 14.0
-                } else {
-                    item_h
-                };
-                out.push(SkiaMenuRow {
-                    y: *y,
-                    height: h,
-                    kind: SkiaMenuRowKind::Action {
-                        id: *id,
-                        title: title.clone(),
-                        subtitle: subtitle.clone(),
-                        attributes: *attributes,
-                        state: *state,
-                    },
-                });
-                *y += h;
-            }
-            SkiaMenuItem::Submenu {
-                id,
-                title,
-                options,
-                children,
-            } => {
-                if options.is_display_inline() {
-                    if !out.is_empty()
-                        && !matches!(
-                            out.last(),
-                            Some(SkiaMenuRow {
-                                kind: SkiaMenuRowKind::Separator,
-                                ..
-                            })
-                        )
-                    {
-                        out.push(SkiaMenuRow {
-                            y: *y,
-                            height: sep_h,
-                            kind: SkiaMenuRowKind::Separator,
-                        });
-                        *y += sep_h;
-                    }
-                    if !title.is_empty() {
-                        *max_chars = (*max_chars).max(title.chars().count());
-                        out.push(SkiaMenuRow {
-                            y: *y,
-                            height: 24.0,
-                            kind: SkiaMenuRowKind::Header(title.clone()),
-                        });
-                        *y += 24.0;
-                    }
-                    flatten_skia_level(children, out, y, item_h, sep_h, max_chars);
-                    if !out.is_empty() {
-                        out.push(SkiaMenuRow {
-                            y: *y,
-                            height: sep_h,
-                            kind: SkiaMenuRowKind::Separator,
-                        });
-                        *y += sep_h;
-                    }
-                } else {
-                    *max_chars = (*max_chars).max(title.chars().count());
-                    out.push(SkiaMenuRow {
-                        y: *y,
-                        height: item_h,
-                        kind: SkiaMenuRowKind::Submenu {
-                            id: *id,
-                            title: title.clone(),
-                            destructive: options.is_destructive(),
-                        },
-                    });
-                    *y += item_h;
-                }
-            }
-            SkiaMenuItem::Separator => {
-                if !out.is_empty()
-                    && !matches!(
-                        out.last(),
-                        Some(SkiaMenuRow {
-                            kind: SkiaMenuRowKind::Separator,
-                            ..
-                        })
-                    )
-                {
-                    out.push(SkiaMenuRow {
-                        y: *y,
-                        height: sep_h,
-                        kind: SkiaMenuRowKind::Separator,
-                    });
-                    *y += sep_h;
-                }
-            }
-            SkiaMenuItem::Deferred { deferred_id } => {
-                out.push(SkiaMenuRow {
-                    y: *y,
-                    height: item_h,
-                    kind: SkiaMenuRowKind::Deferred {
-                        deferred_id: *deferred_id,
-                    },
-                });
-                *y += item_h;
-            }
-        }
-    }
-}
-
-pub(crate) fn build_items(
-    view: ContextMenuItemsView<'_>,
-    deferred: Option<ContextMenuDeferredView<'_>>,
-    pending: &mut Vec<u32>,
-    visited_deferred: &mut Vec<u32>,
-    depth: usize,
-) -> Vec<SkiaMenuItem> {
-    if depth > CONTEXT_MENU_MAX_DEPTH {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(view.len());
-    for elem in view.iter() {
-        match elem {
-            ContextMenuElementRef::Action {
-                id,
-                title,
-                subtitle,
-                attributes,
-                state,
-                ..
-            } => {
-                if !attributes.is_hidden() {
-                    out.push(SkiaMenuItem::Action {
-                        id,
-                        title: title.to_owned(),
-                        subtitle: subtitle.map(str::to_owned),
-                        attributes,
-                        state,
-                    });
-                }
-            }
-            ContextMenuElementRef::Submenu {
-                id,
-                title,
-                options,
-                children,
-                ..
-            } => {
-                let kids = build_items(children, deferred, pending, visited_deferred, depth + 1);
-                out.push(SkiaMenuItem::Submenu {
-                    id,
-                    title: title.to_owned(),
-                    options,
-                    children: kids,
-                });
-            }
-            ContextMenuElementRef::Separator => out.push(SkiaMenuItem::Separator),
-            ContextMenuElementRef::Deferred { deferred_id } => {
-                if visited_deferred.contains(&deferred_id) {
-                    continue;
-                }
-                if let Some(resolved) = deferred.and_then(|d| d.find(deferred_id)) {
-                    visited_deferred.push(deferred_id);
-                    out.extend(build_items(
-                        resolved,
-                        deferred,
-                        pending,
-                        visited_deferred,
-                        depth + 1,
-                    ));
-                    visited_deferred.pop();
-                } else {
-                    if !pending.contains(&deferred_id) {
-                        pending.push(deferred_id);
-                    }
-                    out.push(SkiaMenuItem::Deferred { deferred_id });
-                }
-            }
-        }
-    }
-    out
+    let ly = y - origin_y;
+    rows.iter().position(|r| ly >= r.y && ly < r.y + r.height)
 }

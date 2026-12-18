@@ -19,10 +19,8 @@
 
 #![warn(missing_docs)]
 
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_backend_web::{
@@ -31,8 +29,8 @@ use nativeview_backend_web::{
 use nativeview_select::{Select, SelectRef, read_select_options};
 #[cfg(target_arch = "wasm32")]
 use nativeview_select::{SelectEvent, SelectEventBufExt};
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Accessibility, ControlCoreAttrs, Interaction, has_visual_children};
 
 /// Static `@layer nv-base` class name for standalone `<select>`.
 pub const SELECT_BASE_CLASS: &str = "nv-select";
@@ -55,32 +53,6 @@ struct CommittedSelectState {
     dom_selected_index: i32,
     has_placeholder: bool,
     option_count: usize,
-}
-
-/// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
-struct CoreSelectAttrs {
-    role: bool,
-    disabled: bool,
-    effective_disabled: bool,
-    label: bool,
-}
-
-impl CoreSelectAttrs {
-    #[inline]
-    fn resolve(store: &NodeStore, node: NodeId, row_disabled: bool) -> Self {
-        let a11y = (node != NodeId::ROOT)
-            .then(|| store.try_row::<Accessibility>(node))
-            .flatten();
-        let core_disabled = store
-            .try_row::<Interaction>(node)
-            .is_some_and(|i| i.disabled());
-        Self {
-            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
-            disabled: core_disabled,
-            effective_disabled: row_disabled || core_disabled,
-            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
-        }
-    }
 }
 
 /// Maps a browser `HTMLSelectElement.selectedIndex` back into a Rust option index for
@@ -188,7 +160,7 @@ fn sync_select_idl_props(el: &web_sys::Element, dom_selected_index: i32, disable
 /// [`WebTableSystem`] plugin for [`Select`] (`nv.select`).
 #[derive(Debug, Default, Clone)]
 pub struct SelectWebSystem {
-    committed_states: Arc<Mutex<HashMap<NodeId, CommittedSelectState>>>,
+    committed_states: SharedNodeSlotTable<CommittedSelectState>,
 }
 
 impl SelectWebSystem {
@@ -202,28 +174,13 @@ impl SelectWebSystem {
     /// `change` listener attachment and controlled drift snapback.
     #[inline]
     pub fn active_select_count(&self) -> usize {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_states.len()
     }
 
     /// Returns the last Rust-committed DOM `selectedIndex` for standalone `<select>` `node`.
     #[inline]
     pub fn committed_dom_index(&self, node: NodeId) -> Option<i32> {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&node)
-            .map(|s| s.dom_selected_index)
-    }
-
-    fn record_committed_state(&self, node: NodeId, state: CommittedSelectState) -> bool {
-        let mut map = self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        map.insert(node, state).is_none()
+        self.committed_states.get_with(node, |s| s.dom_selected_index)
     }
 }
 
@@ -269,7 +226,7 @@ impl WebTableSystem for SelectWebSystem {
         let Some(row) = store.try_row::<Select>(node) else {
             return;
         };
-        let core = CoreSelectAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         let is_select = tag.eq_ignore_ascii_case("select");
 
         if is_select {
@@ -344,17 +301,14 @@ impl WebTableSystem for SelectWebSystem {
             return;
         };
         let disabled = row.disabled();
-        let core = CoreSelectAttrs::resolve(store, node, disabled);
+        let core = ControlCoreAttrs::resolve(store, node, disabled);
         let is_select = ctx.resolved_tag(store, node).eq_ignore_ascii_case("select");
 
         let committed = is_select.then(|| resolve_select_state(store, &row).0);
         let is_new_select = match committed {
-            Some(st) => self.record_committed_state(node, st),
+            Some(st) => self.committed_states.insert(node, st),
             None => {
-                self.committed_states
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&node);
+                self.committed_states.remove(node);
                 false
             }
         };
@@ -418,26 +372,16 @@ impl WebTableSystem for SelectWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_states.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_states.clear();
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
+        let has_active = !self.committed_states.is_empty();
         if !has_active {
             ctx.detach();
             return;
@@ -448,7 +392,7 @@ impl WebTableSystem for SelectWebSystem {
 
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
-        let committed = Arc::clone(&self.committed_states);
+        let committed = self.committed_states.clone();
         ctx.on_root("change", false, move |ev| {
             let Some((sel, chain)) =
                 nativeview_backend_web::node_element_target::<web_sys::HtmlSelectElement>(&ev, &r)
@@ -456,14 +400,13 @@ impl WebTableSystem for SelectWebSystem {
                 return;
             };
             let target_id = chain[0].0;
-            if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
+            if committed.lock().get(target_id).is_none() {
                 return;
             }
             let snap_to_committed = |sel: &web_sys::HtmlSelectElement| {
                 if let Some(expected) = committed
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
+                    .get(target_id)
                     .copied()
                     && sel.selected_index() != expected.dom_selected_index
                 {
@@ -476,8 +419,7 @@ impl WebTableSystem for SelectWebSystem {
             }
             let Some(state) = committed
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
+                .get(target_id)
                 .copied()
             else {
                 return;
@@ -502,18 +444,15 @@ impl WebTableSystem for SelectWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if !should_sync_retagged_select(store, node, tag) {
-            self.committed_states
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&node);
+            self.committed_states.remove(node);
             return;
         }
         if let Some(row) = store.try_row::<Select>(node) {
             let mut html = String::new();
             let st = write_options_html(store, &row, &mut html);
-            self.record_committed_state(node, st);
+            self.committed_states.insert(node, st);
             el.set_inner_html(&html);
-            let disabled = CoreSelectAttrs::resolve(store, node, row.disabled()).effective_disabled;
+            let disabled = ControlCoreAttrs::resolve(store, node, row.disabled()).effective_disabled;
             sync_select_idl_props(el, st.dom_selected_index, disabled);
         }
     }

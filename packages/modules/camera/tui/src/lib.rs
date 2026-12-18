@@ -28,7 +28,7 @@ use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEn
 use nativeview_media_fit::compute_placement;
 use nativeview_resources::external_frame::{extract_transformed_rgba8, with_decoded_cpu_frame};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::tables::paint_watched_slots;
 
 const CAM_BG_DARK: ColorRgba = ColorRgba::rgb(16, 20, 28);
 const CAM_BG_LIGHT: ColorRgba = ColorRgba::rgb(236, 241, 248);
@@ -194,7 +194,7 @@ impl CompositorTableSystem for CameraTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 }
 

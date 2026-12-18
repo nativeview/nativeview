@@ -39,7 +39,7 @@ use nativeview_layout::{
     replaced_intrinsic_size, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::tables::paint_watched_slots;
 
 use self::resample::{compose_fitted_rgba, ImageResampleCache, ResampleKey, MAX_TUI_IMAGE_EDGE};
 
@@ -148,7 +148,7 @@ impl CompositorTableSystem for ImageTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 }
 

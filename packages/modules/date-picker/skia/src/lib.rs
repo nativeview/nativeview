@@ -17,33 +17,19 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
 use nativeview_date_picker::policy::{
     date_picker_bg_color, date_picker_border_color, date_picker_corner_radius,
     date_picker_disabled_alpha, date_picker_icon_size, date_picker_padding_x,
     date_picker_placeholder_color, date_picker_text_color,
 };
 use nativeview_date_picker::{DatePicker, clamp_date, format_iso_date};
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
-
-#[inline]
-fn resolve_pad(len: Length, fallback: f32) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        fallback
-    }
-}
-
-#[inline]
-fn to_sk_color(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
-}
 
 /// Paints a crisp vector calendar glyph centered at `(cx, cy)` with size `sz`.
 fn draw_calendar_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, color: Rgba) {
@@ -60,7 +46,7 @@ fn draw_calendar_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, co
         .set_style(PaintStyle::Stroke)
         .set_stroke_width(stroke_w)
         .set_stroke_cap(PaintCap::Round)
-        .set_color(to_sk_color(color));
+        .set_color(to_skia_color(color));
 
     // Outer calendar body rectangle.
     let body = RRect::new_rect_xy(Rect::from_xywh(left, top, sz, body_h), r, r);
@@ -197,7 +183,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
         if !has_explicit_bg {
             let bg = default_bg;
             if bg.a() > 0 {
-                paint.set_style(PaintStyle::Fill).set_color(to_sk_color(bg));
+                paint.set_style(PaintStyle::Fill).set_color(to_skia_color(bg));
                 let rrect = RRect::new_rect_xy(Rect::from_xywh(0.0, 0.0, w, h), radius, radius);
                 canvas.draw_rrect(rrect, &paint);
             }
@@ -213,7 +199,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
             paint
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(bw)
-                .set_color(to_sk_color(border_color));
+                .set_color(to_skia_color(border_color));
             let stroke_rrect = RRect::new_rect_xy(
                 Rect::from_xywh(half, half, inner_w, inner_h),
                 inner_r,
@@ -227,8 +213,8 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
             .try_row::<Layout>(node)
             .map_or((default_pad_x, default_pad_x), |l| {
                 (
-                    resolve_pad(l.padding_left(), default_pad_x),
-                    resolve_pad(l.padding_right(), default_pad_x),
+                    l.padding_left().positive_points_or(default_pad_x),
+                    l.padding_right().positive_points_or(default_pad_x),
                 )
             });
 

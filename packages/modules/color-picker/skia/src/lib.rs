@@ -16,7 +16,7 @@
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
 use nativeview_color_picker::policy::{
     color_picker_border_color, color_picker_border_width, color_picker_checker_dark_color,
     color_picker_checker_light_color, color_picker_checker_size, color_picker_corner_radius,
@@ -35,11 +35,6 @@ use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
 /// Minimum node width in logical px required to paint the inline hex readout alongside the swatch.
 pub const HEX_LABEL_MIN_WIDTH_PX: f32 = 100.0;
-
-#[inline]
-fn to_sk_color(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
-}
 
 /// Maximum number of checkerboard tiles drawn per swatch to avoid pathological CPU loops on
 /// huge surfaces.
@@ -68,10 +63,10 @@ fn draw_checkerboard(
     let clip = RRect::new_rect_xy(rect, radius, radius);
     canvas.clip_rrect(clip, ClipOp::Intersect, true);
 
-    paint.set_color(to_sk_color(light));
+    paint.set_color(to_skia_color(light));
     canvas.draw_rect(rect, &paint);
 
-    paint.set_color(to_sk_color(dark));
+    paint.set_color(to_skia_color(dark));
     let cols = ((w / tile).ceil() as i32).max(0);
     let rows = ((h / tile).ceil() as i32).max(0);
     for r in 0..rows {
@@ -236,7 +231,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
         if !has_explicit_bg {
             let surf = color_picker_surface_color(is_dark);
             if surf.a() > 0 {
-                paint.set_style(PaintStyle::Fill).set_color(to_sk_color(surf));
+                paint.set_style(PaintStyle::Fill).set_color(to_skia_color(surf));
                 let rrect = RRect::new_rect_xy(Rect::from_xywh(0.0, 0.0, w, h), radius, radius);
                 canvas.draw_rrect(rrect, &paint);
             }
@@ -255,7 +250,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
             paint
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(bw)
-                .set_color(to_sk_color(border_color));
+                .set_color(to_skia_color(border_color));
             let stroke_rrect = RRect::new_rect_xy(
                 Rect::from_xywh(half, half, (w - bw).max(0.0), (h - bw).max(0.0)),
                 inner_r,
@@ -298,7 +293,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
                 );
             }
             if value.a() > 0 {
-                paint.set_style(PaintStyle::Fill).set_color(to_sk_color(value));
+                paint.set_style(PaintStyle::Fill).set_color(to_skia_color(value));
                 let rrect = RRect::new_rect_xy(swatch_rect, swatch_r, swatch_r);
                 canvas.draw_rrect(rrect, &paint);
             }
@@ -307,7 +302,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
             paint
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(1.0)
-                .set_color(to_sk_color(inner_border));
+                .set_color(to_skia_color(inner_border));
             let inset_rect = Rect::from_xywh(
                 swatch_rect.left + 0.5,
                 swatch_rect.top + 0.5,

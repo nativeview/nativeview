@@ -5,7 +5,8 @@ use nativeview_context_menu::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
-use crate::{ContextMenuSkiaSystem, SkiaMenuRowKind};
+use crate::ContextMenuSkiaSystem;
+use nativeview_context_menu::MenuRowKind;
 
 #[test]
 fn skia_popup_keyboard_pointer_submenu_and_deferred_resolution() {
@@ -76,7 +77,7 @@ fn skia_popup_keyboard_pointer_submenu_and_deferred_resolution() {
     }
     nativeview_backend_skia::SkiaTableSystem::prepare_batch(&sys, &store, &[node], &[]);
     let popup = sys.active_popup().expect("popup still open");
-    assert!(popup.rows.iter().any(|r| matches!(r.kind, SkiaMenuRowKind::Action { id: 43, .. })));
+    assert!(popup.rows.iter().any(|r| matches!(r.kind, MenuRowKind::Action { id: 43, .. })));
 
     // Enter on "Pin" emits Action(1) and keeps menu presented.
     let mut ev2 = EventBatchBuf::new();

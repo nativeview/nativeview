@@ -16,7 +16,7 @@
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
 use nativeview_stepper::policy::{
     stepper_border_color, stepper_border_width, stepper_corner_radius, stepper_disabled_alpha,
     stepper_divider_color, stepper_glyph_color, stepper_surface_color,
@@ -33,11 +33,6 @@ use nativeview_tables::tables::{
 use skia_safe::{Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 pub use nativeview_stepper::StepperPart;
-
-#[inline]
-fn to_sk_color(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
-}
 
 /// Hit-tests a node-local horizontal coordinate `local_x` inside a stepper of `width` pixels,
 /// returning the enabled [`StepperPart`] (`Decrement` on leading half, `Increment` on trailing
@@ -233,7 +228,7 @@ impl SkiaTableSystem for StepperSkiaSystem {
         if !has_explicit_bg && surface.a() > 0 {
             paint
                 .set_style(PaintStyle::Fill)
-                .set_color(to_sk_color(surface));
+                .set_color(to_skia_color(surface));
             let rrect = RRect::new_rect_xy(Rect::from_xywh(0.0, 0.0, w, h), radius, radius);
             canvas.draw_rrect(rrect, &paint);
         }
@@ -246,7 +241,7 @@ impl SkiaTableSystem for StepperSkiaSystem {
             paint
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(bw)
-                .set_color(to_sk_color(border));
+                .set_color(to_skia_color(border));
             let stroke_rrect = RRect::new_rect_xy(
                 Rect::from_xywh(half, half, (w - bw).max(0.0), (h - bw).max(0.0)),
                 inner_r,
@@ -263,7 +258,7 @@ impl SkiaTableSystem for StepperSkiaSystem {
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(bw)
                 .set_stroke_cap(PaintCap::Butt)
-                .set_color(to_sk_color(divider));
+                .set_color(to_skia_color(divider));
             canvas.draw_line((mid_x, div_inset), (mid_x, h - div_inset), &paint);
         }
 
@@ -295,14 +290,14 @@ impl SkiaTableSystem for StepperSkiaSystem {
         // Decrement (−) glyph.
         let dec_color = dim_for_half(base_glyph, dec_enabled);
         if dec_color.a() > 0 {
-            paint.set_color(to_sk_color(dec_color));
+            paint.set_color(to_skia_color(dec_color));
             canvas.draw_line((dec_cx - arm, cy), (dec_cx + arm, cy), &paint);
         }
 
         // Increment (+) glyph.
         let inc_color = dim_for_half(base_glyph, inc_enabled);
         if inc_color.a() > 0 {
-            paint.set_color(to_sk_color(inc_color));
+            paint.set_color(to_skia_color(inc_color));
             canvas.draw_line((inc_cx - arm, cy), (inc_cx + arm, cy), &paint);
             canvas.draw_line((inc_cx, cy - arm), (inc_cx, cy + arm), &paint);
         }

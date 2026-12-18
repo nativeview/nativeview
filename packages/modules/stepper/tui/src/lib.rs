@@ -30,42 +30,12 @@ use nativeview_stepper::policy::{
     stepper_accent_color, stepper_glyph_color, stepper_surface_color,
 };
 use nativeview_stepper::{can_decrement, can_increment, Stepper};
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, StackStr, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
 
 pub use nativeview_stepper::StepperPart;
 
-/// Fixed-capacity stack buffer for zero-allocation numeric formatting.
-struct StackStr {
-    buf: [u8; 24],
-    len: usize,
-}
-
-impl StackStr {
-    const fn new() -> Self {
-        Self {
-            buf: [0; 24],
-            len: 0,
-        }
-    }
-
-    fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
-    }
-}
-
-impl std::fmt::Write for StackStr {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let bytes = s.as_bytes();
-        let avail = self.buf.len().saturating_sub(self.len);
-        let take = bytes.len().min(avail);
-        self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
-        self.len += take;
-        Ok(())
-    }
-}
-
-fn format_stepper_value(value: f32) -> StackStr {
+fn format_stepper_value(value: f32) -> StackStr<24> {
     let mut out = StackStr::new();
     if !value.is_finite() {
         let _ = out.write_str("0");
@@ -76,12 +46,8 @@ fn format_stepper_value(value: f32) -> StackStr {
         let _ = write!(&mut out, "{}", rounded as i64);
     } else {
         let _ = write!(&mut out, "{value:.2}");
-        while out.len > 1 && out.buf[out.len - 1] == b'0' {
-            out.len -= 1;
-        }
-        if out.len > 1 && out.buf[out.len - 1] == b'.' {
-            out.len -= 1;
-        }
+        let trimmed = out.as_str().trim_end_matches('0').trim_end_matches('.').len().max(1);
+        out.truncate(trimmed);
     }
     out
 }

@@ -30,10 +30,11 @@ use nativeview_context_menu::{
     ContextMenu, read_context_menu_deferred, read_context_menu_spec,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::semantics::is_subtree_disabled;
 use nativeview_tables::tables::{Accessibility, Interaction};
 
 pub use menu::{
-    CachedMenuItem, CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level,
+    CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level,
     render_menu_html,
 };
 pub use panel::PanelHit;
@@ -48,19 +49,6 @@ struct CoreAttrs {
     has_explicit_label: bool,
 }
 
-fn is_subtree_disabled(store: &NodeStore, node: NodeId) -> bool {
-    let mut cur = Some(node);
-    while let Some(n) = cur {
-        if store
-            .try_row::<Interaction>(n)
-            .is_some_and(|i| i.disabled())
-        {
-            return true;
-        }
-        cur = store.parent(n);
-    }
-    false
-}
 
 impl CoreAttrs {
     #[inline]

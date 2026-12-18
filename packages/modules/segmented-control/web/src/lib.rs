@@ -23,10 +23,8 @@
 mod dom;
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_backend_web::{
@@ -35,9 +33,9 @@ use nativeview_backend_web::{
 use nativeview_segmented_control::{
     MAX_SEGMENTS, SegmentedControl, SegmentedControlRef, read_segmented_options,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, ResourceId, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, ResourceId, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Accessibility, Interaction, Layout, has_visual_children, is_node_rtl,
+    Accessibility, ControlCoreAttrs, Interaction, Layout, has_visual_children, is_node_rtl,
 };
 
 /// Static `@layer nv-base` class name for standalone segmented controls.
@@ -72,37 +70,6 @@ pub(crate) struct CommittedSegmentedState {
     pub(crate) active_tab_index: Option<i16>,
 }
 
-/// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
-pub(crate) struct CoreSegmentedAttrs {
-    pub(crate) role: bool,
-    pub(crate) disabled: bool,
-    pub(crate) effective_disabled: bool,
-    pub(crate) label: bool,
-    pub(crate) focusable: bool,
-    pub(crate) tab_index: Option<i16>,
-}
-
-impl CoreSegmentedAttrs {
-    #[inline]
-    pub(crate) fn resolve(store: &NodeStore, node: NodeId, row_disabled: bool) -> Self {
-        let a11y = (node != NodeId::ROOT)
-            .then(|| store.try_row::<Accessibility>(node))
-            .flatten();
-        let inter = store.try_row::<Interaction>(node);
-        let core_disabled = inter.as_ref().is_some_and(|i| i.disabled());
-        let focusable = inter.as_ref().is_none_or(|i| i.focusable());
-        let tab_index = inter.as_ref().and_then(|i| i.tab_index());
-        Self {
-            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
-            disabled: core_disabled,
-            effective_disabled: row_disabled || core_disabled,
-            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
-            focusable,
-            tab_index,
-        }
-    }
-}
-
 /// Computes the CSS active foreground color for `tint`, returning `None` for translucent tints
 /// (`alpha < 128`) so text falls back to adaptive `CanvasText` on both light and dark schemes.
 #[inline]
@@ -127,7 +94,7 @@ pub(crate) fn resolve_segmented_state(
     store: &NodeStore,
     node: NodeId,
     row: &SegmentedControlRef<'_>,
-    core: &CoreSegmentedAttrs,
+    core: &ControlCoreAttrs,
 ) -> CommittedSegmentedState {
     let opts = read_segmented_options(store, row.options());
     let segment_count = opts.map_or(0, |v| v.len().min(MAX_SEGMENTS));
@@ -224,7 +191,7 @@ pub fn resolve_clicked_segment_index(
 /// [`WebTableSystem`] plugin for [`SegmentedControl`] (`nv.segmented_control`).
 #[derive(Debug, Default, Clone)]
 pub struct SegmentedControlWebSystem {
-    committed_states: Arc<Mutex<HashMap<NodeId, CommittedSegmentedState>>>,
+    committed_states: SharedNodeSlotTable<CommittedSegmentedState>,
 }
 
 impl SegmentedControlWebSystem {
@@ -238,32 +205,13 @@ impl SegmentedControlWebSystem {
     /// root click/keydown listener attachment.
     #[inline]
     pub fn active_control_count(&self) -> usize {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_states.len()
     }
 
     /// Returns the last Rust-committed selected segment index for `node`.
     #[inline]
     pub fn committed_selected_index(&self, node: NodeId) -> Option<Option<usize>> {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&node)
-            .map(|s| s.selected_index)
-    }
-
-    fn record_committed_state(
-        &self,
-        node: NodeId,
-        state: CommittedSegmentedState,
-    ) -> Option<CommittedSegmentedState> {
-        let mut map = self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        map.insert(node, state)
+        self.committed_states.get_with(node, |s| s.selected_index)
     }
 }
 
@@ -296,7 +244,7 @@ impl WebTableSystem for SegmentedControlWebSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Accessibility::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        TableSet::of([Accessibility::slot(), Interaction::slot(), Layout::slot()])
     }
 
     #[inline]
@@ -315,7 +263,7 @@ impl WebTableSystem for SegmentedControlWebSystem {
         let Some(row) = store.try_row::<SegmentedControl>(node) else {
             return;
         };
-        let core = CoreSegmentedAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         if !core.role {
             write_attr("role", "radiogroup", out);
         }
@@ -339,7 +287,7 @@ impl WebTableSystem for SegmentedControlWebSystem {
         let Some(row) = store.try_row::<SegmentedControl>(node) else {
             return false;
         };
-        let core = CoreSegmentedAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         let state = resolve_segmented_state(store, node, &row, &core);
         write_segments_html(store, &row, state, out);
         true
@@ -398,18 +346,15 @@ impl WebTableSystem for SegmentedControlWebSystem {
             return;
         };
         let disabled = row.disabled();
-        let core = CoreSegmentedAttrs::resolve(store, node, disabled);
+        let core = ControlCoreAttrs::resolve(store, node, disabled);
         let is_standalone = ctx.resolved_tag(store, node).eq_ignore_ascii_case("div")
             && !has_visual_children(store, node);
 
         let committed = is_standalone.then(|| resolve_segmented_state(store, node, &row, &core));
         let prev_state = match committed {
-            Some(st) => self.record_committed_state(node, st),
+            Some(st) => self.committed_states.lock().insert(node, st),
             None => {
-                self.committed_states
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&node);
+                self.committed_states.remove(node);
                 None
             }
         };
@@ -489,17 +434,11 @@ impl WebTableSystem for SegmentedControlWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_states.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_states.clear();
     }
 
     #[cfg(target_arch = "wasm32")]

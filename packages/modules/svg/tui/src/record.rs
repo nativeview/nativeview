@@ -8,8 +8,8 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::unpremultiply_rgba_into;
 use nativeview_svg::{
-    view_box_transform, LayerEffect, SvgOpVisitor, SvgPictureView, SvgStreamOp,
-    GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, MAX_SVG_SCOPE_DEPTH,
+    view_box_transform, LayerEffect, PathGradients, SvgOpVisitor, SvgPictureView, SvgStreamOp,
+    MAX_SVG_DASH_PAIRS, MAX_SVG_SCOPE_DEPTH,
 };
 use tiny_skia::{
     BlendMode, FilterQuality, Mask, PathBuilder, Pixmap, PixmapPaint, Shader, Transform,
@@ -82,9 +82,7 @@ struct TinySkiaSvgVisitor {
     tint: Option<ColorRgba>,
     builder: PathBuilder,
     has_cmds: bool,
-    open_grad: Option<OpenGradient>,
-    fill_grad: Option<Shader<'static>>,
-    stroke_grad: Option<Shader<'static>>,
+    grads: PathGradients<OpenGradient>,
     dash_intervals: [f32; MAX_SVG_DASH_PAIRS * 2],
     dash_len: usize,
     dash_offset: f32,
@@ -103,24 +101,11 @@ impl TinySkiaSvgVisitor {
             tint,
             builder: PathBuilder::new(),
             has_cmds: false,
-            open_grad: None,
-            fill_grad: None,
-            stroke_grad: None,
+            grads: PathGradients::default(),
             dash_intervals: [0.0; MAX_SVG_DASH_PAIRS * 2],
             dash_len: 0,
             dash_offset: 0.0,
             has_current_color: false,
-        }
-    }
-
-    fn flush_open_gradient(&mut self) {
-        if let Some(open) = self.open_grad.take() {
-            let (slot, shader) = open.finish();
-            if slot == GRADIENT_SLOT_FILL {
-                self.fill_grad = shader;
-            } else {
-                self.stroke_grad = shader;
-            }
         }
     }
 
@@ -210,7 +195,7 @@ impl TinySkiaSvgVisitor {
 impl SvgOpVisitor for TinySkiaSvgVisitor {
     fn on_op(&mut self, op: SvgStreamOp) {
         if !matches!(op, SvgStreamOp::GradientStop { .. }) {
-            self.flush_open_gradient();
+            self.grads.flush_open();
         }
         match op {
             SvgStreamOp::MoveTo(x, y) => {
@@ -242,7 +227,7 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                 y2,
                 transform,
             } => {
-                self.open_grad = Some(OpenGradient::new(
+                self.grads.open = Some(OpenGradient::new(
                     slot,
                     GradientSpec::Linear {
                         spread,
@@ -265,7 +250,7 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                 fr,
                 transform,
             } => {
-                self.open_grad = Some(OpenGradient::new(
+                self.grads.open = Some(OpenGradient::new(
                     slot,
                     GradientSpec::Radial {
                         spread,
@@ -280,7 +265,7 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                 ));
             }
             SvgStreamOp::GradientStop { offset, color } => {
-                if let Some(open) = &mut self.open_grad {
+                if let Some(open) = &mut self.grads.open {
                     open.push_stop(offset, color);
                 }
             }
@@ -362,8 +347,8 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
             } => {
                 let pb = core::mem::replace(&mut self.builder, PathBuilder::new());
                 let had_cmds = core::mem::replace(&mut self.has_cmds, false);
-                let fill_grad = self.fill_grad.take();
-                let stroke_grad = self.stroke_grad.take();
+                let fill_grad = self.grads.fill.take();
+                let stroke_grad = self.grads.stroke.take();
                 let dash_len = core::mem::replace(&mut self.dash_len, 0);
                 let dash_offset = core::mem::replace(&mut self.dash_offset, 0.0);
 

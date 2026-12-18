@@ -175,7 +175,7 @@ pub use events::{
     root_active_element, target_to_element, DomListenerGuard,
 };
 #[cfg(target_arch = "wasm32")]
-pub use wasm::{read_dom_control_value, write_dom_control_value};
+pub use wasm::{read_dom_control_value, sync_dom_control, write_dom_control_disabled, write_dom_control_value};
 #[cfg(target_arch = "wasm32")]
 pub use events_dom::{WebKeyBeforeAppCtx, WebRootEventSinks, WebRootEventsCtx};
 pub use html::push_attr_escaped;

@@ -3,11 +3,11 @@
 
 use nativeview_context_menu::policy::{
     menu_item_height, menu_max_width, menu_min_width, menu_padding_x, menu_padding_y,
-    menu_separator_height,
 };
+use nativeview_context_menu::{MenuNode, flatten_menu_level};
 use nativeview_layout::overlay::{point_in_buffered_safe_polygon, Point, Rect};
 
-use crate::layout::{flatten_skia_level, SkiaMenuItem, SkiaMenuRow};
+use crate::layout::{SkiaMenuRow, hit_row, layout_rows};
 
 const CORRIDOR_BUFFER_PX: f32 = 2.0;
 
@@ -35,20 +35,19 @@ impl CascadePanel {
     /// `(parent_x, parent_w)` and clamped inside `(view_w, view_h)`.
     pub fn build(
         submenu_id: u32,
-        children: &[SkiaMenuItem],
+        children: &[MenuNode],
         parent_x: f32,
         parent_w: f32,
         trigger_y: f32,
         view_w: f32,
         view_h: f32,
     ) -> Self {
-        let mut rows = Vec::new();
-        let mut y = menu_padding_y();
         let item_h = menu_item_height();
-        let sep_h = menu_separator_height();
-        let mut max_chars = 14usize;
-        flatten_skia_level(children, &mut rows, &mut y, item_h, sep_h, &mut max_chars);
-        y += menu_padding_y();
+        let mut kinds = Vec::new();
+        flatten_menu_level(children, &mut kinds);
+        let laid = layout_rows(kinds, menu_padding_y(), false, 14);
+        let (rows, max_chars) = (laid.rows, laid.max_chars);
+        let y = laid.bottom + menu_padding_y();
 
         let width = ((max_chars as f32) * 8.2 + menu_padding_x() * 2.0 + 36.0)
             .clamp(menu_min_width(), menu_max_width());
@@ -83,17 +82,7 @@ impl CascadePanel {
 
     /// Hit-tests `(x, y)` in surface logical px against this panel's rows.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
-        if x < self.origin_x
-            || x > self.origin_x + self.width
-            || y < self.origin_y
-            || y > self.origin_y + self.height
-        {
-            return None;
-        }
-        let ly = y - self.origin_y;
-        self.rows
-            .iter()
-            .position(|r| ly >= r.y && ly < r.y + r.height)
+        hit_row(&self.rows, (self.origin_x, self.origin_y, self.width, self.height), x, y)
     }
 
     /// Returns `true` when moving from `anchor` to `cursor` stays inside this panel's buffered

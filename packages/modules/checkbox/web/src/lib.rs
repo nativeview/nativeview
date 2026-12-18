@@ -20,19 +20,17 @@
 
 #![warn(missing_docs)]
 
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 #[cfg(target_arch = "wasm32")]
 use nativeview_abi::InteractionEvent;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
 use nativeview_checkbox::{Checkbox, CheckboxState};
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
 
 /// Static `@layer nv-base` class name for standalone `<input type="checkbox">`.
@@ -114,7 +112,7 @@ fn sync_checkbox_idl_props(el: &web_sys::Element, state: CheckboxState, disabled
 /// [`WebTableSystem`] plugin for [`Checkbox`] (`nv.checkbox`).
 #[derive(Debug, Default, Clone)]
 pub struct CheckboxWebSystem {
-    committed_states: Arc<Mutex<HashMap<NodeId, CheckboxState>>>,
+    committed_states: SharedNodeSlotTable<CheckboxState>,
 }
 
 impl CheckboxWebSystem {
@@ -128,16 +126,13 @@ impl CheckboxWebSystem {
     /// `wasm32` root controlled-snapback listener attachment.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_states.len()
     }
 
     #[cfg(target_arch = "wasm32")]
     #[inline]
     fn microtask_owner_key(&self) -> usize {
-        Arc::as_ptr(&self.committed_states) as usize
+        self.committed_states.owner_key()
     }
 }
 
@@ -258,14 +253,11 @@ impl WebTableSystem for CheckboxWebSystem {
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
         let state = row.state();
         let is_new_input = {
-            let mut active = self
-                .committed_states
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut active = self.committed_states.lock();
             if is_input {
                 active.insert(node, state).is_none()
             } else {
-                active.remove(&node);
+                active.remove(node);
                 false
             }
         };
@@ -333,28 +325,18 @@ impl WebTableSystem for CheckboxWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_states.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_states.clear();
         #[cfg(target_arch = "wasm32")]
         nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
+        let has_active = !self.committed_states.is_empty();
         if !has_active {
             nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
             ctx.detach();
@@ -369,13 +351,12 @@ impl WebTableSystem for CheckboxWebSystem {
         // Rust commits). On `click`, defer snapback to a microtask so every click listener on
         // `root` (including `attach_click`, regardless of registration order) runs first; on
         // `change` (which fires strictly after `click`), snap synchronously before paint.
-        let snap_now = |committed: &Arc<Mutex<HashMap<NodeId, CheckboxState>>>,
+        let snap_now = |committed: &SharedNodeSlotTable<CheckboxState>,
                         target_id: NodeId,
                         inp: &web_sys::HtmlInputElement| {
             if let Some(&expected) = committed
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
+                .get(target_id)
             {
                 let checked = expected.is_checked();
                 let indet = expected.is_indeterminate();
@@ -391,7 +372,7 @@ impl WebTableSystem for CheckboxWebSystem {
                            dom_event: &'static str,
                            defer_microtask: bool| {
             let r = ctx.root.clone();
-            let committed = Arc::clone(&self.committed_states);
+            let committed = self.committed_states.clone();
             let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
                 let Some((inp, chain)) =
@@ -400,11 +381,11 @@ impl WebTableSystem for CheckboxWebSystem {
                     return;
                 };
                 let target_id = chain[0].0;
-                if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
+                if committed.lock().get(target_id).is_none() {
                     return;
                 }
                 if defer_microtask {
-                    let committed = Arc::clone(&committed);
+                    let committed = committed.clone();
                     let inp = inp.clone();
                     nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
                         if inp.is_connected() {
@@ -422,7 +403,7 @@ impl WebTableSystem for CheckboxWebSystem {
         // (even without explicit `role="checkbox"`) whenever a Rust `KeyDown` listener handles it.
         let r_key = ctx.root.clone();
         let sinks_key = ctx.sinks.clone();
-        let committed_key = Arc::clone(&self.committed_states);
+        let committed_key = self.committed_states.clone();
         ctx.on_root("keydown", false, move |ev| {
             use wasm_bindgen::JsCast;
             let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
@@ -443,7 +424,7 @@ impl WebTableSystem for CheckboxWebSystem {
             else {
                 return;
             };
-            if !committed_key.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&chain[0].0) {
+            if committed_key.lock().get(chain[0].0).is_none() {
                 return;
             }
             if sinks_key
@@ -459,15 +440,10 @@ impl WebTableSystem for CheckboxWebSystem {
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Checkbox>(node) {
             if tag.eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
-                self.committed_states
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                self.committed_states.lock()
                     .insert(node, row.state());
             } else {
-                self.committed_states
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&node);
+                self.committed_states.remove(node);
             }
             let disabled = CoreCheckboxAttrs::resolve(store, node, row.disabled()).effective_disabled;
             sync_checkbox_idl_props(el, row.state(), disabled);

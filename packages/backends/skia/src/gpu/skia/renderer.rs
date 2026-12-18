@@ -29,9 +29,10 @@ use crate::retained::replay::scope_stack::{DeferredScope, ScopeStack};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
 
-/// Converts a NativeView [`ColorRgba`] into a Skia [`Color`].
+/// Converts a NativeView color ([`ColorRgba`] or a table `Rgba` word) into a Skia [`Color`].
 #[inline]
-pub fn to_skia_color(c: ColorRgba) -> Color {
+pub fn to_skia_color(c: impl Into<ColorRgba>) -> Color {
+    let c = c.into();
     Color::from_argb(c.a, c.r, c.g, c.b)
 }
 

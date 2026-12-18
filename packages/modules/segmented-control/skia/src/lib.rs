@@ -16,7 +16,7 @@
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
 use nativeview_segmented_control::policy::{
     segmented_control_border_color, segmented_control_disabled_alpha,
     segmented_control_inner_inset, segmented_control_outer_radius, segmented_control_pill_color,
@@ -32,11 +32,6 @@ use nativeview_tables::tables::{
     interactive_watched_slots, resolve_node_rtl,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
-
-#[inline]
-fn to_sk_color(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
-}
 
 #[inline]
 fn luma(c: Rgba) -> u32 {
@@ -275,7 +270,7 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
         if !has_explicit_bg {
             let track = segmented_control_track_color(is_dark);
             if track.a() > 0 {
-                paint.set_style(PaintStyle::Fill).set_color(to_sk_color(track));
+                paint.set_style(PaintStyle::Fill).set_color(to_skia_color(track));
                 let rrect = RRect::new_rect_xy(
                     Rect::from_xywh(0.0, 0.0, w, h),
                     outer_radius,
@@ -294,7 +289,7 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
             paint
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(bw)
-                .set_color(to_sk_color(border_color));
+                .set_color(to_skia_color(border_color));
             let stroke_rrect = RRect::new_rect_xy(
                 Rect::from_xywh(half, half, (w - bw).max(0.0), (h - bw).max(0.0)),
                 inner_r,
@@ -336,7 +331,7 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
                     paint
                         .set_style(PaintStyle::Stroke)
                         .set_stroke_width(1.0)
-                        .set_color(to_sk_color(border_color));
+                        .set_color(to_skia_color(border_color));
                     for boundary in 1..count {
                         let touches_active = selected_vis
                             .is_some_and(|v| v == boundary || v + 1 == boundary);
@@ -369,7 +364,7 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
                     let pill_fill = tint.unwrap_or_else(|| segmented_control_pill_color(is_dark));
                     paint
                         .set_style(PaintStyle::Fill)
-                        .set_color(to_sk_color(pill_fill));
+                        .set_color(to_skia_color(pill_fill));
                     let pill_rrect = RRect::new_rect_xy(
                         Rect::from_xywh(px, py, seg_w, inner_h),
                         pill_r,

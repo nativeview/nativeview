@@ -23,10 +23,8 @@
 mod dom;
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
@@ -36,9 +34,9 @@ use nativeview_stepper::{
     Stepper, StepperRef, can_decrement, can_increment, clamp_stepper_value,
     normalize_stepper_bounds, normalize_stepper_step,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Accessibility, Interaction, Layout, has_visual_children, is_node_rtl,
+    Accessibility, ControlCoreAttrs, Interaction, Layout, has_visual_children, is_node_rtl,
 };
 
 /// Static `@layer nv-base` class name for standalone steppers.
@@ -77,37 +75,6 @@ pub(crate) struct CommittedStepperState {
     pub(crate) button_tab_index: Option<i16>,
 }
 
-/// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
-pub(crate) struct CoreStepperAttrs {
-    pub(crate) role: bool,
-    pub(crate) disabled: bool,
-    pub(crate) effective_disabled: bool,
-    pub(crate) label: bool,
-    pub(crate) focusable: bool,
-    pub(crate) tab_index: Option<i16>,
-}
-
-impl CoreStepperAttrs {
-    #[inline]
-    pub(crate) fn resolve(store: &NodeStore, node: NodeId, row_disabled: bool) -> Self {
-        let a11y = (node != NodeId::ROOT)
-            .then(|| store.try_row::<Accessibility>(node))
-            .flatten();
-        let inter = store.try_row::<Interaction>(node);
-        let core_disabled = inter.as_ref().is_some_and(|i| i.disabled());
-        let focusable = inter.as_ref().is_none_or(|i| i.focusable());
-        let tab_index = inter.as_ref().and_then(|i| i.tab_index());
-        Self {
-            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
-            disabled: core_disabled,
-            effective_disabled: row_disabled || core_disabled,
-            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
-            focusable,
-            tab_index,
-        }
-    }
-}
-
 /// Returns `true` when `sync_retagged_element` should populate stepper `<button>` HTML for `node`.
 #[inline]
 pub fn should_sync_retagged_stepper(store: &NodeStore, node: NodeId, tag: &str) -> bool {
@@ -119,7 +86,7 @@ pub(crate) fn resolve_stepper_state(
     store: &NodeStore,
     node: NodeId,
     row: &StepperRef<'_>,
-    core: &CoreStepperAttrs,
+    core: &ControlCoreAttrs,
 ) -> CommittedStepperState {
     let (min, max) = normalize_stepper_bounds(row.min(), row.max());
     let value = clamp_stepper_value(row.value(), min, max);
@@ -171,7 +138,7 @@ pub(crate) fn write_stepper_buttons_html(state: CommittedStepperState, out: &mut
 /// [`WebTableSystem`] plugin for [`Stepper`] (`nv.stepper`).
 #[derive(Debug, Default, Clone)]
 pub struct StepperWebSystem {
-    committed_states: Arc<Mutex<HashMap<NodeId, CommittedStepperState>>>,
+    committed_states: SharedNodeSlotTable<CommittedStepperState>,
 }
 
 impl StepperWebSystem {
@@ -185,32 +152,13 @@ impl StepperWebSystem {
     /// click/keydown listener attachment.
     #[inline]
     pub fn active_control_count(&self) -> usize {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_states.len()
     }
 
     /// Returns the last Rust-committed value tracked for `node`.
     #[inline]
     pub fn committed_value(&self, node: NodeId) -> Option<f32> {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&node)
-            .map(|s| s.value)
-    }
-
-    fn record_committed_state(
-        &self,
-        node: NodeId,
-        state: CommittedStepperState,
-    ) -> Option<CommittedStepperState> {
-        let mut map = self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        map.insert(node, state)
+        self.committed_states.get_with(node, |s| s.value)
     }
 }
 
@@ -243,7 +191,7 @@ impl WebTableSystem for StepperWebSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Accessibility::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        TableSet::of([Accessibility::slot(), Interaction::slot(), Layout::slot()])
     }
 
     #[inline]
@@ -262,7 +210,7 @@ impl WebTableSystem for StepperWebSystem {
         let Some(row) = store.try_row::<Stepper>(node) else {
             return;
         };
-        let core = CoreStepperAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         if !core.role {
             write_attr("role", "group", out);
         }
@@ -286,7 +234,7 @@ impl WebTableSystem for StepperWebSystem {
         let Some(row) = store.try_row::<Stepper>(node) else {
             return false;
         };
-        let core = CoreStepperAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         let state = resolve_stepper_state(store, node, &row, &core);
         write_stepper_buttons_html(state, out);
         true
@@ -337,22 +285,20 @@ impl WebTableSystem for StepperWebSystem {
             return;
         };
         let disabled = row.disabled();
-        let core = CoreStepperAttrs::resolve(store, node, disabled);
+        let core = ControlCoreAttrs::resolve(store, node, disabled);
         let is_standalone = ctx.resolved_tag(store, node).eq_ignore_ascii_case("div")
             && !has_visual_children(store, node);
 
         let committed = is_standalone.then(|| resolve_stepper_state(store, node, &row, &core));
         let (prev_state, was_standalone) = match committed {
             Some(st) => {
-                let prev = self.record_committed_state(node, st);
+                let prev = self.committed_states.lock().insert(node, st);
                 (prev, prev.is_some())
             }
             None => {
                 let removed = self
                     .committed_states
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&node);
+                    .remove(node);
                 (None, removed.is_some())
             }
         };
@@ -412,17 +358,11 @@ impl WebTableSystem for StepperWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_states.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_states.clear();
     }
 
     #[cfg(target_arch = "wasm32")]

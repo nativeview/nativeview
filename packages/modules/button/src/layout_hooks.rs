@@ -16,15 +16,6 @@ fn clamp_non_neg(v: f32) -> f32 {
     }
 }
 
-#[inline]
-fn positive_points(len: Length) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        0.0
-    }
-}
-
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Button`] (`nv.button`) nodes.
 ///
 /// Measures the button's `label` (preserving at least the label width while `loading` so toggling
@@ -65,8 +56,8 @@ impl LeafMeasureHook for ButtonMeasureHook {
         // so only top up default policy padding/min-height beyond what the node already sets.
         let (exp_px, exp_py) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
             (
-                positive_points(l.padding_left()) + positive_points(l.padding_right()),
-                positive_points(l.padding_top()) + positive_points(l.padding_bottom()),
+                l.padding_left().positive_points_or(0.0) + l.padding_right().positive_points_or(0.0),
+                l.padding_top().positive_points_or(0.0) + l.padding_bottom().positive_points_or(0.0),
             )
         });
         let exp_bw = ctx

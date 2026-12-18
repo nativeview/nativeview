@@ -26,7 +26,7 @@ use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEn
 use nativeview_media_fit::compute_placement;
 use nativeview_resources::external_frame::{extract_transformed_rgba8, with_decoded_cpu_frame};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::tables::paint_watched_slots;
 pub use nativeview_video::{video_session_texture_id, VideoFrameHub, VIDEO_TEXTURE_ID_TAG};
 use nativeview_video::VideoPlayer;
 
@@ -238,7 +238,7 @@ impl CompositorTableSystem for VideoTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 }
 

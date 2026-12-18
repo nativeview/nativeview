@@ -159,6 +159,13 @@ impl Length {
         self.0 & Self::TAG_MASK == Self::TAG_POINTS
     }
 
+    /// Returns the point value when this is a finite, positive points length, else `fallback`.
+    #[inline]
+    pub fn positive_points_or(self, fallback: f32) -> f32 {
+        let v = self.value();
+        if self.is_points() && v.is_finite() && v > 0.0 { v } else { fallback }
+    }
+
     /// Returns the container-query unit if this length is container-relative (`cqw`/`cqh`/`cqi`/`cqb`).
     #[inline(always)]
     pub const fn container_unit(self) -> Option<ContainerUnit> {

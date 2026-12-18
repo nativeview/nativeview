@@ -29,8 +29,9 @@ pub use box_shadow::BoxShadow;
 pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffect};
 pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaCurrent, AriaHasPopup,
-    AriaLive, AriaOrientation, AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef,
-    HitOutset, Interaction, InteractionMut, InteractionRef, PointerCaptureMode, PointerEvents, TouchAction,
+    AriaLive, AriaOrientation, AriaRole, AriaTriState, ControlCoreAttrs, CursorKind, DebugId,
+    DebugIdMut, DebugIdRef, HitOutset, Interaction, InteractionMut, InteractionRef,
+    PointerCaptureMode, PointerEvents, TouchAction,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
@@ -88,6 +89,13 @@ pub fn interactive_watched_slots() -> TableSet {
             | Interaction::slot().bit()
             | Layout::slot().bit(),
     )
+}
+
+/// `watched_slots()` bitset (`Layout | Visual | Typography`) of a leaf that paints its box and text
+/// itself.
+#[inline]
+pub fn paint_watched_slots() -> TableSet {
+    TableSet::of([Layout::slot(), Visual::slot(), Typography::slot()])
 }
 
 /// Default `watched_slots()` bitset (`Visual | Typography | Interaction | Layout | Accessibility`)

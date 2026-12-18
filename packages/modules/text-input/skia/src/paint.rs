@@ -11,8 +11,8 @@ use nativeview_backend_skia::{
 };
 use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba};
-use nativeview_text_input::{InputKind, TextInput, TextInputSpans, TextInputSpansView};
+use nativeview_store::{NodeId, NodeStore, Rgba};
+use nativeview_text_input::{InputKind, TextInput, TextInputSpansView, painted_spans};
 use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{
@@ -21,22 +21,6 @@ use crate::geometry::{
     resolved_font_family, sanitize_scale, selection_rects_for_range, snap_caret_rect,
 };
 use crate::spans_paint::draw_spanned_text;
-
-#[inline]
-fn resolve_active_spans<'a>(
-    store: &'a NodeStore,
-    ti: nativeview_text_input::TextInputRef<'a>,
-    is_secure: bool,
-) -> Option<TextInputSpansView<'a>> {
-    if is_secure {
-        return None;
-    }
-    let handle = ti.spans();
-    if handle == ResourceId::NONE {
-        return None;
-    }
-    store.resource::<TextInputSpans>(handle).filter(|v| !v.is_empty())
-}
 
 const PLACEHOLDER_FALLBACK_COLOR: Rgba = Rgba::new(148, 163, 184, 180);
 
@@ -63,7 +47,7 @@ fn hash_font_family(family: &str) -> u64 {
 
 
 #[inline]
-fn fill_rrect(canvas: &skia_safe::Canvas, rect: LayoutRect, radius: f32, color: ColorRgba) {
+pub(crate) fn fill_rrect(canvas: &skia_safe::Canvas, rect: LayoutRect, radius: f32, color: ColorRgba) {
     if rect.width <= 0.0 || rect.height <= 0.0 || color.a == 0 {
         return;
     }
@@ -187,7 +171,7 @@ pub(crate) fn draw_text_input_cached(
     }
     let rect = ctx.rect();
     let font_family = resolved_font_family(store, id);
-    let spans_hash = resolve_active_spans(store, ti, false).map_or(0, TextInputSpansView::content_hash);
+    let spans_hash = painted_spans(store, ti, false).map_or(0, TextInputSpansView::content_hash);
     let key = InputPicKey {
         x_bits: rect.x.to_bits(),
         y_bits: rect.y.to_bits(),
@@ -348,7 +332,7 @@ fn draw_text_input_direct(
             color: text_color,
             monospace: false,
         };
-        let active_spans = resolve_active_spans(store, ti, is_secure);
+        let active_spans = painted_spans(store, ti, is_secure);
         if is_secure {
             let mut s = "•".repeat(grapheme_count(committed));
             if let Some(p) = preedit {
@@ -361,7 +345,7 @@ fn draw_text_input_direct(
             s.push_str(p);
             s.push_str(&committed[caret_byte..]);
             let preedit_origin_x = if is_multiline { text_rect.x } else { text_rect.x - scroll_x };
-            let painted_spans = active_spans.is_some_and(|sv| {
+            let drew_spans = active_spans.is_some_and(|sv| {
                 draw_spanned_text(
                     ctx,
                     &s,
@@ -376,7 +360,7 @@ fn draw_text_input_direct(
                     text_color,
                 )
             });
-            if !painted_spans {
+            if !drew_spans {
                 ctx.draw_text_styled(&s, preedit_origin_x, text_rect.y, style, font_family, wrap_width);
             }
 

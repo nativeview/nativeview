@@ -21,12 +21,10 @@
 
 #![warn(missing_docs)]
 
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 #[cfg(target_arch = "wasm32")]
 use nativeview_abi::InteractionEvent;
-use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::format_f64;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
@@ -36,7 +34,7 @@ use nativeview_backend_web::{
 use nativeview_slider::{Slider, SliderRef, normalize_slider_bounds};
 #[cfg(target_arch = "wasm32")]
 use nativeview_slider::{SliderEvent, SliderEventBufExt};
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
 
 /// Shared static `@layer nv-base` class name for standalone `<input type="range">`.
@@ -138,23 +136,10 @@ fn resolve_range(row: &SliderRef<'_>) -> (f32, f32, Option<f32>, f32) {
     (lo, hi, step, val)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn sync_slider_idl_props(el: &web_sys::Element, val_str: &str, disabled: bool) {
-    use wasm_bindgen::JsCast;
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        if inp.value() != val_str {
-            inp.set_value(val_str);
-        }
-        if inp.disabled() != disabled {
-            inp.set_disabled(disabled);
-        }
-    }
-}
-
 /// [`WebTableSystem`] plugin for [`Slider`] (`nv.slider`).
 #[derive(Debug, Default, Clone)]
 pub struct SliderWebSystem {
-    committed_values: Arc<Mutex<HashMap<NodeId, String>>>,
+    committed_values: SharedNodeSlotTable<String>,
 }
 
 impl SliderWebSystem {
@@ -168,29 +153,21 @@ impl SliderWebSystem {
     /// `wasm32` root `input`/`change`/`keydown` listener attachment and controlled drift snapback.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.committed_values
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_values.len()
     }
 
     /// Returns the last Rust-committed value string tracked for standalone `<input type="range">`
     /// `node`, if currently mounted.
     #[inline]
     pub fn committed_value(&self, node: NodeId) -> Option<String> {
-        self.committed_values
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&node)
+        self.committed_values.lock()
+            .get(node)
             .cloned()
     }
 
     fn record_committed_value(&self, node: NodeId, val_str: &str) -> bool {
-        let mut map = self
-            .committed_values
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        match map.get_mut(&node) {
+        let mut map = self.committed_values.lock();
+        match map.get_mut(node) {
             Some(existing) => {
                 if existing != val_str {
                     existing.clear();
@@ -355,10 +332,7 @@ impl WebTableSystem for SliderWebSystem {
         let is_new_input = if is_input {
             self.record_committed_value(node, val_str)
         } else {
-            self.committed_values
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&node);
+            self.committed_values.remove(node);
             false
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -460,31 +434,21 @@ impl WebTableSystem for SliderWebSystem {
                 || (dirty_words & (SLIDER_RANGE_MASK | SLIDER_DISABLED_MASK)) != 0)
             && let Some(el) = ctx.live_element
         {
-            sync_slider_idl_props(el, val_str, effective_disabled);
+            nativeview_backend_web::sync_dom_control(el, val_str, effective_disabled);
         }
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_values
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_values.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_values
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_values.clear();
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self
-            .committed_values
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
+        let has_active = !self.committed_values.is_empty();
         if !has_active {
             ctx.detach();
             return;
@@ -498,7 +462,7 @@ impl WebTableSystem for SliderWebSystem {
                                   ev_kind: SliderEvent| {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
-            let committed = Arc::clone(&self.committed_values);
+            let committed = self.committed_values.clone();
             ctx.on_root(dom_event, false, move |ev| {
                 let Some((inp, chain)) =
                     nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
@@ -506,14 +470,13 @@ impl WebTableSystem for SliderWebSystem {
                     return;
                 };
                 let target_id = chain[0].0;
-                if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
+                if committed.lock().get(target_id).is_none() {
                     return;
                 }
                 let snap_to_committed = |inp: &web_sys::HtmlInputElement| {
                     if let Some(expected) = committed
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&target_id)
+                        .get(target_id)
                         .cloned()
                         && inp.value() != expected
                     {
@@ -548,7 +511,7 @@ impl WebTableSystem for SliderWebSystem {
         // whenever a Rust `InteractionEvent::KeyDown` listener handles keyboard navigation.
         let r_key = ctx.root.clone();
         let sinks_key = ctx.sinks.clone();
-        let committed_key = Arc::clone(&self.committed_values);
+        let committed_key = self.committed_values.clone();
         ctx.on_root("keydown", false, move |ev| {
             use wasm_bindgen::JsCast;
             let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
@@ -568,7 +531,7 @@ impl WebTableSystem for SliderWebSystem {
             else {
                 return;
             };
-            if !committed_key.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&chain[0].0) {
+            if committed_key.lock().get(chain[0].0).is_none() {
                 return;
             }
             if sinks_key
@@ -588,7 +551,7 @@ impl WebTableSystem for SliderWebSystem {
             let val_str = format_f64(&mut num, f64::from(val));
             self.record_committed_value(node, val_str);
             let disabled = row.disabled() || CoreSliderAttrs::resolve(store, node).disabled;
-            sync_slider_idl_props(el, val_str, disabled);
+            nativeview_backend_web::sync_dom_control(el, val_str, disabled);
         }
     }
 }

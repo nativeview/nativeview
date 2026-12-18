@@ -59,6 +59,14 @@ impl Rgba {
         Self(self.0 & 0x00FF_FFFF | (a as u32) << 24)
     }
 
+    /// Returns a copy with its alpha multiplied by `factor` (clamped to `0.0..=1.0`; NaN gives `0`).
+    #[inline]
+    #[must_use]
+    pub fn scale_alpha(self, factor: f32) -> Self {
+        let a = (f32::from(self.a()) * factor.clamp(0.0, 1.0)).round() as u8;
+        self.with_alpha(a)
+    }
+
     /// Returns the raw little-endian `RGBA8888` `u32` word.
     #[inline(always)]
     pub const fn to_word(self) -> u32 {

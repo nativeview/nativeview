@@ -56,6 +56,7 @@ factory = "nv::context_menu_windows::make_context_menu_component"
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }

@@ -73,7 +73,7 @@ pub use layout_hooks::SelectMeasureHook;
 pub use types::{
     MAX_SELECT_OPTIONS, MAX_SELECT_STR_BYTES, SELECT_NONE, SELECT_OPTION_FLAG_DISABLED,
     SelectEvent, SelectOptionItem, SelectOptionRef, SelectOptions, SelectOptionsIter,
-    SelectOptionsView, decode_select_index, encode_select_index,
+    SelectOptionsKind, SelectOptionsView, decode_select_index, encode_select_index,
 };
 
 /// Semantic native select node table (`nv.select`).

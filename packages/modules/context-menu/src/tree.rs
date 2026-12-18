@@ -1,0 +1,255 @@
+//! Owned, deferred-resolved menu tree ([`MenuNode`]) and its flattened panel rows
+//! ([`MenuRowKind`]), shared by every drawn context-menu leaf (Skia, TUI, web DOM).
+
+use crate::{
+    CONTEXT_MENU_MAX_DEPTH, ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView,
+    MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
+};
+
+/// One owned menu element, with resolved `ContextMenuDeferred` items spliced in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuNode {
+    /// Action leaf.
+    Action {
+        /// Stable action identifier.
+        id: u32,
+        /// Primary label.
+        title: String,
+        /// Optional subtitle.
+        subtitle: Option<String>,
+        /// Optional icon name.
+        icon: Option<String>,
+        /// Action bitflags.
+        attributes: MenuActionAttributes,
+        /// Tri-state checkmark state.
+        state: MenuItemState,
+    },
+    /// Submenu or inline section.
+    Submenu {
+        /// Submenu identifier.
+        id: u32,
+        /// Submenu label or inline section header.
+        title: String,
+        /// Optional subtitle.
+        subtitle: Option<String>,
+        /// Optional icon name.
+        icon: Option<String>,
+        /// Submenu option flags.
+        options: MenuSubmenuOptions,
+        /// Child elements.
+        children: Vec<MenuNode>,
+    },
+    /// Visual separator.
+    Separator,
+    /// Unresolved deferred placeholder.
+    Deferred {
+        /// Deferred identifier.
+        deferred_id: u32,
+    },
+}
+
+/// Owned [`MenuNode`] tree of `view` (hidden actions dropped), splicing each `deferred` resolution
+/// in place of its placeholder. Unresolved deferred IDs are appended to `pending` once.
+pub fn build_menu_nodes(
+    view: ContextMenuItemsView<'_>,
+    deferred: Option<ContextMenuDeferredView<'_>>,
+    pending: &mut Vec<u32>,
+) -> Vec<MenuNode> {
+    let mut visited = Vec::new();
+    build_level(view, deferred, pending, &mut visited, 0)
+}
+
+fn build_level(
+    view: ContextMenuItemsView<'_>,
+    deferred: Option<ContextMenuDeferredView<'_>>,
+    pending: &mut Vec<u32>,
+    visited: &mut Vec<u32>,
+    depth: usize,
+) -> Vec<MenuNode> {
+    if depth > CONTEXT_MENU_MAX_DEPTH {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(view.len());
+    for elem in view.iter() {
+        match elem {
+            ContextMenuElementRef::Action { id, title, subtitle, icon, attributes, state } => {
+                if !attributes.is_hidden() {
+                    out.push(MenuNode::Action {
+                        id,
+                        title: title.to_owned(),
+                        subtitle: subtitle.map(str::to_owned),
+                        icon: icon.map(str::to_owned),
+                        attributes,
+                        state,
+                    });
+                }
+            }
+            ContextMenuElementRef::Submenu { id, title, subtitle, icon, options, children } => {
+                let children = build_level(children, deferred, pending, visited, depth + 1);
+                out.push(MenuNode::Submenu {
+                    id,
+                    title: title.to_owned(),
+                    subtitle: subtitle.map(str::to_owned),
+                    icon: icon.map(str::to_owned),
+                    options,
+                    children,
+                });
+            }
+            ContextMenuElementRef::Separator => out.push(MenuNode::Separator),
+            ContextMenuElementRef::Deferred { deferred_id } => {
+                if visited.contains(&deferred_id) {
+                    continue;
+                }
+                if let Some(resolved) = deferred.and_then(|d| d.find(deferred_id)) {
+                    visited.push(deferred_id);
+                    let spliced = build_level(resolved, deferred, pending, visited, depth + 1);
+                    visited.pop();
+                    out.extend(spliced);
+                } else {
+                    if !pending.contains(&deferred_id) {
+                        pending.push(deferred_id);
+                    }
+                    out.push(MenuNode::Deferred { deferred_id });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Children of submenu `target_id` in `items`, searching through inline sections.
+pub fn find_submenu_children(items: &[MenuNode], target_id: u32) -> Option<&[MenuNode]> {
+    items.iter().find_map(|item| match item {
+        MenuNode::Submenu { id, options, children, .. } => {
+            if *id == target_id {
+                Some(children.as_slice())
+            } else if options.is_display_inline() {
+                find_submenu_children(children, target_id)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    })
+}
+
+/// The level reached by following submenu IDs `path` from `root` (stops at the first miss).
+pub fn active_level<'a>(root: &'a [MenuNode], path: &[u32]) -> &'a [MenuNode] {
+    let mut cur = root;
+    for &sub_id in path {
+        match find_submenu_children(cur, sub_id) {
+            Some(next) => cur = next,
+            None => break,
+        }
+    }
+    cur
+}
+
+/// One owned row of an open menu panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuRowKind {
+    /// Non-interactive title / inline section header.
+    Header(String),
+    /// Back button inside a nested submenu.
+    Back,
+    /// Separator line.
+    Separator,
+    /// Action leaf.
+    Action {
+        /// Action ID.
+        id: u32,
+        /// Title.
+        title: String,
+        /// Optional subtitle.
+        subtitle: Option<String>,
+        /// Attributes.
+        attributes: MenuActionAttributes,
+        /// Check state.
+        state: MenuItemState,
+    },
+    /// Nested submenu trigger.
+    Submenu {
+        /// Submenu ID.
+        id: u32,
+        /// Submenu title.
+        title: String,
+        /// Destructive submenu flag.
+        destructive: bool,
+    },
+    /// Pending deferred loading row.
+    Deferred {
+        /// Deferred ID.
+        deferred_id: u32,
+    },
+}
+
+impl MenuRowKind {
+    /// Returns `true` when this row can be focused or activated.
+    #[inline]
+    pub const fn is_interactive(&self) -> bool {
+        match self {
+            Self::Action { attributes, .. } => !attributes.is_disabled(),
+            Self::Submenu { .. } | Self::Back => true,
+            Self::Header(_) | Self::Separator | Self::Deferred { .. } => false,
+        }
+    }
+
+    /// The row's label, if it has one.
+    #[inline]
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::Header(title) | Self::Action { title, .. } | Self::Submenu { title, .. } => {
+                Some(title)
+            }
+            Self::Back | Self::Separator | Self::Deferred { .. } => None,
+        }
+    }
+}
+
+/// Appends the rows of one menu level to `out`, expanding `DISPLAY_INLINE` submenus as
+/// separator-delimited sections (never two separators in a row, none trailing).
+pub fn flatten_menu_level(items: &[MenuNode], out: &mut Vec<MenuRowKind>) {
+    fn push_separator(out: &mut Vec<MenuRowKind>) {
+        if !out.is_empty() && !matches!(out.last(), Some(MenuRowKind::Separator)) {
+            out.push(MenuRowKind::Separator);
+        }
+    }
+    for item in items {
+        match item {
+            MenuNode::Action { id, title, subtitle, attributes, state, .. } => {
+                if !attributes.is_hidden() {
+                    out.push(MenuRowKind::Action {
+                        id: *id,
+                        title: title.clone(),
+                        subtitle: subtitle.clone(),
+                        attributes: *attributes,
+                        state: *state,
+                    });
+                }
+            }
+            MenuNode::Submenu { id, title, options, children, .. } => {
+                if options.is_display_inline() {
+                    push_separator(out);
+                    if !title.is_empty() {
+                        out.push(MenuRowKind::Header(title.clone()));
+                    }
+                    flatten_menu_level(children, out);
+                    push_separator(out);
+                } else {
+                    out.push(MenuRowKind::Submenu {
+                        id: *id,
+                        title: title.clone(),
+                        destructive: options.is_destructive(),
+                    });
+                }
+            }
+            MenuNode::Separator => push_separator(out),
+            MenuNode::Deferred { deferred_id } => {
+                out.push(MenuRowKind::Deferred { deferred_id: *deferred_id });
+            }
+        }
+    }
+    while matches!(out.last(), Some(MenuRowKind::Separator)) {
+        out.pop();
+    }
+}

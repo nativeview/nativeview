@@ -103,7 +103,7 @@ pub use selection::{
     utf8_byte_to_utf16_offset, TextSelection, TEXT_INPUT_EVENT_SELECTION_PRESENT,
 };
 pub use spans::{
-    clamp_span_to_text, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputSpansIter,
+    clamp_span_to_text, painted_spans, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputSpansIter,
     TextInputSpansView, MAX_TEXT_INPUT_SPANS, MAX_TEXT_INPUT_SPAN_FONT_WEIGHT,
     TEXT_INPUT_SPANS_HEADER_WORDS, TEXT_INPUT_SPANS_POLICY, TEXT_INPUT_SPAN_ENTRY_WORDS,
     TEXT_INPUT_SPAN_FLAG_ITALIC, TEXT_INPUT_SPAN_FLAG_MONOSPACE,

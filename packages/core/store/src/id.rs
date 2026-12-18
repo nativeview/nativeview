@@ -17,6 +17,18 @@ impl TableSet {
     /// Empty bitset with no attached tables.
     pub const EMPTY: Self = Self(0);
 
+    /// The set of `slots`.
+    #[inline]
+    pub const fn of<const N: usize>(slots: [TableSlot; N]) -> Self {
+        let mut bits = 0;
+        let mut i = 0;
+        while i < N {
+            bits |= slots[i].bit();
+            i += 1;
+        }
+        Self(bits)
+    }
+
     /// Returns the raw 128-bit table-slot bitmask.
     #[inline(always)]
     pub const fn raw(self) -> u128 {

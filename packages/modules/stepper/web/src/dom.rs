@@ -4,17 +4,15 @@
 //! The two `<button>`s are the plugin's own inner HTML (`write_stepper_buttons_html`): child 0
 //! decrements, child 1 increments; nothing is read back from them ([INV:web-no-dom-readback]).
 
-use std::sync::{Arc, Mutex};
 
-use nativeview_abi::hash::HashMap;
 use nativeview_stepper::{
     Stepper, StepperEvent, StepperEventBufExt, resolve_stepper_nav_key, step_stepper_value,
 };
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, SharedNodeSlotTable};
 use wasm_bindgen::JsCast;
 
 use crate::{
-    CommittedStepperState, CoreStepperAttrs, resolve_stepper_state, should_sync_retagged_stepper,
+    CommittedStepperState, ControlCoreAttrs, resolve_stepper_state, should_sync_retagged_stepper,
 };
 
 /// Patches the buttons `write_stepper_buttons_html` rendered to `state` (the caller,
@@ -79,14 +77,14 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
 /// stepper), committed state, and the step of the button containing the target (`-1` for the
 /// decrement button, `1` for the increment button, `0` elsewhere).
 fn stepper_target(
-    committed: &Mutex<HashMap<NodeId, CommittedStepperState>>,
+    committed: &SharedNodeSlotTable<CommittedStepperState>,
     ev: &web_sys::Event,
     root: &web_sys::Element,
 ) -> Option<(Vec<(NodeId, web_sys::Element)>, CommittedStepperState, i32)> {
     let el = nativeview_backend_web::target_to_element(ev.target())?;
     let chain = nativeview_backend_web::collect_ancestors(&el, root);
     let (id, group) = chain.first()?;
-    let state = committed.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied()?;
+    let state = committed.lock().get(*id).copied()?;
     let delta = match nativeview_backend_web::owned_child_index(group, &el) {
         Some(0) => -1,
         Some(1) => 1,
@@ -113,12 +111,10 @@ fn emit_stepper_value(
 }
 
 pub(crate) fn sync_root_listeners(
-    committed_states: &Arc<Mutex<HashMap<NodeId, CommittedStepperState>>>,
+    committed_states: &SharedNodeSlotTable<CommittedStepperState>,
     ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
 ) {
     let has_active = !committed_states
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
         .is_empty();
     if !has_active {
         ctx.detach();
@@ -132,7 +128,7 @@ pub(crate) fn sync_root_listeners(
     {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
-        let committed = Arc::clone(committed_states);
+        let committed = committed_states.clone();
         ctx.on_root("click", false, move |ev| {
             let Some((chain, state, delta)) = stepper_target(&committed, &ev, &r) else {
                 return;
@@ -157,7 +153,7 @@ pub(crate) fn sync_root_listeners(
     {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
-        let committed = Arc::clone(committed_states);
+        let committed = committed_states.clone();
         ctx.on_root("keydown", false, move |ev| {
             let Some(kev) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
                 return;
@@ -198,19 +194,19 @@ pub(crate) fn sync_root_listeners(
 /// A retagged element already holds the replayed buttons (the inner HTML mirror is kept exact by
 /// `patch_inner_html`), so only the committed state is refreshed.
 pub(crate) fn sync_retagged_element(
-    committed_states: &Arc<Mutex<HashMap<NodeId, CommittedStepperState>>>,
+    committed_states: &SharedNodeSlotTable<CommittedStepperState>,
     store: &NodeStore,
     node: NodeId,
     tag: &str,
 ) {
-    let mut committed = committed_states.lock().unwrap_or_else(|e| e.into_inner());
+    let mut committed = committed_states.lock();
     match store.try_row::<Stepper>(node) {
         Some(row) if should_sync_retagged_stepper(store, node, tag) => {
-            let core = CoreStepperAttrs::resolve(store, node, row.disabled());
+            let core = ControlCoreAttrs::resolve(store, node, row.disabled());
             committed.insert(node, resolve_stepper_state(store, node, &row, &core));
         }
         _ => {
-            committed.remove(&node);
+            committed.remove(node);
         }
     }
 }

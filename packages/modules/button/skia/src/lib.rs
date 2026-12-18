@@ -13,7 +13,7 @@ use nativeview_button::policy::{
     button_variant_border, button_variant_fg, button_variant_fill,
 };
 use nativeview_button::{Button, ButtonVariant};
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots,
@@ -21,25 +21,10 @@ use nativeview_tables::tables::{
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
 #[inline]
-fn scale_alpha(c: Rgba, factor: f32) -> Rgba {
-    let a = (f32::from(c.a()) * factor.clamp(0.0, 1.0)).round() as u8;
-    Rgba::new(c.r(), c.g(), c.b(), a)
-}
-
-#[inline]
 fn set_paint_rgba(paint: &mut Paint, style: PaintStyle, c: Rgba) {
     paint
         .set_style(style)
         .set_color(Color::from_argb(c.a(), c.r(), c.g(), c.b()));
-}
-
-#[inline]
-fn resolve_pad(len: Length, fallback: f32) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        fallback
-    }
 }
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Button`] (`nv.button`) nodes via Skia.
@@ -152,7 +137,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
                 (ButtonVariant::Primary, Some(t)) => t,
                 _ => button_variant_fill(variant, is_dark),
             };
-            let fill_eff = scale_alpha(default_fill, disabled_alpha);
+            let fill_eff = default_fill.scale_alpha(disabled_alpha);
             if fill_eff.a() > 0 {
                 set_paint_rgba(&mut paint, PaintStyle::Fill, fill_eff);
                 let rrect = RRect::new_rect_xy(Rect::from_xywh(0.0, 0.0, w, h), radius, radius);
@@ -165,7 +150,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
                 (ButtonVariant::Outline | ButtonVariant::Secondary, Some(t)) => t,
                 _ => button_variant_border(variant, is_dark),
             };
-            let border_eff = scale_alpha(default_border, disabled_alpha);
+            let border_eff = default_border.scale_alpha(disabled_alpha);
             if border_eff.a() > 0 {
                 let border_w = button_border_width();
                 let half = border_w * 0.5;
@@ -199,7 +184,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
             .map(|t| t.font_weight())
             .unwrap_or(600);
 
-        let fg_eff = scale_alpha(fg, disabled_alpha);
+        let fg_eff = fg.scale_alpha(disabled_alpha);
         if row.loading() {
             let dot_r = (h * 0.08).clamp(2.0, 4.0);
             let spacing = dot_r * 3.2;
@@ -217,8 +202,8 @@ impl SkiaTableSystem for ButtonSkiaSystem {
                     .try_row::<Layout>(node)
                     .map_or((default_pad_x, default_pad_x), |l| {
                         (
-                            resolve_pad(l.padding_left(), default_pad_x),
-                            resolve_pad(l.padding_right(), default_pad_x),
+                            l.padding_left().positive_points_or(default_pad_x),
+                            l.padding_right().positive_points_or(default_pad_x),
                         )
                     });
                 let clip_left = pad_l.min(w * 0.5);

@@ -4,51 +4,9 @@
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_context_menu::policy::clamp_menu_origin;
 use nativeview_context_menu::{
-    ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, ContextMenuSpecView,
-    CONTEXT_MENU_MAX_DEPTH, MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
+    ContextMenuDeferredView, ContextMenuSpecView, MenuActionAttributes, MenuItemState, MenuNode,
+    MenuSubmenuOptions, active_level, build_menu_nodes,
 };
-
-/// Owned snapshot of one menu element cached per mounted context-menu node.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CachedMenuItem {
-    /// Action leaf.
-    Action {
-        /// Stable action identifier.
-        id: u32,
-        /// Primary label.
-        title: String,
-        /// Optional subtitle.
-        subtitle: Option<String>,
-        /// Optional icon name.
-        icon: Option<String>,
-        /// Action bitflags.
-        attributes: MenuActionAttributes,
-        /// Tri-state checkmark state.
-        state: MenuItemState,
-    },
-    /// Submenu or inline section.
-    Submenu {
-        /// Submenu identifier.
-        id: u32,
-        /// Submenu label or inline section header.
-        title: String,
-        /// Optional subtitle.
-        subtitle: Option<String>,
-        /// Optional icon name.
-        icon: Option<String>,
-        /// Submenu option flags.
-        options: MenuSubmenuOptions,
-        /// Child elements.
-        children: Vec<CachedMenuItem>,
-    },
-    /// Visual separator.
-    Separator,
-    /// Unresolved deferred placeholder.
-    Deferred {
-        /// Deferred identifier.
-        deferred_id: u32,
-    },
-}
 
 /// Owned resolved menu snapshot for one node (merging `ContextMenuSpec` with any
 /// `ContextMenuDeferred` resolutions).
@@ -57,7 +15,7 @@ pub struct CachedMenuSpec {
     /// Optional menu header title.
     pub title: String,
     /// Top-level items (with resolved deferred items spliced in).
-    pub items: Vec<CachedMenuItem>,
+    pub items: Vec<MenuNode>,
     /// Unresolved deferred IDs still waiting for Rust resolution.
     pub pending_deferred_ids: Vec<u32>,
     /// Last deferred revision observed.
@@ -71,8 +29,7 @@ impl CachedMenuSpec {
         deferred: Option<ContextMenuDeferredView<'_>>,
     ) -> Self {
         let mut pending = Vec::new();
-        let mut visited_deferred = Vec::new();
-        let items = collect_items(spec.items(), deferred, &mut pending, &mut visited_deferred, 0);
+        let items = build_menu_nodes(spec.items(), deferred, &mut pending);
         Self {
             title: spec.title().to_owned(),
             items,
@@ -80,80 +37,6 @@ impl CachedMenuSpec {
             deferred_revision: deferred.map_or(0, |d| d.revision()),
         }
     }
-}
-
-fn collect_items(
-    view: ContextMenuItemsView<'_>,
-    deferred: Option<ContextMenuDeferredView<'_>>,
-    pending: &mut Vec<u32>,
-    visited_deferred: &mut Vec<u32>,
-    depth: usize,
-) -> Vec<CachedMenuItem> {
-    if depth > CONTEXT_MENU_MAX_DEPTH {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(view.len());
-    for elem in view.iter() {
-        match elem {
-            ContextMenuElementRef::Action {
-                id,
-                title,
-                subtitle,
-                icon,
-                attributes,
-                state,
-            } => {
-                if attributes.is_hidden() {
-                    continue;
-                }
-                out.push(CachedMenuItem::Action {
-                    id,
-                    title: title.to_owned(),
-                    subtitle: subtitle.map(str::to_owned),
-                    icon: icon.map(str::to_owned),
-                    attributes,
-                    state,
-                });
-            }
-            ContextMenuElementRef::Submenu {
-                id,
-                title,
-                subtitle,
-                icon,
-                options,
-                children,
-            } => {
-                let kids = collect_items(children, deferred, pending, visited_deferred, depth + 1);
-                out.push(CachedMenuItem::Submenu {
-                    id,
-                    title: title.to_owned(),
-                    subtitle: subtitle.map(str::to_owned),
-                    icon: icon.map(str::to_owned),
-                    options,
-                    children: kids,
-                });
-            }
-            ContextMenuElementRef::Separator => out.push(CachedMenuItem::Separator),
-            ContextMenuElementRef::Deferred { deferred_id } => {
-                if visited_deferred.contains(&deferred_id) {
-                    continue;
-                }
-                if let Some(resolved) = deferred.and_then(|d| d.find(deferred_id)) {
-                    visited_deferred.push(deferred_id);
-                    let spliced =
-                        collect_items(resolved, deferred, pending, visited_deferred, depth + 1);
-                    visited_deferred.pop();
-                    out.extend(spliced);
-                } else {
-                    if !pending.contains(&deferred_id) {
-                        pending.push(deferred_id);
-                    }
-                    out.push(CachedMenuItem::Deferred { deferred_id });
-                }
-            }
-        }
-    }
-    out
 }
 
 /// One flattened interactive entry inside a single open menu panel (after expanding inline
@@ -194,7 +77,7 @@ pub enum FlatMenuRow<'a> {
         /// Submenu options.
         options: MenuSubmenuOptions,
         /// Nested child items.
-        children: &'a [CachedMenuItem],
+        children: &'a [MenuNode],
     },
     /// Pending deferred placeholder row.
     Deferred {
@@ -218,13 +101,13 @@ impl FlatMenuRow<'_> {
 /// Flattens one menu level's items, expanding `DISPLAY_INLINE` submenus as separated inline
 /// sections.
 pub fn flatten_level<'a>(
-    items: &'a [CachedMenuItem],
+    items: &'a [MenuNode],
     single_selection: bool,
     out: &mut Vec<FlatMenuRow<'a>>,
 ) {
     for item in items {
         match item {
-            CachedMenuItem::Action {
+            MenuNode::Action {
                 id,
                 title,
                 subtitle,
@@ -244,7 +127,7 @@ pub fn flatten_level<'a>(
                     });
                 }
             }
-            CachedMenuItem::Submenu {
+            MenuNode::Submenu {
                 id,
                 title,
                 subtitle,
@@ -274,12 +157,12 @@ pub fn flatten_level<'a>(
                     });
                 }
             }
-            CachedMenuItem::Separator => {
+            MenuNode::Separator => {
                 if !out.is_empty() && !matches!(out.last(), Some(FlatMenuRow::Separator)) {
                     out.push(FlatMenuRow::Separator);
                 }
             }
-            CachedMenuItem::Deferred { deferred_id } => {
+            MenuNode::Deferred { deferred_id } => {
                 out.push(FlatMenuRow::Deferred {
                     deferred_id: *deferred_id,
                 });
@@ -358,16 +241,8 @@ impl MenuNavState {
     }
 
     /// Resolves the active submenu's items according to `submenu_path`.
-    pub fn active_items<'a>(&self, spec: &'a CachedMenuSpec) -> &'a [CachedMenuItem] {
-        let mut cur: &[CachedMenuItem] = &spec.items;
-        for &sub_id in &self.submenu_path {
-            if let Some(next) = find_submenu_children(cur, sub_id) {
-                cur = next;
-            } else {
-                break;
-            }
-        }
-        cur
+    pub fn active_items<'a>(&self, spec: &'a CachedMenuSpec) -> &'a [MenuNode] {
+        active_level(&spec.items, &self.submenu_path)
     }
 
     /// Returns flattened rows for the currently active menu panel.
@@ -478,28 +353,6 @@ impl MenuNavState {
             }
         }
     }
-}
-
-fn find_submenu_children(items: &[CachedMenuItem], target_id: u32) -> Option<&[CachedMenuItem]> {
-    for item in items {
-        if let CachedMenuItem::Submenu {
-            id,
-            options,
-            children,
-            ..
-        } = item
-        {
-            if *id == target_id {
-                return Some(children);
-            }
-            if options.is_display_inline()
-                && let Some(found) = find_submenu_children(children, target_id)
-            {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 /// Renders accessible `role="menu"` inner HTML for a desktop cascading submenu panel (no Back row).

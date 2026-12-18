@@ -86,6 +86,7 @@ pub mod lru;
 mod node;
 mod resource;
 mod row;
+mod shared_slot_table;
 mod slot_table;
 mod span_pool;
 mod store;
@@ -95,7 +96,7 @@ mod tx;
 mod value;
 pub mod wire;
 
-pub use ascii::strip_prefix_ascii_ci;
+pub use ascii::{strip_prefix_ascii_ci, StackStr};
 pub use changes::{ChangeSet, TableChanges};
 pub use events::SurfaceEventTracker;
 pub use id::{next_nonzero_u64, Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};
@@ -112,6 +113,10 @@ pub use nativeview_abi::table::{
 };
 pub use nativeview_abi_macros::{NvTable, ReprEnum, WordEnum};
 pub use resource::{words_as_le_bytes, FlatResource, ResourceStore, MAX_RESOURCE_WORDS};
+pub use resource::option_list::{
+    OptionItem, OptionList, OptionListIter, OptionListKind, OptionListView, OptionRef,
+    OPTION_FLAG_DISABLED,
+};
 pub use resource::ingress::{
     padded_word_len, read_bytes_words, read_fixed_str_pack, read_fixed_str_pack_unchecked,
     read_str_words, read_str_words_unchecked, sort_dedup_str_pairs, validate_bytes_words,
@@ -120,6 +125,7 @@ pub use resource::ingress::{
     ValidatedWords,
 };
 pub use row::{DirtyList, RowRef, RowWriter};
+pub use shared_slot_table::SharedNodeSlotTable;
 pub use slot_table::NodeSlotTable;
 pub use row::patch::{
     prop_written, RowPatch, RowPatchView, TableOpsIter, TableOpsView, WordMask, WordOp, WordOpKind,

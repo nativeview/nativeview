@@ -6,10 +6,10 @@
 //! `skia_safe::Picture` in `viewBox` space.
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_skia::retained_picture_bytes;
+use nativeview_backend_skia::{retained_picture_bytes, to_skia_color};
 use nativeview_svg::{
-    Affine2D, FillRule, GRADIENT_SLOT_FILL, LayerEffect, MAX_SVG_DASH_PAIRS,
-    MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH, Paint as SvgPaint, SpreadMethod, StrokeCap,
+    Affine2D, FillRule, LayerEffect, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS,
+    MAX_SVG_SCOPE_DEPTH, OpenGradientBuilder, Paint as SvgPaint, PathGradients, SpreadMethod, StrokeCap,
     StrokeJoin, SvgOpVisitor, SvgPictureView, SvgStreamOp,
 };
 use skia_safe::canvas::SaveLayerRec;
@@ -19,11 +19,6 @@ use skia_safe::{
     PathBuilder, PathEffect, PathFillType, Picture, PictureRecorder, Point, Rect, Shader, TileMode,
     image_filters,
 };
-
-#[inline]
-fn skia_color(c: ColorRgba) -> Color {
-    Color::from_argb(c.a, c.r, c.g, c.b)
-}
 
 #[inline]
 fn skia_tile_mode(spread: SpreadMethod) -> TileMode {
@@ -152,12 +147,16 @@ impl OpenGradient {
 
     fn push_stop(&mut self, offset: f32, color: ColorRgba) {
         if self.len < MAX_SVG_GRADIENT_STOPS {
-            self.colors[self.len] = Color4f::from(skia_color(color));
+            self.colors[self.len] = Color4f::from(to_skia_color(color));
             self.offsets[self.len] = offset.clamp(0.0, 1.0);
             self.last_color = color;
             self.len += 1;
         }
     }
+}
+
+impl OpenGradientBuilder for OpenGradient {
+    type Finished = ResolvedGradient;
 
     fn finish(self) -> (u32, Option<ResolvedGradient>) {
         if self.len < 2 {
@@ -274,7 +273,7 @@ fn build_layer_image_filter(effect: LayerEffect) -> Option<ImageFilter> {
         image_filters::drop_shadow(
             (dx, dy),
             (sigma, sigma),
-            Color4f::from(skia_color(sh.color)),
+            Color4f::from(to_skia_color(sh.color)),
             None,
             blur,
             None,
@@ -292,9 +291,7 @@ struct SvgRecorder<'c> {
     stroke: Paint,
     builder: PathBuilder,
     has_cmds: bool,
-    open_grad: Option<OpenGradient>,
-    fill_grad: Option<ResolvedGradient>,
-    stroke_grad: Option<ResolvedGradient>,
+    grads: PathGradients<OpenGradient>,
     dash_intervals: [f32; MAX_SVG_DASH_PAIRS * 2],
     dash_len: usize,
     dash_offset: f32,
@@ -321,9 +318,7 @@ impl<'c> SvgRecorder<'c> {
             stroke,
             builder: PathBuilder::new(),
             has_cmds: false,
-            open_grad: None,
-            fill_grad: None,
-            stroke_grad: None,
+            grads: PathGradients::default(),
             dash_intervals: [0.0; MAX_SVG_DASH_PAIRS * 2],
             dash_len: 0,
             dash_offset: 0.0,
@@ -332,23 +327,12 @@ impl<'c> SvgRecorder<'c> {
             path_bytes: 0,
         }
     }
-
-    fn flush_open_gradient(&mut self) {
-        if let Some(open) = self.open_grad.take() {
-            let (slot, resolved) = open.finish();
-            if slot == GRADIENT_SLOT_FILL {
-                self.fill_grad = resolved;
-            } else {
-                self.stroke_grad = resolved;
-            }
-        }
-    }
 }
 
 impl SvgOpVisitor for SvgRecorder<'_> {
     fn on_op(&mut self, op: SvgStreamOp) {
         if !matches!(op, SvgStreamOp::GradientStop { .. }) {
-            self.flush_open_gradient();
+            self.grads.flush_open();
         }
         match op {
             SvgStreamOp::MoveTo(x, y) => {
@@ -380,7 +364,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                 y2,
                 transform,
             } => {
-                self.open_grad = Some(OpenGradient::new(
+                self.grads.open = Some(OpenGradient::new(
                     slot,
                     GradientSpec::Linear {
                         spread,
@@ -403,7 +387,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                 fr,
                 transform,
             } => {
-                self.open_grad = Some(OpenGradient::new(
+                self.grads.open = Some(OpenGradient::new(
                     slot,
                     GradientSpec::Radial {
                         spread,
@@ -418,7 +402,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                 ));
             }
             SvgStreamOp::GradientStop { offset, color } => {
-                if let Some(open) = &mut self.open_grad {
+                if let Some(open) = &mut self.grads.open {
                     open.push_stop(offset, color);
                 }
             }
@@ -475,8 +459,8 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                 ..
             } => {
                 let has_cmds = core::mem::take(&mut self.has_cmds);
-                let fill_grad = self.fill_grad.take();
-                let stroke_grad = self.stroke_grad.take();
+                let fill_grad = self.grads.fill.take();
+                let stroke_grad = self.grads.stroke.take();
                 let dash_len = core::mem::take(&mut self.dash_len);
                 let dash_offset = core::mem::take(&mut self.dash_offset);
 
@@ -540,7 +524,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                             }
                             Some(ResolvedGradient::SolidFallback(color)) if color.a > 0 => {
                                 self.fill.set_shader(None);
-                                self.fill.set_color(skia_color(color));
+                                self.fill.set_color(to_skia_color(color));
                                 self.canvas.draw_path(&path, &self.fill);
                                 self.drew = true;
                             }
@@ -548,7 +532,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                         }
                     } else if let Some(color) = fill_color {
                         self.fill.set_shader(None);
-                        self.fill.set_color(skia_color(color));
+                        self.fill.set_color(to_skia_color(color));
                         self.canvas.draw_path(&path, &self.fill);
                         self.drew = true;
                     }
@@ -585,7 +569,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                             }
                             Some(ResolvedGradient::SolidFallback(color)) if color.a > 0 => {
                                 self.stroke.set_shader(None);
-                                self.stroke.set_color(skia_color(color));
+                                self.stroke.set_color(to_skia_color(color));
                                 self.canvas.draw_path(&path, &self.stroke);
                                 self.drew = true;
                             }
@@ -593,7 +577,7 @@ impl SvgOpVisitor for SvgRecorder<'_> {
                         }
                     } else if let Some(color) = stroke_color {
                         self.stroke.set_shader(None);
-                        self.stroke.set_color(skia_color(color));
+                        self.stroke.set_color(to_skia_color(color));
                         self.canvas.draw_path(&path, &self.stroke);
                         self.drew = true;
                     }

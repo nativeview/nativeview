@@ -12,7 +12,9 @@ use nativeview_backend_skia::{
 use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
 use nativeview_text_input::{clamp_span_to_text, TextInputSpan, TextInputSpansView};
-use skia_safe::{Canvas, Paint, PaintStyle, Point, RRect, Rect, TextBlobBuilder};
+
+use crate::paint::fill_rrect;
+use skia_safe::{Paint, PaintStyle, Point, TextBlobBuilder};
 
 const LINE_HEIGHT_MULTIPLIER: f32 = 1.35;
 #[inline]
@@ -80,24 +82,6 @@ fn resolve_css_family<'a>(db: &cosmic_text::fontdb::Database, raw: &'a str) -> F
         }
     }
     Family::SansSerif
-}
-
-#[inline]
-fn fill_rect_or_rrect(canvas: &Canvas, rect: LayoutRect, radius: f32, color: ColorRgba) {
-    if rect.width <= 0.0 || rect.height <= 0.0 || color.a == 0 {
-        return;
-    }
-    let mut paint = Paint::default();
-    paint
-        .set_anti_alias(true)
-        .set_style(PaintStyle::Fill)
-        .set_color(to_skia_color(color));
-    let sk = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
-    if radius > 0.0 {
-        canvas.draw_rrect(RRect::new_rect_xy(sk, radius, radius), &paint);
-    } else {
-        canvas.draw_rect(sk, &paint);
-    }
 }
 
 /// Partitions `text` into contiguous non-overlapping styled/unstyled runs, adjusting span offsets
@@ -221,7 +205,7 @@ pub(crate) fn draw_spanned_text(
                 .and_then(TextInputSpan::color)
                 .unwrap_or(base_rgba);
             if let Some(bg) = opt_span.and_then(TextInputSpan::background) {
-                fill_rect_or_rrect(
+                fill_rrect(
                     ctx.target(),
                     LayoutRect {
                         x: cursor_x,
@@ -251,7 +235,7 @@ pub(crate) fn draw_spanned_text(
             if let Some(sp) = opt_span {
                 let thickness = (font_size * 0.075).max(1.0);
                 if sp.flags.underline() {
-                    fill_rect_or_rrect(
+                    fill_rrect(
                         ctx.target(),
                         LayoutRect {
                             x: cursor_x,
@@ -264,7 +248,7 @@ pub(crate) fn draw_spanned_text(
                     );
                 }
                 if sp.flags.strikethrough() {
-                    fill_rect_or_rrect(
+                    fill_rrect(
                         ctx.target(),
                         LayoutRect {
                             x: cursor_x,
@@ -457,7 +441,7 @@ pub(crate) fn draw_spanned_text(
 
     let canvas = ctx.target();
     for (bg_rect, bg_color) in bg_rects {
-        fill_rect_or_rrect(canvas, bg_rect, 3.0, bg_color);
+        fill_rrect(canvas, bg_rect, 3.0, bg_color);
     }
     let mut text_paint = Paint::default();
     text_paint.set_anti_alias(true).set_style(PaintStyle::Fill);
@@ -466,7 +450,7 @@ pub(crate) fn draw_spanned_text(
         canvas.draw_text_blob(&blob, (origin_x, origin_y), &text_paint);
     }
     for (decor_rect, decor_color) in decor_rects {
-        fill_rect_or_rrect(canvas, decor_rect, 0.0, decor_color);
+        fill_rrect(canvas, decor_rect, 0.0, decor_color);
     }
     true
 }

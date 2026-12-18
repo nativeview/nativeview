@@ -19,17 +19,15 @@
 #![warn(missing_docs)]
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Accessibility, ControlCoreAttrs, Interaction, has_visual_children};
 use nativeview_time_picker::{
     TIME_NONE, TimePicker, TimePickerRef, clamp_time, format_iso_time, normalize_step_seconds,
     normalize_time_bounds, parse_iso_time, shows_seconds,
@@ -60,32 +58,6 @@ struct CommittedTimeState {
     min: i32,
     max: i32,
     disabled: bool,
-}
-
-/// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
-struct CoreTimePickerAttrs {
-    role: bool,
-    disabled: bool,
-    effective_disabled: bool,
-    label: bool,
-}
-
-impl CoreTimePickerAttrs {
-    #[inline]
-    fn resolve(store: &NodeStore, node: NodeId, row_disabled: bool) -> Self {
-        let a11y = (node != NodeId::ROOT)
-            .then(|| store.try_row::<Accessibility>(node))
-            .flatten();
-        let core_disabled = store
-            .try_row::<Interaction>(node)
-            .is_some_and(|i| i.disabled());
-        Self {
-            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
-            disabled: core_disabled,
-            effective_disabled: row_disabled || core_disabled,
-            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
-        }
-    }
 }
 
 /// Returns `true` when `sync_retagged_element` should sync `HtmlInputElement` IDL state for
@@ -158,23 +130,10 @@ fn resolve_times(row: &TimePickerRef<'_>) -> (i32, i32, i32, u32, bool) {
     (lo, hi, val, step, shows_seconds(step))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn sync_time_picker_idl_props(el: &web_sys::Element, val_str: &str, disabled: bool) {
-    use wasm_bindgen::JsCast;
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        if inp.value() != val_str {
-            inp.set_value(val_str);
-        }
-        if inp.disabled() != disabled {
-            inp.set_disabled(disabled);
-        }
-    }
-}
-
 /// [`WebTableSystem`] plugin for [`TimePicker`] (`nv.time_picker`).
 #[derive(Debug, Default, Clone)]
 pub struct TimePickerWebSystem {
-    committed_states: Arc<Mutex<HashMap<NodeId, CommittedTimeState>>>,
+    committed_states: SharedNodeSlotTable<CommittedTimeState>,
 }
 
 impl TimePickerWebSystem {
@@ -187,28 +146,21 @@ impl TimePickerWebSystem {
     #[cfg(target_arch = "wasm32")]
     #[inline]
     fn microtask_owner_key(&self) -> usize {
-        Arc::as_ptr(&self.committed_states) as usize
+        self.committed_states.owner_key()
     }
 
     /// Number of currently mounted standalone `<input type="time">` nodes tracked for lazy
     /// `wasm32` root `change` listener attachment and controlled drift snapback.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_states.len()
     }
 
     /// Returns the last Rust-committed ISO time string (`""`, `"HH:MM"`, or `"HH:MM:SS"`) tracked
     /// for standalone `<input type="time">` `node`, if currently mounted.
     #[inline]
     pub fn committed_value(&self, node: NodeId) -> Option<String> {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&node)
-            .map(|s| s.value_str.clone())
+        self.committed_states.get_with(node, |s| s.value_str.clone())
     }
 
     fn record_committed_state(
@@ -219,11 +171,8 @@ impl TimePickerWebSystem {
         max: i32,
         disabled: bool,
     ) -> bool {
-        let mut map = self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        match map.get_mut(&node) {
+        let mut map = self.committed_states.lock();
+        match map.get_mut(node) {
             Some(existing) => {
                 if existing.value_str != val_str {
                     existing.value_str.clear();
@@ -291,7 +240,7 @@ impl WebTableSystem for TimePickerWebSystem {
         let Some(row) = store.try_row::<TimePicker>(node) else {
             return;
         };
-        let core = CoreTimePickerAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         let is_input = tag.eq_ignore_ascii_case("input");
         let (lo, hi, val, step, with_secs) = resolve_times(&row);
         let mut iso = [0u8; 8];
@@ -368,7 +317,7 @@ impl WebTableSystem for TimePickerWebSystem {
             return;
         };
         let disabled = row.disabled();
-        let core = CoreTimePickerAttrs::resolve(store, node, disabled);
+        let core = ControlCoreAttrs::resolve(store, node, disabled);
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
         let (lo, hi, val, step, with_secs) = resolve_times(&row);
 
@@ -377,10 +326,7 @@ impl WebTableSystem for TimePickerWebSystem {
         let is_new_input = if is_input {
             self.record_committed_state(node, val_str, lo, hi, core.effective_disabled)
         } else {
-            self.committed_states
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&node);
+            self.committed_states.remove(node);
             false
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -462,33 +408,23 @@ impl WebTableSystem for TimePickerWebSystem {
                 || (dirty_words & (TP_TIME_MASK | TP_DISABLED_MASK)) != 0)
             && let Some(el) = ctx.live_element
         {
-            sync_time_picker_idl_props(el, val_str, core.effective_disabled);
+            nativeview_backend_web::sync_dom_control(el, val_str, core.effective_disabled);
         }
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_states.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_states.clear();
         #[cfg(target_arch = "wasm32")]
         nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
+        let has_active = !self.committed_states.is_empty();
         if !has_active {
             nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
             ctx.detach();
@@ -499,17 +435,16 @@ impl WebTableSystem for TimePickerWebSystem {
         }
 
         let schedule_snap = |owner_key: usize,
-                             committed: &Arc<Mutex<HashMap<NodeId, CommittedTimeState>>>,
+                             committed: &SharedNodeSlotTable<CommittedTimeState>,
                              target_id: NodeId,
                              inp: &web_sys::HtmlInputElement| {
-            let committed_mt = Arc::clone(committed);
+            let committed_mt = committed.clone();
             let inp_mt = inp.clone();
             nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
                 if inp_mt.is_connected()
                     && let Some(expected) = committed_mt
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&target_id)
+                        .get(target_id)
                         .map(|s| s.value_str.clone())
                     && (inp_mt.value() != expected || inp_mt.validity().bad_input())
                 {
@@ -523,7 +458,7 @@ impl WebTableSystem for TimePickerWebSystem {
         {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
-            let committed = Arc::clone(&self.committed_states);
+            let committed = self.committed_states.clone();
             let owner_key = self.microtask_owner_key();
             ctx.on_root("input", false, move |ev| {
                 let Some((inp, chain)) =
@@ -534,8 +469,7 @@ impl WebTableSystem for TimePickerWebSystem {
                 let target_id = chain[0].0;
                 let Some(state_disabled) = committed
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
+                    .get(target_id)
                     .map(|s| s.disabled)
                 else {
                     return;
@@ -557,7 +491,7 @@ impl WebTableSystem for TimePickerWebSystem {
         {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
-            let committed = Arc::clone(&self.committed_states);
+            let committed = self.committed_states.clone();
             let owner_key = self.microtask_owner_key();
             ctx.on_root("change", false, move |ev| {
                 let Some((inp, chain)) =
@@ -568,8 +502,7 @@ impl WebTableSystem for TimePickerWebSystem {
                 let target_id = chain[0].0;
                 let Some((min_t, max_t, state_disabled)) = committed
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
+                    .get(target_id)
                     .map(|s| (s.min, s.max, s.disabled))
                 else {
                     return;
@@ -595,10 +528,7 @@ impl WebTableSystem for TimePickerWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if !should_sync_retagged_time_picker(store, node, tag) {
-            self.committed_states
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&node);
+            self.committed_states.remove(node);
             return;
         }
         if let Some(row) = store.try_row::<TimePicker>(node) {
@@ -606,9 +536,9 @@ impl WebTableSystem for TimePickerWebSystem {
             let mut val_buf = [0u8; 8];
             let val_str = format_iso_time(val, with_secs, &mut val_buf).unwrap_or("");
             let disabled =
-                CoreTimePickerAttrs::resolve(store, node, row.disabled()).effective_disabled;
+                ControlCoreAttrs::resolve(store, node, row.disabled()).effective_disabled;
             self.record_committed_state(node, val_str, lo, hi, disabled);
-            sync_time_picker_idl_props(el, val_str, disabled);
+            nativeview_backend_web::sync_dom_control(el, val_str, disabled);
         }
     }
 }

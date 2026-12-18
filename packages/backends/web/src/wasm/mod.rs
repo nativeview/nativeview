@@ -46,3 +46,23 @@ pub fn write_dom_control_value(el: &web_sys::Element, val: &str) -> bool {
         false
     }
 }
+
+/// Syncs a live form control's `.value` and `.disabled` IDL state, writing each only when it differs.
+pub fn sync_dom_control(el: &web_sys::Element, val: &str, disabled: bool) {
+    write_dom_control_value(el, val);
+    write_dom_control_disabled(el, disabled);
+}
+
+/// Writes `.disabled` on a live `<input>`, `<textarea>`, or `<select>` only when it differs.
+pub fn write_dom_control_disabled(el: &web_sys::Element, disabled: bool) {
+    use wasm_bindgen::JsCast;
+    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+        if inp.disabled() != disabled { inp.set_disabled(disabled); }
+    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+        if ta.disabled() != disabled { ta.set_disabled(disabled); }
+    } else if let Some(sel) = el.dyn_ref::<web_sys::HtmlSelectElement>()
+        && sel.disabled() != disabled
+    {
+        sel.set_disabled(disabled);
+    }
+}

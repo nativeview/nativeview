@@ -81,6 +81,8 @@
 mod codec;
 pub mod policy;
 mod preview;
+mod session;
+mod tree;
 mod types;
 
 use nativeview_abi::{
@@ -88,6 +90,10 @@ use nativeview_abi::{
 };
 use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Str};
 
+pub use session::{MenuPopup, MenuSession, sync_active_popup};
+pub use tree::{
+    MenuNode, MenuRowKind, active_level, build_menu_nodes, find_submenu_children, flatten_menu_level,
+};
 pub use codec::{
     ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsIter, ContextMenuItemsView,
     ContextMenuSpecView,

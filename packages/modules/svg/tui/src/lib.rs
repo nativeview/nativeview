@@ -38,7 +38,7 @@ use nativeview_layout::{
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_svg::{Svg, SvgPicture, SvgPictureView};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::tables::paint_watched_slots;
 
 use self::record::{render_svg_picture_rgba, MAX_TUI_SVG_EDGE};
 
@@ -311,7 +311,7 @@ impl CompositorTableSystem for SvgTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 }
 

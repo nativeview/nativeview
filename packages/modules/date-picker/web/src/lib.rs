@@ -19,10 +19,8 @@
 
 #![warn(missing_docs)]
 
-use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
@@ -34,8 +32,8 @@ use nativeview_date_picker::{
 };
 #[cfg(target_arch = "wasm32")]
 use nativeview_date_picker::{DatePickerEvent, DatePickerEventBufExt};
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Accessibility, ControlCoreAttrs, Interaction, has_visual_children};
 
 /// Static `@layer nv-base` class name for standalone `<input type="date">`.
 pub const DATE_PICKER_BASE_CLASS: &str = "nv-date-picker";
@@ -58,32 +56,6 @@ struct CommittedDateState {
     value_str: String,
     min: i32,
     max: i32,
-}
-
-/// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
-struct CoreDatePickerAttrs {
-    role: bool,
-    disabled: bool,
-    effective_disabled: bool,
-    label: bool,
-}
-
-impl CoreDatePickerAttrs {
-    #[inline]
-    fn resolve(store: &NodeStore, node: NodeId, row_disabled: bool) -> Self {
-        let a11y = (node != NodeId::ROOT)
-            .then(|| store.try_row::<Accessibility>(node))
-            .flatten();
-        let core_disabled = store
-            .try_row::<Interaction>(node)
-            .is_some_and(|i| i.disabled());
-        Self {
-            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
-            disabled: core_disabled,
-            effective_disabled: row_disabled || core_disabled,
-            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
-        }
-    }
 }
 
 /// Returns `true` when `sync_retagged_element` should sync `HtmlInputElement` IDL state for
@@ -113,23 +85,10 @@ fn resolve_dates(row: &DatePickerRef<'_>) -> (i32, i32, i32) {
     (lo, hi, val)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn sync_date_picker_idl_props(el: &web_sys::Element, val_str: &str, disabled: bool) {
-    use wasm_bindgen::JsCast;
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        if inp.value() != val_str {
-            inp.set_value(val_str);
-        }
-        if inp.disabled() != disabled {
-            inp.set_disabled(disabled);
-        }
-    }
-}
-
 /// [`WebTableSystem`] plugin for [`DatePicker`] (`nv.date_picker`).
 #[derive(Debug, Default, Clone)]
 pub struct DatePickerWebSystem {
-    committed_states: Arc<Mutex<HashMap<NodeId, CommittedDateState>>>,
+    committed_states: SharedNodeSlotTable<CommittedDateState>,
 }
 
 impl DatePickerWebSystem {
@@ -143,29 +102,19 @@ impl DatePickerWebSystem {
     /// `wasm32` root `change` listener attachment and controlled drift snapback.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_states.len()
     }
 
     /// Returns the last Rust-committed ISO value string (`""` or `"YYYY-MM-DD"`) tracked for
     /// standalone `<input type="date">` `node`, if currently mounted.
     #[inline]
     pub fn committed_value(&self, node: NodeId) -> Option<String> {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&node)
-            .map(|s| s.value_str.clone())
+        self.committed_states.get_with(node, |s| s.value_str.clone())
     }
 
     fn record_committed_state(&self, node: NodeId, val_str: &str, min: i32, max: i32) -> bool {
-        let mut map = self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        match map.get_mut(&node) {
+        let mut map = self.committed_states.lock();
+        match map.get_mut(node) {
             Some(existing) => {
                 if existing.value_str != val_str {
                     existing.value_str.clear();
@@ -231,7 +180,7 @@ impl WebTableSystem for DatePickerWebSystem {
         let Some(row) = store.try_row::<DatePicker>(node) else {
             return;
         };
-        let core = CoreDatePickerAttrs::resolve(store, node, row.disabled());
+        let core = ControlCoreAttrs::resolve(store, node, row.disabled());
         let is_input = tag.eq_ignore_ascii_case("input");
         let (lo, hi, val) = resolve_dates(&row);
         let mut iso = [0u8; 10];
@@ -307,7 +256,7 @@ impl WebTableSystem for DatePickerWebSystem {
             return;
         };
         let disabled = row.disabled();
-        let core = CoreDatePickerAttrs::resolve(store, node, disabled);
+        let core = ControlCoreAttrs::resolve(store, node, disabled);
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
         let (lo, hi, val) = resolve_dates(&row);
 
@@ -316,10 +265,7 @@ impl WebTableSystem for DatePickerWebSystem {
         let is_new_input = if is_input {
             self.record_committed_state(node, val_str, lo, hi)
         } else {
-            self.committed_states
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&node);
+            self.committed_states.remove(node);
             false
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -397,31 +343,21 @@ impl WebTableSystem for DatePickerWebSystem {
                 || (dirty_words & (DP_DATE_MASK | DP_DISABLED_MASK)) != 0)
             && let Some(el) = ctx.live_element
         {
-            sync_date_picker_idl_props(el, val_str, core.effective_disabled);
+            nativeview_backend_web::sync_dom_control(el, val_str, core.effective_disabled);
         }
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_states.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.committed_states.clear();
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self
-            .committed_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
+        let has_active = !self.committed_states.is_empty();
         if !has_active {
             ctx.detach();
             return;
@@ -432,7 +368,7 @@ impl WebTableSystem for DatePickerWebSystem {
 
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
-        let committed = Arc::clone(&self.committed_states);
+        let committed = self.committed_states.clone();
         ctx.on_root("change", false, move |ev| {
             let Some((inp, chain)) =
                 nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
@@ -440,14 +376,13 @@ impl WebTableSystem for DatePickerWebSystem {
                 return;
             };
             let target_id = chain[0].0;
-            if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
+            if committed.lock().get(target_id).is_none() {
                 return;
             }
             let snap_to_committed = |inp: &web_sys::HtmlInputElement| {
                 if let Some(expected) = committed
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
+                    .get(target_id)
                     .map(|s| s.value_str.clone())
                     && inp.value() != expected
                 {
@@ -460,8 +395,7 @@ impl WebTableSystem for DatePickerWebSystem {
             }
             let Some((min_d, max_d)) = committed
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
+                .get(target_id)
                 .map(|s| (s.min, s.max))
             else {
                 return;
@@ -482,10 +416,7 @@ impl WebTableSystem for DatePickerWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if !should_sync_retagged_date_picker(store, node, tag) {
-            self.committed_states
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&node);
+            self.committed_states.remove(node);
             return;
         }
         if let Some(row) = store.try_row::<DatePicker>(node) {
@@ -494,8 +425,8 @@ impl WebTableSystem for DatePickerWebSystem {
             let val_str = format_iso_date(val, &mut val_buf).unwrap_or("");
             self.record_committed_state(node, val_str, lo, hi);
             let disabled =
-                CoreDatePickerAttrs::resolve(store, node, row.disabled()).effective_disabled;
-            sync_date_picker_idl_props(el, val_str, disabled);
+                ControlCoreAttrs::resolve(store, node, row.disabled()).effective_disabled;
+            nativeview_backend_web::sync_dom_control(el, val_str, disabled);
         }
     }
 }

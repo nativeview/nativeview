@@ -81,7 +81,7 @@ pub use layout_hooks::SegmentedControlMeasureHook;
 pub use types::{
     MAX_SEGMENT_STR_BYTES, MAX_SEGMENTS, SEGMENT_NONE, SEGMENT_OPTION_FLAG_DISABLED,
     SegmentOptionItem, SegmentOptionRef, SegmentedControlEvent, SegmentedOptions,
-    SegmentedOptionsIter, SegmentedOptionsView, decode_segment_index, encode_segment_index,
+    SegmentedOptionsIter, SegmentedOptionsKind, SegmentedOptionsView, decode_segment_index, encode_segment_index,
     resolve_segment_nav_key, segment_index_from_norm,
 };
 

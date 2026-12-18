@@ -58,6 +58,14 @@ pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
+/// Returns `true` when `id` or any ancestor has `Interaction::disabled == true`.
+#[inline]
+pub fn is_subtree_disabled(store: &NodeStore, id: NodeId) -> bool {
+    any_ancestor_or_self(store, id, |nid| {
+        store.try_row::<Interaction>(nid).is_some_and(|i| i.disabled())
+    })
+}
+
 /// Returns `true` when `node` equals `ancestor` or descends from `ancestor`.
 #[inline]
 pub fn is_within_subtree(store: &NodeStore, node: NodeId, ancestor: NodeId) -> bool {

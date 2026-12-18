@@ -347,3 +347,44 @@ impl LayerEffect {
         self.blur_sigma > 0.0 || self.drop_shadow.is_some_and(|s| s.color.a > 0)
     }
 }
+
+/// A gradient being collected from `GradientStop` ops by a renderer, finished into its shader.
+pub trait OpenGradientBuilder {
+    /// The renderer's finished gradient (shader).
+    type Finished;
+    /// The paint slot ([`crate::GRADIENT_SLOT_FILL`] / [`crate::GRADIENT_SLOT_STROKE`]) and the
+    /// finished gradient, `None` when it cannot paint (fewer than two stops).
+    fn finish(self) -> (u32, Option<Self::Finished>);
+}
+
+/// Gradients a renderer holds for the next painted path: the open one receiving stops and the
+/// finished fill / stroke gradients.
+#[derive(Debug)]
+pub struct PathGradients<B: OpenGradientBuilder> {
+    /// Gradient receiving `GradientStop`s.
+    pub open: Option<B>,
+    /// Finished fill gradient.
+    pub fill: Option<B::Finished>,
+    /// Finished stroke gradient.
+    pub stroke: Option<B::Finished>,
+}
+
+impl<B: OpenGradientBuilder> Default for PathGradients<B> {
+    fn default() -> Self {
+        Self { open: None, fill: None, stroke: None }
+    }
+}
+
+impl<B: OpenGradientBuilder> PathGradients<B> {
+    /// Finishes the open gradient into its fill or stroke slot.
+    pub fn flush_open(&mut self) {
+        if let Some(open) = self.open.take() {
+            let (slot, finished) = open.finish();
+            if slot == crate::GRADIENT_SLOT_FILL {
+                self.fill = finished;
+            } else {
+                self.stroke = finished;
+            }
+        }
+    }
+}

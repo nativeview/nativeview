@@ -239,6 +239,43 @@ const _: () = {
     assert!(Interaction::DESC.defaults.len() == 6);
 };
 
+/// Which control semantics a node's core [`Accessibility`] / [`Interaction`] rows already own, so a
+/// control leaf emits its own fallback (role, label, disabled, focus order) only where they do not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ControlCoreAttrs {
+    /// `Accessibility::role` is set (the root never counts).
+    pub role: bool,
+    /// `Interaction::disabled` is set.
+    pub disabled: bool,
+    /// The control row or `Interaction` disables the node.
+    pub effective_disabled: bool,
+    /// `Accessibility::label` is non-empty (the root never counts).
+    pub label: bool,
+    /// `Interaction::focusable` (`true` without an `Interaction` row).
+    pub focusable: bool,
+    /// `Interaction::tab_index`.
+    pub tab_index: Option<i16>,
+}
+
+impl ControlCoreAttrs {
+    /// Resolves `node`'s core ownership flags; `row_disabled` is the control row's own `disabled`.
+    pub fn resolve(store: &nativeview_store::NodeStore, node: nativeview_store::NodeId, row_disabled: bool) -> Self {
+        let a11y = (node != nativeview_store::NodeId::ROOT)
+            .then(|| store.try_row::<Accessibility>(node))
+            .flatten();
+        let inter = store.try_row::<Interaction>(node);
+        let disabled = inter.as_ref().is_some_and(|i| i.disabled());
+        Self {
+            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
+            disabled,
+            effective_disabled: row_disabled || disabled,
+            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
+            focusable: inter.as_ref().is_none_or(|i| i.focusable()),
+            tab_index: inter.as_ref().and_then(|i| i.tab_index()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

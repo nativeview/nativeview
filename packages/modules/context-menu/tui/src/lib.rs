@@ -26,10 +26,10 @@ use nativeview_context_menu::policy::{
     menu_bg_color, menu_border_color, menu_destructive_color, menu_hover_bg_color,
     menu_subtitle_color, menu_text_color,
 };
-use nativeview_context_menu::{ContextMenu, MenuItemState};
+use nativeview_context_menu::{ContextMenu, MenuItemState, MenuPopup, MenuRowKind, sync_active_popup};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
-pub use state::{ContextMenuTuiState, TuiMenuItem, TuiMenuRow};
+pub use state::ContextMenuTuiState;
 
 /// [`TuiTableSystem`] plugin painting open [`ContextMenu`] popups on terminal grids.
 #[derive(Debug, Default, Clone)]
@@ -88,12 +88,7 @@ impl ContextMenuTuiSystem {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(st) = guard.as_mut()
-            && !st.sync_from_store_with_events(store, surface, timestamp, events)
-        {
-            *guard = None;
-        }
+        sync_active_popup(&self.active, store, surface, timestamp, events);
     }
 
     /// Routes keyboard input to the open TUI context menu.
@@ -127,7 +122,7 @@ impl TuiTableSystem for ContextMenuTuiSystem {
         let st = {
             let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_ref() {
-                Some(s) if s.node == node => s.clone(),
+                Some(s) if s.node() == node => s.clone(),
                 _ => return false,
             }
         };
@@ -167,29 +162,29 @@ impl TuiTableSystem for ContextMenuTuiSystem {
             .enumerate()
         {
             let y = 1 + vis_idx as u16;
-            let is_active = st.active_row == Some(row_idx) && row.is_focusable();
+            let is_active = st.active_row == Some(row_idx) && row.is_interactive();
             let row_rect = CellRect::new(1, y, inner_w, 1);
             if is_active {
                 painter.fill_rect(row_rect, hover_bg);
             }
             match row {
-                TuiMenuRow::Header(title) => {
+                MenuRowKind::Header(title) => {
                     painter.with_clip(row_rect, |p| {
                         p.draw_text(2, y, title, muted, CellAttrs::BOLD);
                     });
                 }
-                TuiMenuRow::Back => {
+                MenuRowKind::Back => {
                     let fg = if is_active { hover_ink } else { text };
                     painter.with_clip(row_rect, |p| {
                         p.draw_text(2, y, "\u{2039} Back", fg, CellAttrs::BOLD);
                     });
                 }
-                TuiMenuRow::Separator => {
+                MenuRowKind::Separator => {
                     for x in 1..popup_rect.width.saturating_sub(1) {
                         painter.put_char(x, y, '\u{2500}', border, None, CellAttrs::NONE);
                     }
                 }
-                TuiMenuRow::Action {
+                MenuRowKind::Action {
                     title,
                     attributes,
                     state,
@@ -225,7 +220,7 @@ impl TuiTableSystem for ContextMenuTuiSystem {
                         });
                     }
                 }
-                TuiMenuRow::Submenu {
+                MenuRowKind::Submenu {
                     title,
                     destructive: is_destr,
                     ..
@@ -253,7 +248,7 @@ impl TuiTableSystem for ContextMenuTuiSystem {
                         attrs,
                     );
                 }
-                TuiMenuRow::Deferred { .. } => {
+                MenuRowKind::Deferred { .. } => {
                     painter.with_clip(row_rect, |p| {
                         p.draw_text(4, y, "Loading\u{2026}", muted, CellAttrs::DIM);
                     });

@@ -11,17 +11,8 @@
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_progress::Progress;
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual, has_visual_children};
+use nativeview_tables::tables::{Layout, Visual, has_visual_children, paint_watched_slots};
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
-
-#[inline]
-fn positive_points(len: Length) -> f32 {
-    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-        len.value()
-    } else {
-        0.0
-    }
-}
 
 /// [`SkiaTableSystem`] plugin painting [`Progress`] (`nv.progress`) bars natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
@@ -85,7 +76,7 @@ impl SkiaTableSystem for ProgressSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Typography::slot().bit() | Layout::slot().bit())
+        paint_watched_slots()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -110,10 +101,10 @@ impl SkiaTableSystem for ProgressSkiaSystem {
             .try_row::<Layout>(node)
             .map_or((0.0, 0.0, 0.0, 0.0), |l| {
                 (
-                    positive_points(l.padding_left()),
-                    positive_points(l.padding_right()),
-                    positive_points(l.padding_top()),
-                    positive_points(l.padding_bottom()),
+                    l.padding_left().positive_points_or(0.0),
+                    l.padding_right().positive_points_or(0.0),
+                    l.padding_top().positive_points_or(0.0),
+                    l.padding_bottom().positive_points_or(0.0),
                 )
             });
         let ix = pl + bw;

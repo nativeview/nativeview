@@ -3,7 +3,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_svg::{
     Affine2D, FillRule as SvgFillRule, Paint as SvgPaint, SpreadMethod, StrokeCap, StrokeJoin,
-    MAX_SVG_GRADIENT_STOPS,
+    MAX_SVG_GRADIENT_STOPS, OpenGradientBuilder,
 };
 use tiny_skia::{
     BlendMode, Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path,
@@ -101,8 +101,12 @@ impl OpenGradient {
             self.len += 1;
         }
     }
+}
 
-    pub(crate) fn finish(self) -> (u32, Option<Shader<'static>>) {
+impl OpenGradientBuilder for OpenGradient {
+    type Finished = Shader<'static>;
+
+    fn finish(self) -> (u32, Option<Shader<'static>>) {
         if self.len < 2 {
             return (self.slot, None);
         }

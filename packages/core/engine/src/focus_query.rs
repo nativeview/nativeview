@@ -4,7 +4,8 @@ use nativeview_abi::NodeId;
 use nativeview_store::NodeStore;
 use nativeview_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
 pub use nativeview_tables::semantics::{
-    is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
+    is_open_modal, is_subtree_closed_overlay, is_subtree_disabled, is_within_subtree,
+    topmost_open_modal,
 };
 use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, OverlayFlags};
 
@@ -18,25 +19,6 @@ pub fn is_text_entry_node(store: &NodeStore, id: NodeId) -> bool {
         && store
             .try_row::<Interaction>(id)
             .is_some_and(|i| i.captures_text_keys())
-}
-
-/// Returns `true` when `id` or any ancestor has `Interaction::disabled == true`.
-#[inline]
-pub fn is_subtree_disabled(store: &NodeStore, id: NodeId) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if store
-            .try_row::<Interaction>(nid)
-            .is_some_and(|i| i.disabled())
-        {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
 }
 
 /// Focus target of a primary press on `hit` for every host that moves focus on press: the

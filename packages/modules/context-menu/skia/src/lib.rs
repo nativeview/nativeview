@@ -16,24 +16,19 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
+    PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem, to_skia_color,
 };
 use nativeview_context_menu::policy::{
     menu_bg_color, menu_border_color, menu_corner_radius, menu_destructive_color,
     menu_disabled_alpha, menu_hover_bg_color, menu_padding_x, menu_separator_color,
     menu_subtitle_color, menu_text_color,
 };
-use nativeview_context_menu::{ContextMenu, MenuItemState};
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
-use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
+use nativeview_context_menu::{ContextMenu, MenuItemState, MenuPopup, MenuRowKind, sync_active_popup};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use skia_safe::{Paint, PaintStyle, RRect, Rect};
 
 pub use cascade::CascadePanel;
-pub use state::{ContextMenuPopupState, SkiaMenuItem, SkiaMenuRow, SkiaMenuRowKind};
-
-#[inline]
-fn to_sk(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
-}
+pub use state::{ContextMenuPopupState, SkiaMenuRow};
 
 /// [`SkiaTableSystem`] plugin managing and painting interactive [`ContextMenu`] popups on Skia.
 #[derive(Debug, Default, Clone)]
@@ -144,12 +139,7 @@ impl ContextMenuSkiaSystem {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(popup) = guard.as_mut()
-            && !popup.sync_from_store_with_events(store, surface, timestamp, events)
-        {
-            *guard = None;
-        }
+        sync_active_popup(&self.active, store, surface, timestamp, events);
     }
 
     /// Paints `popup` (and any open cascading submenu panel) onto `target` matching
@@ -205,12 +195,12 @@ impl ContextMenuSkiaSystem {
         let rrect = RRect::new_rect_xy(rect, radius, radius);
 
         // Surface fill and 1px border.
-        paint.set_style(PaintStyle::Fill).set_color(to_sk(bg));
+        paint.set_style(PaintStyle::Fill).set_color(to_skia_color(bg));
         canvas.draw_rrect(rrect, &paint);
         paint
             .set_style(PaintStyle::Stroke)
             .set_stroke_width(1.0)
-            .set_color(to_sk(border));
+            .set_color(to_skia_color(border));
         canvas.draw_rrect(
             RRect::new_rect_xy(
                 Rect::from_xywh(ox + 0.5, oy + 0.5, width - 1.0, height - 1.0),
@@ -224,7 +214,7 @@ impl ContextMenuSkiaSystem {
             let ry = oy + row.y;
             let is_active = active_row == Some(idx);
             if is_active && row.kind.is_interactive() {
-                paint.set_style(PaintStyle::Fill).set_color(to_sk(hover_bg));
+                paint.set_style(PaintStyle::Fill).set_color(to_skia_color(hover_bg));
                 let hr = RRect::new_rect_xy(
                     Rect::from_xywh(
                         ox + 4.0,
@@ -238,7 +228,7 @@ impl ContextMenuSkiaSystem {
                 canvas.draw_rrect(hr, &paint);
             }
             match &row.kind {
-                SkiaMenuRowKind::Header(title) => {
+                MenuRowKind::Header(title) => {
                     let st = PluginTextStyle {
                         font_size: 12.0,
                         font_weight: 600,
@@ -247,7 +237,7 @@ impl ContextMenuSkiaSystem {
                     };
                     target.draw_text(title, ox + pad_x, ry + 5.0, st);
                 }
-                SkiaMenuRowKind::Back => {
+                MenuRowKind::Back => {
                     let st = PluginTextStyle {
                         font_size: 13.0,
                         font_weight: 600,
@@ -256,19 +246,19 @@ impl ContextMenuSkiaSystem {
                     };
                     target.draw_text("\u{2039} Back", ox + pad_x, ry + 7.0, st);
                 }
-                SkiaMenuRowKind::Separator => {
+                MenuRowKind::Separator => {
                     let sy = ry + row.height * 0.5;
                     paint
                         .set_style(PaintStyle::Stroke)
                         .set_stroke_width(1.0)
-                        .set_color(to_sk(sep));
+                        .set_color(to_skia_color(sep));
                     canvas.draw_line(
                         (ox + 8.0, sy),
                         (ox + (width - 8.0).max(8.0), sy),
                         &paint,
                     );
                 }
-                SkiaMenuRowKind::Action {
+                MenuRowKind::Action {
                     title,
                     subtitle: sub,
                     attributes,
@@ -313,7 +303,7 @@ impl ContextMenuSkiaSystem {
                         canvas.restore();
                     }
                 }
-                SkiaMenuRowKind::Submenu {
+                MenuRowKind::Submenu {
                     title, destructive: is_destr, ..
                 } => {
                     let fg = if *is_destr { destructive } else { text };
@@ -331,7 +321,7 @@ impl ContextMenuSkiaSystem {
                         st,
                     );
                 }
-                SkiaMenuRowKind::Deferred { .. } => {
+                MenuRowKind::Deferred { .. } => {
                     let st = PluginTextStyle {
                         font_size: 13.0,
                         font_weight: 400,
@@ -371,18 +361,18 @@ impl SkiaTableSystem for ContextMenuSkiaSystem {
         let Some(popup) = guard.as_mut() else {
             return;
         };
-        if detached.contains(&popup.node) {
+        if detached.contains(&popup.node()) {
             *guard = None;
             return;
         }
-        if dirty.contains(&popup.node) && !popup.sync_from_store(store) {
+        if dirty.contains(&popup.node()) && !popup.sync_from_store(store) {
             *guard = None;
         }
     }
 
     fn remove_node(&self, node: NodeId) {
         let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_some_and(|p| p.node == node) {
+        if guard.as_ref().is_some_and(|p| p.node() == node) {
             *guard = None;
         }
     }
@@ -395,7 +385,7 @@ impl SkiaTableSystem for ContextMenuSkiaSystem {
         let popup = {
             let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_ref() {
-                Some(p) if p.node == node => p.clone(),
+                Some(p) if p.node() == node => p.clone(),
                 _ => return false,
             }
         };

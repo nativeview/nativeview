@@ -39,8 +39,8 @@ use nativeview_gpu_canvas::{GpuSurface, GpuSurfaceFrameHub};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_media_fit::{compute_placement, ImageFit};
 use nativeview_resources::external_frame::FramePixelFormat;
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_store::{NodeId, NodeStore, NvTable, StackStr, TableSet, TableSlot};
+use nativeview_tables::tables::paint_watched_slots;
 
 pub use cpu::{publish_scene_cpu, rasterize_scene_cpu};
 
@@ -215,16 +215,12 @@ fn paint_placeholder(painter: &mut TuiPainter<'_>, bounds: CellRect, surface_id:
         painter.stroke_border(bounds, BorderGlyphs::ROUNDED, border, CellAttrs::NONE);
     }
 
-    let mut stack_buf = [0u8; 32];
+    let mut label = StackStr::<32>::new();
     let title: &str = if surface_id == 0 {
         "GPU Surface"
     } else {
-        let len = {
-            let mut s = StackStr::new(&mut stack_buf);
-            let _ = write!(s, "GPU #{surface_id}");
-            s.len
-        };
-        std::str::from_utf8(&stack_buf[..len]).unwrap_or("GPU Surface")
+        let _ = write!(label, "GPU #{surface_id}");
+        label.as_str()
     };
     let inner = if bounds.width >= 3 && bounds.height >= 3 {
         CellRect::new(
@@ -248,28 +244,6 @@ fn paint_placeholder(painter: &mut TuiPainter<'_>, bounds: CellRect, surface_id:
         painter.draw_text_centered(bot, sub, fg, CellAttrs::DIM);
     } else {
         painter.draw_text_centered(inner, title, fg, CellAttrs::BOLD);
-    }
-}
-
-struct StackStr<'a> {
-    buf: &'a mut [u8],
-    len: usize,
-}
-
-impl<'a> StackStr<'a> {
-    fn new(buf: &'a mut [u8]) -> Self {
-        Self { buf, len: 0 }
-    }
-}
-
-impl std::fmt::Write for StackStr<'_> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let bytes = s.as_bytes();
-        let avail = self.buf.len().saturating_sub(self.len);
-        let copy = bytes.len().min(avail);
-        self.buf[self.len..self.len + copy].copy_from_slice(&bytes[..copy]);
-        self.len += copy;
-        Ok(())
     }
 }
 
@@ -308,7 +282,7 @@ impl CompositorTableSystem for GpuCanvasTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 }
 

@@ -8,11 +8,11 @@ use nativeview_backend_tui::{
     CellAttrs, CellRect, TuiPainter, WrapOptions,
 };
 use nativeview_engine::editing::{clamp_grapheme_boundary, TextFocusState};
-use nativeview_store::{NodeId, NodeStore, ResourceId};
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Interaction, TextContent, Visual};
 use nativeview_text_input::{
     clamp_span_to_text, effective_multiline, is_password_input, InputKind, TextInput,
-    TextInputRef, TextInputSpan, TextInputSpans, TextInputSpansView,
+    painted_spans, TextInputRef, TextInputSpan, TextInputSpansView,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -28,24 +28,6 @@ fn raw_value<'a>(store: &'a NodeStore, node: NodeId, ti: TextInputRef<'a>) -> &'
         .try_row::<TextContent>(node)
         .map(|t| t.text())
         .unwrap_or("")
-}
-
-#[inline]
-fn resolve_spans<'a>(
-    store: &'a NodeStore,
-    ti: TextInputRef<'a>,
-    is_secure: bool,
-) -> Option<TextInputSpansView<'a>> {
-    if is_secure {
-        return None;
-    }
-    let handle = ti.spans();
-    if handle == ResourceId::NONE {
-        return None;
-    }
-    store
-        .resource::<TextInputSpans>(handle)
-        .filter(|v| !v.is_empty())
 }
 
 #[inline]
@@ -218,7 +200,7 @@ pub(crate) fn paint_text_input(
     } else {
         None
     };
-    let spans = resolve_spans(store, ti, is_secure);
+    let spans = painted_spans(store, ti, is_secure);
     let show_caret = is_focused && !read_only && !disabled;
     let is_rtl = painter.is_rtl(store, node);
 

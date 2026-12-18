@@ -34,7 +34,7 @@ use nativeview_backend_web::{
     ResolvedNodeStyle, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
 use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::tables::paint_watched_slots;
 use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
     TextInputEventBufExt, TextSelection,
@@ -181,7 +181,7 @@ impl WebTableSystem for TextInputWebSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
+        paint_watched_slots()
     }
 
     #[inline]

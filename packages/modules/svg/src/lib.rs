@@ -94,8 +94,8 @@ pub use flat::{
     SvgPictureView, SvgStreamOp, VectorPathCmdsIter, VectorShapeView, VectorShapesIter,
 };
 pub use gradient::{
-    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, RadialGradient,
-    SpreadMethod, StrokeDash,
+    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, OpenGradientBuilder,
+    PathGradients, RadialGradient, SpreadMethod, StrokeDash,
 };
 pub use picture::{
     parse_svg_path_data, FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, SvgPicture,

@@ -100,19 +100,7 @@ impl LayoutObserver {
             active: &mut self.active,
             element_to_id,
         };
-        map.sync(
-            &mut ops,
-            store,
-            changes,
-            state,
-            retagged,
-            |id| live_elements.get(&id).cloned(),
-            |visit| {
-                for (&id, el) in live_elements {
-                    visit(id, el.clone());
-                }
-            },
-        );
+        map.sync(&mut ops, store, changes, state, retagged, live_elements);
     }
 
     /// Immediately disconnects and drops the `ResizeObserver` and clears all tracked entries.

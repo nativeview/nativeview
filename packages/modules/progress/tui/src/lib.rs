@@ -28,7 +28,7 @@ use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEn
 use nativeview_progress::policy::progress_default_width;
 use nativeview_progress::Progress;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Layout, Typography, Visual};
+use nativeview_tables::tables::{has_visual_children, paint_watched_slots, Layout, Typography, Visual};
 
 const PARTIAL_BLOCKS: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
 const RTL_PARTIAL_BLOCKS: [char; 9] = [' ', '▕', '▕', '▐', '▐', '▐', '█', '█', '█'];
@@ -119,7 +119,7 @@ impl CompositorTableSystem for ProgressTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Typography::slot().bit() | Layout::slot().bit())
+        paint_watched_slots()
     }
 }
 

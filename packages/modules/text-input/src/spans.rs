@@ -598,3 +598,18 @@ impl FlatResource for TextInputSpans {
         TextInputSpansView(words.as_slice())
     }
 }
+
+/// The non-empty style spans a renderer paints for `ti`; `None` when the field is secure (masked
+/// glyphs never carry styling) or has no spans.
+#[inline]
+pub fn painted_spans<'a>(
+    store: &'a nativeview_store::NodeStore,
+    ti: crate::TextInputRef<'a>,
+    is_secure: bool,
+) -> Option<TextInputSpansView<'a>> {
+    let handle = ti.spans();
+    if is_secure || handle.is_none() {
+        return None;
+    }
+    store.resource::<TextInputSpans>(handle).filter(|v| !v.is_empty())
+}
