@@ -9,13 +9,14 @@ use nativeview_backend_web::{web_caps, DomListenerGuard, WebCap, WebCaps};
 use nativeview_interop::SafeAreaInsets;
 use nativeview_abi::NvLayoutRect;
 use nativeview_abi::document_head::viewport_content_with;
-use nativeview_tables::keyboard::{
-    BrowserKeyboardTier, KeyboardInsets, KeyboardMode, KeyboardTracker, ViewportSample,
-};
+use nativeview_abi::keyboard::{KeyboardInsets, KeyboardMode};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
-use super::keyboard::{document_policy, event_sources, keyboard_tier, EnvEventSource};
+use super::keyboard::{
+    document_policy, event_sources, keyboard_tier, BrowserKeyboardTier, EnvEventSource,
+    KeyboardTracker, ViewportSample,
+};
 use super::reveal::reveal_focused_field;
 use super::{
     color_scheme_from_dark_match, encode_inset_changes, parse_css_px, EnvSignals, WindowEnv,

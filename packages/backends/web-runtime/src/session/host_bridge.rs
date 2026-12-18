@@ -150,17 +150,17 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
-    /// Seeds the browser host [`nativeview_tables::media::DeviceTier`] without committing a frame
+    /// Seeds the browser host [`nativeview_abi::DeviceTier`] without committing a frame
     /// so Frame 1 renders directly with the detected client capability tier.
-    pub fn seed_device_tier(&mut self, tier: nativeview_tables::media::DeviceTier) -> bool {
+    pub fn seed_device_tier(&mut self, tier: nativeview_abi::DeviceTier) -> bool {
         self.app.set_device_tier(tier)
     }
 
-    /// Updates the browser host [`nativeview_tables::media::DeviceTier`] and commits an
+    /// Updates the browser host [`nativeview_abi::DeviceTier`] and commits an
     /// incremental frame if the app's reactive state changed.
     pub fn set_device_tier(
         &mut self,
-        tier: nativeview_tables::media::DeviceTier,
+        tier: nativeview_abi::DeviceTier,
     ) -> Result<Option<FrameTiming>, BackendError> {
         if !self.app.set_device_tier(tier) {
             return Ok(None);

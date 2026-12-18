@@ -235,7 +235,7 @@ impl WebSurfaceController {
 
     /// Applies the app's soft-keyboard presentation (document-wide: the VirtualKeyboard API's
     /// `overlaysContent` or the viewport meta's `interactive-widget`) and re-samples the keyboard.
-    pub fn set_keyboard_mode(&self, mode: nativeview_tables::keyboard::KeyboardMode) {
+    pub fn set_keyboard_mode(&self, mode: nativeview_abi::keyboard::KeyboardMode) {
         self.window_env.set_keyboard_mode(mode, &self.session, &self.async_wake);
     }
 

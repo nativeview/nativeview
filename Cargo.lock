@@ -6841,7 +6841,6 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-reactive",
- "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "serde",
@@ -9219,6 +9218,7 @@ name = "nativeview-web-delivery"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-codec",
  "nativeview-tables",
  "nativeview-test-support",

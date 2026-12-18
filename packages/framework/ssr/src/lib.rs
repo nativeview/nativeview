@@ -77,7 +77,7 @@ use base64::Engine as _;
 use nativeview_backend_web::StreamingError;
 use nativeview_query::DehydrateError;
 
-pub use nativeview_tables::ClientHintsSnapshot;
+pub use nativeview_web_delivery::client_hints::ClientHintsSnapshot;
 pub use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyCacheMode, EarlyCredentials, EarlyFetchMethod,
     EarlyFetchSpec, EarlySyncSpec, IslandAssetSpec, PreconnectOrigin, SpeculationPolicy,

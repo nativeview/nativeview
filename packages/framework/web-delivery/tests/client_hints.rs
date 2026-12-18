@@ -1,22 +1,14 @@
 //! Comprehensive unit & adversarial tests for MDN `Sec-CH-*` Client Hints parsing
-//! (`nativeview_tables::client_hints` and `nativeview_tables::media` re-exports).
+//! (`nativeview_web_delivery::client_hints`).
 
-use nativeview_tables::client_hints::{
+use nativeview_tables::media::MediaEnv;
+use nativeview_web_delivery::client_hints::{
     ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
     SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
-use nativeview_tables::media::{
-    ClientHintsSnapshot as MediaClientHintsSnapshot, MediaEnv,
-    SSR_ACCEPT_CH_HEADER as MEDIA_ACCEPT_CH, SSR_CRITICAL_CH_HEADER as MEDIA_CRITICAL_CH,
-    SSR_VARY_HEADER as MEDIA_VARY,
-};
 
 #[test]
-fn header_constants_match_mdn_spec_and_reexport_from_media() {
-    assert_eq!(SSR_ACCEPT_CH_HEADER, MEDIA_ACCEPT_CH);
-    assert_eq!(SSR_CRITICAL_CH_HEADER, MEDIA_CRITICAL_CH);
-    assert_eq!(SSR_VARY_HEADER, MEDIA_VARY);
-
+fn header_constants_match_mdn_spec() {
     for token in [
         "Sec-CH-Prefers-Color-Scheme",
         "Sec-CH-Prefers-Reduced-Motion",
@@ -62,8 +54,6 @@ fn parses_full_desktop_rfc8941_headers_case_insensitively() {
     ];
 
     let snap = ClientHintsSnapshot::from_headers(headers);
-    let media_reexport = MediaClientHintsSnapshot::from_headers(headers);
-    assert_eq!(snap, media_reexport);
 
     assert_eq!(snap.media.width_pt, 1440.0);
     assert_eq!(snap.media.height_pt, 900.0);
@@ -75,9 +65,7 @@ fn parses_full_desktop_rfc8941_headers_case_insensitively() {
     assert_eq!(snap.mobile, Some(false));
     assert_eq!(snap.platform.as_deref(), Some("macOS"));
     assert!(snap.save_data);
-
-    let media_env = MediaEnv::from_client_hints(headers);
-    assert_eq!(media_env, snap.media);
+    assert_eq!(snap.to_media_env(), snap.media);
 }
 
 #[test]
@@ -190,7 +178,6 @@ fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
     }
     assert_eq!(DeviceTier::parse("ultra"), None);
 
-    // High tier via ECT=4g + low RTT + >=4 GiB memory.
     let high = ClientHintsSnapshot::from_headers([
         ("ECT", "4g"),
         ("Downlink", "10"),
@@ -203,7 +190,6 @@ fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
     assert_eq!(high.device_memory_gb, Some(8.0));
     assert_eq!(high.device_tier(), DeviceTier::High);
 
-    // High tier via Sec-CH-* prefixed variants without RTT (RTT None counts as <100).
     let high_prefixed = ClientHintsSnapshot::from_headers([
         ("Sec-CH-Downlink", "\"5.5\""),
         ("Sec-CH-Device-Memory", "4"),
@@ -212,7 +198,6 @@ fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
     assert_eq!(high_prefixed.device_memory_gb, Some(4.0));
     assert_eq!(high_prefixed.device_tier(), DeviceTier::High);
 
-    // Standard when RTT is 100..=250 (too high for High, not >250 for Constrained).
     let mid_rtt = ClientHintsSnapshot::from_headers([
         ("Sec-CH-ECT", "\"4g\""),
         ("Sec-CH-RTT", "150"),
@@ -220,11 +205,9 @@ fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
     ]);
     assert_eq!(mid_rtt.device_tier(), DeviceTier::Standard);
 
-    // Standard when memory is missing even on 4g.
     let no_mem = ClientHintsSnapshot::from_headers([("ECT", "4g"), ("RTT", "50")]);
     assert_eq!(no_mem.device_tier(), DeviceTier::Standard);
 
-    // Constrained triggers: Save-Data, slow-2g/2g/3g, downlink < 2, rtt > 250, memory <= 2.
     for (label, headers) in [
         ("save-data overrides high", vec![("Save-Data", "on"), ("ECT", "4g"), ("Device-Memory", "8")]),
         ("slow-2g", vec![("ECT", "slow-2g")]),
@@ -244,7 +227,6 @@ fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
         );
     }
 
-    // Malformed network/memory hints are ignored safely.
     let bad = ClientHintsSnapshot::from_headers([
         ("ECT", "5g"),
         ("Sec-CH-ECT", "\"\""),
@@ -281,11 +263,12 @@ fn media_env_propagates_device_tier_from_client_hints() {
     assert_eq!(env.device_tier, DeviceTier::High);
     assert!(env.dark_mode);
     assert_eq!(
-        MediaEnv::from_client_hints([("ECT", "4g"), ("RTT", "40"), ("Device-Memory", "8")]).device_tier,
+        ClientHintsSnapshot::from_headers([("ECT", "4g"), ("RTT", "40"), ("Device-Memory", "8")])
+            .to_media_env()
+            .device_tier,
         DeviceTier::High
     );
 
-    // Mutating snapshot fields after construction is reflected by `to_media_env()`.
     let mut mutated = high;
     mutated.save_data = true;
     assert_eq!(mutated.to_media_env().device_tier, DeviceTier::Constrained);

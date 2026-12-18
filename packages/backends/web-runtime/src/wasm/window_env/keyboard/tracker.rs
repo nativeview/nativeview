@@ -3,14 +3,14 @@
 //! and the per-sample state turning viewport geometry ([`ViewportSample`]) into a
 //! [`KeyboardReading`]. Pure: the web runtime reads the DOM into samples and applies the results.
 
+use nativeview_abi::document_head::InteractiveWidget;
+use nativeview_abi::keyboard::{KeyboardInsets, KeyboardMode};
 use nativeview_abi::NvLayoutRect;
 
 use super::browser::{
     keyboard_insets_from_layout_resize, keyboard_insets_from_virtual_keyboard,
     keyboard_insets_from_visual_viewport, keyboard_pan_to_undo,
 };
-use super::{KeyboardInsets, KeyboardMode};
-use nativeview_abi::document_head::InteractiveWidget;
 
 /// How a browser reports the soft keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -15,6 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-tables = { workspace = true, features = ["serde"] }
 serde = { workspace = true }

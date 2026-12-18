@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use nativeview_tables::DeviceTier;
+pub use nativeview_abi::DeviceTier;
 
 use crate::manifest::{contains_header_control_chars, escape_attr};
 

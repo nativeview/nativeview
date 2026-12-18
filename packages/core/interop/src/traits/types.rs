@@ -15,9 +15,8 @@ pub use super::platform::{
     RuntimePlatformOsGuard,
 };
 pub use crate::surface::{SafeAreaEdges, SafeAreaInsets};
-pub use nativeview_tables::keyboard::{
-    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
-    KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+pub use nativeview_abi::keyboard::{
+    effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets,
 };
 
 #[inline]
@@ -241,7 +240,7 @@ pub enum PointerKind {
 }
 
 pub use nativeview_abi::ColorScheme;
-pub use nativeview_tables::media::DeviceTier;
+pub use nativeview_abi::DeviceTier;
 
 /// Visual spacing/control density preference.
 #[repr(u8)]

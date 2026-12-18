@@ -101,6 +101,49 @@ impl ContrastLevel {
     }
 }
 
+/// Coarse client device/network capability tier derived from HTTP Client Hints or runtime probing.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DeviceTier {
+    /// Save-Data, slow/high-latency network, or low-memory (`<= 2 GiB`) client.
+    Constrained = 0,
+    /// Balanced default capability tier when signals are mixed or absent.
+    #[default]
+    Standard = 1,
+    /// Fast network (`4g` or `>= 5 Mbps`, `RTT < 100 ms`) with ample memory (`>= 4 GiB`).
+    High = 2,
+}
+
+impl DeviceTier {
+    /// Returns the canonical lowercase string token (`"constrained"`, `"standard"`, or `"high"`).
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Constrained => "constrained",
+            Self::Standard => "standard",
+            Self::High => "high",
+        }
+    }
+
+    /// Parses a case-insensitive [`DeviceTier`] token (`"constrained"`, `"standard"`, `"high"`).
+    #[inline]
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("constrained") {
+            Some(Self::Constrained)
+        } else if trimmed.eq_ignore_ascii_case("standard") {
+            Some(Self::Standard)
+        } else if trimmed.eq_ignore_ascii_case("high") {
+            Some(Self::High)
+        } else {
+            None
+        }
+    }
+}
+
 const _: () = {
     assert!(size_of::<ColorScheme>() == 1);
     assert!(align_of::<ColorScheme>() == 1);
@@ -108,4 +151,6 @@ const _: () = {
     assert!(align_of::<Option<ColorScheme>>() == 1);
     assert!(size_of::<ContrastLevel>() == 1);
     assert!(align_of::<ContrastLevel>() == 1);
+    assert!(size_of::<DeviceTier>() == 1);
+    assert!(align_of::<DeviceTier>() == 1);
 };

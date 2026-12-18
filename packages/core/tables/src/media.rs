@@ -5,13 +5,9 @@
 //! `Copy` struct directly shareable in memory across Rust, FFI, WASM, and native backends with
 //! 0% CSS injection surface.
 
-pub use nativeview_abi::ColorScheme;
+pub use nativeview_abi::{ColorScheme, DeviceTier};
 pub use nativeview_store::RowPatch;
 
-pub use crate::client_hints::{
-    ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
-    SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
-};
 pub use crate::tables::{Display, FlexWrap, Overflow, TextAlign};
 
 /// Bitflag in [`MediaQuery::flags`] indicating [`MediaQuery::min_width_px`] is active.

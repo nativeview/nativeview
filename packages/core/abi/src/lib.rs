@@ -94,6 +94,7 @@ pub mod host;
 pub mod hybrid;
 pub mod id;
 pub mod key_names;
+pub mod keyboard;
 mod layout_asserts;
 pub mod memory_pressure;
 pub mod num;
@@ -107,7 +108,10 @@ pub mod table;
 pub mod value;
 
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
-pub use appearance::{ColorScheme, ContrastLevel};
+pub use appearance::{ColorScheme, ContrastLevel, DeviceTier};
+pub use keyboard::{
+    effective_bottom_inset, AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets, KeyboardMode,
+};
 pub use reveal::reveal_delta;
 pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,

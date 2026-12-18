@@ -165,7 +165,7 @@ impl WebAppController {
     pub fn keyboard_tier(&self) -> String { self.inner.keyboard_tier().to_owned() }
     /// Applies a soft-keyboard mode by name (`auto`, `overlay`, `resize`); `false` for unknown names.
     pub fn set_keyboard_mode(&self, name: &str) -> bool {
-        nativeview_tables::keyboard::KeyboardMode::from_name(name).map(|m| self.inner.set_keyboard_mode(m)).is_some()
+        nativeview_abi::keyboard::KeyboardMode::from_name(name).map(|m| self.inner.set_keyboard_mode(m)).is_some()
     }
     #[cfg(feature = "inspector")]
     pub fn inspector_flags(&self) -> u8 { self.inner.session().borrow().backend().inspector_flags().bits() }

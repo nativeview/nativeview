@@ -79,12 +79,10 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-pub mod client_hints;
 pub mod filter;
 pub mod container;
 pub mod font_settings;
 pub mod interaction;
-pub mod keyboard;
 pub mod layout_ext;
 pub mod media;
 pub mod paint;
@@ -107,10 +105,6 @@ pub use shape::{
     box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, emit_continuous_rrect, pct,
     px, rrect_contains_point,
 };
-pub use client_hints::{
-    ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
-    SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
-};
 pub use style_layers::{
     dim_to_length, effective_text_color, STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT,
     STYLE_LAYER_TYPOGRAPHY, STYLE_LAYER_VISUAL,
@@ -130,10 +124,6 @@ pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{
     resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,
     InteractionState, StateStyleRule,
-};
-pub use keyboard::{
-    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
-    KeyboardInsets, KeyboardMode, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 pub use layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,

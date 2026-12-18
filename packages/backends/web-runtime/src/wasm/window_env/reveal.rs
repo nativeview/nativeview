@@ -5,10 +5,11 @@
 //! ancestor, innermost first, scrolls by [`reveal_delta`] into its own scrollport clipped at
 //! [`keyboard_reveal_limit`], the same one-axis step the layout scene uses for focus traversal.
 
-use nativeview_tables::keyboard::{keyboard_reveal_limit, KeyboardInsets};
+use nativeview_abi::keyboard::KeyboardInsets;
 use nativeview_abi::reveal::reveal_delta;
 use wasm_bindgen::JsCast;
 
+use super::keyboard::keyboard_reveal_limit;
 use super::live::accepts_text;
 
 /// Ancestors visited at most (bounds pathological DOM depth).

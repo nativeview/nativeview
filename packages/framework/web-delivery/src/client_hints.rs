@@ -6,9 +6,9 @@
 //! - <https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Client_hints>
 //! - <https://www.rfc-editor.org/rfc/rfc8941.html>
 
+pub use nativeview_abi::DeviceTier;
 use nativeview_abi::num::parse_f32;
-
-use crate::media::MediaEnv;
+use nativeview_tables::media::MediaEnv;
 
 /// `Accept-CH` response header opting browsers into sending user-preference, viewport, DPR,
 /// network/hardware capability, and device-class Client Hints on subsequent requests.
@@ -31,52 +31,8 @@ const MAX_DOWNLINK_MBPS: f32 = 100_000.0;
 const MAX_RTT_MS: u32 = 60_000;
 const MAX_DEVICE_MEMORY_GB: f32 = 1024.0;
 
-/// Coarse client device/network capability tier derived from HTTP Client Hints or runtime probing.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum DeviceTier {
-    /// Save-Data, slow/high-latency network, or low-memory (`<= 2 GiB`) client.
-    Constrained = 0,
-    /// Balanced default capability tier when signals are mixed or absent.
-    #[default]
-    Standard = 1,
-    /// Fast network (`4g` or `>= 5 Mbps`, `RTT < 100 ms`) with ample memory (`>= 4 GiB`).
-    High = 2,
-}
-
-impl DeviceTier {
-    /// Returns the canonical lowercase string token (`"constrained"`, `"standard"`, or `"high"`).
-    #[inline]
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Constrained => "constrained",
-            Self::Standard => "standard",
-            Self::High => "high",
-        }
-    }
-
-    /// Parses a case-insensitive [`DeviceTier`] token (`"constrained"`, `"standard"`, `"high"`).
-    #[inline]
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        if trimmed.eq_ignore_ascii_case("constrained") {
-            Some(Self::Constrained)
-        } else if trimmed.eq_ignore_ascii_case("standard") {
-            Some(Self::Standard)
-        } else if trimmed.eq_ignore_ascii_case("high") {
-            Some(Self::High)
-        } else {
-            None
-        }
-    }
-}
-
 /// MDN Network Information API effective connection type (`ECT` / `Sec-CH-ECT`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EffectiveConnectionType {
     /// `slow-2g`
     Slow2g,
@@ -395,12 +351,5 @@ impl ClientHintsSnapshot {
             return DeviceTier::High;
         }
         DeviceTier::Standard
-    }
-}
-
-impl MediaEnv {
-    /// Builds a [`MediaEnv`] directly from HTTP `Sec-CH-*` Client Hints headers.
-    pub fn from_client_hints<'a>(headers: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
-        ClientHintsSnapshot::from_headers(headers).to_media_env()
     }
 }

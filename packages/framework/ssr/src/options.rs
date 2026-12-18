@@ -4,7 +4,7 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
-use nativeview_tables::ClientHintsSnapshot;
+use nativeview_web_delivery::client_hints::ClientHintsSnapshot;
 use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
     SpeculationPolicy, WebBootPlan, WebHydrationMode,

@@ -34,5 +34,11 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod boot_plan;
+pub mod client_hints;
 pub mod font;
 pub mod manifest;
+
+pub use client_hints::{
+    ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
+    SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
+};

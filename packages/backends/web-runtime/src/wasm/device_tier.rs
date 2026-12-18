@@ -1,7 +1,7 @@
 //! Browser [`DeviceTier`] and [`MediaEnv`] probing from `document.__nvHost.deviceTier` and
 //! `document.documentElement.dataset.nvTier` (`data-nv-tier`).
 
-use nativeview_tables::media::DeviceTier;
+use nativeview_abi::DeviceTier;
 #[cfg(target_arch = "wasm32")]
 use nativeview_tables::media::MediaEnv;
 

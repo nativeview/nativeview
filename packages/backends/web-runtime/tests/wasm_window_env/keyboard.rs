@@ -8,7 +8,8 @@ use nativeview_backend_web_runtime::{
     remove_active_shell, start_surface_app_with_mode, MountMode, SurfaceRuntimeHooks,
     WebAppSession, WebSurfaceController,
 };
-use nativeview_tables::keyboard::{effective_bottom_inset, KeyboardInsets, KeyboardMode, KEYBOARD_REVEAL_MARGIN_PX};
+use nativeview_abi::keyboard::{effective_bottom_inset, KeyboardInsets, KeyboardMode};
+use nativeview_backend_web_runtime::wasm::window_env::keyboard::KEYBOARD_REVEAL_MARGIN_PX;
 use nativeview_tables::tables::register_core_tables;
 use nativeview_view::{use_safe_area_insets, Text};
 use nativeview_interop::traits::use_trait;

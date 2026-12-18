@@ -6,12 +6,12 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::Viewport;
 use nativeview_interop::traits::{decode_keyboard_insets_payload, decode_safe_area_insets_payload, use_trait};
-use nativeview_tables::keyboard::{
-    keyboard_insets_from_visual_viewport, effective_bottom_inset, KeyboardInsetFlags,
-};
+use nativeview_abi::keyboard::{effective_bottom_inset, KeyboardInsetFlags};
 use nativeview_view::{Text, View};
 
-use nativeview_tables::keyboard::{BrowserKeyboardTier, KeyboardTracker, ViewportSample};
+use super::keyboard::{
+    keyboard_insets_from_visual_viewport, BrowserKeyboardTier, KeyboardTracker, ViewportSample,
+};
 use super::*;
 use crate::session::WebAppSession;
 

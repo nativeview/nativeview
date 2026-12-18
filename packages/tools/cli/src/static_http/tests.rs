@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::thread;
 
-use nativeview_tables::client_hints::{
+use nativeview_web_delivery::client_hints::{
     SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
 use nativeview_web_pack::manifest_json::encode_asset_manifest;

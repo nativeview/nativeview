@@ -3,9 +3,8 @@
 //! `window.visualViewport`, or a layout viewport that shrinks above the keyboard), when to undo
 //! iOS Safari's keyboard pan, and where a focused field has to end to stay above the keyboard.
 
+use nativeview_abi::keyboard::{KeyboardInsetFlags, KeyboardInsets};
 use nativeview_abi::NvLayoutRect;
-
-use super::{KeyboardInsetFlags, KeyboardInsets};
 
 /// Minimum vertical occlusion (CSS px) treated as a soft keyboard rather than browser chrome
 /// (URL bar, toolbars), a hardware keyboard's suggestion strip, or rounding jitter.
@@ -138,8 +137,7 @@ pub fn keyboard_pan_to_undo(visual_offset_top: f32, visual_scale: f32, page_scro
 /// The layout-viewport y (CSS px) a focused field's bottom edge has to stay above while
 /// `keyboard` shows: the keyboard's top edge minus [`KEYBOARD_REVEAL_MARGIN_PX`] for an overlaying
 /// keyboard, the layout bottom minus the margin when the browser already resized the page above
-/// it, and `None`
-/// while no keyboard shows (nothing to reveal).
+/// it, and `None` while no keyboard shows (nothing to reveal).
 #[inline]
 pub fn keyboard_reveal_limit(layout_height: f32, keyboard: KeyboardInsets) -> Option<f32> {
     if !keyboard.visible() || !layout_height.is_finite() || layout_height <= 0.0 {

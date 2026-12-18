@@ -21,7 +21,7 @@ use nativeview_abi::{
     NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
 };
 use nativeview_interop::SafeAreaInsets;
-use nativeview_tables::keyboard::KeyboardInsets;
+use nativeview_abi::keyboard::KeyboardInsets;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use live::{WindowEnvGuard, WindowEnvHandle};

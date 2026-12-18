@@ -1,27 +1,11 @@
 //! Cross-platform soft keyboard insets ([`KeyboardInsets`]), the app's keyboard presentation
-//! choice ([`KeyboardMode`]), double-padding-free avoidance geometry ([`effective_bottom_inset`]),
-//! the browser keyboard geometry the web host derives insets from ([`browser`]), and the browser
-//! keyboard tracker built on it ([`tracker`]).
-
-pub mod browser;
-#[cfg(test)]
-mod tests;
-pub mod tracker;
-
-pub use browser::{
-    keyboard_insets_from_layout_resize, keyboard_insets_from_virtual_keyboard,
-    keyboard_insets_from_visual_viewport, keyboard_pan_to_undo, keyboard_reveal_limit,
-    KEYBOARD_DOCK_MIN_WIDTH_RATIO, KEYBOARD_REVEAL_MARGIN_PX,
-    PINCH_ZOOM_SCALE, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
-};
-pub use tracker::{
-    BrowserKeyboardTier, KeyboardDocumentPolicy, KeyboardReading, KeyboardTracker, ViewportSample,
-};
+//! choice ([`KeyboardMode`]), and double-padding-free avoidance geometry
+//! ([`effective_bottom_inset`]).
 
 use core::mem::{align_of, size_of};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
-use nativeview_abi::{
+use crate::{
     NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
     NV_KEYBOARD_INSET_FLAG_VISIBLE,
 };
@@ -288,5 +272,99 @@ impl KeyboardMode {
     /// The mode named `name` (see [`Self::name`]), ASCII case-insensitive.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name.trim()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_bottom_inset_prevents_double_padding_and_home_indicator_sum() {
+        assert_eq!(effective_bottom_inset(34.0, KeyboardInsets::HIDDEN), 34.0);
+        let closed_resize = KeyboardInsets::new(0.0, 0, KeyboardInsetFlags::OS_ADJUSTS_RESIZE);
+        assert_eq!(effective_bottom_inset(24.0, closed_resize), 24.0);
+
+        let stale_closed =
+            KeyboardInsets::new(310.0, 250, KeyboardInsetFlags::INTERACTIVE_DISMISS);
+        assert_eq!(effective_bottom_inset(34.0, stale_closed), 34.0);
+        let stale_closed_resize = KeyboardInsets::new(
+            310.0,
+            250,
+            KeyboardInsetFlags::INTERACTIVE_DISMISS | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+        );
+        assert_eq!(effective_bottom_inset(24.0, stale_closed_resize), 24.0);
+
+        let ios_open = KeyboardInsets::new(
+            336.0,
+            250,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
+        );
+        assert_eq!(effective_bottom_inset(34.0, ios_open), 336.0);
+        assert_eq!(ios_open.effective_bottom_inset(34.0), 336.0);
+
+        let ios_dragging = KeyboardInsets::new(
+            18.0,
+            0,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
+        );
+        assert_eq!(effective_bottom_inset(34.0, ios_dragging), 34.0);
+
+        let android_open = KeyboardInsets::new(
+            300.0,
+            200,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+        );
+        assert!(android_open.os_adjusts_resize());
+        assert_eq!(effective_bottom_inset(24.0, android_open), 0.0);
+
+        let zero_show = KeyboardInsets::new(
+            0.0,
+            250,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
+        );
+        assert_eq!(zero_show.height, 0.0);
+        assert!(!zero_show.visible());
+        assert!(zero_show.interactive_dismiss());
+        assert_eq!(effective_bottom_inset(34.0, zero_show), 34.0);
+
+        let mut raw_empty_show = [0u8; 8];
+        raw_empty_show[4..6].copy_from_slice(&250u16.to_le_bytes());
+        raw_empty_show[6..8].copy_from_slice(&KeyboardInsetFlags::VISIBLE.bits().to_le_bytes());
+        let decoded_empty = KeyboardInsets::from_le_bytes(raw_empty_show);
+        assert_eq!(decoded_empty.height, 0.0);
+        assert!(!decoded_empty.visible());
+
+        assert_eq!(
+            effective_bottom_inset(
+                f32::NAN,
+                KeyboardInsets::new(-10.0, 0, KeyboardInsetFlags::VISIBLE),
+            ),
+            0.0
+        );
+        assert_eq!(
+            effective_bottom_inset(
+                -5.0,
+                KeyboardInsets::new(f32::INFINITY, 0, KeyboardInsetFlags::VISIBLE),
+            ),
+            0.0
+        );
+
+        let wire = ios_open.to_le_bytes();
+        assert_eq!(KeyboardInsets::from_le_bytes(wire), ios_open);
+        let mut polluted = wire;
+        polluted[7] = 0xFF;
+        assert_eq!(KeyboardInsets::from_le_bytes(polluted), ios_open);
+    }
+
+    #[test]
+    fn keyboard_mode_names_round_trip() {
+        for mode in KeyboardMode::ALL {
+            assert_eq!(KeyboardMode::from_name(mode.name()), Some(mode));
+        }
+        assert_eq!(KeyboardMode::from_name(" Overlay "), Some(KeyboardMode::Overlay));
+        assert_eq!(KeyboardMode::from_name("RESIZE"), Some(KeyboardMode::Resize));
+        assert_eq!(KeyboardMode::from_name("pan"), None);
+        assert_eq!(KeyboardMode::default(), KeyboardMode::Auto);
     }
 }

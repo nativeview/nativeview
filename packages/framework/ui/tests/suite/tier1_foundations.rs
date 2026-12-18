@@ -16,7 +16,6 @@ use nativeview_engine::Viewport;
 use nativeview_interop::traits::reactive::ReactiveTraitStore;
 use nativeview_interop::traits::{SafeAreaInsets, TraitStore};
 use nativeview_reactive::{LocalSignal, Signal};
-use nativeview_tables::keyboard::{keyboard_insets_from_layout_resize, keyboard_insets_from_visual_viewport};
 use nativeview_text_input::TextInput as TextInputTable;
 use nativeview_text_input_web::{InputSyncTracker, TextInputWebSystem};
 use nativeview_ui::prelude::*;
@@ -506,8 +505,8 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
     assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
 
-    // 2. Web `visualViewport` shrinks (layout=844, visual=508 -> 336px overlay keyboard).
-    let kb_open = keyboard_insets_from_visual_viewport(844.0, 508.0, 0.0, 1.0);
+    // 2. Overlay keyboard opens (336px).
+    let kb_open = KeyboardInsets::new(336.0, 0, KeyboardInsetFlags::VISIBLE);
     assert!(kb_open.visible() && !kb_open.os_adjusts_resize() && kb_open.height == 336.0);
     push_keyboard_insets(&mut h, &store, kb_open);
 
@@ -527,12 +526,20 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
 
     // 4. Browser resized the layout viewport (`interactive-widget=resizes-content`) or Android
     //    `adjustResize`: the surface already sits above the keyboard -> 0.0 (zero double-padding).
-    push_keyboard_insets(&mut h, &store, keyboard_insets_from_layout_resize(852.0, 552.0));
+    push_keyboard_insets(
+        &mut h,
+        &store,
+        KeyboardInsets::new(
+            300.0,
+            0,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+        ),
+    );
     assert_eq!(h.text_of("kb-readout"), "true:300:true:0");
     assert_eq!(h.padding(h.find("composer")).bottom, 0.0);
 
-    // 5. Web `visualViewport` restores to full height -> keyboard dismissed -> safe_area.bottom=34.
-    push_keyboard_insets(&mut h, &store, keyboard_insets_from_visual_viewport(844.0, 844.0, 0.0, 1.0));
+    // 5. Keyboard dismissed -> safe_area.bottom=34.
+    push_keyboard_insets(&mut h, &store, KeyboardInsets::HIDDEN);
     assert_eq!(h.text_of("kb-readout"), "false:0:false:34");
     assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);

@@ -34,7 +34,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/swiftui", 8_055),
     ("packages/backends/tui", 13_186),
     ("packages/backends/web", 23_040),
-    ("packages/backends/web-runtime", 5_891),
+    ("packages/backends/web-runtime", 6_125),
     ("packages/backends/windows", 5_882),
 ];
 

@@ -46,10 +46,10 @@ pub use window::{
     decode_safe_area_insets_payload, dispatch_window_records, WindowEventSink, WindowTraitDispatch,
 };
 pub use types::{
-    clear_runtime_platform_os, effective_bottom_inset, keyboard_insets_from_visual_viewport,
+    clear_runtime_platform_os, effective_bottom_inset,
     scoped_runtime_platform_os, set_runtime_platform_os, CanHover, ColorScheme, ContainerSize,
     DeviceFormFactor, DeviceTier, HasHardwareKeyboard, HighContrast, HostToolkit,
     KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion,
     RuntimePlatformOsGuard, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
-    UiDensity, VerticalSizeClass, ViewportOrientation, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    UiDensity, VerticalSizeClass, ViewportOrientation,
 };
