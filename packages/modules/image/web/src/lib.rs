@@ -100,8 +100,10 @@ fn format_u16(mut value: u16, buf: &mut [u8; 5]) -> &str {
     std::str::from_utf8(&buf[idx..]).unwrap_or("0")
 }
 
+/// CSS `object-fit` keyword written for `fit`.
 #[inline]
-const fn image_fit_css(fit: ImageFit) -> &'static str {
+#[must_use]
+pub const fn image_fit_css(fit: ImageFit) -> &'static str {
     match fit {
         ImageFit::Cover => "cover",
         ImageFit::Contain => "contain",

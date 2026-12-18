@@ -35,17 +35,6 @@ impl ScrollAnimations {
 }
 
 #[inline]
-fn view_range_from_u8(raw: u8) -> Option<ViewTimelineRange> {
-    match raw {
-        0 => Some(ViewTimelineRange::Cover),
-        1 => Some(ViewTimelineRange::Contain),
-        2 => Some(ViewTimelineRange::Entry),
-        3 => Some(ViewTimelineRange::Exit),
-        _ => None,
-    }
-}
-
-#[inline]
 fn decode_stop_words(w: [u32; STOP_STRIDE]) -> Option<KeyframeStop> {
     let hdr = w[0];
     if (hdr >> 8) != 0 {
@@ -212,7 +201,7 @@ impl<'a> Iterator for ScrollAnimationsIter<'a> {
         let timeline_tag = ((hdr >> 8) & 0xFF) as u8;
         let flags = (hdr >> 16) & 0xFF;
         let range = if timeline_tag == TIMELINE_VIEW as u8 {
-            view_range_from_u8(((hdr >> 24) & 0xFF) as u8)?
+            ViewTimelineRange::try_from_u8(((hdr >> 24) & 0xFF) as u8)?
         } else {
             ViewTimelineRange::Cover
         };
@@ -320,7 +309,7 @@ impl FlatResource for ScrollAnimations {
                     range,
                     start_inset,
                     end_inset,
-                } => (TIMELINE_VIEW, horizontal, u32::from(range as u8), start_inset, end_inset),
+                } => (TIMELINE_VIEW, horizontal, u32::from(range.as_u8()), start_inset, end_inset),
             };
             let flags = (if horizontal { FLAG_HORIZONTAL } else { 0 })
                 | (if spec.reduced_motion_instant {
@@ -389,7 +378,7 @@ impl FlatResource for ScrollAnimations {
                     }
                 }
                 TIMELINE_VIEW => {
-                    if view_range_from_u8(range_byte).is_none() {
+                    if ViewTimelineRange::try_from_u8(range_byte).is_none() {
                         return false;
                     }
                 }

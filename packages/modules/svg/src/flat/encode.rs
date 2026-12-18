@@ -56,7 +56,7 @@ fn emit_gradient(slot: u32, grad: &Gradient, sink: &mut impl FnMut(u32)) {
         Gradient::Linear(g) => {
             sink(OP_BEGIN_LINEAR_GRADIENT);
             sink(slot);
-            sink(g.spread.to_u32());
+            sink(g.spread.as_u32());
             for v in [
                 g.x1,
                 g.y1,
@@ -80,7 +80,7 @@ fn emit_gradient(slot: u32, grad: &Gradient, sink: &mut impl FnMut(u32)) {
         Gradient::Radial(g) => {
             sink(OP_BEGIN_RADIAL_GRADIENT);
             sink(slot);
-            sink(g.spread.to_u32());
+            sink(g.spread.as_u32());
             for v in [
                 g.cx,
                 g.cy,

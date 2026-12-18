@@ -18,18 +18,19 @@ use nativeview_tables::transform::Transform2D;
 use crate::chunks::ResolvedChunkText;
 
 /// Paint phase at which a custom table-system plugin draws relative to node backgrounds, borders,
-/// and text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// and text. The discriminant is the phase's paint order.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum PluginPaintPhase {
     /// Drawn before the node's own background fill/gradient, borders, text, and child subtrees
     /// (CSS `backdrop-filter` layer).
-    BeforeBackground,
+    BeforeBackground = 0,
     /// Drawn after the node's own background fill/gradient and before inset shadows, borders,
     /// text, and child subtrees (CSS background layer).
-    BeforeBorders,
+    BeforeBorders = 1,
     /// Drawn after borders and text in CSS 2.1 Appendix E Step 7 (foreground content layer).
     #[default]
-    Foreground,
+    Foreground = 2,
 }
 
 /// Static-dispatch animation / visual override hook consumed by [`crate::CompositorScene`] during

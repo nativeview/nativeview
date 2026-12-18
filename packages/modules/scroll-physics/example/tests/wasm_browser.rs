@@ -8,7 +8,7 @@ use nativeview_scroll_physics::{
     SnapQuery, rubber_band_forward,
 };
 use nativeview_scroll_physics_showcase::state::{
-    DETENT_STOPS, FLING_VELOCITY, MAX_OFFSET, OVERSCROLL_PULL_PT, ProfilePreset, ROW_HEIGHT,
+    DETENT_STOPS, FLING_VELOCITY, MAX_OFFSET, OVERSCROLL_PULL_PT, ProfilePreset, ProfileShowcase, ROW_HEIGHT,
     SnapPreset, VIEWPORT_HEIGHT,
 };
 use nativeview_scroll_physics_showcase::web::start_scroll_physics_showcase;

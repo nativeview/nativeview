@@ -92,7 +92,7 @@ pub use native::NativeDesktopMenu;
 #[cfg(feature = "devtools")]
 pub use devtools::{
     desktop_menu_devtools_plugin, register_desktop_menu_devtools_plugin,
-    DesktopMenuDevToolsRecorder, DesktopMenuLogEntry, DesktopMenuLogKind,
+    DesktopMenuDevToolsRecorder, DesktopMenuLogEntry,
     DEFAULT_MENU_LOG_CAPACITY, DESKTOP_MENU_DEVTOOLS_PLUGIN_ID,
 };
 pub use tree::{MenuBuilder, MenuItemId, MenuTree};

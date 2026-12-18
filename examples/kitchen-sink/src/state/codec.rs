@@ -72,10 +72,6 @@ fn read_str(bytes: &[u8], pos: &mut usize) -> Option<String> {
     std::str::from_utf8(slice).ok().map(str::to_owned)
 }
 
-fn decode_platform_look(raw: u8) -> Option<PlatformLook> {
-    PlatformLook::ALL.into_iter().find(|&look| look as u8 == raw)
-}
-
 /// Encodes `KitchenSinkState` into a compact little-endian binary payload.
 pub fn encode_kitchen_sink_state(state: &KitchenSinkState) -> Vec<u8> {
     let mut out = Vec::with_capacity(180);
@@ -194,7 +190,7 @@ pub fn decode_kitchen_sink_state(bytes: &[u8]) -> Option<KitchenSinkState> {
     }
     let notes = read_str(bytes, &mut pos)?;
     let active_tab = read_str(bytes, &mut pos)?;
-    let platform_look = decode_platform_look(read_u8(bytes, &mut pos)?)?;
+    let platform_look = PlatformLook::try_from_u8(read_u8(bytes, &mut pos)?)?;
     let accent = AccentPreset::try_from_u8(read_u8(bytes, &mut pos)?)?;
 
     if pos != bytes.len() {

@@ -13,64 +13,14 @@ use nativeview_engine::{
 };
 use nativeview_store::Transaction;
 
+pub use crate::keyframes::MotionChannel;
+
 use super::arena::{Completions, MotionValueArena, MotionValueId};
 use super::MotionValues;
 use crate::spring::MotionPreference;
 use crate::waker::DriverWaker;
 
-/// A node property a motion value drives directly.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum MotionChannel {
-    /// `Transform::translate_x` (logical px).
-    TranslateX,
-    /// `Transform::translate_y` (logical px).
-    TranslateY,
-    /// `Transform::scale_x`.
-    ScaleX,
-    /// `Transform::scale_y`.
-    ScaleY,
-    /// `Transform::rotate_deg` (degrees).
-    RotateDeg,
-    /// `Visual::opacity` (clamped to `0..=1`).
-    Opacity,
-    /// `Visual::border_radius` (logical px, clamped to `>= 0`).
-    BorderRadius,
-    /// `Visual::background` (color value).
-    Background,
-    /// `Visual::border_color` (color value).
-    BorderColor,
-    /// `Typography::color` (color value).
-    TextColor,
-}
-
 impl MotionChannel {
-    /// Every channel.
-    pub const ALL: [Self; 10] = [
-        Self::TranslateX,
-        Self::TranslateY,
-        Self::ScaleX,
-        Self::ScaleY,
-        Self::RotateDeg,
-        Self::Opacity,
-        Self::BorderRadius,
-        Self::Background,
-        Self::BorderColor,
-        Self::TextColor,
-    ];
-
-    /// Whether the channel takes a color value (`MotionValue<ColorRgba>`).
-    #[inline]
-    pub const fn is_color(self) -> bool {
-        matches!(self, Self::Background | Self::BorderColor | Self::TextColor)
-    }
-
-    /// Whether the channel is a `Transform` component.
-    #[inline]
-    pub const fn is_transform(self) -> bool {
-        matches!(self, Self::TranslateX | Self::TranslateY | Self::ScaleX | Self::ScaleY | Self::RotateDeg)
-    }
-
     /// The `NodePublishOverride::mask` bit the channel sets.
     #[inline]
     pub const fn override_bit(self) -> u32 {

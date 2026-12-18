@@ -71,8 +71,10 @@ pub enum Filter {
 /// The type of a [`Filter`], in Tailwind's composition order (`blur, brightness, contrast,
 /// grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow`), then the non-CSS
 /// functions (matrix, dilate, erode, directional blur).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// The discriminant is the resource word tag (`FilterKind::try_from_u32`).
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, nativeview_abi::ReprEnum)]
 pub enum FilterKind {
     /// [`Filter::Blur`].
     Blur = 1,
@@ -105,28 +107,6 @@ pub enum FilterKind {
 }
 
 impl FilterKind {
-    /// The kind of resource tag `tag`.
-    #[inline]
-    pub const fn from_tag(tag: u32) -> Option<Self> {
-        Some(match tag {
-            1 => Self::Blur,
-            2 => Self::Brightness,
-            3 => Self::Contrast,
-            4 => Self::Grayscale,
-            5 => Self::HueRotate,
-            6 => Self::Invert,
-            7 => Self::Opacity,
-            8 => Self::Saturate,
-            9 => Self::Sepia,
-            10 => Self::DropShadow,
-            11 => Self::Matrix,
-            12 => Self::Dilate,
-            13 => Self::Erode,
-            14 => Self::DirectionalBlur,
-            _ => return None,
-        })
-    }
-
     /// The function's initial value for interpolation (Filter Effects §6): its identity.
     #[inline]
     pub const fn identity(self) -> Filter {

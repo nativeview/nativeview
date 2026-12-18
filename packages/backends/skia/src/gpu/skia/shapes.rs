@@ -48,6 +48,17 @@ pub(crate) fn append_continuous_rrect(pb: &mut PathBuilder, rect: LayoutRect, ra
     });
 }
 
+/// The continuous (G2 squircle, `CornerCurve::Continuous`) rounded-rect [`Path`] of `rect` with
+/// corner `radius`, for module table systems that clip or fill a node's corner shape.
+#[must_use]
+pub fn continuous_rrect_path(rect: Rect, radius: f32) -> Path {
+    let mut pb = PathBuilder::new();
+    emit_continuous_rrect(rect.left, rect.top, rect.width(), rect.height(), radius, |verb| {
+        feed_path_verb(&mut pb, verb);
+    });
+    pb.detach()
+}
+
 /// Builds a Skia `Path` for `shape` anchored at `rect` with signed `inset_px` (`> 0` shrinks
 /// inward for inner clips/borders/inset-shadow holes, `< 0` grows outward for outlines/spread).
 ///

@@ -92,7 +92,7 @@ impl Weekday {
 
 /// Calendar date formatting style.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
 pub enum DateStyle {
     /// Compact numeric date (e.g. `"3/15/2026"` or `"15.03.2026"`).
     Short = 0,
@@ -104,7 +104,7 @@ pub enum DateStyle {
 
 /// Wall-clock time formatting style.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
 pub enum TimeStyle {
     /// Hour and minute (e.g. `"2:30 PM"` or `"14:30"`).
     Short = 0,

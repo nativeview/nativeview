@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use nativeview_abi::NvModStatus;
 
-use super::{NativeNotificationsInner, PlatformHost, map_permission, map_status};
+use super::{NativeNotificationsInner, PlatformHost};
 use crate::c_abi::{
     NvNotifCEvent, NvNotifCHostCallbacks, NvNotifCIdCb, NvNotifCPendingCb, NvNotifCPendingInfo,
     NvNotifCPushEndpointCb, NvNotifCPushMessage, NvNotifCShowRequest, with_show_request,
@@ -75,7 +75,7 @@ unsafe extern "C" {
 
 #[inline]
 fn status(rc: i32) -> Result<(), NvModStatus> {
-    if rc == 0 { Ok(()) } else { Err(map_status(rc)) }
+    if rc == 0 { Ok(()) } else { Err(NvModStatus::from_i32(rc)) }
 }
 
 /// Runs `f` on the upgraded inner state behind a C callback context, swallowing panics.
@@ -324,7 +324,7 @@ impl OsHost {
         let mut perm: u8 = 0;
         // SAFETY: `perm` is writable for the call.
         status(unsafe { nv_notifications_linux_rs_check_permission(self.raw()?, &mut perm) })?;
-        Ok(map_permission(perm))
+        Ok(NotificationPermission::from_repr(perm).unwrap_or(NotificationPermission::NotDetermined))
     }
 
     pub fn request_permission(

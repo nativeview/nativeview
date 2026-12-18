@@ -11,16 +11,15 @@
 #![warn(missing_docs)]
 
 use nativeview_backend_skia::{
-    DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginCanvas, SkiaPaintPhase,
-    SkiaTableSystem,
+    continuous_rrect_path, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginCanvas,
+    SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_blur::BlurSurface;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::{PathVerb, emit_continuous_rrect};
 use nativeview_tables::tables::{CornerCurve, Visual};
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
-    ClipOp, Color, ImageFilter, Paint, PaintStyle, PathBuilder, RRect, Rect, TileMode,
+    ClipOp, Color, ImageFilter, Paint, PaintStyle, RRect, Rect, TileMode,
     image_filters,
 };
 
@@ -179,36 +178,7 @@ impl SkiaTableSystem for BlurSkiaSystem {
         canvas.save();
         if radius > 0.0 {
             if curve == CornerCurve::Continuous {
-                let mut pb = PathBuilder::new();
-                emit_continuous_rrect(
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                    radius,
-                    |verb| match verb {
-                        PathVerb::MoveTo(x, y) => {
-                            pb.move_to((x, y));
-                        }
-                        PathVerb::LineTo(x, y) => {
-                            pb.line_to((x, y));
-                        }
-                        PathVerb::CubicTo {
-                            c1x,
-                            c1y,
-                            c2x,
-                            c2y,
-                            x,
-                            y,
-                        } => {
-                            pb.cubic_to((c1x, c1y), (c2x, c2y), (x, y));
-                        }
-                        PathVerb::Close => {
-                            pb.close();
-                        }
-                    },
-                );
-                let path = pb.detach();
+                let path = continuous_rrect_path(sk_rect, radius);
                 canvas.clip_path(&path, ClipOp::Intersect, true);
             } else {
                 let rrect = RRect::new_rect_xy(sk_rect, radius, radius);

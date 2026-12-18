@@ -21,7 +21,7 @@ use nativeview_tables::tables::TextContent;
 use nativeview_view::ReactiveSurface;
 
 use crate::app::ShowcaseApp;
-use crate::state::{OVERSCROLL_PULL_PT, ProfilePreset, SnapPreset, VIEWPORT_HEIGHT};
+use crate::state::{OVERSCROLL_PULL_PT, ProfilePreset, ProfileShowcase, SnapPreset, VIEWPORT_HEIGHT};
 
 /// Default desktop window width in logical pixels.
 pub const WINDOW_WIDTH: u32 = 920;

@@ -9,6 +9,7 @@
 
 mod pass3;
 mod regressions;
+mod converter_scope;
 
 use super::format_duplicate_violations;
 use super::converters::scan_duplicate_enums_and_converters;

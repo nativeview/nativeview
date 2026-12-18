@@ -169,28 +169,6 @@ impl WebAuthAsyncBackend for NativeWebAuth {
     target_os = "linux",
     target_os = "windows"
 ))]
-#[inline]
-pub(crate) fn map_status(code: i32) -> NvModStatus {
-    NvModStatus::from_i32(code)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
-pub(crate) fn map_outcome(code: u8) -> WebAuthOutcome {
-    WebAuthOutcome::from_repr(code).unwrap_or(WebAuthOutcome::Cancelled)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
 pub(crate) fn decode_callback_result(
     status: i32,
     outcome: u8,
@@ -198,9 +176,9 @@ pub(crate) fn decode_callback_result(
     cb_url_len: usize,
 ) -> Result<WebAuthResult, NvModStatus> {
     if status != 0 {
-        return Err(map_status(status));
+        return Err(NvModStatus::from_i32(status));
     }
-    let mapped_outcome = map_outcome(outcome);
+    let mapped_outcome = WebAuthOutcome::from_repr(outcome).unwrap_or(WebAuthOutcome::Cancelled);
     let callback_url = if mapped_outcome == WebAuthOutcome::Completed
         && !cb_url.is_null()
         && cb_url_len > 0

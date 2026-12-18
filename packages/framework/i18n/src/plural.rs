@@ -9,7 +9,7 @@ use crate::locale::LocaleId;
 
 /// CLDR plural category.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
 pub enum PluralCategory {
     /// Zero form (used in languages such as Arabic and Welsh).
     Zero = 0,
@@ -26,16 +26,6 @@ pub enum PluralCategory {
 }
 
 impl PluralCategory {
-    /// All CLDR plural categories in canonical order.
-    pub const ALL: [Self; 6] = [
-        Self::Zero,
-        Self::One,
-        Self::Two,
-        Self::Few,
-        Self::Many,
-        Self::Other,
-    ];
-
     /// Returns the canonical CLDR keyword (`"zero"`, `"one"`, `"two"`, `"few"`, `"many"`, `"other"`).
     #[inline]
     pub const fn as_str(self) -> &'static str {

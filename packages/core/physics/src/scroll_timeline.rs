@@ -107,7 +107,7 @@ impl Default for ScrollTimeline {
 
 /// Standard CSS Scroll-Driven Animations Level 1 named view-progress timeline ranges.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi_macros::ReprEnum)]
 pub enum ViewTimelineRange {
     /// `cover`: `0%` when the subject's leading edge enters the viewport, `100%` when its
     /// trailing edge leaves the viewport.

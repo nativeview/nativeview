@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 
-use crate::desc::{SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT};
-
 /// How a gradient behaves outside its `[0, 1]` coordinate range (SVG `spreadMethod`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+///
+/// The discriminant is the wire `u32` word (`as_u32` / `try_from_u32`, re-exported as
+/// [`crate::SPREAD_PAD`] / [`crate::SPREAD_REFLECT`] / [`crate::SPREAD_REPEAT`]).
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+#[repr_enum(fallback = Pad)]
 pub enum SpreadMethod {
     /// Clamp to the nearest terminal stop color (`"pad"`).
     #[default]
@@ -28,27 +30,6 @@ impl SpreadMethod {
             Self::Pad => "pad",
             Self::Reflect => "reflect",
             Self::Repeat => "repeat",
-        }
-    }
-
-    /// Wire `u32` discriminant (`SPREAD_PAD` / `SPREAD_REFLECT` / `SPREAD_REPEAT`).
-    #[inline]
-    pub const fn to_u32(self) -> u32 {
-        match self {
-            Self::Pad => SPREAD_PAD,
-            Self::Reflect => SPREAD_REFLECT,
-            Self::Repeat => SPREAD_REPEAT,
-        }
-    }
-
-    /// Decodes a wire `u32` discriminant.
-    #[inline]
-    pub const fn from_u32(v: u32) -> Option<Self> {
-        match v {
-            SPREAD_PAD => Some(Self::Pad),
-            SPREAD_REFLECT => Some(Self::Reflect),
-            SPREAD_REPEAT => Some(Self::Repeat),
-            _ => None,
         }
     }
 }

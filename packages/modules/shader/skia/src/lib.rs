@@ -25,7 +25,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use nativeview_backend_skia::{
-    MemoryPressureLevel, PluginCanvas, SkiaPaintPhase, SkiaTableSystem,
+    continuous_rrect_path, MemoryPressureLevel, PluginCanvas, SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_resources::CoalescedWake;
 use nativeview_shader::{
@@ -33,9 +33,8 @@ use nativeview_shader::{
     sanitize_f32,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::{PathVerb, emit_continuous_rrect};
 use nativeview_tables::tables::{CornerCurve, Visual};
-use skia_safe::{Data, Paint, PaintStyle, PathBuilder, RRect, Rect};
+use skia_safe::{Data, Paint, PaintStyle, RRect, Rect};
 
 #[derive(Debug, Clone, Copy)]
 struct NodeAnimClock {
@@ -347,29 +346,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
 
         if radius > 0.0 {
             if curve == CornerCurve::Continuous {
-                let mut pb = PathBuilder::new();
-                emit_continuous_rrect(0.0, 0.0, w, h, radius, |verb| match verb {
-                    PathVerb::MoveTo(x, y) => {
-                        pb.move_to((x, y));
-                    }
-                    PathVerb::LineTo(x, y) => {
-                        pb.line_to((x, y));
-                    }
-                    PathVerb::CubicTo {
-                        c1x,
-                        c1y,
-                        c2x,
-                        c2y,
-                        x,
-                        y,
-                    } => {
-                        pb.cubic_to((c1x, c1y), (c2x, c2y), (x, y));
-                    }
-                    PathVerb::Close => {
-                        pb.close();
-                    }
-                });
-                let path = pb.detach();
+                let path = continuous_rrect_path(rect, radius);
                 target.draw_path(&path, &paint);
             } else {
                 let rrect = RRect::new_rect_xy(rect, radius, radius);

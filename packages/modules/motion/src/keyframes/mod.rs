@@ -127,10 +127,11 @@ pub enum TranslateUnit {
     Percent = 1,
 }
 
-/// One animatable keyframe channel.
+/// One animatable node property: a keyframe channel (the discriminant is its word order in
+/// `nv.res.keyframes`) and the property a bound motion value drives.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum KeyframeChannel {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum MotionChannel {
     /// Layer opacity (`0.0..=1.0`).
     Opacity = 0,
     /// Background color.
@@ -153,7 +154,7 @@ pub enum KeyframeChannel {
     RotateDeg = 9,
 }
 
-impl KeyframeChannel {
+impl MotionChannel {
     /// Every channel in word order.
     pub const ALL: [Self; 10] = [
         Self::Opacity,
@@ -191,11 +192,11 @@ impl KeyframeChannel {
 }
 
 /// Presence mask of every transform-axis channel.
-pub const TRANSFORM_CHANNEL_BITS: u16 = KeyframeChannel::TranslateX.bit()
-    | KeyframeChannel::TranslateY.bit()
-    | KeyframeChannel::ScaleX.bit()
-    | KeyframeChannel::ScaleY.bit()
-    | KeyframeChannel::RotateDeg.bit();
+pub const TRANSFORM_CHANNEL_BITS: u16 = MotionChannel::TranslateX.bit()
+    | MotionChannel::TranslateY.bit()
+    | MotionChannel::ScaleX.bit()
+    | MotionChannel::ScaleY.bit()
+    | MotionChannel::RotateDeg.bit();
 
 /// One `@keyframes` step: an `offset` in `0.0..=1.0`, the optional easing of the segment that
 /// starts here, and any subset of channel values. Channels a step leaves unset interpolate
@@ -298,46 +299,46 @@ impl KeyframeStep {
         self.translate_x(x).translate_y(y)
     }
 
-    /// Presence mask of the channels this step sets ([`KeyframeChannel::bit`]).
+    /// Presence mask of the channels this step sets ([`MotionChannel::bit`]).
     pub fn channel_mask(&self) -> u16 {
-        KeyframeChannel::ALL
+        MotionChannel::ALL
             .into_iter()
             .filter(|&ch| self.word(ch).is_some())
             .fold(0, |m, ch| m | ch.bit())
     }
 
     /// Encoded value word of `ch` (`f32` bits, or `ColorRgba::to_u32` for colors).
-    pub(crate) fn word(&self, ch: KeyframeChannel) -> Option<u32> {
+    pub(crate) fn word(&self, ch: MotionChannel) -> Option<u32> {
         let f = |v: Option<f32>| v.map(f32::to_bits);
         let c = |v: Option<ColorRgba>| v.map(ColorRgba::to_u32);
         match ch {
-            KeyframeChannel::Opacity => f(self.opacity),
-            KeyframeChannel::Background => c(self.background),
-            KeyframeChannel::BorderColor => c(self.border_color),
-            KeyframeChannel::TextColor => c(self.text_color),
-            KeyframeChannel::BorderRadius => f(self.border_radius),
-            KeyframeChannel::TranslateX => f(self.translate_x),
-            KeyframeChannel::TranslateY => f(self.translate_y),
-            KeyframeChannel::ScaleX => f(self.scale_x),
-            KeyframeChannel::ScaleY => f(self.scale_y),
-            KeyframeChannel::RotateDeg => f(self.rotate_deg),
+            MotionChannel::Opacity => f(self.opacity),
+            MotionChannel::Background => c(self.background),
+            MotionChannel::BorderColor => c(self.border_color),
+            MotionChannel::TextColor => c(self.text_color),
+            MotionChannel::BorderRadius => f(self.border_radius),
+            MotionChannel::TranslateX => f(self.translate_x),
+            MotionChannel::TranslateY => f(self.translate_y),
+            MotionChannel::ScaleX => f(self.scale_x),
+            MotionChannel::ScaleY => f(self.scale_y),
+            MotionChannel::RotateDeg => f(self.rotate_deg),
         }
     }
 
     /// Sets `ch` from its encoded value word.
-    pub(crate) fn set_word(&mut self, ch: KeyframeChannel, w: u32) {
+    pub(crate) fn set_word(&mut self, ch: MotionChannel, w: u32) {
         let f = f32::from_bits(w);
         match ch {
-            KeyframeChannel::Opacity => self.opacity = Some(f),
-            KeyframeChannel::Background => self.background = Some(ColorRgba::from_u32(w)),
-            KeyframeChannel::BorderColor => self.border_color = Some(ColorRgba::from_u32(w)),
-            KeyframeChannel::TextColor => self.text_color = Some(ColorRgba::from_u32(w)),
-            KeyframeChannel::BorderRadius => self.border_radius = Some(f),
-            KeyframeChannel::TranslateX => self.translate_x = Some(f),
-            KeyframeChannel::TranslateY => self.translate_y = Some(f),
-            KeyframeChannel::ScaleX => self.scale_x = Some(f),
-            KeyframeChannel::ScaleY => self.scale_y = Some(f),
-            KeyframeChannel::RotateDeg => self.rotate_deg = Some(f),
+            MotionChannel::Opacity => self.opacity = Some(f),
+            MotionChannel::Background => self.background = Some(ColorRgba::from_u32(w)),
+            MotionChannel::BorderColor => self.border_color = Some(ColorRgba::from_u32(w)),
+            MotionChannel::TextColor => self.text_color = Some(ColorRgba::from_u32(w)),
+            MotionChannel::BorderRadius => self.border_radius = Some(f),
+            MotionChannel::TranslateX => self.translate_x = Some(f),
+            MotionChannel::TranslateY => self.translate_y = Some(f),
+            MotionChannel::ScaleX => self.scale_x = Some(f),
+            MotionChannel::ScaleY => self.scale_y = Some(f),
+            MotionChannel::RotateDeg => self.rotate_deg = Some(f),
         }
     }
 }

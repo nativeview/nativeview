@@ -24,15 +24,6 @@ const STATE_VISIBLE: u8 = SplashState::Visible as u8;
 const STATE_HIDING: u8 = SplashState::Hiding as u8;
 const STATE_HIDDEN: u8 = SplashState::Hidden as u8;
 
-#[inline]
-const fn decode_state(raw: u8) -> SplashState {
-    match raw {
-        STATE_VISIBLE => SplashState::Visible,
-        STATE_HIDING => SplashState::Hiding,
-        _ => SplashState::Hidden,
-    }
-}
-
 /// Parses a `#RRGGBB` or `RRGGBB` hex string into an opaque `0xRRGGBBFF` packed color.
 #[must_use]
 pub fn parse_hex_rgba(raw: &str) -> Option<u32> {
@@ -272,6 +263,13 @@ pub struct SkiaSplashHost {
     inner: Mutex<SkiaSplashInner>,
 }
 
+impl SkiaSplashHost {
+    #[inline]
+    fn current_state(&self) -> SplashState {
+        nativeview_splash::load_splash_state(&self.state)
+    }
+}
+
 impl Default for SkiaSplashHost {
     fn default() -> Self {
         Self::new()
@@ -432,7 +430,7 @@ impl SkiaSplashHost {
     #[must_use]
     pub fn tick(&self, now_ms: u64) -> SplashOverlayFrame {
         let mut inner = self.lock();
-        let mut state = decode_state(self.state.load(Ordering::Acquire));
+        let mut state = self.current_state();
         if state == SplashState::Hiding {
             if let Some(mut exit) = inner.active_exit {
                 let start_ms = *exit.started_at_ms.get_or_insert(now_ms);
@@ -457,7 +455,7 @@ impl SkiaSplashHost {
     #[must_use]
     pub fn overlay_frame(&self) -> SplashOverlayFrame {
         let inner = self.lock();
-        let state = decode_state(self.state.load(Ordering::Acquire));
+        let state = self.current_state();
         inner.frame_snapshot(state)
     }
 
@@ -500,13 +498,13 @@ impl SplashBackend for SkiaSplashHost {
 
     #[inline]
     fn state(&self) -> Result<SplashState, NvModStatus> {
-        Ok(decode_state(self.state.load(Ordering::Acquire)))
+        Ok(self.current_state())
     }
 
     #[inline]
     fn metrics(&self) -> Result<SplashMetrics, NvModStatus> {
         let inner = self.lock();
-        let state = decode_state(self.state.load(Ordering::Acquire));
+        let state = self.current_state();
         let metrics = inner.compute_metrics(state);
         validate_splash_metrics(&metrics)?;
         Ok(metrics)

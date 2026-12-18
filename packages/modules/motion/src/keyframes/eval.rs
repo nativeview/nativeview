@@ -8,15 +8,15 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::engine::{Channel, ChannelMask, ChannelValue, ChannelValues};
 
-use super::{AnimationSpecView, KeyframeChannel, TranslateUnit, TRANSFORM_CHANNEL_BITS};
+use super::{AnimationSpecView, MotionChannel, TranslateUnit, TRANSFORM_CHANNEL_BITS};
 
 /// Engine channel groups and the keyframe channel bits each one reads.
 const GROUPS: [(Channel, u16); 6] = [
-    (Channel::Opacity, KeyframeChannel::Opacity.bit()),
-    (Channel::Background, KeyframeChannel::Background.bit()),
-    (Channel::BorderColor, KeyframeChannel::BorderColor.bit()),
-    (Channel::TextColor, KeyframeChannel::TextColor.bit()),
-    (Channel::BorderRadius, KeyframeChannel::BorderRadius.bit()),
+    (Channel::Opacity, MotionChannel::Opacity.bit()),
+    (Channel::Background, MotionChannel::Background.bit()),
+    (Channel::BorderColor, MotionChannel::BorderColor.bit()),
+    (Channel::TextColor, MotionChannel::TextColor.bit()),
+    (Channel::BorderRadius, MotionChannel::BorderRadius.bit()),
     (Channel::Transform, TRANSFORM_CHANNEL_BITS),
 ];
 
@@ -74,10 +74,10 @@ fn sample_group<V: ChannelValue>(
 #[inline]
 fn step_transform(spec: AnimationSpecView<'_>, i: usize, underlying: Transform2D, box_size: [f32; 2]) -> Transform2D {
     let mask = spec.step_mask(i);
-    let get = |ch: KeyframeChannel, base: f32| {
+    let get = |ch: MotionChannel, base: f32| {
         if mask & ch.bit() == 0 { base } else { f32::from_bits(spec.step_value(i, ch)) }
     };
-    let pct = |ch: KeyframeChannel, base: f32, extent: f32| {
+    let pct = |ch: MotionChannel, base: f32, extent: f32| {
         if mask & ch.bit() == 0 {
             base
         } else {
@@ -89,11 +89,11 @@ fn step_transform(spec: AnimationSpecView<'_>, i: usize, underlying: Transform2D
         }
     };
     Transform2D {
-        translate_x: pct(KeyframeChannel::TranslateX, underlying.translate_x, box_size[0]),
-        translate_y: pct(KeyframeChannel::TranslateY, underlying.translate_y, box_size[1]),
-        scale_x: get(KeyframeChannel::ScaleX, underlying.scale_x),
-        scale_y: get(KeyframeChannel::ScaleY, underlying.scale_y),
-        rotate_deg: get(KeyframeChannel::RotateDeg, underlying.rotate_deg),
+        translate_x: pct(MotionChannel::TranslateX, underlying.translate_x, box_size[0]),
+        translate_y: pct(MotionChannel::TranslateY, underlying.translate_y, box_size[1]),
+        scale_x: get(MotionChannel::ScaleX, underlying.scale_x),
+        scale_y: get(MotionChannel::ScaleY, underlying.scale_y),
+        rotate_deg: get(MotionChannel::RotateDeg, underlying.rotate_deg),
         ..underlying
     }
 }
@@ -112,8 +112,8 @@ pub fn evaluate_animation(
     let present = spec.channel_mask() & filter;
     let p = if progress.is_nan() { 0.0 } else { progress.clamp(0.0, 1.0) };
     let mut mask = ChannelMask::NONE;
-    let scalar = |ch: KeyframeChannel| move |i: usize| f32::from_bits(spec.step_value(i, ch));
-    let color = |ch: KeyframeChannel| move |i: usize| ColorRgba::from_u32(spec.step_value(i, ch));
+    let scalar = |ch: MotionChannel| move |i: usize| f32::from_bits(spec.step_value(i, ch));
+    let color = |ch: MotionChannel| move |i: usize| ColorRgba::from_u32(spec.step_value(i, ch));
     for (channel, bits) in GROUPS {
         let bits = bits & present;
         if bits == 0 {
@@ -123,7 +123,7 @@ pub fn evaluate_animation(
         match channel {
             // Like CSS computed values, step values clamp before interpolating.
             Channel::Opacity => {
-                let at = scalar(KeyframeChannel::Opacity);
+                let at = scalar(MotionChannel::Opacity);
                 // Clamping the result too keeps overshooting easings (springs, back-out beziers)
                 // from extrapolating past the clamped endpoints.
                 base.opacity =
@@ -131,17 +131,17 @@ pub fn evaluate_animation(
                         .clamp(0.0, 1.0);
             }
             Channel::Background => {
-                base.background = sample_group(spec, p, bits, base.background, color(KeyframeChannel::Background));
+                base.background = sample_group(spec, p, bits, base.background, color(MotionChannel::Background));
             }
             Channel::BorderColor => {
                 base.border_color =
-                    sample_group(spec, p, bits, base.border_color, color(KeyframeChannel::BorderColor));
+                    sample_group(spec, p, bits, base.border_color, color(MotionChannel::BorderColor));
             }
             Channel::TextColor => {
-                base.text_color = sample_group(spec, p, bits, base.text_color, color(KeyframeChannel::TextColor));
+                base.text_color = sample_group(spec, p, bits, base.text_color, color(MotionChannel::TextColor));
             }
             Channel::BorderRadius => {
-                let at = scalar(KeyframeChannel::BorderRadius);
+                let at = scalar(MotionChannel::BorderRadius);
                 base.border_radius =
                     sample_group(spec, p, bits, base.border_radius.max(0.0), |i| at(i).max(0.0)).max(0.0);
             }

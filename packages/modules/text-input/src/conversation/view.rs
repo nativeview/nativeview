@@ -234,10 +234,7 @@ impl<'a> ConversationContextView<'a> {
         if self.0.len() < TEXT_INPUT_CONVERSATION_HEADER_WORDS {
             ConversationKind::Message
         } else {
-            match ConversationKind::from_u32(self.0[2]) {
-                Some(k) => k,
-                None => ConversationKind::Message,
-            }
+            ConversationKind::from_u32(self.0[2])
         }
     }
 

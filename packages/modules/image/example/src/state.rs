@@ -226,18 +226,6 @@ pub const fn fit_label(fit: ImageFit) -> &'static str {
     }
 }
 
-/// CSS `object-fit` value emitted by `ImageWebSystem` for `fit`.
-#[must_use]
-pub const fn fit_css_value(fit: ImageFit) -> &'static str {
-    match fit {
-        ImageFit::Cover => "cover",
-        ImageFit::Contain => "contain",
-        ImageFit::Fill => "fill",
-        ImageFit::None => "none",
-        ImageFit::ScaleDown => "scale-down",
-    }
-}
-
 /// Stable `test_id` for fit selector buttons.
 #[must_use]
 pub const fn fit_test_id(fit: ImageFit) -> &'static str {

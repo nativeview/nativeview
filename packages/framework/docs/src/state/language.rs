@@ -65,15 +65,14 @@ impl DocsLanguage {
     /// names, case-insensitively.
     pub fn parse(tag: &str) -> Option<Self> {
         let tag = tag.trim().to_ascii_lowercase();
-        Some(match tag.as_str() {
-            "rust" | "rs" => Self::Rust,
-            "swift" => Self::Swift,
-            "kotlin" | "kt" | "kts" => Self::Kotlin,
-            "dart" => Self::Dart,
-            "cpp" | "c++" | "cxx" | "cc" | "hpp" => Self::Cpp,
-            "typescript" | "ts" | "tsx" | "javascript" | "js" | "jsx" => Self::TypeScript,
-            _ => return None,
-        })
+        let token = match tag.as_str() {
+            "rs" => "rust",
+            "kt" | "kts" => "kotlin",
+            "c++" | "cxx" | "cc" | "hpp" => "cpp",
+            "ts" | "tsx" | "javascript" | "js" | "jsx" => "typescript",
+            other => other,
+        };
+        Self::ALL.into_iter().find(|l| l.as_str() == token)
     }
 
     /// The language of the `/sdks/<token>` content route (`None` elsewhere, including `/sdks`).

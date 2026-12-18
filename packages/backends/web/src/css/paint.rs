@@ -9,7 +9,7 @@ use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes,
     BoxShadows, ColorSchemeHint, CornerCurve,
     HitOutset, Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
+    OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars,
     TextContent, Transform, Typography, Visibility, Visual, WhiteSpace,
     WordBreak, resolve_inherited_text_overflow,
 };
@@ -106,14 +106,7 @@ pub(super) fn write_patch_typography_css(
     }
     if nativeview_store::prop_written(tm, Typography::TEXT_ALIGN) {
         out.push_str("text-align:");
-        out.push_str(match Typography::TEXT_ALIGN.get(tw) {
-            TextAlign::Start => "start",
-            TextAlign::End => "end",
-            TextAlign::Left => "left",
-            TextAlign::Right => "right",
-            TextAlign::Center => "center",
-            TextAlign::Justify => "justify",
-        });
+        out.push_str(Typography::TEXT_ALIGN.get(tw).keyword());
         out.push(';');
     }
     if nativeview_store::prop_written(tm, Typography::FONT_WEIGHT) {
@@ -452,14 +445,9 @@ pub(super) fn write_visual_and_typography_css(
             write_font_style_css(t.font_style(), out);
         }
         if t.is_text_align_explicit() {
-            match t.text_align() {
-                TextAlign::Start => out.push_str("text-align:start;"),
-                TextAlign::End => out.push_str("text-align:end;"),
-                TextAlign::Left => out.push_str("text-align:left;"),
-                TextAlign::Right => out.push_str("text-align:right;"),
-                TextAlign::Center => out.push_str("text-align:center;"),
-                TextAlign::Justify => out.push_str("text-align:justify;"),
-            }
+            out.push_str("text-align:");
+            out.push_str(t.text_align().keyword());
+            out.push(';');
         }
         if t.is_text_decoration_explicit() {
             write_text_decoration_css(t.text_decoration(), out);

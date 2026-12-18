@@ -278,7 +278,7 @@ pub(super) fn read_a11y_audit(
     for _ in 0..ilen {
         let node_id = r.read_u32()?;
         let sev_raw = r.read_u8()?;
-        let severity = A11ySeverity::from_u8(sev_raw)
+        let severity = A11ySeverity::try_from_u8(sev_raw)
             .ok_or(DevToolsDecodeError::UnknownVariant(sev_raw))?;
         let code = r.read_string(DEFAULT_MAX_BYTES)?;
         let message = r.read_string(DEFAULT_MAX_BYTES)?;

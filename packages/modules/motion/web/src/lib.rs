@@ -93,7 +93,7 @@ use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::overlay_anchor::write_adjacent_anchor_inset_css;
 use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_motion::{
-    read_presence_motion, resolve_transition_for, Animations, KeyframeChannel, Motion, ScrollAnimations,
+    read_presence_motion, resolve_transition_for, Animations, Motion, MotionChannel, ScrollAnimations,
     StartingPose, TransitionProperty, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
@@ -352,7 +352,7 @@ impl WebTableSystem for MotionWebSystem {
         }
         if let Some(anims) = store.resource::<Animations>(row.animations()) {
             let uses_tf = anims.iter().any(|a| {
-                KeyframeChannel::ALL
+                MotionChannel::ALL
                     .into_iter()
                     .any(|ch| ch.is_transform() && a.channel_mask() & ch.bit() != 0)
             });

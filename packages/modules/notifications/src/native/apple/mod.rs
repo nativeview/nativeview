@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use nativeview_abi::NvModStatus;
 
 use super::{
-    NativeNotificationsInner, PermCallback, PlatformHost, PushCallback, map_permission, map_status,
+    NativeNotificationsInner, PermCallback, PlatformHost, PushCallback,
 };
 use crate::spec::{
     ForegroundPresentation, LiveSurfaceKind, NotificationDataEntry, NotificationEventKind,
@@ -29,7 +29,7 @@ const FG_BADGE: u8 = 0x4;
 const FG_LIST: u8 = 0x8;
 
 fn check(rc: i32) -> Result<(), NvModStatus> {
-    if rc == 0 { Ok(()) } else { Err(map_status(rc)) }
+    if rc == 0 { Ok(()) } else { Err(NvModStatus::from_i32(rc)) }
 }
 
 /// # Safety
@@ -185,7 +185,7 @@ unsafe extern "C" fn on_perm_done(ctx: *mut c_void, status: i32, perm: u8) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // SAFETY: `ctx` came from `Box::into_raw` in `request_permission`; the core calls it once.
         let pending = unsafe { Box::from_raw(ctx.cast::<Pending<NotificationPermission>>()) };
-        (*pending).complete(check(status).map(|()| map_permission(perm)));
+        (*pending).complete(check(status).map(|()| NotificationPermission::from_repr(perm).unwrap_or(NotificationPermission::NotDetermined)));
     }));
 }
 
@@ -300,7 +300,7 @@ impl OsHost {
         let mut perm: u8 = 0;
         // SAFETY: valid host and out pointer.
         check(unsafe { nv_notifications_apple_rs_check_permission(self.raw, &mut perm) })?;
-        Ok(map_permission(perm))
+        Ok(NotificationPermission::from_repr(perm).unwrap_or(NotificationPermission::NotDetermined))
     }
 
     pub fn request_permission(&self, on_done: PermCallback) -> Option<u64> {

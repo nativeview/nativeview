@@ -86,7 +86,7 @@ pub use contract::{
     MIN_EXIT_SCALE_X1000, MIN_IMAGE_WIDTH_DP, SPLASH_EXIT_KIND_POLICY, SPLASH_POLICY,
     WEB_OVERLAY_ELEMENT_ID,
 };
-pub use memory::MemorySplash;
+pub use memory::{load_splash_state, MemorySplash};
 pub use spec::{
     box_splash_host_ops, DirectSplashClient, NvModSplashHostOps, SplashBackend, SplashContract,
     SplashExit, SplashExitKind, SplashMetrics, SplashProvider, SplashService, SplashState,

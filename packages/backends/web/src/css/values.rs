@@ -10,7 +10,8 @@ use nativeview_tables::layout_ext::{
 };
 use nativeview_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nativeview_tables::tables::{
-    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, UserSelect,
+    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, TextAlign,
+    UserSelect,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::wide_color::WideColor;
@@ -56,6 +57,10 @@ css_keywords! {
     LayoutDirection { Ltr => "ltr", Rtl => "rtl" }
     UserSelect {
         Auto => "auto", None => "none", Text => "text", All => "all",
+    }
+    TextAlign {
+        Start => "start", End => "end", Left => "left", Right => "right", Center => "center",
+        Justify => "justify",
     }
 }
 

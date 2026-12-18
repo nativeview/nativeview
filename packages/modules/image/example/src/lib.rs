@@ -12,5 +12,5 @@ pub mod web;
 pub use app::ShowcaseApp;
 pub use state::{
     ALL_FITS, ALL_SAMPLINGS, ImageAsset, ImagePreset, StageShape, TintPreset, compare_fit_test_id,
-    fit_css_value, fit_label, fit_test_id, sampling_label, sampling_test_id,
+    fit_label, fit_test_id, sampling_label, sampling_test_id,
 };

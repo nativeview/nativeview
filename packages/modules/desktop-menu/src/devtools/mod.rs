@@ -22,7 +22,7 @@ use recorder::{
     is_triggerable_item, item_display_label, menu_item_kind_str, menu_source_str,
 };
 pub use recorder::{
-    DesktopMenuDevToolsRecorder, DesktopMenuLogEntry, DesktopMenuLogKind, MenuTriggerInfo,
+    DesktopMenuDevToolsRecorder, DesktopMenuLogEntry, MenuTriggerInfo,
     MenusSnapshot, DEFAULT_MENU_LOG_CAPACITY,
 };
 

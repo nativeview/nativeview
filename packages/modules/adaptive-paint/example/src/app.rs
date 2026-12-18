@@ -16,7 +16,7 @@ use nativeview_view::{AnyView, Node, Text, View, component, view};
 
 use crate::state::{
     BRAND_DARK_BG, BRAND_DARK_BORDER, BRAND_DARK_FG, BRAND_LIGHT_BG, BRAND_LIGHT_BORDER,
-    BRAND_LIGHT_FG, ColorScheme, FIXED_CARD_BG, FIXED_CARD_BORDER, FIXED_CARD_FG,
+    BRAND_LIGHT_FG, ColorScheme, SchemeShowcase, FIXED_CARD_BG, FIXED_CARD_BORDER, FIXED_CARD_FG,
     FIXED_CARD_MUTED, PrecedenceTier, SANDBOX_FIXED_BG, SANDBOX_FIXED_BORDER, SWATCH_ROLES,
     StoreAudit, TONE_PRESETS, contrasting_label, format_hex, preview_pair, preview_pair_default,
     preview_system, run_store_audit, semantic_tone_name, system_color_name, tone_preset,

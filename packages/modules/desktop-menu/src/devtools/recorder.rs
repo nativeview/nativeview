@@ -6,23 +6,14 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{NvDirectEventSink, SurfaceToken};
 
 use crate::{
-    emit_desktop_menu_menu_action, DesktopMenuEvent, MemoryDesktopMenu, MenuEventSource,
+    emit_desktop_menu_menu_action, DesktopMenuEvent, DesktopMenuEventKind, MemoryDesktopMenu, MenuEventSource,
     MenuItemKind, MenuItemSpec, TrayIconSpec,
 };
 
 /// Default bounded ring-buffer capacity for recorded menu/tray activation events.
 pub const DEFAULT_MENU_LOG_CAPACITY: usize = 256;
 
-/// Kind of recorded desktop-menu/tray log entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DesktopMenuLogKind {
-    MenuAction,
-    ContextMenuClosed,
-    TrayActivated,
-    TrayAvailabilityChanged,
-}
-
-impl DesktopMenuLogKind {
+impl DesktopMenuEventKind {
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -48,7 +39,7 @@ impl DesktopMenuLogKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopMenuLogEntry {
     pub seq: u64,
-    pub kind: DesktopMenuLogKind,
+    pub kind: DesktopMenuEventKind,
     pub source: Option<MenuEventSource>,
     pub item_id: Option<u32>,
     pub label: String,
@@ -422,13 +413,13 @@ fn push_event_locked(
             surface_id,
             item_id,
         } => (
-            DesktopMenuLogKind::MenuAction,
+            DesktopMenuEventKind::MenuAction,
             Some(source),
             Some(item_id),
             format!("{} · surface={surface_id}", menu_source_str(source)),
         ),
         DesktopMenuEvent::ContextMenuClosed { request_id } => (
-            DesktopMenuLogKind::ContextMenuClosed,
+            DesktopMenuEventKind::ContextMenuClosed,
             Some(MenuEventSource::ContextMenu),
             None,
             format!("request_id={request_id}"),
@@ -436,13 +427,13 @@ fn push_event_locked(
         DesktopMenuEvent::TrayActivated {
             tray_id, trigger, ..
         } => (
-            DesktopMenuLogKind::TrayActivated,
+            DesktopMenuEventKind::TrayActivated,
             Some(MenuEventSource::TrayMenu),
             None,
             format!("tray={tray_id} · {trigger:?}"),
         ),
         DesktopMenuEvent::TrayAvailabilityChanged { available } => (
-            DesktopMenuLogKind::TrayAvailabilityChanged,
+            DesktopMenuEventKind::TrayAvailabilityChanged,
             None,
             None,
             format!("available={available}"),

@@ -47,12 +47,16 @@ fn css_weight_to_coretext(weight: u16) -> f32 {
 }
 
 /// Text alignment mapping onto `NSParagraphStyle` & `TextLayoutProperties`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// The discriminant is the iOS `UIKit/NSText.h` `NSTextAlignment` value (Left = 0, Center = 1,
+/// Right = 2).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 pub enum DlTextAlign {
     #[default]
-    Leading,
-    Center,
-    Trailing,
+    Leading = 0,
+    Center = 1,
+    Trailing = 2,
 }
 
 /// Styled text content (`DisplayList.Content.Value` tag 4).
@@ -83,12 +87,7 @@ impl DlText {
                         });
                         rng.write_message(4, |c| self.color.encode(c));
                         rng.write_message(5, |ps| {
-                            // iOS `UIKit/NSText.h`: Left = 0, Center = 1, Right = 2.
-                            let ns_align = match self.align {
-                                DlTextAlign::Leading => 0,
-                                DlTextAlign::Center => 1,
-                                DlTextAlign::Trailing => 2,
-                            };
+                            let ns_align = u64::from(self.align.as_u8());
                             if ns_align != 0 {
                                 ps.write_varint(1, ns_align);
                             }

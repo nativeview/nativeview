@@ -13,7 +13,7 @@ use nativeview_backend_web::css::{format_plugin_class, write_px, write_transform
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_motion::{
     AnimationDirection, AnimationFillMode, AnimationPlayState, AnimationSpecView, AnimationsView,
-    EasingCurve, IterationCount, KeyframeChannel, MotionPose, ReducedMotionBehavior, TranslateUnit,
+    EasingCurve, IterationCount, MotionChannel, MotionPose, ReducedMotionBehavior, TranslateUnit,
     TRANSFORM_CHANNEL_BITS,
 };
 use nativeview_tables::transform::Transform2D;
@@ -22,7 +22,7 @@ use crate::{legacy_fallback, write_easing_css, REDUCED_MOTION_COND};
 
 const REDUCED_MOTION_ALL_NONE: &str = "animation:none!important;";
 
-const ALL_BITS: u16 = KeyframeChannel::ALL_BITS;
+const ALL_BITS: u16 = MotionChannel::ALL_BITS;
 
 /// Content-addressed CSS for one node's [`nativeview_motion::Animations`]: deduplicated
 /// `@keyframes`, the `animation` class rule, and the optional
@@ -83,39 +83,39 @@ fn write_color_decl(name: &str, c: ColorRgba, out: &mut String) {
 
 /// Writes the declarations of step `i` restricted to `bits`.
 fn write_step_decls(spec: AnimationSpecView<'_>, i: usize, bits: u16, authored: &Transform2D, out: &mut String) {
-    let has = |ch: KeyframeChannel| bits & ch.bit() != 0;
-    let f = |ch: KeyframeChannel| f32::from_bits(spec.step_value(i, ch));
-    let c = |ch: KeyframeChannel| ColorRgba::from_u32(spec.step_value(i, ch));
-    if has(KeyframeChannel::Opacity) {
+    let has = |ch: MotionChannel| bits & ch.bit() != 0;
+    let f = |ch: MotionChannel| f32::from_bits(spec.step_value(i, ch));
+    let c = |ch: MotionChannel| ColorRgba::from_u32(spec.step_value(i, ch));
+    if has(MotionChannel::Opacity) {
         out.push_str("opacity:");
-        write_f32(out, f(KeyframeChannel::Opacity));
+        write_f32(out, f(MotionChannel::Opacity));
         out.push(';');
     }
     for (ch, name) in [
-        (KeyframeChannel::Background, "background-color"),
-        (KeyframeChannel::BorderColor, "border-color"),
-        (KeyframeChannel::TextColor, "color"),
+        (MotionChannel::Background, "background-color"),
+        (MotionChannel::BorderColor, "border-color"),
+        (MotionChannel::TextColor, "color"),
     ] {
         if has(ch) {
             write_color_decl(name, c(ch), out);
         }
     }
-    if has(KeyframeChannel::BorderRadius) {
+    if has(MotionChannel::BorderRadius) {
         out.push_str("border-radius:");
-        write_px(f(KeyframeChannel::BorderRadius).max(0.0), out);
+        write_px(f(MotionChannel::BorderRadius).max(0.0), out);
         out.push(';');
     }
     if bits & TRANSFORM_CHANNEL_BITS != 0 {
         let pct = spec.translate_unit() == TranslateUnit::Percent;
-        let axis = |ch: KeyframeChannel, base: f32| if has(ch) { (f(ch), pct) } else { (base, false) };
+        let axis = |ch: MotionChannel, base: f32| if has(ch) { (f(ch), pct) } else { (base, false) };
         let tf = Transform2D {
-            scale_x: if has(KeyframeChannel::ScaleX) { f(KeyframeChannel::ScaleX) } else { authored.scale_x },
-            scale_y: if has(KeyframeChannel::ScaleY) { f(KeyframeChannel::ScaleY) } else { authored.scale_y },
-            rotate_deg: if has(KeyframeChannel::RotateDeg) { f(KeyframeChannel::RotateDeg) } else { authored.rotate_deg },
+            scale_x: if has(MotionChannel::ScaleX) { f(MotionChannel::ScaleX) } else { authored.scale_x },
+            scale_y: if has(MotionChannel::ScaleY) { f(MotionChannel::ScaleY) } else { authored.scale_y },
+            rotate_deg: if has(MotionChannel::RotateDeg) { f(MotionChannel::RotateDeg) } else { authored.rotate_deg },
             ..*authored
         };
-        let tx = axis(KeyframeChannel::TranslateX, authored.translate_x);
-        let ty = axis(KeyframeChannel::TranslateY, authored.translate_y);
+        let tx = axis(MotionChannel::TranslateX, authored.translate_x);
+        let ty = axis(MotionChannel::TranslateY, authored.translate_y);
         write_full_transform(tx, ty, &tf, out);
     }
 }
@@ -241,7 +241,7 @@ pub fn compile_animations(
         let id = spec.id().0;
         names.push(intern(id, keyframes_body(spec, &authored, ALL_BITS).unwrap_or_default()));
         let fade = (spec.reduced_motion() == ReducedMotionBehavior::FadeOnly)
-            .then(|| keyframes_body(spec, &authored, KeyframeChannel::Opacity.bit()))
+            .then(|| keyframes_body(spec, &authored, MotionChannel::Opacity.bit()))
             .flatten()
             .map(|body| intern(id, body));
         fades.push(fade);

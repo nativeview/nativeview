@@ -9,14 +9,13 @@ use std::collections::{BTreeMap, VecDeque};
 use nativeview_abi::NodeId;
 
 use crate::ids::{DepId, EffectId, ObserverId};
-use crate::memo::MemoState;
 use crate::runtime::{try_with_runtime, RuntimeCore};
 
 /// Maximum number of recent reactive flushes retained in the timeline ring buffer.
 pub const MAX_FLUSH_TRACE_ENTRIES: usize = 64;
 
 /// Kind of reactive dependency node (`Signal`, `LocalSignal`, `Trigger`, or `Memo`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum ReactiveDepKind {
     /// Flat `StateSlab`-backed `Signal<T>`.
@@ -30,18 +29,6 @@ pub enum ReactiveDepKind {
 }
 
 impl ReactiveDepKind {
-    /// Converts a raw wire discriminant into [`ReactiveDepKind`].
-    #[inline]
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::FlatSignal),
-            1 => Some(Self::LocalSignal),
-            2 => Some(Self::Trigger),
-            3 => Some(Self::Memo),
-            _ => None,
-        }
-    }
-
     /// Concise human-readable kind name.
     #[inline]
     pub const fn as_str(self) -> &'static str {
@@ -330,12 +317,7 @@ pub(crate) fn snapshot_graph(core: &RuntimeCore) -> ReactiveGraphSnapshot {
         }
         scratch.clear();
         m.subs.copy_into(&mut scratch);
-        let state = match m.state {
-            MemoState::Clean => 0,
-            MemoState::Check => 1,
-            MemoState::Dirty => 2,
-            MemoState::Evaluating => 3,
-        };
+        let state = m.state.as_u8();
         memos.push(ReactiveMemoInfo {
             index: idx as u32,
             state,

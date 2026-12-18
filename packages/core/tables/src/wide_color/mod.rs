@@ -13,7 +13,7 @@ pub use f16::{f16_to_f32, f32_to_f16};
 
 /// Supported color spaces for [`WideColor`] and HDR render targets.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum ColorSpace {
     /// Standard IEC 61966-2-1 gamma-encoded sRGB.
     #[default]
@@ -29,19 +29,6 @@ pub enum ColorSpace {
 }
 
 impl ColorSpace {
-    /// Decodes a raw discriminant byte into a [`ColorSpace`].
-    #[inline]
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Srgb),
-            1 => Some(Self::DisplayP3),
-            2 => Some(Self::Rec2020),
-            3 => Some(Self::LinearSrgb),
-            4 => Some(Self::LinearDisplayP3),
-            _ => None,
-        }
-    }
-
     /// CSS Color 4 predefined space identifier used inside `color(<space> r g b / a)`.
     #[inline]
     pub const fn css_name(self) -> &'static str {

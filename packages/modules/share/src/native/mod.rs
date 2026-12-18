@@ -147,28 +147,6 @@ impl ShareAsyncBackend for NativeShare {
     target_os = "windows"
 ))]
 #[inline]
-pub(crate) fn map_status(code: i32) -> NvModStatus {
-    NvModStatus::from_i32(code)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
-pub(crate) fn map_outcome(code: u8) -> ShareOutcome {
-    ShareOutcome::from_repr(code).unwrap_or(ShareOutcome::Dismissed)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
 pub(crate) fn decode_activity_type(ptr: *const u8, len: usize) -> Option<String> {
     if ptr.is_null() || len == 0 {
         return None;
@@ -193,8 +171,8 @@ pub(crate) mod async_ffi {
 
     use nativeview_abi::NvModStatus;
 
-    use super::{decode_activity_type, map_outcome, map_status};
-    use crate::spec::{SharePayload, ShareResult};
+    use super::decode_activity_type;
+    use crate::spec::{ShareOutcome, SharePayload, ShareResult};
 
     #[repr(C)]
     pub(crate) struct RawSharePayload {
@@ -251,11 +229,11 @@ pub(crate) mod async_ffi {
             }
             let res = if status == 0 {
                 Ok(ShareResult {
-                    outcome: map_outcome(outcome),
+                    outcome: ShareOutcome::from_repr(outcome).unwrap_or(ShareOutcome::Dismissed),
                     activity_type: decode_activity_type(activity_type, activity_type_len),
                 })
             } else {
-                Err(map_status(status))
+                Err(NvModStatus::from_i32(status))
             };
             (state.on_done)(res);
         }));

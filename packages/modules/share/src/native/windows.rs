@@ -1,7 +1,7 @@
 use nativeview_abi::NvModStatus;
 
-use super::{decode_activity_type, map_outcome, map_status};
-use crate::spec::{SharePayload, ShareResult};
+use super::decode_activity_type;
+use crate::spec::{ShareOutcome, SharePayload, ShareResult};
 
 #[repr(C)]
 struct NvShareWinHost {
@@ -77,7 +77,7 @@ impl OsHost {
         if rc == 0 {
             Ok(can != 0)
         } else {
-            Err(map_status(rc))
+            Err(NvModStatus::from_i32(rc))
         }
     }
 
@@ -131,14 +131,14 @@ impl OsHost {
         let rc = unsafe { nv_share_win_rs_share(self.raw, &raw_payload, &mut out_res) };
         let res = if rc == 0 {
             Ok(ShareResult {
-                outcome: map_outcome(out_res.outcome),
+                outcome: ShareOutcome::from_repr(out_res.outcome).unwrap_or(ShareOutcome::Dismissed),
                 activity_type: decode_activity_type(
                     out_res.activity_type.as_ptr(),
                     out_res.activity_type_len,
                 ),
             })
         } else {
-            Err(map_status(rc))
+            Err(NvModStatus::from_i32(rc))
         };
         on_done(res);
         None

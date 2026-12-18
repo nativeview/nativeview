@@ -12,13 +12,11 @@ const STATE_VISIBLE: u8 = SplashState::Visible as u8;
 const STATE_HIDING: u8 = SplashState::Hiding as u8;
 const STATE_HIDDEN: u8 = SplashState::Hidden as u8;
 
+/// Reads a [`SplashState`] stored as its byte in `cell` (an unknown byte reads as
+/// [`SplashState::Hidden`]); shared by every splash host that keeps its state in an `AtomicU8`.
 #[inline]
-const fn decode_state(raw: u8) -> SplashState {
-    match raw {
-        STATE_VISIBLE => SplashState::Visible,
-        STATE_HIDING => SplashState::Hiding,
-        _ => SplashState::Hidden,
-    }
+pub fn load_splash_state(cell: &AtomicU8) -> SplashState {
+    SplashState::from_repr(cell.load(Ordering::Acquire)).unwrap_or(SplashState::Hidden)
 }
 
 struct MemorySplashInner {
@@ -42,6 +40,13 @@ pub struct MemorySplash {
     inner: Mutex<MemorySplashInner>,
 }
 
+impl MemorySplash {
+    #[inline]
+    fn current_state(&self) -> SplashState {
+        load_splash_state(&self.state)
+    }
+}
+
 impl Default for MemorySplash {
     fn default() -> Self {
         Self::new()
@@ -52,7 +57,7 @@ impl std::fmt::Debug for MemorySplash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let st = self.lock();
         f.debug_struct("MemorySplash")
-            .field("state", &decode_state(self.state.load(Ordering::Acquire)))
+            .field("state", &self.current_state())
             .field("auto_hide_prevented", &st.auto_hide_prevented)
             .field("prevent_auto_hide_calls", &st.prevent_auto_hide_calls)
             .field("hide_calls", &st.hide_calls)
@@ -215,7 +220,7 @@ impl SplashBackend for MemorySplash {
 
     #[inline]
     fn state(&self) -> Result<SplashState, NvModStatus> {
-        Ok(decode_state(self.state.load(Ordering::Acquire)))
+        Ok(self.current_state())
     }
 
     #[inline]

@@ -7,14 +7,14 @@ use nativeview_abi::Key64;
 
 use crate::keyframes::{
     bits_of, channels_of, evaluate_animation, AnimationPlayState, AnimationSpecView, AnimationsView,
-    KeyframeChannel, ReducedMotionBehavior, TranslateUnit,
+    MotionChannel, ReducedMotionBehavior, TranslateUnit,
 };
 use crate::spring::MotionPreference;
 
 use super::channel::next_track_generation;
 use super::node::{ChannelMask, ChannelValues};
 
-const ALL_BITS: u16 = KeyframeChannel::ALL_BITS;
+const ALL_BITS: u16 = MotionChannel::ALL_BITS;
 
 /// One animation's clock. `f64` seconds keep sub-frame precision for infinite animations.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,7 +59,7 @@ fn effect_of(spec: AnimationSpecView<'_>, elapsed_s: f64, pref: MotionPreference
                 return Effect { progress, filter: ALL_BITS, running: false };
             }
             ReducedMotionBehavior::Pause => (elapsed_s, ALL_BITS, false),
-            ReducedMotionBehavior::FadeOnly => (elapsed_s, KeyframeChannel::Opacity.bit(), true),
+            ReducedMotionBehavior::FadeOnly => (elapsed_s, MotionChannel::Opacity.bit(), true),
             ReducedMotionBehavior::Keep => (elapsed_s, ALL_BITS, true),
         }
     } else {
@@ -223,7 +223,7 @@ impl KeyframePlayer {
                     let bits = spec.channel_mask() & e.filter;
                     visible = visible.union(channels_of(bits));
                     percent |= spec.translate_unit() == TranslateUnit::Percent
-                        && bits & (KeyframeChannel::TranslateX.bit() | KeyframeChannel::TranslateY.bit()) != 0;
+                        && bits & (MotionChannel::TranslateX.bit() | MotionChannel::TranslateY.bit()) != 0;
                 }
             }
         }

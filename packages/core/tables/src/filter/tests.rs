@@ -118,12 +118,12 @@ fn identities_lower_to_nothing() {
     assert!(shadow.lower().is_empty());
     assert!(FilterList::NONE.lower().is_empty());
     for k in 1..=14 {
-        let kind = FilterKind::from_tag(k).unwrap();
+        let kind = FilterKind::try_from_u32(k).unwrap();
         assert!(FilterList::from_slice(&[kind.identity()]).lower().is_empty(), "{kind:?}");
         assert_eq!(kind.identity().kind(), kind);
     }
-    assert_eq!(FilterKind::from_tag(0), None);
-    assert_eq!(FilterKind::from_tag(15), None);
+    assert_eq!(FilterKind::try_from_u32(0), None);
+    assert_eq!(FilterKind::try_from_u32(15), None);
 }
 
 #[test]

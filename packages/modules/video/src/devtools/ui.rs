@@ -13,11 +13,11 @@ use nativeview_view::devtools::PluginUiContext;
 use nativeview_view::{AnyView, IntoAnyView, Match, Node, Text};
 
 use super::recorder::{
-    playback_state_str, sampling_str, VideoDevToolsRecorder, VideoLogEntry, VideoLogKind,
+    playback_state_str, sampling_str, VideoDevToolsRecorder, VideoLogEntry,
     VideoPlayerInspectEntry,
 };
 use super::LiveVideoCache;
-use crate::VideoPlaybackState;
+use crate::{VideoEventKind, VideoPlaybackState};
 
 pub(super) fn build_tab_view(
     ctx: PluginUiContext,
@@ -343,9 +343,9 @@ fn render_player_card(pl: &VideoPlayerInspectEntry, selected: bool, p: DtPalette
 
 fn render_log_row(entry: VideoLogEntry, p: DtPalette) -> AnyView {
     let (fg, bg) = match entry.kind {
-        VideoLogKind::Error => (p.error, p.error_bg),
-        VideoLogKind::Ready => (p.success, p.success_bg),
-        VideoLogKind::StateChanged | VideoLogKind::Progress | VideoLogKind::Ended => (p.tag, p.bg),
+        VideoEventKind::Error => (p.error, p.error_bg),
+        VideoEventKind::Ready => (p.success, p.success_bg),
+        VideoEventKind::StateChanged | VideoEventKind::Progress | VideoEventKind::Ended => (p.tag, p.bg),
     };
 
     Node::new()
@@ -358,7 +358,7 @@ fn render_log_row(entry: VideoLogEntry, p: DtPalette) -> AnyView {
                 .padding_xy(6.0, 4.0)
                 .border_radius(4.0)
                 .border_width(1.0)
-                .border_color(if entry.kind == VideoLogKind::Error {
+                .border_color(if entry.kind == VideoEventKind::Error {
                     p.error
                 } else {
                     p.border

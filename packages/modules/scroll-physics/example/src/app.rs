@@ -16,7 +16,7 @@ use nativeview_ui::{
 use nativeview_view::{AnyView, ModifierList, ScrollProps, View, component, table_effect, view};
 
 use crate::state::{
-    DETENT_STOPS, MAX_OFFSET, ProfilePreset, ROW_COUNT, ROW_HEIGHT, SimAction, SimulationSnapshot,
+    DETENT_STOPS, MAX_OFFSET, ProfilePreset, ProfileShowcase, ROW_COUNT, ROW_HEIGHT, SimAction, SimulationSnapshot,
     SnapPreset, TRAJECTORY_BARS, VIEWPORT_HEIGHT, active_row_index, format_profile_telemetry,
     simulate_physics,
 };
@@ -37,7 +37,7 @@ fn sync_scroll_physics_table(
     profile: ProfilePreset,
     snap: SnapPreset,
 ) {
-    let p = profile.profile();
+    let p = profile;
     tx.edit::<ScrollPhysics>(node)
         .boundary(profile.boundary_mode())
         .snap_mode(snap.table_snap_mode())
@@ -412,7 +412,7 @@ pub fn ShowcaseApp() -> impl View {
                         Text(
                             move || {
                                 let (p, s) = (profile.get(), snap.get());
-                                format!("boundary={:?} · snap={:?} · decel={:.3}", p.boundary_mode(), s.table_snap_mode(), p.profile().deceleration_per_ms())
+                                format!("boundary={:?} · snap={:?} · decel={:.3}", p.boundary_mode(), s.table_snap_mode(), p.deceleration_per_ms())
                             },
                             test_id: "override-meta",
                             style: move || TypedStyle::new().font_size(11.0).color(use_theme().text.secondary),

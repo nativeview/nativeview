@@ -53,7 +53,7 @@ fn write_ops_defs(
                 }
             }
             OP_BEGIN_LINEAR_GRADIENT => {
-                let spread = SpreadMethod::from_u32(words[p + 1]).unwrap_or(SpreadMethod::Pad);
+                let spread = SpreadMethod::from_u32(words[p + 1]);
                 let tr = Affine2D::new(f(6), f(7), f(8), f(9), f(10), f(11));
                 write_linear_grad_open(
                     id_prefix,
@@ -70,7 +70,7 @@ fn write_ops_defs(
                 open_grad_tag = Some("</linearGradient>");
             }
             OP_BEGIN_RADIAL_GRADIENT => {
-                let spread = SpreadMethod::from_u32(words[p + 1]).unwrap_or(SpreadMethod::Pad);
+                let spread = SpreadMethod::from_u32(words[p + 1]);
                 let tr = Affine2D::new(f(8), f(9), f(10), f(11), f(12), f(13));
                 write_radial_grad_open(
                     id_prefix,

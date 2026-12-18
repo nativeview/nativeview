@@ -209,7 +209,7 @@ fn transform_group_keeps_unset_axes_and_resolves_percent_translation() {
     let mid = evaluate_animation(spec, 0.5, base, [200.0, 80.0], u16::MAX).0.transform;
     assert!(near(mid.translate_y, 0.0));
 
-    let filtered = evaluate_animation(spec, 0.0, base, [200.0, 80.0], KeyframeChannel::Opacity.bit());
+    let filtered = evaluate_animation(spec, 0.0, base, [200.0, 80.0], MotionChannel::Opacity.bit());
     assert_eq!(filtered, (base, ChannelMask::NONE), "filtered-out groups are untouched");
 }
 

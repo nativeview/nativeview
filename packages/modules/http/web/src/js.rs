@@ -8,7 +8,7 @@ use std::rc::Rc;
 use js_sys::{Array, Function, Reflect, Uint8Array};
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    DEFAULT_TIMEOUT_MS, HttpDoneFn, HttpHeader, HttpMethod, HttpRequest, HttpResponse,
+    DEFAULT_TIMEOUT_MS, HttpDoneFn, HttpHeader, HttpRequest, HttpResponse,
     MAX_RESPONSE_BYTES,
 };
 use wasm_bindgen::JsCast;
@@ -173,14 +173,7 @@ impl FetchDriver for BrowserFetchDriver {
         } else {
             req.max_response_bytes.min(MAX_RESPONSE_BYTES)
         };
-        let method = match req.method {
-            HttpMethod::Get => "GET",
-            HttpMethod::Post => "POST",
-            HttpMethod::Put => "PUT",
-            HttpMethod::Patch => "PATCH",
-            HttpMethod::Delete => "DELETE",
-            HttpMethod::Head => "HEAD",
-        };
+        let method = req.method.as_str();
 
         let done = Rc::new(Cell::new(false));
         let done_cb = Rc::clone(&done);

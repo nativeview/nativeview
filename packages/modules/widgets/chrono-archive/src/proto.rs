@@ -4,25 +4,12 @@ use crate::error::ChronoError;
 
 /// Protobuf wire types used in `SwiftUICore` `ProtobufMessage` streams.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum WireType {
     Varint = 0,
     Fixed64 = 1,
     LengthDelimited = 2,
     Fixed32 = 5,
-}
-
-impl WireType {
-    /// Decodes a 3-bit wire type tag.
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Varint),
-            1 => Some(Self::Fixed64),
-            2 => Some(Self::LengthDelimited),
-            5 => Some(Self::Fixed32),
-            _ => None,
-        }
-    }
 }
 
 /// Zero-dependency Protobuf wire encoder writing into an owned byte buffer.
@@ -240,7 +227,7 @@ impl<'a> ProtoReader<'a> {
         if field == 0 {
             return Err(ChronoError::InvalidProtobuf("field number 0"));
         }
-        let wt = WireType::from_u8((key & 7) as u8)
+        let wt = WireType::try_from_u8((key & 7) as u8)
             .ok_or(ChronoError::InvalidProtobuf("unsupported wire type"))?;
         match wt {
             WireType::Varint => Ok(Some(ProtoField::Varint { field, value: self.read_varint()? })),

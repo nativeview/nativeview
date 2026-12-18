@@ -53,8 +53,9 @@ pub const fn interval_us_from_millihertz(millihertz: u32) -> u32 {
 ///
 /// Maps directly onto Apple `CAFrameRateRange` (`CADisplayLink.preferredFrameRateRange`),
 /// Android `View.setRequestedFrameRate` / `Surface.setFrameRate`, and desktop VRR pacers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]
+#[repr_enum(fallback = Idle)]
 pub enum FrameRateHint {
     /// No continuous animation is active; pacer pauses (0% idle CPU / battery).
     #[default]
@@ -337,13 +338,7 @@ impl ManualVsyncHandle {
     /// Returns the most recent [`FrameRateHint`] passed to [`VsyncPacer::set_frame_rate_hint`].
     #[inline]
     pub fn frame_rate_hint(&self) -> FrameRateHint {
-        match self.state.frame_rate_hint.load(Ordering::Acquire) {
-            1 => FrameRateHint::Low,
-            2 => FrameRateHint::Default,
-            3 => FrameRateHint::High,
-            4 => FrameRateHint::Ultra,
-            _ => FrameRateHint::Idle,
-        }
+        FrameRateHint::from_u8(self.state.frame_rate_hint.load(Ordering::Acquire))
     }
 
     /// Returns `(actual_ns, target_ns)` from the most recent
@@ -407,7 +402,7 @@ impl ManualVsyncPacer {
             ticks_triggered: AtomicU64::new(0),
             ticks_received: AtomicU64::new(0),
             nominal_interval_us: AtomicU32::new(0),
-            frame_rate_hint: AtomicU8::new(FrameRateHint::Idle as u8),
+            frame_rate_hint: AtomicU8::new(FrameRateHint::Idle.as_u8()),
             last_work_duration_ns: AtomicU64::new(0),
             last_target_duration_ns: AtomicU64::new(0),
             work_duration_reports: AtomicU64::new(0),
@@ -458,7 +453,7 @@ impl VsyncPacer for ManualVsyncPacer {
 
     #[inline]
     fn set_frame_rate_hint(&mut self, hint: FrameRateHint) {
-        self.state.frame_rate_hint.store(hint as u8, Ordering::Release);
+        self.state.frame_rate_hint.store(hint.as_u8(), Ordering::Release);
     }
 
     #[inline]

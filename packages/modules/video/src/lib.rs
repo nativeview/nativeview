@@ -103,7 +103,7 @@ pub use table::{ImageSampling, VideoPlayer, VideoResizeMode};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     register_video_devtools_plugin, video_devtools_plugin, VideoDevToolsPlugin,
-    VideoDevToolsRecorder, VideoLogEntry, VideoLogKind, VideoPlayerInspectEntry,
+    VideoDevToolsRecorder, VideoLogEntry, VideoPlayerInspectEntry,
     VideoSessionTelemetry, DEFAULT_VIDEO_LOG_CAPACITY, VIDEO_DEVTOOLS_PLUGIN_ID,
 };
 

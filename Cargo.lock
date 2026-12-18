@@ -6611,6 +6611,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-abi-macros",
  "nativeview-engine",
  "nativeview-reactive",
  "nativeview-store",
@@ -7186,6 +7187,7 @@ name = "nativeview-physics"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi-macros",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

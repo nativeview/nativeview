@@ -3,7 +3,7 @@
 
 use nativeview_abi::NvScrollContainer;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Overflow, Scroll, ScrollAxes, Visual};
+use nativeview_tables::tables::{Overflow, Scroll, Visual};
 use nativeview_tables::transform::Transform2D;
 
 use crate::spring::MotionPreference;
@@ -342,12 +342,7 @@ pub fn compute_scroll_container_content_extent_rtl(
                 )
             })
         },
-        |s| match s.axes() {
-            ScrollAxes::Vertical => (false, true),
-            ScrollAxes::Horizontal => (true, false),
-            ScrollAxes::Both => (true, true),
-            ScrollAxes::None => (false, false),
-        },
+        |s| s.axes().allow(),
     );
     (
         if allow_x { max_w } else { scroller_rect.width.max(0.0) },

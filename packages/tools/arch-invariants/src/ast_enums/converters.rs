@@ -372,8 +372,11 @@ fn check_converter_fn(
         || name.starts_with("map_")
         || name.starts_with("convert_");
 
+    // `-> Self` only names an enum converter when `Self` is an internal enum: a struct's
+    // `from_u32` (`ColorRgba`, packed word newtypes) unpacks bits, it decodes no discriminant.
+    let self_is_internal_enum = self_ty.is_some_and(|st| internal_enums.contains(st));
     let is_redundant_disc = !takes_self
-        && ((single_disc && type_mentions_self(ok_ret) && is_self_disc_name)
+        && ((single_disc && self_is_internal_enum && type_mentions_self(ok_ret) && is_self_disc_name)
             || (!ret_enums.is_empty() && any_disc && is_named_converter)
             || (!ret_enums.is_empty() && single_disc && body_has_compact_int_match(block, 3)));
 
@@ -453,12 +456,20 @@ fn body_has_enum_match(
     }
     impl<'ast> Visit<'ast> for Scan<'_> {
         fn visit_expr_match(&mut self, m: &'ast syn::ExprMatch) {
+            // Only one-variant arms that build a variant count: a converter maps variant to
+            // variant, while an or-pattern arm (`A | B => Group`) classifies many variants into
+            // one and a value arm (`A => tw!(..)`) computes data.
             let mut enum_arm_count = 0usize;
             let mut overflowed = false;
             for arm in &m.arms {
                 match extract_arm_patterns_checked(&arm.pat, self.scope, self.self_ty) {
                     PatternExpansion::Ok(pats) => {
-                        enum_arm_count += pats.into_iter().filter(|p| p.is_enum_variant).count();
+                        if let [p] = pats.as_slice()
+                            && p.is_enum_variant
+                            && builds_variant(&arm.body)
+                        {
+                            enum_arm_count += 1;
+                        }
                     }
                     PatternExpansion::Overflow => {
                         overflowed = true;
@@ -482,6 +493,31 @@ fn body_has_enum_match(
     };
     s.visit_block(block);
     s.found
+}
+
+/// Whether `expr` constructs an enum variant (`E::V`, `E::V(..)`, `E::V { .. }`, `Self::V`),
+/// optionally wrapped in `Some` / `Ok` or a one-expression block.
+fn builds_variant(expr: &syn::Expr) -> bool {
+    let is_variant_path = |path: &syn::Path| path.segments.len() >= 2;
+    match expr {
+        syn::Expr::Path(p) => is_variant_path(&p.path),
+        syn::Expr::Struct(s) => is_variant_path(&s.path),
+        syn::Expr::Call(c) => match &*c.func {
+            syn::Expr::Path(f) if is_variant_path(&f.path) => true,
+            syn::Expr::Path(f)
+                if f.path.is_ident("Some") || f.path.is_ident("Ok") =>
+            {
+                c.args.len() == 1 && builds_variant(&c.args[0])
+            }
+            _ => false,
+        },
+        syn::Expr::Block(b) => match b.block.stmts.as_slice() {
+            [syn::Stmt::Expr(e, None)] => builds_variant(e),
+            _ => false,
+        },
+        syn::Expr::Paren(p) => builds_variant(&p.expr),
+        _ => false,
+    }
 }
 
 fn is_discriminant_type(ty: &Type) -> bool {

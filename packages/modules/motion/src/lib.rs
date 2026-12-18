@@ -130,7 +130,7 @@ pub use style_ext::{
 pub use keyframes::{
     evaluate_animation, AnimationDirection, AnimationFillMode, AnimationPlayState, AnimationSpec,
     AnimationSpecView, AnimationTiming, Animations, AnimationsIter, AnimationsView, IterationCount,
-    KeyframeChannel, KeyframeStep, ReducedMotionBehavior, TranslateUnit, TRANSFORM_CHANNEL_BITS,
+    MotionChannel, KeyframeStep, ReducedMotionBehavior, TranslateUnit, TRANSFORM_CHANNEL_BITS,
 };
 pub use pose::{MotionPose, StartingPose, StartingPoseView};
 pub use presence::{

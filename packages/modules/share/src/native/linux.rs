@@ -3,7 +3,6 @@ use std::ffi::c_void;
 use nativeview_abi::NvModStatus;
 
 use super::async_ffi::{AsyncShareTracker, RawSharePayload, ShareCallback, ShareDoneCb};
-use super::map_status;
 use crate::spec::SharePayload;
 
 #[repr(C)]
@@ -64,7 +63,7 @@ impl OsHost {
         if rc == 0 {
             Ok(can != 0)
         } else {
-            Err(map_status(rc))
+            Err(NvModStatus::from_i32(rc))
         }
     }
 

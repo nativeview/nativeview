@@ -7,6 +7,7 @@ use nativeview_codec::{
     FloatConstraint,
 };
 
+use crate::gradient::SpreadMethod;
 use crate::MAX_SVG_OPS;
 
 pub(crate) const OP_MOVE_TO: u32 = 1;
@@ -41,11 +42,11 @@ pub const GRADIENT_SLOT_FILL: u32 = 0;
 pub const GRADIENT_SLOT_STROKE: u32 = 1;
 
 /// Gradient spread method discriminant: clamp edge stop colors (`pad`).
-pub const SPREAD_PAD: u32 = 0;
+pub const SPREAD_PAD: u32 = SpreadMethod::Pad.as_u32();
 /// Gradient spread method discriminant: mirror gradient alternately (`reflect`).
-pub const SPREAD_REFLECT: u32 = 1;
+pub const SPREAD_REFLECT: u32 = SpreadMethod::Reflect.as_u32();
 /// Gradient spread method discriminant: tile gradient periodically (`repeat`).
-pub const SPREAD_REPEAT: u32 = 2;
+pub const SPREAD_REPEAT: u32 = SpreadMethod::Repeat.as_u32();
 
 /// `PaintPath.flags`: fill the accumulated path with `fill`.
 pub const PAINT_FILL: u32 = 1 << 0;

@@ -26,7 +26,7 @@ use crate::{VideoPlaybackState, VideoPlayer};
 
 use recorder::{playback_state_str, sampling_str};
 pub use recorder::{
-    VideoDevToolsRecorder, VideoLogEntry, VideoLogKind, VideoPlayerInspectEntry,
+    VideoDevToolsRecorder, VideoLogEntry, VideoPlayerInspectEntry,
     VideoSessionTelemetry, DEFAULT_VIDEO_LOG_CAPACITY,
 };
 

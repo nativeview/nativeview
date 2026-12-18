@@ -31,7 +31,7 @@ pub fn rubber_band_inverse(visual: f32, viewport: f32) -> f32 {
 /// assert_eq!(ScrollPhysicsProfile::Windows.px_per_line(), 48.0);
 /// ```
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_store::ReprEnum)]
 pub enum ScrollPhysicsProfile {
     /// macOS / iOS (`UIScrollView` / `NSScrollView` deceleration, rubber-band on by default).
     Apple = 0,

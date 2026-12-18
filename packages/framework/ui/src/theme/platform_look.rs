@@ -28,7 +28,8 @@ use super::tokens::{Elevation, Motion, Radius, Spacing, Surface};
 /// assert!(fluent.radius.lg < Theme::DARK.with_platform_look(PlatformLook::Apple).radius.lg);
 /// ```
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[repr_enum(fallback = Auto)]
 pub enum PlatformLook {
     /// The brand's own Native View tokens.
     #[default]
@@ -205,16 +206,6 @@ const TERMINAL: LookSpec = LookSpec {
 };
 
 impl PlatformLook {
-    /// Every look in declaration order.
-    pub const ALL: [Self; 6] = [
-        Self::Auto,
-        Self::Apple,
-        Self::Material,
-        Self::Fluent,
-        Self::Adwaita,
-        Self::Terminal,
-    ];
-
     /// Control label (`Auto` / `Apple` / `Material` / `Fluent` / `Adwaita` / `Terminal`).
     pub const fn label(self) -> &'static str {
         match self {
@@ -242,18 +233,6 @@ impl PlatformLook {
     /// Inverse of [`Self::as_str`].
     pub fn parse(token: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|look| look.as_str() == token)
-    }
-
-    /// Decodes a `repr(u8)` discriminant, falling back to [`Self::Auto`].
-    pub const fn from_u8(raw: u8) -> Self {
-        match raw {
-            1 => Self::Apple,
-            2 => Self::Material,
-            3 => Self::Fluent,
-            4 => Self::Adwaita,
-            5 => Self::Terminal,
-            _ => Self::Auto,
-        }
     }
 
     pub(super) const fn spacing_override(self) -> Option<Spacing> {

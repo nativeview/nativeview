@@ -192,7 +192,7 @@ impl Iterator for SvgOpIter<'_> {
             }
             OP_BEGIN_LINEAR_GRADIENT => SvgStreamOp::BeginLinearGradient {
                 slot: a[0],
-                spread: SpreadMethod::from_u32(a[1]).unwrap_or(SpreadMethod::Pad),
+                spread: SpreadMethod::from_u32(a[1]),
                 x1: f(2),
                 y1: f(3),
                 x2: f(4),
@@ -201,7 +201,7 @@ impl Iterator for SvgOpIter<'_> {
             },
             OP_BEGIN_RADIAL_GRADIENT => SvgStreamOp::BeginRadialGradient {
                 slot: a[0],
-                spread: SpreadMethod::from_u32(a[1]).unwrap_or(SpreadMethod::Pad),
+                spread: SpreadMethod::from_u32(a[1]),
                 cx: f(2),
                 cy: f(3),
                 r: f(4),

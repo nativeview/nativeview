@@ -5,7 +5,7 @@
 use nativeview_blur::{BlurMaterial, BlurSurface};
 use nativeview_linking::Link;
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes, FilterListView};
-use nativeview_tables::tables::{Overflow, Transform, Visual};
+use nativeview_tables::tables::{Transform, Visual};
 use nativeview_widgets::tables::{
     WidgetAction, WidgetStyle, WIDGET_STYLE_ACCENTABLE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
@@ -138,13 +138,8 @@ impl ChronoArchiveCompiler<'_> {
             let clip_explicit = scene
                 .read_resource_words(v, Visual::CLIP_PATH)
                 .and_then(|cw| decode_box_shape_words(&cw, w, h));
-            let clip_overflow = matches!(
-                Visual::OVERFLOW_X.get(v),
-                Overflow::Hidden | Overflow::Clip | Overflow::Scroll | Overflow::Auto
-            ) || matches!(
-                Visual::OVERFLOW_Y.get(v),
-                Overflow::Hidden | Overflow::Clip | Overflow::Scroll | Overflow::Auto
-            );
+            let clip_overflow =
+                Visual::OVERFLOW_X.get(v).clips() || Visual::OVERFLOW_Y.get(v).clips();
             if let Some(cp) = clip_explicit {
                 node_items = vec![DlItem::effect(
                     self.alloc_id(),

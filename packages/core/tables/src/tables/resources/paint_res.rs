@@ -380,7 +380,7 @@ impl FlatResource for BackgroundFillRes {
                 let g = f32::from_bits(words[3]);
                 let b = f32::from_bits(words[4]);
                 let a = f32::from_bits(words[5]);
-                ColorSpace::from_u8(words[1] as u8).is_some()
+                ColorSpace::try_from_u8(words[1] as u8).is_some()
                     && words[2..6].iter().all(|&w| w != neg_zero)
                     && r.is_finite()
                     && g.is_finite()
@@ -417,7 +417,7 @@ impl FlatResource for BackgroundFillRes {
                 space: slice
                     .get(1)
                     .and_then(|&w| u8::try_from(w).ok())
-                    .and_then(ColorSpace::from_u8)
+                    .and_then(ColorSpace::try_from_u8)
                     .unwrap_or(ColorSpace::Srgb),
             }),
             _ => BackgroundFillView::Solid(ColorRgba::TRANSPARENT),

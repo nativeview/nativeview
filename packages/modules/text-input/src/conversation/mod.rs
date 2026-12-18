@@ -92,33 +92,25 @@ const KNOWN_FLAGS_MASK: u32 =
     TEXT_INPUT_CONVERSATION_FLAG_IS_JUNK | TEXT_INPUT_CONVERSATION_FLAG_RESPONSE_HAS_CUSTOM_SIGNATURE;
 
 /// Conversation transport kind (`Message` vs `Mail`).
+///
+/// The discriminants are the cross-language policy constants
+/// `TEXT_INPUT_CONVERSATION_KIND_{MESSAGE,MAIL}` (locked below); unknown wire values decode as
+/// [`Self::Message`] through `from_u32`.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[repr_enum(fallback = Message)]
 pub enum ConversationKind {
     /// Instant-messaging / SMS / chat thread (`UIMessageConversationContext`).
     #[default]
-    Message = TEXT_INPUT_CONVERSATION_KIND_MESSAGE,
+    Message = 0,
     /// Email thread (`UIMailConversationContext`).
-    Mail = TEXT_INPUT_CONVERSATION_KIND_MAIL,
+    Mail = 1,
 }
 
-impl ConversationKind {
-    /// Converts a raw wire discriminant into a [`ConversationKind`].
-    #[inline]
-    pub const fn from_u32(raw: u32) -> Option<Self> {
-        match raw {
-            TEXT_INPUT_CONVERSATION_KIND_MESSAGE => Some(Self::Message),
-            TEXT_INPUT_CONVERSATION_KIND_MAIL => Some(Self::Mail),
-            _ => None,
-        }
-    }
-
-    /// Raw wire discriminant.
-    #[inline]
-    pub const fn as_u32(self) -> u32 {
-        self as u32
-    }
-}
+const _: () = {
+    assert!(ConversationKind::Message.as_u32() == TEXT_INPUT_CONVERSATION_KIND_MESSAGE);
+    assert!(ConversationKind::Mail.as_u32() == TEXT_INPUT_CONVERSATION_KIND_MAIL);
+};
 
 /// Bitflags describing conversation metadata.
 #[repr(transparent)]
@@ -505,7 +497,7 @@ impl FlatResource for ConversationContext {
         {
             return false;
         }
-        if ConversationKind::from_u32(words[2]).is_none()
+        if ConversationKind::try_from_u32(words[2]).is_none()
             || ConversationFlags::from_bits(words[3]).is_none()
         {
             return false;

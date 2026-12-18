@@ -251,15 +251,7 @@ pub fn plural_category(
     let tag = locale.canonical_tag();
     let is_ordinal = matches!(kind, PluralKind::Ordinal);
     let frac_digits = i32::try_from(operands.v.min(20)).unwrap_or(20);
-    match nv_intl_plural(&tag, is_ordinal, operands.n, frac_digits) {
-        0 => Some(PluralCategory::Zero),
-        1 => Some(PluralCategory::One),
-        2 => Some(PluralCategory::Two),
-        3 => Some(PluralCategory::Few),
-        4 => Some(PluralCategory::Many),
-        5 => Some(PluralCategory::Other),
-        _ => None,
-    }
+    PluralCategory::try_from_u8(nv_intl_plural(&tag, is_ordinal, operands.n, frac_digits))
 }
 
 pub fn format_number(locale: &LocaleId, value: f64, opts: NumberFormatOptions) -> Option<String> {
@@ -304,20 +296,13 @@ pub fn format_currency(locale: &LocaleId, amount: f64, currency: &str) -> Option
 
 pub fn format_date(locale: &LocaleId, date: CalendarDate, style: DateStyle) -> Option<String> {
     let tag = locale.canonical_tag();
-    let style_code = match style {
-        DateStyle::Short => 0,
-        DateStyle::Medium => 1,
-        DateStyle::Long => 2,
-    };
+    let style_code = style.as_u8();
     nv_intl_format_date(&tag, date.year, date.month, date.day, style_code)
 }
 
 pub fn format_time(locale: &LocaleId, time: CalendarTime, style: TimeStyle) -> Option<String> {
     let tag = locale.canonical_tag();
-    let style_code = match style {
-        TimeStyle::Short => 0,
-        TimeStyle::Medium => 1,
-    };
+    let style_code = style.as_u8();
     nv_intl_format_time(&tag, time.hour, time.minute, time.second, style_code)
 }
 

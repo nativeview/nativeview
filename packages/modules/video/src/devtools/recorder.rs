@@ -4,24 +4,14 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use crate::{
-    ImageSampling, MemoryVideo, VideoEvent, VideoPlaybackSnapshot, VideoPlaybackState,
+    ImageSampling, MemoryVideo, VideoEvent, VideoEventKind, VideoPlaybackSnapshot, VideoPlaybackState,
     VideoResizeMode,
 };
 
 /// Default bounded ring-buffer capacity for recorded video playback events.
 pub const DEFAULT_VIDEO_LOG_CAPACITY: usize = 256;
 
-/// Kind of recorded video playback event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoLogKind {
-    Ready,
-    StateChanged,
-    Progress,
-    Ended,
-    Error,
-}
-
-impl VideoLogKind {
+impl VideoEventKind {
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -50,7 +40,7 @@ impl VideoLogKind {
 pub struct VideoLogEntry {
     pub seq: u64,
     pub session_id: u32,
-    pub kind: VideoLogKind,
+    pub kind: VideoEventKind,
     pub detail: String,
 }
 
@@ -187,7 +177,7 @@ impl VideoDevToolsRecorder {
                 }
                 (
                     *session_id,
-                    VideoLogKind::Ready,
+                    VideoEventKind::Ready,
                     format!("{width}x{height} · duration={duration_ms}ms"),
                 )
             }
@@ -197,7 +187,7 @@ impl VideoDevToolsRecorder {
                 }
                 (
                     *session_id,
-                    VideoLogKind::StateChanged,
+                    VideoEventKind::StateChanged,
                     format!("state={}", playback_state_str(*state)),
                 )
             }
@@ -214,7 +204,7 @@ impl VideoDevToolsRecorder {
                 }
                 (
                     *session_id,
-                    VideoLogKind::Progress,
+                    VideoEventKind::Progress,
                     format!("pos={position_ms}ms / {duration_ms}ms (buf={buffered_ms}ms)"),
                 )
             }
@@ -222,7 +212,7 @@ impl VideoDevToolsRecorder {
                 if let Some(s) = guard.sessions.get_mut(session_id) {
                     s.snapshot.state = VideoPlaybackState::Ended;
                 }
-                (*session_id, VideoLogKind::Ended, "playback ended".to_owned())
+                (*session_id, VideoEventKind::Ended, "playback ended".to_owned())
             }
             VideoEvent::Error {
                 session_id,
@@ -235,7 +225,7 @@ impl VideoDevToolsRecorder {
                 }
                 (
                     *session_id,
-                    VideoLogKind::Error,
+                    VideoEventKind::Error,
                     format!("code={code}: {message}"),
                 )
             }

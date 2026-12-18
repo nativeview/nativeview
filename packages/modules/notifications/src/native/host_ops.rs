@@ -59,25 +59,3 @@ pub(crate) trait PlatformHost {
         None
     }
 }
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
-pub(crate) fn map_status(code: i32) -> NvModStatus {
-    NvModStatus::from_i32(code)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
-pub(crate) fn map_permission(code: u8) -> NotificationPermission {
-    NotificationPermission::from_repr(code).unwrap_or(NotificationPermission::NotDetermined)
-}

@@ -9,7 +9,7 @@ use nativeview_abi::NvModStatus;
 use self::ffi::*;
 use crate::c_abi::NvNotifCPushMessage;
 use self::push::PushRegistrar;
-use super::{NativeNotificationsInner, PlatformHost, map_permission};
+use super::{NativeNotificationsInner, PlatformHost};
 use crate::contract::MAX_NOTIFICATION_PENDING_LIST;
 use crate::spec::{
     NotificationDataEntry, NotificationEventKind, NotificationEventRecord, NotificationPermission,
@@ -212,7 +212,7 @@ impl OsHost {
         let mut perm: u8 = 0;
         // SAFETY: `perm` is valid for the call.
         status(unsafe { nv_notifications_win_rs_check_permission(self.handle.raw()?, &mut perm) })?;
-        Ok(map_permission(perm))
+        Ok(NotificationPermission::from_repr(perm).unwrap_or(NotificationPermission::NotDetermined))
     }
 
     pub fn request_permission(

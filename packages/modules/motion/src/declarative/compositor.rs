@@ -24,7 +24,7 @@ use nativeview_physics::EasingCurve;
 use nativeview_tables::transform::Transform2D;
 
 use crate::engine::{Channel, ChannelAnim, ChannelMask, ChannelValue, ChannelValues, KeyframeTrackView};
-use crate::keyframes::{AnimationSpecView, IterationCount, KeyframeChannel, TranslateUnit};
+use crate::keyframes::{AnimationSpecView, IterationCount, MotionChannel, TranslateUnit};
 
 use super::state::NodeMotionState;
 use super::DeclarativeMotionTickHook;
@@ -47,49 +47,49 @@ pub(super) fn easing_to_abi(easing: EasingCurve) -> Option<(u8, [f32; 4])> {
 }
 
 #[inline]
-const fn keyframe_channel_cap(ch: KeyframeChannel) -> u32 {
+const fn keyframe_channel_cap(ch: MotionChannel) -> u32 {
     match ch {
-        KeyframeChannel::TranslateX
-        | KeyframeChannel::TranslateY
-        | KeyframeChannel::ScaleX
-        | KeyframeChannel::ScaleY
-        | KeyframeChannel::RotateDeg => NV_COMP_ANIM_CAP_KEYFRAMES_TRANSFORM,
-        KeyframeChannel::Opacity => NV_COMP_ANIM_CAP_KEYFRAMES_OPACITY,
-        KeyframeChannel::Background | KeyframeChannel::BorderColor => NV_COMP_ANIM_CAP_KEYFRAMES_COLOR,
-        KeyframeChannel::BorderRadius => NV_COMP_ANIM_CAP_KEYFRAMES_BORDER_RADIUS,
-        KeyframeChannel::TextColor => 0,
+        MotionChannel::TranslateX
+        | MotionChannel::TranslateY
+        | MotionChannel::ScaleX
+        | MotionChannel::ScaleY
+        | MotionChannel::RotateDeg => NV_COMP_ANIM_CAP_KEYFRAMES_TRANSFORM,
+        MotionChannel::Opacity => NV_COMP_ANIM_CAP_KEYFRAMES_OPACITY,
+        MotionChannel::Background | MotionChannel::BorderColor => NV_COMP_ANIM_CAP_KEYFRAMES_COLOR,
+        MotionChannel::BorderRadius => NV_COMP_ANIM_CAP_KEYFRAMES_BORDER_RADIUS,
+        MotionChannel::TextColor => 0,
     }
 }
 
 #[inline]
-const fn keyframe_channel_prop(ch: KeyframeChannel) -> Option<u8> {
+const fn keyframe_channel_prop(ch: MotionChannel) -> Option<u8> {
     match ch {
-        KeyframeChannel::TranslateX => Some(NV_COMP_ANIM_PROP_TRANSLATE_X),
-        KeyframeChannel::TranslateY => Some(NV_COMP_ANIM_PROP_TRANSLATE_Y),
-        KeyframeChannel::ScaleX => Some(NV_COMP_ANIM_PROP_SCALE_X),
-        KeyframeChannel::ScaleY => Some(NV_COMP_ANIM_PROP_SCALE_Y),
-        KeyframeChannel::RotateDeg => Some(NV_COMP_ANIM_PROP_ROTATE_DEG),
-        KeyframeChannel::Opacity => Some(NV_COMP_ANIM_PROP_OPACITY),
-        KeyframeChannel::Background => Some(NV_COMP_ANIM_PROP_BACKGROUND),
-        KeyframeChannel::BorderColor => Some(NV_COMP_ANIM_PROP_BORDER_COLOR),
-        KeyframeChannel::BorderRadius => Some(NV_COMP_ANIM_PROP_BORDER_RADIUS),
-        KeyframeChannel::TextColor => None,
+        MotionChannel::TranslateX => Some(NV_COMP_ANIM_PROP_TRANSLATE_X),
+        MotionChannel::TranslateY => Some(NV_COMP_ANIM_PROP_TRANSLATE_Y),
+        MotionChannel::ScaleX => Some(NV_COMP_ANIM_PROP_SCALE_X),
+        MotionChannel::ScaleY => Some(NV_COMP_ANIM_PROP_SCALE_Y),
+        MotionChannel::RotateDeg => Some(NV_COMP_ANIM_PROP_ROTATE_DEG),
+        MotionChannel::Opacity => Some(NV_COMP_ANIM_PROP_OPACITY),
+        MotionChannel::Background => Some(NV_COMP_ANIM_PROP_BACKGROUND),
+        MotionChannel::BorderColor => Some(NV_COMP_ANIM_PROP_BORDER_COLOR),
+        MotionChannel::BorderRadius => Some(NV_COMP_ANIM_PROP_BORDER_RADIUS),
+        MotionChannel::TextColor => None,
     }
 }
 
 #[inline]
-const fn keyframe_channel_engine_channel(ch: KeyframeChannel) -> Channel {
+const fn keyframe_channel_engine_channel(ch: MotionChannel) -> Channel {
     match ch {
-        KeyframeChannel::Opacity => Channel::Opacity,
-        KeyframeChannel::Background => Channel::Background,
-        KeyframeChannel::BorderColor => Channel::BorderColor,
-        KeyframeChannel::TextColor => Channel::TextColor,
-        KeyframeChannel::BorderRadius => Channel::BorderRadius,
-        KeyframeChannel::TranslateX
-        | KeyframeChannel::TranslateY
-        | KeyframeChannel::ScaleX
-        | KeyframeChannel::ScaleY
-        | KeyframeChannel::RotateDeg => Channel::Transform,
+        MotionChannel::Opacity => Channel::Opacity,
+        MotionChannel::Background => Channel::Background,
+        MotionChannel::BorderColor => Channel::BorderColor,
+        MotionChannel::TextColor => Channel::TextColor,
+        MotionChannel::BorderRadius => Channel::BorderRadius,
+        MotionChannel::TranslateX
+        | MotionChannel::TranslateY
+        | MotionChannel::ScaleX
+        | MotionChannel::ScaleY
+        | MotionChannel::RotateDeg => Channel::Transform,
     }
 }
 
@@ -100,7 +100,7 @@ fn is_center_origin(t: Transform2D) -> bool {
 
 fn can_offload_keyframe_channel(
     spec: AnimationSpecView<'_>,
-    ch: KeyframeChannel,
+    ch: MotionChannel,
     caps: u32,
     center_origin: bool,
 ) -> bool {
@@ -108,7 +108,7 @@ fn can_offload_keyframe_channel(
     if cap == 0 || (caps & cap) == 0 || spec.duration_ms().0 == 0 || easing_to_abi(spec.default_easing()).is_none() {
         return false;
     }
-    if matches!(ch, KeyframeChannel::ScaleX | KeyframeChannel::ScaleY | KeyframeChannel::RotateDeg) && !center_origin {
+    if matches!(ch, MotionChannel::ScaleX | MotionChannel::ScaleY | MotionChannel::RotateDeg) && !center_origin {
         return false;
     }
     (0..spec.step_count())
@@ -194,7 +194,7 @@ pub(super) fn offloaded_keyframe_channels(state: &NodeMotionState, caps: u32) ->
             // Static held final pose (e.g. `fill_mode: Forwards` after finish) stays on CPU at 0Hz.
             if track.visible {
                 let bits = track.spec.channel_mask() & track.filter;
-                for ch in KeyframeChannel::ALL {
+                for ch in MotionChannel::ALL {
                     if bits & ch.bit() != 0 {
                         cpu_needed = cpu_needed.with(keyframe_channel_engine_channel(ch));
                     }
@@ -203,7 +203,7 @@ pub(super) fn offloaded_keyframe_channels(state: &NodeMotionState, caps: u32) ->
             return;
         }
         let bits = track.spec.channel_mask() & track.filter;
-        for ch in KeyframeChannel::ALL {
+        for ch in MotionChannel::ALL {
             if bits & ch.bit() == 0 {
                 continue;
             }
@@ -262,7 +262,7 @@ pub(super) fn compute_slot_demand(state: &NodeMotionState, caps: u32) -> TickDem
             return;
         }
         let bits = track.spec.channel_mask() & track.filter;
-        let all_offloaded = KeyframeChannel::ALL.into_iter().all(|ch| {
+        let all_offloaded = MotionChannel::ALL.into_iter().all(|ch| {
             bits & ch.bit() == 0 || offloaded_kf.contains(keyframe_channel_engine_channel(ch))
         });
         if !all_offloaded {
@@ -402,18 +402,18 @@ fn emit_transform_transitions(
 }
 
 #[inline]
-fn underlying_keyframe_value(ch: KeyframeChannel, base: &ChannelValues) -> (f32, u32) {
+fn underlying_keyframe_value(ch: MotionChannel, base: &ChannelValues) -> (f32, u32) {
     match ch {
-        KeyframeChannel::Opacity => (base.opacity.clamp(0.0, 1.0), 0),
-        KeyframeChannel::Background => (0.0, base.background.to_u32()),
-        KeyframeChannel::BorderColor => (0.0, base.border_color.to_u32()),
-        KeyframeChannel::BorderRadius => (base.border_radius.max(0.0), 0),
-        KeyframeChannel::TranslateX => (base.transform.translate_x, 0),
-        KeyframeChannel::TranslateY => (base.transform.translate_y, 0),
-        KeyframeChannel::ScaleX => (base.transform.scale_x, 0),
-        KeyframeChannel::ScaleY => (base.transform.scale_y, 0),
-        KeyframeChannel::RotateDeg => (base.transform.rotate_deg, 0),
-        KeyframeChannel::TextColor => (0.0, base.text_color.to_u32()),
+        MotionChannel::Opacity => (base.opacity.clamp(0.0, 1.0), 0),
+        MotionChannel::Background => (0.0, base.background.to_u32()),
+        MotionChannel::BorderColor => (0.0, base.border_color.to_u32()),
+        MotionChannel::BorderRadius => (base.border_radius.max(0.0), 0),
+        MotionChannel::TranslateX => (base.transform.translate_x, 0),
+        MotionChannel::TranslateY => (base.transform.translate_y, 0),
+        MotionChannel::ScaleX => (base.transform.scale_x, 0),
+        MotionChannel::ScaleY => (base.transform.scale_y, 0),
+        MotionChannel::RotateDeg => (base.transform.rotate_deg, 0),
+        MotionChannel::TextColor => (0.0, base.text_color.to_u32()),
     }
 }
 
@@ -421,7 +421,7 @@ fn underlying_keyframe_value(ch: KeyframeChannel, base: &ChannelValues) -> (f32,
 fn step_keyframe_value(
     spec: AnimationSpecView<'_>,
     step_idx: usize,
-    ch: KeyframeChannel,
+    ch: MotionChannel,
     box_size: [f32; 2],
 ) -> (f32, u32) {
     let raw = spec.step_value(step_idx, ch);
@@ -430,13 +430,13 @@ fn step_keyframe_value(
     }
     let v = f32::from_bits(raw);
     let resolved = match ch {
-        KeyframeChannel::Opacity => v.clamp(0.0, 1.0),
-        KeyframeChannel::BorderRadius => v.max(0.0),
-        KeyframeChannel::TranslateX => match spec.translate_unit() {
+        MotionChannel::Opacity => v.clamp(0.0, 1.0),
+        MotionChannel::BorderRadius => v.max(0.0),
+        MotionChannel::TranslateX => match spec.translate_unit() {
             TranslateUnit::Px => v,
             TranslateUnit::Percent => v / 100.0 * box_size[0],
         },
-        KeyframeChannel::TranslateY => match spec.translate_unit() {
+        MotionChannel::TranslateY => match spec.translate_unit() {
             TranslateUnit::Px => v,
             TranslateUnit::Percent => v / 100.0 * box_size[1],
         },
@@ -489,7 +489,7 @@ fn emit_keyframe_track(
     };
     let play_state = if track.paused { NV_COMP_ANIM_PLAY_PAUSED } else { NV_COMP_ANIM_PLAY_RUNNING };
 
-    for ch in KeyframeChannel::ALL {
+    for ch in MotionChannel::ALL {
         if bits & ch.bit() == 0 || !offloaded_kf.contains(keyframe_channel_engine_channel(ch)) {
             continue;
         }

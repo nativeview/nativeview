@@ -5,7 +5,7 @@ use std::sync::Weak;
 
 use nativeview_abi::NvModStatus;
 
-use super::super::{NativeNotificationsInner, map_status};
+use super::super::NativeNotificationsInner;
 use crate::c_abi::NvNotifCPushMessageCb;
 
 #[repr(C)]
@@ -203,7 +203,7 @@ unsafe extern "C" {
 }
 
 pub(super) fn status(rc: i32) -> Result<(), NvModStatus> {
-    if rc == 0 { Ok(()) } else { Err(map_status(rc)) }
+    if rc == 0 { Ok(()) } else { Err(NvModStatus::from_i32(rc)) }
 }
 
 /// Owns the C host; shared with WNS worker threads so a slow channel request never outlives it.

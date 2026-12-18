@@ -122,7 +122,7 @@ pub struct ReactiveGraphWire {
 }
 
 /// Severity of an automated accessibility audit finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum A11ySeverity {
     /// WCAG conformance violation (e.g. missing accessible name on control, hidden focusable).
@@ -132,16 +132,6 @@ pub enum A11ySeverity {
 }
 
 impl A11ySeverity {
-    /// Converts a raw wire byte to [`A11ySeverity`].
-    #[inline]
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            1 => Some(Self::Error),
-            2 => Some(Self::Warning),
-            _ => None,
-        }
-    }
-
     /// Concise display label (`"ERROR"` or `"WARN"`).
     #[inline]
     pub const fn as_str(self) -> &'static str {

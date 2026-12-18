@@ -24,7 +24,7 @@ use core::fmt::Write as _;
 
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_backend_web::css::layout_ext::{snap_non_neg_px, write_directional_padding_css};
-use nativeview_backend_web::css::{write_font_style_css, write_px, WriteCss};
+use nativeview_backend_web::css::{write_font_style_css, write_px, Keyword, WriteCss};
 use nativeview_backend_web::html::push_text_escaped;
 use nativeview_backend_web::ResolvedNodeStyle;
 use nativeview_store::{Length, NodeStore, ResourceId, Rgba};
@@ -427,14 +427,7 @@ pub fn write_backdrop_node_css(
     }
     if let Some(align) = typo.text_align {
         out.push_str("text-align:");
-        out.push_str(match align {
-            TextAlign::Start => "start",
-            TextAlign::End => "end",
-            TextAlign::Left => "left",
-            TextAlign::Right => "right",
-            TextAlign::Center => "center",
-            TextAlign::Justify => "justify",
-        });
+        out.push_str(align.keyword());
         out.push(';');
     }
 }

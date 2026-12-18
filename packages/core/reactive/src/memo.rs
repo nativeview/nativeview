@@ -19,16 +19,19 @@ use crate::runtime::{
 use crate::signal::ReadSignal;
 
 /// Evaluation state of a Push-Pull [`Memo<T>`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+///
+/// The discriminant is the devtools wire byte ([`crate::ReactiveMemoInfo::state`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, nativeview_abi::ReprEnum)]
+#[repr(u8)]
 pub enum MemoState {
     /// Cached value is up to date with all upstream dependencies.
-    Clean,
+    Clean = 0,
     /// An upstream dependency may have changed; verify before recomputing.
-    Check,
+    Check = 1,
     /// At least one upstream dependency changed; recomputation is required on next read.
-    Dirty,
+    Dirty = 2,
     /// Currently executing its compute closure (used to detect cyclic memo reads).
-    Evaluating,
+    Evaluating = 3,
 }
 
 pub(crate) trait MemoEvaluator: Any {

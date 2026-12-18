@@ -32,7 +32,7 @@ pub const DEFAULT_CONSOLE_CAPACITY: usize = 512;
 
 /// Severity level for a structured [`ConsoleLogEntry`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum ConsoleLogLevel {
     /// Verbose trace diagnostic.
     Trace = 0,
@@ -73,15 +73,18 @@ impl ConsoleLogLevel {
     }
 
     /// Parses a case-insensitive level string (`"all"` maps to [`Self::Trace`]).
+    /// Accepts every [`Self::as_str`] name plus the aliases `all`, `dbg`, `warning(s)` and
+    /// `err(ors)`.
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "all" | "trace" => Some(Self::Trace),
-            "debug" | "dbg" => Some(Self::Debug),
-            "info" => Some(Self::Info),
-            "warn" | "warning" | "warnings" => Some(Self::Warn),
-            "error" | "err" | "errors" => Some(Self::Error),
-            _ => None,
-        }
+        let raw = raw.trim().to_ascii_lowercase();
+        let name = match raw.as_str() {
+            "all" => "trace",
+            "dbg" => "debug",
+            "warning" | "warnings" => "warn",
+            "err" | "errors" => "error",
+            other => other,
+        };
+        Self::ALL.into_iter().find(|level| level.as_str() == name)
     }
 }
 

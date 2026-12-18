@@ -16,7 +16,7 @@ use crate::table::{decode_easing_words, encode_easing_words};
 
 use super::{
     AnimationDirection, AnimationFillMode, AnimationPlayState, AnimationSpec, AnimationTiming,
-    IterationCount, KeyframeChannel, KeyframeStep, ReducedMotionBehavior, TranslateUnit,
+    IterationCount, MotionChannel, KeyframeStep, ReducedMotionBehavior, TranslateUnit,
 };
 
 const MAX_ANIMATIONS: usize = 32;
@@ -26,7 +26,7 @@ const STEP_WORDS: usize = 16;
 const STEP_VALUES: usize = 6;
 /// Largest valid encoding: the count word plus `MAX_ANIMATIONS` full specs.
 const MAX_WORDS: usize = 1 + MAX_ANIMATIONS * (HEADER_WORDS + MAX_STEPS * STEP_WORDS);
-const CHANNEL_MASK: u32 = (1 << KeyframeChannel::ALL.len()) - 1;
+const CHANNEL_MASK: u32 = (1 << MotionChannel::ALL.len()) - 1;
 const STEP_HAS_EASING: u32 = 1 << 15;
 const FLAGS_KNOWN: u32 = 0xFF;
 
@@ -96,7 +96,7 @@ fn validate_spec(h: &[u32], steps: &[u32]) -> bool {
         } else {
             (hdr >> 16) == 0 && s[2..STEP_VALUES].iter().all(|&w| w == 0)
         };
-        let ok_values = KeyframeChannel::ALL.into_iter().all(|ch| {
+        let ok_values = MotionChannel::ALL.into_iter().all(|ch| {
             let w = s[STEP_VALUES + ch as usize];
             if hdr & u32::from(ch.bit()) == 0 {
                 w == 0
@@ -219,7 +219,7 @@ impl<'a> AnimationSpecView<'a> {
 
     /// Encoded value of `ch` at step `i` (meaningful only when `step_mask(i)` has `ch`).
     #[inline]
-    pub fn step_value(self, i: usize, ch: KeyframeChannel) -> u32 {
+    pub fn step_value(self, i: usize, ch: MotionChannel) -> u32 {
         self.step_words(i)[STEP_VALUES + ch as usize]
     }
 
@@ -250,7 +250,7 @@ impl<'a> AnimationSpecView<'a> {
             step.easing = Some(self.step_easing(i));
         }
         let mask = self.step_mask(i);
-        for ch in KeyframeChannel::ALL {
+        for ch in MotionChannel::ALL {
             if mask & ch.bit() != 0 {
                 step.set_word(ch, self.step_value(i, ch));
             }
@@ -401,7 +401,7 @@ impl FlatResource for Animations {
                 };
                 out.extend_from_slice(&[hdr, k.offset.to_bits()]);
                 out.extend_from_slice(&payload);
-                out.extend(KeyframeChannel::ALL.into_iter().map(|ch| k.word(ch).unwrap_or(0)));
+                out.extend(MotionChannel::ALL.into_iter().map(|ch| k.word(ch).unwrap_or(0)));
             }
         }
         if !Self::validate(&out[start..]) {

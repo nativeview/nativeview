@@ -60,13 +60,6 @@ mod host_ops;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple::bridge as apple_push;
 pub(crate) use host_ops::PlatformHost;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-pub(crate) use host_ops::{map_permission, map_status};
 #[cfg(target_os = "windows")]
 pub use windows::WindowsToastConfig;
 

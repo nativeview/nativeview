@@ -43,7 +43,7 @@ impl FilterListRes {
         let start = out.len();
         out.extend_from_slice(&[list.len() as u32, stages.len() as u32, 0]);
         for f in list.as_slice() {
-            out.push(f.kind() as u32);
+            out.push(f.kind().as_u32());
             match *f {
                 Filter::Blur(v)
                 | Filter::Brightness(v)
@@ -105,7 +105,7 @@ impl FilterListRes {
 fn functions_end(words: &[u32], count: usize) -> Option<usize> {
     let mut at = HEADER;
     for _ in 0..count {
-        let kind = FilterKind::from_tag(*words.get(at)?)?;
+        let kind = FilterKind::try_from_u32(*words.get(at)?)?;
         let n = param_words(kind);
         let params = words.get(at + 1..at + 1 + n)?;
         let floats = if kind == FilterKind::DropShadow { &params[..4] } else { params };
@@ -178,7 +178,7 @@ impl<'a> FilterListView<'a> {
         let mut list = FilterList::NONE;
         let mut at = HEADER;
         for _ in 0..w[0] {
-            let Some(kind) = FilterKind::from_tag(w[at]) else { break };
+            let Some(kind) = FilterKind::try_from_u32(w[at]) else { break };
             let v = f(at + 1);
             list.push(match kind {
                 FilterKind::Blur => Filter::Blur(v),

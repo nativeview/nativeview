@@ -39,21 +39,30 @@ pub const TRAJECTORY_BARS: usize = 12;
 const STEP_DT_S: f32 = 1.0 / 60.0;
 const MAX_SIM_STEPS: usize = 240;
 
-/// Selectable platform scroll physics profiles backed by [`ScrollPhysicsProfile`] and
-/// [`PlatformScrollPhysics`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ProfilePreset {
-    Apple,
-    Android,
-    Windows,
-    Linux,
+/// Selectable platform scroll physics profiles: the module's own [`ScrollPhysicsProfile`] with
+/// the showcase's labels and wiring from [`ProfileShowcase`].
+pub use nativeview_scroll_physics::ScrollPhysicsProfile as ProfilePreset;
+
+/// Showcase labels, test ids and engine wiring of a [`ProfilePreset`].
+pub trait ProfileShowcase: Copy {
+    /// Button label.
+    fn label(self) -> &'static str;
+    /// One-line physics summary.
+    fn summary(self) -> &'static str;
+    /// Stable button `test_id`.
+    fn test_id(self) -> &'static str;
+    /// A fresh engine tuned with this profile.
+    fn platform_engine(self) -> PlatformScrollPhysics;
+    /// Boundary behavior the showcase composes for this profile.
+    fn boundary_mode(self) -> ScrollBoundaryMode;
+    /// Wheel smoothing time constant (`0` = instant wheel on Linux).
+    fn wheel_tau_override(self) -> f32;
+    /// Boundary label shown in telemetry.
+    fn boundary_label(self) -> &'static str;
 }
 
-impl ProfilePreset {
-    pub const ALL: [Self; 4] = [Self::Apple, Self::Android, Self::Windows, Self::Linux];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
+impl ProfileShowcase for ProfilePreset {
+    fn label(self) -> &'static str {
         match self {
             Self::Apple => "Apple",
             Self::Android => "Android",
@@ -62,8 +71,7 @@ impl ProfilePreset {
         }
     }
 
-    #[must_use]
-    pub const fn summary(self) -> &'static str {
+    fn summary(self) -> &'static str {
         match self {
             Self::Apple => "rubber-band + exp decay",
             Self::Android => "clamp + spline fling",
@@ -72,8 +80,7 @@ impl ProfilePreset {
         }
     }
 
-    #[must_use]
-    pub const fn test_id(self) -> &'static str {
+    fn test_id(self) -> &'static str {
         match self {
             Self::Apple => "profile-apple",
             Self::Android => "profile-android",
@@ -82,44 +89,25 @@ impl ProfilePreset {
         }
     }
 
-    #[must_use]
-    pub const fn profile(self) -> ScrollPhysicsProfile {
-        match self {
-            Self::Apple => ScrollPhysicsProfile::Apple,
-            Self::Android => ScrollPhysicsProfile::Android,
-            Self::Windows => ScrollPhysicsProfile::Windows,
-            Self::Linux => ScrollPhysicsProfile::Linux,
-        }
+    fn platform_engine(self) -> PlatformScrollPhysics {
+        PlatformScrollPhysics::new(self)
     }
 
-    #[must_use]
-    pub fn platform_engine(self) -> PlatformScrollPhysics {
-        match self {
-            Self::Apple => PlatformScrollPhysics::apple(),
-            Self::Android => PlatformScrollPhysics::android(),
-            Self::Windows => PlatformScrollPhysics::windows(),
-            Self::Linux => PlatformScrollPhysics::linux(),
-        }
-    }
-
-    #[must_use]
-    pub const fn boundary_mode(self) -> ScrollBoundaryMode {
+    fn boundary_mode(self) -> ScrollBoundaryMode {
         match self {
             Self::Apple => ScrollBoundaryMode::Bounce,
             Self::Android | Self::Windows | Self::Linux => ScrollBoundaryMode::Clamp,
         }
     }
 
-    #[must_use]
-    pub const fn wheel_tau_override(self) -> f32 {
+    fn wheel_tau_override(self) -> f32 {
         match self {
             Self::Linux => 0.0,
-            Self::Apple | Self::Android | Self::Windows => self.profile().wheel_smooth_tau(),
+            Self::Apple | Self::Android | Self::Windows => self.wheel_smooth_tau(),
         }
     }
 
-    #[must_use]
-    pub const fn boundary_label(self) -> &'static str {
+    fn boundary_label(self) -> &'static str {
         match self {
             Self::Apple => "RubberBand",
             Self::Android | Self::Windows | Self::Linux => "Clamp",
@@ -336,7 +324,7 @@ fn execute_with_behavior<B: ScrollBehavior>(
     let clamped_start = start_offset.clamp(0.0, MAX_OFFSET);
     scroll.set_raw(scroll_node, 0.0, clamped_start);
 
-    let decay = behavior.decay_spec().unwrap_or_else(|| profile.profile().decay_spec());
+    let decay = behavior.decay_spec().unwrap_or_else(|| profile.decay_spec());
     let px_per_line = behavior.px_per_line();
     let mut engine = PooledScrollPhysics::new(behavior);
     engine.set_synthetic_momentum(true);
@@ -511,7 +499,7 @@ pub fn simulate_physics(
     start_offset: f32,
     action: SimAction,
 ) -> SimulationSnapshot {
-    let p = profile.profile();
+    let p = profile;
     match profile {
         ProfilePreset::Apple => dispatch_snap(
             ComposedScrollBehavior::new()

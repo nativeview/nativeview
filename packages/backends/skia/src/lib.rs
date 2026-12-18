@@ -128,6 +128,7 @@ pub use gpu::{
     GpuSurfaceConfig, GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SwapchainExtent,
 };
 pub use gpu::skia::primitives::rect_is_valid;
+pub use gpu::skia::shapes::continuous_rrect_path;
 pub use gpu::skia::renderer::to_skia_color;
 pub use gpu::{
     CpuSkiaSurface, GpuSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer,

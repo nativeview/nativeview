@@ -10,39 +10,31 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Visual;
 
-/// Preview color-scheme polarity toggled by the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ColorScheme {
-    Light,
-    Dark,
+/// Preview color-scheme polarity toggled by the user: the canonical [`ColorScheme`] with the
+/// showcase's labels from [`SchemeShowcase`].
+pub use nativeview_abi::ColorScheme;
+
+/// Showcase toggle, labels and test ids of a preview [`ColorScheme`].
+pub trait SchemeShowcase: Copy {
+    /// Flips between Light and Dark preview polarity.
+    fn toggle(self) -> Self;
+    /// Human-readable scheme label.
+    fn label(self) -> &'static str;
+    /// Stable `data-testid` for the direct mode button.
+    fn test_id(self) -> &'static str;
 }
 
-impl ColorScheme {
-    /// Flips between Light and Dark preview polarity.
-    #[must_use]
-    pub const fn toggle(self) -> Self {
-        match self {
-            Self::Light => Self::Dark,
-            Self::Dark => Self::Light,
-        }
+impl SchemeShowcase for ColorScheme {
+    fn toggle(self) -> Self {
+        if self.is_dark() { Self::Light } else { Self::Dark }
     }
 
-    /// Human-readable scheme label.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-        }
+    fn label(self) -> &'static str {
+        if self.is_dark() { "Dark" } else { "Light" }
     }
 
-    /// Stable `data-testid` for the direct mode button.
-    #[must_use]
-    pub const fn test_id(self) -> &'static str {
-        match self {
-            Self::Light => "scheme-btn-light",
-            Self::Dark => "scheme-btn-dark",
-        }
+    fn test_id(self) -> &'static str {
+        if self.is_dark() { "scheme-btn-dark" } else { "scheme-btn-light" }
     }
 }
 

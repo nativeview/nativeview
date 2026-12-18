@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use nativeview_abi::NvModStatus;
 
-use super::{decode_callback_result, map_status};
+use super::decode_callback_result;
 use crate::spec::{WebAuthRequest, WebAuthResult};
 
 #[repr(C)]
@@ -160,7 +160,7 @@ impl OsHost {
                     *slot = None;
                 }
             }
-            (state.on_done)(Err(map_status(rc)));
+            (state.on_done)(Err(NvModStatus::from_i32(rc)));
             return None;
         }
         let still_pending = self
@@ -181,7 +181,7 @@ impl OsHost {
         if rc == 0 {
             Ok(())
         } else {
-            Err(map_status(rc))
+            Err(NvModStatus::from_i32(rc))
         }
     }
 

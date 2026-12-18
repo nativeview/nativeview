@@ -7,8 +7,9 @@
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
 use nativeview_image::{ImageFit, ImageSampling};
+use nativeview_image_web::image_fit_css;
 use nativeview_image_showcase::state::{
-    ALL_FITS, ALL_SAMPLINGS, ImagePreset, TintPreset, compare_fit_test_id, fit_css_value,
+    ALL_FITS, ALL_SAMPLINGS, ImagePreset, TintPreset, compare_fit_test_id,
     fit_test_id, format_alt_text, sampling_test_id,
 };
 use nativeview_image_showcase::web::start_image_showcase;
@@ -90,7 +91,7 @@ fn web_image_showcase_mounts_img_data_uris_fits_sampling_and_alt_live() {
             .expect("compare img element");
         assert_eq!(
             computed_prop(&window, &card, "object-fit"),
-            fit_css_value(fit),
+            image_fit_css(fit),
             "compare card for {fit:?}"
         );
         assert_eq!(
@@ -105,7 +106,7 @@ fn web_image_showcase_mounts_img_data_uris_fits_sampling_and_alt_live() {
         handle.flush();
         assert_eq!(
             computed_prop(&window, &primary_el, "object-fit"),
-            fit_css_value(fit),
+            image_fit_css(fit),
             "primary object-fit after clicking {fit:?}"
         );
         assert_eq!(
