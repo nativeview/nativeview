@@ -271,6 +271,105 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     assert_eq!(surface.take_key_outcome(), KeyOutcome::Unconsumed);
 }
 
+/// Regression: an ancestor `KeyDown` listener that inspects a key without calling
+/// `prevent_default()` or `stop_propagation()` (e.g. an app-root shortcut listener)
+/// must not block disconnected-subtree `global_key_target` listeners such as a
+/// router `SystemBackBridge` handling `"GoBack"`. Conversely, `prevent_default()` or
+/// `stop_propagation()` stops fallback, and a `global_key_target` already in the
+/// bubble chain is never invoked twice.
+#[test]
+fn global_key_targets_receive_unhandled_keys_after_ancestor_listener() {
+    let log = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+    let leaf_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+
+    let l_root = Rc::clone(&log);
+    let l_bridge = Rc::clone(&log);
+    let lr = Rc::clone(&leaf_ref_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let leaf_ref = use_node_ref();
+        *lr.borrow_mut() = Some(leaf_ref);
+
+        Node::new()
+            .global_key_target(true)
+            .on_key(InteractionEvent::KeyDown, move |cx| {
+                l_root.borrow_mut().push("root");
+                if cx.event().key() == "s" {
+                    cx.stop_propagation();
+                } else if cx.event().key() == "p" {
+                    cx.prevent_default();
+                }
+            })
+            .child(Node::new().node_ref(leaf_ref))
+            .child(
+                Node::new()
+                    .global_key_target(true)
+                    .on_key(InteractionEvent::KeyDown, move |cx| {
+                        l_bridge.borrow_mut().push("bridge");
+                        if cx.event().key() == "GoBack" {
+                            cx.prevent_default();
+                        }
+                    }),
+            )
+    });
+
+    surface.reconcile(FrameId(1));
+    let leaf = surface
+        .run_in_runtime(|| leaf_ref_h.borrow().expect("lr").get())
+        .expect("leaf mounted");
+
+    let mut batch = EventBatchBuf::new();
+
+    // 1. GoBack targeting a focused leaf bubbles through root (which ignores it),
+    //    then falls through to the sibling `global_key_target` bridge without
+    //    re-invoking root, and the bridge consumes it with `DefaultPrevented`.
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: leaf,
+        timestamp: TimestampUs(1),
+        key: "GoBack",
+        code: "GoBack",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*log.borrow(), vec!["root", "bridge"]);
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::DefaultPrevented);
+    assert!(!surface.take_close_request());
+
+    // 2. If root calls `stop_propagation()`, sibling `global_key_target` is skipped.
+    log.borrow_mut().clear();
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: leaf,
+        timestamp: TimestampUs(2),
+        key: "s",
+        code: "KeyS",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*log.borrow(), vec!["root"]);
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::Consumed);
+
+    // 3. If root calls `prevent_default()`, sibling `global_key_target` is skipped.
+    log.borrow_mut().clear();
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: leaf,
+        timestamp: TimestampUs(3),
+        key: "p",
+        code: "KeyP",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*log.borrow(), vec!["root"]);
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::DefaultPrevented);
+}
+
 #[test]
 fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
     let waker = Waker::noop();

@@ -603,7 +603,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
         keySend.sendEx(backend, kind, renderer.focusedNodeId(findFocus()), NvSceneRenderer.now(),
                 key, physical, flags, code, keyDispositionOut);
-        return keyDispositionOut[0] == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED;
+        return (keyDispositionOut[0] & NvRuntimeAbi.INPUT_DISPOSITION_MASK)
+                != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
     }
 
     private static int modifiers(KeyEvent e) {

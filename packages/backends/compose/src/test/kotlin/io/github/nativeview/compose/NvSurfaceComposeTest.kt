@@ -777,7 +777,7 @@ class NvSurfaceComposeTest {
                     && (reader.key(0) == io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_GO_BACK
                         || reader.key(0) == io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_ESCAPE)
                 ) {
-                    NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED
+                    NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
                 } else {
                     NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
                 }

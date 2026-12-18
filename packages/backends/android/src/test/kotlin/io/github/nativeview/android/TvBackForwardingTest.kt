@@ -340,6 +340,14 @@ class TvBackForwardingTest {
         assertTrue(backend.sent[0].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_KEY_DOWN))
         assertTrue(backend.sent[1].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_KEY_UP))
 
+        // 2a'. Runtime prevents default on GoBack (e.g. Router SystemBackBridge) -> Activity stays alive too.
+        backend.sent.clear()
+        backend.dispositionForEvent = { NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT }
+        activity.backCallbacks.last().onBackInvoked()
+        assertFalse("Activity must stay alive when GoBack returns CONSUMED_PREVENT_DEFAULT", activity.isFinishing)
+        assertEquals(1, activity.backCallbacks.size)
+        assertEquals(2, backend.sent.size)
+
         // 2b. Runtime passes through (e.g. TV root route) -> callback unregisters and Activity finishes cleanly.
         backend.sent.clear()
         backend.dispositionForEvent = { NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH }

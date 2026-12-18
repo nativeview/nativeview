@@ -349,7 +349,7 @@ class NvSurfaceController(
             val closeTarget = scene.closeTarget
             keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
             keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
-            val appConsumed = keyDispositionOut[0] == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED
+            val appConsumed = (keyDispositionOut[0] and NvRuntimeAbi.INPUT_DISPOSITION_MASK) != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
             val consumed = closeKeyPress.down(key, repeat, closeTarget, appConsumed)
             if (code == KeyEvent.KEYCODE_BACK && !repeat) forwardingUnhandledBackKey = !consumed
             return consumed

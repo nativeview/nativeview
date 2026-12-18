@@ -273,11 +273,20 @@ impl EventRegistry {
                 }
             }
 
-            // Fallback to connected `global_key_targets` for unhandled `KeyDown`.
-            if is_key_down && !invoked && !self.global_key_targets.is_empty() {
+            // Fallback to connected `global_key_targets` for unhandled `KeyDown` (an ancestor
+            // listener that inspected the key without calling `prevent_default()` or
+            // `stop_propagation()` must not block global shortcuts / `SystemBackBridge`).
+            if is_key_down
+                && !default_prevented
+                && !propagation_stopped
+                && !self.global_key_targets.is_empty()
+            {
                 let mut globals: SmallVec<[NodeId; 8]> = SmallVec::new();
                 for &gid in &self.global_key_targets {
-                    if store.is_live(gid) && store.is_connected(gid) {
+                    if store.is_live(gid)
+                        && store.is_connected(gid)
+                        && !chain[..chain_len].contains(&gid)
+                    {
                         globals.push(gid);
                     }
                 }
@@ -295,7 +304,7 @@ impl EventRegistry {
                         invoked = true;
                         propagation_stopped |= stopped;
                         default_prevented |= prevented;
-                        if propagation_stopped {
+                        if propagation_stopped || default_prevented {
                             break;
                         }
                     }

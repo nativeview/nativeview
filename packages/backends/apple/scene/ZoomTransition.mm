@@ -61,8 +61,10 @@ bool is_descendant_of(const nv::host::SceneReader &scene, uint32_t startIdx, uin
 @interface NvUiKitZoomViewController : UIViewController
 @property (nonatomic, assign) uint32_t destinationNodeId;
 @property (nonatomic, assign) BOOL closingFromRust;
+@property (nonatomic, assign) CGRect destSurfaceRect;
 @property (nonatomic, weak, nullable) UIView *hostedView;
 @property (nonatomic, strong, nullable) UIGestureRecognizer *pressRecognizer;
+@property (nonatomic, copy, nullable) void (^onHostedOriginChanged)(CGPoint origin);
 @property (nonatomic, copy, nullable) void (^onOsDismiss)(uint32_t nodeId);
 @end
 
@@ -72,8 +74,14 @@ bool is_descendant_of(const nv::host::SceneReader &scene, uint32_t startIdx, uin
   [super viewDidLayoutSubviews];
   UIView *hosted = self.hostedView;
   if (hosted != nil && hosted.superview == self.view) {
-    const CGRect b = self.view.bounds;
-    if (!CGRectEqualToRect(hosted.frame, b)) hosted.frame = b;
+    const CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
+    const CGFloat dw = self.destSurfaceRect.size.width > 0.0 ? self.destSurfaceRect.size.width : safe.size.width;
+    const CGFloat dh = self.destSurfaceRect.size.height > 0.0 ? self.destSurfaceRect.size.height : safe.size.height;
+    const CGFloat hx = safe.origin.x + (safe.size.width > dw ? (safe.size.width - dw) * 0.5 : 0.0);
+    const CGFloat hy = safe.origin.y + (dh + 16.0 < safe.size.height ? 12.0 : 0.0);
+    const CGRect target = CGRectMake(hx, hy, dw, dh);
+    if (!CGRectEqualToRect(hosted.frame, target)) hosted.frame = target;
+    if (self.onHostedOriginChanged != nil) self.onHostedOriginChanged(target.origin);
   }
 }
 
@@ -186,17 +194,23 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
     if (destView == nil) return;
 
     const NvLayoutRect *rectPtr = scene.rect(activeDestIdx);
-    const float originX = rectPtr != nullptr ? rectPtr->x : 0.0f;
-    const float originY = rectPtr != nullptr ? rectPtr->y : 0.0f;
+    const CGRect surfaceRect = rectPtr != nullptr
+        ? CGRectMake(rectPtr->x, rectPtr->y, rectPtr->width, rectPtr->height)
+        : CGRectZero;
 
     if (impl_->presented_vc != nil && impl_->presented_dest_id == activeDestId && impl_->presented_tag == activeDestTag) {
+      impl_->presented_vc.destSurfaceRect = surfaceRect;
       if (destView.superview != impl_->presented_vc.view) {
         [destView removeFromSuperview];
-        destView.frame = impl_->presented_vc.view.bounds;
         [impl_->presented_vc.view addSubview:destView];
       }
+      [impl_->presented_vc.view setNeedsLayout];
       if (impl_->presented_vc.pressRecognizer != nil && impl_->callbacks.update_press_recognizer_offset) {
-        impl_->callbacks.update_press_recognizer_offset(impl_->presented_vc.pressRecognizer, originX, originY);
+        const CGPoint ho = destView.frame.origin;
+        impl_->callbacks.update_press_recognizer_offset(
+            impl_->presented_vc.pressRecognizer,
+            static_cast<float>(surfaceRect.origin.x - ho.x),
+            static_cast<float>(surfaceRect.origin.y - ho.y));
       }
       return;
     }
@@ -207,26 +221,45 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
 
     NvUiKitZoomViewController *vc = [[NvUiKitZoomViewController alloc] init];
     vc.destinationNodeId = activeDestId;
+    vc.destSurfaceRect = surfaceRect;
     vc.modalPresentationStyle = UIModalPresentationFullScreen;
-    vc.view.backgroundColor = UIColor.clearColor;
+    vc.view.backgroundColor = root.window.backgroundColor ?: UIColor.systemBackgroundColor;
     vc.hostedView = destView;
 
     [destView removeFromSuperview];
-    destView.frame = vc.view.bounds;
-    destView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    destView.autoresizingMask = UIViewAutoresizingNone;
     [vc.view addSubview:destView];
 
+    std::weak_ptr<Impl> weakImpl = impl_;
     if (impl_->callbacks.make_press_recognizer) {
-      UIGestureRecognizer *rec = impl_->callbacks.make_press_recognizer(originX, originY);
+      UIGestureRecognizer *rec = impl_->callbacks.make_press_recognizer(
+          static_cast<float>(surfaceRect.origin.x), static_cast<float>(surfaceRect.origin.y));
       if (rec != nil) {
         [vc.view addGestureRecognizer:rec];
         vc.pressRecognizer = rec;
       }
     }
+    __weak NvUiKitZoomViewController *weakVc = vc;
+    vc.onHostedOriginChanged = ^(CGPoint ho) {
+      auto shared = weakImpl.lock();
+      NvUiKitZoomViewController *strongVc = weakVc;
+      if (!shared || strongVc == nil || strongVc.pressRecognizer == nil ||
+          !shared->callbacks.update_press_recognizer_offset) {
+        return;
+      }
+      const CGRect sr = strongVc.destSurfaceRect;
+      shared->callbacks.update_press_recognizer_offset(
+          strongVc.pressRecognizer,
+          static_cast<float>(sr.origin.x - ho.x),
+          static_cast<float>(sr.origin.y - ho.y));
+    };
 
-    std::weak_ptr<Impl> weakImpl = impl_;
     const std::string tagCopy = activeDestTag;
     UIZoomTransitionOptions *opts = [[UIZoomTransitionOptions alloc] init];
+    opts.interactiveDismissShouldBegin = ^BOOL(UIZoomTransitionInteractionContext *ctx) {
+      (void)ctx;
+      return YES;
+    };
     vc.preferredTransition = [UIViewControllerTransition
         zoomWithOptions:opts
         sourceViewProvider:^UIView *_Nullable(UIZoomTransitionSourceViewProviderContext *ctx) {

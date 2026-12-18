@@ -597,7 +597,7 @@ struct NvAppleAdapter {
 
   void place(AppleView &h, const NodeGeometry &g) {
     CGRect local = cg_rect(g.local);
-    if (zoom != nullptr && zoom->is_presenting(h.node_id)) local.origin = CGPointZero;
+    if (zoom != nullptr && zoom->is_presenting(h.node_id)) local.origin = h.view.frame.origin;
     const bool moved = nv::apple::set_view_frame(h.view, local);
     nv::apple::set_view_transform(h.view, g.transform);
     if (moved) {

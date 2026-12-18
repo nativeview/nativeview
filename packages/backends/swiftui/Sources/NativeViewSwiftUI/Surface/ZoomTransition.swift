@@ -246,8 +246,9 @@ struct NvZoomDestinationContent: View {
                 }
                 .offset(x: -origin.x, y: -origin.y)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .ignoresSafeArea()
+            .frame(width: item.frame.width, height: item.frame.height, alignment: .topLeading)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibilityElement(children: .contain)
         }
     }
