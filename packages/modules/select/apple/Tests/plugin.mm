@@ -8,6 +8,9 @@
 // - User selection dispatches `NV_SELECT_EVENT_CHANGE` on `NV_TABLE_SELECT_KEY` with index in `payload[0]`.
 // - Disabled option selection and disabled/ancestor-disabled controls dispatch zero events.
 // - Rejected controlled selection snaps `NSPopUpButton` back to `controlledIndex` (valid or `-1` placeholder).
+// - `measure_leaf` sizes to the real `NSPopUpButton` fitting every trigger label, floors at the
+//   minimum width, falls back off the main thread at the last native height, and defers to
+//   visual children.
 // - Visual children guard + dynamic child removal and `display: none` swaps (`NvAppleContainerView`
 //   <-> `NSPopUpButton`), and clean target detachment on teardown with zero UAF.
 
@@ -15,6 +18,8 @@
 #import <nv/select/apple/plugin.h>
 
 #include <nv/select/nv_select_tables.generated.h>
+#include <nv/select/state.hpp>
+#include <nv/testing/synthetic_scene.hpp>
 
 #include <algorithm>
 #include <array>
@@ -22,7 +27,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
+#include <limits>
+#include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -40,35 +49,10 @@ constexpr uint8_t kSelectSlot = 26u;
 
 uint32_t f32_bits(float x) noexcept { return std::bit_cast<uint32_t>(x); }
 
-struct OptSpec {
-  std::string value;
-  std::string label;
-  bool disabled = false;
-};
+using nv::select::SelectOptionView;
 
-std::vector<uint8_t> encode_select_options(const std::vector<OptSpec> &opts) {
-  std::vector<uint8_t> out;
-  auto push_u32 = [&](uint32_t v) {
-    const uint8_t b[4] = {
-        static_cast<uint8_t>(v & 0xFFu),
-        static_cast<uint8_t>((v >> 8u) & 0xFFu),
-        static_cast<uint8_t>((v >> 16u) & 0xFFu),
-        static_cast<uint8_t>((v >> 24u) & 0xFFu),
-    };
-    out.insert(out.end(), std::begin(b), std::end(b));
-  };
-  auto push_str = [&](const std::string &s) {
-    push_u32(static_cast<uint32_t>(s.size()));
-    out.insert(out.end(), s.begin(), s.end());
-    while ((out.size() % 4u) != 0u) out.push_back(0u);
-  };
-  push_u32(static_cast<uint32_t>(opts.size()));
-  for (const auto &o : opts) {
-    push_u32(o.disabled ? 1u : 0u);
-    push_str(o.value);
-    push_str(o.label);
-  }
-  return out;
+std::vector<uint8_t> encode_select_options(std::initializer_list<SelectOptionView> opts) {
+  return nv::select::encode_select_options_bytes(std::span<const SelectOptionView>(opts.begin(), opts.size()));
 }
 
 void declare_tables_with_select(Nv02FrameBuilder &b) {
@@ -527,11 +511,73 @@ void test_live_select_events_snapback_resource_update_and_child_swaps() {
   window.contentView = nil;
 }
 
+/// Border-box size AppKit gives a `NSPopUpButton` holding `titles` as items, rounded up.
+NSSize native_trigger_size(NSArray<NSString *> *titles) {
+  NSPopUpButton *probe = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+  [probe addItemsWithTitles:titles];
+  const NSSize fit = probe.fittingSize;
+  return NSMakeSize(std::ceil(fit.width), std::ceil(fit.height));
+}
+
+void test_measure_leaf() {
+  const auto plugin = nv::select::apple::make_select_view_component();
+  EXPECT(plugin->has_leaf_measurer());
+
+  static const char kSlab[] = "ChooseGermany\nUnited States of America";  // placeholder [0, 6), labels [6, 38)
+  std::array<uint32_t, NV_TABLE_SELECT_WORDS> row{};
+  std::memcpy(row.data(), NV_TABLE_SELECT_DEFAULTS, sizeof(row));
+  NvLeafMeasureInput input{};
+  input.known_width = std::numeric_limits<float>::quiet_NaN();
+  input.known_height = std::numeric_limits<float>::quiet_NaN();
+  input.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  input.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  input.row_words = row.data();
+  input.row_word_count = NV_TABLE_SELECT_WORDS;
+  input.text_slab = NvStrSlice{reinterpret_cast<const uint8_t *>(kSlab), sizeof(kSlab) - 1u};
+  const auto min_w = static_cast<float>(NV_SELECT_MIN_WIDTH_PX);
+
+  // No labels: the real control around one empty item, floored at the minimum width.
+  const NSSize empty = native_trigger_size(@[ @"" ]);
+  float w = 0.0f, h = 0.0f;
+  EXPECT(plugin->measure_leaf(input, w, h));
+  EXPECT(w == std::max(static_cast<float>(empty.width), min_w) && h == static_cast<float>(empty.height));
+
+  // Every option label and the placeholder while unselected: the real control fitting the widest,
+  // at AppKit's control height rather than the policy height.
+  nv::testing::write_field_str(row.data(), NV_TABLE_SELECT_PLACEHOLDER, 0u, 6u);
+  nv::testing::write_field_str(row.data(), NV_TABLE_SELECT_SIZING_LABELS, 6u, 32u);
+  const NSSize native = native_trigger_size(@[ @"Germany", @"United States of America", @"Choose" ]);
+  EXPECT(plugin->measure_leaf(input, w, h));
+  EXPECT(w == static_cast<float>(native.width) && h == static_cast<float>(native.height));
+  EXPECT(h > 0.0f && h != static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX));
+
+  // MinContent falls to the minimum width; definite space clamps.
+  input.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  float mw = 0.0f, mh = 0.0f;
+  EXPECT(plugin->measure_leaf(input, mw, mh) && mw == min_w && mh == h);
+  input.avail_width_kind = NV_AVAIL_SPACE_DEFINITE;
+  input.avail_width = 100.0f;
+  EXPECT(plugin->measure_leaf(input, mw, mh) && mw == 100.0f);
+  input.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+
+  // Off the main thread AppKit cannot be asked: the shared content measure (no text measurer: the
+  // minimum width) at the last native height.
+  float bg_w = 0.0f, bg_h = 0.0f;
+  bool bg_ok = false;
+  std::thread([&] { bg_ok = plugin->measure_leaf(input, bg_w, bg_h); }).join();
+  EXPECT(bg_ok && bg_w == min_w && bg_h == h);
+
+  // Visual children must immediately defer (`false`).
+  input.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  EXPECT(!plugin->measure_leaf(input, w, h));
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
+    test_measure_leaf();
     test_native_select_props_placeholder_disabled_opacity_focusable_and_a11y();
     test_live_select_events_snapback_resource_update_and_child_swaps();
     std::printf("apple_select_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);

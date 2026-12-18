@@ -15,6 +15,8 @@
 #include <array>
 #include <cmath>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace nv::select_windows {
 
@@ -28,6 +30,9 @@ using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
 using nv::win_child::BusyGuard;
 
+/// Font size the combo box shows without an authored `Typography::font_size`.
+constexpr float kDefaultFontDip = 14.0f;
+constexpr DWORD kComboStyle = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | CBS_DROPDOWNLIST | WS_VSCROLL | CBS_HASSTRINGS;
 }  // namespace
 
 bool WinSelectComponent::focus(WinNativeSyncContext&, WinNativeViewHandle& handle) {
@@ -48,6 +53,9 @@ void WinSelectComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVi
 }
 
 void WinSelectComponent::detach_native_children() noexcept {
+  if (probe_ != nullptr) ::DestroyWindow(std::exchange(probe_, nullptr));
+  if (probe_font_ != nullptr) ::DeleteObject(std::exchange(probe_font_, nullptr));
+  probe_font_key_ = nv::win_child::FontKey{};
   nv::win_child::detach_children(busy_, entries_, by_hwnd_, parent_, on_tab_, window_user_, *this);
 }
 
@@ -86,11 +94,10 @@ void WinSelectComponent::destroy_hwnd(Entry& e) noexcept {
 
 void WinSelectComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
   nv::win_child::ensure_common_controls(ICC_STANDARD_CLASSES);
-  const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | CBS_DROPDOWNLIST | WS_VSCROLL | CBS_HASSTRINGS;
   const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 7000u : static_cast<uint16_t>(next_control_id_ + 1u);
-  e.hwnd = ::CreateWindowExW(ex_style, WC_COMBOBOXW, L"", style, 0, 0, 0, 0, parent_,
+  e.hwnd = ::CreateWindowExW(ex_style, WC_COMBOBOXW, L"", kComboStyle, 0, 0, 0, 0, parent_,
                              reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ctrl_id)), ::GetModuleHandleW(nullptr),
                              nullptr);
   if (e.hwnd == nullptr) return;
@@ -144,7 +151,7 @@ void WinSelectComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const Pai
   }
   e.props_synced = true;
 
-  const float font_dip = e.state.style.font_size.value_or(14.0f);
+  const float font_dip = e.state.style.font_size.value_or(kDefaultFontDip);
   const uint16_t weight = e.state.style.font_weight.value_or(400u);
   const std::string& family_u8 = !e.state.style.font_family.empty() ? e.state.style.font_family
                                                                     : v.text_style.font_family;
@@ -155,6 +162,48 @@ void WinSelectComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const Pai
   const Rect shown = frame.clipped ? r.intersect(frame.clip) : r;
   nv::win_child::place_hwnd(e.hwnd, e.placement, r.x, r.y, r.right(), r.bottom(), shown.x, shown.y, shown.right(),
                             shown.bottom(), shown.empty(), shown == r, frame.visible && frame.opacity > 0.0f, scale);
+}
+
+bool WinSelectComponent::probe_native_trigger(const NvLeafMeasureInput& input, float& out_w, float& out_h) const {
+  if (parent_ == nullptr || host_ == nullptr ||
+      ::GetWindowThreadProcessId(parent_, nullptr) != ::GetCurrentThreadId()) {
+    return false;
+  }
+  if (probe_ == nullptr) {
+    nv::win_child::ensure_common_controls(ICC_STANDARD_CLASSES);
+    // Never shown: a closed `CBS_DROPDOWNLIST` keeps the selection-field height Windows derives from
+    // its font, whatever height it is created with.
+    probe_ = ::CreateWindowExW(0, WC_COMBOBOXW, L"", kComboStyle & ~WS_TABSTOP, 0, 0, 200, 0, parent_, nullptr,
+                               ::GetModuleHandleW(nullptr), nullptr);
+    if (probe_ == nullptr) return false;
+  }
+  const UINT dpi = ::GetDpiForWindow(parent_);
+  const float scale = dpi > 0u ? static_cast<float>(dpi) / 96.0f : 1.0f;
+  nv::win_child::apply_child_font(probe_, kDefaultFontDip, 400u, std::string{}, scale, probe_font_, probe_font_key_,
+                                  [&](const std::string& fam) { return host_->text_measurer().resolve_family(fam); });
+  RECT frame{};
+  COMBOBOXINFO info{};
+  info.cbSize = sizeof(info);
+  if (!::GetWindowRect(probe_, &frame) || !::GetComboBoxInfo(probe_, &info)) return false;
+  // Border, drop-down button and item insets: everything around the selection field's text.
+  const LONG chrome_px = (frame.right - frame.left) - (info.rcItem.right - info.rcItem.left) +
+                         2 * ::GetSystemMetrics(SM_CXEDGE);
+  LONG text_px = 0;
+  if (HDC dc = ::GetDC(probe_)) {
+    const HGDIOBJ prev = ::SelectObject(dc, probe_font_);
+    nv::select::for_each_trigger_label(input, [&](std::string_view label) {
+      const std::wstring wlabel = host::utf8_to_wstring_lossy(label);
+      SIZE extent{};
+      if (::GetTextExtentPoint32W(dc, wlabel.c_str(), static_cast<int>(wlabel.size()), &extent)) {
+        text_px = std::max(text_px, extent.cx);
+      }
+    });
+    ::SelectObject(dc, prev);
+    ::ReleaseDC(probe_, dc);
+  }
+  out_w = static_cast<float>(text_px + chrome_px) / scale;
+  out_h = static_cast<float>(frame.bottom - frame.top) / scale;
+  return true;
 }
 
 bool WinSelectComponent::on_command(WPARAM wparam, LPARAM lparam) {

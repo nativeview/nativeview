@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -193,9 +194,36 @@ void test_navigation_hit_testing_and_measure() {
   assert(measure_segmented_control_leaf(in, w, h));
   assert(std::fabs(w - (3.0f * policy_min_segment_width_px() + 4.0f)) < 0.01f);
 
+  // `measure_native_segmented_control_leaf`: the probed toolkit control (holding every label) sizes
+  // the control; MinContent shrinks to the minimum segments, never past the native width; off the
+  // UI thread the content measure runs at the last native height.
+  nv::host::LeafNativeHeight last;
+  bool on_ui_thread = true;
+  float native_w = 301.2f;
+  uint32_t seen = 0u;
+  const auto probe = [&](float& pw, float& ph) {
+    seen = 0u;
+    for_each_segment_label(in, [&](std::string_view) { ++seen; });
+    pw = native_w;
+    ph = 23.6f;
+    return on_ui_thread;
+  };
+  assert(measure_native_segmented_control_leaf(in, last, probe, w, h) && seen == 3u);
+  assert(std::fabs(w - (3.0f * policy_min_segment_width_px() + 4.0f)) < 0.01f && std::fabs(h - 24.0f) < 0.01f);
+  native_w = 50.0f;
+  assert(measure_native_segmented_control_leaf(in, last, probe, w, h) && std::fabs(w - 50.0f) < 0.01f);
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  native_w = 301.2f;
+  assert(measure_native_segmented_control_leaf(in, last, probe, w, h) && std::fabs(w - 302.0f) < 0.01f);
+  on_ui_thread = false;
+  assert(measure_native_segmented_control_leaf(in, last, probe, w, h));
+  assert(std::fabs(w - expected_pref) < 0.01f && std::fabs(h - 24.0f) < 0.01f);
+
   // Visual children cause deferral (`false`).
   in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
   assert(!measure_segmented_control_leaf(in, w, h));
+  on_ui_thread = true;
+  assert(!measure_native_segmented_control_leaf(in, last, probe, w, h));
 }
 
 void test_geometry_light_dark_and_scene_resolution() {

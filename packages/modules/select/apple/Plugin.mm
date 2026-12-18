@@ -13,7 +13,6 @@
 #include <nv/select/state.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -59,8 +58,7 @@ UIButtonConfiguration *trigger_configuration(UIButtonConfiguration *_Nullable ba
 #endif
 
 /// Border-box size of the real trigger control fitting every row label (`for_each_trigger_label`),
-/// measured on a cached probe control. Main thread only (AppKit/UIKit), `false` elsewhere or when
-/// the toolkit reports no size.
+/// measured on a cached probe control. Main thread only (AppKit/UIKit), `false` elsewhere.
 bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &out_h) {
   if (![NSThread isMainThread]) return false;
   CGFloat w = 0.0;
@@ -71,7 +69,9 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
     [probe removeAllItems];
     NSMenu *menu = probe.menu;
     for_each_trigger_label(input, [&](std::string_view label) {
-      [menu addItem:[[NSMenuItem alloc] initWithTitle:nv::host::apple::nsstring_from_utf8_or_empty(label) action:nil keyEquivalent:@""]];
+      [menu addItem:[[NSMenuItem alloc] initWithTitle:nv::host::apple::nsstring_from_utf8_or_empty(label)
+                                               action:nil
+                                        keyEquivalent:@""]];
     });
     if (menu.numberOfItems == 0) [menu addItem:[[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""]];
     const NSSize fit = probe.fittingSize;
@@ -87,14 +87,14 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
         w = std::max(w, size.width);
         h = std::max(h, size.height);
       };
-      for_each_trigger_label(input, [&](std::string_view label) { fit(nv::host::apple::nsstring_from_utf8_or_empty(label)); });
+      for_each_trigger_label(input,
+                             [&](std::string_view label) { fit(nv::host::apple::nsstring_from_utf8_or_empty(label)); });
       if (h <= 0.0) fit(@"");
     }
 #endif
   }
-  if (!(w > 0.0 && h > 0.0)) return false;
-  out_w = static_cast<float>(std::ceil(w));
-  out_h = static_cast<float>(std::ceil(h));
+  out_w = static_cast<float>(w);
+  out_h = static_cast<float>(h);
   return true;
 }
 
@@ -381,17 +381,9 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
   /// with the native bezel. Off the main thread it falls back to the shared content measure at the
   /// last native height.
   static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
-    if (nv::host::leaf_has_visual_children(input)) return false;
-    static std::atomic<float> s_native_h{0.0f};
-    float native_w = 0.0f;
-    float native_h = 0.0f;
-    if (probe_native_trigger(input, native_w, native_h)) {
-      s_native_h.store(native_h, std::memory_order_relaxed);
-      const float min_w = policy_min_width_px();
-      return nv::host::leaf_measure_clamped_box(input, std::max(native_w, min_w), native_h, min_w, out_w, out_h);
-    }
-    const float last_h = s_native_h.load(std::memory_order_relaxed);
-    return nv::select::measure_select_leaf(input, out_w, out_h, last_h > 0.0f ? last_h : policy_default_height_px());
+    static nv::host::LeafNativeHeight s_native_h;
+    return measure_native_select_leaf(
+        input, s_native_h, [&](float &w, float &h) { return probe_native_trigger(input, w, h); }, out_w, out_h);
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {

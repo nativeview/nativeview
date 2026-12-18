@@ -4,8 +4,9 @@
 //   per-segment disabled state, `selectedSegmentBezelColor` (`tint`), `enabled` (table +
 //   `Interaction.disabled` + ancestor subtree), RTL `userInterfaceLayoutDirection`,
 //   `refusesFirstResponder`, non-doubled `Visual::opacity`, and accessibility.
-// - `measure_leaf` checks `NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN`, clamps width, and returns
-//   positive height from AppKit / `SEGMENTED_CONTROL_POLICY`.
+// - `measure_leaf` sizes to the real `NSSegmentedControl` holding every `sizing_labels` line,
+//   shrinks under MinContent, falls back off the main thread at the last native height, and
+//   defers to visual children.
 // - Disabled segment selection and disabled/ancestor-disabled controls dispatch zero events.
 // - Rejected controlled selection emits `NV_SEGMENTED_CONTROL_EVENT_CHANGE` (`payload[0] = idx`)
 //   and snaps `NSSegmentedControl.selectedSegment` back to `controlledIndex`.
@@ -18,6 +19,7 @@
 #include <nv/segmented_control/nv_segmented_control_policy.generated.h>
 #include <nv/segmented_control/nv_segmented_control_tables.generated.h>
 #include <nv/segmented_control/options.hpp>
+#include <nv/testing/synthetic_scene.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,6 +32,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -76,10 +79,24 @@ RCTNvMacComponentView *make_segmented_view() {
   return v;
 }
 
+/// Border-box size AppKit gives a `NSSegmentedControl` holding `labels`, rounded up.
+NSSize native_segments_size(NSArray<NSString *> *labels) {
+  NSSegmentedControl *probe = [NSSegmentedControl segmentedControlWithLabels:labels
+                                                                trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                      target:nil
+                                                                      action:nil];
+  probe.segmentDistribution = NSSegmentDistributionFillEqually;
+  const NSSize fit = probe.fittingSize;
+  return NSMakeSize(std::ceil(fit.width), std::ceil(fit.height));
+}
+
 void test_measure_leaf() {
   auto plugin = nv::segmented_control::apple::make_segmented_control_view_component();
   EXPECT(plugin->has_leaf_measurer());
 
+  static const char kLabels[] = "Day\nExtended Label\nYear";
+  std::array<uint32_t, NV_TABLE_SEGMENTED_CONTROL_WORDS> row{};
+  std::memcpy(row.data(), NV_TABLE_SEGMENTED_CONTROL_DEFAULTS, sizeof(row));
   NvLeafMeasureInput input{};
   input.known_width = std::numeric_limits<float>::quiet_NaN();
   input.known_height = std::numeric_limits<float>::quiet_NaN();
@@ -87,17 +104,39 @@ void test_measure_leaf() {
   input.avail_height = std::numeric_limits<float>::quiet_NaN();
   input.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
   input.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  input.row_words = row.data();
+  input.row_word_count = NV_TABLE_SEGMENTED_CONTROL_WORDS;
+  input.text_slab = NvStrSlice{reinterpret_cast<const uint8_t *>(kLabels), sizeof(kLabels) - 1u};
 
+  // No labels: the real control with one empty segment.
+  const NSSize empty = native_segments_size(@[ @"" ]);
   float w = 0.0f, h = 0.0f;
   EXPECT(plugin->measure_leaf(input, w, h));
-  EXPECT(w >= static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX) * 2.0f);
-  EXPECT(h >= static_cast<float>(NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
+  EXPECT(w == static_cast<float>(empty.width) && h == static_cast<float>(empty.height));
 
-  // MinContent shrinks to 1 segment + inset floor.
+  // Every `sizing_labels` line: the real control holding them, at AppKit's control height rather
+  // than the policy height.
+  nv::testing::write_field_str(row.data(), NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, 0u, sizeof(kLabels) - 1u);
+  const NSSize native = native_segments_size(@[ @"Day", @"Extended Label", @"Year" ]);
+  EXPECT(plugin->measure_leaf(input, w, h));
+  EXPECT(w == static_cast<float>(native.width) && h == static_cast<float>(native.height));
+  EXPECT(h > 0.0f && h != static_cast<float>(NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
+
+  // MinContent shrinks to the minimum segments, never past the native width.
   input.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
   float min_w = 0.0f, min_h = 0.0f;
   EXPECT(plugin->measure_leaf(input, min_w, min_h));
-  EXPECT(min_w < w && min_w >= static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX));
+  const float min_segments = 3.0f * static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX) +
+                             2.0f * static_cast<float>(NV_SEGMENTED_CONTROL_INNER_INSET_PX);
+  EXPECT(min_w == std::min(w, min_segments) && min_h == h);
+  input.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+
+  // Off the main thread AppKit cannot be asked: the shared content measure (no text measurer: the
+  // minimum segments) at the last native height.
+  float bg_w = 0.0f, bg_h = 0.0f;
+  bool bg_ok = false;
+  std::thread([&] { bg_ok = plugin->measure_leaf(input, bg_w, bg_h); }).join();
+  EXPECT(bg_ok && bg_w == min_segments && bg_h == h);
 
   // Visual children must immediately defer (`false`).
   input.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;

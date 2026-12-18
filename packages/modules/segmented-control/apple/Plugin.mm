@@ -12,7 +12,6 @@
 #include <nv/segmented_control/state.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -243,21 +242,17 @@ void apply_segmented_accessibility(NvPlatformView *view,
 #endif
 }
 
-std::string_view labels_of(const NvLeafMeasureInput &input) noexcept {
-  return nv::host::leaf_row_str(input, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS);
-}
-
-/// Border-box size of the real segmented control holding every `sizing_labels` line, measured on
-/// a probe control. Main thread only (AppKit/UIKit); `false` elsewhere or without a size.
+/// Border-box size of the real segmented control holding every `for_each_segment_label`, measured
+/// on a probe control. Main thread only (AppKit/UIKit), `false` elsewhere.
 bool probe_native_segments(const NvLeafMeasureInput &input, float &out_w, float &out_h) {
   if (![NSThread isMainThread]) return false;
-  NSMutableArray<NSString *> *labels = [NSMutableArray array];
-  nv::host::leaf_for_each_line(labels_of(input), [&](std::string_view line) {
-    [labels addObject:nv::host::apple::nsstring_from_utf8_or_empty(line)];
-  });
-  if (labels.count == 0) [labels addObject:@""];
   CGSize fit = CGSizeZero;
   @autoreleasepool {
+    NSMutableArray<NSString *> *labels = [NSMutableArray array];
+    for_each_segment_label(input, [&](std::string_view line) {
+      [labels addObject:nv::host::apple::nsstring_from_utf8_or_empty(line)];
+    });
+    if (labels.count == 0) [labels addObject:@""];
 #if TARGET_OS_OSX
     NSSegmentedControl *probe = [NSSegmentedControl segmentedControlWithLabels:labels
                                                                   trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -270,9 +265,8 @@ bool probe_native_segments(const NvLeafMeasureInput &input, float &out_w, float 
     fit = [probe sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
 #endif
   }
-  if (!(fit.width > 0.0 && fit.height > 0.0)) return false;
-  out_w = static_cast<float>(std::ceil(fit.width));
-  out_h = static_cast<float>(std::ceil(fit.height));
+  out_w = static_cast<float>(fit.width);
+  out_h = static_cast<float>(fit.height);
   return true;
 }
 
@@ -290,20 +284,9 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
   /// toolkit's control height. Off the main thread it falls back to the shared content measure at
   /// the last native height.
   static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
-    if (nv::host::leaf_has_visual_children(input)) return false;
-    static std::atomic<float> s_native_h{0.0f};
-    float native_w = 0.0f;
-    float native_h = 0.0f;
-    if (probe_native_segments(input, native_w, native_h)) {
-      s_native_h.store(native_h, std::memory_order_relaxed);
-      uint32_t count = 0u;
-      nv::host::leaf_for_each_line(labels_of(input), [&](std::string_view) { ++count; });
-      const float min_w = std::min(native_w, segment_widths(count, 0.0f).min);
-      return nv::host::leaf_measure_clamped_box(input, native_w, native_h, min_w, out_w, out_h);
-    }
-    const float last_h = s_native_h.load(std::memory_order_relaxed);
-    return nv::segmented_control::measure_segmented_control_leaf(
-        input, out_w, out_h, last_h > 0.0f ? last_h : policy_default_height_px());
+    static nv::host::LeafNativeHeight s_native_h;
+    return measure_native_segmented_control_leaf(
+        input, s_native_h, [&](float &w, float &h) { return probe_native_segments(input, w, h); }, out_w, out_h);
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {

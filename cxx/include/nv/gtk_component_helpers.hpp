@@ -1,5 +1,6 @@
 // Shared GTK4 `NativeViewComponent` helpers (accessible role/label lookup, locale-safe CSS
-// formatting via `g_ascii_formatd`, and lazy per-component `GtkCssProvider` rule management).
+// formatting via `g_ascii_formatd`, lazy per-component `GtkCssProvider` rule management, and
+// never-shown probe widgets for leaf measurers).
 #pragma once
 
 #include <nv/gtk/host.hpp>
@@ -276,6 +277,47 @@ class NativeWidgetMap {
  private:
   std::unordered_map<uint32_t, std::unique_ptr<Entry>> entries_;
   std::unordered_map<GtkWidget*, Entry*> by_widget_;
+};
+
+/// Natural border-box size GTK lays `widget` out at: its natural width, and its natural height at
+/// that width (`gtk_widget_measure`).
+inline void natural_size(GtkWidget* widget, float& w, float& h) noexcept {
+  int nat_w = 0;
+  int nat_h = 0;
+  gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, nullptr, &nat_w, nullptr, nullptr);
+  gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, nat_w, nullptr, &nat_h, nullptr, nullptr);
+  w = static_cast<float>(nat_w);
+  h = static_cast<float>(nat_h);
+}
+
+/// A widget a leaf measurer sizes the way GTK lays out the real control: created on first use as the
+/// child of a never-shown `GtkWindow` (rooted, so list item factories bind and the window's style
+/// applies), owned for the component's lifetime, and only handed out on the GTK UI thread (the
+/// owner of the default main context) because GTK widgets are single-threaded.
+class ProbeWidget {
+ public:
+  ProbeWidget() = default;
+  ProbeWidget(const ProbeWidget&) = delete;
+  ProbeWidget& operator=(const ProbeWidget&) = delete;
+  ~ProbeWidget() {
+    if (window_ != nullptr) gtk_window_destroy(GTK_WINDOW(window_));
+  }
+
+  /// The probe (`make()` on first use), or `nullptr` off the GTK UI thread.
+  template <class Make>
+  [[nodiscard]] GtkWidget* get(Make&& make) {
+    if (g_main_context_is_owner(g_main_context_default()) == FALSE) return nullptr;
+    if (window_ == nullptr) {
+      window_ = gtk_window_new();
+      widget_ = make();
+      gtk_window_set_child(GTK_WINDOW(window_), widget_);
+    }
+    return widget_;
+  }
+
+ private:
+  GtkWidget* window_ = nullptr;
+  GtkWidget* widget_ = nullptr;
 };
 
 }  // namespace nv::gtk_util

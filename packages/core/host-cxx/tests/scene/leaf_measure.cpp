@@ -11,6 +11,7 @@
 #include <memory>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace {
 
@@ -499,8 +500,82 @@ void test_leaf_measure_lines_and_authored_font() {
   EXPECT_TRUE(weight == 700u);
 }
 
+// `leaf_measure_native`: a successful probe sizes the leaf (rounded up) and records its height; a
+// failed or empty probe falls back at the last native height, else the default; children defer.
+void test_leaf_measure_native() {
+  NvLeafMeasureInput in = base_input();
+  nv::host::LeafNativeHeight last;
+  float probe_w = 0.0f;
+  float probe_h = 0.0f;
+  bool on_ui_thread = false;
+  float native_w = -1.0f;
+  float native_h = -1.0f;
+  float fallback_h = -1.0f;
+  const auto measure = [&] {
+    native_w = native_h = fallback_h = -1.0f;
+    return nv::host::leaf_measure_native(
+        in, last, 32.0f,
+        [&](float& w, float& h) {
+          w = probe_w;
+          h = probe_h;
+          return on_ui_thread;
+        },
+        [&](float w, float h) {
+          native_w = w;
+          native_h = h;
+          return true;
+        },
+        [&](float min_h) {
+          fallback_h = min_h;
+          return true;
+        });
+  };
+
+  // Off the UI thread before any probe: the default height.
+  EXPECT_TRUE(measure());
+  EXPECT_NEAR(fallback_h, 32.0f);
+  EXPECT_NEAR(native_h, -1.0f);
+  EXPECT_NEAR(last.or_default(32.0f), 32.0f);
+
+  // On the UI thread: the toolkit's size, rounded up, recorded.
+  on_ui_thread = true;
+  probe_w = 87.2f;
+  probe_h = 23.4f;
+  EXPECT_TRUE(measure());
+  EXPECT_NEAR(native_w, 88.0f);
+  EXPECT_NEAR(native_h, 24.0f);
+  EXPECT_NEAR(fallback_h, -1.0f);
+
+  // Off the UI thread again: the last native height, not the default.
+  on_ui_thread = false;
+  EXPECT_TRUE(measure());
+  EXPECT_NEAR(fallback_h, 24.0f);
+
+  // A toolkit reporting no (or a non-finite) size falls back too and keeps the recorded height.
+  on_ui_thread = true;
+  for (const auto [w, h] : {std::pair{0.0f, 20.0f}, std::pair{40.0f, 0.0f}, std::pair{-3.0f, 20.0f},
+                            std::pair{std::numeric_limits<float>::quiet_NaN(), 20.0f},
+                            std::pair{40.0f, std::numeric_limits<float>::infinity()}}) {
+    probe_w = w;
+    probe_h = h;
+    EXPECT_TRUE(measure());
+    EXPECT_NEAR(native_h, -1.0f);
+    EXPECT_NEAR(fallback_h, 24.0f);
+  }
+
+  // Visual children defer before probing or falling back.
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  probe_w = 50.0f;
+  probe_h = 30.0f;
+  EXPECT_TRUE(!measure());
+  EXPECT_NEAR(native_h, -1.0f);
+  EXPECT_NEAR(fallback_h, -1.0f);
+  EXPECT_NEAR(last.or_default(32.0f), 24.0f);
+}
+
 int main() {
   test_row_bits_and_str_bounds();
+  test_leaf_measure_native();
   test_fixed_box_and_clamped_box_modes();
   test_leaf_measure_text_helper();
   test_leaf_measure_lines_and_authored_font();

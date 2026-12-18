@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -167,6 +168,44 @@ inline void leaf_authored_font_or(const NvLeafMeasureInput& input,
   out_w = leaf_has_known(input.known_width) ? leaf_clamp_non_neg(input.known_width) : intrinsic_w;
   out_h = leaf_has_known(input.known_height) ? leaf_clamp_non_neg(input.known_height) : content_h;
   return true;
+}
+
+/// The last height a toolkit reported for its native control, shared with measure calls on threads
+/// where the toolkit cannot be asked (`leaf_measure_native`).
+class LeafNativeHeight {
+ public:
+  void record(float h) noexcept { h_.store(h, std::memory_order_relaxed); }
+  /// The last recorded height, else `default_h` before any probe succeeded.
+  [[nodiscard]] float or_default(float default_h) const noexcept {
+    const float h = h_.load(std::memory_order_relaxed);
+    return h > 0.0f ? h : default_h;
+  }
+
+ private:
+  std::atomic<float> h_{0.0f};
+};
+
+/// Measures a leaf realized by a native toolkit control. `probe(w, h)` reports the real control's
+/// border-box size (`false` where the toolkit cannot be asked, e.g. off its UI thread, or when it
+/// reports no size); a positive size is rounded up, its height recorded in `last`, and handed to
+/// `native(w, h)` for the module's box rule. Otherwise `fallback(min_h)` runs the module's shared
+/// content measure at least the last native height tall (else `default_h`). Visual children defer.
+template <typename Probe, typename Native, typename Fallback>
+[[nodiscard]] inline bool leaf_measure_native(const NvLeafMeasureInput& input,
+                                              LeafNativeHeight& last,
+                                              float default_h,
+                                              Probe&& probe,
+                                              Native&& native,
+                                              Fallback&& fallback) noexcept {
+  if (leaf_has_visual_children(input)) return false;
+  float w = 0.0f;
+  float h = 0.0f;
+  if (probe(w, h) && std::isfinite(w) && std::isfinite(h) && w > 0.0f && h > 0.0f) {
+    h = std::ceil(h);
+    last.record(h);
+    return native(std::ceil(w), h);
+  }
+  return fallback(last.or_default(default_h));
 }
 
 }  // namespace nv::host

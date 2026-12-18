@@ -165,6 +165,21 @@ inline void for_each_trigger_label(const NvLeafMeasureInput& input, F&& f) {
                                         out_h);
 }
 
+/// `measure_select_leaf` for a trigger realized by a native toolkit control: `probe(w, h)` reports
+/// the real control's border-box size fitting every `for_each_trigger_label` (see
+/// `host::leaf_measure_native`), floored at the policy minimum width.
+template <typename Probe>
+[[nodiscard]] inline bool measure_native_select_leaf(const NvLeafMeasureInput& input, host::LeafNativeHeight& last,
+                                                     Probe&& probe, float& out_w, float& out_h) noexcept {
+  return host::leaf_measure_native(
+      input, last, policy_default_height_px(), probe,
+      [&](float w, float h) {
+        const float min_w = policy_min_width_px();
+        return host::leaf_measure_clamped_box(input, std::max(w, min_w), h, min_w, out_w, out_h);
+      },
+      [&](float min_h) { return measure_select_leaf(input, out_w, out_h, min_h); });
+}
+
 /// Encodes an optional zero-based option index into `payload[0]` (`kSelectNone` for `nullopt`).
 [[nodiscard]] constexpr uint32_t encode_select_index(std::optional<size_t> index) noexcept {
   if (!index.has_value() || *index >= static_cast<size_t>(kSelectNone)) return kSelectNone;

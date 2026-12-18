@@ -187,7 +187,7 @@ fn main() {
 
 ### Intrinsic Layout Sizing (`feature = "layout"`)
 
-Register `SegmentedControlMeasureHook` on `LaidOutScene` so standalone `SegmentedControl` nodes compute equal-width segment sizing from `policy::SEGMENTED_CONTROL_POLICY` and measured label widths. Segments fit the widest line of `sizing_labels` (set it to `SegmentedOptions::sizing_labels()`; `NativeSegmentedControl` does this for you): native host measurers read the row, not the options resource, and AppKit/UIKit size to the real `NSSegmentedControl` / `UISegmentedControl`:
+Register `SegmentedControlMeasureHook` on `LaidOutScene` so standalone `SegmentedControl` nodes compute equal-width segment sizing from `policy::SEGMENTED_CONTROL_POLICY` and measured label widths. Segments fit the widest line of `sizing_labels` (set it to `SegmentedOptions::sizing_labels()`; `NativeSegmentedControl` does this for you): native host measurers read the row, not the options resource. Hosts with a native segmented control size it holding every label, at the toolkit's own height: AppKit/UIKit (`NSSegmentedControl` / `UISegmentedControl`, also under SwiftUI), GTK (a `.linked` row of `GtkToggleButton`s), Android Views (the segment row) and Flutter (`SegmentedButton`); Compose uses the Material `SegmentedButton` minimum height. Off the UI thread they fall back to the rule above at the last native height. Qt and Windows draw the policy design and keep the policy height:
 
 ```rust
 use std::sync::Arc;

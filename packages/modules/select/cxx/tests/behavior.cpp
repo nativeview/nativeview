@@ -16,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -98,6 +99,37 @@ void test_measure_select_leaf() {
   in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
   in.measure_text = nullptr;
   assert(measure_select_leaf(in, mw, mh) && near(mw, policy_min_width_px()));
+
+  // `measure_native_select_leaf`: the probed toolkit control sizes the trigger, floored at the
+  // minimum width; the probe sees every trigger label; off the UI thread the content measure runs
+  // at the last native height.
+  in.measure_text = measure;
+  nv::host::LeafNativeHeight last;
+  bool on_ui_thread = true;
+  float native_w = 260.4f;
+  std::string seen;
+  const auto probe = [&](float& w, float& h) {
+    seen.clear();
+    for_each_trigger_label(in, [&](std::string_view label) { seen.append(label).push_back('|'); });
+    w = native_w;
+    h = 21.3f;
+    return on_ui_thread;
+  };
+  assert(measure_native_select_leaf(in, last, probe, mw, mh) && near(mw, 261.0f) && near(mh, 22.0f));
+  assert(seen == "Germany|United States of America|Choose|");
+  native_w = 30.0f;
+  assert(measure_native_select_leaf(in, last, probe, mw, mh) && near(mw, policy_min_width_px()) && near(mh, 22.0f));
+  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  assert(measure_native_select_leaf(in, last, probe, mw, mh) && near(mw, policy_min_width_px()));
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  on_ui_thread = false;
+  assert(measure_native_select_leaf(in, last, probe, mw, mh) && near(mw, 168.0f + chrome) && near(mh, 22.0f));
+  nv::host::LeafNativeHeight fresh;
+  assert(measure_native_select_leaf(in, fresh, probe, mw, mh) && near(mh, policy_default_height_px()));
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  on_ui_thread = true;
+  assert(!measure_native_select_leaf(in, last, probe, mw, mh));
+  in.flags = 0u;
   // Visual children take over sizing.
   in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
   assert(!measure_select_leaf(in, mw, mh));

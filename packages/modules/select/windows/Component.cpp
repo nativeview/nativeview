@@ -100,6 +100,7 @@ bool WinSelectComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t 
 }
 
 #if !defined(_WIN32)
+bool WinSelectComponent::probe_native_trigger(const NvLeafMeasureInput&, float&, float&) const { return false; }
 bool WinSelectComponent::focus(WinNativeSyncContext&, WinNativeViewHandle&) { return false; }
 void WinSelectComponent::clear() noexcept {
   options_cache_.clear();

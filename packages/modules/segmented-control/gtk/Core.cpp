@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace nv::segmented_control_gtk {
@@ -56,6 +57,23 @@ std::string build_segmented_css_rule(const std::string& selector, const Segmente
   return out;
 }
 
+/// The `.linked` homogeneous horizontal `GtkBox` holding a segmented control's buttons.
+GtkWidget* make_segment_box(GtkAccessibleRole role) {
+  GtkWidget* box = GTK_WIDGET(g_object_new(GTK_TYPE_BOX, "orientation", GTK_ORIENTATION_HORIZONTAL, "spacing", 0,
+                                           "homogeneous", TRUE, "accessible-role", role, nullptr));
+  gtk_widget_add_css_class(box, "linked");
+  return box;
+}
+
+/// One segment's `GtkToggleButton` showing `label`.
+GtkWidget* make_segment_button(const char* label) {
+  GtkWidget* btn = GTK_WIDGET(
+      g_object_new(GTK_TYPE_TOGGLE_BUTTON, "label", label, "accessible-role", GTK_ACCESSIBLE_ROLE_RADIO, nullptr));
+  gtk_widget_set_hexpand(btn, TRUE);
+  gtk_widget_set_vexpand(btn, TRUE);
+  return btn;
+}
+
 class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
  public:
   struct Entry;
@@ -92,8 +110,12 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SEGMENTED_CONTROL_KEY; }
   [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  /// Sizes the control to a real `.linked` box of `GtkToggleButton`s holding every segment label, so
+  /// segments never truncate and the frame matches GTK's own button height. Off the GTK UI thread it
+  /// falls back to the shared content measure at the last native height.
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
-    return nv::segmented_control::measure_segmented_control_leaf(input, out_w, out_h);
+    return nv::segmented_control::measure_native_segmented_control_leaf(
+        input, native_h_, [&](float& w, float& h) { return probe_native_segments(input, w, h); }, out_w, out_h);
   }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     const Entry* e = entries_.find_by_widget(widget);
@@ -132,10 +154,8 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
     for (auto& it : items) {
       const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
       const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
-      GtkWidget* widget =
-          visual_kids ? GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr))
-                      : GTK_WIDGET(g_object_new(GTK_TYPE_BOX, "orientation", GTK_ORIENTATION_HORIZONTAL, "spacing", 0,
-                                                "homogeneous", TRUE, "accessible-role", role, nullptr));
+      GtkWidget* widget = visual_kids ? GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr))
+                                      : make_segment_box(role);
 
       auto entry = std::make_unique<Entry>();
       entry->owner = this;
@@ -145,9 +165,6 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
       entry->widget = widget;
       entry->has_visual_children = visual_kids;
       entry->css_class = "nv-seg-" + std::to_string(instance_id_) + "-node-" + std::to_string(it.id);
-      if (!visual_kids) {
-        gtk_widget_add_css_class(widget, "linked");
-      }
       gtk_widget_add_css_class(widget, entry->css_class.c_str());
 
       g_object_add_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&entry->widget));
@@ -241,6 +258,22 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   }
 
  private:
+  /// Border-box size of the probe segment box holding one button per segment label. `false` off the
+  /// GTK UI thread.
+  bool probe_native_segments(const NvLeafMeasureInput& input, float& out_w, float& out_h) const {
+    GtkWidget* box = probe_.get([] { return make_segment_box(GTK_ACCESSIBLE_ROLE_RADIO_GROUP); });
+    if (box == nullptr) return false;
+    while (GtkWidget* child = gtk_widget_get_first_child(box)) gtk_box_remove(GTK_BOX(box), child);
+    bool any = false;
+    nv::segmented_control::for_each_segment_label(input, [&](std::string_view label) {
+      any = true;
+      gtk_box_append(GTK_BOX(box), make_segment_button(std::string(label).c_str()));
+    });
+    if (!any) gtk_box_append(GTK_BOX(box), make_segment_button(""));
+    nv::gtk_util::natural_size(box, out_w, out_h);
+    return true;
+  }
+
   static void clear_slots(Entry& e) noexcept {
     for (auto& slot : e.slots) {
       if (!slot) continue;
@@ -273,10 +306,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
       e.slots.reserve(count);
       for (size_t i = 0u; i < count; ++i) {
         const auto& opt = e.state.options[i];
-        GtkWidget* btn = GTK_WIDGET(g_object_new(GTK_TYPE_TOGGLE_BUTTON, "label", opt.label.c_str(), "accessible-role",
-                                                 GTK_ACCESSIBLE_ROLE_RADIO, nullptr));
-        gtk_widget_set_hexpand(btn, TRUE);
-        gtk_widget_set_vexpand(btn, TRUE);
+        GtkWidget* btn = make_segment_button(opt.label.c_str());
         auto slot = std::make_unique<SegmentSlot>();
         slot->entry = &e;
         slot->index = i;
@@ -375,6 +405,8 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   nv::segmented_control::SegmentedOptionsCache options_cache_;
   nv::gtk_util::ScopedCssStore css_;
   nv::gtk_util::NativeWidgetMap<Entry> entries_;
+  mutable nv::gtk_util::ProbeWidget probe_;
+  mutable host::LeafNativeHeight native_h_;
 };
 
 }  // namespace

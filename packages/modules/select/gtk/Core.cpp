@@ -6,10 +6,12 @@
 #include <nv/select/nv_select_tables.generated.h>
 #include <nv/select/state.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace nv::select_gtk {
@@ -84,8 +86,12 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SELECT_KEY; }
   [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  /// Sizes the trigger to a real `GtkDropDown` fitting its placeholder and longest option label, so
+  /// the frame matches GTK's own control height. Off the GTK UI thread it falls back to the shared
+  /// content measure at the last native height.
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
-    return nv::select::measure_select_leaf(input, out_w, out_h);
+    return nv::select::measure_native_select_leaf(
+        input, native_h_, [&](float& w, float& h) { return probe_native_trigger(input, w, h); }, out_w, out_h);
   }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     return widget != nullptr && GTK_IS_DROP_DOWN(widget);
@@ -225,6 +231,35 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   }
 
  private:
+  /// Border-box size of the probe `GtkDropDown` showing each trigger label in turn (it sizes its
+  /// button to the selected item): the widest and tallest. `false` off the GTK UI thread.
+  bool probe_native_trigger(const NvLeafMeasureInput& input, float& out_w, float& out_h) const {
+    GtkWidget* probe = probe_.get([] { return gtk_drop_down_new_from_strings(nullptr); });
+    if (probe == nullptr) return false;
+    GtkDropDown* dd = GTK_DROP_DOWN(probe);
+    GtkStringList* list = GTK_STRING_LIST(gtk_drop_down_get_model(dd));
+    out_w = 0.0f;
+    out_h = 0.0f;
+    const auto fit = [&](std::string_view label) {
+      const std::string text(label);
+      const char* const strs[] = {text.c_str(), nullptr};
+      gtk_string_list_splice(list, 0u, g_list_model_get_n_items(G_LIST_MODEL(list)), strs);
+      gtk_drop_down_set_selected(dd, 0u);
+      float w = 0.0f;
+      float h = 0.0f;
+      nv::gtk_util::natural_size(probe, w, h);
+      out_w = std::max(out_w, w);
+      out_h = std::max(out_h, h);
+    };
+    bool any = false;
+    nv::select::for_each_trigger_label(input, [&](std::string_view label) {
+      any = true;
+      fit(label);
+    });
+    if (!any) fit({});
+    return true;
+  }
+
   static guint expected_widget_pos(const Entry& e) noexcept {
     if (const auto idx = e.state.valid_selected_index()) {
       return static_cast<guint>(*idx + (e.has_placeholder_slot ? 1u : 0u));
@@ -409,6 +444,8 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   nv::select::SelectOptionsCache options_cache_;
   nv::gtk_util::ScopedCssStore css_;
   nv::gtk_util::NativeWidgetMap<Entry> entries_;
+  mutable nv::gtk_util::ProbeWidget probe_;
+  mutable host::LeafNativeHeight native_h_;
 };
 
 }  // namespace

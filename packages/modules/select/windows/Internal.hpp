@@ -41,8 +41,12 @@ class WinSelectComponent final : public nv::win::WinNativeViewComponent, public 
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SELECT_KEY; }
   [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  /// Sizes the trigger to a real `WC_COMBOBOXW` fitting its placeholder and longest option label, so
+  /// the frame matches the selection field Windows sizes from the font. Off the window's UI thread
+  /// it falls back to the shared content measure at the last native height.
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
-    return nv::select::measure_select_leaf(input, out_w, out_h);
+    return nv::select::measure_native_select_leaf(
+        input, native_h_, [&](float& w, float& h) { return probe_native_trigger(input, w, h); }, out_w, out_h);
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
@@ -87,6 +91,10 @@ class WinSelectComponent final : public nv::win::WinNativeViewComponent, public 
 #endif
 
  private:
+  /// Border-box size of a hidden probe combo box fitting every trigger label. `false` off Windows,
+  /// before a parent window is attached, or off its thread.
+  bool probe_native_trigger(const NvLeafMeasureInput& input, float& out_w, float& out_h) const;
+
 #if defined(_WIN32)
   template <class Handle, class SyncCtx, class Tree, class Owner>
   friend void nv::win_child::sync_rtl_child_controls(SyncCtx&, Tree&, Owner&);
@@ -105,7 +113,11 @@ class WinSelectComponent final : public nv::win::WinNativeViewComponent, public 
   uint16_t next_control_id_ = 7000u;
   bool busy_ = false;
   std::unordered_map<HWND, uint32_t> by_hwnd_;
+  mutable HWND probe_ = nullptr;
+  mutable HFONT probe_font_ = nullptr;
+  mutable nv::win_child::FontKey probe_font_key_;
 #endif
+  mutable host::LeafNativeHeight native_h_;
 
   nv::win::NvWinHost* host_ = nullptr;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);

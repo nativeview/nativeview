@@ -106,6 +106,30 @@ struct SegmentWidths {
   return host::leaf_measure_clamped_box(input, widths.preferred, default_h, widths.min, out_w, out_h);
 }
 
+/// Calls `f(label)` for every `sizing_labels` line (every segment label, read from the row).
+template <typename F>
+inline void for_each_segment_label(const NvLeafMeasureInput& input, F&& f) {
+  host::leaf_for_each_line(host::leaf_row_str(input, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS), f);
+}
+
+/// `measure_segmented_control_leaf` for segments realized by a native toolkit control:
+/// `probe(w, h)` reports the real control's border-box size holding every `for_each_segment_label`
+/// (see `host::leaf_measure_native`); under `MinContent` it shrinks to the minimum segment widths.
+template <typename Probe>
+[[nodiscard]] inline bool measure_native_segmented_control_leaf(const NvLeafMeasureInput& input,
+                                                                host::LeafNativeHeight& last, Probe&& probe,
+                                                                float& out_w, float& out_h) noexcept {
+  return host::leaf_measure_native(
+      input, last, policy_default_height_px(), probe,
+      [&](float w, float h) {
+        uint32_t count = 0u;
+        for_each_segment_label(input, [&](std::string_view) { ++count; });
+        return host::leaf_measure_clamped_box(input, w, h, std::min(w, segment_widths(count, 0.0f).min), out_w,
+                                              out_h);
+      },
+      [&](float min_h) { return measure_segmented_control_leaf(input, out_w, out_h, min_h); });
+}
+
 /// Lightweight per-node paint snapshot for Qt Quick and Windows Direct2D painters.
 struct SegmentedControlEntry {
   std::vector<SegmentOption> options;
