@@ -39,6 +39,7 @@ Status: in progress. Decision (user, 2026-12-18): option B. Every module's API c
 | 5 | Specs for spec-less modules (decision 5) | same |
 | 6 | UI component export docs per language | screenshots + check |
 | 7 | Delete the legacy `binding = "vtable"` module emitters and `<Pascal>HybridClient` paths (no production module uses them), and move hybrid views and test fixtures onto the direct binding | no `HybridBinding::Vtable` left |
+| 8 | Node-API transport for Node / Bun / Deno / Electron under the unchanged TS clients: native addon over the runtime C ABI plus per-module libraries. Requests borrow the caller's `TypedArray`; results come back as external `ArrayBuffer`s via the ownership-transfer buffer handle (Electron's V8 sandbox forces one documented copy). Default resolution: native addon when present, otherwise WASM; browsers keep WASM. Gives TS a real runtime bridge, so host-implemented modules work on desktop JS | benchmarks of N-API vs WASM vs plain JS on Node, Bun and Electron (tiny call, 1 KiB, 1 MiB, compute-heavy, events); the default only switches where native measurably wins |
 
 ## Phase 4 rollout checklist (per spec module)
 
