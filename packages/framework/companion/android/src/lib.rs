@@ -30,7 +30,7 @@ pub use bridge::{
     Java_io_github_nativeview_companion_NvCompanionBridge_nativeUnregisterHttpHost,
 };
 pub use http_host::{register_http_host, unregister_http_host};
-pub use nativeview_camera::barcode::{nv_camera_barcode_wire_free, nv_camera_decode_qr_luma_wire};
+pub use nativeview_camera::barcode::nv_camera_decode_qr_luma_strided_into;
 pub use nativeview_companion::c_api::{
     nv_companion_attach_dev_sheet, nv_companion_attach_primary, nv_companion_create,
     nv_companion_destroy, nv_companion_go_home, nv_companion_is_guest_active,
@@ -46,7 +46,7 @@ pub use nv_runtime::c_api::linking::{
     nv_linking_queue_take, nv_linking_validate_url,
 };
 pub use nv_runtime::{nv_runtime_get_interface, nv_runtime_register_wire_bridge};
-pub use qr_jni::Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire;
+pub use qr_jni::Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect;
 
 #[repr(transparent)]
 struct SyncFnPtr(*const ());
@@ -58,7 +58,7 @@ unsafe impl Sync for SyncFnPtr {}
 /// Anchors every `nv_runtime_*`, `nv_companion_*`, camera barcode, and JNI entrypoint in the
 /// unified `libnv_android_shell.so` / `libnv_companion_android` dynamic symbol table.
 #[used]
-static EXPORT_ANCHOR: [SyncFnPtr; 38] = [
+static EXPORT_ANCHOR: [SyncFnPtr; 37] = [
     SyncFnPtr(nv_runtime_get_interface as *const ()),
     SyncFnPtr(nv_runtime_register_wire_bridge as *const ()),
     SyncFnPtr(nv_box_shape_resolve as *const ()),
@@ -82,8 +82,7 @@ static EXPORT_ANCHOR: [SyncFnPtr; 38] = [
     SyncFnPtr(nv_companion_is_guest_active as *const ()),
     SyncFnPtr(nv_companion_poll as *const ()),
     SyncFnPtr(nv_companion_last_error as *const ()),
-    SyncFnPtr(nv_camera_decode_qr_luma_wire as *const ()),
-    SyncFnPtr(nv_camera_barcode_wire_free as *const ()),
+    SyncFnPtr(nv_camera_decode_qr_luma_strided_into as *const ()),
     SyncFnPtr(Java_io_github_nativeview_companion_NvCompanionBridge_nativeCreate as *const ()),
     SyncFnPtr(Java_io_github_nativeview_companion_NvCompanionBridge_nativeDestroy as *const ()),
     SyncFnPtr(
@@ -107,6 +106,6 @@ static EXPORT_ANCHOR: [SyncFnPtr; 38] = [
         Java_io_github_nativeview_companion_NvCompanionBridge_nativeUnregisterHttpHost as *const (),
     ),
     SyncFnPtr(
-        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire as *const (),
+        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect as *const (),
     ),
 ];

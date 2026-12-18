@@ -71,6 +71,9 @@ type FnGetStringRegion = unsafe extern "system" fn(
     buf: *mut JChar,
 );
 type FnExceptionCheck = unsafe extern "system" fn(env: JniEnvPtr) -> JBoolean;
+type FnGetDirectBufferAddress =
+    unsafe extern "system" fn(env: JniEnvPtr, buf: JObject) -> *mut c_void;
+type FnGetDirectBufferCapacity = unsafe extern "system" fn(env: JniEnvPtr, buf: JObject) -> JLong;
 
 /// `JNINativeInterface_` slot indices (JNI 1.6 specification order) of the functions this crate
 /// calls. [`JniNativeInterface`] derives every padding run from these, so each field sits at
@@ -92,8 +95,12 @@ pub mod slot {
     pub const SET_BYTE_ARRAY_REGION: usize = 208;
     /// `GetStringRegion`.
     pub const GET_STRING_REGION: usize = 220;
-    /// `ExceptionCheck` (the last slot this crate reads).
+    /// `ExceptionCheck`.
     pub const EXCEPTION_CHECK: usize = 228;
+    /// `GetDirectBufferAddress`.
+    pub const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
+    /// `GetDirectBufferCapacity` (the last slot this crate reads).
+    pub const GET_DIRECT_BUFFER_CAPACITY: usize = 231;
 }
 
 /// Opaque padding covering the unused slots strictly between `prev` and `next`.
@@ -139,6 +146,12 @@ pub struct JniNativeInterface {
     pub _pad7: [*const c_void; gap(slot::GET_STRING_REGION, slot::EXCEPTION_CHECK)],
     /// [`slot::EXCEPTION_CHECK`]: `ExceptionCheck`.
     pub exception_check: Option<FnExceptionCheck>,
+    /// Unused slot (`NewDirectByteBuffer`, slot 229).
+    pub _pad8: [*const c_void; gap(slot::EXCEPTION_CHECK, slot::GET_DIRECT_BUFFER_ADDRESS)],
+    /// [`slot::GET_DIRECT_BUFFER_ADDRESS`]: `GetDirectBufferAddress`.
+    pub get_direct_buffer_address: Option<FnGetDirectBufferAddress>,
+    /// [`slot::GET_DIRECT_BUFFER_CAPACITY`]: `GetDirectBufferCapacity`.
+    pub get_direct_buffer_capacity: Option<FnGetDirectBufferCapacity>,
 }
 
 impl JniNativeInterface {
@@ -161,13 +174,21 @@ impl JniNativeInterface {
         get_string_region: None,
         _pad7: [core::ptr::null(); gap(slot::GET_STRING_REGION, slot::EXCEPTION_CHECK)],
         exception_check: None,
+        _pad8: [core::ptr::null(); gap(slot::EXCEPTION_CHECK, slot::GET_DIRECT_BUFFER_ADDRESS)],
+        get_direct_buffer_address: None,
+        get_direct_buffer_capacity: None,
     };
 }
 
-// `NewString` and `GetStringLength` are adjacent slots, and the table ends at `ExceptionCheck`.
+// `NewString`/`GetStringLength` and `GetDirectBufferAddress`/`GetDirectBufferCapacity` are
+// adjacent slots, and the table ends at `GetDirectBufferCapacity`.
 const _: () = {
     assert!(slot::GET_STRING_LENGTH == slot::NEW_STRING + 1);
-    assert!(size_of::<JniNativeInterface>() == (slot::EXCEPTION_CHECK + 1) * size_of::<*const c_void>());
+    assert!(slot::GET_DIRECT_BUFFER_CAPACITY == slot::GET_DIRECT_BUFFER_ADDRESS + 1);
+    assert!(
+        size_of::<JniNativeInterface>()
+            == (slot::GET_DIRECT_BUFFER_CAPACITY + 1) * size_of::<*const c_void>()
+    );
 };
 
 #[inline]
@@ -335,6 +356,45 @@ pub unsafe fn new_jbyte_array(env: JniEnvPtr, bytes: &[u8]) -> JByteArray {
         }
     }
     arr
+}
+
+/// Returns `(ptr, capacity)` for a Java `java.nio.DirectByteBuffer` with zero allocation and zero
+/// copy. Returns `Err(JniCallError)` when `buf` is null, non-direct, or a JNI call fails.
+///
+/// # Safety
+/// `env` must be a valid `JNIEnv*` and `buf` null or a valid `jobject` reference.
+pub unsafe fn direct_buffer_parts(
+    env: JniEnvPtr,
+    buf: JObject,
+) -> Result<(*mut u8, usize), JniCallError> {
+    if buf.is_null() {
+        return Err(JniCallError);
+    }
+    // SAFETY: `vtable` validates non-null `env` and table pointer.
+    let Some(vt) = (unsafe { vtable(env) }) else {
+        return Err(JniCallError);
+    };
+    let (Some(get_addr), Some(get_cap)) =
+        (vt.get_direct_buffer_address, vt.get_direct_buffer_capacity)
+    else {
+        return Err(JniCallError);
+    };
+    // SAFETY: `buf` is a non-null `jobject` valid in `env`.
+    let cap = unsafe { get_cap(env, buf) };
+    // SAFETY: Check and clear any pending exception.
+    if unsafe { clear_exception(env) } || cap < 0 {
+        return Err(JniCallError);
+    }
+    // SAFETY: `buf` is a non-null `jobject` valid in `env`.
+    let addr = unsafe { get_addr(env, buf) };
+    // SAFETY: Check and clear any pending exception.
+    if unsafe { clear_exception(env) } || addr.is_null() {
+        return Err(JniCallError);
+    }
+    let Ok(cap_usize) = usize::try_from(cap) else {
+        return Err(JniCallError);
+    };
+    Ok((addr.cast::<u8>(), cap_usize))
 }
 
 /// Converts a UTF-16 slice to a valid Rust UTF-8 [`String`], replacing unpaired surrogates with

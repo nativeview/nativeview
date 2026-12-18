@@ -119,7 +119,10 @@ pub use barcode::{
     BarcodeThrottle, DecodedBarcode, DEFAULT_BARCODE_THROTTLE_MS, MAX_BARCODE_VALUE_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use barcode::{decode_frame_qr, decode_qr_luma, decode_qr_luma_wire};
+pub use barcode::{
+    decode_frame_qr, decode_qr_luma, decode_qr_luma_strided, decode_qr_luma_wire_into,
+    encode_decoded_barcodes_wire_into, NV_CAMERA_BARCODE_BUFFER_TOO_SMALL,
+};
 pub use spec::{
     box_camera_host_ops, decode_camera_barcode_detected, decode_camera_device_list_changed,
     decode_camera_error, decode_camera_interrupted, decode_camera_recording_progress,

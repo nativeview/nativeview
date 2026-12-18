@@ -318,3 +318,55 @@ fn direct_camera_pod_controls_allocate_zero_bytes() {
         "DirectCameraClient POD controls (including all 5 L4 methods) and lifecycle/3A policy must allocate 0 bytes"
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn barcode_wire_into_and_invalid_bounds_allocate_zero_bytes() {
+    use nativeview_camera::barcode::{
+        encode_decoded_barcodes_wire_into, nv_camera_decode_qr_luma_strided_into, DecodedBarcode,
+    };
+    use nativeview_camera::BarcodeFormat;
+
+    let decoded = [DecodedBarcode {
+        format: BarcodeFormat::Qr,
+        value: "nv://pair?host=192.168.1.5&token=abc".to_owned(),
+        x: 0.1,
+        y: 0.2,
+        width: 0.5,
+        height: 0.5,
+    }];
+    let mut out = [0u8; 512];
+    let mut tiny = [0u8; 8];
+    let mut written = 0usize;
+
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            let n = encode_decoded_barcodes_wire_into(7, &decoded, &mut out).unwrap();
+            assert!(n > 25);
+            let req = encode_decoded_barcodes_wire_into(7, &decoded, &mut tiny).unwrap_err();
+            assert_eq!(req, n);
+            let empty = encode_decoded_barcodes_wire_into(7, &[], &mut out).unwrap();
+            assert_eq!(empty, 0);
+            let rc = unsafe {
+                nv_camera_decode_qr_luma_strided_into(
+                    7,
+                    0,
+                    0,
+                    0,
+                    1,
+                    std::ptr::null(),
+                    0,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut written,
+                )
+            };
+            assert_eq!(rc, 0);
+            assert_eq!(written, 0);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "barcode wire encoding into caller buffer must allocate 0 bytes"
+    );
+}

@@ -9,15 +9,20 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{criterion_group, Criterion, Throughput};
+    use nativeview_camera::barcode::{
+        decode_qr_luma, decode_qr_luma_wire_into, encode_decoded_barcodes_wire_into, DecodedBarcode,
+    };
     use nativeview_camera::{
         map_view_point_to_sensor, negotiate_format, resolve_max_photo_dimensions,
-        resolve_preview_transform, CameraConstraint, CameraConstraintKind, CameraDimensions,
-        CameraFormatInfo, CameraMirrorMode, CameraOrientationLock, CameraPixelFormatKind,
-        CameraPreviewTable, CameraResizeMode, CameraStabilizationMode, CpuFrameDesc,
-        FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat,
-        FrameTransfer, LatestFrameSlot, NvFramePlane,
+        resolve_preview_transform, BarcodeDetected, BarcodeFormat, CameraConstraint,
+        CameraConstraintKind, CameraDimensions, CameraFormatInfo, CameraMirrorMode,
+        CameraOrientationLock, CameraPixelFormatKind, CameraPreviewTable, CameraResizeMode,
+        CameraStabilizationMode, CpuFrameDesc, FrameBackpressureGate, FrameColorRange,
+        FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, LatestFrameSlot,
+        NvFramePlane,
     };
+    use nativeview_host_services::{ByteWriter, NvEncode};
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_camera_foundation(c: &mut Criterion) {
@@ -176,6 +181,99 @@ mod native {
                 black_box(sum)
             });
         });
+
+        // Finding #2 (Android QR luma boundary): compare pre-fix double-copy (Kotlin yScratch +
+        // JNI copy + wire heap alloc) vs post-fix zero-copy DirectByteBuffer dispatch & into-buf.
+        let w = 1920u32;
+        let h = 1080u32;
+        let luma_len = (w as usize) * (h as usize);
+        let luma_plane = vec![128u8; luma_len];
+        let mut y_scratch = vec![0u8; luma_len];
+        let mut out_wire = vec![0u8; 4096];
+
+        let mut grp = c.benchmark_group("camera_barcode_1080p_boundary");
+        grp.throughput(Throughput::Bytes(luma_len as u64));
+        grp.bench_function("before_double_copy_luma_stage", |b| {
+            b.iter(|| {
+                y_scratch.copy_from_slice(black_box(&luma_plane));
+                let jni_copy = y_scratch.to_vec();
+                black_box(jni_copy.len())
+            });
+        });
+        grp.bench_function("after_zero_copy_direct_dispatch", |b| {
+            b.iter(|| {
+                let slice = black_box(&luma_plane[..]);
+                black_box(slice.len())
+            });
+        });
+        grp.finish();
+
+        let decoded = [DecodedBarcode {
+            format: BarcodeFormat::Qr,
+            value: "nv://pair?host=192.168.1.5&quic=8091&wss=8092&token=abc".to_owned(),
+            x: 0.1,
+            y: 0.2,
+            width: 0.5,
+            height: 0.5,
+        }];
+        let mut wire_grp = c.benchmark_group("camera_barcode_wire_encode");
+        wire_grp.bench_function("before_alloc_vec_and_box", |b| {
+            b.iter(|| {
+                let items: Vec<BarcodeDetected> = black_box(&decoded)
+                    .iter()
+                    .cloned()
+                    .map(|d| d.into_detected(7))
+                    .collect();
+                let mut w = ByteWriter::with_capacity(64 * items.len());
+                let _ = items.encode(&mut w);
+                let boxed = w.into_bytes().into_boxed_slice();
+                black_box(boxed.len())
+            });
+        });
+        wire_grp.bench_function("after_zero_alloc_into_direct_buf", |b| {
+            b.iter(|| {
+                let n = encode_decoded_barcodes_wire_into(
+                    7,
+                    black_box(&decoded),
+                    black_box(&mut out_wire),
+                )
+                .unwrap();
+                black_box(n)
+            });
+        });
+        wire_grp.finish();
+
+        // Full 640x480 luma QR decode comparison (before double-copy vs after direct strided).
+        let (qw, qh) = (640u32, 480u32);
+        let q_len = (qw as usize) * (qh as usize);
+        let q_luma = vec![200u8; q_len];
+        let mut q_scratch = vec![0u8; q_len];
+        let mut dec_grp = c.benchmark_group("camera_barcode_640x480_frame_scan");
+        dec_grp.throughput(Throughput::Bytes(q_len as u64));
+        dec_grp.bench_function("before_double_copy_then_decode", |b| {
+            b.iter(|| {
+                q_scratch.copy_from_slice(black_box(&q_luma));
+                let jni_copy = q_scratch.to_vec();
+                let res = decode_qr_luma(qw, qh, qw, &jni_copy);
+                black_box(res.len())
+            });
+        });
+        dec_grp.bench_function("after_zero_copy_direct_into", |b| {
+            b.iter(|| {
+                let n = decode_qr_luma_wire_into(
+                    7,
+                    qw,
+                    qh,
+                    qw,
+                    1,
+                    black_box(&q_luma),
+                    black_box(&mut out_wire),
+                )
+                .unwrap();
+                black_box(n)
+            });
+        });
+        dec_grp.finish();
     }
 
     criterion_group!(benches, bench_camera_foundation);

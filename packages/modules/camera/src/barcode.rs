@@ -159,28 +159,24 @@ impl BarcodeThrottle {
     }
 }
 
-/// Decodes all QR codes present in an 8-bit grayscale (`Y` / luma) plane using `rqrr`.
-///
-/// `stride` is the row stride in bytes and must be `>= width`. Returns an empty vector if the
-/// dimensions or buffer slice are invalid, or if no valid UTF-8 QR codes are detected.
+/// Status returned by [`nv_camera_decode_qr_luma_strided_into`] when `out_cap` is smaller than
+/// the encoded wire payload (`*out_written` receives the exact required byte count).
+pub const NV_CAMERA_BARCODE_BUFFER_TOO_SMALL: i32 = 2;
+
 #[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn decode_qr_luma(width: u32, height: u32, stride: u32, luma: &[u8]) -> Vec<DecodedBarcode> {
+fn decode_qr_with_pixel_fn(
+    width: u32,
+    height: u32,
+    pixel_at: impl FnMut(usize, usize) -> u8,
+) -> Vec<DecodedBarcode> {
     let w = width as usize;
     let h = height as usize;
-    let s = stride as usize;
-    if w == 0 || h == 0 || s < w {
-        return Vec::new();
-    }
-    let Some(required) = (h - 1).checked_mul(s).and_then(|n| n.checked_add(w)) else {
-        return Vec::new();
-    };
-    if luma.len() < required {
+    if w == 0 || h == 0 {
         return Vec::new();
     }
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| luma[y * s + x]);
+        let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, pixel_at);
         let grids = img.detect_grids();
         if grids.is_empty() {
             return Vec::new();
@@ -226,14 +222,66 @@ pub fn decode_qr_luma(width: u32, height: u32, stride: u32, luma: &[u8]) -> Vec<
     result.unwrap_or_default()
 }
 
-/// Decodes QR codes directly from a CPU-mappable [`FrameLease`].
+/// Decodes all QR codes present in an 8-bit grayscale (`Y` / luma) plane with arbitrary
+/// `row_stride` and `pixel_stride` (`>= 1`) directly from `luma` with zero intermediate copy.
 ///
-/// - For `Nv12` and `Yuv420_888`, reads the Y plane directly with zero pixel copy.
-/// - For `P010`, `Bgra8`, and `Rgba8`, extracts 8-bit luma into the caller's reusable `scratch`
-///   buffer so steady-state frames perform zero heap allocations for pixel conversion.
+/// Returns an empty vector if the dimensions, strides, or buffer length are invalid, or if no
+/// valid UTF-8 QR codes are detected.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn decode_frame_qr(frame: &FrameLease, scratch: &mut Vec<u8>) -> Vec<DecodedBarcode> {
+pub fn decode_qr_luma_strided(
+    width: u32,
+    height: u32,
+    row_stride: u32,
+    pixel_stride: u32,
+    luma: &[u8],
+) -> Vec<DecodedBarcode> {
+    let w = width as usize;
+    let h = height as usize;
+    let s = row_stride as usize;
+    let ps = pixel_stride as usize;
+    if w == 0 || h == 0 || ps == 0 {
+        return Vec::new();
+    }
+    let Some(min_row_bytes) = (w - 1).checked_mul(ps).and_then(|n| n.checked_add(1)) else {
+        return Vec::new();
+    };
+    if s < min_row_bytes {
+        return Vec::new();
+    }
+    let Some(required) = (h - 1)
+        .checked_mul(s)
+        .and_then(|n| n.checked_add(min_row_bytes))
+    else {
+        return Vec::new();
+    };
+    if luma.len() < required {
+        return Vec::new();
+    }
+
+    if ps == 1 {
+        decode_qr_with_pixel_fn(width, height, |x, y| luma[y * s + x])
+    } else {
+        decode_qr_with_pixel_fn(width, height, |x, y| luma[y * s + x * ps])
+    }
+}
+
+/// Decodes all QR codes present in an 8-bit grayscale (`Y` / luma) plane using `rqrr`.
+///
+/// `stride` is the row stride in bytes and must be `>= width`. Returns an empty vector if the
+/// dimensions or buffer slice are invalid, or if no valid UTF-8 QR codes are detected.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn decode_qr_luma(width: u32, height: u32, stride: u32, luma: &[u8]) -> Vec<DecodedBarcode> {
+    decode_qr_luma_strided(width, height, stride, 1, luma)
+}
+
+/// Decodes QR codes directly from a CPU-mappable [`FrameLease`] with zero intermediate luma
+/// scratch copy across all supported pixel formats (`Nv12`, `Yuv420_888` with any `pixel_stride`,
+/// `P010`, `Bgra8`, and `Rgba8`).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn decode_frame_qr(frame: &FrameLease, _scratch: &mut Vec<u8>) -> Vec<DecodedBarcode> {
     let desc = frame.frame();
     let width = desc.width;
     let height = desc.height;
@@ -257,37 +305,8 @@ pub fn decode_frame_qr(frame: &FrameLease, scratch: &mut Vec<u8>) -> Vec<Decoded
             .plane_pixel_stride(0)
             .filter(|&ps| ps > 0)
             .unwrap_or(desc.planes[0].pixel_stride)
-            .max(1) as usize;
-        if pix_fmt == FramePixelFormat::Yuv420_888 as u8 && pixel_stride > 1 {
-            let Some(min_row_bytes) = (w - 1)
-                .checked_mul(pixel_stride)
-                .and_then(|n| n.checked_add(1))
-            else {
-                return Vec::new();
-            };
-            if s < min_row_bytes
-                || (h - 1)
-                    .checked_mul(s)
-                    .and_then(|n| n.checked_add(min_row_bytes))
-                    .is_none_or(|req| plane0.len() < req)
-            {
-                return Vec::new();
-            }
-            let Some(total) = w.checked_mul(h) else {
-                return Vec::new();
-            };
-            scratch.clear();
-            scratch.reserve(total.saturating_sub(scratch.capacity()));
-            for y in 0..h {
-                let row_off = y * s;
-                for x in 0..w {
-                    scratch.push(plane0[row_off + x * pixel_stride]);
-                }
-            }
-            decode_qr_luma(width, height, width, scratch)
-        } else {
-            decode_qr_luma(width, height, stride, plane0)
-        }
+            .max(1);
+        decode_qr_luma_strided(width, height, stride, u32::from(pixel_stride), plane0)
     } else if pix_fmt == FramePixelFormat::P010 as u8 {
         let Some(min_stride) = w.checked_mul(2) else {
             return Vec::new();
@@ -300,19 +319,8 @@ pub fn decode_frame_qr(frame: &FrameLease, scratch: &mut Vec<u8>) -> Vec<Decoded
         {
             return Vec::new();
         }
-        let Some(total) = w.checked_mul(h) else {
-            return Vec::new();
-        };
-        scratch.clear();
-        scratch.reserve(total.saturating_sub(scratch.capacity()));
-        for y in 0..h {
-            let row = &plane0[y * s..y * s + min_stride];
-            for x in 0..w {
-                // Little-endian 16-bit P010 sample: top 8 bits live in the odd byte.
-                scratch.push(row[x * 2 + 1]);
-            }
-        }
-        decode_qr_luma(width, height, width, scratch)
+        // Little-endian 16-bit P010 sample: top 8 bits live in the odd byte.
+        decode_qr_with_pixel_fn(width, height, |x, y| plane0[y * s + x * 2 + 1])
     } else if pix_fmt == FramePixelFormat::Bgra8 as u8 || pix_fmt == FramePixelFormat::Rgba8 as u8 {
         let Some(min_stride) = w.checked_mul(4) else {
             return Vec::new();
@@ -325,110 +333,178 @@ pub fn decode_frame_qr(frame: &FrameLease, scratch: &mut Vec<u8>) -> Vec<Decoded
         {
             return Vec::new();
         }
-        let Some(total) = w.checked_mul(h) else {
-            return Vec::new();
-        };
-        scratch.clear();
-        scratch.reserve(total.saturating_sub(scratch.capacity()));
-        let is_bgra = pix_fmt == FramePixelFormat::Bgra8 as u8;
-        for y in 0..h {
-            let row = &plane0[y * s..y * s + min_stride];
-            for px in row.chunks_exact(4) {
-                let (r, g, b) = if is_bgra {
-                    (u32::from(px[2]), u32::from(px[1]), u32::from(px[0]))
-                } else {
-                    (u32::from(px[0]), u32::from(px[1]), u32::from(px[2]))
-                };
-                let luma = ((77 * r + 150 * g + 29 * b) >> 8) as u8;
-                scratch.push(luma);
-            }
+        if pix_fmt == FramePixelFormat::Bgra8 as u8 {
+            decode_qr_with_pixel_fn(width, height, |x, y| {
+                let o = y * s + x * 4;
+                let b = u32::from(plane0[o]);
+                let g = u32::from(plane0[o + 1]);
+                let r = u32::from(plane0[o + 2]);
+                ((77 * r + 150 * g + 29 * b) >> 8) as u8
+            })
+        } else {
+            decode_qr_with_pixel_fn(width, height, |x, y| {
+                let o = y * s + x * 4;
+                let r = u32::from(plane0[o]);
+                let g = u32::from(plane0[o + 1]);
+                let b = u32::from(plane0[o + 2]);
+                ((77 * r + 150 * g + 29 * b) >> 8) as u8
+            })
         }
-        decode_qr_luma(width, height, width, scratch)
     } else {
         Vec::new()
     }
 }
 
-/// Encodes all QR codes decoded from an 8-bit luma plane into wire bytes (`u32` count followed by
-/// `count` wire-encoded [`BarcodeDetected`] records) for cross-language FFI callers such as Android.
 #[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn decode_qr_luma_wire(
-    session_id: u32,
-    width: u32,
-    height: u32,
-    stride: u32,
-    luma: &[u8],
-) -> Vec<u8> {
-    use nativeview_host_services::{ByteWriter, NvEncode};
-    let decoded: Vec<BarcodeDetected> = decode_qr_luma(width, height, stride, luma)
-        .into_iter()
-        .map(|d| d.into_detected(session_id))
-        .collect();
-    if decoded.is_empty() {
-        return Vec::new();
+struct SizingSink(usize);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl nativeview_abi::codec::ByteSink for SizingSink {
+    #[inline]
+    fn put_raw(&mut self, bytes: &[u8]) -> Result<(), nativeview_abi::codec::CodecError> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(())
     }
-    let mut out = ByteWriter::with_capacity(64 * decoded.len());
-    let _ = decoded.encode(&mut out);
-    out.into_bytes()
+
+    #[inline]
+    fn put_zeroes(&mut self, count: usize) -> Result<(), nativeview_abi::codec::CodecError> {
+        self.0 = self.0.saturating_add(count);
+        Ok(())
+    }
 }
 
-/// C ABI helper decoding QR codes from an 8-bit luma buffer into a newly allocated wire buffer
-/// (matching [`decode_qr_luma_wire`]). Callers free non-null outputs via
-/// [`nv_camera_barcode_wire_free`].
 #[cfg(not(target_arch = "wasm32"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_camera_decode_qr_luma_wire(
+fn encode_decoded_barcodes_to_sink<W: nativeview_abi::codec::ByteSink + ?Sized>(
+    session_id: u32,
+    decoded: &[DecodedBarcode],
+    w: &mut W,
+) -> Result<(), nativeview_abi::codec::CodecError> {
+    use nativeview_abi::codec::NvEncode;
+    w.put_len(decoded.len())?;
+    for d in decoded {
+        session_id.encode(w)?;
+        d.format.encode(w)?;
+        d.value.as_str().encode(w)?;
+        d.x.encode(w)?;
+        d.y.encode(w)?;
+        d.width.encode(w)?;
+        d.height.encode(w)?;
+    }
+    Ok(())
+}
+
+/// Encodes `decoded` into caller-provided `out` (`u32` count followed by `count` wire-encoded
+/// [`BarcodeDetected`] records) with zero heap allocations.
+///
+/// Returns `Ok(written)` when the payload fits in `out`, or `Err(required_len)` when `out` is
+/// too small.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn encode_decoded_barcodes_wire_into(
+    session_id: u32,
+    decoded: &[DecodedBarcode],
+    out: &mut [u8],
+) -> Result<usize, usize> {
+    use nativeview_abi::codec::SliceWriter;
+    if decoded.is_empty() {
+        return Ok(0);
+    }
+    let mut writer = SliceWriter::new(out);
+    match encode_decoded_barcodes_to_sink(session_id, decoded, &mut writer) {
+        Ok(()) => Ok(writer.pos()),
+        Err(_) => {
+            let mut sizer = SizingSink(0);
+            let _ = encode_decoded_barcodes_to_sink(session_id, decoded, &mut sizer);
+            Err(sizer.0)
+        }
+    }
+}
+
+/// Decodes QR codes from a strided 8-bit luma plane and encodes wire bytes directly into
+/// caller-provided `out` (`u32` count followed by `count` wire-encoded [`BarcodeDetected`]
+/// records) with zero intermediate pixel copy and zero wire heap allocation.
+///
+/// Returns `Ok(0)` when no QR codes were found, `Ok(written)` on success, or `Err(required_len)`
+/// when `out` is too small.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn decode_qr_luma_wire_into(
     session_id: u32,
     width: u32,
     height: u32,
-    stride: u32,
+    row_stride: u32,
+    pixel_stride: u32,
+    luma: &[u8],
+    out: &mut [u8],
+) -> Result<usize, usize> {
+    let decoded = decode_qr_luma_strided(width, height, row_stride, pixel_stride, luma);
+    encode_decoded_barcodes_wire_into(session_id, &decoded, out)
+}
+
+/// C ABI helper decoding QR codes from a strided 8-bit luma buffer directly into caller-provided
+/// `out_buf` (`out_cap` bytes), performing zero pixel copies and zero output heap allocations.
+///
+/// Returns:
+/// - `0` (`NV_MOD_OK`): success (`*out_written == 0` if no QR codes were found).
+/// - `2` ([`NV_CAMERA_BARCODE_BUFFER_TOO_SMALL`]): `out_cap` is too small (`*out_written` holds
+///   the exact required byte length).
+/// - `-4` (`NV_MOD_INVALID_ARG`): `out_written` is null.
+#[cfg(not(target_arch = "wasm32"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_camera_decode_qr_luma_strided_into(
+    session_id: u32,
+    width: u32,
+    height: u32,
+    row_stride: u32,
+    pixel_stride: u32,
     luma_ptr: *const u8,
     luma_len: usize,
-    out_ptr: *mut *mut u8,
-    out_len: *mut usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_written: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
+    if out_written.is_null() {
         return nativeview_abi::NvModStatus::InvalidArg.as_i32();
     }
-    // SAFETY: Caller guarantees `out_ptr` and `out_len` are valid writable pointers.
+    // SAFETY: Caller guarantees `out_written` is a valid writable pointer.
     unsafe {
-        *out_ptr = std::ptr::null_mut();
-        *out_len = 0;
+        *out_written = 0;
     }
-    if luma_ptr.is_null() || luma_len == 0 {
+    if luma_ptr.is_null() || luma_len == 0 || width == 0 || height == 0 || pixel_stride == 0 {
         return nativeview_abi::NvModStatus::Ok.as_i32();
     }
     // SAFETY: Caller guarantees `luma_ptr` is valid for `luma_len` readable bytes.
     let luma = unsafe { std::slice::from_raw_parts(luma_ptr, luma_len) };
-    let wire = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        decode_qr_luma_wire(session_id, width, height, stride, luma)
-    }))
-    .unwrap_or_default();
-    if wire.is_empty() {
-        return nativeview_abi::NvModStatus::Ok.as_i32();
-    }
-    let boxed = wire.into_boxed_slice();
-    let len = boxed.len();
-    let ptr = Box::into_raw(boxed) as *mut u8;
-    // SAFETY: `out_ptr` and `out_len` checked non-null above.
-    unsafe {
-        *out_ptr = ptr;
-        *out_len = len;
-    }
-    nativeview_abi::NvModStatus::Ok.as_i32()
-}
-
-/// Frees a buffer previously allocated by [`nv_camera_decode_qr_luma_wire`].
-#[cfg(not(target_arch = "wasm32"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_camera_barcode_wire_free(ptr: *mut u8, len: usize) {
-    if ptr.is_null() || len == 0 {
-        return;
-    }
-    // SAFETY: `ptr` and `len` came from `Box::into_raw(wire.into_boxed_slice())`.
-    let slice_ptr = std::ptr::slice_from_raw_parts_mut(ptr, len);
-    unsafe {
-        drop(Box::from_raw(slice_ptr));
+    let out_slice = if out_buf.is_null() || out_cap == 0 {
+        &mut [][..]
+    } else {
+        // SAFETY: Caller guarantees `out_buf` is valid for `out_cap` writable bytes.
+        unsafe { std::slice::from_raw_parts_mut(out_buf, out_cap) }
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        decode_qr_luma_wire_into(
+            session_id,
+            width,
+            height,
+            row_stride,
+            pixel_stride,
+            luma,
+            out_slice,
+        )
+    }));
+    match outcome {
+        Ok(Ok(written)) => {
+            // SAFETY: `out_written` was checked non-null above.
+            unsafe {
+                *out_written = written;
+            }
+            nativeview_abi::NvModStatus::Ok.as_i32()
+        }
+        Ok(Err(required)) => {
+            // SAFETY: `out_written` was checked non-null above.
+            unsafe {
+                *out_written = required;
+            }
+            NV_CAMERA_BARCODE_BUFFER_TOO_SMALL
+        }
+        Err(_) => nativeview_abi::NvModStatus::InternalError.as_i32(),
     }
 }

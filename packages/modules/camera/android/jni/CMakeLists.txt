@@ -10,7 +10,7 @@ get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.."
 set(NV_CAMERA_CXX_INC "${NV_REPO_ROOT}/packages/modules/camera/cxx/include")
 
 # Object library consumers link alongside the app's Rust shared library exporting
-# `nv_camera_decode_qr_luma_wire` / `nv_camera_barcode_wire_free`.
+# `nv_camera_decode_qr_luma_strided_into`.
 add_library(nv_camera_barcode_jni OBJECT Barcode.cpp)
 target_include_directories(nv_camera_barcode_jni PUBLIC "${NV_CAMERA_CXX_INC}")
 if(NOT MSVC)
@@ -18,10 +18,10 @@ if(NOT MSVC)
 endif()
 
 if(ANDROID)
-  # Bundle `Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire` into
+  # Bundle `Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect` into
   # `libnv_camera_barcode_jni.so` inside `nativeview-camera-android`'s AAR. The pure-Rust
-  # `nv_camera_decode_qr_luma_wire` / `nv_camera_barcode_wire_free` symbols resolve dynamically
-  # from the host/app Rust shared library at runtime.
+  # `nv_camera_decode_qr_luma_strided_into` symbol resolves dynamically from the host/app Rust
+  # shared library at runtime.
   add_library(nv_camera_barcode_jni_shared SHARED $<TARGET_OBJECTS:nv_camera_barcode_jni>)
   set_target_properties(nv_camera_barcode_jni_shared PROPERTIES OUTPUT_NAME "nv_camera_barcode_jni")
   target_link_options(nv_camera_barcode_jni_shared PRIVATE "-Wl,--unresolved-symbols=ignore-all")

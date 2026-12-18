@@ -147,8 +147,137 @@ class BarcodeScannerTest {
     }
 
     @Test
-    fun `native decoder gracefully returns empty when native library is absent`() {
+    fun `processImageProxy dispatches DirectByteBuffer with zero luma copy for pixelStride 1 and 2`() {
+        var nowMs = 1000L
+        var capturedOffset = -1
+        var capturedLen = -1
+        var capturedRowStride = -1
+        var capturedPixelStride = -1
+        var capturedBuffer: ByteBuffer? = null
+        val directDecoder = object : CameraBarcodeDecoder {
+            override val supportsDirectBuffer: Boolean = true
+            override fun decodeQrLuma(
+                sessionId: Int,
+                luma: ByteArray,
+                width: Int,
+                height: Int,
+                rowStride: Int,
+            ): List<BarcodeDetected> {
+                throw AssertionError("direct decoder must not fall back to ByteArray copy")
+            }
+
+            override fun decodeQrLumaDirect(
+                sessionId: Int,
+                luma: ByteBuffer,
+                offset: Int,
+                len: Int,
+                width: Int,
+                height: Int,
+                rowStride: Int,
+                pixelStride: Int,
+            ): List<BarcodeDetected> {
+                capturedBuffer = luma
+                capturedOffset = offset
+                capturedLen = len
+                capturedRowStride = rowStride
+                capturedPixelStride = pixelStride
+                return listOf(BarcodeDetected(sessionId, BarcodeFormat.Qr, "nv://direct", 0.1f, 0.2f, 0.3f, 0.4f))
+            }
+        }
+
+        val scanner = BarcodeSessionScanner(
+            config = BarcodeScanConfig(enabled = true, formats = listOf(BarcodeFormat.Qr), throttleMs = 1),
+            decoder = directDecoder,
+            clockMs = { nowMs },
+        )
+
+        fun fakeProxy(buf: ByteBuffer, w: Int, h: Int, rowStride: Int, pixelStride: Int): androidx.camera.core.ImageProxy {
+            val plane = object : androidx.camera.core.ImageProxy.PlaneProxy {
+                override fun getRowStride(): Int = rowStride
+                override fun getPixelStride(): Int = pixelStride
+                override fun getBuffer(): ByteBuffer = buf
+            }
+            return object : androidx.camera.core.ImageProxy {
+                override fun close() {}
+                override fun getCropRect() = android.graphics.Rect(0, 0, w, h)
+                override fun setCropRect(rect: android.graphics.Rect?) {}
+                override fun getFormat(): Int = android.graphics.ImageFormat.YUV_420_888
+                override fun getHeight(): Int = h
+                override fun getWidth(): Int = w
+                override fun getPlanes(): Array<androidx.camera.core.ImageProxy.PlaneProxy> = arrayOf(plane)
+                override fun getImageInfo(): androidx.camera.core.ImageInfo =
+                    throw UnsupportedOperationException()
+                override fun getImage(): android.media.Image? = null
+            }
+        }
+
+        val emitted = ArrayList<BarcodeDetected>()
+        // 0. Undersized direct buffer is safely rejected without invoking decoder or allocating scratch.
+        val tooSmall = ByteBuffer.allocateDirect(3 * 12)
+        scanner.processImageProxy(7, fakeProxy(tooSmall, 8, 4, 12, 1)) { emitted.add(it) }
+        assertEquals(0L, scanner.directDispatchCountForTest)
+        assertEquals(0L, scanner.lumaCopyCountForTest)
+        assertEquals(0, emitted.size)
+
+        // 1. pixelStride == 1, padded rowStride == 12, non-zero buffer position == 5.
+        val req1 = 3 * 12 + 8
+        val direct1 = ByteBuffer.allocateDirect(5 + req1)
+        direct1.position(5)
+        scanner.processImageProxy(7, fakeProxy(direct1, 8, 4, 12, 1)) { emitted.add(it) }
+        assertTrue(capturedBuffer === direct1)
+        assertEquals(5, capturedOffset)
+        assertEquals(req1, capturedLen)
+        assertEquals(12, capturedRowStride)
+        assertEquals(1, capturedPixelStride)
+        assertEquals(5, direct1.position(), "processImageProxy must not mutate plane ByteBuffer position")
+        assertEquals(0L, scanner.lumaCopyCountForTest)
+        assertEquals(0, scanner.yScratchCapacityForTest)
+        assertEquals(1L, scanner.directDispatchCountForTest)
+        assertEquals(1, emitted.size)
+
+        // 2. pixelStride == 2 (strided Y plane) still takes the zero-copy direct path.
+        nowMs = 2000L
+        val direct2 = ByteBuffer.allocateDirect(4 + 4 * 20)
+        direct2.position(4)
+        scanner.processImageProxy(7, fakeProxy(direct2, 8, 4, 20, 2)) { emitted.add(it) }
+        assertTrue(capturedBuffer === direct2)
+        assertEquals(4, capturedOffset)
+        assertEquals(20, capturedRowStride)
+        assertEquals(2, capturedPixelStride)
+        assertEquals(4, direct2.position())
+        assertEquals(0L, scanner.lumaCopyCountForTest)
+        assertEquals(0, scanner.yScratchCapacityForTest)
+        assertEquals(2L, scanner.directDispatchCountForTest)
+        assertEquals(2, emitted.size)
+    }
+
+    @Test
+    fun `direct wire buffer decoder matches WireCodec Writer byte-for-byte`() {
+        val items = listOf(
+            BarcodeDetected(7, BarcodeFormat.Qr, "nv://pair?host=10.0.0.1&token=xyz", 0.1f, 0.2f, 0.5f, 0.4f),
+            BarcodeDetected(7, BarcodeFormat.Qr, "€-utf8-qr-payload", 0.3f, 0.4f, 0.2f, 0.2f),
+        )
+        val w = WireCodec.Writer()
+        w.putU32(items.size)
+        for (item in items) item.encodeWire(w)
+        val wireBytes = w.toByteArray()
+        val direct = ByteBuffer.allocateDirect(wireBytes.size)
+        direct.put(wireBytes)
+        val decoded = NativeBarcodeDecoder.decodeBarcodesFromDirectBufferForTest(direct, wireBytes.size)
+        assertEquals(items, decoded)
+    }
+
+    @Test
+    fun `native decoder gracefully returns empty when native library is absent without copying direct input`() {
+        NativeBarcodeDecoder.resetCountersForTest()
+        val direct = ByteBuffer.allocateDirect(16)
+        val resDirect = NativeBarcodeDecoder.decodeQrLumaDirect(1, direct, 0, 16, 4, 4, 4, 1)
+        assertTrue(resDirect.isEmpty())
+        assertEquals(1L, NativeBarcodeDecoder.directDecodeCallsForTest)
+        assertEquals(0L, NativeBarcodeDecoder.fallbackCopyCallsForTest)
+
         val res = NativeBarcodeDecoder.decodeQrLuma(1, ByteArray(16), 4, 4, 4)
         assertTrue(res.isEmpty())
+        assertEquals(1L, NativeBarcodeDecoder.fallbackCopyCallsForTest)
     }
 }

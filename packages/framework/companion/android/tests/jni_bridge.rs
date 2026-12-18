@@ -3,7 +3,7 @@
 //!   `nativeAttachDevSheet`, `nativeOpenUrl`, `nativeGoHome`, `nativeReload`,
 //!   `nativeIsGuestActive`, `nativePoll`, `nativeLastError`)
 //! - UTF-16 <-> UTF-8 edge cases (ASCII, astral emoji, lone surrogates -> U+FFFD, null strings)
-//! - Pure-Rust `rqrr` QR decode JNI entrypoint (`nativeDecodeQrLumaWire`) using a real QR image
+//! - Pure-Rust `rqrr` QR decode JNI entrypoint (`nativeDecodeQrLumaDirect`) using a real QR image
 //! - Direct-FFI `http` (`0x0023`) registration, ref-counting, wire bridge dispatch, and teardown
 //! - `nv_runtime_get_interface` + `nv_companion_*` unified symbol re-exports.
 
@@ -32,11 +32,11 @@ use nv_companion_android::bridge::{
     Java_io_github_nativeview_companion_NvCompanionBridge_nativeUnregisterHttpHost,
 };
 use nv_companion_android::jni_sys::{
-    decode_utf16_lossy, JArray, JBoolean, JByte, JByteArray, JChar, JLong, JSize, JString,
+    decode_utf16_lossy, JArray, JBoolean, JByte, JByteArray, JChar, JLong, JObject, JSize, JString,
     JniEnvPtr, JniNativeInterface, JNI_FALSE, JNI_TRUE,
 };
 use nv_companion_android::nv_runtime_get_interface;
-use nv_companion_android::qr_jni::Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire;
+use nv_companion_android::qr_jni::Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect;
 use qrcodegen::{QrCode, QrCodeEcc};
 
 #[derive(Default)]
@@ -44,8 +44,16 @@ struct FakeJvmState {
     next_id: usize,
     strings: HashMap<usize, Vec<u16>>,
     byte_arrays: HashMap<usize, Vec<u8>>,
+    direct_buffers: HashMap<usize, (*mut u8, usize)>,
+    new_byte_array_calls: usize,
+    get_byte_array_region_calls: usize,
+    set_byte_array_region_calls: usize,
     pending_exception: bool,
 }
+
+// SAFETY: Mock test table stores pointers to buffers owned by the test stack frame for the
+// duration of each test assertion.
+unsafe impl Send for FakeJvmState {}
 
 static FAKE_JVM: Mutex<Option<FakeJvmState>> = Mutex::new(None);
 
@@ -118,6 +126,7 @@ unsafe extern "system" fn mock_new_byte_array(_env: JniEnvPtr, len: JSize) -> JB
         return core::ptr::null_mut();
     }
     with_jvm(|s| {
+        s.new_byte_array_calls += 1;
         s.next_id += 1;
         let id = s.next_id;
         s.byte_arrays.insert(id, vec![0u8; len as usize]);
@@ -133,7 +142,10 @@ unsafe extern "system" fn mock_get_byte_array_region(
     buf: *mut JByte,
 ) {
     let id = arr as usize;
-    let bytes = with_jvm(|s| s.byte_arrays.get(&id).cloned().unwrap_or_default());
+    let bytes = with_jvm(|s| {
+        s.get_byte_array_region_calls += 1;
+        s.byte_arrays.get(&id).cloned().unwrap_or_default()
+    });
     if start < 0 || len < 0 || (start as usize + len as usize) > bytes.len() || buf.is_null() {
         with_jvm(|s| s.pending_exception = true);
         return;
@@ -158,6 +170,7 @@ unsafe extern "system" fn mock_set_byte_array_region(
     // SAFETY: Caller passes readable `buf` of length `len`.
     let src = unsafe { core::slice::from_raw_parts(buf.cast::<u8>(), len as usize) };
     with_jvm(|s| {
+        s.set_byte_array_region_calls += 1;
         let Some(dst) = s.byte_arrays.get_mut(&id) else {
             s.pending_exception = true;
             return;
@@ -171,6 +184,36 @@ unsafe extern "system" fn mock_set_byte_array_region(
     });
 }
 
+unsafe extern "system" fn mock_get_direct_buffer_address(
+    _env: JniEnvPtr,
+    buf: JObject,
+) -> *mut c_void {
+    let id = buf as usize;
+    with_jvm(|s| {
+        s.direct_buffers
+            .get(&id)
+            .map_or(core::ptr::null_mut(), |(ptr, _)| (*ptr).cast::<c_void>())
+    })
+}
+
+unsafe extern "system" fn mock_get_direct_buffer_capacity(_env: JniEnvPtr, buf: JObject) -> JLong {
+    let id = buf as usize;
+    with_jvm(|s| {
+        s.direct_buffers
+            .get(&id)
+            .map_or(-1, |(_, cap)| *cap as JLong)
+    })
+}
+
+fn register_direct_buf(slice: &mut [u8]) -> JObject {
+    with_jvm(|s| {
+        s.next_id += 1;
+        let id = s.next_id;
+        s.direct_buffers.insert(id, (slice.as_mut_ptr(), slice.len()));
+        id as JObject
+    })
+}
+
 fn make_mock_vtable() -> JniNativeInterface {
     JniNativeInterface {
         exception_clear: Some(mock_exception_clear),
@@ -182,6 +225,8 @@ fn make_mock_vtable() -> JniNativeInterface {
         set_byte_array_region: Some(mock_set_byte_array_region),
         get_string_region: Some(mock_get_string_region),
         exception_check: Some(mock_exception_check),
+        get_direct_buffer_address: Some(mock_get_direct_buffer_address),
+        get_direct_buffer_capacity: Some(mock_get_direct_buffer_capacity),
         ..JniNativeInterface::EMPTY
     }
 }
@@ -200,20 +245,6 @@ fn read_mock_jstring(jstr: JString) -> String {
     let id = jstr as usize;
     let units = with_jvm(|st| st.strings.get(&id).cloned().unwrap_or_default());
     decode_utf16_lossy(&units)
-}
-
-fn alloc_jbyte_array(bytes: &[u8]) -> JByteArray {
-    with_jvm(|st| {
-        st.next_id += 1;
-        let id = st.next_id;
-        st.byte_arrays.insert(id, bytes.to_vec());
-        id as JByteArray
-    })
-}
-
-fn read_mock_jbyte_array(arr: JByteArray) -> Vec<u8> {
-    let id = arr as usize;
-    with_jvm(|st| st.byte_arrays.get(&id).cloned().unwrap_or_default())
 }
 
 #[test]
@@ -410,22 +441,61 @@ fn qr_jni_decodes_real_qr_code_from_luma_plane() {
         }
     }
 
-    let jbytes = alloc_jbyte_array(&luma);
-    // SAFETY: Mock `JNIEnv` and `jbyteArray` are valid.
-    let wire_arr = unsafe {
-        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire(
+    let prefix = 7usize;
+    let mut direct_luma = vec![0x5Au8; prefix + luma.len()];
+    direct_luma[prefix..].copy_from_slice(&luma);
+    let luma_len = luma.len();
+    let luma_obj = register_direct_buf(&mut direct_luma);
+
+    let mut tiny_out = [0u8; 8];
+    let tiny_obj = register_direct_buf(&mut tiny_out);
+    let mut out_wire = vec![0u8; 4096];
+    let out_obj = register_direct_buf(&mut out_wire);
+
+    let before_counts = with_jvm(|s| {
+        (
+            s.new_byte_array_calls,
+            s.get_byte_array_region_calls,
+            s.set_byte_array_region_calls,
+        )
+    });
+
+    // 1. Undersized direct output buffer returns negative required byte count.
+    let rc_small = unsafe {
+        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
             env,
             cls,
             7,
-            jbytes,
+            luma_obj,
+            prefix as i32,
+            luma_len as i32,
             side as i32,
             side as i32,
             row_stride as i32,
+            1,
+            tiny_obj,
         )
     };
-    assert!(!wire_arr.is_null(), "expected decoded QR wire bytes");
-    let wire = read_mock_jbyte_array(wire_arr);
-    let mut reader = nativeview_abi::codec::ByteReader::new(&wire);
+    assert!(rc_small < 0 && rc_small != i32::MIN, "rc_small={rc_small}");
+
+    // 2. Reusable direct output buffer receives wire bytes directly with 0 JNI byte[] calls.
+    let written = unsafe {
+        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
+            env,
+            cls,
+            7,
+            luma_obj,
+            prefix as i32,
+            luma_len as i32,
+            side as i32,
+            side as i32,
+            row_stride as i32,
+            1,
+            out_obj,
+        )
+    };
+    assert_eq!(written, -rc_small);
+    let mut reader = nativeview_abi::codec::ByteReader::new(&out_wire[..written as usize]);
     let decoded: Vec<nativeview_camera::BarcodeDetected> =
         nativeview_abi::codec::NvDecode::decode(&mut reader).expect("decode wire vec");
     assert_eq!(decoded.len(), 1);
@@ -433,14 +503,68 @@ fn qr_jni_decodes_real_qr_code_from_luma_plane() {
     assert_eq!(decoded[0].format, BarcodeFormat::Qr);
     assert_eq!(decoded[0].value, payload);
 
-    // Invalid dimensions return null safely.
-    // SAFETY: Mock `JNIEnv` is valid.
-    let bad = unsafe {
-        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire(
-            env, cls, 7, jbytes, 0, 10, 10,
+    // 3. Strided pixel_stride == 2 direct buffer decodes cleanly with zero copies.
+    let ps2_stride = side * 2 + 12;
+    let mut strided_luma = vec![0x7Fu8; side * ps2_stride];
+    for r in 0..side {
+        for c in 0..side {
+            strided_luma[r * ps2_stride + c * 2] = luma[r * row_stride + c];
+        }
+    }
+    let strided_len = strided_luma.len();
+    let strided_obj = register_direct_buf(&mut strided_luma);
+    let written2 = unsafe {
+        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
+            env,
+            cls,
+            7,
+            strided_obj,
+            0,
+            strided_len as i32,
+            side as i32,
+            side as i32,
+            ps2_stride as i32,
+            2,
+            out_obj,
         )
     };
-    assert!(bad.is_null());
+    assert_eq!(written2, written);
+
+    let after_counts = with_jvm(|s| {
+        (
+            s.new_byte_array_calls,
+            s.get_byte_array_region_calls,
+            s.set_byte_array_region_calls,
+        )
+    });
+    assert_eq!(
+        after_counts, before_counts,
+        "direct QR JNI path must perform zero JNI byte[] allocations or array copies"
+    );
+
+    // Invalid dimensions or out-of-bounds offset return i32::MIN safely.
+    let bad = unsafe {
+        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
+            env, cls, 7, luma_obj, 0, luma_len as i32, 0, 10, 10, 1, out_obj,
+        )
+    };
+    assert_eq!(bad, i32::MIN);
+    let bad_oob = unsafe {
+        Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
+            env,
+            cls,
+            7,
+            luma_obj,
+            (direct_luma.len() as i32) - 2,
+            10,
+            side as i32,
+            side as i32,
+            row_stride as i32,
+            1,
+            out_obj,
+        )
+    };
+    assert_eq!(bad_oob, i32::MIN);
 }
 
 #[test]

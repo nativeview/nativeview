@@ -9,24 +9,33 @@
 extern "C" {
 #endif
 
-/* Decodes QR codes from an 8-bit grayscale (`Y` / luma) buffer into a newly allocated wire buffer
- * (`u32` count followed by `count` wire-encoded `BarcodeDetected` records).
+/* Status returned by `nv_camera_decode_qr_luma_strided_into` when `out_cap` is smaller than
+ * the encoded wire payload (`*out_written` receives the exact required byte count). */
+#define NV_CAMERA_BARCODE_BUFFER_TOO_SMALL 2
+
+/* Decodes QR codes from an 8-bit grayscale (`Y` / luma) buffer with arbitrary `row_stride` and
+ * `pixel_stride` (`>= 1`) directly into caller-provided `out_buf` (`out_cap` bytes), performing
+ * zero pixel copies and zero output heap allocations.
  *
- * Returns `0` (`NV_MOD_OK`) on success (setting `*out_ptr = NULL` and `*out_len = 0` if no QR
- * codes were found), or a negative `NvModStatus` code (e.g., `-4` `NV_MOD_INVALID_ARG`) when
- * `out_ptr` or `out_len` is null. Free non-null `*out_ptr` via `nv_camera_barcode_wire_free`. */
-int32_t nv_camera_decode_qr_luma_wire(
+ * Wire format written into `out_buf`: `u32` little-endian count followed by `count` wire-encoded
+ * `BarcodeDetected` records.
+ *
+ * Returns:
+ * - `0` (`NV_MOD_OK`): success (`*out_written == 0` when no QR codes were detected).
+ * - `NV_CAMERA_BARCODE_BUFFER_TOO_SMALL` (`2`): `out_cap` is too small; `*out_written` holds the
+ *   exact required byte length so the caller can grow its reusable buffer and retry.
+ * - `-4` (`NV_MOD_INVALID_ARG`): `out_written` is null. */
+int32_t nv_camera_decode_qr_luma_strided_into(
     uint32_t session_id,
     uint32_t width,
     uint32_t height,
-    uint32_t stride,
+    uint32_t row_stride,
+    uint32_t pixel_stride,
     const uint8_t* luma_ptr,
     size_t luma_len,
-    uint8_t** out_ptr,
-    size_t* out_len);
-
-/* Frees a wire buffer previously returned by `nv_camera_decode_qr_luma_wire`. */
-void nv_camera_barcode_wire_free(uint8_t* ptr, size_t len);
+    uint8_t* out_buf,
+    size_t out_cap,
+    size_t* out_written);
 
 #ifdef __cplusplus
 }

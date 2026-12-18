@@ -9,14 +9,15 @@ use nativeview_camera::{
 mod native_decode {
     use nativeview_abi::NvModStatus;
     use nativeview_camera::barcode::{
-        nv_camera_barcode_wire_free, nv_camera_decode_qr_luma_wire,
+        decode_qr_luma_strided, decode_qr_luma_wire_into, nv_camera_decode_qr_luma_strided_into,
+        NV_CAMERA_BARCODE_BUFFER_TOO_SMALL,
     };
     use nativeview_camera::{
         decode_frame_qr, decode_qr_luma, BarcodeDetected, BarcodeFormat, CpuFrameDesc,
         FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer,
         NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
     };
-    use nativeview_host_services::{ByteReader, NvDecode};
+    use nativeview_host_services::{ByteReader, ByteWriter, NvDecode, NvEncode};
 
     fn render_qr_luma(payload: &str, scale: usize, quiet_zone: usize) -> (u32, u32, Vec<u8>) {
         use qrcodegen::{QrCode, QrCodeEcc};
@@ -170,40 +171,119 @@ mod native_decode {
     }
 
     #[test]
-    fn c_abi_decode_qr_luma_wire_roundtrip_and_invalid_args() {
-        let mut out_ptr: *mut u8 = std::ptr::null_mut();
-        let mut out_len: usize = 99;
+    fn c_abi_decode_qr_luma_strided_into_roundtrip_strided_and_grow() {
+        let mut written: usize = 99;
+        let mut out_buf = vec![0u8; 512];
         let rc_bad = unsafe {
-            nv_camera_decode_qr_luma_wire(
-                1, 4, 4, 4, std::ptr::null(), 0, std::ptr::null_mut(), &mut out_len,
+            nv_camera_decode_qr_luma_strided_into(
+                1,
+                4,
+                4,
+                4,
+                1,
+                std::ptr::null(),
+                0,
+                out_buf.as_mut_ptr(),
+                out_buf.len(),
+                std::ptr::null_mut(),
             )
         };
         assert_eq!(rc_bad, NvModStatus::InvalidArg.as_i32());
 
         let rc_empty = unsafe {
-            nv_camera_decode_qr_luma_wire(1, 4, 4, 4, std::ptr::null(), 0, &mut out_ptr, &mut out_len)
+            nv_camera_decode_qr_luma_strided_into(
+                1,
+                4,
+                4,
+                4,
+                1,
+                std::ptr::null(),
+                0,
+                out_buf.as_mut_ptr(),
+                out_buf.len(),
+                &mut written,
+            )
         };
         assert_eq!(rc_empty, NvModStatus::Ok.as_i32());
-        assert!(out_ptr.is_null() && out_len == 0);
-        unsafe { nv_camera_barcode_wire_free(std::ptr::null_mut(), 0) };
+        assert_eq!(written, 0);
 
         let payload = "nv://pair?host=10.0.0.2&token=xyz";
         let (w, h, luma) = render_qr_luma(payload, 4, 4);
+
+        // 1. Tight pixelStride == 1: too-small output buffer returns exact required length.
+        let mut tiny = [0u8; 8];
+        let rc_small = unsafe {
+            nv_camera_decode_qr_luma_strided_into(
+                42,
+                w,
+                h,
+                w,
+                1,
+                luma.as_ptr(),
+                luma.len(),
+                tiny.as_mut_ptr(),
+                tiny.len(),
+                &mut written,
+            )
+        };
+        assert_eq!(rc_small, NV_CAMERA_BARCODE_BUFFER_TOO_SMALL);
+        assert!(written > tiny.len());
+        let expected_len = written;
+
+        // Retry with exact required size succeeds and matches `Vec<BarcodeDetected>::encode` byte-for-byte.
+        let mut exact_buf = vec![0u8; expected_len];
         let rc_ok = unsafe {
-            nv_camera_decode_qr_luma_wire(
-                42, w, h, w, luma.as_ptr(), luma.len(), &mut out_ptr, &mut out_len,
+            nv_camera_decode_qr_luma_strided_into(
+                42,
+                w,
+                h,
+                w,
+                1,
+                luma.as_ptr(),
+                luma.len(),
+                exact_buf.as_mut_ptr(),
+                exact_buf.len(),
+                &mut written,
             )
         };
         assert_eq!(rc_ok, NvModStatus::Ok.as_i32());
-        assert!(!out_ptr.is_null() && out_len > 0);
-        let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) };
-        let mut reader = ByteReader::new(bytes);
+        assert_eq!(written, expected_len);
+        let mut reader = ByteReader::new(&exact_buf[..written]);
         let decoded = Vec::<BarcodeDetected>::decode(&mut reader).expect("decode wire vec");
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].session_id, 42);
         assert_eq!(decoded[0].format, BarcodeFormat::Qr);
         assert_eq!(decoded[0].value, payload);
-        unsafe { nv_camera_barcode_wire_free(out_ptr, out_len) };
+
+        let mut canonical = ByteWriter::with_capacity(expected_len);
+        decoded.encode(&mut canonical).expect("canonical encode");
+        assert_eq!(&exact_buf[..written], canonical.into_bytes().as_slice());
+
+        // 2. Strided pixelStride == 2 with padded rowStride decodes directly with zero copy.
+        let ps = 2u32;
+        let row_stride = w * ps + 11;
+        let mut strided = vec![0x7Fu8; (h * row_stride) as usize];
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                strided[row * (row_stride as usize) + col * (ps as usize)] =
+                    luma[row * (w as usize) + col];
+            }
+        }
+        assert_eq!(
+            decode_qr_luma_strided(w, h, row_stride, ps, &strided)[0].value,
+            payload
+        );
+        let direct_written = decode_qr_luma_wire_into(
+            42,
+            w,
+            h,
+            row_stride,
+            ps,
+            &strided,
+            &mut out_buf,
+        )
+        .expect("strided direct wire encode");
+        assert_eq!(&out_buf[..direct_written], &exact_buf[..expected_len]);
     }
 }
 
