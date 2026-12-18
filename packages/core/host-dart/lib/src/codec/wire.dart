@@ -5,7 +5,12 @@ library;
 import 'dart:typed_data';
 
 import 'bin.dart' show BinCodecException;
-import 'utf8.dart' show decodeUtf8PreserveBom, encodeUtf8Strict;
+import 'utf8.dart'
+    show decodeUtf8PreserveBom, encodeUtf8CodePointAt, utf16UnitsAt, utf8EncodedLength;
+
+/// Shared immutable empty wire buffer (zero allocations for empty requests/replies).
+final Uint8List emptyWireBytes = Uint8List(0);
+final Uint8List _optNoneBytes = Uint8List.fromList(<int>[0]);
 
 /// Maximum byte payload length accepted on the wire (`16 MiB`).
 const int maxWireBytes = 16 * 1024 * 1024;
@@ -69,7 +74,7 @@ final class WireWriter {
 
   void clear() => _len = 0;
   int get length => _len;
-  Uint8List toBytes() => Uint8List.fromList(_buf.sublist(0, _len));
+  Uint8List toBytes() => _buf.sublist(0, _len);
   Uint8List asView() => Uint8List.sublistView(_buf, 0, _len);
 
   void patchU32(int offset, int v) {
@@ -161,24 +166,39 @@ final class WireWriter {
   }
 
   void putStr(String s) {
-    final Uint8List encoded;
+    final int byteLen;
     try {
-      encoded = encodeUtf8Strict(s);
+      byteLen = utf8EncodedLength(s);
     } on BinCodecException catch (e) {
       throw WireCodecException('invalid UTF-8: ${e.message}', WireCodecErrorKind.invalidUtf8);
     }
-    if (encoded.length > maxWireBytes) {
-      throw WireCodecException('string length ${encoded.length} exceeds cap', WireCodecErrorKind.lenOverflow);
+    if (byteLen > maxWireBytes) {
+      throw WireCodecException('string length $byteLen exceeds cap', WireCodecErrorKind.lenOverflow);
     }
-    putU32(encoded.length);
-    putRaw(encoded);
+    _ensure(4 + byteLen);
+    _buf[_len++] = byteLen & 0xFF;
+    _buf[_len++] = (byteLen >>> 8) & 0xFF;
+    _buf[_len++] = (byteLen >>> 16) & 0xFF;
+    _buf[_len++] = (byteLen >>> 24) & 0xFF;
+    if (byteLen == s.length) {
+      for (var i = 0; i < byteLen; i++) {
+        _buf[_len++] = s.codeUnitAt(i);
+      }
+    } else {
+      var o = _len;
+      for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
+        o = encodeUtf8CodePointAt(s, i, _buf, o);
+      }
+      _len = o;
+    }
   }
 }
 
 final class WireReader {
-  WireReader(this._data);
+  WireReader(this._data, {bool borrowed = false}) : _borrowed = borrowed;
 
   final Uint8List _data;
+  final bool _borrowed;
   int _pos = 0;
   int _depth = 0;
 
@@ -280,7 +300,9 @@ final class WireReader {
     if (len > maxWireBytes) {
       throw WireCodecException('bytes length $len exceeds cap', WireCodecErrorKind.lenOverflow);
     }
-    return Uint8List.fromList(readExact(len));
+    final slice = readExact(len);
+    if (!_borrowed) return slice;
+    return len == 0 ? emptyWireBytes : Uint8List.fromList(slice);
   }
 
   String readStr() {
@@ -326,7 +348,10 @@ String? nvDecodeOptRawStr(Uint8List bytes) {
 }
 
 /// Decodes an `OptRawBytes` payload (`[0]` for `null`, `[1, bytes...]` for `Uint8List`).
-Uint8List? nvDecodeOptRawBytes(Uint8List bytes) {
+///
+/// Returns a zero-copy [Uint8List.sublistView] by default (when [bytes] is already owned or
+/// external typed data). Pass `copy: true` only when [bytes] borrows ephemeral scratch memory.
+Uint8List? nvDecodeOptRawBytes(Uint8List bytes, {bool copy = false}) {
   if (bytes.isEmpty) {
     throw const WireCodecException('empty OptRawBytes payload', WireCodecErrorKind.truncated);
   }
@@ -340,24 +365,37 @@ Uint8List? nvDecodeOptRawBytes(Uint8List bytes) {
   if (tag != 1) {
     throw WireCodecException('invalid OptRawBytes tag: $tag', WireCodecErrorKind.badBool);
   }
-  return Uint8List.fromList(Uint8List.sublistView(bytes, 1));
+  if (bytes.length == 1) return emptyWireBytes;
+  final view = Uint8List.sublistView(bytes, 1);
+  return copy ? Uint8List.fromList(view) : view;
 }
 
-/// Encodes an `OptRawStr` payload (`[0]` or `[1, strict-utf8...]`).
+/// Encodes an `OptRawStr` payload (`[0]` or `[1, strict-utf8...]`) in a single allocation.
 Uint8List nvEncodeOptRawStr(String? value) {
-  if (value == null) return Uint8List.fromList(<int>[0]);
-  final raw = encodeUtf8Strict(value);
-  final out = Uint8List(1 + raw.length);
+  if (value == null) return _optNoneBytes;
+  final byteLen = utf8EncodedLength(value);
+  final out = Uint8List(1 + byteLen);
   out[0] = 1;
-  out.setAll(1, raw);
+  if (byteLen == value.length) {
+    for (var i = 0; i < byteLen; i++) {
+      out[i + 1] = value.codeUnitAt(i);
+    }
+  } else {
+    var o = 1;
+    for (var i = 0; i < value.length; i += utf16UnitsAt(value, i)) {
+      o = encodeUtf8CodePointAt(value, i, out, o);
+    }
+  }
   return out;
 }
 
 /// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
 Uint8List nvEncodeOptRawBytes(Uint8List? value) {
-  if (value == null) return Uint8List.fromList(<int>[0]);
+  if (value == null) return _optNoneBytes;
   final out = Uint8List(1 + value.length);
   out[0] = 1;
-  out.setAll(1, value);
+  if (value.isNotEmpty) {
+    out.setRange(1, 1 + value.length, value);
+  }
   return out;
 }

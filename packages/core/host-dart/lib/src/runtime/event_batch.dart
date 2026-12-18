@@ -71,8 +71,35 @@ final class EventBatch {
       return empty;
     }
     final records = Uint8List(events.length * nvEventSize);
+    final arena = _HeapArenaSink();
+    _encodeIntoSink(events, records, arena, defaultSurfaceId: defaultSurfaceId);
+    return EventBatch._(events.length, records, arena.takeBytes());
+  }
+
+  /// Encodes [events] directly into caller-provided [records] (length `>= events.length * 64`)
+  /// and a direct arena reservation callback [reserveArena] (used by `RuntimeSession` to encode
+  /// straight into native FFI blocks with zero intermediate `Uint8List` allocations or copies).
+  ///
+  /// Returns the total byte length written into the arena.
+  static int encodeInto(
+    List<RuntimeEvent> events, {
+    required Uint8List records,
+    required Uint8List Function(int minCapacity, int preserveLen) reserveArena,
+    int defaultSurfaceId = 0,
+  }) {
+    if (events.isEmpty) return 0;
+    final arena = _DirectArenaSink(reserveArena);
+    _encodeIntoSink(events, records, arena, defaultSurfaceId: defaultSurfaceId);
+    return arena.length;
+  }
+
+  static void _encodeIntoSink(
+    List<RuntimeEvent> events,
+    Uint8List records,
+    _ArenaSink arena, {
+    int defaultSurfaceId = 0,
+  }) {
     final view = ByteData.sublistView(records);
-    final arena = _ArenaBuilder();
 
     for (var i = 0; i < events.length; i++) {
       final e = events[i];
@@ -134,6 +161,10 @@ final class EventBatch {
         p1 = keyLen;
         if (keyLen <= nvEventInlineKeyCap) {
           flags |= nvEventFlagInlineKeyUtf8;
+          // Zero inline key slot in case `records` is a reused native staging block.
+          for (var z = 0; z < nvEventInlineKeyCap; z++) {
+            records[base + 40 + z] = 0;
+          }
           _encodeUtf8Into(e.key, records, base + 40);
           if (codeLen > 0) {
             flags |= nvEventFlagUtf8Bytes;
@@ -174,7 +205,7 @@ final class EventBatch {
             if (e.pointerExt case final ext?) {
               flags |= nvEventFlagPointerExt;
               byteOff = arena.length;
-              arena.writeBytes(ext.toBytes());
+              arena.writePointerExt(ext);
               byteLen = nvPointerExtSize;
             }
           case NvInteractionEvent.magnify:
@@ -222,8 +253,6 @@ final class EventBatch {
         ..setUint32(base + 56, byteOff, Endian.little)
         ..setUint32(base + 60, byteLen, Endian.little);
     }
-
-    return EventBatch._(events.length, records, arena.takeBytes());
   }
 
   /// Encodes this batch as a little-endian `NV0V` v2 wire frame.
@@ -271,7 +300,7 @@ final class EventBatch {
     final recView = Uint8List.sublistView(raw, nvEventWireHeaderSize, nvEventWireHeaderSize + evBytes);
     final arenaView = Uint8List.sublistView(raw, nvEventWireHeaderSize + evBytes, expectedTotal);
     validateRaw(recView, arenaView);
-    return EventBatch._(count, Uint8List.fromList(recView), Uint8List.fromList(arenaView));
+    return EventBatch._(count, recView, arenaView);
   }
 
   /// Validates every 64-byte record in [records] against [arena] (mirrors Rust `validate_one_event`).
@@ -332,8 +361,15 @@ final class EventBatch {
     }
   }
 
-  /// Validates and decodes raw `(records, arena)` into owned [RuntimeEvent]s (shared by wire + FFI).
-  static List<RuntimeEvent> validateAndDecode(Uint8List records, Uint8List arena) {
+  /// Validates and decodes raw `(records, arena)` into [RuntimeEvent]s (shared by wire + FFI).
+  ///
+  /// Uses zero-copy [Uint8List.sublistView] slices for [arena] payloads by default; pass
+  /// `copySlices: true` when [arena] borrows ephemeral native FFI memory.
+  static List<RuntimeEvent> validateAndDecode(
+    Uint8List records,
+    Uint8List arena, {
+    bool copySlices = false,
+  }) {
     validateRaw(records, arena);
     final count = records.length ~/ nvEventSize;
     if (count == 0) {
@@ -378,7 +414,8 @@ final class EventBatch {
 
       if (hasCustom) {
         name = utf8Slice(arena, off, p0);
-        final rawData = Uint8List.fromList(Uint8List.sublistView(arena, off + p0, off + len));
+        final slice = Uint8List.sublistView(arena, off + p0, off + len);
+        final rawData = copySlices ? Uint8List.fromList(slice) : slice;
         data = rawData;
         if (rawData.isNotEmpty) {
           try {
@@ -399,7 +436,8 @@ final class EventBatch {
       } else if (hasUtf8) {
         text = utf8Slice(arena, off, len);
       } else if (len > 0) {
-        data = Uint8List.fromList(Uint8List.sublistView(arena, off, off + len));
+        final slice = Uint8List.sublistView(arena, off, off + len);
+        data = copySlices ? Uint8List.fromList(slice) : slice;
       }
 
       if (table == nvTableInteraction) {
@@ -472,7 +510,13 @@ final class EventBatch {
         name: name,
         data: data,
         value: value,
-        rawPayload: List<int>.unmodifiable(<int>[p0, p1, p2, p3, p4, p5]),
+        p0: p0,
+        p1: p1,
+        p2: p2,
+        p3: p3,
+        p4: p4,
+        p5: p5,
+        hasFlatPayload: true,
         hasUtf8Text: hasUtf8 && !hasCustom && !hasInlineKey && !hasSplitKey,
       ));
     }
@@ -491,41 +535,64 @@ int _encodeUtf8Into(String s, Uint8List out, int offset) {
   return o;
 }
 
-final class _ArenaBuilder {
-  Uint8List _buf = Uint8List(0);
+abstract final class _ArenaSink {
   int _len = 0;
 
   int get length => _len;
 
-  void _grow(int extra) {
+  Uint8List _ensureWritable(int extra);
+
+  void writeUtf8(String s, int byteLen) {
+    if (byteLen == 0) return;
+    final dst = _ensureWritable(byteLen);
+    _len = _encodeUtf8Into(s, dst, _len);
+  }
+
+  void writeBytes(Uint8List src) {
+    if (src.isEmpty) return;
+    final dst = _ensureWritable(src.length);
+    dst.setRange(_len, _len + src.length, src);
+    _len += src.length;
+  }
+
+  void writePointerExt(PointerExt ext) {
+    final dst = _ensureWritable(nvPointerExtSize);
+    ext.writeInto(dst, _len);
+    _len += nvPointerExtSize;
+  }
+}
+
+final class _HeapArenaSink extends _ArenaSink {
+  Uint8List _buf = Uint8List(0);
+
+  @override
+  Uint8List _ensureWritable(int extra) {
     final need = _len + extra;
-    if (need <= _buf.length) {
-      return;
-    }
+    if (need <= _buf.length) return _buf;
     var cap = _buf.isEmpty ? 64 : _buf.length * 2;
     while (cap < need) {
       cap *= 2;
     }
     final next = Uint8List(cap)..setRange(0, _len, _buf);
     _buf = next;
-  }
-
-  void writeUtf8(String s, int byteLen) {
-    if (byteLen == 0) {
-      return;
-    }
-    _grow(byteLen);
-    _len = _encodeUtf8Into(s, _buf, _len);
-  }
-
-  void writeBytes(Uint8List src) {
-    if (src.isEmpty) {
-      return;
-    }
-    _grow(src.length);
-    _buf.setRange(_len, _len + src.length, src);
-    _len += src.length;
+    return _buf;
   }
 
   Uint8List takeBytes() => _len == 0 ? Uint8List(0) : Uint8List.sublistView(_buf, 0, _len);
+}
+
+final class _DirectArenaSink extends _ArenaSink {
+  _DirectArenaSink(this._reserve);
+
+  final Uint8List Function(int minCapacity, int preserveLen) _reserve;
+  Uint8List _buf = Uint8List(0);
+
+  @override
+  Uint8List _ensureWritable(int extra) {
+    final need = _len + extra;
+    if (need <= _buf.length) return _buf;
+    // `_reserve` preserves `[0.._len)` before freeing any previous backing block.
+    _buf = _reserve(need, _len);
+    return _buf;
+  }
 }

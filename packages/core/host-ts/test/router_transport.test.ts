@@ -223,4 +223,59 @@ test('Shared OptRawStr / OptRawBytes / RawStr wire helpers reject malformed tags
   assert.throws(() => decodeOptRawBytes(new Uint8Array(0)), WireCodecError);
   assert.throws(() => decodeOptRawBytes(new Uint8Array([0, 1])), WireCodecError);
   assert.throws(() => decodeOptRawBytes(new Uint8Array([9])), WireCodecError);
+
+  // Zero-copy view check: decodeOptRawBytes shares backing ArrayBuffer with input (0 memcpy).
+  const owned = new Uint8Array([1, 10, 20, 30]);
+  const view = decodeOptRawBytes(owned)!;
+  assert.equal(view.buffer, owned.buffer);
+  assert.equal(view.byteOffset, 1);
+  assert.equal(view.byteLength, 3);
+});
+
+test('RuntimeRouterTransport replays retained events to late subscribers and rejects pending Promises on dispose', async () => {
+  // Bridge that intentionally ignores cancelHostRequest callbacks to prove dispose() never hangs.
+  let eventCb: NvRouterEventFn | null = null;
+  const silentBridge: NvRuntimeRouterBridge = {
+    invokeHostService() {
+      return { status: HOST_PENDING, requestId: 42n };
+    },
+    cancelHostRequest() {
+      return 0;
+    },
+    setHostEventCallback(cb) {
+      eventCb = cb;
+      return HOST_OK;
+    },
+  };
+  const tx = new RuntimeRouterTransport(silentBridge, 303n);
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const seen1: string[] = [];
+  const seen2: string[] = [];
+
+  const sub1 = tx.events(SVC_TEST, ac1.signal);
+  const it1 = sub1[Symbol.asyncIterator]();
+  eventCb?.(SVC_TEST, 5, 1 /* RETAINED */, new TextEncoder().encode('retained-v1'));
+  const first = await it1.next();
+  assert.equal(first.done, false);
+  seen1.push(new TextDecoder().decode(first.value.payload));
+
+  // Second subscriber joins after retained emit -> must immediately receive cached retained event.
+  const sub2 = tx.events(SVC_TEST, ac2.signal);
+  const it2 = sub2[Symbol.asyncIterator]();
+  const replayed = await it2.next();
+  assert.equal(replayed.done, false);
+  seen2.push(new TextDecoder().decode(replayed.value.payload));
+  assert.deepEqual(seen1, ['retained-v1']);
+  assert.deepEqual(seen2, ['retained-v1']);
+
+  // Pending invokeAsync Promise must reject cleanly on dispose() even when bridge stays silent.
+  const pendingCall = tx.invokeAsync(SVC_TEST, METHOD_ASYNC, new Uint8Array(0));
+  tx.dispose();
+  await assert.rejects(
+    pendingCall,
+    (err: unknown) => err instanceof DirectError && err.code === ModStatus.Cancelled,
+  );
+  ac1.abort();
+  ac2.abort();
 });

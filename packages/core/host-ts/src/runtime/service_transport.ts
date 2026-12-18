@@ -36,8 +36,10 @@ export interface NvEventChannelOptions {
  * expose typed module events.
  */
 export class NvEventChannel<T> implements AsyncIterable<T> {
-  private readonly queue: T[] = [];
-  private readonly waiters: Array<(res: IteratorResult<T>) => void> = [];
+  private queue: Array<T | undefined> = [];
+  private queueHead = 0;
+  private waiters: Array<((res: IteratorResult<T>) => void) | undefined> = [];
+  private waiterHead = 0;
   private closed = false;
   private dropped = 0;
   private readonly maxBuffer: number;
@@ -64,17 +66,46 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
   }
 
   get bufferedCount(): number {
-    return this.queue.length;
+    return this.queue.length - this.queueHead;
+  }
+
+  private dequeueItem(): T {
+    const item = this.queue[this.queueHead] as T;
+    this.queue[this.queueHead] = undefined;
+    this.queueHead += 1;
+    if (this.queueHead === this.queue.length) {
+      this.queue.length = 0;
+      this.queueHead = 0;
+    } else if (this.queueHead >= 32 && this.queueHead * 2 >= this.queue.length) {
+      this.queue = this.queue.slice(this.queueHead);
+      this.queueHead = 0;
+    }
+    return item;
+  }
+
+  private dequeueWaiter(): ((res: IteratorResult<T>) => void) | undefined {
+    if (this.waiterHead >= this.waiters.length) return undefined;
+    const w = this.waiters[this.waiterHead];
+    this.waiters[this.waiterHead] = undefined;
+    this.waiterHead += 1;
+    if (this.waiterHead === this.waiters.length) {
+      this.waiters.length = 0;
+      this.waiterHead = 0;
+    } else if (this.waiterHead >= 32 && this.waiterHead * 2 >= this.waiters.length) {
+      this.waiters = this.waiters.slice(this.waiterHead);
+      this.waiterHead = 0;
+    }
+    return w;
   }
 
   push(item: T): void {
     if (this.closed) return;
-    const waiter = this.waiters.shift();
+    const waiter = this.dequeueWaiter();
     if (waiter) {
       waiter({ value: item, done: false });
     } else {
-      if (this.maxBuffer > 0 && this.queue.length >= this.maxBuffer) {
-        this.queue.shift();
+      if (this.maxBuffer > 0 && this.bufferedCount >= this.maxBuffer) {
+        this.dequeueItem();
         this.dropped += 1;
       }
       this.queue.push(item);
@@ -87,9 +118,10 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
     if (this.signal && this.onAbort) {
       this.signal.removeEventListener('abort', this.onAbort);
     }
-    while (this.waiters.length > 0) {
-      const w = this.waiters.shift()!;
+    let w = this.dequeueWaiter();
+    while (w) {
       w({ value: undefined as unknown as T, done: true });
+      w = this.dequeueWaiter();
     }
     this.onDispose?.();
   }
@@ -97,8 +129,8 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
   [Symbol.asyncIterator](): AsyncIterator<T> {
     return {
       next: (): Promise<IteratorResult<T>> => {
-        if (this.queue.length > 0) {
-          return Promise.resolve({ value: this.queue.shift()!, done: false });
+        if (this.bufferedCount > 0) {
+          return Promise.resolve({ value: this.dequeueItem(), done: false });
         }
         if (this.closed) {
           return Promise.resolve({ value: undefined as unknown as T, done: true });

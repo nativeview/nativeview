@@ -38,10 +38,25 @@ final class RuntimeEvent {
     this.name = '',
     this.data,
     this.value,
-    this.rawPayload,
+    List<int>? rawPayload,
+    int p0 = 0,
+    int p1 = 0,
+    int p2 = 0,
+    int p3 = 0,
+    int p4 = 0,
+    int p5 = 0,
+    bool hasFlatPayload = false,
     bool hasUtf8Text = false,
     bool isRawTable = false,
   })  : _timestamp = timestamp,
+        _rawPayload = rawPayload,
+        payload0 = p0,
+        payload1 = p1,
+        payload2 = p2,
+        payload3 = p3,
+        payload4 = p4,
+        payload5 = p5,
+        _hasFlatPayload = hasFlatPayload,
         _hasUtf8Text = hasUtf8Text,
         _isRawTable = isRawTable;
 
@@ -465,7 +480,16 @@ final class RuntimeEvent {
   final String name;
   final Uint8List? data;
   final Object? value;
-  final List<int>? rawPayload;
+  final List<int>? _rawPayload;
+  final int payload0, payload1, payload2, payload3, payload4, payload5;
+  final bool _hasFlatPayload;
+
+  /// Raw 6-word payload (`p0..p5`); materialized lazily for decoded events to avoid per-event list
+  /// allocations on the hot path.
+  List<int>? get rawPayload => _rawPayload ??
+      (_hasFlatPayload
+          ? List<int>.unmodifiable(<int>[payload0, payload1, payload2, payload3, payload4, payload5])
+          : null);
 
   /// Whether this event carries validated UTF-8 text bytes (`NV_EVENT_FLAG_UTF8_BYTES`).
   bool get hasUtf8Text => _hasUtf8Text;
@@ -508,17 +532,24 @@ final class PointerExt {
 
   static double _fit(double v, double lo, double hi) => v.isFinite ? v.clamp(lo, hi).toDouble() : 0;
 
-  /// The record's `nvPointerExtSize` little-endian bytes (`coalesced_count = 0`).
-  Uint8List toBytes() {
-    final out = Uint8List(nvPointerExtSize);
-    ByteData.sublistView(out)
+  /// Writes the record's `nvPointerExtSize` little-endian bytes (`coalesced_count = 0`) into [dst]
+  /// at [offset] without allocating a temporary `Uint8List`.
+  void writeInto(Uint8List dst, int offset) {
+    ByteData.sublistView(dst, offset, offset + nvPointerExtSize)
       ..setFloat32(0, _fit(pressure, 0, 1), Endian.little)
       ..setFloat32(4, _fit(tangentialPressure, -1, 1), Endian.little)
       ..setFloat32(8, _fit(tiltX, -90, 90), Endian.little)
       ..setFloat32(12, _fit(tiltY, -90, 90), Endian.little)
       ..setFloat32(16, _fit(twist, 0, 359), Endian.little)
       ..setFloat32(20, _fit(width, 0, double.maxFinite), Endian.little)
-      ..setFloat32(24, _fit(height, 0, double.maxFinite), Endian.little);
+      ..setFloat32(24, _fit(height, 0, double.maxFinite), Endian.little)
+      ..setUint32(28, 0, Endian.little);
+  }
+
+  /// The record's `nvPointerExtSize` little-endian bytes (`coalesced_count = 0`).
+  Uint8List toBytes() {
+    final out = Uint8List(nvPointerExtSize);
+    writeInto(out, 0);
     return out;
   }
 

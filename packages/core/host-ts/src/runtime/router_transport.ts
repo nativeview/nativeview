@@ -2,6 +2,7 @@
  * `NvServiceTransport` backed by a live `NvRuntimeApi` host router bridge (`invoke_host_service`,
  * `cancel_host_request`, `set_host_event_callback`) for Node/Electron/WASM embedders.
  */
+import { EMPTY_BYTES } from '../codec/wire.ts';
 import { DirectError, ModStatus } from './direct_hybrid.ts';
 import type { DirectCallOptions } from './direct_wasm.ts';
 import { NvEventChannel, type NvRawHostEvent, type NvServiceTransport } from './service_transport.ts';
@@ -9,6 +10,7 @@ import { NvEventChannel, type NvRawHostEvent, type NvServiceTransport } from './
 const NV_HOST_OK = 0;
 const NV_HOST_PENDING = 1;
 const NV_HOST_BUFFER_TOO_SMALL = -1;
+const NV_DIRECT_EVENT_FLAG_RETAINED = 1;
 const MAX_BUFFER_RETRIES = 3;
 
 export interface NvRouterInvokeResult {
@@ -63,6 +65,8 @@ export class RuntimeRouterTransport implements NvServiceTransport {
   private readonly bridge: NvRuntimeRouterBridge;
   readonly ownerTag: bigint;
   private readonly channels = new Map<number, Set<NvEventChannel<NvRawHostEvent>>>();
+  private readonly retained = new Map<number, Map<number, NvRawHostEvent>>();
+  private readonly pendingRejects = new Set<(err: DirectError) => void>();
   private eventInstalled = false;
   private closed = false;
 
@@ -84,7 +88,7 @@ export class RuntimeRouterTransport implements NvServiceTransport {
       }
       const res = this.bridge.invokeHostService(this.ownerTag, serviceId, methodId, request, need);
       if (res.status === NV_HOST_OK) {
-        return res.payload ?? new Uint8Array(0);
+        return res.payload ?? EMPTY_BYTES;
       }
       if (res.status !== NV_HOST_BUFFER_TOO_SMALL) {
         throw new DirectError(mapHostError(res.status), `invokeHostService retry failed: ${res.status}`);
@@ -100,7 +104,7 @@ export class RuntimeRouterTransport implements NvServiceTransport {
     }
     const res = this.bridge.invokeHostService(this.ownerTag, serviceId, methodId, request, 4096);
     if (res.status === NV_HOST_OK) {
-      return res.payload ?? new Uint8Array(0);
+      return res.payload ?? EMPTY_BYTES;
     }
     if (res.status === NV_HOST_BUFFER_TOO_SMALL) {
       return this.retryBufferTooSmall(serviceId, methodId, request, res.needed ?? 0);
@@ -126,13 +130,16 @@ export class RuntimeRouterTransport implements NvServiceTransport {
           this.bridge.cancelHostRequest(this.ownerTag, pendingReqId);
         }
       };
+      const rejectOnDispose = (err: DirectError): void => finish(err);
       const finish = (err: DirectError | null, payload?: Uint8Array): void => {
         if (settled) return;
         settled = true;
+        this.pendingRejects.delete(rejectOnDispose);
         signal?.removeEventListener('abort', onAbort);
         if (err) reject(err);
-        else resolve(payload ?? new Uint8Array(0));
+        else resolve(payload ?? EMPTY_BYTES);
       };
+      this.pendingRejects.add(rejectOnDispose);
       const res = this.bridge.invokeHostService(
         this.ownerTag,
         serviceId,
@@ -156,7 +163,7 @@ export class RuntimeRouterTransport implements NvServiceTransport {
         return;
       }
       if (res.status === NV_HOST_OK) {
-        finish(null, res.payload ?? new Uint8Array(0));
+        finish(null, res.payload ?? EMPTY_BYTES);
       } else if (res.status === NV_HOST_BUFFER_TOO_SMALL) {
         try {
           finish(null, this.retryBufferTooSmall(serviceId, methodId, request, res.needed ?? 0));
@@ -187,6 +194,7 @@ export class RuntimeRouterTransport implements NvServiceTransport {
       }
       if (this.channels.size === 0 && this.eventInstalled) {
         this.eventInstalled = false;
+        this.retained.clear();
         this.bridge.setHostEventCallback(null);
       }
     }, signal);
@@ -200,13 +208,34 @@ export class RuntimeRouterTransport implements NvServiceTransport {
       if (!this.eventInstalled) {
         this.eventInstalled = true;
         this.bridge.setHostEventCallback((svcId, evId, flags, payload) => {
+          const ev: NvRawHostEvent = { serviceId: svcId, eventId: evId, flags, payload };
+          if ((flags & NV_DIRECT_EVENT_FLAG_RETAINED) !== 0) {
+            let svcRet = this.retained.get(svcId);
+            if (!svcRet) {
+              svcRet = new Map();
+              this.retained.set(svcId, svcRet);
+            }
+            svcRet.set(evId, ev);
+          }
           const targets = this.channels.get(svcId);
           if (!targets || targets.size === 0) return;
-          const ev: NvRawHostEvent = { serviceId: svcId, eventId: evId, flags, payload };
-          for (const target of Array.from(targets)) {
-            target.push(ev);
+          if (targets.size === 1) {
+            for (const target of targets) {
+              target.push(ev);
+            }
+          } else {
+            for (const target of Array.from(targets)) {
+              target.push(ev);
+            }
           }
         });
+      } else {
+        const cached = this.retained.get(serviceId);
+        if (cached) {
+          for (const ev of cached.values()) {
+            ch.push(ev);
+          }
+        }
       }
     }
     return ch;
@@ -222,11 +251,17 @@ export class RuntimeRouterTransport implements NvServiceTransport {
     if (this.ownerTag !== 0n) {
       this.bridge.cancelHostRequest(this.ownerTag, 0n);
     }
+    const disposeErr = new DirectError(ModStatus.Cancelled, 'transport disposed');
+    for (const rejectPending of Array.from(this.pendingRejects)) {
+      rejectPending(disposeErr);
+    }
+    this.pendingRejects.clear();
     for (const set of Array.from(this.channels.values())) {
       for (const ch of Array.from(set)) {
         ch.close();
       }
     }
     this.channels.clear();
+    this.retained.clear();
   }
 }

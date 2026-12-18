@@ -2,9 +2,13 @@
  * Positional little-endian binary codec (`WireWriter` / `WireReader`) bit-identical to Rust
  * `nativeview-codec` (`ByteWriter` / `ByteReader`). Erasable TypeScript, zero dependencies.
  */
-import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
+import { UTF8_DECODER, encodeCodePointAt, requireWellFormed, utf16UnitsAt, utf8ByteLen } from './utf8.ts';
 
 const UTF8_ENCODER = new TextEncoder();
+
+/** Shared immutable empty byte buffer (0 allocations for empty requests/replies). */
+export const EMPTY_BYTES: Uint8Array = new Uint8Array(0);
+const OPT_NONE_BYTES: Uint8Array = new Uint8Array([0]);
 
 export const WIRE_DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 export const WIRE_DEFAULT_MAX_ITEMS = 65536;
@@ -338,7 +342,7 @@ export class WireReader {
     if (len > WIRE_DEFAULT_MAX_BYTES) {
       throw new WireCodecError('lenOverflow', `${len}`);
     }
-    return this.readExact(len).slice();
+    return this.readExact(len);
   }
 
   readStr(): string {
@@ -397,23 +401,33 @@ export function decodeOptRawBytes(bytes: Uint8Array): Uint8Array | null {
   if (tag !== 1) {
     throw new WireCodecError('badBool', `${tag}`);
   }
-  return bytes.subarray(1).slice();
+  return bytes.subarray(1);
 }
 
-/** Encodes an `OptRawStr` payload (`[0]` or `[1, strict-utf8...]`). */
+/** Encodes an `OptRawStr` payload (`[0]` or `[1, strict-utf8...]`) in a single allocation. */
 export function encodeOptRawStr(value: string | null): Uint8Array {
-  if (value === null) return new Uint8Array([0]);
+  if (value === null) return OPT_NONE_BYTES;
   requireWellFormed(value);
-  const raw = UTF8_ENCODER.encode(value);
-  const out = new Uint8Array(1 + raw.byteLength);
+  const n = value.length;
+  const byteLen = utf8ByteLen(value);
+  const out = new Uint8Array(1 + byteLen);
   out[0] = 1;
-  out.set(raw, 1);
+  if (byteLen === n) {
+    for (let i = 0; i < n; i += 1) {
+      out[i + 1] = value.charCodeAt(i);
+    }
+  } else {
+    let o = 1;
+    for (let i = 0; i < n; i += utf16UnitsAt(value, i)) {
+      o = encodeCodePointAt(value, i, out, o);
+    }
+  }
   return out;
 }
 
 /** Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`). */
 export function encodeOptRawBytes(value: Uint8Array | null): Uint8Array {
-  if (value === null) return new Uint8Array([0]);
+  if (value === null) return OPT_NONE_BYTES;
   const out = new Uint8Array(1 + value.byteLength);
   out[0] = 1;
   out.set(value, 1);

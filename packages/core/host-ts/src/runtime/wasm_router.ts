@@ -91,7 +91,7 @@ export class WasmServiceRouter implements NvServiceTransport {
     return h.invokeSync(methodId, request);
   }
 
-  async invokeAsync(
+  invokeAsync(
     serviceId: number,
     methodId: number,
     request: Uint8Array,
@@ -99,15 +99,23 @@ export class WasmServiceRouter implements NvServiceTransport {
   ): Promise<Uint8Array> {
     const h = this.handlers.get(serviceId);
     if (!h) {
-      throw new DirectError(ModStatus.Unsupported, `no WASM module registered for service ${serviceId}`);
+      return Promise.reject(
+        new DirectError(ModStatus.Unsupported, `no WASM module registered for service ${serviceId}`),
+      );
     }
     if (h.invokeAsync) {
       return h.invokeAsync(methodId, request, options);
     }
     if (h.invokeSync) {
-      return h.invokeSync(methodId, request);
+      try {
+        return Promise.resolve(h.invokeSync(methodId, request));
+      } catch (err) {
+        return Promise.reject(err);
+      }
     }
-    throw new DirectError(ModStatus.Unsupported, `WASM service ${serviceId} has no invoke handler`);
+    return Promise.reject(
+      new DirectError(ModStatus.Unsupported, `WASM service ${serviceId} has no invoke handler`),
+    );
   }
 
   async *events(serviceId: number, signal?: AbortSignal): AsyncIterable<NvRawHostEvent> {
