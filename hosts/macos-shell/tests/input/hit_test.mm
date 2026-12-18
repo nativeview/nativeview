@@ -11,9 +11,13 @@
 #import <nv/apple/component_host.h>
 #import <nv/macos_shell/component_view.h>
 
+#include <nv/host/bound_table.hpp>
 #include <nv/host/nv02_writer.hpp>
 
 #include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <string_view>
 #include <vector>
 
 static int g_failures = 0;
@@ -94,6 +98,7 @@ void test_contents_wrapper_and_overflow_hit_testing() {
                                                  styleMask:NSWindowStyleMaskBorderless
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
+  window.releasedWhenClosed = NO;
   window.releasedWhenClosed = NO;
   window.contentView = root;
   [window setFrameOrigin:NSMakePoint(-20000, -20000)];  // on screen for event delivery, out of sight
@@ -210,6 +215,7 @@ void test_hit_outset_priority_and_clipping() {
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
   window.releasedWhenClosed = NO;
+  window.releasedWhenClosed = NO;
   window.contentView = root;
   [window setFrameOrigin:NSMakePoint(-20000, -20000)];
   [window orderFrontRegardless];
@@ -251,6 +257,137 @@ void test_hit_outset_priority_and_clipping() {
   [window close];
 }
 
+void test_live_kitchen_sink_hit_outset() {
+  const char *dylib = std::getenv("NV_TEST_KITCHEN_SINK_DYLIB");
+  if (dylib == nullptr || *dylib == '\0') return;
+  const NSRect frame = NSMakeRect(0, 0, 1100, 3600);
+  RCTNvMacComponentView *view = [[RCTNvMacComponentView alloc] initWithFrame:frame];
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  window.contentView = view;
+  [window orderFrontRegardless];
+  NSError *err = nil;
+  CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:1u error:&err]);
+  CHECK([view applyPropsDictionary:@{@"section" : @"overlays"}]);
+  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
+  auto pump = [](NSTimeInterval s) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]];
+  };
+  auto node_by_test_id = [&](std::string_view tid) -> uint32_t {
+    __block uint32_t out = 0u;
+    [host withSceneReader:^(const nv::host::SceneReader &scene) {
+      nv::host::BoundTable dbg;
+      dbg.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+      for (uint32_t i = 1u; i < scene.node_capacity(); ++i) {
+        if (!scene.is_live(i)) continue;
+        const nv::host::RowRef r = dbg.at(i);
+        if (r.present() && r.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) == tid) {
+          out = nv::host::make_node_id(i, scene.row(i)->generation);
+          return;
+        }
+      }
+    }];
+    return out;
+  };
+  auto text_by_test_id = [&](std::string_view tid) -> std::string {
+    __block std::string out;
+    [host withSceneReader:^(const nv::host::SceneReader &scene) {
+      nv::host::BoundTable dbg, txt;
+      dbg.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+      txt.bind(scene, NV_TABLE_TEXT_DESC);
+      for (uint32_t i = 1u; i < scene.node_capacity(); ++i) {
+        if (!scene.is_live(i)) continue;
+        const nv::host::RowRef dr = dbg.at(i);
+        if (!dr.present() || dr.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) != tid) continue;
+        const nv::host::RowRef tr = txt.at(i);
+        if (tr.present()) out = std::string(tr.str(NV_TABLE_TEXT_TEXT, scene));
+        return;
+      }
+    }];
+    return out;
+  };
+  auto send_click = [&](NSPoint rootPt) {
+    const NSPoint winPt = [view convertPoint:rootPt toView:nil];
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                       location:winPt
+                                  modifierFlags:0
+                                      timestamp:1.0
+                                   windowNumber:window.windowNumber
+                                        context:nil
+                                    eventNumber:1
+                                     clickCount:1
+                                       pressure:1.0f];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                     location:winPt
+                                modifierFlags:0
+                                    timestamp:1.02
+                                 windowNumber:window.windowNumber
+                                      context:nil
+                                  eventNumber:2
+                                   clickCount:1
+                                     pressure:0.0f];
+    [window sendEvent:down];
+    [window sendEvent:up];
+    pump(0.05);
+  };
+
+  for (int i = 0; i < 60 && node_by_test_id("ks-hit-outset") == 0u; ++i) pump(0.05);
+  const uint32_t plain_id = node_by_test_id("ks-hit-plain");
+  const uint32_t outset_id = node_by_test_id("ks-hit-outset");
+  CHECK(plain_id != 0u && outset_id != 0u);
+  if (plain_id == 0u || outset_id == 0u) {
+    [window close];
+    return;
+  }
+  NSView *plain_v = [view nativeViewForNodeId:plain_id];
+  NSView *outset_v = [view nativeViewForNodeId:outset_id];
+  CHECK(plain_v != nil && outset_v != nil);
+  const NSRect pr = [plain_v convertRect:plain_v.bounds toView:view];
+  const NSRect or_ = [outset_v convertRect:outset_v.bounds toView:view];
+  CHECK(std::abs(pr.size.width - or_.size.width) <= 1.0 && std::abs(pr.size.height - or_.size.height) <= 1.0);
+
+  const NSPoint plain_miss = NSMakePoint(pr.origin.x - 8.0, NSMidY(pr));
+  const NSPoint outset_hit = NSMakePoint(or_.origin.x - 8.0, NSMidY(or_));
+  const NSPoint outset_miss = NSMakePoint(or_.origin.x - 16.0, NSMidY(or_));
+  CHECK(hit(view, plain_miss) != plain_v);
+  CHECK(hit(view, outset_hit) == outset_v);
+  CHECK(hit(view, outset_miss) != outset_v);
+
+  send_click(plain_miss);
+  CHECK(text_by_test_id("ks-hit-plain-count") == "Presses: 0");
+  send_click(outset_hit);
+  CHECK(text_by_test_id("ks-hit-outset-count") == "Presses: 1");
+  send_click(outset_miss);
+  CHECK(text_by_test_id("ks-hit-outset-count") == "Presses: 1");
+
+  // Toggle visual ring ON and optionally capture a PNG of the HitAreaCard for visual inspection.
+  const uint32_t ring_sw = node_by_test_id("ks-hit-rings");
+  const uint32_t card_id = node_by_test_id("ks-hit-area-card");
+  if (ring_sw != 0u) {
+    NSView *sw_v = [view nativeViewForNodeId:ring_sw];
+    if (sw_v != nil) {
+      const NSRect sr = [sw_v convertRect:sw_v.bounds toView:view];
+      send_click(NSMakePoint(NSMidX(sr), NSMidY(sr)));
+      pump(0.1);
+    }
+  }
+  const char *shots_dir = std::getenv("NV_SHOTS_DIR");
+  if (shots_dir != nullptr && *shots_dir != '\0' && card_id != 0u) {
+    NSView *card_v = [view nativeViewForNodeId:card_id];
+    if (card_v != nil) {
+      const NSRect cb = card_v.bounds;
+      NSBitmapImageRep *rep = [card_v bitmapImageRepForCachingDisplayInRect:cb];
+      [card_v cacheDisplayInRect:cb toBitmapImageRep:rep];
+      NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+      [png writeToFile:[NSString stringWithFormat:@"%s/appkit-hit-area-card.png", shots_dir] atomically:YES];
+    }
+  }
+  [window close];
+}
+
 }  // namespace
 
 int main() {
@@ -258,6 +395,7 @@ int main() {
     [NSApplication sharedApplication];
     test_contents_wrapper_and_overflow_hit_testing();
     test_hit_outset_priority_and_clipping();
+    test_live_kitchen_sink_hit_outset();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "macos_hit_test_test: %d failure(s)\n", g_failures);

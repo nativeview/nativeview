@@ -22,6 +22,10 @@
  * 7. A hovered `HoverCard` is a hint too: it opens over an open `popover="auto"` without closing it,
  *    stays open while the real pointer crosses the gap to it diagonally, and a press outside
  *    closes it (light dismiss).
+ * 8. `HitAreaCard`: two 16×16 buttons (`ks-hit-plain` vs `ks-hit-outset` with `hit-outset-3`) keep
+ *    identical layout size while a click 8px outside `ks-hit-outset` registers, 16px outside misses,
+ *    and a `hit-outset-2` `HoverCard` trigger opens from its outset ring and stays open across the
+ *    gap so the button inside the card can be pressed.
  *
  * `runCloseRequestFallbackSuite` reloads with `window.CloseWatcher` deleted and
  * `popover-hint` missing from the published caps: the same headless sequence runs through the
@@ -182,6 +186,89 @@ async function runHoverCardPhase({ cdp, evalJs, waitForCondition, clickElement, 
   console.log(`    PASS ${mode} hover card coexists with popover="auto" and stays open across the gap`);
 }
 
+/** Phase 8: `hit_outset` expands pointer/hover hit area via `::before` without shifting layout. */
+async function runHitAreaPhase({ cdp, evalJs, waitForCondition, clickElement, pressKey, capturePng, qaDir }) {
+  const clickPt = async (x, y) => {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+  };
+  const rect = (tid) =>
+    evalJs(cdp, `(() => { const b = ${q(tid)}.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`);
+  const text = (tid) => evalJs(cdp, `${q(tid)}?.textContent ?? ""`);
+
+  await waitForCondition(cdp, "hit area card mounted", `() => Boolean(${q("ks-hit-area-card")})`);
+  await evalJs(cdp, `${q("ks-hit-area-card")}.scrollIntoView({ block: 'center' }); 1`);
+  await settle();
+
+  const plainR = await rect("ks-hit-plain");
+  const outsetR = await rect("ks-hit-outset");
+  if (Math.abs(plainR.w - outsetR.w) > 1 || Math.abs(plainR.h - outsetR.h) > 1) {
+    throw new Error(`hit-outset altered layout box: plain=${JSON.stringify(plainR)} outset=${JSON.stringify(outsetR)}`);
+  }
+  const hasHo = await evalJs(
+    cdp,
+    `[${q("ks-hit-plain")}.classList.contains('nv-ho'), ${q("ks-hit-outset")}.classList.contains('nv-ho')]`
+  );
+  if (hasHo[0] !== false || hasHo[1] !== true) {
+    throw new Error(`expected .nv-ho only on ks-hit-outset, got ${JSON.stringify(hasHo)}`);
+  }
+
+  // 8px outside plain button misses; center hits.
+  await clickPt(plainR.x - 8, plainR.y + plainR.h / 2);
+  await settle();
+  if ((await text("ks-hit-plain-count")) !== "Presses: 0") {
+    throw new Error(`8px outside plain button counted: ${await text("ks-hit-plain-count")}`);
+  }
+  await clickPt(plainR.x + plainR.w / 2, plainR.y + plainR.h / 2);
+  await waitForCondition(cdp, "plain button center click counted", `() => ${q("ks-hit-plain-count")}?.textContent === 'Presses: 1'`);
+
+  // 8px outside hit-outset-3 (12px ring) hits; 16px outside misses.
+  await clickPt(outsetR.x - 8, outsetR.y + outsetR.h / 2);
+  await waitForCondition(cdp, "8px outside hit-outset-3 counted", `() => ${q("ks-hit-outset-count")}?.textContent === 'Presses: 1'`);
+  await clickPt(outsetR.x - 16, outsetR.y + outsetR.h / 2);
+  await settle();
+  if ((await text("ks-hit-outset-count")) !== "Presses: 1") {
+    throw new Error(`16px outside hit-outset-3 should miss, got ${await text("ks-hit-outset-count")}`);
+  }
+
+  // Toggle visual ring ON and capture for visual inspection.
+  await clickElement(cdp, q("ks-hit-rings"), "show grown hit area ring");
+  await waitForCondition(cdp, "hit ring overlay visible", `() => Boolean(${q("ks-hit-ring")})`);
+  await capturePng?.(cdp, qaDir, "web-hit-area-rings");
+
+  // Hover 5px outside the hit-outset-2 (8px) HoverCard trigger, cross the gap, press action inside.
+  const triggerR = await evalJs(
+    cdp,
+    `(() => { const b = ${q("ks-hit-hover-card-trigger")}.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`
+  );
+  const move = (x, y) => cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+  await move(triggerR.x - 5, triggerR.y + triggerR.h / 2);
+  await waitForCondition(
+    cdp,
+    "hit-outset-2 hover card opened from outset ring",
+    `() => Boolean(${q("ks-hit-hover-card-content")}?.matches(':popover-open'))`
+  );
+  const cardR = await rect("ks-hit-hover-card-content");
+  const from = { x: triggerR.x + triggerR.w / 2, y: triggerR.y + triggerR.h / 2 };
+  const to = { x: cardR.x + cardR.w / 2, y: cardR.y + Math.min(24, cardR.h / 2) };
+  for (let i = 0; i <= 10; i++) {
+    await move(from.x + ((to.x - from.x) * i) / 10, from.y + ((to.y - from.y) * i) / 10);
+    await new Promise((r) => setTimeout(r, 16));
+  }
+  await clickElement(cdp, q("ks-hit-card-action"), "press action inside hover card");
+  await waitForCondition(cdp, "hover card action counted", `() => ${q("ks-hit-card-count")}?.textContent === 'Card presses: 1'`);
+  await capturePng?.(cdp, qaDir, "web-hit-area-hover-card");
+  await pressKey(cdp, ESCAPE);
+  await waitForCondition(
+    cdp,
+    "Escape closes hit-area hover card",
+    `() => !${q("ks-hit-hover-card-content")}?.matches(':popover-open')`
+  );
+  await move(5, 5);
+  console.log("    PASS HitAreaCard hit-outset-3 clicks, 16px miss, visual ring, and hit-outset-2 HoverCard reachability");
+}
+
 /**
  * Reloads Kitchen Sink without `CloseWatcher` and without `popover-hint` in the published caps
  * (the first module to probe adopts `document.__nvHost.caps`), then reruns phases 5 and 6.
@@ -324,4 +411,5 @@ export async function runCloseRequestSuite(ctx) {
   await runHeadlessPhase(ctx, true);
   await runHintPhase(ctx, caps.includes("popover-hint"));
   await runHoverCardPhase(ctx, caps.includes("popover-hint"));
+  await runHitAreaPhase(ctx);
 }

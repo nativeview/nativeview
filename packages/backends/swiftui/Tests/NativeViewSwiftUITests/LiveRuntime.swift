@@ -79,4 +79,77 @@ final class NvLiveRuntimeTests: XCTestCase {
         try controller.detach()
         XCTAssertFalse(controller.isMounted)
     }
+
+    func testHitOutsetExpandsPointerHitAndPressInKitchenSink() throws {
+        let api = try Self.runtimeApi()
+        let app = try Self.library("NV_KITCHEN_SINK_LIB")
+        let controller = try NvSurfaceController(surfaceId: 9, dylibPath: app, runtimeApi: api, textMeasurer: nil)
+        defer { try? controller.detach() }
+        controller.resize(CGSize(width: 1280, height: 4000), scale: 1)
+
+        func info(testId: String) throws -> (id: NodeId, rect: CGRect)? {
+            try controller.session.withScene { scene -> (id: NodeId, rect: CGRect)? in
+                guard let dbg = scene.table(key: NvTables.DebugId.key) else { return nil }
+                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
+                    guard let r = scene.tableRow(dbg, forNode: i),
+                          let span = dbg.str(r, NvTables.DebugId.testId),
+                          scene.text(span) == testId,
+                          let id = scene.nodeId(at: i),
+                          let box = scene.rect(i)
+                    else { continue }
+                    return (id, CGRect(x: CGFloat(box.x), y: CGFloat(box.y), width: CGFloat(box.width), height: CGFloat(box.height)))
+                }
+                return nil
+            }
+        }
+
+        func textOf(testId: String) throws -> String {
+            try controller.session.withScene { scene in
+                guard let dbg = scene.table(key: NvTables.DebugId.key),
+                      let txt = scene.table(key: NvTables.Text.key)
+                else { return "" }
+                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
+                    guard let dr = scene.tableRow(dbg, forNode: i),
+                          let span = dbg.str(dr, NvTables.DebugId.testId),
+                          scene.text(span) == testId,
+                          let tr = scene.tableRow(txt, forNode: i),
+                          let tspan = txt.str(tr, NvTables.Text.text)
+                    else { continue }
+                    return scene.text(tspan) ?? ""
+                }
+                return ""
+            }
+        }
+
+        func click(_ p: CGPoint) {
+            _ = controller.dispatchPointerRaw(.pointerDown, x: Float(p.x), y: Float(p.y), pointerId: 1, button: 0, buttons: 1, pointerType: 0)
+            _ = controller.dispatchPointerRaw(.pointerUp, x: Float(p.x), y: Float(p.y), pointerId: 1, button: 0, buttons: 0, pointerType: 0)
+        }
+
+        // Navigate to Overlays.
+        let nav = try XCTUnwrap(info(testId: "ks-nav-overlays"))
+        click(CGPoint(x: nav.rect.midX, y: nav.rect.midY))
+
+        let plain = try XCTUnwrap(info(testId: "ks-hit-plain"))
+        let outset = try XCTUnwrap(info(testId: "ks-hit-outset"))
+        XCTAssertEqual(plain.rect.width, outset.rect.width, accuracy: 1.0)
+        XCTAssertEqual(plain.rect.height, outset.rect.height, accuracy: 1.0)
+
+        let plainMiss = CGPoint(x: plain.rect.minX - 8, y: plain.rect.midY)
+        let outsetHit = CGPoint(x: outset.rect.minX - 8, y: outset.rect.midY)
+        let outsetMiss = CGPoint(x: outset.rect.minX - 16, y: outset.rect.midY)
+
+        XCTAssertNotEqual(try controller.session.hitTestPainted(plainMiss), plain.id)
+        XCTAssertEqual(try controller.session.hitTestPainted(outsetHit), outset.id)
+        XCTAssertNotEqual(try controller.session.hitTestPainted(outsetMiss), outset.id)
+
+        click(plainMiss)
+        XCTAssertEqual(try textOf(testId: "ks-hit-plain-count"), "Presses: 0")
+
+        click(outsetHit)
+        XCTAssertEqual(try textOf(testId: "ks-hit-outset-count"), "Presses: 1")
+
+        click(outsetMiss)
+        XCTAssertEqual(try textOf(testId: "ks-hit-outset-count"), "Presses: 1")
+    }
 }

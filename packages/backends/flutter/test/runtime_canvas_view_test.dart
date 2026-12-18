@@ -400,6 +400,87 @@ void main() {
     expect(outer.offset, 0, reason: 'the canvas won the Flutter arena once the core consumed the drag');
   });
 
+  testWidgets('hit_outset expands pointer taps without shifting layout in Kitchen Sink Overlays', (tester) async {
+    int slotOf(NvSceneTree t, String testId) {
+      final table = t.s.findTable(DebugIdTable.key);
+      if (table == null) return -1;
+      for (var i = 1; i < t.s.nodeCapacity; i++) {
+        if (!t.s.isLive(i)) continue;
+        final r = t.s.rowOf(table, i);
+        if (r >= 0 && t.s.str(table, r, DebugIdTable.testId) == testId) return i;
+      }
+      return -1;
+    }
+
+    String textOf(String testId) => c.withTree((t) {
+          final slot = slotOf(t, testId);
+          if (slot < 0) return '';
+          final tt = t.s.findTable(TextTable.key);
+          final r = t.s.rowOf(tt, slot);
+          return r >= 0 ? t.s.str(tt!, r, TextTable.text) : '';
+        });
+
+    const wide = Size(1280, 900);
+    await tester.binding.setSurfaceSize(wide);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox.fromSize(size: wide, child: NvCanvasView(controller: c)),
+      ),
+    ));
+    await settle(tester, c);
+
+    // Navigate to Overlays.
+    final navCenter = c.withTree((t) => t.visualRect(slotOf(t, 'ks-nav-overlays')).center);
+    await tester.tapAt(navCenter);
+    await settle(tester, c);
+
+    // Scroll until `ks-hit-outset` is inside the visible viewport.
+    for (var step = 0; step < 25; step++) {
+      final r = c.withTree((t) {
+        final s = slotOf(t, 'ks-hit-outset');
+        return s < 0 ? Rect.zero : t.visualRect(s);
+      });
+      if (!r.isEmpty && r.top >= 40 && r.bottom <= wide.height - 40) break;
+      final drag = await tester.startGesture(const Offset(700, 600));
+      await drag.moveBy(const Offset(0, -240));
+      await drag.up();
+      await settle(tester, c);
+    }
+
+    final (plainId, outsetId, plainRect, outsetRect) = c.withTree((t) {
+      final p = slotOf(t, 'ks-hit-plain');
+      final o = slotOf(t, 'ks-hit-outset');
+      return (t.s.nodeId(p), t.s.nodeId(o), t.visualRect(p), t.visualRect(o));
+    });
+    expect(plainId, isNot(0));
+    expect(outsetId, isNot(0));
+    expect((plainRect.width - outsetRect.width).abs(), lessThanOrEqualTo(1.0));
+    expect((plainRect.height - outsetRect.height).abs(), lessThanOrEqualTo(1.0));
+
+    final plainMiss = Offset(plainRect.left - 8, plainRect.center.dy);
+    final outsetHit = Offset(outsetRect.left - 8, outsetRect.center.dy);
+    final outsetMiss = Offset(outsetRect.left - 16, outsetRect.center.dy);
+
+    expect(c.pressHit(plainMiss), isNot(plainId), reason: '8px outside plain button misses');
+    expect(c.pressHit(outsetHit), outsetId, reason: '8px outside hit-outset-3 (12px ring) hits');
+    expect(c.pressHit(outsetMiss), isNot(outsetId), reason: '16px outside hit-outset-3 misses');
+
+    await tester.tapAt(plainMiss);
+    await settle(tester, c);
+    expect(textOf('ks-hit-plain-count'), 'Presses: 0');
+
+    await tester.tapAt(outsetHit);
+    await settle(tester, c);
+    expect(textOf('ks-hit-outset-count'), 'Presses: 1');
+
+    await tester.tapAt(outsetMiss);
+    await settle(tester, c);
+    expect(textOf('ks-hit-outset-count'), 'Presses: 1');
+  });
+
   testWidgets('controller swap and disposal tear down cleanly', (tester) async {
     await tester.pumpWidget(liveHost(c));
     await settle(tester, c);

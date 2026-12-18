@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `hit_outset` expands pointer and touch hit areas without moving layout
+
+- **`nativeview-tables` (`Interaction`)**: adds `HitOutset` (`top`, `right`, `bottom`, `left` in `0..=255` logical px, packed into one word) and `StylePatchExt::hit_outset*` builders. Generated ABI tables expose `HIT_OUTSET_TOP/RIGHT/BOTTOM/LEFT` across C++, Swift, Java/Kotlin, Dart, and TypeScript.
+- **`nativeview-style`, `nativeview-style-syntax`, `nativeview-style-macros`**: adds `.hit_outset()`, `.hit_outset_x()`, `.hit_outset_y()`, `.hit_outset_edges()`, `RowPatch` baking for state and responsive rules, and `tw!("hit-outset-*")` / `hit-outset-x-*` / `hit-outset-y-*` / `hit-outset-px` / `hit-outset-[Npx]` utilities.
+- **Core layout & Skia (`nativeview-layout`, `nativeview-backend-skia`)**: `PlanHitWalk` and band/spatial-grid culling honor `hit_outset` across base, `@media`, `@container`, and `StateRules` patches with an O(1) cached rules check and zero-allocation warm hits. A non-ancestor's own box always beats an outset ring, overlapping rings resolve in paint order, clipping ancestors and scroll viewports clip the ring, transforms scale and rotate it, and sides remain physical in RTL.
+- **DevTools a11y (`nativeview-engine`)**: `SMALL_TOUCH_TARGET` (24×24 pt) counts `hit_outset` and suggests the smallest `.hit_outset(...)` / `hit-outset-*` value that reaches 24 pt.
+- **Web (`nativeview-backend-web`)**: emits `:where(.nv-ho:not(.nv-mk))::before` driven by `--nv-hot`/`--nv-hor`/`--nv-hob`/`--nv-hol` across base rows and state/`@media`/`@container` patches.
+- **Native hosts**: raw pointer/touch/hover input routes through the core hit walk on every native host (Skia, AppKit/UIKit, SwiftUI, Android Views, Compose, Flutter, Windows, GTK, Qt). Native secondary hit-testing paths (`NvAppleContainerView` / top-layer `-hitTest:` on AppKit and UIKit, `NvWinVisualTree::hit_test` on Windows Direct2D, and `QuickInput` `pick` on Qt Quick) also honor `hit_outset` with exact-box precedence and clipping.
+- **Kitchen Sink & docs**: adds `HitAreaCard` under Overlays (two 16×16 buttons, optional visual ring toggle, and a `hit-outset-2` `HoverCard` trigger) and documents Hit Area in `docs/content/guides/styling.mdx`.
+
 ## Shared view retention for `For::retain`, `ForKeyed::retain`, and `KeepAliveSwitch`
 
 - Added `nativeview_view::control::retain` (`RetainSet`, `RetainSlot`, `RetainPolicy`, `MemoryPressurePolicy`, `KeepAlive`, `SuspendedHideMode`, `KeepAliveSwitch`) as the single retention core shared by keyed lists and `nativeview-router`'s `RetainedOutlet` (removing the duplicate router `switch.rs` implementation).
