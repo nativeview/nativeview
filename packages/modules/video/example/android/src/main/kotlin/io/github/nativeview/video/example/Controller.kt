@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.VideoCapabilities
+import io.github.nativeview.hybrid.VideoClient
 import io.github.nativeview.hybrid.VideoPlaybackSnapshot
 import io.github.nativeview.hybrid.VideoPlaybackState
 import io.github.nativeview.hybrid.VideoPlayerConfig
@@ -38,6 +39,8 @@ class ShowcaseController(
         private set
     var host: AndroidVideoHost = buildHost(initialDriverMode)
         private set
+    val client: VideoClient
+        get() = VideoClient(host, surfaceToken)
     var latestOfflineBackend: OfflineMediaBackend? = null
         private set
     var capabilities: VideoCapabilities? = null
@@ -162,7 +165,7 @@ class ShowcaseController(
         val prevSid = activeSessionId
         if (prevSid > 0) {
             try {
-                host.closeSession(surfaceToken, prevSid)
+                client.closeSession(prevSid)
             } catch (_: Exception) {
                 // Ignore cleanup failure when swapping hosts.
             }
@@ -202,7 +205,7 @@ class ShowcaseController(
     fun queryCapabilities() {
         if (isShutdown) return
         runGuarded("Capabilities Failed") {
-            val caps = host.capabilities(surfaceToken)
+            val caps = client.capabilities()
             capabilities = caps
             clearError()
             operationCount += 1
@@ -216,8 +219,7 @@ class ShowcaseController(
     fun createSession(uri: String = sourceUri, autoplay: Boolean = false) {
         if (isShutdown) return
         runGuarded("Create Session Rejected") {
-            val sid = host.createSession(
-                surfaceToken,
+            val sid = client.createSession(
                 VideoPlayerConfig(
                     sourceUri = uri,
                     autoplay = autoplay,
@@ -235,7 +237,7 @@ class ShowcaseController(
             bindPlayerView()
             if (prevSid > 0 && prevSid != sid) {
                 try {
-                    host.closeSession(surfaceToken, prevSid)
+                    client.closeSession(prevSid)
                 } catch (_: Exception) {
                     // Prior session already closed.
                 }
@@ -258,7 +260,7 @@ class ShowcaseController(
         runGuarded("Close Session Failed") {
             activeSessionId = 0
             bindPlayerView()
-            host.closeSession(surfaceToken, sid)
+            client.closeSession(sid)
             snapshot = null
             clearError()
             operationCount += 1
@@ -267,23 +269,23 @@ class ShowcaseController(
     }
 
     fun setSource(uri: String) = runSessionOp("Set Source", "Set Source Rejected") { sid ->
-        host.setSource(surfaceToken, sid, uri)
+        client.setSource(sid, uri)
         sourceUri = uri
         "Set source #$sid -> $uri"
     }
 
     fun play() = runSessionOp("Play", "Play Rejected") { sid ->
-        host.play(surfaceToken, sid)
+        client.play(sid)
         "Play #$sid"
     }
 
     fun pause() = runSessionOp("Pause", "Pause Rejected") { sid ->
-        host.pause(surfaceToken, sid)
+        client.pause(sid)
         "Pause #$sid"
     }
 
     fun seekTo(positionMs: Long) = runSessionOp("Seek", "Seek Rejected") { sid ->
-        host.seekMs(surfaceToken, sid, positionMs)
+        client.seekMs(sid, positionMs)
         "Seek #$sid -> ${positionMs}ms"
     }
 
@@ -307,7 +309,7 @@ class ShowcaseController(
                 operationCount += 1
                 record(String.format(Locale.US, "Config volume=%.2f (no active session)", volume))
             } else {
-                host.setVolume(surfaceToken, sid, vol)
+                client.setVolume(sid, vol)
                 refreshSnapshotInternal()
                 volume = snapshot?.volume ?: UriPolicy.validateVolume(vol)
                 clearError()
@@ -328,7 +330,7 @@ class ShowcaseController(
             return
         }
         runSessionOp("Set Muted") { activeSid ->
-            host.setMuted(surfaceToken, activeSid, value)
+            client.setMuted(activeSid, value)
             "Set muted #$activeSid -> $value"
         }
     }
@@ -344,7 +346,7 @@ class ShowcaseController(
             return
         }
         runSessionOp("Set Looping") { activeSid ->
-            host.setLooping(surfaceToken, activeSid, value)
+            client.setLooping(activeSid, value)
             "Set looping #$activeSid -> $value"
         }
     }
@@ -359,7 +361,7 @@ class ShowcaseController(
                 operationCount += 1
                 record(String.format(Locale.US, "Config rate=%.4fx (no active session)", playbackRate))
             } else {
-                host.setPlaybackRate(surfaceToken, sid, rate)
+                client.setPlaybackRate(sid, rate)
                 refreshSnapshotInternal()
                 playbackRate = snapshot?.playbackRate ?: UriPolicy.validatePlaybackRate(rate)
                 clearError()
@@ -380,7 +382,7 @@ class ShowcaseController(
             return
         }
         runSessionOp("Set Background Audio") { activeSid ->
-            host.setAllowBackgroundAudio(surfaceToken, activeSid, allow)
+            client.setAllowBackgroundAudio(activeSid, allow)
             "Set allowBackgroundAudio #$activeSid -> $allow"
         }
     }

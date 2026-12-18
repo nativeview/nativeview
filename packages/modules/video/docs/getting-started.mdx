@@ -1,21 +1,126 @@
 ---
 title: "Installation & First Player"
-description: "Add nativeview-video to your app, resolve DirectVideoClient inside a view! component, bind the VideoPlayer table, and register Web or Skia host adapters."
+description: "Add the Video module to your project, create playback sessions, control playback across 6 SDK languages, and wire platform hosts."
 order: 1
 ---
 
 # Installation & First Player
 
-`nativeview-video` separates control-plane calls from layout presentation so your app crate stays pure Rust without linking OS media frameworks directly.
+The Video module separates control-plane calls (`VideoClient`) from layout presentation (`VideoPlayer`) so seeking or polling playback state never dirties the layout tree.
 
-## Adding the Crate
+## Adding the Dependency
 
-Add `nativeview-video` to your app crate's `Cargo.toml`:
+<LangTabs>
 
-```toml
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
-nativeview-video = { workspace = true }
+nativeview-video = "0.1"
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/video"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewVideoApple", package: "video"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/video/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-video-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_video_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/video)
+target_link_libraries(my_app PRIVATE nv_mod_video)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/video": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Create a video session, control playback, read a `VideoPlaybackSnapshot`, and release the session:
+
+<LangTabs>
+
+```rust
+use nativeview_video::{
+    MemoryVideoBackend, VideoBackend, VideoPlaybackState, VideoPlayerConfig,
+};
+
+let video = MemoryVideoBackend::new();
+let sid = video
+    .create_session(VideoPlayerConfig {
+        source_uri: "https://example.com/clip.mp4".into(),
+        autoplay: false,
+        muted: false,
+        looping: false,
+        allow_background_audio: false,
+        volume: 0.8,
+        playback_rate: 1.0,
+        progress_interval_ms: 250,
+    })
+    .unwrap();
+video.play(sid).unwrap();
+video.seek_ms(sid, 15_000).unwrap();
+let snap = video.playback_state(sid).unwrap();
+assert_eq!(snap.state, VideoPlaybackState::Playing);
+video.close_session(sid).unwrap();
+```
+
+```swift file=../examples/swift/Sources/VideoSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<Callout kind="warning">
+Always check `capabilities()` before assuming playback is supported. Hosts without a media runtime (for example watchOS, or Linux builds without GStreamer / Qt Multimedia) return `supported: false` and reject `create_session` with `Unsupported`.
+</Callout>
+
+<LangOnly lang="rust">
+
+## Control Plane vs. Presentation Plane
+
+Every video player in a Rust `view!` app uses two cooperating pieces:
+
+1. **Control plane (`DirectVideoClient`)** — resolved from `use_direct_host()`. Creates and closes sessions, sends `play` / `pause` / `seek_ms` / volume / rate commands, and queries `VideoPlaybackSnapshot`.
+2. **Presentation table (`VideoPlayer`)** — attached to a `Node` in `view!` via `table_effect`. Holds `session_id`, `fit`, `controls`, `sampling`, `poster_uri`, and `initial_src`.
 
 Host binaries add the matching platform leaf crate only where they boot the renderer:
 
@@ -23,22 +128,7 @@ Host binaries add the matching platform leaf crate only where they boot the rend
 - **Skia external-texture host**: `nativeview-video-skia`
 - **Native desktop/mobile hosts (Apple, Android, Windows, GTK4, Qt 6)**: linked by the host target via `[package.metadata.nativeview]`
 
-<Callout kind="info">
-Keep app libraries dependent only on `nativeview-video`. The host registers the platform backend at startup, and your UI code talks to it through `DirectVideoClient`.
-</Callout>
-
-## Control Plane vs. Presentation Plane
-
-Every video player in an app uses two cooperating pieces:
-
-1. **Control plane (`DirectVideoClient`)** — resolved from `use_direct_host()`. Creates and closes sessions, sends `play` / `pause` / `seek_ms` / volume / rate commands, and queries `VideoPlaybackSnapshot`.
-2. **Presentation table (`VideoPlayer`)** — attached to a `Node` in `view!` via `table_effect`. Holds `session_id`, `fit`, `controls`, `sampling`, `poster_uri`, and `initial_src`.
-
-Keeping them separate means seeking or polling playback state never dirties the layout tree, and swapping layout fit or overlays never restarts media decoding.
-
 ## Building a Player Component in `view!`
-
-Resolve `DirectVideoClient` from `use_direct_host()`, subscribe to push events with `use_direct_event`, and bind the `VideoPlayer` table onto a styled `Node`:
 
 ```rust,ignore
 use nativeview_app::{use_direct_event, use_direct_host};
@@ -123,10 +213,6 @@ pub fn SimpleVideoPlayer(src: String) -> impl View {
 }
 ```
 
-<Callout kind="warning">
-Always check `client.capabilities()` before assuming playback is supported. Hosts without a media runtime (for example watchOS, or Linux builds without GStreamer / Qt Multimedia) return `supported: false` and reject `create_session` with `NvModStatus::Unsupported`.
-</Callout>
-
 ## Wiring Platform Hosts
 
 ### Web (`wasm32`) Host
@@ -138,37 +224,10 @@ In a `wasm32` entrypoint, register both the Direct-FFI ops (`web_video`, `web_vi
 use nativeview_video_web::{
     install_video_web, subscribe_web_video, web_video, web_video_host_ops,
 };
-
-// 1. Create the page's WebVideo backend and box its Direct-FFI ops:
-//    let video = web_video();
-//    let ops = web_video_host_ops(Arc::clone(&video));
-//
-// 2. Subscribe to push events for the mounted surface (keep the handle alive):
-//    let _sub = subscribe_web_video(&video, direct.event_sink(), surface)?;
-//
-// 3. Register VideoWebSystem on WebBackend inside OwnedHostBridge::register_web_systems:
-//    install_video_web(backend);
 ```
 
-On non-`wasm32` targets, `nativeview_video_web::web_video()` transparently returns a `MemoryVideo` configured with `MediaUriSchemePolicy::Web` so web host logic can be tested natively.
+### Skia Host
 
-### Skia External-Texture Host
+In a Skia desktop/headless host, register `nativeview_video_skia::install_video_skia` so `VideoPlayer` nodes render external textures or fallback frames.
 
-In a Skia host that supplies decoded frames through `ExternalFrameLease`, create a shared `VideoFrameHub` and register it on `SkiaTableRegistry`:
-
-```rust,ignore
-use std::sync::Arc;
-use nativeview_backend_skia::SkiaTableRegistry;
-use nativeview_video_skia::{register_video_skia, VideoFrameHub};
-
-let hub = Arc::new(VideoFrameHub::new());
-let mut registry = SkiaTableRegistry::new();
-let _source_handle = register_video_skia(&mut registry, Arc::clone(&hub));
-
-// Publish decoded frames by session_id:
-// hub.publish_session(session_id, frame_lease);
-// Evict when a session closes:
-// hub.remove_session(session_id);
-```
-
-See [Playback, Seeking & Controls](/modules/video/playback-and-controls) next to configure transport controls, rate limits, and scrubbing.
+</LangOnly>

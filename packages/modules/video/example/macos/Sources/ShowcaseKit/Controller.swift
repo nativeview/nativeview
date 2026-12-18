@@ -75,15 +75,15 @@ public final class VideoShowcaseController: ObservableObject {
     /// Isolated `NvVideoAppleRegistryRef` used by `AppleVideoPlayerSurface` (`AVPlayerLayer`).
     public var appleRegistryRef: NvVideoAppleRegistryRef { appleHost.registryRef }
 
-    private var activeHost: any VideoProvider {
-        mode == .appleHost ? appleHost : memoryHost
+    private var activeClient: VideoClient {
+        VideoClient(provider: mode == .appleHost ? appleHost : memoryHost, surface: surface)
     }
 
     /// Switches between live `AppleVideoHost` (`AVPlayer`) and `InMemoryVideoHost`.
     public func switchMode(_ newMode: VideoBackendMode) {
         guard newMode != mode else { return }
         if sessionId != 0 {
-            try? activeHost.closeSession(surface: surface, sessionId: sessionId)
+            try? activeClient.closeSession(sessionId)
             sessionId = 0
             activeSource = ""
             snapshot = nil
@@ -97,7 +97,7 @@ public final class VideoShowcaseController: ObservableObject {
     /// Queries `capabilities` on the active host.
     public func queryCapabilities() {
         do {
-            capabilities = try activeHost.capabilities(surface: surface)
+            capabilities = try activeClient.capabilities()
             lastError = nil
             lastOperation = "Queried capabilities"
         } catch {
@@ -127,9 +127,9 @@ public final class VideoShowcaseController: ObservableObject {
             progressIntervalMs: progressIntervalMs
         )
         do {
-            let newSid = try activeHost.createSession(surface: surface, config: config)
+            let newSid = try activeClient.createSession(config)
             if sessionId != 0 {
-                try? activeHost.closeSession(surface: surface, sessionId: sessionId)
+                try? activeClient.closeSession(sessionId)
             }
             sessionId = newSid
             activeSource = resolvedUri
@@ -148,7 +148,7 @@ public final class VideoShowcaseController: ObservableObject {
             return
         }
         do {
-            try activeHost.setSource(surface: surface, sessionId: sessionId, uri: uri)
+            try activeClient.setSource(sessionId: sessionId, uri: uri)
             activeSource = uri
             lastError = nil
             refreshPlaybackState(label: "Updated source")
@@ -162,7 +162,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func play() {
         guard requireSession(for: "Play") else { return }
         do {
-            try activeHost.play(surface: surface, sessionId: sessionId)
+            try activeClient.play(sessionId)
             lastError = nil
             refreshPlaybackState(label: "Playing")
         } catch {
@@ -175,7 +175,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func pause() {
         guard requireSession(for: "Pause") else { return }
         do {
-            try activeHost.pause(surface: surface, sessionId: sessionId)
+            try activeClient.pause(sessionId)
             lastError = nil
             refreshPlaybackState(label: "Paused")
         } catch {
@@ -188,7 +188,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func seekMs(_ positionMs: UInt64) {
         guard requireSession(for: "Seek") else { return }
         do {
-            try activeHost.seekMs(surface: surface, sessionId: sessionId, positionMs: positionMs)
+            try activeClient.seekMs(sessionId: sessionId, positionMs: positionMs)
             lastError = nil
             refreshPlaybackState(label: "Seeked to \(formatDurationMs(positionMs))")
         } catch {
@@ -201,7 +201,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func setVolume(_ volume: Float) {
         guard requireSession(for: "Set volume") else { return }
         do {
-            try activeHost.setVolume(surface: surface, sessionId: sessionId, volume: volume)
+            try activeClient.setVolume(sessionId: sessionId, volume: volume)
             if volume.isFinite {
                 volumeDraft = Double(min(max(volume, 0.0), 1.0))
             }
@@ -217,7 +217,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func setMuted(_ muted: Bool) {
         guard requireSession(for: "Set muted") else { return }
         do {
-            try activeHost.setMuted(surface: surface, sessionId: sessionId, muted: muted)
+            try activeClient.setMuted(sessionId: sessionId, muted: muted)
             lastError = nil
             refreshPlaybackState(label: muted ? "Muted" : "Unmuted")
         } catch {
@@ -230,7 +230,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func setLooping(_ looping: Bool) {
         guard requireSession(for: "Set looping") else { return }
         do {
-            try activeHost.setLooping(surface: surface, sessionId: sessionId, looping: looping)
+            try activeClient.setLooping(sessionId: sessionId, looping: looping)
             lastError = nil
             refreshPlaybackState(label: looping ? "Looping enabled" : "Looping disabled")
         } catch {
@@ -243,7 +243,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func setPlaybackRate(_ rate: Float) {
         guard requireSession(for: "Set playback rate") else { return }
         do {
-            try activeHost.setPlaybackRate(surface: surface, sessionId: sessionId, rate: rate)
+            try activeClient.setPlaybackRate(sessionId: sessionId, rate: rate)
             lastError = nil
             refreshPlaybackState(label: String(format: "Playback rate %.2gx", rate))
         } catch {
@@ -256,7 +256,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func setAllowBackgroundAudio(_ allow: Bool) {
         guard requireSession(for: "Set background audio") else { return }
         do {
-            try activeHost.setAllowBackgroundAudio(surface: surface, sessionId: sessionId, allow: allow)
+            try activeClient.setAllowBackgroundAudio(sessionId: sessionId, allow: allow)
             lastError = nil
             refreshPlaybackState(label: allow ? "Background audio enabled" : "Background audio disabled")
         } catch {
@@ -275,7 +275,7 @@ public final class VideoShowcaseController: ObservableObject {
     public func refreshPlaybackState(label: String = "Refreshed playback state") {
         guard requireSession(for: "Playback state") else { return }
         do {
-            let next = try activeHost.playbackState(surface: surface, sessionId: sessionId)
+            let next = try activeClient.playbackState(sessionId)
             snapshot = next
             volumeDraft = Double(next.volume)
             lastError = nil
@@ -291,7 +291,7 @@ public final class VideoShowcaseController: ObservableObject {
         guard requireSession(for: "Close session") else { return }
         let closing = sessionId
         do {
-            try activeHost.closeSession(surface: surface, sessionId: closing)
+            try activeClient.closeSession(closing)
             sessionId = 0
             activeSource = ""
             snapshot = nil
@@ -382,13 +382,12 @@ public final class VideoShowcaseController: ObservableObject {
     private func probeInvalidUri(_ badUri: String, label: String) {
         do {
             if sessionId != 0 {
-                try activeHost.setSource(surface: surface, sessionId: sessionId, uri: badUri)
+                try activeClient.setSource(sessionId: sessionId, uri: badUri)
             } else {
-                let sid = try activeHost.createSession(
-                    surface: surface,
-                    config: VideoPlayerConfig(sourceUri: badUri, volume: 1.0, playbackRate: 1.0)
+                let sid = try activeClient.createSession(
+                    VideoPlayerConfig(sourceUri: badUri, volume: 1.0, playbackRate: 1.0)
                 )
-                try? activeHost.closeSession(surface: surface, sessionId: sid)
+                try? activeClient.closeSession(sid)
             }
             lastError = "Unexpectedly accepted \(label)"
             lastOperation = "Probe \(label)"
@@ -403,12 +402,11 @@ public final class VideoShowcaseController: ObservableObject {
             try body(sessionId)
             return
         }
-        let tempSid = try activeHost.createSession(
-            surface: surface,
-            config: VideoPlayerConfig(sourceUri: "", volume: 1.0, playbackRate: 1.0)
+        let tempSid = try activeClient.createSession(
+            VideoPlayerConfig(sourceUri: "", volume: 1.0, playbackRate: 1.0)
         )
         defer {
-            try? activeHost.closeSession(surface: surface, sessionId: tempSid)
+            try? activeClient.closeSession(tempSid)
         }
         try body(tempSid)
     }
@@ -416,7 +414,7 @@ public final class VideoShowcaseController: ObservableObject {
     private func probeInvalidRate(_ badRate: Float, label: String) {
         do {
             try withProbeSession { sid in
-                try activeHost.setPlaybackRate(surface: surface, sessionId: sid, rate: badRate)
+                try activeClient.setPlaybackRate(sessionId: sid, rate: badRate)
             }
             lastError = "Unexpectedly accepted \(label)"
             lastOperation = "Probe \(label)"
@@ -429,7 +427,7 @@ public final class VideoShowcaseController: ObservableObject {
     private func probeInvalidVolume(_ badVolume: Float, label: String) {
         do {
             try withProbeSession { sid in
-                try activeHost.setVolume(surface: surface, sessionId: sid, volume: badVolume)
+                try activeClient.setVolume(sessionId: sid, volume: badVolume)
             }
             lastError = "Unexpectedly accepted \(label)"
             lastOperation = "Probe \(label)"
@@ -455,7 +453,7 @@ public final class VideoShowcaseController: ObservableObject {
         if eventLog.count > Self.maxEventLogEntries {
             eventLog.removeLast(eventLog.count - Self.maxEventLogEntries)
         }
-        if sessionId != 0, let snap = try? activeHost.playbackState(surface: surface, sessionId: sessionId) {
+        if sessionId != 0, let snap = try? activeClient.playbackState(sessionId) {
             snapshot = snap
         }
     }
