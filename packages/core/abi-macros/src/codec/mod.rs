@@ -542,7 +542,7 @@ fn emit(p: &ParsedCodec) -> String {
                 }
                 let enc = format!("match self {{ {enc_arms} }} ::core::result::Result::Ok(())");
                 let dec = format!(
-                    "match __nv_r.read_u8()? {{ {dec_arms} __nv_other => ::core::result::Result::Err({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nv_other) }}) }}"
+                    "__nv_r.with_depth(|__nv_r| match __nv_r.read_u8()? {{ {dec_arms} __nv_other => ::core::result::Result::Err({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nv_other) }}) }})"
                 );
                 (enc, dec, "1usize".to_owned())
             }

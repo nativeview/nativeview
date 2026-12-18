@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../generated/nv_abi.generated.h"
+#include "box.hpp"
 #include "wire_codec.hpp"
 
 namespace nv::host {

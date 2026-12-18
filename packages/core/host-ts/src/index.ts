@@ -6,6 +6,7 @@
 export * from './codecs.ts';
 export * from './runtime/direct_hybrid.ts';
 export * from './runtime/direct_wasm.ts';
+export * from './runtime/handle.ts';
 export * from './runtime/service_transport.ts';
 export * from './runtime/router_transport.ts';
 export * from './runtime/wasm_router.ts';

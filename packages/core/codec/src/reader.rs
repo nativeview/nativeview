@@ -64,6 +64,19 @@ impl<'a> ByteReader<'a> {
         Ok(())
     }
 
+    /// Runs `f` with container nesting depth incremented by 1, guarding against stack-overflow DoS
+    /// on recursive tagged unions and boxed payloads.
+    #[inline]
+    pub fn with_depth<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, CodecError>,
+    ) -> Result<T, CodecError> {
+        self.enter_depth()?;
+        let res = f(self);
+        self.depth -= 1;
+        res
+    }
+
     /// Returns the current byte offset into the input slice.
     #[inline]
     pub const fn pos(&self) -> usize {

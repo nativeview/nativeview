@@ -9,6 +9,7 @@ public enum WireCodecError: Error, Equatable, Sendable {
     case invalidEnum(String, Int64)
     case lenOverflow
     case depthExceeded
+    case invalidHandle(String)
 }
 
 /// Hard DoS caps matching Rust `nativeview-codec` (`DEFAULT_MAX_BYTES`, `DEFAULT_MAX_ITEMS`, `DEFAULT_MAX_DEPTH`).

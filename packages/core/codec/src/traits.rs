@@ -111,6 +111,23 @@ impl<T: NvEncode + ?Sized> NvEncode for &T {
     }
 }
 
+impl<T: NvEncode + ?Sized> NvEncode for Box<T> {
+    #[inline]
+    fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
+        (**self).encode(w)
+    }
+}
+
+impl<T: NvDecode> NvDecode for Box<T> {
+    // Conservative 0 avoids rustc recursive associated-const cycles on `enum Expr { Neg(Box<Expr>) }`.
+    const MIN_ENCODED_BYTES: usize = 0;
+
+    #[inline]
+    fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
+        r.with_depth(|r| T::decode(r).map(Box::new))
+    }
+}
+
 impl NvEncode for () {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, _w: &mut W) -> Result<(), CodecError> {

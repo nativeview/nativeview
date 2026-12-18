@@ -24,6 +24,7 @@ enum WireCodecErrorKind {
   invalidEnum,
   lenOverflow,
   depthExceeded,
+  invalidHandle,
 }
 
 final class WireCodecException implements Exception {

@@ -27,6 +27,7 @@ enum class WireError : uint8_t {
   InvalidEnum = 5,
   LenOverflow = 6,
   DepthExceeded = 7,
+  InvalidHandle = 8,
 };
 
 inline constexpr size_t kWireDefaultMaxBytes = 16u * 1024u * 1024u;

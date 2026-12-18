@@ -17,7 +17,8 @@ export type WireCodecErrorKind =
   | 'invalidUtf8'
   | 'invalidEnum'
   | 'lenOverflow'
-  | 'depthExceeded';
+  | 'depthExceeded'
+  | 'invalidHandle';
 
 export class WireCodecError extends Error {
   readonly kind: WireCodecErrorKind;
