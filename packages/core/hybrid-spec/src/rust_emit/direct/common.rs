@@ -3,7 +3,7 @@
 
 use crate::naming::{rust_ident, sanitize_single_line_comment, to_pascal_case, to_snake_case};
 use crate::schema::{
-    HybridEventSpec, HybridFileSpec, HybridModuleSpec, HybridParamSpec, HybridType,
+    HybridEventSpec, HybridFileSpec, HybridImpl, HybridModuleSpec, HybridParamSpec, HybridType,
 };
 use crate::model::direct::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
@@ -79,6 +79,33 @@ pub(crate) fn emit_direct_module_event(
     emit_event_send_body(out, &ev_struct, &svc_const, &ev_const, ev.retained, &ev.params, &shape);
     writeln!(out, "}}");
     writeln!(out);
+
+    if m.implementation == HybridImpl::Rust {
+        writeln!(
+            out,
+            "/// Pushes `{pascal}::{}` to the active runtime or WASM event sink (`nativeview_abi::rust_module_event_sink()`).",
+            sanitize_single_line_comment(&ev.name)
+        );
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
+        write!(out, "pub fn push_{mod_snake}_{ev_snake}(");
+        for (idx, p) in ev.params.iter().enumerate() {
+            if idx > 0 {
+                write!(out, ", ");
+            }
+            write!(out, "{}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
+        }
+        writeln!(out, ") -> nativeview_abi::NvModStatus {{");
+        write!(
+            out,
+            "    emit_{mod_snake}_{ev_snake}(nativeview_abi::rust_module_event_sink(), nativeview_abi::SurfaceToken::NULL"
+        );
+        for p in &ev.params {
+            write!(out, ", {}", rust_ident(&p.name));
+        }
+        writeln!(out, ")");
+        writeln!(out, "}}");
+        writeln!(out);
+    }
 
     writeln!(
         out,

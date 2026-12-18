@@ -119,7 +119,10 @@ impl DirectEventHub {
     #[inline]
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<DirectEventHub> = OnceLock::new();
-        GLOBAL.get_or_init(Self::new)
+        GLOBAL.get_or_init(|| {
+            nativeview_abi::set_rust_module_event_sink(crate::direct::nv_runtime_direct_event_sink());
+            Self::new()
+        })
     }
 
     /// Creates an empty, isolated [`DirectEventHub`] (useful for unit tests).

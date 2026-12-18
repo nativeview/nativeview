@@ -102,7 +102,8 @@ pub use registry::{
 };
 pub use rust_module::{
     borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,
-    RuntimeServiceSlot, RustServiceHandle, RustServiceOps, RustWireResponder,
+    rust_module_event_sink, set_rust_module_event_sink, RuntimeServiceSlot, RustServiceHandle,
+    RustServiceOps, RustWireResponder,
 };
 pub use wasm_host::{
     wasm_host_clock_ms, wasm_host_log, wasm_host_wake, WasmHostSyscalls, WasmHostTransport,

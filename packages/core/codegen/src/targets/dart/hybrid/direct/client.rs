@@ -165,7 +165,7 @@ pub(crate) fn emit_dart_unified_client(
     if model.is_rust_impl {
         let resolve_sig = format!("factory {client}.resolve(ffi.DynamicLibrary library)");
         writeln!(out, "  /// Loads the bundled module from a dynamic library.");
-        writeln!(out, "  {resolve_sig} => {client}._({pascal}DirectClient.resolve(library), null);");
+        writeln!(out, "  {resolve_sig} => {client}._({pascal}DirectClient.resolve(library), NvServiceRegistry.defaultTransport);");
         writeln!(out);
         api.push_member(
             client,
@@ -177,7 +177,7 @@ pub(crate) fn emit_dart_unified_client(
 
         let sig = format!("factory {client}.direct({pascal}DirectClient directClient)");
         writeln!(out, "  /// Wraps an existing module connection.");
-        writeln!(out, "  {sig} => {client}._(directClient, null);");
+        writeln!(out, "  {sig} => {client}._(directClient, NvServiceRegistry.defaultTransport);");
         writeln!(out);
         api.push_member(
             client,

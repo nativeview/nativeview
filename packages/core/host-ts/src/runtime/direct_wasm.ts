@@ -21,6 +21,7 @@ import type { HybridWasmExports } from './hybrid.ts';
 import { UTF8_DECODER } from '../codec/utf8.ts';
 import { WireReader, WireWriter } from '../codec/wire.ts';
 import { DirectError, ModStatus } from './direct_hybrid.ts';
+import { NvEventChannel, type NvRawHostEvent } from './service_transport.ts';
 
 /** Bytes of argument scratch claimed from `nv_hybrid_alloc` once per instance. */
 export const WASM_SCRATCH_BYTES = 64 * 1024;
@@ -80,6 +81,8 @@ export class DirectWasmHost {
 
   private nextAsyncId = 1;
   private readonly asyncSinks = new Map<number, WasmAsyncDoneFn>();
+  private readonly eventListeners = new Map<number, Set<NvEventChannel<NvRawHostEvent>>>();
+  private readonly retainedEvents = new Map<number, Map<number, NvRawHostEvent>>();
 
   /** Open async completions plus open synchronous frames (0 between calls). */
   get liveCount(): number {
@@ -90,6 +93,7 @@ export class DirectWasmHost {
     nv_direct: {
       nv_wasm_bytes_sink: (cbId: number, ptr: number, len: number) => void;
       nv_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number) => void;
+      nv_wasm_direct_event_emit: (serviceId: number, eventId: number, flags: number, ptr: number, len: number) => number;
     };
   } {
     return {
@@ -105,8 +109,68 @@ export class DirectWasmHost {
             fn(requestId, status | 0, ptr >>> 0, len >>> 0);
           }
         },
+        nv_wasm_direct_event_emit: (serviceId: number, eventId: number, flags: number, ptr: number, len: number): number => {
+          return this.emitDirectEvent(serviceId >>> 0, eventId >>> 0, flags >>> 0, ptr >>> 0, len >>> 0);
+        },
       },
     };
+  }
+
+  /** Receives one push event emitted from Rust WASM (`nv_direct.nv_wasm_direct_event_emit`). */
+  private emitDirectEvent(serviceId: number, eventId: number, flags: number, ptr: number, len: number): number {
+    const view = this.bytesView();
+    if (len > 0 && (ptr === 0 || ptr + len > view.byteLength)) {
+      return ModStatus.InvalidArg;
+    }
+    const retained = (flags & 1) !== 0;
+    const listeners = this.eventListeners.get(serviceId);
+    if (!retained && (!listeners || listeners.size === 0)) {
+      return ModStatus.Ok;
+    }
+    const payload = len === 0 ? new Uint8Array(0) : view.slice(ptr, ptr + len);
+    const ev: NvRawHostEvent = { serviceId, eventId, flags, payload };
+    if (retained) {
+      let byEvent = this.retainedEvents.get(serviceId);
+      if (!byEvent) {
+        byEvent = new Map<number, NvRawHostEvent>();
+        this.retainedEvents.set(serviceId, byEvent);
+      }
+      byEvent.set(eventId, ev);
+    }
+    if (listeners) {
+      for (const ch of Array.from(listeners)) {
+        ch.push(ev);
+      }
+    }
+    return ModStatus.Ok;
+  }
+
+  /** Subscribes to push events emitted by `serviceId` (replaying any retained snapshots first). */
+  events(serviceId: number, signal?: AbortSignal): AsyncIterable<NvRawHostEvent> {
+    const sid = serviceId >>> 0;
+    let listeners = this.eventListeners.get(sid);
+    if (!listeners) {
+      listeners = new Set<NvEventChannel<NvRawHostEvent>>();
+      this.eventListeners.set(sid, listeners);
+    }
+    const set = listeners;
+    const ch = new NvEventChannel<NvRawHostEvent>(() => {
+      set.delete(ch);
+      if (set.size === 0 && this.eventListeners.get(sid) === set) {
+        this.eventListeners.delete(sid);
+      }
+    }, signal);
+    if (signal?.aborted) {
+      return ch;
+    }
+    set.add(ch);
+    const retained = this.retainedEvents.get(sid);
+    if (retained) {
+      for (const ev of retained.values()) {
+        ch.push(ev);
+      }
+    }
+    return ch;
   }
 
   /** Binds the instance's exports; every client of one host shares one instance. */

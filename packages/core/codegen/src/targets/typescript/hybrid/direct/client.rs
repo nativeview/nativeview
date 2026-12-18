@@ -114,6 +114,9 @@ pub(crate) fn emit_ts_unified_client(
     }
     if model.is_rust_impl {
         writeln!(out, "  private _wasm: _Nv{pascal}WasmBackend | null;");
+        if !model.events.is_empty() {
+            writeln!(out, "  private _wasmHost: DirectWasmHost | null;");
+        }
     }
     writeln!(out, "  private _transport: NvServiceTransport | null;");
     writeln!(out);
@@ -132,6 +135,9 @@ pub(crate) fn emit_ts_unified_client(
     }
     if model.is_rust_impl {
         writeln!(out, "    this._wasm = null;");
+        if !model.events.is_empty() {
+            writeln!(out, "    this._wasmHost = null;");
+        }
     }
     writeln!(out, "  }}");
     writeln!(out);
@@ -185,6 +191,9 @@ pub(crate) fn emit_ts_unified_client(
         writeln!(out, "    const _c = new {client}();");
         writeln!(out, "    _c._transport = null;");
         writeln!(out, "    _c._wasm = new _Nv{pascal}WasmBackend(wasm, host);");
+        if !model.events.is_empty() {
+            writeln!(out, "    _c._wasmHost = host;");
+        }
         writeln!(out, "    return _c;");
         writeln!(out, "  }}");
         writeln!(out);
@@ -210,6 +219,9 @@ pub(crate) fn emit_ts_unified_client(
     }
     if model.is_rust_impl {
         writeln!(out, "    _c._wasm = null;");
+        if !model.events.is_empty() {
+            writeln!(out, "    _c._wasmHost = null;");
+        }
     }
     writeln!(out, "    return _c;");
     writeln!(out, "  }}");
@@ -460,7 +472,11 @@ fn emit_ts_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
-    writeln!(out, "    const _t = this._transport;");
+    if model.is_rust_impl {
+        writeln!(out, "    const _t = this._transport ?? this._wasmHost;");
+    } else {
+        writeln!(out, "    const _t = this._transport;");
+    }
     writeln!(out, "    if (!_t) return;");
     writeln!(out, "    for await (const _item of _t.events({client}.SERVICE_ID, signal)) {{");
     writeln!(out, "      if (_item.eventId !== {pascal}Events.{ename}) continue;");

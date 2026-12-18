@@ -170,7 +170,7 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "    private init(_direct: {pascal}DirectClient) {{");
         writeln!(out, "        self._transport = .directC(_direct)");
         if !model.events.is_empty() {
-            writeln!(out, "        self._eventTransport = nil");
+            writeln!(out, "        self._eventTransport = NvServiceRegistry.shared.defaultTransport()");
         }
         writeln!(out, "    }}");
         writeln!(out);
@@ -504,7 +504,7 @@ fn emit_swift_event_decode(out: &mut CodeWriter, ind: &str, ev: &DirectClientEve
     let ev_struct = &ev.event_struct_name;
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{ind}_cont.yield({ev_struct}())");
+            writeln!(out, "{ind}if _item.payload.isEmpty {{ _cont.yield({ev_struct}()) }}");
         }
         WirePayloadShape::RawStr => {
             let field = swift_label(&ev.spec.params[0].name);

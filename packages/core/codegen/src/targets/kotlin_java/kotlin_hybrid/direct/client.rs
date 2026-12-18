@@ -153,9 +153,9 @@ pub(crate) fn emit_kotlin_unified_client(
         let sig = format!("fun direct(): {client}");
         writeln!(out, "        /** Connects directly to the bundled JNI module implementation. */");
         if model.has_in_process_host {
-            writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), null, true)");
+            writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)");
         } else {
-            writeln!(out, "        {sig} = {client}({pascal}DirectClient.create(), null, true)");
+            writeln!(out, "        {sig} = {client}({pascal}DirectClient.create(), io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)");
         }
         writeln!(out, "    }}");
         writeln!(out);

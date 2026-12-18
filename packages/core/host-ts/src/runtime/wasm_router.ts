@@ -14,7 +14,7 @@ import { type NvRawHostEvent, type NvServiceTransport } from './service_transpor
 export interface WasmServiceHandler {
   invokeSync?(methodId: number, request: Uint8Array): Uint8Array;
   invokeAsync?(methodId: number, request: Uint8Array, options?: DirectCallOptions): Promise<Uint8Array>;
-  events?(): AsyncIterable<NvRawHostEvent>;
+  events?(signal?: AbortSignal): AsyncIterable<NvRawHostEvent>;
   dispose?(): void;
 }
 
@@ -110,10 +110,10 @@ export class WasmServiceRouter implements NvServiceTransport {
     throw new DirectError(ModStatus.Unsupported, `WASM service ${serviceId} has no invoke handler`);
   }
 
-  async *events(serviceId: number): AsyncIterable<NvRawHostEvent> {
+  async *events(serviceId: number, signal?: AbortSignal): AsyncIterable<NvRawHostEvent> {
     const h = this.handlers.get(serviceId);
     if (h?.events) {
-      yield* h.events();
+      yield* h.events(signal);
     }
   }
 

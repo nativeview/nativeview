@@ -122,7 +122,7 @@ pub(crate) fn emit_cpp_unified_client(
         writeln!(out, "  /// Connects directly to the statically linked module implementation.");
         writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
         writeln!(out, "  [[nodiscard]] {sig} {{");
-        writeln!(out, "    {client} _c(std::shared_ptr<nv::host::ServiceTransport>{{}});");
+        writeln!(out, "    {client} _c(nv::host::ServiceRegistry::default_transport());");
         writeln!(out, "    auto _d = std::make_shared<DirectT>();");
         if model.batch.is_some() {
             writeln!(out, "    _c.submit_batch_ = [_d](const {pascal}Batch& b) -> OwnedBatchReplies {{ return _d->submitBatch(b); }};");
