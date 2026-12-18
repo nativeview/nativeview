@@ -1,0 +1,33 @@
+# Shrinking allowlist for [INV:langtabs-complete].
+#
+# Every module with `packages/modules/<cap>/src/spec.rs` must ship a
+# `packages/modules/<cap>/docs/getting-started.mdx` page containing a `<LangTabs>`
+# block covering all 6 SDK languages (rust, swift, kotlin, dart, cpp, typescript).
+#
+# Rules enforced mechanically by `packages/tools/arch-invariants` and
+# `nativeview-docs-site check`:
+#   1. New spec modules cannot be added here — add 6-language `<LangTabs>` on day one.
+#   2. As soon as an allowlisted module satisfies `[INV:langtabs-complete]`, remove
+#      its slug from this list (stale entries fail the check).
+#   3. Keep entries sorted alphabetically with no duplicates.
+ai
+app-scene
+camera
+clipboard
+desktop-menu
+filesystem
+gpu-canvas
+haptics
+http
+linking
+media-picker
+notifications
+secure-store
+share
+splash
+storage
+system-env
+video
+web-auth
+webview
+widgets

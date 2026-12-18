@@ -15,6 +15,7 @@ pub mod drag_drop;
 pub mod dynamic_type;
 pub mod effective_display;
 pub mod eviction;
+pub mod langtabs;
 pub mod motion;
 pub mod persistence;
 pub mod progress;
@@ -157,6 +158,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::persistence::check_banned_legacy_persistence_paths,
     idx guards::progress::check_progress_ssot_synced,
     idx guards::showcase_docs::check_ui_showcase_and_docs_parity,
+    idx guards::langtabs::check_langtabs_complete,
     idx hygiene::purity::check_retired_zero_tolerance_acronyms,
     idx hygiene::purity::check_codegen_hygiene_and_dart_53bit,
     idx scene::abi_guard::check_no_legacy_single_run_text_abi,

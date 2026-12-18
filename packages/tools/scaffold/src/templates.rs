@@ -42,6 +42,7 @@ const TEMPLATES: &[Template] = templates! {
     Part::Root => "{{module}}/tests/zero_alloc.rs": "root/zero_alloc.rs.tmpl",
     Part::Root => "{{module}}/benches/row_read.rs": "root/bench.rs.tmpl",
     Part::DirectSpec => "{{module}}/src/spec.rs": "root/spec.rs.tmpl",
+    Part::DirectSpec => "{{module}}/docs/getting-started.mdx": "root/docs_getting_started.mdx.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/Cargo.toml": "rust-leaf/Cargo.toml.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/README.md": "rust-leaf/README.md.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/src/lib.rs": "rust-leaf/lib.rs.tmpl",

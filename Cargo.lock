@@ -4518,6 +4518,7 @@ dependencies = [
  "nativeview-hybrid-spec",
  "nativeview-layout",
  "nativeview-layout-yoga",
+ "nativeview-mdx",
  "nativeview-progress-schema",
  "nativeview-scaffold",
  "nativeview-shortcuts",

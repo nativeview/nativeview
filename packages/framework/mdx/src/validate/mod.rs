@@ -7,8 +7,13 @@ use crate::ast::{
     normalize_route,
 };
 
+mod langtabs;
 mod meta;
 mod schema;
+pub use self::langtabs::{
+    LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
+    check_blocks_langtabs_complete, code_block_sdk_language, parse_langtabs_allowlist,
+};
 pub use self::meta::{DocsDiagnostic, validate_meta_manifests};
 pub use self::schema::{ChildPropRef, ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 

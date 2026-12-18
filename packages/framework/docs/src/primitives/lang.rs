@@ -26,10 +26,7 @@ const LANG_GROUP_PREFIX: &str = "nv-lang:";
 /// value names none, so typos surface in `nativeview-docs-site check`), else its fence tag.
 #[must_use]
 pub fn code_block_language(block: &CodeBlock) -> Option<DocsLanguage> {
-    match block.meta.split_whitespace().find_map(|token| token.strip_prefix("sdk=")) {
-        Some(value) => DocsLanguage::parse(value.trim_matches(['"', '\''])),
-        None => block.lang.as_deref().and_then(DocsLanguage::parse),
-    }
+    nativeview_mdx::code_block_sdk_language(block).map(DocsLanguage::from_api)
 }
 
 /// Tabs-group key of a `<LangTabs>` offering `languages`, unique per `scope_key`.

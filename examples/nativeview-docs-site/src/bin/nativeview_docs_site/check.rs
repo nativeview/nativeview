@@ -8,8 +8,9 @@ use nativeview_docs::primitives::lang::code_block_language;
 use nativeview_docs::{LANG_TABS_TAG, MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry};
 use nativeview_mdx::{
     Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity, DirectiveBlock,
-    DocsDiagnostic, Inline, PropValue, SiteSource, compile_site_with_validation,
-    expand_code_includes, validate_meta_manifests,
+    DocsDiagnostic, Inline, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, PropValue, SiteSource,
+    check_blocks_langtabs_complete, compile_site_with_validation, expand_code_includes,
+    parse_langtabs_allowlist, validate_meta_manifests,
 };
 
 /// Complete validation summary returned by [`validate_content_dir`].
@@ -76,6 +77,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     diagnostics.extend(include_diagnostics);
 
     validate_meta_manifests(&source, &mut diagnostics);
+    validate_spec_modules_langtabs(content_dir, &site, &mut diagnostics);
 
     let playgrounds = nativeview_docs_site::playground_registry();
     let mut demo_ids_seen = BTreeSet::new();
@@ -372,6 +374,129 @@ fn merge_colocated_module_docs(
         }
     }
     Ok(())
+}
+
+/// Enforces `[INV:langtabs-complete]` inside `nativeview-docs-site check`: every module with
+/// `packages/modules/<cap>/src/spec.rs` must ship a `docs/getting-started.mdx` page containing a
+/// `<LangTabs>` covering all 6 SDK languages, ratcheted by `docs/langtabs-allowlist.txt`.
+fn validate_spec_modules_langtabs(
+    content_dir: &Path,
+    site: &CompiledSite,
+    out: &mut Vec<DocsDiagnostic>,
+) {
+    let Some(repo_root) = content_dir.parent().and_then(Path::parent) else {
+        return;
+    };
+    let modules_root = repo_root.join("packages").join("modules");
+    if !modules_root.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&modules_root) else {
+        return;
+    };
+    let mut spec_modules: BTreeSet<String> = BTreeSet::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() || !path.join("src").join("spec.rs").is_file() {
+            continue;
+        }
+        if let Some(slug) = entry.file_name().to_str()
+            && !slug.starts_with('.')
+        {
+            spec_modules.insert(slug.to_owned());
+        }
+    }
+    if spec_modules.is_empty() {
+        return;
+    }
+
+    let allowlist_path = repo_root.join(LANGTABS_ALLOWLIST_PATH);
+    let allowlist = match std::fs::read_to_string(&allowlist_path) {
+        Ok(raw) => parse_langtabs_allowlist(&raw),
+        Err(_) => {
+            out.push(DocsDiagnostic {
+                file: LANGTABS_ALLOWLIST_PATH.to_owned(),
+                line: 1,
+                column: 1,
+                message: format!(
+                    "Missing `{LANGTABS_ALLOWLIST_PATH}` allowlist ([INV:langtabs-complete])"
+                ),
+            });
+            BTreeSet::new()
+        }
+    };
+
+    for slug in &allowlist {
+        if !spec_modules.contains(slug) {
+            out.push(DocsDiagnostic {
+                file: LANGTABS_ALLOWLIST_PATH.to_owned(),
+                line: 1,
+                column: 1,
+                message: format!(
+                    "Stale allowlist entry `{slug}`: no `packages/modules/{slug}/src/spec.rs` exists ([INV:langtabs-complete])"
+                ),
+            });
+        }
+    }
+
+    for slug in &spec_modules {
+        let vpath = format!("modules/{slug}/getting-started.mdx");
+        let allowlisted = allowlist.contains(slug);
+        match site.pages.iter().find(|p| p.source_path == vpath) {
+            None => {
+                if !allowlisted {
+                    out.push(DocsDiagnostic {
+                        file: format!("packages/modules/{slug}/docs/getting-started.mdx"),
+                        line: 1,
+                        column: 1,
+                        message: format!(
+                            "Spec module `{slug}` is missing `docs/getting-started.mdx` with a 6-language `<LangTabs>` ([INV:langtabs-complete])"
+                        ),
+                    });
+                }
+            }
+            Some(page) => match check_blocks_langtabs_complete(&page.blocks) {
+                LangTabsCompleteness::Complete => {
+                    if allowlisted {
+                        out.push(DocsDiagnostic {
+                            file: LANGTABS_ALLOWLIST_PATH.to_owned(),
+                            line: 1,
+                            column: 1,
+                            message: format!(
+                                "Stale allowlist entry `{slug}`: `packages/modules/{slug}/docs/getting-started.mdx` now has complete 6-language `<LangTabs>`; remove `{slug}` from `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
+                            ),
+                        });
+                    }
+                }
+                LangTabsCompleteness::NoLangTabs => {
+                    if !allowlisted {
+                        out.push(DocsDiagnostic {
+                            file: vpath,
+                            line: 1,
+                            column: 1,
+                            message: format!(
+                                "Spec module `{slug}` getting-started page has no `<LangTabs>` covering all 6 SDK languages ([INV:langtabs-complete])"
+                            ),
+                        });
+                    }
+                }
+                LangTabsCompleteness::MissingLanguages(missing) => {
+                    if !allowlisted {
+                        let names: Vec<&str> = missing.iter().map(|l| l.as_str()).collect();
+                        out.push(DocsDiagnostic {
+                            file: vpath,
+                            line: 1,
+                            column: 1,
+                            message: format!(
+                                "Spec module `{slug}` getting-started `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
+                                names.join(", ")
+                            ),
+                        });
+                    }
+                }
+            },
+        }
+    }
 }
 
 #[cfg(test)]

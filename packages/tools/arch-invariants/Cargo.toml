@@ -16,6 +16,7 @@ nativeview-codegen = { workspace = true }
 nativeview-hybrid-spec = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-mdx = { workspace = true }
 nativeview-progress-schema = { workspace = true }
 nativeview-store = { workspace = true }
 proc-macro2 = { workspace = true }

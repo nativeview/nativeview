@@ -3,9 +3,9 @@
 
 use nativeview_arch_invariants::{
     apple_platforms_guard, assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag,
-    dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file, progress_guard,
-    purity, repo_index, scene_abi_guard, showcase_docs_guard, spec_registry, theme_hygiene,
-    ui_focus_guard, viewport_meta_guard, Stage, Violation,
+    dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file, langtabs_guard,
+    progress_guard, purity, repo_index, scene_abi_guard, showcase_docs_guard, spec_registry,
+    theme_hygiene, ui_focus_guard, viewport_meta_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -407,5 +407,15 @@ fn apple_five_os_manifests() {
     assert_no_violations(
         "Every Package.swift under packages/ (excluding example/ harnesses and codegen templates/) declares all 5 Apple OS platforms (.macOS, .iOS, .tvOS, .watchOS, .visionOS) ([INV:apple-five-os-manifests])",
         &apple_platforms_guard::check_apple_five_os_manifests(idx),
+    );
+}
+
+/// Enforces [INV:langtabs-complete].
+#[test]
+fn spec_module_getting_started_langtabs_cover_all_six_sdks() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Every spec module under packages/modules/<cap>/src/spec.rs ships 6-language <LangTabs> on docs/getting-started.mdx, ratcheted by docs/langtabs-allowlist.txt ([INV:langtabs-complete])",
+        &langtabs_guard::check_langtabs_complete(idx),
     );
 }

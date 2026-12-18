@@ -125,7 +125,9 @@ pub use search::{
 pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
     ChildPropRef, ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
-    DocsDiagnostic, PropSchema, MdxPropType, validate_meta_manifests, validate_site,
+    DocsDiagnostic, LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
+    MdxPropType, PropSchema, check_blocks_langtabs_complete, code_block_sdk_language,
+    parse_langtabs_allowlist, validate_meta_manifests, validate_site,
 };
 
 /// Compilation options for [`compile_document_with_options`] and [`compile_site`].

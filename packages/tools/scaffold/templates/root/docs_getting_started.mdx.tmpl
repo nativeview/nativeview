@@ -1,0 +1,54 @@
+---
+title: "Getting Started"
+description: "Check platform support and call {{pascal}} from Rust, Swift, Kotlin, Dart, C++, and TypeScript."
+order: 1
+---
+
+# Getting Started with {{pascal}}
+
+{{summary}}.
+
+## Checking Support
+
+<LangTabs>
+
+```rust,ignore
+use nativeview_{{snake}}::spec::{{pascal}}Backend;
+use nativeview_{{snake}}::Direct{{pascal}}Client;
+
+fn check_support(client: &Direct{{pascal}}Client) -> bool {
+    client.is_supported().unwrap_or(false)
+}
+```
+
+```swift
+import NativeView{{pascal}}
+
+let supported = try {{pascal}}Client().isSupported()
+```
+
+```kotlin
+import io.github.nativeview.{{flat}}.{{pascal}}Client
+
+val supported = {{pascal}}Client().isSupported()
+```
+
+```dart
+import 'package:nativeview_{{snake}}/api.dart';
+
+final supported = {{pascal}}Client().isSupported();
+```
+
+```cpp
+#include <nv/{{snake}}/client.hpp>
+
+bool supported = nv::{{snake}}::{{pascal}}Client{}.is_supported();
+```
+
+```typescript
+import { {{pascal}}Client } from '@nativeview/{{cap}}';
+
+const supported = await new {{pascal}}Client().isSupported();
+```
+
+</LangTabs>
