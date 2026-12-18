@@ -30,6 +30,8 @@ extern "C" {
   nv_camera_linux_rs_core_insert_headless_session
 #define nv_camera_linux_core_submit_synthetic_frame \
   nv_camera_linux_rs_core_submit_synthetic_frame
+#define nv_camera_linux_core_submit_leased_frame \
+  nv_camera_linux_rs_core_submit_leased_frame
 #define nv_camera_linux_core_cancel_recording nv_camera_linux_rs_core_cancel_recording
 #define nv_camera_linux_core_set_min_disk_bytes nv_camera_linux_rs_core_set_min_disk_bytes
 #endif
@@ -108,6 +110,13 @@ int32_t nv_camera_linux_core_submit_synthetic_frame(
     uint32_t stride_bytes,
     int64_t pts_ns,
     bool is_mjpeg);
+
+/* Submits an already-leased refcounted `NvVideoFrame` (taking ownership of 1 ref) with zero pixel
+ * copies and zero heap allocations: retains it as `session->latest` and forwards it to `frame_cb`. */
+int32_t nv_camera_linux_core_submit_leased_frame(
+    NvCameraLinuxCore* core,
+    uint32_t session_id,
+    const NvVideoFrame* frame);
 
 #ifdef __cplusplus
 }

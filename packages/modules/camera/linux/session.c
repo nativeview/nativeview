@@ -21,7 +21,11 @@ void nv_cam_linux_session_retain(NvCamLinuxSession* s) {
 void nv_cam_linux_session_release(NvCamLinuxSession* s) {
   if (s == NULL) return;
   if (atomic_fetch_sub_explicit(&s->refs, 1u, memory_order_acq_rel) == 1u) {
-    free(s->latest.data);
+    if (s->latest.has_frame && s->latest.frame.release_fn != NULL) {
+      s->latest.frame.release_fn(s->latest.frame.lease_ctx);
+    }
+    free(s->latest.mjpeg_data);
+    nv_cam_linux_frame_pool_release(s->frame_pool);
     pthread_cond_destroy(&s->photo_cond);
     pthread_mutex_destroy(&s->state_lock);
     pthread_cond_destroy(&s->ramp_cond);
@@ -30,21 +34,18 @@ void nv_cam_linux_session_release(NvCamLinuxSession* s) {
   }
 }
 
-static void session_clear_latest_locked(NvCamLinuxSession* s) {
-  s->latest.len = 0u;
-  s->latest.width = 0u;
-  s->latest.height = 0u;
-}
-
 void nv_cam_linux_session_begin_close(NvCamLinuxSession* s) {
   if (s == NULL) return;
   atomic_store_explicit(&s->closed, true, memory_order_release);
   atomic_store_explicit(&s->active, false, memory_order_release);
   nv_cam_linux_session_stop_zoom_ramp(s, true);
 
+  bool had_prev = false;
+  NvVideoFrame prev;
+  memset(&prev, 0, sizeof(prev));
   pthread_mutex_lock(&s->state_lock);
   atomic_store_explicit(&s->recording_active, false, memory_order_release);
-  session_clear_latest_locked(s);
+  nv_cam_linux_session_clear_latest_locked(s, &prev, &had_prev);
   NvCamLinuxRecorder* rec = s->recorder;
   s->recorder = NULL;
   const NvCamLinuxBackendVtable* backend = s->backend;
@@ -53,6 +54,7 @@ void nv_cam_linux_session_begin_close(NvCamLinuxSession* s) {
   pthread_cond_broadcast(&s->photo_cond);
   pthread_mutex_unlock(&s->state_lock);
 
+  if (had_prev && prev.release_fn != NULL) prev.release_fn(prev.lease_ctx);
   if (rec != NULL) {
     (void)nv_cam_linux_recorder_cancel(rec);
     nv_cam_linux_recorder_release(rec);
@@ -285,14 +287,18 @@ int32_t nv_cam_linux_op_configure_session(
     return NV_MOD_OK;
   }
   if (s->headless) {
+    bool had_prev = false;
+    NvVideoFrame prev;
+    memset(&prev, 0, sizeof(prev));
     pthread_mutex_lock(&s->state_lock);
     atomic_store_explicit(&s->active, cfg.active, memory_order_release);
-    if (!cfg.active) session_clear_latest_locked(s);
+    if (!cfg.active) nv_cam_linux_session_clear_latest_locked(s, &prev, &had_prev);
     s->hdr_enabled = cfg.enable_hdr;
     if (isfinite(cfg.target_fps) && cfg.target_fps > 0.0f) s->target_fps = cfg.target_fps;
     apply_initial_controls_locked(s, &cfg);
     const NvSurfaceToken tok = s->surface;
     pthread_mutex_unlock(&s->state_lock);
+    if (had_prev && prev.release_fn != NULL) prev.release_fn(prev.lease_ctx);
     nv_cam_linux_session_release(s);
     nv_cam_linux_core_notify_barcode_config(core, session_id, tok, &cfg.barcode_scan);
     nv_cam_linux_core_emit_session_state(
@@ -310,11 +316,15 @@ int32_t nv_cam_linux_op_configure_session(
     return NV_MOD_OK;
   }
 
+  bool had_prev = false;
+  NvVideoFrame prev;
+  memset(&prev, 0, sizeof(prev));
   pthread_mutex_lock(&s->state_lock);
   void* old_handle = s->backend_handle;
   s->backend_handle = NULL;
-  session_clear_latest_locked(s);
+  nv_cam_linux_session_clear_latest_locked(s, &prev, &had_prev);
   pthread_mutex_unlock(&s->state_lock);
+  if (had_prev && prev.release_fn != NULL) prev.release_fn(prev.lease_ctx);
   if (old_handle != NULL && s->backend->close_stream != NULL) s->backend->close_stream(old_handle);
 
   void* new_handle = NULL;
@@ -328,6 +338,8 @@ int32_t nv_cam_linux_op_configure_session(
     return NV_MOD_OK;
   }
 
+  had_prev = false;
+  memset(&prev, 0, sizeof(prev));
   pthread_mutex_lock(&s->state_lock);
   if (atomic_load_explicit(&s->closed, memory_order_acquire)) {
     pthread_mutex_unlock(&s->state_lock);
@@ -344,10 +356,11 @@ int32_t nv_cam_linux_op_configure_session(
   s->hdr_enabled = cfg.enable_hdr && fmt.supports_hdr;
   s->backend_handle = new_handle;
   atomic_store_explicit(&s->active, cfg.active, memory_order_release);
-  if (!cfg.active) session_clear_latest_locked(s);
+  if (!cfg.active) nv_cam_linux_session_clear_latest_locked(s, &prev, &had_prev);
   apply_initial_controls_locked(s, &cfg);
   const NvSurfaceToken tok = s->surface;
   pthread_mutex_unlock(&s->state_lock);
+  if (had_prev && prev.release_fn != NULL) prev.release_fn(prev.lease_ctx);
   if (superseded != NULL && s->backend->close_stream != NULL) s->backend->close_stream(superseded);
   nv_cam_linux_session_release(s);
   nv_cam_linux_core_notify_barcode_config(core, session_id, tok, &cfg.barcode_scan);
@@ -367,12 +380,15 @@ int32_t nv_cam_linux_op_set_active(
   int32_t rc = NV_MOD_OK;
   const NvCamLinuxBackendVtable* backend = NULL;
   void* handle = NULL;
+  bool had_prev = false;
+  NvVideoFrame prev;
+  memset(&prev, 0, sizeof(prev));
   pthread_mutex_lock(&s->state_lock);
   if (atomic_load_explicit(&s->closed, memory_order_acquire)) {
     rc = NV_MOD_NOT_FOUND;
   } else {
     atomic_store_explicit(&s->active, active != 0u, memory_order_release);
-    if (active == 0u) session_clear_latest_locked(s);
+    if (active == 0u) nv_cam_linux_session_clear_latest_locked(s, &prev, &had_prev);
     if (!s->headless && s->backend != NULL && s->backend->set_active != NULL &&
         s->backend_handle != NULL) {
       backend = s->backend;
@@ -382,12 +398,19 @@ int32_t nv_cam_linux_op_set_active(
   }
   const NvSurfaceToken tok = s->surface;
   pthread_mutex_unlock(&s->state_lock);
+  if (had_prev && prev.release_fn != NULL) prev.release_fn(prev.lease_ctx);
   if (handle != NULL) {
     rc = backend->set_active(handle, active != 0u);
     if (active == 0u) {
+      bool had_post = false;
+      NvVideoFrame post;
+      memset(&post, 0, sizeof(post));
       pthread_mutex_lock(&s->state_lock);
-      if (!atomic_load_explicit(&s->active, memory_order_acquire)) session_clear_latest_locked(s);
+      if (!atomic_load_explicit(&s->active, memory_order_acquire)) {
+        nv_cam_linux_session_clear_latest_locked(s, &post, &had_post);
+      }
       pthread_mutex_unlock(&s->state_lock);
+      if (had_post && post.release_fn != NULL) post.release_fn(post.lease_ctx);
     }
     if (backend->release_stream != NULL) backend->release_stream(handle);
   }

@@ -59,11 +59,12 @@ static int32_t nv_cam_linux_capture_jpeg_common(
     }
   }
 
-  uint8_t* frame_copy = NULL;
-  size_t frame_len = 0u;
-  uint32_t w = 0u, h = 0u, stride = 0u;
-  uint8_t pf = 0u;
-  bool is_mjpeg = false, is_yuyv = false;
+  bool has_frame = false;
+  NvVideoFrame frame;
+  memset(&frame, 0, sizeof(frame));
+  uint8_t* mjpeg_copy = NULL;
+  size_t mjpeg_len = 0u;
+  uint32_t w = 0u, h = 0u;
   uint64_t ts_ns = 0u;
 
   pthread_mutex_lock(&session->state_lock);
@@ -88,24 +89,29 @@ static int32_t nv_cam_linux_capture_jpeg_common(
     }
     atomic_fetch_sub_explicit(&session->photo_waiters, 1u, memory_order_acq_rel);
   }
-  if (session->latest.data != NULL && session->latest.len > 0u) {
-    frame_copy = (uint8_t*)malloc(session->latest.len);
-    if (frame_copy != NULL) {
-      memcpy(frame_copy, session->latest.data, session->latest.len);
-      frame_len = session->latest.len;
+  if (session->latest.has_frame) {
+    frame = session->latest.frame;
+    if (frame.retain_fn != NULL) frame.retain_fn(frame.lease_ctx);
+    has_frame = true;
+    w = session->latest.width;
+    h = session->latest.height;
+    ts_ns = session->latest.timestamp_ns;
+  } else if (session->latest.is_mjpeg && session->latest.mjpeg_data != NULL &&
+             session->latest.mjpeg_len > 0u) {
+    mjpeg_copy = (uint8_t*)malloc(session->latest.mjpeg_len);
+    if (mjpeg_copy != NULL) {
+      memcpy(mjpeg_copy, session->latest.mjpeg_data, session->latest.mjpeg_len);
+      mjpeg_len = session->latest.mjpeg_len;
       w = session->latest.width;
       h = session->latest.height;
-      stride = session->latest.stride_bytes;
-      pf = session->latest.pixel_format;
-      is_mjpeg = session->latest.is_mjpeg;
-      is_yuyv = session->latest.is_yuyv;
       ts_ns = session->latest.timestamp_ns;
     }
   }
   pthread_mutex_unlock(&session->state_lock);
 
-  if (frame_copy == NULL || frame_len == 0u || w == 0u || h == 0u) {
-    free(frame_copy);
+  if ((!has_frame && (mjpeg_copy == NULL || mjpeg_len == 0u)) || w == 0u || h == 0u) {
+    if (has_frame && frame.release_fn != NULL) frame.release_fn(frame.lease_ctx);
+    free(mjpeg_copy);
     return NV_MOD_NOT_FOUND;
   }
 
@@ -119,13 +125,24 @@ static int32_t nv_cam_linux_capture_jpeg_common(
     (void)snprintf(out_path, out_path_cap, default_fmt, seq);
   }
 
-  const uint8_t* write_ptr = frame_copy;
-  size_t write_len = frame_len;
+  const uint8_t* write_ptr = mjpeg_copy;
+  size_t write_len = mjpeg_len;
   uint8_t* encoded = NULL;
-  if (!is_mjpeg) {
-    if (!nv_cam_linux_encode_baseline_jpeg(
-            frame_copy, frame_len, w, h, stride, pf, is_yuyv, quality, &encoded, &write_len)) {
-      free(frame_copy);
+  if (has_frame) {
+    bool enc_ok = false;
+    if (frame.map_cpu_fn != NULL) {
+      NvMappedPlane planes[NV_VIDEO_FRAME_MAX_PLANES];
+      uint32_t plane_count = 0u;
+      if (frame.map_cpu_fn(frame.lease_ctx, planes, NV_VIDEO_FRAME_MAX_PLANES, &plane_count) &&
+          plane_count > 0u) {
+        enc_ok = nv_cam_linux_encode_baseline_jpeg_planes(
+            planes, plane_count, w, h, frame.pixel_format, quality, &encoded, &write_len);
+        if (frame.unmap_cpu_fn != NULL) frame.unmap_cpu_fn(frame.lease_ctx);
+      }
+    }
+    if (frame.release_fn != NULL) frame.release_fn(frame.lease_ctx);
+    if (!enc_ok) {
+      free(encoded);
       return NV_MOD_INTERNAL_ERROR;
     }
     write_ptr = encoded;
@@ -135,13 +152,13 @@ static int32_t nv_cam_linux_capture_jpeg_common(
   FILE* f = fopen(out_path, "wb");
   if (f == NULL) {
     free(encoded);
-    free(frame_copy);
+    free(mjpeg_copy);
     return NV_MOD_IO_ERROR;
   }
   const size_t written = fwrite(write_ptr, 1u, write_len, f);
   const int close_rc = fclose(f);
   free(encoded);
-  free(frame_copy);
+  free(mjpeg_copy);
   if (written != write_len || close_rc != 0) {
     (void)unlink(out_path);
     return NV_MOD_IO_ERROR;
@@ -379,36 +396,8 @@ NvCamLinuxRecorder* nv_cam_linux_recorder_start(
   return rec;
 }
 
-int32_t nv_cam_linux_recorder_append_frame(
-    NvCamLinuxRecorder* rec, uint32_t width, uint32_t height, uint8_t pixel_format,
-    const uint8_t* data, size_t len, uint32_t stride_bytes, int64_t pts_ns,
-    bool is_mjpeg, bool is_yuyv) {
-  if (rec == NULL || data == NULL || len == 0u) return NV_MOD_INVALID_ARG;
-
-  /* Quick lock-checked gate before doing expensive JPEG encoding outside `rec->lock`. */
-  pthread_mutex_lock(&rec->lock);
-  if (!rec->active || rec->finalized || rec->cancelled) {
-    pthread_mutex_unlock(&rec->lock);
-    return NV_MOD_INVALID_ARG;
-  }
-  if (rec->pts.paused || rec->limit_reached) {
-    pthread_mutex_unlock(&rec->lock);
-    return NV_MOD_OK;
-  }
-  pthread_mutex_unlock(&rec->lock);
-
-  const uint8_t* chunk_ptr = data;
-  size_t chunk_len = len;
-  uint8_t* encoded = NULL;
-  if (!is_mjpeg) {
-    if (!nv_cam_linux_encode_baseline_jpeg(
-            data, len, width, height, stride_bytes, pixel_format, is_yuyv, 80u,
-            &encoded, &chunk_len)) {
-      return NV_MOD_INTERNAL_ERROR;
-    }
-    chunk_ptr = encoded;
-  }
-
+static int32_t recorder_append_jpeg_chunk(
+    NvCamLinuxRecorder* rec, const uint8_t* chunk_ptr, size_t chunk_len, int64_t pts_ns) {
   bool emit_disk_full = false;
   bool emit_progress = false;
   uint64_t prog_dur_ms = 0u;
@@ -424,8 +413,6 @@ int32_t nv_cam_linux_recorder_append_frame(
   } else if (rec->pts.paused || rec->limit_reached) {
     rc = NV_MOD_OK;
   } else {
-    /* Preview PTS on a local copy and check limits BEFORE committing `rec->pts` so auto-stop
-     * never over-counts an unwritten frame. */
     NvCamLinuxPtsTracker next_pts = rec->pts;
     int64_t adj_ns = 0;
     if (nv_cam_linux_pts_ingest(&next_pts, pts_ns, &adj_ns)) {
@@ -510,7 +497,6 @@ int32_t nv_cam_linux_recorder_append_frame(
     }
   }
   pthread_mutex_unlock(&rec->lock);
-  free(encoded);
 
   /* Emit push events strictly AFTER releasing `rec->lock`. */
   if (emit_disk_full) {
@@ -521,6 +507,64 @@ int32_t nv_cam_linux_recorder_append_frame(
   if (emit_progress) {
     nv_cam_linux_core_emit_recording_progress(core, surface, sid, prog_dur_ms, prog_bytes);
   }
+  return rc;
+}
+
+static bool recorder_ready_for_encode(NvCamLinuxRecorder* rec, int32_t* out_early_rc) {
+  pthread_mutex_lock(&rec->lock);
+  if (!rec->active || rec->finalized || rec->cancelled) {
+    pthread_mutex_unlock(&rec->lock);
+    *out_early_rc = NV_MOD_INVALID_ARG;
+    return false;
+  }
+  if (rec->pts.paused || rec->limit_reached) {
+    pthread_mutex_unlock(&rec->lock);
+    *out_early_rc = NV_MOD_OK;
+    return false;
+  }
+  pthread_mutex_unlock(&rec->lock);
+  return true;
+}
+
+int32_t nv_cam_linux_recorder_append_planes(
+    NvCamLinuxRecorder* rec, uint32_t width, uint32_t height, uint8_t pixel_format,
+    const NvMappedPlane* planes, uint32_t plane_count, int64_t pts_ns) {
+  if (rec == NULL || planes == NULL || plane_count == 0u) return NV_MOD_INVALID_ARG;
+  int32_t early_rc = NV_MOD_OK;
+  if (!recorder_ready_for_encode(rec, &early_rc)) return early_rc;
+
+  uint8_t* encoded = NULL;
+  size_t chunk_len = 0u;
+  if (!nv_cam_linux_encode_baseline_jpeg_planes(
+          planes, plane_count, width, height, pixel_format, 80u, &encoded, &chunk_len)) {
+    return NV_MOD_INTERNAL_ERROR;
+  }
+  const int32_t rc = recorder_append_jpeg_chunk(rec, encoded, chunk_len, pts_ns);
+  free(encoded);
+  return rc;
+}
+
+int32_t nv_cam_linux_recorder_append_frame(
+    NvCamLinuxRecorder* rec, uint32_t width, uint32_t height, uint8_t pixel_format,
+    const uint8_t* data, size_t len, uint32_t stride_bytes, int64_t pts_ns,
+    bool is_mjpeg, bool is_yuyv) {
+  if (rec == NULL || data == NULL || len == 0u) return NV_MOD_INVALID_ARG;
+  int32_t early_rc = NV_MOD_OK;
+  if (!recorder_ready_for_encode(rec, &early_rc)) return early_rc;
+
+  const uint8_t* chunk_ptr = data;
+  size_t chunk_len = len;
+  uint8_t* encoded = NULL;
+  if (!is_mjpeg) {
+    if (!nv_cam_linux_encode_baseline_jpeg(
+            data, len, width, height, stride_bytes, pixel_format, is_yuyv, 80u,
+            &encoded, &chunk_len)) {
+      return NV_MOD_INTERNAL_ERROR;
+    }
+    chunk_ptr = encoded;
+  }
+  const int32_t rc = recorder_append_jpeg_chunk(rec, chunk_ptr, chunk_len, pts_ns);
+  free(encoded);
   return rc;
 }
 

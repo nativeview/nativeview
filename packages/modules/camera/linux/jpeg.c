@@ -57,78 +57,126 @@ static uint8_t clamp_u8_int(int v) {
   return v < 0 ? 0u : (v > 255 ? 255u : (uint8_t)v);
 }
 
+typedef struct JpegSrc {
+  const NvMappedPlane* planes;
+  uint32_t plane_count;
+  uint8_t pixel_format;
+  bool is_yuyv;
+} JpegSrc;
+
 static void sample_ycbcr_pixel(
-    const uint8_t* src, size_t src_len, uint32_t w, uint32_t h, uint32_t stride,
-    uint8_t pixel_format, bool is_yuyv, uint32_t x, uint32_t y,
+    const JpegSrc* js, uint32_t w, uint32_t h, uint32_t x, uint32_t y,
     float* out_y, float* out_cb, float* out_cr) {
   const uint32_t cx = x < w ? x : w - 1u;
   const uint32_t cy = y < h ? y : h - 1u;
-  if (is_yuyv) {
-    const uint32_t row_stride = stride >= w * 2u ? stride : w * 2u;
+  const NvMappedPlane* p0 = &js->planes[0];
+  if (p0->data == NULL || p0->len == 0u) {
+    *out_y = 0.0f; *out_cb = 0.0f; *out_cr = 0.0f;
+    return;
+  }
+  if (js->is_yuyv) {
+    const uint32_t row_stride = p0->stride_bytes >= w * 2u ? p0->stride_bytes : w * 2u;
     uint32_t pair_x = (cx & ~1u) * 2u;
     if (pair_x + 3u >= row_stride) {
       pair_x = row_stride >= 4u ? ((row_stride - 4u) & ~3u) : 0u;
     }
     const size_t base = (size_t)cy * (size_t)row_stride + (size_t)pair_x;
     const size_t y_off = (size_t)cy * (size_t)row_stride + (size_t)cx * 2u;
-    if (y_off < src_len && base + 3u < src_len && pair_x + 3u < row_stride) {
-      *out_y = (float)src[y_off] - 128.0f;
-      *out_cb = (float)src[base + 1u] - 128.0f;
-      *out_cr = (float)src[base + 3u] - 128.0f;
+    if (y_off < p0->len && base + 3u < p0->len && pair_x + 3u < row_stride) {
+      *out_y = (float)p0->data[y_off] - 128.0f;
+      *out_cb = (float)p0->data[base + 1u] - 128.0f;
+      *out_cr = (float)p0->data[base + 3u] - 128.0f;
       return;
     }
-  } else if (pixel_format == NV_FRAME_PIXEL_FORMAT_NV12) {
-    const uint32_t row_stride = stride >= w ? stride : w;
-    const size_t y_off = (size_t)cy * (size_t)row_stride + (size_t)cx;
-    uint32_t uv_x = cx & ~1u;
-    if (uv_x + 1u >= row_stride) {
-      uv_x = row_stride >= 2u ? ((row_stride - 2u) & ~1u) : 0u;
-    }
-    const size_t uv_off =
-        (size_t)row_stride * (size_t)h + (size_t)(cy / 2u) * (size_t)row_stride + (size_t)uv_x;
-    if (y_off < src_len && uv_x + 1u < row_stride && uv_off + 1u < src_len) {
-      *out_y = (float)src[y_off] - 128.0f;
-      *out_cb = (float)src[uv_off] - 128.0f;
-      *out_cr = (float)src[uv_off + 1u] - 128.0f;
-      return;
-    }
-  } else if (pixel_format == NV_FRAME_PIXEL_FORMAT_P010) {
-    const uint32_t row_stride = stride >= w * 2u ? stride : w * 2u;
-    const size_t y_off = (size_t)cy * (size_t)row_stride + (size_t)cx * 2u;
-    uint32_t uv_x = (cx & ~1u) * 2u;
-    if (uv_x + 3u >= row_stride) {
-      uv_x = row_stride >= 4u ? ((row_stride - 4u) & ~3u) : 0u;
-    }
-    const size_t uv_off =
-        (size_t)row_stride * (size_t)h + (size_t)(cy / 2u) * (size_t)row_stride + (size_t)uv_x;
-    if (y_off + 1u < src_len && uv_x + 3u < row_stride && uv_off + 3u < src_len) {
-      *out_y = (float)src[y_off + 1u] - 128.0f;
-      *out_cb = (float)src[uv_off + 1u] - 128.0f;
-      *out_cr = (float)src[uv_off + 3u] - 128.0f;
-      return;
-    }
-  } else if (pixel_format == NV_FRAME_PIXEL_FORMAT_YUV420_888) {
-    const uint32_t y_stride = stride >= w ? stride : w;
-    const uint32_t uv_stride = (y_stride + 1u) / 2u;
-    const size_t y_plane = (size_t)y_stride * (size_t)h;
-    const size_t u_plane = (size_t)uv_stride * (size_t)((h + 1u) / 2u);
+  } else if (js->pixel_format == NV_FRAME_PIXEL_FORMAT_NV12) {
+    const uint32_t y_stride = p0->stride_bytes >= w ? p0->stride_bytes : w;
     const size_t y_off = (size_t)cy * (size_t)y_stride + (size_t)cx;
-    const size_t u_off = y_plane + (size_t)(cy / 2u) * (size_t)uv_stride + (size_t)(cx / 2u);
-    const size_t v_off = u_off + u_plane;
-    if (y_off < src_len && u_off < src_len && v_off < src_len) {
-      *out_y = (float)src[y_off] - 128.0f;
-      *out_cb = (float)src[u_off] - 128.0f;
-      *out_cr = (float)src[v_off] - 128.0f;
-      return;
+    if (js->plane_count >= 2u && js->planes[1].data != NULL) {
+      const NvMappedPlane* p1 = &js->planes[1];
+      const uint32_t uv_stride = p1->stride_bytes >= w ? p1->stride_bytes : w;
+      uint32_t uv_x = cx & ~1u;
+      if (uv_x + 1u >= uv_stride) uv_x = uv_stride >= 2u ? ((uv_stride - 2u) & ~1u) : 0u;
+      const size_t uv_off = (size_t)(cy / 2u) * (size_t)uv_stride + (size_t)uv_x;
+      if (y_off < p0->len && uv_x + 1u < uv_stride && uv_off + 1u < p1->len) {
+        *out_y = (float)p0->data[y_off] - 128.0f;
+        *out_cb = (float)p1->data[uv_off] - 128.0f;
+        *out_cr = (float)p1->data[uv_off + 1u] - 128.0f;
+        return;
+      }
+    } else {
+      uint32_t uv_x = cx & ~1u;
+      if (uv_x + 1u >= y_stride) uv_x = y_stride >= 2u ? ((y_stride - 2u) & ~1u) : 0u;
+      const size_t uv_off =
+          (size_t)y_stride * (size_t)h + (size_t)(cy / 2u) * (size_t)y_stride + (size_t)uv_x;
+      if (y_off < p0->len && uv_x + 1u < y_stride && uv_off + 1u < p0->len) {
+        *out_y = (float)p0->data[y_off] - 128.0f;
+        *out_cb = (float)p0->data[uv_off] - 128.0f;
+        *out_cr = (float)p0->data[uv_off + 1u] - 128.0f;
+        return;
+      }
+    }
+  } else if (js->pixel_format == NV_FRAME_PIXEL_FORMAT_P010) {
+    const uint32_t y_stride = p0->stride_bytes >= w * 2u ? p0->stride_bytes : w * 2u;
+    const size_t y_off = (size_t)cy * (size_t)y_stride + (size_t)cx * 2u;
+    if (js->plane_count >= 2u && js->planes[1].data != NULL) {
+      const NvMappedPlane* p1 = &js->planes[1];
+      const uint32_t uv_stride = p1->stride_bytes >= w * 2u ? p1->stride_bytes : w * 2u;
+      uint32_t uv_x = (cx & ~1u) * 2u;
+      if (uv_x + 3u >= uv_stride) uv_x = uv_stride >= 4u ? ((uv_stride - 4u) & ~3u) : 0u;
+      const size_t uv_off = (size_t)(cy / 2u) * (size_t)uv_stride + (size_t)uv_x;
+      if (y_off + 1u < p0->len && uv_x + 3u < uv_stride && uv_off + 3u < p1->len) {
+        *out_y = (float)p0->data[y_off + 1u] - 128.0f;
+        *out_cb = (float)p1->data[uv_off + 1u] - 128.0f;
+        *out_cr = (float)p1->data[uv_off + 3u] - 128.0f;
+        return;
+      }
+    } else {
+      uint32_t uv_x = (cx & ~1u) * 2u;
+      if (uv_x + 3u >= y_stride) uv_x = y_stride >= 4u ? ((y_stride - 4u) & ~3u) : 0u;
+      const size_t uv_off =
+          (size_t)y_stride * (size_t)h + (size_t)(cy / 2u) * (size_t)y_stride + (size_t)uv_x;
+      if (y_off + 1u < p0->len && uv_x + 3u < y_stride && uv_off + 3u < p0->len) {
+        *out_y = (float)p0->data[y_off + 1u] - 128.0f;
+        *out_cb = (float)p0->data[uv_off + 1u] - 128.0f;
+        *out_cr = (float)p0->data[uv_off + 3u] - 128.0f;
+        return;
+      }
+    }
+  } else if (js->pixel_format == NV_FRAME_PIXEL_FORMAT_YUV420_888) {
+    const uint32_t y_stride = p0->stride_bytes >= w ? p0->stride_bytes : w;
+    const size_t y_off = (size_t)cy * (size_t)y_stride + (size_t)cx;
+    if (js->plane_count >= 3u && js->planes[1].data != NULL && js->planes[2].data != NULL) {
+      const NvMappedPlane* pu = &js->planes[1];
+      const NvMappedPlane* pv = &js->planes[2];
+      const size_t u_off = (size_t)(cy / 2u) * (size_t)pu->stride_bytes + (size_t)(cx / 2u);
+      const size_t v_off = (size_t)(cy / 2u) * (size_t)pv->stride_bytes + (size_t)(cx / 2u);
+      if (y_off < p0->len && u_off < pu->len && v_off < pv->len) {
+        *out_y = (float)p0->data[y_off] - 128.0f;
+        *out_cb = (float)pu->data[u_off] - 128.0f;
+        *out_cr = (float)pv->data[v_off] - 128.0f;
+        return;
+      }
+    } else {
+      const uint32_t uv_stride = (y_stride + 1u) / 2u;
+      const size_t y_plane = (size_t)y_stride * (size_t)h;
+      const size_t u_plane = (size_t)uv_stride * (size_t)((h + 1u) / 2u);
+      const size_t u_off = y_plane + (size_t)(cy / 2u) * (size_t)uv_stride + (size_t)(cx / 2u);
+      const size_t v_off = u_off + u_plane;
+      if (y_off < p0->len && u_off < p0->len && v_off < p0->len) {
+        *out_y = (float)p0->data[y_off] - 128.0f;
+        *out_cb = (float)p0->data[u_off] - 128.0f;
+        *out_cr = (float)p0->data[v_off] - 128.0f;
+        return;
+      }
     }
   } else {
-    const uint32_t row_stride = stride >= w * 4u ? stride : w * 4u;
+    const uint32_t row_stride = p0->stride_bytes >= w * 4u ? p0->stride_bytes : w * 4u;
     const size_t off = (size_t)cy * (size_t)row_stride + (size_t)cx * 4u;
-    if (off + 2u < src_len) {
-      const bool is_bgra = (pixel_format == NV_FRAME_PIXEL_FORMAT_BGRA8);
-      const float r = (float)src[off + (is_bgra ? 2u : 0u)];
-      const float g = (float)src[off + 1u];
-      const float b = (float)src[off + (is_bgra ? 0u : 2u)];
+    if (off + 2u < p0->len) {
+      const bool is_bgra = (js->pixel_format == NV_FRAME_PIXEL_FORMAT_BGRA8);
+      const float r = (float)p0->data[off + (is_bgra ? 2u : 0u)];
+      const float g = (float)p0->data[off + 1u];
+      const float b = (float)p0->data[off + (is_bgra ? 0u : 2u)];
       *out_y = 0.299f * r + 0.587f * g + 0.114f * b - 128.0f;
       *out_cb = -0.168736f * r - 0.331264f * g + 0.5f * b;
       *out_cr = 0.5f * r - 0.418688f * g - 0.081312f * b;
@@ -288,11 +336,12 @@ static void encode_block(
   if (zero_run > 0) jbuf_put_bits(jb, ac_codes[0x00u], (int)ac_lens[0x00u]);
 }
 
-bool nv_cam_linux_encode_baseline_jpeg(
-    const uint8_t* src, size_t src_len, uint32_t w, uint32_t h, uint32_t stride,
-    uint8_t pixel_format, bool is_yuyv, uint8_t quality,
+static bool encode_baseline_jpeg_src(
+    const JpegSrc* js, uint32_t w, uint32_t h, uint8_t quality,
     uint8_t** out_bytes, size_t* out_len) {
-  if (src == NULL || src_len == 0u || w == 0u || h == 0u || w > 65535u || h > 65535u ||
+  if (js == NULL || js->planes == NULL || js->plane_count == 0u ||
+      js->planes[0].data == NULL || js->planes[0].len == 0u ||
+      w == 0u || h == 0u || w > 65535u || h > 65535u ||
       out_bytes == NULL || out_len == NULL) {
     return false;
   }
@@ -346,9 +395,8 @@ bool nv_cam_linux_encode_baseline_jpeg(
     for (uint32_t mx = 0u; mx < w && !jb.oom; mx += 8u) {
       for (uint32_t dy = 0u; dy < 8u; ++dy) {
         for (uint32_t dx = 0u; dx < 8u; ++dx) {
-          sample_ycbcr_pixel(src, src_len, w, h, stride, pixel_format, is_yuyv,
-                             mx + dx, my + dy, &by[dy * 8u + dx], &bcb[dy * 8u + dx],
-                             &bcr[dy * 8u + dx]);
+          sample_ycbcr_pixel(js, w, h, mx + dx, my + dy, &by[dy * 8u + dx],
+                             &bcb[dy * 8u + dx], &bcr[dy * 8u + dx]);
         }
       }
       encode_block(&jb, by, qy, &prev_y, dc_codes, dc_lens, ac_codes, ac_lens);
@@ -365,4 +413,20 @@ bool nv_cam_linux_encode_baseline_jpeg(
   *out_bytes = jb.data;
   *out_len = jb.len;
   return true;
+}
+
+bool nv_cam_linux_encode_baseline_jpeg(
+    const uint8_t* src, size_t src_len, uint32_t w, uint32_t h, uint32_t stride,
+    uint8_t pixel_format, bool is_yuyv, uint8_t quality,
+    uint8_t** out_bytes, size_t* out_len) {
+  const NvMappedPlane p0 = {src, src_len, stride, 0u, 0u};
+  const JpegSrc js = {&p0, 1u, pixel_format, is_yuyv};
+  return encode_baseline_jpeg_src(&js, w, h, quality, out_bytes, out_len);
+}
+
+bool nv_cam_linux_encode_baseline_jpeg_planes(
+    const NvMappedPlane* planes, uint32_t plane_count, uint32_t w, uint32_t h,
+    uint8_t pixel_format, uint8_t quality, uint8_t** out_bytes, size_t* out_len) {
+  const JpegSrc js = {planes, plane_count, pixel_format, false};
+  return encode_baseline_jpeg_src(&js, w, h, quality, out_bytes, out_len);
 }

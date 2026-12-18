@@ -86,8 +86,7 @@ if(PROJECT_IS_TOP_LEVEL)
 
   if(UNIX)
     set(_nv_cam_linux_dir "${CMAKE_CURRENT_SOURCE_DIR}/../linux")
-    add_executable(nv_camera_linux_logic_test
-      "${_nv_cam_linux_dir}/tests/logic.c"
+    set(_nv_cam_linux_sources
       "${_nv_cam_linux_dir}/logic.c"
       "${_nv_cam_linux_dir}/policy.c"
       "${_nv_cam_linux_dir}/discovery.c"
@@ -103,6 +102,10 @@ if(PROJECT_IS_TOP_LEVEL)
       "${_nv_cam_linux_dir}/jpeg.c"
       "${_nv_cam_linux_dir}/capture.c"
     )
+    add_executable(nv_camera_linux_logic_test
+      "${_nv_cam_linux_dir}/tests/logic.c"
+      ${_nv_cam_linux_sources}
+    )
     set_target_properties(nv_camera_linux_logic_test PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     target_include_directories(nv_camera_linux_logic_test PRIVATE "${_nv_cam_linux_dir}/include")
@@ -112,5 +115,19 @@ if(PROJECT_IS_TOP_LEVEL)
     target_link_options(nv_camera_linux_logic_test PRIVATE ${_nv_cam_sanitize})
     target_link_libraries(nv_camera_linux_logic_test PRIVATE nv_camera_cxx pthread m)
     add_test(NAME camera_linux_logic_test COMMAND nv_camera_linux_logic_test)
+
+    add_executable(nv_camera_linux_zero_copy_test
+      "${_nv_cam_linux_dir}/tests/zero_copy.c"
+      ${_nv_cam_linux_sources}
+    )
+    set_target_properties(nv_camera_linux_zero_copy_test PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_include_directories(nv_camera_linux_zero_copy_test PRIVATE "${_nv_cam_linux_dir}/include")
+    target_compile_options(nv_camera_linux_zero_copy_test PRIVATE
+      -Wall -Wextra -Werror -pedantic -Wstrict-prototypes -Wconversion -Wsign-conversion -Wshadow
+      ${_nv_cam_sanitize})
+    target_link_options(nv_camera_linux_zero_copy_test PRIVATE ${_nv_cam_sanitize})
+    target_link_libraries(nv_camera_linux_zero_copy_test PRIVATE nv_camera_cxx pthread m)
+    add_test(NAME camera_linux_zero_copy_test COMMAND nv_camera_linux_zero_copy_test)
   endif()
 endif()

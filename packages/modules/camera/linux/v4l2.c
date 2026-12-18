@@ -129,13 +129,28 @@ static int32_t v4l2_backend_list_formats(
   return NV_MOD_OK;
 }
 
-/* ---------------- Refcounted V4L2 Streaming Ring ---------------- */
+/* ---------------- Refcounted V4L2 Streaming Ring (Zero-Copy Inline Leases) ---------------- */
 
-enum { NV_V4L2_BUF_COUNT = 6u };
+enum { NV_V4L2_BUF_COUNT = 8u };
 
-typedef struct V4l2BufSlot { void* mmap_ptr; size_t mmap_len; int dmabuf_fd; } V4l2BufSlot;
+typedef struct V4l2StreamHandle V4l2StreamHandle;
 
-typedef struct V4l2StreamHandle {
+typedef struct V4l2BufLease {
+  atomic_uint refcount;
+  V4l2StreamHandle* stream;
+  uint32_t buf_index;
+  size_t used_len;
+  int dmabuf_dup_fd; /* >= 0 for DMA-BUF lease, -1 for MMAP CPU lease */
+} V4l2BufLease;
+
+typedef struct V4l2BufSlot {
+  void* mmap_ptr;
+  size_t mmap_len;
+  int dmabuf_fd;
+  V4l2BufLease lease;
+} V4l2BufSlot;
+
+struct V4l2StreamHandle {
   atomic_uint_fast32_t refs;
   NvCameraLinuxCore* core;
   NvCamLinuxSession* session;
@@ -147,23 +162,18 @@ typedef struct V4l2StreamHandle {
   NvCamLinuxFourccInfo fmt_info;
   V4l2BufSlot bufs[NV_V4L2_BUF_COUNT];
   uint32_t buf_count;
-  uint8_t* rgba_scratch;
-  size_t rgba_scratch_cap;
+  NvCamLinuxFramePool* yuyv_pool;
   pthread_mutex_t q_lock;
+  pthread_cond_t unmap_cond;
+  uint32_t active_maps;
+  bool unmapped;
   uint32_t queued_count;
   bool streaming;
   pthread_t thread;
   bool thread_started;
   atomic_bool running;
   atomic_bool stop_requested;
-} V4l2StreamHandle;
-
-typedef struct V4l2DmabufLease {
-  atomic_uint refcount;
-  V4l2StreamHandle* stream;
-  uint32_t buf_index;
-  int fd;
-} V4l2DmabufLease;
+};
 
 static void v4l2_stream_retain(V4l2StreamHandle* h) {
   if (h != NULL) atomic_fetch_add_explicit(&h->refs, 1u, memory_order_relaxed);
@@ -180,16 +190,15 @@ static void v4l2_release_device_resources(V4l2StreamHandle* h) {
   }
   if (h->wake_fd >= 0) { close(h->wake_fd); h->wake_fd = -1; }
   if (h->fd >= 0) { close(h->fd); h->fd = -1; }
-  free(h->rgba_scratch);
-  h->rgba_scratch = NULL;
-  h->rgba_scratch_cap = 0u;
 }
 
 static void v4l2_stream_release(V4l2StreamHandle* h) {
   if (h == NULL) return;
   if (atomic_fetch_sub_explicit(&h->refs, 1u, memory_order_acq_rel) == 1u) {
     v4l2_release_device_resources(h);
+    nv_cam_linux_frame_pool_release(h->yuyv_pool);
     if (h->session != NULL) nv_cam_linux_session_release(h->session);
+    pthread_cond_destroy(&h->unmap_cond);
     pthread_mutex_destroy(&h->q_lock);
     free(h);
   }
@@ -209,39 +218,89 @@ static void v4l2_requeue_index_locked(V4l2StreamHandle* h, uint32_t index) {
   }
 }
 
-static void v4l2_dmabuf_retain(void* ctx) {
-  if (ctx != NULL) atomic_fetch_add_explicit(&((V4l2DmabufLease*)ctx)->refcount, 1u, memory_order_relaxed);
+static void v4l2_lease_retain(void* ctx) {
+  if (ctx != NULL) {
+    atomic_fetch_add_explicit(&((V4l2BufLease*)ctx)->refcount, 1u, memory_order_relaxed);
+  }
 }
 
-static void v4l2_dmabuf_release(void* ctx) {
+static void v4l2_lease_release(void* ctx) {
   if (ctx == NULL) return;
-  V4l2DmabufLease* l = (V4l2DmabufLease*)ctx;
+  V4l2BufLease* l = (V4l2BufLease*)ctx;
   if (atomic_fetch_sub_explicit(&l->refcount, 1u, memory_order_acq_rel) == 1u) {
-    if (l->fd >= 0) close(l->fd);
+    const int dup_fd = l->dmabuf_dup_fd;
+    const uint32_t buf_index = l->buf_index;
     V4l2StreamHandle* h = l->stream;
+    l->dmabuf_dup_fd = -1;
+    l->stream = NULL;
+    l->used_len = 0u;
+    if (dup_fd >= 0) close(dup_fd);
     if (h != NULL) {
       pthread_mutex_lock(&h->q_lock);
       if (h->streaming && !atomic_load_explicit(&h->stop_requested, memory_order_acquire)) {
-        v4l2_requeue_index_locked(h, l->buf_index);
+        v4l2_requeue_index_locked(h, buf_index);
       }
       pthread_mutex_unlock(&h->q_lock);
       v4l2_stream_release(h);
     }
-    free(l);
   }
 }
 
-/* Returns `true` if DMA-BUF lease took ownership of `buf_index` (caller must NOT re-queue). */
+static bool v4l2_lease_map_cpu(
+    void* ctx, NvMappedPlane* out_planes, uint32_t max_planes, uint32_t* out_plane_count) {
+  if (ctx == NULL || out_planes == NULL || out_plane_count == NULL) return false;
+  V4l2BufLease* l = (V4l2BufLease*)ctx;
+  V4l2StreamHandle* h = l->stream;
+  if (h == NULL || l->buf_index >= h->buf_count) return false;
+
+  pthread_mutex_lock(&h->q_lock);
+  if (h->unmapped || h->bufs[l->buf_index].mmap_ptr == NULL) {
+    pthread_mutex_unlock(&h->q_lock);
+    return false;
+  }
+  const uint8_t* ptr = (const uint8_t*)h->bufs[l->buf_index].mmap_ptr;
+  h->active_maps += 1u;
+  pthread_mutex_unlock(&h->q_lock);
+
+  const bool ok = nv_cam_linux_cpu_frame_map_planes(
+      ptr, l->used_len, h->height, h->bytesperline, h->fmt_info.frame_pixel_format,
+      h->fmt_info.plane_count, out_planes, max_planes, out_plane_count);
+  if (!ok) {
+    pthread_mutex_lock(&h->q_lock);
+    if (h->active_maps > 0u) h->active_maps -= 1u;
+    if (h->active_maps == 0u) pthread_cond_broadcast(&h->unmap_cond);
+    pthread_mutex_unlock(&h->q_lock);
+  }
+  return ok;
+}
+
+static void v4l2_lease_unmap_cpu(void* ctx) {
+  if (ctx == NULL) return;
+  V4l2BufLease* l = (V4l2BufLease*)ctx;
+  V4l2StreamHandle* h = l->stream;
+  if (h == NULL) return;
+  pthread_mutex_lock(&h->q_lock);
+  if (h->active_maps > 0u) h->active_maps -= 1u;
+  if (h->active_maps == 0u) pthread_cond_broadcast(&h->unmap_cond);
+  pthread_mutex_unlock(&h->q_lock);
+}
+
+/* Returns `true` if a zero-copy lease took ownership of `buf_index` (caller must NOT re-queue). */
 static bool v4l2_emit_slot(
-    V4l2StreamHandle* h, uint32_t buf_index, const V4l2BufSlot* slot, size_t used, bool can_lease) {
+    V4l2StreamHandle* h, uint32_t buf_index, V4l2BufSlot* slot, size_t used, bool can_lease) {
   const uint64_t ts_ns = nv_cam_linux_monotonic_ns();
   const uint64_t seq = nv_cam_linux_core_next_frame_seq(h->core);
   const uint8_t* ptr = (const uint8_t*)slot->mmap_ptr;
-  if (ptr != NULL && used > 0u) {
-    nv_cam_linux_session_update_latest_frame(
-        h->session, h->width, h->height, h->fmt_info.frame_pixel_format, ptr, used,
-        h->bytesperline, (int64_t)ts_ns, h->fmt_info.is_mjpeg, h->fmt_info.is_yuyv);
+
+  if (h->fmt_info.is_mjpeg) {
+    if (ptr != NULL && used > 0u) {
+      nv_cam_linux_session_update_latest_mjpeg(
+          h->session, h->width, h->height, ptr, used, (int64_t)ts_ns);
+    }
+    return false;
   }
+
+  /* Path 1: Zero-copy DMA-BUF lease (inline in `slot->lease`, 0 calloc, 0 memcpy). */
   if (can_lease && slot->dmabuf_fd >= 0 && h->fmt_info.supports_dmabuf) {
     const int dup_fd = fcntl(slot->dmabuf_fd, F_DUPFD_CLOEXEC, 0);
     if (dup_fd >= 0) {
@@ -254,58 +313,85 @@ static bool v4l2_emit_slot(
       desc.color_range = (uint8_t)NV_FRAME_COLOR_RANGE_VIDEO;
       desc.drm_modifier = NV_CAM_LINUX_DRM_MOD_LINEAR;
       desc.plane_count = h->fmt_info.plane_count;
+      desc.cpu_mappable = (ptr != NULL && used > 0u);
       desc.strides[0] = h->bytesperline;
       if (desc.plane_count == 2u) {
         desc.offsets[1] = h->bytesperline * h->height;
         desc.strides[1] = h->bytesperline;
       }
-      V4l2DmabufLease* lease = (V4l2DmabufLease*)calloc(1u, sizeof(*lease));
+      V4l2BufLease* lease = &slot->lease;
       NvVideoFrame frame;
-      if (lease != NULL && nv_cam_linux_populate_dmabuf_frame(
-                               &desc, h->session->session_id, ts_ns, seq, lease,
-                               &v4l2_dmabuf_retain, &v4l2_dmabuf_release, NULL, NULL, &frame)) {
-        atomic_init(&lease->refcount, 1u);
+      if (nv_cam_linux_populate_dmabuf_frame(
+              &desc, h->session->session_id, ts_ns, seq, lease,
+              &v4l2_lease_retain, &v4l2_lease_release,
+              desc.cpu_mappable ? &v4l2_lease_map_cpu : NULL,
+              desc.cpu_mappable ? &v4l2_lease_unmap_cpu : NULL, &frame)) {
+        atomic_store_explicit(&lease->refcount, 1u, memory_order_release);
         v4l2_stream_retain(h);
         lease->stream = h;
         lease->buf_index = buf_index;
-        lease->fd = dup_fd;
+        lease->used_len = used;
+        lease->dmabuf_dup_fd = dup_fd;
+        nv_cam_linux_session_update_latest_video_frame(h->session, &frame, (int64_t)ts_ns);
         nv_cam_linux_core_emit_frame(h->core, h->session->session_id, &frame);
         return true;
       }
-      free(lease);
       close(dup_fd);
     }
   }
-  if (ptr == NULL || used == 0u || h->fmt_info.is_mjpeg) return false;
+  if (ptr == NULL || used == 0u) return false;
 
-  const uint8_t* emit_ptr = ptr;
-  size_t emit_len = used;
-  uint32_t emit_stride = h->bytesperline;
-  if (h->fmt_info.is_yuyv) {
-    const size_t rgba_len = (size_t)h->width * (size_t)h->height * 4u;
-    if (rgba_len > h->rgba_scratch_cap) {
-      uint8_t* next = (uint8_t*)realloc(h->rgba_scratch, rgba_len);
-      if (next != NULL) { h->rgba_scratch = next; h->rgba_scratch_cap = rgba_len; }
+  /* Path 2: Zero-copy MMAP CPU buffer lease (inline in `slot->lease`, 0 malloc, 0 memcpy). */
+  if (!h->fmt_info.is_yuyv && can_lease) {
+    const bool is_yuv = (h->fmt_info.frame_pixel_format == NV_FRAME_PIXEL_FORMAT_NV12 ||
+                         h->fmt_info.frame_pixel_format == NV_FRAME_PIXEL_FORMAT_P010 ||
+                         h->fmt_info.frame_pixel_format == NV_FRAME_PIXEL_FORMAT_YUV420_888);
+    V4l2BufLease* lease = &slot->lease;
+    NvVideoFrame frame;
+    if (nv_cam_linux_leased_cpu_frame_init(
+            h->session->session_id, h->width, h->height, h->fmt_info.frame_pixel_format,
+            (uint8_t)(is_yuv ? NV_FRAME_COLOR_SPACE_REC709 : NV_FRAME_COLOR_SPACE_SRGB),
+            (uint8_t)NV_FRAME_TRANSFER_SRGB,
+            (uint8_t)(is_yuv ? NV_FRAME_COLOR_RANGE_VIDEO : NV_FRAME_COLOR_RANGE_FULL),
+            0u, false, ts_ns, seq, h->bytesperline, lease,
+            &v4l2_lease_retain, &v4l2_lease_release,
+            &v4l2_lease_map_cpu, &v4l2_lease_unmap_cpu, &frame)) {
+      atomic_store_explicit(&lease->refcount, 1u, memory_order_release);
+      v4l2_stream_retain(h);
+      lease->stream = h;
+      lease->buf_index = buf_index;
+      lease->used_len = used;
+      lease->dmabuf_dup_fd = -1;
+      nv_cam_linux_session_update_latest_video_frame(h->session, &frame, (int64_t)ts_ns);
+      nv_cam_linux_core_emit_frame(h->core, h->session->session_id, &frame);
+      return true;
     }
-    if (h->rgba_scratch == NULL || rgba_len > h->rgba_scratch_cap ||
-        !nv_cam_linux_convert_yuyv_to_rgba(
-            ptr, used, h->width, h->height, h->bytesperline, h->rgba_scratch, rgba_len)) {
-      return false;
-    }
-    emit_ptr = h->rgba_scratch; emit_len = rgba_len; emit_stride = h->width * 4u;
   }
-  const bool is_yuv = !h->fmt_info.is_yuyv &&
-                      (h->fmt_info.frame_pixel_format == NV_FRAME_PIXEL_FORMAT_NV12 ||
-                       h->fmt_info.frame_pixel_format == NV_FRAME_PIXEL_FORMAT_P010 ||
-                       h->fmt_info.frame_pixel_format == NV_FRAME_PIXEL_FORMAT_YUV420_888);
-  NvVideoFrame frame;
-  if (nv_cam_linux_cpu_frame_create(
-          h->session->session_id, h->width, h->height, h->fmt_info.frame_pixel_format,
-          (uint8_t)(is_yuv ? NV_FRAME_COLOR_SPACE_REC709 : NV_FRAME_COLOR_SPACE_SRGB),
-          (uint8_t)NV_FRAME_TRANSFER_SRGB,
-          (uint8_t)(is_yuv ? NV_FRAME_COLOR_RANGE_VIDEO : NV_FRAME_COLOR_RANGE_FULL),
-          0u, false, ts_ns, seq, emit_ptr, emit_len, emit_stride, &frame)) {
-    nv_cam_linux_core_emit_frame(h->core, h->session->session_id, &frame);
+
+  /* Path 3: YUYV 4:2:2 -> RGBA8 conversion directly into a reusable 4-slot pool buffer
+   * (0 steady-state malloc/calloc, 0 extra copy into `session->latest`). */
+  if (h->fmt_info.is_yuyv) {
+    if (h->yuyv_pool == NULL) h->yuyv_pool = nv_cam_linux_frame_pool_create();
+    const size_t rgba_len = (size_t)h->width * (size_t)h->height * 4u;
+    NvCamLinuxPoolSlot* pslot = NULL;
+    uint8_t* dst = NULL;
+    if (h->yuyv_pool != NULL &&
+        nv_cam_linux_frame_pool_acquire(h->yuyv_pool, rgba_len, &pslot, &dst)) {
+      if (nv_cam_linux_convert_yuyv_to_rgba(
+              ptr, used, h->width, h->height, h->bytesperline, dst, rgba_len)) {
+        NvVideoFrame frame;
+        if (nv_cam_linux_frame_pool_commit(
+                pslot, h->session->session_id, h->width, h->height, h->fmt_info.frame_pixel_format,
+                (uint8_t)NV_FRAME_COLOR_SPACE_SRGB, (uint8_t)NV_FRAME_TRANSFER_SRGB,
+                (uint8_t)NV_FRAME_COLOR_RANGE_FULL, 0u, false, ts_ns, seq,
+                rgba_len, h->width * 4u, &frame)) {
+          nv_cam_linux_session_update_latest_video_frame(h->session, &frame, (int64_t)ts_ns);
+          nv_cam_linux_core_emit_frame(h->core, h->session->session_id, &frame);
+        }
+      } else {
+        nv_cam_linux_frame_pool_abort(pslot);
+      }
+    }
   }
   return false;
 }
@@ -370,6 +456,8 @@ static void v4l2_backend_close_stream(void* handle) {
   }
   if (h->thread_started) { (void)pthread_join(h->thread, NULL); h->thread_started = false; }
   pthread_mutex_lock(&h->q_lock);
+  h->unmapped = true;
+  while (h->active_maps > 0u) pthread_cond_wait(&h->unmap_cond, &h->q_lock);
   if (h->streaming && h->fd >= 0) {
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     (void)v4l2_xioctl(h->fd, VIDIOC_STREAMOFF, &type);
@@ -393,11 +481,16 @@ static int32_t v4l2_backend_open_stream(
   if (h == NULL) return NV_MOD_INTERNAL_ERROR;
   atomic_init(&h->refs, 1u);
   pthread_mutex_init(&h->q_lock, NULL);
+  pthread_cond_init(&h->unmap_cond, NULL);
   h->core = core;
   nv_cam_linux_session_retain(session);
   h->session = session;
   h->fd = -1; h->wake_fd = -1;
-  for (uint32_t i = 0u; i < NV_V4L2_BUF_COUNT; ++i) h->bufs[i].dmabuf_fd = -1;
+  for (uint32_t i = 0u; i < NV_V4L2_BUF_COUNT; ++i) {
+    h->bufs[i].dmabuf_fd = -1;
+    h->bufs[i].lease.dmabuf_dup_fd = -1;
+    atomic_init(&h->bufs[i].lease.refcount, 0u);
+  }
 
   h->fd = open(device->dev_path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
   h->wake_fd = eventfd(0u, EFD_NONBLOCK | EFD_CLOEXEC);

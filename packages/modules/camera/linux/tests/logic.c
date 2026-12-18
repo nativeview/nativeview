@@ -711,21 +711,20 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                            &on_async_done, &cap) == NV_MOD_OK);
   CHECK(cap.calls == 1u && cap.status == NV_MOD_INVALID_ARG);
 
-  /* Non-headless active session populates latest without photo_waiters, reuses buffer,
-   * creates missing parent dirs, and clears cached frame / returns NOT_FOUND when paused. */
+  /* Non-headless active session populates refcounted latest.frame without photo_waiters,
+   * creates missing parent dirs, and releases cached frame / returns NOT_FOUND when paused. */
   NvCamLinuxSession* live_s = nv_cam_linux_core_find_session(core, surf_a, sid_a);
   CHECK(live_s != NULL);
   live_s->headless = false;
   CHECK(nv_cam_linux_session_wants_snapshot(live_s));
-  nv_cam_linux_session_update_latest_frame(
-      live_s, 32u, 32u, (uint8_t)NV_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
-      32u * 4u, 1100000000LL, false, false);
-  uint8_t* first_buf = live_s->latest.data;
-  CHECK(first_buf != NULL && live_s->latest.len == sizeof(rgba));
-  nv_cam_linux_session_update_latest_frame(
-      live_s, 32u, 32u, (uint8_t)NV_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
-      32u * 4u, 1200000000LL, false, false);
-  CHECK(live_s->latest.data == first_buf);
+  CHECK(nv_camera_linux_core_submit_synthetic_frame(
+            core, sid_a, 32u, 32u, (uint8_t)NV_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
+            32u * 4u, 1100000000LL, false) == NV_MOD_OK);
+  CHECK(live_s->latest.has_frame && live_s->latest.frame.width == 32u);
+  CHECK(nv_camera_linux_core_submit_synthetic_frame(
+            core, sid_a, 32u, 32u, (uint8_t)NV_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
+            32u * 4u, 1200000000LL, false) == NV_MOD_OK);
+  CHECK(live_s->latest.has_frame && live_s->latest.frame.timestamp_ns == 1200000000ull);
   char nested_dir[128], nested_path[160];
   (void)snprintf(nested_dir, sizeof(nested_dir), "/tmp/nv_cam_linux_nested_%ld", (long)getpid());
   (void)snprintf(nested_path, sizeof(nested_path), "%s/sub/snap.jpg", nested_dir);
@@ -745,7 +744,7 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
 
   /* Pause clears latest frame and rejects snapshot immediately with NOT_FOUND. */
   CHECK(ops->set_active(ops->host_ctx, surf_a, sid_a, 0u) == NV_MOD_OK);
-  CHECK(live_s->latest.len == 0u && !nv_cam_linux_session_wants_snapshot(live_s));
+  CHECK(!live_s->latest.has_frame && !nv_cam_linux_session_wants_snapshot(live_s));
   async_reset(&cap);
   CHECK(ops->take_snapshot(ops->host_ctx, surf_a, 16ull, sid_a,
                            nv_c11_writer_data(&sw), nv_c11_writer_len(&sw),
