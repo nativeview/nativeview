@@ -284,3 +284,65 @@ final class InMemoryWebAuthAdapter implements WebAuthPlatformAdapter {
     }
   }
 }
+
+final class _AdapterLocalProvider implements WebAuthLocalProvider {
+  _AdapterLocalProvider(this._adapter);
+  final WebAuthPlatformAdapter _adapter;
+
+  @override
+  bool canAuthenticate() => _adapter.canAuthenticateSync();
+
+  @override
+  Future<WebAuthResult> authenticate(WebAuthRequest request, {NvCancelToken? cancelToken}) {
+    if (cancelToken?.isCancelled ?? false) {
+      return Future<WebAuthResult>.error(
+        DirectException(ModStatus.cancelled.code, 'web-auth request cancelled'),
+      );
+    }
+    try {
+      validateWebAuthRequest(request);
+    } on Object catch (err, st) {
+      return Future<WebAuthResult>.error(err, st);
+    }
+    final completer = Completer<WebAuthResult>();
+    void Function()? detach;
+    detach = cancelToken?.onCancel(() {
+      _adapter.cancelSessionSync();
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DirectException(ModStatus.cancelled.code, 'web-auth request cancelled'),
+        );
+      }
+    });
+    unawaited(
+      _adapter.authenticateAsync(request).then(
+        (res) {
+          detach?.call();
+          if (!completer.isCompleted) completer.complete(res);
+        },
+        onError: (Object err, StackTrace st) {
+          detach?.call();
+          if (!completer.isCompleted) completer.completeError(err, st);
+        },
+      ),
+    );
+    return completer.future;
+  }
+
+  @override
+  void cancelSession() => _adapter.cancelSessionSync();
+}
+
+/// Adapts any pure-Dart/Flutter [WebAuthPlatformAdapter] into a zero-FFI [WebAuthClient].
+extension WebAuthPlatformAdapterClientExt on WebAuthPlatformAdapter {
+  /// Returns an in-process [WebAuthClient] backed by this adapter (web-safe, zero FFI hop).
+  WebAuthClient toClient() => WebAuthClient.inProcess(_AdapterLocalProvider(this));
+
+  /// Registers this adapter as the default in-process provider for `WebAuthClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(
+      WebAuthDirectConstants.serviceId,
+      _AdapterLocalProvider(this),
+    );
+  }
+}

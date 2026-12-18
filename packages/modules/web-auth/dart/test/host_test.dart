@@ -6,7 +6,7 @@ void main() {
   test('DartWebAuthHost enforces single active session, validation, and cancel', () async {
     final mem = InMemoryWebAuthAdapter(deferred: true);
     final host = DartWebAuthHost(adapter: mem);
-    final client = WebAuthClient(host);
+    final client = host.toClient();
 
     expect(WebAuthHostRegistration.serviceId, greaterThanOrEqualTo(0x10000000));
     expect(client.canAuthenticate(), isTrue);
@@ -16,11 +16,11 @@ void main() {
       callbackScheme: 'nvauth',
       ephemeralSession: true,
     );
-    final first = client.authenticate(req, requestId: 10);
+    final first = client.authenticate(req);
     expect(host.hasActiveSession, isTrue);
 
     await expectLater(
-      client.authenticate(req, requestId: 11),
+      client.authenticate(req),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
@@ -35,7 +35,7 @@ void main() {
     expect(res.outcome, WebAuthOutcome.completed);
     expect(res.callbackUrl, 'nvauth://callback?code=abc&state=1');
 
-    final second = client.authenticate(req, requestId: 12);
+    final second = client.authenticate(req);
     client.cancelSession();
     final cancelled = await second;
     expect(cancelled.outcome, WebAuthOutcome.cancelled);

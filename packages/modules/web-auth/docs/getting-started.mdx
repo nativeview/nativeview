@@ -1,41 +1,111 @@
 ---
 title: "Installation & OAuth Flows"
-description: "Install nativeview-web-auth, wire DirectWebAuthClient into view! components, parse OAuth callback parameters, handle errors, and cancel sessions."
+description: "Add web-auth to your app in Rust, Swift, Kotlin, Dart, C++, or TypeScript, start OAuth/OIDC browser sessions, parse callback parameters, and cancel in-flight flows."
 order: 1
 ---
 
 # Installation & OAuth Flows
 
-## 1. Add Dependencies
+## 1. Add the Dependency
 
-App crates depend on `nativeview-web-auth` with its default `spec` feature. Host binaries that link the Apple, Linux, or Windows native OS cores directly enable the `native` feature; browser WASM hosts depend on `nativeview-web-auth-web`.
-
-<Tabs>
-  <Tab label="App crate (pure spec)">
+<LangTabs>
+  <LangTab lang="rust">
 ```toml
+# App crate (pure spec, zero OS frameworks):
 [dependencies]
 nativeview-web-auth = { workspace = true }
+
+# Desktop / Apple host binary (links AuthenticationServices / GIO / Winsock2):
+# nativeview-web-auth = { workspace = true, features = ["native"] }
+
+# Web WASM host:
+# [target.'cfg(target_arch = "wasm32")'.dependencies]
+# nativeview-web-auth-web = { workspace = true }
 ```
-  </Tab>
-  <Tab label="Desktop / Apple host binary">
-```toml
-[dependencies]
-nativeview-web-auth = { workspace = true, features = ["native"] }
+  </LangTab>
+  <LangTab lang="swift">
+```swift
+// Package.swift
+.package(path: "packages/modules/web-auth")
+// target dependency:
+.product(name: "NativeViewWebAuthApple", package: "web-auth")
 ```
-  </Tab>
-  <Tab label="Web host">
-```toml
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-nativeview-web-auth-web = { workspace = true }
+  </LangTab>
+  <LangTab lang="kotlin">
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-web-auth-android")
+}
 ```
-  </Tab>
-</Tabs>
+  </LangTab>
+  <LangTab lang="dart">
+```yaml
+# pubspec.yaml
+dependencies:
+  nativeview_web_auth_dart:
+    path: packages/modules/web-auth/dart
+```
+  </LangTab>
+  <LangTab lang="cpp">
+```cmake
+# CMakeLists.txt
+target_include_directories(my_app PRIVATE
+  ${NATIVEVIEW_ROOT}/packages/modules/web-auth/cxx/include
+  ${NATIVEVIEW_ROOT}/packages/core/host-cxx/include
+)
+```
+  </LangTab>
+  <LangTab lang="typescript">
+```json
+{
+  "dependencies": {
+    "@nativeview/web-auth": "0.1.0"
+  }
+}
+```
+  </LangTab>
+</LangTabs>
+
+## 2. Start an Authentication Session
+
+<LangTabs>
+  <LangTab lang="rust">
+```rust,ignore
+use nativeview_app::use_direct_host;
+use nativeview_web_auth::{
+    DirectWebAuthClient, WebAuthAsyncBackend as _, WebAuthBackend as _, WebAuthRequest,
+};
+
+let host = use_direct_host();
+if let Some(client) = host.client::<DirectWebAuthClient>() {
+    if client.can_authenticate().unwrap_or(false) {
+        let request = WebAuthRequest::new(
+            "https://idp.example.com/authorize?state=s1",
+            "myapp",
+        )
+        .with_ephemeral_session(true);
+        let _ = client.authenticate(request, Box::new(|result| {
+            println!("auth result: {result:?}");
+        }));
+    }
+}
+```
+  </LangTab>
+  <LangTab lang="swift" file="../examples/swift/Sources/WebAuthSwiftExample/main.swift" region="quickstart" />
+  <LangTab lang="kotlin" file="../examples/kotlin/Main.kt" region="quickstart" />
+  <LangTab lang="dart" file="../examples/dart/main.dart" region="quickstart" />
+  <LangTab lang="cpp" file="../examples/cpp/main.cpp" region="quickstart" />
+  <LangTab lang="typescript" file="../examples/typescript/main.ts" region="quickstart" />
+</LangTabs>
+
+<LangOnly lang="rust">
 
 <Callout kind="warning" title="Keep the native feature out of app dylibs">
 Leave `features = ["native"]` disabled on hot-reloadable app crates so only the host process links the OS web-auth core (`AuthenticationServices`, `GIO`, or `Winsock2`). Build app dynamic libraries in their own `cargo build -p <your-app>` invocation rather than alongside a host binary.
 </Callout>
 
-## 2. Wire `DirectWebAuthClient` Inside a `view!` Component
+## 3. Wire `DirectWebAuthClient` Inside a `view!` Component
 
 Inside a NativeView UI component, read the host handle with `use_direct_host()`, borrow a `DirectWebAuthClient` with `host.client::<DirectWebAuthClient>()` for each action, and store the resulting phase in a `SharedSignal` so the completion callback can update UI state from any thread:
 
@@ -135,7 +205,7 @@ let service = slots.get::<WebAuthService>().expect("web-auth slot");
 assert!(service.can_authenticate().expect("probe"));
 ```
 
-## 3. Extract Callback Parameters & Verify `state`
+## 4. Extract Callback Parameters & Verify `state`
 
 When `auth.outcome == WebAuthOutcome::Completed`, `auth.callback_url` contains the redirect URI returned by the identity provider. Use `extract_query_param` to percent-decode `code`, `state`, or `error` without pulling in an external URL parser. Always verify that the returned `state` matches the value you generated before exchanging `code` for tokens:
 
@@ -157,7 +227,7 @@ assert_eq!(extract_query_param(callback, "ignored"), None);
 
 `extract_query_param` returns `None` when the key is empty, absent, or contains malformed percent-encoding (such as `%ZZ`).
 
-## 4. Handle Errors with `WebAuthError`
+## 5. Handle Errors with `WebAuthError`
 
 Every backend method returns `Result<_, NvModStatus>`. Convert `NvModStatus` into `WebAuthError` for structured matching and user-readable diagnostics:
 
@@ -186,7 +256,7 @@ assert_eq!(
 );
 ```
 
-## 5. Cancel In-Flight Sessions
+## 6. Cancel In-Flight Sessions
 
 Only one authentication session may be active per host at a time. Calling `authenticate` while another session is pending fails immediately with `NvModStatus::InvalidArg` without disturbing the active session.
 
@@ -220,3 +290,5 @@ let auth = result.lock().expect("lock").take().expect("fired").expect("ok");
 assert_eq!(auth.outcome, WebAuthOutcome::Cancelled);
 assert!(auth.callback_url.is_none());
 ```
+
+</LangOnly>

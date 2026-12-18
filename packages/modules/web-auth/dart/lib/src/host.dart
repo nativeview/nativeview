@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'adapter.dart';
@@ -130,23 +130,12 @@ class DartWebAuthHost extends WebAuthProvider {
     }
     _cancelledTombstones.add(requestId);
   }
-}
 
-/// Typed Dart client facade over a [WebAuthProvider] bound to a surface token.
-final class WebAuthClient {
-  WebAuthClient(this.host, {NvSurfaceToken? surface}) : _surface = surface;
-
-  final WebAuthProvider host;
-  final NvSurfaceToken? _surface;
-
-  NvSurfaceToken get _effectiveSurface => _surface ?? nvSurfaceToken();
-
-  bool canAuthenticate() => host.canAuthenticate(_effectiveSurface);
-
-  Future<WebAuthResult> authenticate(WebAuthRequest request, {int requestId = 0}) =>
-      host.authenticate(_effectiveSurface, request, requestId: requestId);
-
-  void cancelSession() => host.cancelSession(_effectiveSurface);
-
-  void cancel(int requestId) => host.cancel(requestId);
+  /// Registers this host as the default in-process provider for `WebAuthClient()`.
+  void registerDefault({NvSurfaceToken? surface}) {
+    NvServiceRegistry.registerProvider(
+      WebAuthDirectConstants.serviceId,
+      toLocalProvider(surface: surface),
+    );
+  }
 }

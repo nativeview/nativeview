@@ -15,4 +15,3 @@ http
 notifications
 storage
 system-env
-web-auth
