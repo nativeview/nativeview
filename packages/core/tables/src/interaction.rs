@@ -7,7 +7,8 @@ use nativeview_abi::define_bitflags;
 use nativeview_store::{NodeId, NodeStore, RowPatch, RowPatchView};
 
 use crate::tables::{
-    ContainerRules, Interaction, Responsive, ResponsiveRules, StateRules, StateRulesView,
+    ContainerRules, Display, Interaction, Layout, Responsive, ResponsiveRules, StateRules,
+    StateRulesView,
 };
 
 /// Returns the authored state rules for a node without matching any pseudo-state.
@@ -39,6 +40,19 @@ pub fn conditional_patches(store: &NodeStore, id: NodeId) -> impl Iterator<Item 
                 .into_iter()
                 .flat_map(|rules| rules.iter().map(|(_, patch)| patch)),
         )
+}
+
+/// Returns `true` when `id` has any authored responsive (`show_on`, `@media`, `@container`) or
+/// pseudo-state rule that can resolve `display` to [`Display::None`].
+#[inline]
+pub fn has_conditional_display_none(store: &NodeStore, id: NodeId) -> bool {
+    if store
+        .try_row::<Responsive>(id)
+        .is_some_and(|r| r.show_on_widths() != 0 || r.show_on_env() != 0)
+    {
+        return true;
+    }
+    conditional_patches(store, id).any(|pv| pv.get_prop(Layout::DISPLAY) == Some(Display::None))
 }
 
 const STACK_RULE_CAP: usize = 16;

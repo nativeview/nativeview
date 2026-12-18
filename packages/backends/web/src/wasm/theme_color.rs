@@ -12,9 +12,9 @@
 //! islands never touch it.
 
 use nativeview_abi::ColorScheme;
-use nativeview_layout::{color_scheme_inputs_touched, outermost_color_scheme};
+use nativeview_layout::{NoResponsivePatches, StyleCascade, color_scheme_inputs_touched, outermost_color_scheme};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, Visual};
+use nativeview_tables::tables::{Display, Visual};
 
 /// Marks the runtime-owned `theme-color` meta.
 const OWNED_META_ATTR: &str = "data-nv-theme-color";
@@ -34,10 +34,13 @@ impl DocumentColorScheme {
         if self.applied.is_some() && !color_scheme_inputs_touched(changes) {
             return;
         }
+        let cascade = StyleCascade {
+            responsive: &NoResponsivePatches,
+            interaction: None,
+            inert: None,
+        };
         let scheme = outermost_color_scheme(store, &mut self.queue, |id| {
-            let display = store.try_row::<Layout>(id).map_or(Display::Flex, |l| l.display());
-            (display != Display::None)
-                .then(|| store.try_row::<Visual>(id).map_or(ColorSchemeHint::Auto, |v| v.color_scheme()))
+            (cascade.display(store, id) != Display::None).then(|| cascade.scalar(store, id, Visual::COLOR_SCHEME))
         });
         if self.applied != Some(scheme) {
             self.applied = Some(scheme);

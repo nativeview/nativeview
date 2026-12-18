@@ -10,9 +10,9 @@ use nativeview_engine::{
     topmost_open_modal, FocusAnchor, FocusRecoveryResult,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::interaction::{conditional_patches, FocusModality};
+use nativeview_tables::interaction::{conditional_patches, has_conditional_display_none, FocusModality};
 use nativeview_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
-use nativeview_tables::tables::{Display, Interaction, Layout, Responsive, Visibility, Visual};
+use nativeview_tables::tables::{Interaction, Visibility, Visual};
 use wasm_bindgen::JsCast;
 
 use super::dom::check_visibility;
@@ -40,16 +40,7 @@ fn node_may_cascade_display_none(
     registry: &crate::table::WebTableRegistry,
     id: NodeId,
 ) -> bool {
-    if registry.has_class_tokens(store, id) {
-        return true;
-    }
-    if store
-        .try_row::<Responsive>(id)
-        .is_some_and(|r| r.show_on_widths() != 0 || r.show_on_env() != 0)
-    {
-        return true;
-    }
-    conditional_patches(store, id).any(|pv| pv.get_prop(Layout::DISPLAY) == Some(Display::None))
+    registry.has_class_tokens(store, id) || has_conditional_display_none(store, id)
 }
 
 /// Returns `true` only when CSS rules not reflected in `StaticSemanticOracle` (conditional
@@ -523,7 +514,7 @@ mod tests {
     use nativeview_store::RowPatch;
     use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{ResponsiveRules, StateRules};
+    use nativeview_tables::tables::{Display, Responsive, ResponsiveRules, StateRules};
     use nativeview_tables::{StateStyleRule, StylePatchExt};
     use wasm_bindgen_test::wasm_bindgen_test;
 
