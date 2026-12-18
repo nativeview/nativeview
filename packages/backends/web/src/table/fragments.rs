@@ -362,6 +362,50 @@ export function nv_test_remove_frame(el) {
     }
 
     #[wasm_bindgen_test]
+    fn replay_uses_the_new_namespace_and_never_copies_live_listeners() {
+        use nativeview_abi::hash::HashMap;
+
+        let mut renderer = WebStoreRenderer::new();
+        let node = NodeId::new(2, 0);
+        let tag = renderer.dom_shadow.tag_key(None, "div");
+        let el = element(None, "div");
+        renderer.dom_shadow.created(node, tag);
+        renderer
+            .commit_ctx(TableSlot(1), None, false, false, Some(&el))
+            .set_inner_html(node, ICON.into());
+
+        let first = el.first_element_child().unwrap();
+        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(|event: web_sys::Event| {
+            event.prevent_default();
+        });
+        first
+            .add_event_listener_with_callback("click", listener.as_ref().unchecked_ref())
+            .unwrap();
+        let click = || {
+            let event = web_sys::Event::new("click").unwrap();
+            event.init_event_with_bubbles_and_cancelable("click", false, true);
+            event
+        };
+        assert!(!first.dispatch_event(&click()).unwrap());
+        first.set_attribute("data-edited", "yes").unwrap();
+        let mut live = HashMap::default();
+        for (ns, name) in [(Some(SVG), "svg"), (None, "div")] {
+            let fresh = element(ns, name);
+            let key = renderer.dom_shadow.tag_key(ns, name);
+            renderer.dom_shadow.retagged(node, key);
+            live.insert(node, fresh.clone());
+            renderer.replay_retagged_mirrors(&[node], &live, u64::MAX);
+            let child = fresh.first_element_child().unwrap();
+            assert_eq!(child.namespace_uri(), fresh.namespace_uri());
+            assert!(!child.has_attribute("data-edited"));
+            assert!(child.dispatch_event(&click()).unwrap());
+        }
+        first
+            .remove_event_listener_with_callback("click", listener.as_ref().unchecked_ref())
+            .unwrap();
+    }
+
+    #[wasm_bindgen_test]
     fn hit_has_no_rust_allocations_and_same_node_keeps_its_child() {
         let mut renderer = WebStoreRenderer::new();
         let node = NodeId::new(2, 0);

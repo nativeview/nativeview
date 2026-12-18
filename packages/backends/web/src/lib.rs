@@ -121,8 +121,6 @@ pub use events::wasm_helpers::performance_now_ms;
 pub(crate) use wasm::{dom_move, focus_recovery, scroll_dom};
 
 #[cfg(test)]
-mod retag_tests;
-#[cfg(test)]
 mod tests;
 
 use std::cell::{Cell, RefCell};
