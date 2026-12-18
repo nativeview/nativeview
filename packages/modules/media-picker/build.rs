@@ -26,7 +26,7 @@ fn main() {
         header: "windows/include/nv/media_picker/windows/core.h",
         include_dir: "windows/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &[std::path::Path::new("cxx/include")],
         defines: &[("NV_MEDIA_PICKER_WIN_RUST_BUILD", "1")],
         lib_name: "nv_media_picker_win_core",
         link_libs: &["ole32", "shell32", "uuid"],
@@ -36,7 +36,7 @@ fn main() {
         header: "linux/include/nv/media_picker/linux/core.h",
         include_dir: "linux/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &[std::path::Path::new("cxx/include")],
         defines: &[("NV_MEDIA_PICKER_LINUX_RUST_BUILD", "1")],
         lib_name: "nv_media_picker_linux_core",
     });

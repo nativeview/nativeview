@@ -17,8 +17,8 @@ enum {
   NV_MP_LINUX_UNSUPPORTED = 4,
 };
 
-NvMediaPickerLinuxCapabilities nv_media_picker_linux_capabilities(void) {
-  NvMediaPickerLinuxCapabilities caps;
+NvMediaPickerCoreCapabilities nv_media_picker_linux_capabilities(void) {
+  NvMediaPickerCoreCapabilities caps;
   memset(&caps, 0, sizeof(caps));
 #ifdef __linux__
   int has_zenity = (access("/usr/bin/zenity", X_OK) == 0 || access("/usr/local/bin/zenity", X_OK) == 0);
@@ -30,18 +30,6 @@ NvMediaPickerLinuxCapabilities nv_media_picker_linux_capabilities(void) {
   caps.supports_ordered_selection = 0u;
 #endif
   return caps;
-}
-
-void nv_media_picker_linux_free_result(NvMediaPickerLinuxResult* result) {
-  if (!result) return;
-  for (size_t i = 0; i < result->count; i++) {
-    free(result->items[i].asset_id);
-    free(result->items[i].uri_or_path);
-    free(result->items[i].mime_type);
-  }
-  free(result->items);
-  result->items = NULL;
-  result->count = 0;
 }
 
 #ifdef __linux__
@@ -74,7 +62,7 @@ static uint8_t nv_mp_linux_kind_from_path(const char* path, const char** out_mim
 int32_t nv_media_picker_linux_pick_media(
     uint8_t filter,
     uint32_t max_selection,
-    NvMediaPickerLinuxResult* out_result) {
+    NvMediaPickerCoreResult* out_result) {
   if (!out_result) return NV_MP_LINUX_INVALID_ARG;
   out_result->items = NULL;
   out_result->count = 0;
@@ -103,8 +91,8 @@ int32_t nv_media_picker_linux_pick_media(
 
   size_t cap = 8;
   size_t count = 0;
-  NvMediaPickerLinuxItem* items =
-      (NvMediaPickerLinuxItem*)calloc(cap, sizeof(NvMediaPickerLinuxItem));
+  NvMediaPickerCoreItem* items =
+      (NvMediaPickerCoreItem*)calloc(cap, sizeof(NvMediaPickerCoreItem));
   char line[4096];
   while (items && fgets(line, sizeof(line), pipe)) {
     size_t len = strlen(line);
@@ -113,8 +101,8 @@ int32_t nv_media_picker_linux_pick_media(
     if (max_selection > 0u && count >= (size_t)max_selection) break;
     if (count == cap) {
       cap *= 2;
-      NvMediaPickerLinuxItem* grown =
-          (NvMediaPickerLinuxItem*)realloc(items, cap * sizeof(NvMediaPickerLinuxItem));
+      NvMediaPickerCoreItem* grown =
+          (NvMediaPickerCoreItem*)realloc(items, cap * sizeof(NvMediaPickerCoreItem));
       if (!grown) break;
       items = grown;
     }

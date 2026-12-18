@@ -17,8 +17,8 @@ enum {
   NV_MP_WIN_UNSUPPORTED = 4,
 };
 
-NvMediaPickerWinCapabilities nv_media_picker_win_capabilities(void) {
-  NvMediaPickerWinCapabilities caps;
+NvMediaPickerCoreCapabilities nv_media_picker_win_capabilities(void) {
+  NvMediaPickerCoreCapabilities caps;
   memset(&caps, 0, sizeof(caps));
 #ifdef _WIN32
   caps.supports_photo_picker = 1u;
@@ -29,18 +29,6 @@ NvMediaPickerWinCapabilities nv_media_picker_win_capabilities(void) {
   caps.supports_ordered_selection = 0u;
 #endif
   return caps;
-}
-
-void nv_media_picker_win_free_result(NvMediaPickerWinResult* result) {
-  if (!result) return;
-  for (size_t i = 0; i < result->count; i++) {
-    free(result->items[i].asset_id);
-    free(result->items[i].uri_or_path);
-    free(result->items[i].mime_type);
-  }
-  free(result->items);
-  result->items = NULL;
-  result->count = 0;
 }
 
 #ifdef _WIN32
@@ -79,7 +67,7 @@ static uint8_t nv_mp_win_kind_from_path(const char* path, const char** out_mime)
 int32_t nv_media_picker_win_pick_media(
     uint8_t filter,
     uint32_t max_selection,
-    NvMediaPickerWinResult* out_result) {
+    NvMediaPickerCoreResult* out_result) {
   if (!out_result) return NV_MP_WIN_INVALID_ARG;
   out_result->items = NULL;
   out_result->count = 0;
@@ -138,7 +126,7 @@ int32_t nv_media_picker_win_pick_media(
     DWORD total = 0;
     if (SUCCEEDED(IShellItemArray_GetCount(arr, &total)) && total > 0) {
       size_t cap = (max_selection > 0u && max_selection < total) ? (size_t)max_selection : (size_t)total;
-      out_result->items = (NvMediaPickerWinItem*)calloc(cap, sizeof(NvMediaPickerWinItem));
+      out_result->items = (NvMediaPickerCoreItem*)calloc(cap, sizeof(NvMediaPickerCoreItem));
       if (out_result->items) {
         size_t written = 0;
         for (DWORD i = 0; i < total && written < cap; i++) {
