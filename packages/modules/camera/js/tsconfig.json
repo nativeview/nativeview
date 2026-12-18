@@ -19,8 +19,7 @@
     "skipLibCheck": true,
     "paths": {
       "@nativeview/host": [
-        "./node_modules/@nativeview/host/dist/index.d.ts",
-        "../../../core/host-ts/dist/index.d.ts"
+        "../../../core/host-ts/src/index.ts"
       ]
     }
   },
@@ -33,6 +32,8 @@
     "../web/js/session.js",
     "../web/js/capture.js",
     "../web/js/controls.js",
-    "../web/js/previews.js"
+    "../web/js/previews.js",
+    "test/*.ts",
+    "../../../core/host-ts/test/node.d.ts"
   ]
 }

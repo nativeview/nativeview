@@ -2,10 +2,15 @@ package io.github.nativeview.camera.showcase
 
 import io.github.nativeview.camera.CameraPolicySupport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.CameraClient
 import io.github.nativeview.hybrid.CameraPermissionState
 import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
+import io.github.nativeview.hybrid.PhotoCaptureOptions
 import io.github.nativeview.showcase.record
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 private inline fun ShowcaseController.commitIfAlive(block: () -> Unit): Boolean {
     val updated = synchronized(stateLock) {
@@ -68,6 +73,36 @@ fun ShowcaseController.clearLog() {
         _lastError = null
         _lastOperation = "Cleared log"
     }
+}
+
+fun ShowcaseController.takePhoto() {
+    val sid = synchronized(stateLock) { if (disposed) 0 else _sessionId }
+    if (sid == 0) {
+        recordFailure("takePhoto", WireCodec.ModStatus.INVALID_ARG.code, "No active session")
+        return
+    }
+    val client = CameraClient(host, ShowcaseController.SURFACE_TOKEN)
+    suspend {
+        client.takePhoto(sid, PhotoCaptureOptions())
+    }.startCoroutine(object : Continuation<io.github.nativeview.hybrid.CapturedPhoto> {
+        override val context = EmptyCoroutineContext
+        override fun resumeWith(result: Result<io.github.nativeview.hybrid.CapturedPhoto>) {
+            result.onSuccess { photo ->
+                val fileSize = java.io.File(photo.filePath).length()
+                commitIfAlive {
+                    _lastError = null
+                    _lastStatusCode = WireCodec.ModStatus.OK.code
+                    _lastOperation = "Photo: ${photo.width}x${photo.height} (${fileSize} B) -> ${java.io.File(photo.filePath).name}"
+                    log.record("takePhoto", "${photo.width}x${photo.height} ${fileSize}B", "OK")
+                }
+            }.onFailure { err ->
+                val code = (err as? WireCodec.DirectException)?.statusCode() ?: WireCodec.ModStatus.INTERNAL_ERROR.code
+                if (!isDisposed) {
+                    recordFailure("takePhoto", code, err.message ?: ShowcaseProbes.statusName(code))
+                }
+            }
+        }
+    })
 }
 
 fun ShowcaseController.setFit(fit: Int) {

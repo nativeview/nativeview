@@ -168,6 +168,7 @@ class ShowcaseActivity : ComponentActivity() {
             ui.actionRow(
                 listOf(
                     "Open Session" to { controller.openSession() },
+                    "Take Photo" to { controller.takePhoto() },
                     "Close Session" to { controller.closeSession() },
                 ),
             ),

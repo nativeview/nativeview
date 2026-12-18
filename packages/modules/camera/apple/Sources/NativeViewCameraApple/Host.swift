@@ -4,6 +4,107 @@ import CoreVideo
 import Foundation
 import NativeViewCameraAppleCore
 import NativeViewHost
+import NativeViewHostAbi
+
+private final class _AppleCameraWireTransport: NvServiceTransport, @unchecked Sendable {
+    private let host: AppleCameraHost
+    private let surface: NvSurfaceToken
+    private let nextReqId = NvLockedState<UInt64>(1)
+
+    init(host: AppleCameraHost, surface: NvSurfaceToken) {
+        self.host = host
+        self.surface = surface
+    }
+
+    func invokeSync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) throws -> [UInt8] {
+        guard serviceId == CameraDirectConstants.serviceId else {
+            throw DirectError.status(ModStatus.unsupported.rawValue)
+        }
+        let reqId = nextReqId.withLock { id -> UInt64 in let cur = id; id &+= 1; return cur }
+        let box = NvLockedState<Result<[UInt8], DirectError>?>(nil)
+        let boxPtr = Unmanaged.passUnretained(box).toOpaque()
+        let onDone: NvAsyncBytesDone = { ctx, _, status, ptr, len in
+            guard let ctx else { return }
+            let slot = Unmanaged<NvLockedState<Result<[UInt8], DirectError>?>>.fromOpaque(ctx).takeUnretainedValue()
+            if status == ModStatus.ok.rawValue || status == ModStatus.okNone.rawValue {
+                let bytes: [UInt8] = (len > 0 && ptr != nil)
+                    ? Array(UnsafeBufferPointer(start: ptr!, count: len))
+                    : []
+                slot.withLock { $0 = .success(bytes) }
+            } else {
+                slot.withLock { $0 = .failure(.status(status < 0 ? status : ModStatus.internalError.rawValue)) }
+            }
+        }
+        let rc = request.withUnsafeBufferPointer { buf in
+            CameraHostRegistration.wireToDirect(
+                UnsafeRawPointer(host.opsPointer),
+                surface,
+                reqId,
+                methodId,
+                buf.isEmpty ? nil : buf.baseAddress,
+                buf.count,
+                onDone,
+                boxPtr
+            )
+        }
+        if rc < 0 { throw DirectError.status(rc) }
+        guard let outcome = box.withLock({ $0 }) else {
+            throw DirectError.status(ModStatus.internalError.rawValue)
+        }
+        return try outcome.get()
+    }
+
+    func invokeAsync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) async throws -> [UInt8] {
+        guard serviceId == CameraDirectConstants.serviceId else {
+            throw DirectError.status(ModStatus.unsupported.rawValue)
+        }
+        let reqId = nextReqId.withLock { id -> UInt64 in let cur = id; id &+= 1; return cur }
+        return try await withCheckedThrowingContinuation { cont in
+            final class Box: @unchecked Sendable {
+                var cont: CheckedContinuation<[UInt8], Error>?
+                init(_ cont: CheckedContinuation<[UInt8], Error>) { self.cont = cont }
+            }
+            let boxPtr = Unmanaged.passRetained(Box(cont)).toOpaque()
+            let onDone: NvAsyncBytesDone = { ctx, _, status, ptr, len in
+                guard let ctx else { return }
+                let b = Unmanaged<Box>.fromOpaque(ctx).takeRetainedValue()
+                guard let c = b.cont else { return }
+                b.cont = nil
+                if status == ModStatus.ok.rawValue || status == ModStatus.okNone.rawValue {
+                    let bytes: [UInt8] = (len > 0 && ptr != nil)
+                        ? Array(UnsafeBufferPointer(start: ptr!, count: len))
+                        : []
+                    c.resume(returning: bytes)
+                } else {
+                    c.resume(throwing: DirectError.status(status < 0 ? status : ModStatus.internalError.rawValue))
+                }
+            }
+            let rc = request.withUnsafeBufferPointer { buf in
+                CameraHostRegistration.wireToDirect(
+                    UnsafeRawPointer(host.opsPointer),
+                    surface,
+                    reqId,
+                    methodId,
+                    buf.isEmpty ? nil : buf.baseAddress,
+                    buf.count,
+                    onDone,
+                    boxPtr
+                )
+            }
+            if rc < 0 {
+                let b = Unmanaged<Box>.fromOpaque(boxPtr).takeRetainedValue()
+                if let c = b.cont {
+                    b.cont = nil
+                    c.resume(throwing: DirectError.status(rc))
+                }
+            }
+        }
+    }
+
+    func events(serviceId: UInt32) -> AsyncStream<NvRawHostEvent> {
+        AsyncStream { $0.finish() }
+    }
+}
 
 /// Thin Swift 6 Direct-FFI lifecycle wrapper over the canonical `NativeViewCameraAppleCore` C/ObjC core.
 ///
@@ -34,6 +135,12 @@ public final class AppleCameraHost: @unchecked Sendable {
 
     public var rawCore: OpaquePointer { core }
     public var opsPointer: UnsafePointer<NvModCameraHostOps> { opsPtr }
+
+    /// Returns a `CameraClient` calling this `AppleCameraHost`'s C/ObjC core directly over
+    /// `CameraHostRegistration.wireToDirect` with zero runtime-router hop.
+    public func client(surface: NvSurfaceToken = NvSurfaceToken(surface_id: 1, reload_gen: 0)) -> CameraClient {
+        CameraClient(transport: _AppleCameraWireTransport(host: self, surface: surface))
+    }
 
     public func setEventSink(_ sink: NvDirectEventSink) {
         nv_camera_apple_core_set_event_sink(core, sink)

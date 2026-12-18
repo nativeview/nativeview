@@ -150,7 +150,6 @@ fn emit_swift_module_event(
     }
     writeln!(out, "    }}");
     writeln!(out, "}}");
-    writeln!(out, "#endif");
     writeln!(out);
 }
 

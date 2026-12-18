@@ -1,7 +1,10 @@
 package io.github.nativeview.storage.showcase
 
 import android.content.Context
+import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.StorageClient
+import io.github.nativeview.hybrid.StorageDirectConstants
 import io.github.nativeview.showcase.BoundedLog
 import io.github.nativeview.showcase.ResultLogEntry
 import io.github.nativeview.showcase.record
@@ -9,6 +12,54 @@ import io.github.nativeview.storage.AndroidStorageHost
 import io.github.nativeview.storage.StorageCodec
 import io.github.nativeview.storage.StorageWriteOp
 import java.nio.charset.StandardCharsets
+
+private class AndroidStorageClientTransport(
+    private val hostProvider: () -> AndroidStorageHost,
+) : NvTransport {
+    override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
+        val r = WireCodec.Reader(request)
+        val ns = r.readStr()
+        val key = r.readBytes()
+        return when (methodId) {
+            StorageDirectConstants.METHOD_GET -> {
+                r.requireEnd()
+                val v = hostProvider().get(ns, key) ?: return byteArrayOf(0)
+                ByteArray(1 + v.size).also { it[0] = 1; System.arraycopy(v, 0, it, 1, v.size) }
+            }
+            StorageDirectConstants.METHOD_PUT -> {
+                val v = r.readBytes()
+                r.requireEnd()
+                hostProvider().put(ns, key, v)
+                ByteArray(0)
+            }
+            StorageDirectConstants.METHOD_DELETE -> {
+                r.requireEnd()
+                val removed = hostProvider().delete(ns, key)
+                WireCodec.Writer().apply { putBool(removed) }.toByteArray()
+            }
+            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+        }
+    }
+
+    override fun invokeAsync(
+        serviceId: Int,
+        methodId: Int,
+        request: ByteArray,
+        onComplete: NvTransport.Completion,
+    ): NvTransport.CancelHandle {
+        try {
+            onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
+        } catch (e: WireCodec.DirectException) {
+            onComplete.onComplete(e.statusCode(), ByteArray(0))
+        }
+        return NvTransport.CancelHandle {}
+    }
+
+    override fun subscribeEvents(
+        serviceId: Int,
+        listener: NvTransport.EventListener,
+    ): NvTransport.EventSubscription = NvTransport.EventSubscription {}
+}
 
 data class ShowcaseEntryRow(
     val keyText: String,
@@ -29,6 +80,7 @@ class ShowcaseModel(
     private val appContext: Context = context.applicationContext ?: context
     var host: AndroidStorageHost = AndroidStorageHost(appContext, prefsName = prefsName)
         private set
+    val client: StorageClient = StorageClient(AndroidStorageClientTransport { host })
 
     private val logEntries = BoundedLog<ResultLogEntry>(MAX_LOG_ENTRIES)
 
@@ -202,7 +254,8 @@ class ShowcaseModel(
 
     fun putRaw(key: ByteArray, value: ByteArray, label: String): Boolean {
         return try {
-            host.put(namespace, key, value)
+            StorageCodec.validateValue(value)
+            client.put(namespace, key, value)
             lastReadBytes = value.copyOf()
             lastReadKey = String(key, StandardCharsets.UTF_8)
             reload(label)
@@ -217,7 +270,7 @@ class ShowcaseModel(
 
     fun getRaw(key: ByteArray): ByteArray? {
         return try {
-            val value = host.get(namespace, key)
+            val value = client.get(namespace, key)
             val keyLabel = String(key, StandardCharsets.UTF_8)
             lastReadBytes = value?.copyOf()
             lastReadKey = if (value != null) keyLabel else null
@@ -241,7 +294,7 @@ class ShowcaseModel(
 
     fun deleteRaw(key: ByteArray): Boolean? {
         return try {
-            val removed = host.delete(namespace, key)
+            val removed = client.delete(namespace, key)
             if (removed) {
                 lastReadBytes = null
                 lastReadKey = null
