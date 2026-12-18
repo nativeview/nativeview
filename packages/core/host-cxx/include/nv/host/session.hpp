@@ -26,6 +26,7 @@
 #include "clock.hpp"
 #include "owned_events.hpp"
 #include "runtime_session.hpp"
+#include "service_registry.hpp"
 #include "top_layer_scene.hpp"
 
 namespace nv::host {
@@ -625,6 +626,7 @@ class HostSession {
   }
 
   RuntimeSession runtime_;  // owns the app and its staged module
+  DefaultTransportGuard default_transport_{runtime_};
   WakePoster wake_;
   std::shared_ptr<const EventSink> sink_;
   std::unique_ptr<OwnedEvents> drained_;

@@ -118,7 +118,7 @@ class MockHapticsTransport final : public nv::host::ServiceTransport {
 
 void test_in_process_and_default_registry_client() {
   auto provider = std::make_shared<RecordingHapticsProvider>();
-  nv::host::ServiceRegistry::register_provider(nv::hybrid::HapticsClient::kServiceId, provider);
+  nv::hybrid::HapticsClient::register_provider(provider);
 
   nv::hybrid::HapticsClient client;
   assert(client.prepare(nv::hybrid::HapticStyle::ImpactHeavy).has_value());

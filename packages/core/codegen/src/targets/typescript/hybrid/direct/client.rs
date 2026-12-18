@@ -3,7 +3,7 @@
 //! [`GeneratedApi`] recording. Replaces and merges `<Pascal>DirectWasmClient` for every
 //! `binding = "direct"` module regardless of `impl`.
 
-use crate::naming::to_camel_case;
+use crate::naming::{to_camel_case, to_snake_case};
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_block_doc};
 use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
@@ -146,11 +146,18 @@ pub(crate) fn emit_ts_unified_client(
         }
     }
     writeln!(out, "  private _transport: NvServiceTransport | null;");
+    if !model.events.is_empty() {
+        writeln!(out, "  private _useRegistryEvents: boolean;");
+    }
     writeln!(out);
 
     writeln!(out, "  /** Uses the app's registered provider or default runtime transport. */");
     writeln!(out, "  constructor() {{");
+    writeln!(out, "    _nv.NvServiceRegistry.ensureModuleLoaded({client}.SERVICE_ID);");
     writeln!(out, "    this._transport = _nv.NvServiceRegistry.defaultTransport();");
+    if !model.events.is_empty() {
+        writeln!(out, "    this._useRegistryEvents = true;");
+    }
     if model.has_in_process_host {
         writeln!(
             out,
@@ -193,6 +200,9 @@ pub(crate) fn emit_ts_unified_client(
         writeln!(out, "    const _c = new {client}();");
         writeln!(out, "    _c._host = provider;");
         writeln!(out, "    _c._transport = {};", if has_events { "events" } else { "null" });
+        if has_events {
+            writeln!(out, "    _c._useRegistryEvents = false;");
+        }
         if model.module.surface_scoped {
             writeln!(out, "    _c._surface = surface;");
         }
@@ -220,6 +230,7 @@ pub(crate) fn emit_ts_unified_client(
         writeln!(out, "    _c._wasm = new _Nv{pascal}WasmBackend(wasm, host);");
         if !model.events.is_empty() {
             writeln!(out, "    _c._wasmHost = host;");
+            writeln!(out, "    _c._useRegistryEvents = false;");
         }
         writeln!(out, "    return _c;");
         writeln!(out, "  }}");
@@ -238,6 +249,9 @@ pub(crate) fn emit_ts_unified_client(
     writeln!(out, "  {transport_sig} {{");
     writeln!(out, "    const _c = new {client}();");
     writeln!(out, "    _c._transport = transport;");
+    if !model.events.is_empty() {
+        writeln!(out, "    _c._useRegistryEvents = false;");
+    }
     if model.has_in_process_host {
         writeln!(out, "    _c._host = null;");
         if model.module.surface_scoped {
@@ -436,8 +450,12 @@ fn emit_ts_client_method(
     }
 
     // 3. Transport branch
+    let kebab = to_snake_case(&model.module.name).replace('_', "-");
     writeln!(out, "    const _t = this._transport;");
-    writeln!(out, "    if (!_t) throw new _nv.DirectError(_nv.ModStatus.NullHandle, '{client} has no transport');");
+    writeln!(
+        out,
+        "    if (!_t) throw new _nv.DirectError(_nv.ModStatus.Unsupported, '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.');"
+    );
     writeln!(
         out,
         "    _t.verifySchema?.({client}.SERVICE_ID, {client}.SCHEMA_HASH, '{}');",
@@ -566,12 +584,32 @@ fn emit_ts_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
+    let kebab = to_snake_case(&model.module.name).replace('_', "-");
     if model.is_rust_impl {
-        writeln!(out, "    const _t = this._transport ?? this._wasmHost;");
+        writeln!(
+            out,
+            "    const _t = this._transport ?? this._wasmHost ?? (this._useRegistryEvents ? _nv.NvServiceRegistry.eventTransport({client}.SERVICE_ID) : null);"
+        );
     } else {
-        writeln!(out, "    const _t = this._transport;");
+        writeln!(
+            out,
+            "    const _t = this._transport ?? (this._useRegistryEvents ? _nv.NvServiceRegistry.eventTransport({client}.SERVICE_ID) : null);"
+        );
     }
-    writeln!(out, "    if (!_t) return;");
+    writeln!(out, "    if (!_t) {{");
+    if model.has_in_process_host {
+        writeln!(
+            out,
+            "      const _msg = this._host ? '{pascal} events are not available: no event source or Native View runtime attached.' : '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.';"
+        );
+    } else {
+        writeln!(
+            out,
+            "      const _msg = '{pascal} is not available: import @nativeview/{kebab} or attach a Native View runtime.';"
+        );
+    }
+    writeln!(out, "      throw new _nv.DirectError(_nv.ModStatus.Unsupported, _msg);");
+    writeln!(out, "    }}");
     writeln!(out, "    for await (const _item of _t.events({client}.SERVICE_ID, signal)) {{");
     writeln!(out, "      if (_item.eventId !== {pascal}Events.{ename}) continue;");
     match &ev.wire_shape {

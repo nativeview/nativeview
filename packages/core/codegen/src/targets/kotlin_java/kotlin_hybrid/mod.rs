@@ -116,7 +116,7 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
             writeln!(out, "import kotlinx.coroutines.channels.awaitClose");
             writeln!(out, "import kotlinx.coroutines.flow.Flow");
             writeln!(out, "import kotlinx.coroutines.flow.callbackFlow");
-            writeln!(out, "import kotlinx.coroutines.flow.emptyFlow");
+            writeln!(out, "import kotlinx.coroutines.flow.flow");
         }
     }
     writeln!(out, "import java.nio.ByteBuffer");

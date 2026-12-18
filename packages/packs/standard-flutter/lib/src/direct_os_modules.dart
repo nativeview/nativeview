@@ -255,11 +255,36 @@ final class NvDirectOsModules {
         }
         flutterSystemEnv?.startObserving(systemEnv);
       }
+      _registerDefaultProviders();
       _registered = true;
       return ModStatus.ok.code;
     } on Object {
       _teardownRegistrations();
       rethrow;
+    }
+  }
+
+  void _registerDefaultProviders() {
+    clipboard.registerDefault();
+    filesystem.registerDefault();
+    haptics.registerDefault();
+    linking.registerDefault();
+    secureStore.registerDefault();
+    splash.registerDefault();
+    systemEnv.registerDefault();
+  }
+
+  void _unregisterDefaultProviders() {
+    for (final sid in <int>[
+      ClipboardDirectConstants.serviceId,
+      FilesystemDirectConstants.serviceId,
+      HapticsDirectConstants.serviceId,
+      LinkingDirectConstants.serviceId,
+      SecureStoreDirectConstants.serviceId,
+      SplashDirectConstants.serviceId,
+      sys_env.SystemEnvDirectConstants.serviceId,
+    ]) {
+      NvServiceRegistry.unregisterProvider(sid);
     }
   }
 
@@ -274,6 +299,7 @@ final class NvDirectOsModules {
 
   void _teardownRegistrations() {
     _registered = false;
+    _unregisterDefaultProviders();
     flutterSystemEnv?.stopObserving();
     flutterLinking?.stopListening();
     if (nativeOsModules case final native?) {

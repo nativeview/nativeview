@@ -49,8 +49,8 @@ struct SystemEnvSwiftExample {
         let locale = try systemEnv.getLocale()
 
         let stream = systemEnv.themeChanged
-        let listener = Task<RawColorScheme?, Never> {
-            for await event in stream {
+        let listener = Task<RawColorScheme?, Error> {
+            for try await event in stream {
                 return event.snapshot.colorScheme
             }
             return nil
@@ -59,7 +59,7 @@ struct SystemEnvSwiftExample {
 
         precondition(!locale.language.isEmpty, "expected OS locale")
         try transport.pushTheme(RawThemeSnapshot(colorScheme: .dark, contrast: .high, fontScaleX1000: 1200, scaleFactorX100: 200))
-        let received = await listener.value
+        let received = try await listener.value
         precondition(received == .dark, "expected dark theme event")
         print("Swift SystemEnvClient example passed: osTheme=\(theme.colorScheme), locale=\(locale.tag)")
     }

@@ -171,25 +171,25 @@ final class SystemEnvClientTests: XCTestCase {
         XCTAssertTrue(locale0.uses24hClock)
 
         // Two independent theme subscribers + one locale subscriber.
-        let taskA = Task<[RawColorScheme], Never> {
+        let taskA = Task<[RawColorScheme], Error> {
             var got: [RawColorScheme] = []
-            for await ev in client.themeChanged {
+            for try await ev in client.themeChanged {
                 got.append(ev.snapshot.colorScheme)
                 if got.count == 1 { break } // Early break drops the stream and unsubscribes A while B continues.
             }
             return got
         }
-        let taskB = Task<[RawColorScheme], Never> {
+        let taskB = Task<[RawColorScheme], Error> {
             var got: [RawColorScheme] = []
-            for await ev in client.themeChanged {
+            for try await ev in client.themeChanged {
                 got.append(ev.snapshot.colorScheme)
                 if got.count == 2 { break }
             }
             return got
         }
-        let taskLoc = Task<[String], Never> {
+        let taskLoc = Task<[String], Error> {
             var got: [String] = []
-            for await ev in client.localeChanged {
+            for try await ev in client.localeChanged {
                 got.append(ev.locale.tag)
                 if got.count == 1 { break }
             }
@@ -208,9 +208,9 @@ final class SystemEnvClientTests: XCTestCase {
         try transport.emitLocale(LocaleSnapshot(tag: "ar-EG", language: "ar", region: "EG", textDirection: .rtl, uses24hClock: true, timezone: "Africa/Cairo"))
         try transport.emitTheme(RawThemeSnapshot(colorScheme: .light, accentRgba: 0x4455_66FF, fontScaleX1000: 1200, scaleFactorX100: 200))
 
-        let gotA = await taskA.value
-        let gotB = await taskB.value
-        let gotLoc = await taskLoc.value
+        let gotA = try await taskA.value
+        let gotB = try await taskB.value
+        let gotLoc = try await taskLoc.value
 
         XCTAssertEqual(gotA, [.dark])
         XCTAssertEqual(gotB, [.dark, .light])
@@ -247,7 +247,7 @@ final class SystemEnvClientTests: XCTestCase {
         let stream = client2.themeChanged
         XCTAssertEqual(transport2.activeSubscribers, 1)
         let idleTask = Task {
-            for await _ in stream {}
+            for try await _ in stream {}
         }
         try await Task.sleep(nanoseconds: 10_000_000)
         idleTask.cancel()
@@ -369,25 +369,25 @@ final class SystemEnvClientTests: XCTestCase {
         let stream2 = client.themeChanged
         let locStream = client.localeChanged
 
-        let t1 = Task<[RawThemeSnapshot], Never> {
+        let t1 = Task<[RawThemeSnapshot], Error> {
             var out: [RawThemeSnapshot] = []
-            for await ev in stream1 {
+            for try await ev in stream1 {
                 out.append(ev.snapshot)
                 if out.count == 2 { break }
             }
             return out
         }
-        let t2 = Task<[RawThemeSnapshot], Never> {
+        let t2 = Task<[RawThemeSnapshot], Error> {
             var out: [RawThemeSnapshot] = []
-            for await ev in stream2 {
+            for try await ev in stream2 {
                 out.append(ev.snapshot)
                 if out.count == 2 { break }
             }
             return out
         }
-        let tLoc = Task<[LocaleSnapshot], Never> {
+        let tLoc = Task<[LocaleSnapshot], Error> {
             var out: [LocaleSnapshot] = []
-            for await ev in locStream {
+            for try await ev in locStream {
                 out.append(ev.locale)
                 if out.count == 1 { break }
             }
@@ -419,9 +419,9 @@ final class SystemEnvClientTests: XCTestCase {
         }
         XCTAssertEqual(pushRc, 0)
 
-        let r1 = await t1.value
-        let r2 = await t2.value
-        let rLoc = await tLoc.value
+        let r1 = try await t1.value
+        let r2 = try await t2.value
+        let rLoc = try await tLoc.value
 
         XCTAssertEqual(r1.map(\.accentRgba), [0xAA11_22FF, 0x3366_99FF])
         XCTAssertEqual(r2.map(\.accentRgba), [0xAA11_22FF, 0x3366_99FF])
@@ -432,7 +432,7 @@ final class SystemEnvClientTests: XCTestCase {
         XCTAssertEqual(try hybridClient.getTheme().accentRgba, 0x2244_66FF)
         let hybridStream = hybridClient.themeChanged
         var hybridFirst: UInt32?
-        for await ev in hybridStream {
+        for try await ev in hybridStream {
             hybridFirst = ev.snapshot.accentRgba
             break
         }
@@ -445,7 +445,7 @@ final class SystemEnvClientTests: XCTestCase {
                     for _ in 0..<40 {
                         let s = client.themeChanged
                         let reader = Task {
-                            for await _ in s { break }
+                            for try await _ in s { break }
                         }
                         await Task.yield()
                         reader.cancel()

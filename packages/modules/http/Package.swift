@@ -19,7 +19,7 @@ let package = Package(
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewHttpDirect",
-            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT")]
+            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT"), .define("NV_MODULE_AUTOREGISTER")]
         ),
         .testTarget(
             name: "NativeViewHttpDirectTests",

@@ -69,12 +69,23 @@ function(nv_define_cxx_abi_target)
   endif()
 endfunction()
 
+function(_nv_attach_autoregister target name plat)
+  set(_sym "nv_${name}_${plat}_autoregister_anchor")
+  if(APPLE)
+    target_link_options(${target} INTERFACE "-Wl,-u,_${_sym}")
+  elseif(MSVC)
+    target_link_options(${target} INTERFACE "/INCLUDE:${_sym}")
+  else()
+    target_link_options(${target} INTERFACE "-Wl,-u,${_sym}")
+  endif()
+endfunction()
+
 # Declares a Direct-FFI OS module's header-only `cxx` ABI target plus its `EXCLUDE_FROM_ALL`
 # platform leaves (`windows/`, `linux/`, `gtk/`, `qt/`, `apple/`) from `packages/modules/<cap>/CMakeLists.txt`.
 function(nv_define_os_module)
   cmake_parse_arguments(
     ARG
-    ""
+    "AUTOREGISTER"
     "NAME;LINUX_GIO_DEFINE"
     "WIN_SOURCES;WIN_LIBS;LINUX_SOURCES;GTK_SOURCES;QT_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS;APPLE_WEAK_FRAMEWORKS;APPLE_WEAK_FRAMEWORKS_IOS;APPLE_WEAK_FRAMEWORKS_MACOS"
     ${ARGN}
@@ -111,6 +122,9 @@ function(nv_define_os_module)
       target_compile_definitions(${_t} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
       target_link_libraries(${_t} PRIVATE ${ARG_WIN_LIBS})
     endif()
+    if(ARG_AUTOREGISTER AND WIN32)
+      _nv_attach_autoregister(${_t} ${ARG_NAME} win)
+    endif()
   endif()
 
   # Linux OS leaf (`linux/`), shared across GTK4, Qt 6, and `libnv_os_modules` (zero UI toolkit dep).
@@ -137,6 +151,9 @@ function(nv_define_os_module)
           target_link_libraries(${_t} PRIVATE PkgConfig::${_gio_prefix})
         endif()
       endif()
+    endif()
+    if(ARG_AUTOREGISTER AND UNIX AND NOT APPLE)
+      _nv_attach_autoregister(${_t} ${ARG_NAME} linux)
     endif()
   endif()
 
@@ -207,6 +224,32 @@ function(nv_define_os_module)
       if(ARG_APPLE_WEAK_FRAMEWORKS_MACOS)
         _nv_link_weak_frameworks(${_t} PUBLIC ${ARG_APPLE_WEAK_FRAMEWORKS_MACOS})
       endif()
+    endif()
+    if(ARG_AUTOREGISTER)
+      _nv_attach_autoregister(${_t} ${ARG_NAME} apple)
+    endif()
+  endif()
+
+  # Canonical platform-agnostic alias `nv::<name>` resolving to the active OS leaf (or ABI-only).
+  if(NOT TARGET nv_${ARG_NAME})
+    set(_default_leaf "")
+    if(APPLE AND TARGET nv_${ARG_NAME}_apple)
+      set(_default_leaf nv::${ARG_NAME}_apple)
+    elseif(WIN32 AND TARGET nv_${ARG_NAME}_win)
+      set(_default_leaf nv::${ARG_NAME}_win)
+    elseif(UNIX AND NOT APPLE)
+      if(TARGET nv_${ARG_NAME}_linux)
+        set(_default_leaf nv::${ARG_NAME}_linux)
+      elseif(TARGET nv_${ARG_NAME}_gtk)
+        set(_default_leaf nv::${ARG_NAME}_gtk)
+      elseif(TARGET nv_${ARG_NAME}_qt)
+        set(_default_leaf nv::${ARG_NAME}_qt)
+      endif()
+    endif()
+    if(_default_leaf)
+      add_library(nv_${ARG_NAME} INTERFACE)
+      add_library(nv::${ARG_NAME} ALIAS nv_${ARG_NAME})
+      target_link_libraries(nv_${ARG_NAME} INTERFACE ${_default_leaf})
     endif()
   endif()
 endfunction()

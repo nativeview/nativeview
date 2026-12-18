@@ -1,5 +1,6 @@
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 
 #if canImport(Darwin)
 import Darwin
@@ -78,4 +79,19 @@ public final class StorageModule: @unchecked Sendable {
         let fn = unsafeBitCast(sym, to: UnregisterFn.self)
         fn()
     }
+}
+
+private let _nvRegisterStorageOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultModuleLoader(for: StorageDirectConstants.serviceId) {
+        _ = NvDefaultRuntimeTransport.ensureRustModuleLoaded(
+            libStem: "nativeview_storage",
+            envVar: "NV_STORAGE_LIB",
+            probeSymbol: "nv_mod_storage_unregister_runtime"
+        )
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureStorageRegistered() {
+    _ = _nvRegisterStorageOnce
 }

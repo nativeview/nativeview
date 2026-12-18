@@ -81,6 +81,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private boolean paired;
     private final Runnable scheduledTickTask = this::onScheduledTick;
     private final Runnable wakeFallbackTask = this::onWake;
+    private NvTransport defaultTransport;
 
     /** @throws IllegalStateException when the runtime cannot create the surface */
     public RuntimeSurface(int surfaceId, float width, float height, float scaleFactor, Executor ownerThread) {
@@ -100,6 +101,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         this.ownerThread = ownerThread;
         this.buffers = new SurfaceBuffers(surfaceId, frameScheduler);
         NativeRuntime.setWakeListener(handle, this::onWake);
+        this.defaultTransport = NvDefaultTransportFactory.create(handle, NativeRuntime.rawRuntimeHandle(handle));
+        NvServiceRegistry.setDefaultTransport(this.defaultTransport);
     }
 
     /** Replaces ({@code null} clears) the platform {@link FrameScheduler}, canceling any prior pending tick. */
@@ -595,6 +598,17 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         // or close, so no new callback can start once cleared here.
         buffers.cancelPendingTicks();
         buffers.reader().resetValidationCache();
+        final NvTransport tx = defaultTransport;
+        defaultTransport = null;
+        if (tx != null) {
+            NvServiceRegistry.clearDefaultTransportIf(tx);
+            if (tx instanceof AutoCloseable) {
+                try {
+                    ((AutoCloseable) tx).close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
         NativeRuntime.setWakeListener(h, null);
         NativeRuntime.setIntrinsicSizeInvalidatedListener(h, null);
         NativeRuntime.setHostCallbackBridge(h, null);

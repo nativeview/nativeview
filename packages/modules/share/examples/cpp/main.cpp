@@ -23,8 +23,7 @@ class ExampleShareProvider final : public nv::hybrid::ShareProvider {
 }  // namespace
 
 int main() {
-  nv::host::ServiceRegistry::register_provider(
-      nv::hybrid::ShareClient::kServiceId, std::make_shared<ExampleShareProvider>());
+  nv::hybrid::ShareClient::register_provider(std::make_shared<ExampleShareProvider>());
 
   // #region quickstart
   nv::hybrid::ShareClient share;

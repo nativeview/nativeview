@@ -112,6 +112,7 @@ pub(crate) fn emit_swift_unified_client(
     writeln!(out, "    private let _transport: _Transport");
     if !model.events.is_empty() {
         writeln!(out, "    private let _eventTransport: (any NvServiceTransport)?");
+        writeln!(out, "    private let _useRegistryEvents: Bool");
     }
     if needs_req_id {
         writeln!(out, "    private let _nextReqId = NvLockedState<UInt64>(1)");
@@ -121,22 +122,29 @@ pub(crate) fn emit_swift_unified_client(
     let default_sig = "public init()".to_owned();
     writeln!(out, "    /// Uses the app's registered provider or default runtime transport.");
     writeln!(out, "    {default_sig} {{");
+    writeln!(out, "#if NV_MODULE_AUTOREGISTER");
+    writeln!(out, "        _nvEnsure{pascal}Registered()");
+    writeln!(out, "#endif");
+    writeln!(out, "        NvServiceRegistry.shared.ensureModuleLoaded(for: {pascal}DirectConstants.serviceId)");
     writeln!(out, "        let _tx = NvServiceRegistry.shared.defaultTransport()");
     if model.has_in_process_host {
         writeln!(out, "        if let _p = NvServiceRegistry.shared.provider(for: {pascal}DirectConstants.serviceId, as: (any {provider}).self) {{");
         writeln!(out, "            self._transport = .inProcess(_p, NvSurfaceToken(surface_id: 0, reload_gen: 0))");
         if !model.events.is_empty() {
             writeln!(out, "            self._eventTransport = _tx");
+            writeln!(out, "            self._useRegistryEvents = true");
         }
         writeln!(out, "        }} else if let _tx {{");
         writeln!(out, "            self._transport = .router(_tx)");
         if !model.events.is_empty() {
             writeln!(out, "            self._eventTransport = _tx");
+            writeln!(out, "            self._useRegistryEvents = true");
         }
         writeln!(out, "        }} else {{");
         writeln!(out, "            self._transport = .unconfigured");
         if !model.events.is_empty() {
             writeln!(out, "            self._eventTransport = nil");
+            writeln!(out, "            self._useRegistryEvents = true");
         }
         writeln!(out, "        }}");
     } else {
@@ -144,11 +152,13 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "            self._transport = .router(_tx)");
         if !model.events.is_empty() {
             writeln!(out, "            self._eventTransport = _tx");
+            writeln!(out, "            self._useRegistryEvents = true");
         }
         writeln!(out, "        }} else {{");
         writeln!(out, "            self._transport = .unconfigured");
         if !model.events.is_empty() {
             writeln!(out, "            self._eventTransport = nil");
+            writeln!(out, "            self._useRegistryEvents = true");
         }
         writeln!(out, "        }}");
     }
@@ -178,6 +188,7 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "        self._transport = .inProcess(provider, surface)");
         if has_events {
             writeln!(out, "        self._eventTransport = events");
+            writeln!(out, "        self._useRegistryEvents = false");
         }
         writeln!(out, "    }}");
         writeln!(out);
@@ -201,6 +212,7 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "        self._transport = .directC(_direct)");
         if !model.events.is_empty() {
             writeln!(out, "        self._eventTransport = NvServiceRegistry.shared.defaultTransport()");
+            writeln!(out, "        self._useRegistryEvents = true");
         }
         writeln!(out, "    }}");
         writeln!(out);
@@ -225,6 +237,7 @@ pub(crate) fn emit_swift_unified_client(
     writeln!(out, "        self._transport = .router(transport)");
     if !model.events.is_empty() {
         writeln!(out, "        self._eventTransport = transport");
+        writeln!(out, "        self._useRegistryEvents = false");
     }
     writeln!(out, "    }}");
     writeln!(out);
@@ -466,8 +479,16 @@ fn emit_swift_client_method(
         );
     }
     emit_swift_reply_decode(out, "            ", cm, model, spec);
+    let pkg_name = if model.is_rust_impl {
+        format!("NativeView{pascal}Direct")
+    } else {
+        format!("NativeView{pascal}Apple")
+    };
     writeln!(out, "        case .unconfigured:");
-    writeln!(out, "            throw DirectError.status(ModStatus.unsupported.rawValue)");
+    writeln!(
+        out,
+        "            throw DirectError.unavailable(\"{pascal} is not available: add the {pkg_name} dependency or attach a Native View runtime.\")"
+    );
     writeln!(out, "        }}");
     writeln!(out, "    }}");
     writeln!(out);
@@ -569,7 +590,12 @@ fn emit_swift_client_event(
     let ev_prop = swift_ident(&ev.camel_name);
     let ev_struct = &ev.event_struct_name;
     let ev_const = format!("{pascal}DirectConstants.event{}", to_pascal_case(&ev.spec.name));
-    let sig = format!("public var {ev_prop}: AsyncStream<{ev_struct}>");
+    let sig = format!("public var {ev_prop}: AsyncThrowingStream<{ev_struct}, Error>");
+    let pkg_name = if model.is_rust_impl {
+        format!("NativeView{pascal}Direct")
+    } else {
+        format!("NativeView{pascal}Apple")
+    };
 
     write_sdk_triple_slash_doc(out, "    ", ev.spec.doc.as_deref(), "swift");
     writeln!(out, "    {sig} {{");
@@ -580,11 +606,17 @@ fn emit_swift_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
-    writeln!(out, "        guard let _router = _eventTransport else {{");
-    writeln!(out, "            return AsyncStream {{ $0.finish() }}");
+    writeln!(out, "        guard let _router = _eventTransport ?? (_useRegistryEvents ? NvServiceRegistry.shared.eventTransport(for: {pascal}DirectConstants.serviceId) : nil) else {{");
+    writeln!(out, "            let _msg: String");
+    writeln!(out, "            if case .unconfigured = _transport {{");
+    writeln!(out, "                _msg = \"{pascal} is not available: add the {pkg_name} dependency or attach a Native View runtime.\"");
+    writeln!(out, "            }} else {{");
+    writeln!(out, "                _msg = \"{pascal} events are not available: no event source or Native View runtime attached.\"");
+    writeln!(out, "            }}");
+    writeln!(out, "            return AsyncThrowingStream {{ $0.finish(throwing: DirectError.unavailable(_msg)) }}");
     writeln!(out, "        }}");
     writeln!(out, "        let _raw = _router.events(serviceId: {pascal}DirectConstants.serviceId)");
-    writeln!(out, "        return AsyncStream {{ _cont in");
+    writeln!(out, "        return AsyncThrowingStream {{ _cont in");
     writeln!(out, "            let _task = Task {{");
     writeln!(out, "                for await _item in _raw where _item.eventId == {ev_const} {{");
     emit_swift_event_decode(out, "                    ", ev);

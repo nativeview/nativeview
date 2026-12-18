@@ -177,7 +177,7 @@ class MockLinkingTransport final : public nv::host::ServiceTransport {
 void test_in_process_and_default_registry() {
   auto provider = std::make_shared<MemoryLinkingProvider>();
   provider->pending.push_back("nvdemo://launch/42");
-  nv::host::ServiceRegistry::register_provider(LinkingClient::kServiceId, provider);
+  LinkingClient::register_provider(provider);
 
   LinkingClient client;
   assert(client.can_open_url("https://nativeview.dev").value() == true);
@@ -210,12 +210,12 @@ void test_mock_transport_fanout_unsubscribe_buffering_and_malformed() {
   int wakes_b = 0;
   nv::host::EventSubscription sub_a;
   {
-    auto tmp_a = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++wakes_a; });
+    auto tmp_a = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++wakes_a; }).value();
     assert(tmp_a.active());
     sub_a = std::move(tmp_a);
     assert(!tmp_a.active() && sub_a.active());
 
-    auto sub_b = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++wakes_b; });
+    auto sub_b = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++wakes_b; }).value();
     assert(tx->subscriber_count() == 2u);
 
     tx->enqueue_and_wake("nvdemo://item/1");
@@ -249,7 +249,7 @@ void test_mock_transport_fanout_unsubscribe_buffering_and_malformed() {
       ++dropped;
     }
     ring.push_back(seq);
-  });
+  }).value();
   for (int i = 0; i < 5; ++i) tx->emit_raw(NV_MOD_LINKING_EVENT_URL_RECEIVED, {});
   assert(dropped == 3u && ring.size() == 2u && ring[0] == 4 && ring[1] == 5);
   sub_ring.reset();
@@ -260,7 +260,7 @@ void test_mock_transport_fanout_unsubscribe_buffering_and_malformed() {
   sub_self = client.on_url_received([&](const LinkingUrlReceivedEvent&) {
     ++self_hits;
     sub_self.reset();
-  });
+  }).value();
   tx->emit_raw(NV_MOD_LINKING_EVENT_URL_RECEIVED, {});
   tx->emit_raw(NV_MOD_LINKING_EVENT_URL_RECEIVED, {});
   assert(self_hits == 1 && tx->subscriber_count() == 0u);
@@ -317,8 +317,8 @@ void test_live_runtime_router_transport_and_stress() {
   assert(direct_sink.emit_fn != nullptr);
 
   int s1 = 0, s2 = 0;
-  auto sub1 = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++s1; });
-  auto sub2 = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++s2; });
+  auto sub1 = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++s1; }).value();
+  auto sub2 = client.on_url_received([&](const LinkingUrlReceivedEvent&) { ++s2; }).value();
 
   assert(LinkingHostRegistration::pushUrlReceived(direct_sink, {0u, 0u}) >= 0);
   assert(session->push_host_event(LinkingClient::kServiceId, NV_MOD_LINKING_EVENT_URL_RECEIVED, {}) == NV_RUNTIME_OK);
@@ -339,7 +339,7 @@ void test_live_runtime_router_transport_and_stress() {
         for (int i = 0; i < 80; ++i) {
           auto s = client.on_url_received([&](const LinkingUrlReceivedEvent&) {
             delivered.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }
@@ -357,7 +357,7 @@ void test_live_runtime_router_transport_and_stress() {
   }
 
   // Lifetime safety: destroy transport before active subscription.
-  auto dangling_sub = client.on_url_received([](const LinkingUrlReceivedEvent&) {});
+  auto dangling_sub = client.on_url_received([](const LinkingUrlReceivedEvent&) {}).value();
   tx.reset();
   dangling_sub.reset();
   (void)session->clear_host_callbacks();

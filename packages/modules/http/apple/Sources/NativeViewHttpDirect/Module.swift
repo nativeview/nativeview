@@ -1,5 +1,6 @@
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 
 #if canImport(Darwin)
 import Darwin
@@ -55,4 +56,19 @@ public final class HttpModule: @unchecked Sendable {
         let fn = unsafeBitCast(sym, to: UnregisterFn.self)
         fn()
     }
+}
+
+private let _nvRegisterHttpOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultModuleLoader(for: HttpDirectConstants.serviceId) {
+        _ = NvDefaultRuntimeTransport.ensureRustModuleLoaded(
+            libStem: "nativeview_http",
+            envVar: "NV_HTTP_LIB",
+            probeSymbol: "nv_mod_http_unregister_runtime"
+        )
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureHttpRegistered() {
+    _ = _nvRegisterHttpOnce
 }

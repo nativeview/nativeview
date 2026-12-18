@@ -39,7 +39,8 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewClipboardApple"
+            path: "apple/Sources/NativeViewClipboardApple",
+            swiftSettings: [.define("NV_MODULE_AUTOREGISTER")]
         ),
         .testTarget(
             name: "NativeViewClipboardAppleTests",

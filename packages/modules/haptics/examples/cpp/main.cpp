@@ -31,7 +31,7 @@ class ExampleHapticsProvider final : public nv::hybrid::HapticsProvider {
 
 int main() {
   auto provider = std::make_shared<ExampleHapticsProvider>();
-  nv::host::ServiceRegistry::register_provider(nv::hybrid::HapticsClient::kServiceId, provider);
+  nv::hybrid::HapticsClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::HapticsClient haptics;

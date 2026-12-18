@@ -132,7 +132,7 @@ final class CameraClientTests: XCTestCase {
         XCTAssertEqual(photo.filePath, "/tmp/stub_photo.jpg")
 
         var seenState: CameraSessionState?
-        for await ev in client.sessionStateChanged {
+        for try await ev in client.sessionStateChanged {
             seenState = ev.state
             break
         }

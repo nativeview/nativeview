@@ -116,7 +116,7 @@ class MockShareTransport final : public nv::host::ServiceTransport {
 
 void test_in_process_and_cancel() {
   auto provider = std::make_shared<MemoryShareProvider>();
-  nv::host::ServiceRegistry::register_provider(ShareClient::kServiceId, provider);
+  ShareClient::register_provider(provider);
 
   ShareClient client;
   assert(client.can_share().value() == true);

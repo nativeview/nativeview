@@ -38,7 +38,7 @@ class ExampleLinkingProvider final : public nv::hybrid::LinkingProvider {
 
 int main() {
   auto provider = std::make_shared<ExampleLinkingProvider>();
-  nv::host::ServiceRegistry::register_provider(nv::hybrid::LinkingClient::kServiceId, provider);
+  nv::hybrid::LinkingClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::LinkingClient linking;

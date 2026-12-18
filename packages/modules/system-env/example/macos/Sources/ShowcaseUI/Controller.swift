@@ -225,14 +225,18 @@ public final class SystemEnvShowcaseController: ObservableObject {
         let themeStream = client.themeChanged
         let localeStream = client.localeChanged
         streamTasks.append(Task { [weak self] in
-            for await _ in themeStream {
-                self?.clientStreamThemeCount += 1
-            }
+            do {
+                for try await _ in themeStream {
+                    self?.clientStreamThemeCount += 1
+                }
+            } catch {}
         })
         streamTasks.append(Task { [weak self] in
-            for await _ in localeStream {
-                self?.clientStreamLocaleCount += 1
-            }
+            do {
+                for try await _ in localeStream {
+                    self?.clientStreamLocaleCount += 1
+                }
+            } catch {}
         })
 
         queryLiveHostOnly()

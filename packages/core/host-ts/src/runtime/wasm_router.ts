@@ -8,7 +8,11 @@
  */
 import { DirectError, ModStatus } from './direct_hybrid.ts';
 import type { DirectCallOptions } from './direct_wasm.ts';
-import { type NvRawHostEvent, type NvServiceTransport } from './service_transport.ts';
+import {
+  NvServiceRegistry,
+  type NvRawHostEvent,
+  type NvServiceTransport,
+} from './service_transport.ts';
 
 /** Raw wire-frame handler registered by a loaded per-module `.wasm` (or JS adapter). */
 export interface WasmServiceHandler {
@@ -133,4 +137,20 @@ export class WasmServiceRouter implements NvServiceTransport {
       h.dispose?.();
     }
   }
+}
+
+let _defaultWasmRouter: WasmServiceRouter | null = null;
+
+/**
+ * Returns the shared default `WasmServiceRouter` and ensures it is installed on
+ * `NvServiceRegistry.defaultTransport()` when no other default transport is active.
+ */
+export function getDefaultWasmRouter(): WasmServiceRouter {
+  if (!_defaultWasmRouter) {
+    _defaultWasmRouter = new WasmServiceRouter();
+  }
+  if (!NvServiceRegistry.defaultTransport()) {
+    NvServiceRegistry.setDefaultTransport(_defaultWasmRouter);
+  }
+  return _defaultWasmRouter;
 }

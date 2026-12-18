@@ -353,3 +353,14 @@ public final class AppleClipboardHost: NvInlineClipboardHost, Sendable {
         if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
     }
 }
+
+private let _nvRegisterClipboardOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: ClipboardDirectConstants.serviceId) {
+        AppleClipboardHost()
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureClipboardRegistered() {
+    _ = _nvRegisterClipboardOnce
+}

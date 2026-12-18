@@ -156,16 +156,20 @@ fn clipboard_emits_unified_client_and_generated_api_for_all_five_languages() {
             }
             HybridTarget::Dart => {
                 assert!(combined_src.contains("abstract class ClipboardProvider"));
-                assert!(combined_src.contains("factory ClipboardClient() =>"));
+                assert!(combined_src.contains("factory ClipboardClient() {"));
+                assert!(combined_src.contains("NvServiceRegistry.ensureModuleLoaded("));
                 assert!(combined_src.contains("static const int methodReadText ="));
                 assert!(combined_src.contains("const RichClipboardPayload({this.plainText, this.html, this.rtf, });"));
                 assert!(combined_src.contains("nvDecodeOptRawStr(_reply)"));
+                assert!(combined_src.contains("ModStatus.unsupported.code"));
             }
             HybridTarget::Cpp => {
                 assert!(combined_src.contains("class ClipboardProvider"));
-                assert!(combined_src.contains("ClipboardClient() noexcept :"));
+                assert!(combined_src.contains("ClipboardClient() noexcept {"));
+                assert!(combined_src.contains("ServiceRegistry::ensure_module_loaded(kServiceId)"));
                 assert!(combined_src.contains("write_text(std::string_view text) const"));
                 assert!(combined_src.contains("nv::host::decode_opt_raw_str(_reply, _s)"));
+                assert!(combined_src.contains("NV_MOD_UNSUPPORTED"));
                 assert!(!combined_src.contains("`InvalidArg`"));
             }
             HybridTarget::TypeScript => {
@@ -243,7 +247,7 @@ fn rust_impl_direct_module_emits_unified_client_with_events_and_no_legacy_ts_was
                 assert!(!combined.contains("direct_->beatAsync(1u,"), "C++ impl=rust async must not hardcode requestId=1");
             }
             HybridTarget::Swift => {
-                assert!(combined.contains("public var tick: AsyncStream<PulseOnTickEvent>"));
+                assert!(combined.contains("public var tick: AsyncThrowingStream<PulseOnTickEvent, Error>"));
                 assert!(combined.contains("_direct.beatAsyncCancel(requestId: _reqId)"));
                 assert!(!combined.contains("requestId: 1"), "Swift impl=rust async must not hardcode requestId=1");
             }

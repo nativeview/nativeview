@@ -189,17 +189,17 @@ void test_transport_events_raii_multi_subscriber_and_buffering() {
   {
     auto tmp_a = client.on_theme_changed([&](const SystemEnvThemeChangedEvent& ev) {
       seen_a.push_back(ev.snapshot.colorScheme);
-    });
+    }).value();
     assert(tmp_a.active());
     sub_a = std::move(tmp_a);
     assert(!tmp_a.active() && sub_a.active());
 
     auto sub_b = client.on_theme_changed([&](const SystemEnvThemeChangedEvent& ev) {
       seen_b.push_back(ev.snapshot.colorScheme);
-    });
+    }).value();
     auto sub_loc = client.on_locale_changed([&](const SystemEnvLocaleChangedEvent& ev) {
       seen_locales.push_back(ev.locale.tag);
-    });
+    }).value();
     assert(tx->subscriber_count() == 3u);
 
     tx->emit_theme(make_theme(RawColorScheme::Dark));
@@ -234,7 +234,7 @@ void test_transport_events_raii_multi_subscriber_and_buffering() {
       ++dropped;
     }
     ring.push_back(ev.snapshot.fontScaleX1000);
-  });
+  }).value();
   for (uint16_t i = 1u; i <= 5u; ++i) {
     tx->emit_theme(make_theme(RawColorScheme::Dark, RawContrastLevel::Standard, 0x007AFFFFu,
                               static_cast<uint16_t>(1000u + i * 100u)));
@@ -249,7 +249,7 @@ void test_transport_events_raii_multi_subscriber_and_buffering() {
   sub_self = client.on_theme_changed([&](const SystemEnvThemeChangedEvent&) {
     ++self_hits;
     sub_self.reset();
-  });
+  }).value();
   tx->emit_theme(make_theme(RawColorScheme::Dark));
   tx->emit_theme(make_theme(RawColorScheme::Light));
   assert(self_hits == 1);
@@ -329,18 +329,18 @@ void test_live_runtime_router_transport() {
 
   auto sub1 = client.on_theme_changed([&](const SystemEnvThemeChangedEvent& ev) {
     sub1_themes.push_back(ev.snapshot);
-  });
+  }).value();
   assert(sub1_themes.size() == 1u && sub1_themes[0].accentRgba == 0x445566FFu);
 
   // Second subscriber on the same `RuntimeRouterTransport` receives cached retained replay too!
   auto sub2 = client.on_theme_changed([&](const SystemEnvThemeChangedEvent& ev) {
     sub2_themes.push_back(ev.snapshot);
-  });
+  }).value();
   assert(sub2_themes.size() == 1u && sub2_themes[0].accentRgba == 0x445566FFu);
 
   auto sub_loc = client.on_locale_changed([&](const SystemEnvLocaleChangedEvent& ev) {
     sub1_locales.push_back(ev.locale);
-  });
+  }).value();
 
   // 3. Push live events through BOTH `DirectEventHub` AND `RuntimeSession::push_host_event`.
   const auto next_theme = make_theme(RawColorScheme::Light, RawContrastLevel::High, 0xAABBCCFFu, 1500u, 300u);
@@ -371,7 +371,7 @@ void test_live_runtime_router_transport() {
   int hybrid_ev_count = 0;
   auto hybrid_sub = hybrid_client.on_theme_changed([&](const SystemEnvThemeChangedEvent&) {
     ++hybrid_ev_count;
-  });
+  }).value();
   assert(hybrid_ev_count >= 1);  // retained replay through transport
   hybrid_sub.reset();
 
@@ -383,7 +383,7 @@ void test_live_runtime_router_transport() {
   reentrant_sub = client.on_theme_changed([&](const SystemEnvThemeChangedEvent&) {
     ++reentrant_hits;
     reentrant_sub.reset();
-  });
+  }).value();
   assert(reentrant_hits == 1);
 
   // 7. Concurrent subscribe/unsubscribe + emit stress loop on live RuntimeRouterTransport (ASan/TSan).
@@ -396,7 +396,7 @@ void test_live_runtime_router_transport() {
         for (int i = 0; i < 80; ++i) {
           auto s = client.on_theme_changed([&](const SystemEnvThemeChangedEvent&) {
             delivered.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }
@@ -418,7 +418,7 @@ void test_live_runtime_router_transport() {
 
   // 8. Lifetime safety: destroy `RuntimeRouterTransport` BEFORE an active subscription is destroyed
   //    (verifies weak_ptr guard — must not UAF under ASan/UBSan!).
-  auto dangling_sub = client.on_theme_changed([](const SystemEnvThemeChangedEvent&) {});
+  auto dangling_sub = client.on_theme_changed([](const SystemEnvThemeChangedEvent&) {}).value();
   transport.reset();
   dangling_sub.reset();
   (void)session->clear_host_callbacks();

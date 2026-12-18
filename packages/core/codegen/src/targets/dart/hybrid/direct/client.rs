@@ -4,7 +4,7 @@
 //! `<stem>_hybrid_types.generated.dart`, with an optional native `<Pascal>Provider.toClient()`
 //! adapter emitted in `<stem>_hybrid.generated.dart`.
 
-use crate::naming::{dart_ident, to_camel_case, to_pascal_case};
+use crate::naming::{dart_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_sdk_triple_slash_doc};
 use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::{
@@ -131,6 +131,9 @@ pub(crate) fn emit_dart_unified_client(
         writeln!(out, "  final {pascal}DirectClient? _directFfi;");
     }
     writeln!(out, "  final NvServiceTransport? _transport;");
+    if !model.events.is_empty() {
+        writeln!(out, "  final bool _useRegistryEvents;");
+    }
     writeln!(out);
 
     let mut ctor_params = Vec::new();
@@ -141,29 +144,45 @@ pub(crate) fn emit_dart_unified_client(
         ctor_params.push("this._directFfi");
     }
     ctor_params.push("this._transport");
+    if !model.events.is_empty() {
+        ctor_params.push("this._useRegistryEvents");
+    }
     writeln!(out, "  {client}._({});", ctor_params.join(", "));
     writeln!(out);
 
     let default_sig = format!("factory {client}()");
+    let reg_ev_true = if model.events.is_empty() { "" } else { ", true" };
+    let reg_ev_false = if model.events.is_empty() { "" } else { ", false" };
+    let snake = to_snake_case(&model.module.name);
+    let upper = snake.to_ascii_uppercase();
     writeln!(out, "  /// Uses the app's registered provider or default runtime transport.");
+    writeln!(out, "  {default_sig} {{");
+    writeln!(out, "    NvServiceRegistry.ensureModuleLoaded({pascal}DirectConstants.serviceId);");
+    if model.is_rust_impl {
+        writeln!(
+            out,
+            "    NvDefaultRuntimeTransport.ensureRustModuleLoaded(libStem: 'nativeview_{snake}', envVar: 'NV_{upper}_LIB', probeSymbol: 'nv_mod_{snake}_unregister_runtime');"
+        );
+    }
     match (model.has_in_process_host, model.is_rust_impl) {
         (true, true) => writeln!(
             out,
-            "  {default_sig} => {client}._(NvServiceRegistry.provider<{in_proc}>({pascal}DirectConstants.serviceId), null, NvServiceRegistry.defaultTransport);"
+            "    return {client}._(NvServiceRegistry.provider<{in_proc}>({pascal}DirectConstants.serviceId), null, NvServiceRegistry.defaultTransport{reg_ev_true});"
         ),
         (true, false) => writeln!(
             out,
-            "  {default_sig} => {client}._(NvServiceRegistry.provider<{in_proc}>({pascal}DirectConstants.serviceId), NvServiceRegistry.defaultTransport);"
+            "    return {client}._(NvServiceRegistry.provider<{in_proc}>({pascal}DirectConstants.serviceId), NvServiceRegistry.defaultTransport{reg_ev_true});"
         ),
         (false, true) => writeln!(
             out,
-            "  {default_sig} => {client}._(null, NvServiceRegistry.defaultTransport);"
+            "    return {client}._(null, NvServiceRegistry.defaultTransport{reg_ev_true});"
         ),
         (false, false) => writeln!(
             out,
-            "  {default_sig} => {client}._(NvServiceRegistry.defaultTransport);"
+            "    return {client}._(NvServiceRegistry.defaultTransport{reg_ev_true});"
         ),
     }
+    writeln!(out, "  }}");
     writeln!(out);
     api.push_member(
         client,
@@ -181,7 +200,7 @@ pub(crate) fn emit_dart_unified_client(
         };
         let ev_arg = if model.events.is_empty() { "null" } else { "events" };
         writeln!(out, "  /// Uses an explicit in-process provider (tests and custom setups).");
-        writeln!(out, "  {sig} => {client}._(provider, {ev_arg});");
+        writeln!(out, "  {sig} => {client}._(provider, {ev_arg}{reg_ev_false});");
         writeln!(out);
         api.push_member(
             client,
@@ -195,7 +214,7 @@ pub(crate) fn emit_dart_unified_client(
     if model.is_rust_impl {
         let resolve_sig = format!("factory {client}.resolve(ffi.DynamicLibrary library)");
         writeln!(out, "  /// Loads the bundled module from a dynamic library.");
-        writeln!(out, "  {resolve_sig} => {client}._({pascal}DirectClient.resolve(library), NvServiceRegistry.defaultTransport);");
+        writeln!(out, "  {resolve_sig} => {client}._({pascal}DirectClient.resolve(library), NvServiceRegistry.defaultTransport{reg_ev_true});");
         writeln!(out);
         api.push_member(
             client,
@@ -207,7 +226,7 @@ pub(crate) fn emit_dart_unified_client(
 
         let sig = format!("factory {client}.direct({pascal}DirectClient directClient)");
         writeln!(out, "  /// Wraps an existing module connection.");
-        writeln!(out, "  {sig} => {client}._(directClient, NvServiceRegistry.defaultTransport);");
+        writeln!(out, "  {sig} => {client}._(directClient, NvServiceRegistry.defaultTransport{reg_ev_true});");
         writeln!(out);
         api.push_member(
             client,
@@ -235,9 +254,9 @@ pub(crate) fn emit_dart_unified_client(
     let transport_sig = format!("factory {client}.transport(NvServiceTransport transport)");
     writeln!(out, "  /// Calls through the Native View runtime.");
     if model.has_in_process_host || model.is_rust_impl {
-        writeln!(out, "  {transport_sig} => {client}._(null, transport);");
+        writeln!(out, "  {transport_sig} => {client}._(null, transport{reg_ev_false});");
     } else {
-        writeln!(out, "  {transport_sig} => {client}._(transport);");
+        writeln!(out, "  {transport_sig} => {client}._(transport{reg_ev_false});");
     }
     writeln!(out);
     api.push_member(
@@ -475,10 +494,11 @@ fn emit_dart_client_method(
         writeln!(out, "    }}");
     }
 
+    let snake = to_snake_case(&model.module.name);
     writeln!(out, "    final _t = _transport;");
     writeln!(
         out,
-        "    if (_t == null) throw DirectException(ModStatus.nullHandle.code, '{client} has no transport');"
+        "    if (_t == null) throw DirectException(ModStatus.unsupported.code, '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.');"
     );
     writeln!(
         out,
@@ -621,8 +641,22 @@ fn emit_dart_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
-    writeln!(out, "    final _t = _transport;");
-    writeln!(out, "    if (_t == null) return const Stream<{ev_struct}>.empty();");
+    let snake = to_snake_case(&model.module.name);
+    writeln!(
+        out,
+        "    final _t = _transport ?? (_useRegistryEvents ? NvServiceRegistry.eventTransport({pascal}DirectConstants.serviceId) : null);"
+    );
+    if model.has_in_process_host {
+        writeln!(
+            out,
+            "    if (_t == null) return Stream<{ev_struct}>.error(DirectException(ModStatus.unsupported.code, _inProcess != null ? '{pascal} events are not available: no event source or Native View runtime attached.' : '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.'));"
+        );
+    } else {
+        writeln!(
+            out,
+            "    if (_t == null) return Stream<{ev_struct}>.error(DirectException(ModStatus.unsupported.code, '{pascal} is not available: add the nativeview_{snake}_flutter (or nativeview_{snake}_dart) dependency or attach a Native View runtime.'));"
+        );
+    }
     writeln!(
         out,
         "    return _t.events({pascal}DirectConstants.serviceId).where((_e) => _e.eventId == {pascal}DirectConstants.event{}).expand((_e) {{",

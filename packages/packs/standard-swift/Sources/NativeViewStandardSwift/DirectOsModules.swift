@@ -76,10 +76,34 @@ public final class NvDirectOsModules: @unchecked Sendable {
         if let err = codes.first(where: { $0 < 0 }) { unregisterAll(); return err }
         linking.setEventSink(eventSink)
         systemEnv.startObserving(sink: eventSink)
+        registerDefaultProviders()
         return ModStatus.ok.rawValue
     }
 
+    private func registerDefaultProviders() {
+        let reg = NvServiceRegistry.shared
+        reg.registerProvider(clipboard, for: ClipboardDirectConstants.serviceId)
+        reg.registerProvider(filesystem, for: FilesystemDirectConstants.serviceId)
+        reg.registerProvider(secureStore, for: SecureStoreDirectConstants.serviceId)
+        reg.registerProvider(linking, for: LinkingDirectConstants.serviceId)
+        reg.registerProvider(systemEnv, for: SystemEnvDirectConstants.serviceId)
+        reg.registerProvider(haptics, for: HapticsDirectConstants.serviceId)
+        reg.registerProvider(notifications, for: NotificationsDirectConstants.serviceId)
+        reg.registerProvider(desktopMenu, for: DesktopMenuDirectConstants.serviceId)
+        reg.registerProvider(appScene, for: AppSceneDirectConstants.serviceId)
+    }
+
     public func unregisterAll() {
+        let reg = NvServiceRegistry.shared
+        for sid in [
+            ClipboardDirectConstants.serviceId, FilesystemDirectConstants.serviceId,
+            SecureStoreDirectConstants.serviceId, LinkingDirectConstants.serviceId,
+            SystemEnvDirectConstants.serviceId, HapticsDirectConstants.serviceId,
+            NotificationsDirectConstants.serviceId, DesktopMenuDirectConstants.serviceId,
+            AppSceneDirectConstants.serviceId,
+        ] {
+            reg.unregisterProvider(for: sid)
+        }
         let nullSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
         systemEnv.stopObserving(); linking.setEventSink(nullSink); notifications.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
         appScene.setEventSink(nullSink); camera.setEventSink(nullSink)

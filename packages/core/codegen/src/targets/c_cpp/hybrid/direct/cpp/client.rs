@@ -116,18 +116,32 @@ pub(crate) fn emit_cpp_unified_client(
 
     let default_sig = format!("{client}() noexcept");
     writeln!(out, "  /// Uses the app's registered provider or default runtime transport.");
+    writeln!(out, "  {default_sig} {{");
+    writeln!(out, "    try {{");
+    writeln!(out, "      nv::host::ServiceRegistry::ensure_module_loaded(kServiceId);");
     if model.has_in_process_host {
-        writeln!(
-            out,
-            "  {default_sig} : host_(nv::host::ServiceRegistry::provider<{provider}>(kServiceId)), transport_(nv::host::ServiceRegistry::default_transport()) {{}}"
-        );
-    } else {
-        writeln!(
-            out,
-            "  {default_sig} : transport_(nv::host::ServiceRegistry::default_transport()) {{}}"
-        );
+        writeln!(out, "      host_ = nv::host::ServiceRegistry::provider<{provider}>(kServiceId);");
     }
+    writeln!(out, "      transport_ = nv::host::ServiceRegistry::default_transport();");
+    if model.is_rust_impl {
+        writeln!(out, "      if (!transport_) transport_ = nv::host::ServiceRegistry::ensure_linked_runtime_transport();");
+    }
+    writeln!(out, "    }} catch (...) {{}}");
+    if !model.events.is_empty() {
+        writeln!(out, "    use_registry_events_ = true;");
+    }
+    writeln!(out, "  }}");
     writeln!(out);
+    if model.has_in_process_host {
+        writeln!(out, "  /// Type-safe registration of an in-process `{provider}` for default `{client}{{}}`.");
+        writeln!(out, "  static void register_provider(std::shared_ptr<{provider}> provider) {{");
+        writeln!(out, "    nv::host::ServiceRegistry::register_provider<{provider}>(kServiceId, std::move(provider));");
+        writeln!(out, "  }}");
+        writeln!(out, "  static void unregister_provider() {{");
+        writeln!(out, "    nv::host::ServiceRegistry::unregister_provider(kServiceId);");
+        writeln!(out, "  }}");
+        writeln!(out);
+    }
     api.push_member(
         client,
         client,
@@ -271,6 +285,9 @@ pub(crate) fn emit_cpp_unified_client(
         writeln!(out, "  }}");
     }
     writeln!(out, "  std::shared_ptr<nv::host::ServiceTransport> transport_;");
+    if !model.events.is_empty() {
+        writeln!(out, "  bool use_registry_events_ = false;");
+    }
     writeln!(out, "}};");
     writeln!(out);
 }
@@ -396,12 +413,14 @@ fn emit_cpp_client_method(
     }
 
     // 3. Transport branch
+    let pascal = &model.pascal;
+    let snake = to_snake_case(&model.module.name);
     writeln!(out, "    if (!transport_) {{");
     if cm.is_async {
-        writeln!(out, "      if (on_done) on_done(nv::host::Unexpected<DirectError>(DirectError(NV_MOD_NULL_HANDLE, \"{client} has no transport\")));");
+        writeln!(out, "      if (on_done) on_done(nv::host::Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, \"{pascal} is not available: link the nv::{snake} target or attach a Native View runtime.\")));");
         writeln!(out, "      return {{}};");
     } else {
-        writeln!(out, "      return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_NULL_HANDLE, \"{client} has no transport\"));");
+        writeln!(out, "      return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, \"{pascal} is not available: link the nv::{snake} target or attach a Native View runtime.\"));");
     }
     writeln!(out, "    }}");
     writeln!(
@@ -582,12 +601,14 @@ fn emit_cpp_client_event(
     model: &DirectClientModel<'_>,
     ev: &DirectClientEvent<'_>,
 ) {
+    let pascal = &model.pascal;
+    let snake = to_snake_case(&model.module.name);
     let client = &model.client_name;
     let fn_name = format!("on_{}", ev.snake_name);
     let ev_struct = &ev.event_struct_name;
     let ev_const = mod_event_id_const(&model.module.name, &ev.spec.name);
     let sig = format!(
-        "[[nodiscard]] nv::host::EventSubscription {fn_name}(std::function<void(const {ev_struct}&)> on_event) const"
+        "[[nodiscard]] nv::host::Expected<nv::host::EventSubscription, DirectError> {fn_name}(std::function<void(const {ev_struct}&)> on_event) const"
     );
 
     write_sdk_triple_slash_doc(out, "  ", ev.spec.doc.as_deref(), "cpp");
@@ -599,10 +620,17 @@ fn emit_cpp_client_event(
         sig,
         ev.spec.doc.as_deref(),
     );
-    writeln!(out, "    if (!transport_ || !on_event) return {{}};");
+    writeln!(out, "    if (!on_event) return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_INVALID_ARG, \"event callback must not be empty\"));");
+    writeln!(out, "    auto _tx = transport_ ? transport_ : (use_registry_events_ ? nv::host::ServiceRegistry::event_transport(kServiceId) : nullptr);");
+    writeln!(out, "    if (!_tx) {{");
+    if model.has_in_process_host {
+        writeln!(out, "      if (host_) return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, \"{pascal} events are not available: no event source or Native View runtime attached.\"));");
+    }
+    writeln!(out, "      return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, \"{pascal} is not available: link the nv::{snake} target or attach a Native View runtime.\"));");
+    writeln!(out, "    }}");
     writeln!(
         out,
-        "    return transport_->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, std::span<const uint8_t> _payload) {{"
+        "    return _tx->subscribe_events(kServiceId, [cb = std::move(on_event)](uint32_t _eid, uint32_t /*flags*/, std::span<const uint8_t> _payload) {{"
     );
     writeln!(out, "      if (_eid != {ev_const}) return;");
     match &ev.wire_shape {

@@ -75,6 +75,7 @@ int main() {
     auto sub = sys.on_theme_changed([&](const nv::hybrid::SystemEnvThemeChangedEvent& ev) {
       seen.push_back(ev.snapshot.colorScheme);
     });
+    assert(sub.has_value());
     transport->push_theme({nv::hybrid::RawColorScheme::Light, nv::hybrid::RawContrastLevel::High,
                            true, false, 0x007AFFFFu, 1250u, 200u});
   }

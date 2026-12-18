@@ -177,17 +177,17 @@ final class LinkingClientTests: XCTestCase {
         XCTAssertTrue(try client.canOpenUrl("https://nativeview.dev"))
         try client.openUrl("https://nativeview.dev")
 
-        let taskA = Task<Int, Never> {
+        let taskA = Task<Int, Error> {
             var count = 0
-            for await _ in client.urlReceived {
+            for try await _ in client.urlReceived {
                 count += 1
                 if count == 1 { break }
             }
             return count
         }
-        let taskB = Task<Int, Never> {
+        let taskB = Task<Int, Error> {
             var count = 0
-            for await _ in client.urlReceived {
+            for try await _ in client.urlReceived {
                 count += 1
                 if count == 2 { break }
             }
@@ -204,8 +204,8 @@ final class LinkingClientTests: XCTestCase {
         tx.enqueueAndWake("nvdemo://a")
         tx.enqueueAndWake("nvdemo://b")
 
-        let countA = await taskA.value
-        let countB = await taskB.value
+        let countA = try await taskA.value
+        let countB = try await taskB.value
         XCTAssertEqual(countA, 1)
         XCTAssertEqual(countB, 2)
         XCTAssertEqual(try client.takePendingUrl(), "nvdemo://a")
@@ -231,7 +231,7 @@ final class LinkingClientTests: XCTestCase {
         let client2 = LinkingClient(transport: tx2)
         let stream = client2.urlReceived
         XCTAssertEqual(tx2.activeSubscribers, 1)
-        let idle = Task { for await _ in stream {} }
+        let idle = Task { for try await _ in stream {} }
         try await Task.sleep(nanoseconds: 10_000_000)
         idle.cancel()
         _ = await idle.result
@@ -310,14 +310,14 @@ final class LinkingClientTests: XCTestCase {
 
         let s1 = client.urlReceived
         let s2 = client.urlReceived
-        let t1 = Task<Int, Never> {
+        let t1 = Task<Int, Error> {
             var n = 0
-            for await _ in s1 { n += 1; if n == 2 { break } }
+            for try await _ in s1 { n += 1; if n == 2 { break } }
             return n
         }
-        let t2 = Task<Int, Never> {
+        let t2 = Task<Int, Error> {
             var n = 0
-            for await _ in s2 { n += 1; if n == 2 { break } }
+            for try await _ in s2 { n += 1; if n == 2 { break } }
             return n
         }
 
@@ -331,8 +331,8 @@ final class LinkingClientTests: XCTestCase {
             0
         )
 
-        let r1 = await t1.value
-        let r2 = await t2.value
+        let r1 = try await t1.value
+        let r2 = try await t2.value
         XCTAssertEqual(r1, 2)
         XCTAssertEqual(r2, 2)
 
@@ -342,7 +342,7 @@ final class LinkingClientTests: XCTestCase {
                 group.addTask {
                     for _ in 0..<40 {
                         let s = client.urlReceived
-                        let reader = Task { for await _ in s { break } }
+                        let reader = Task { for try await _ in s { break } }
                         await Task.yield()
                         reader.cancel()
                         _ = await reader.result

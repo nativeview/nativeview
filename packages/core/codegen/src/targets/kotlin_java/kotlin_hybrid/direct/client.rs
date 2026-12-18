@@ -85,6 +85,9 @@ pub(crate) fn emit_kotlin_unified_client(
         writeln!(out, "    private val directClient: {pascal}DirectClient?,");
     }
     writeln!(out, "    private val transport: NvTransport?,");
+    if !model.events.is_empty() {
+        writeln!(out, "    private val useRegistryEvents: Boolean,");
+    }
     writeln!(out, "    @Suppress(\"UNUSED_PARAMETER\") _nvInternal: Boolean,");
     writeln!(out, ") : AutoCloseable {{");
     api.push(
@@ -103,23 +106,27 @@ pub(crate) fn emit_kotlin_unified_client(
     }
 
     let default_sig = "constructor()".to_owned();
+    let reg_ev_true = if model.events.is_empty() { "" } else { "true, " };
+    let reg_ev_false = if model.events.is_empty() { "" } else { "false, " };
+    let snake = to_snake_case(&model.module.name);
+    let upper = snake.to_ascii_uppercase();
     writeln!(out, "    /** Uses the app's registered provider or default runtime transport. */");
     match (model.has_in_process_host, model.is_rust_impl) {
         (true, true) => writeln!(
             out,
-            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java), 0L, null, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java) }}, 0L, null, io.github.nativeview.host.NvServiceRegistry.run {{ io.github.nativeview.host.NvDefaultTransportFactory.ensureRustModuleLoaded(\"nativeview_{snake}\", \"NV_{upper}_LIB\"); defaultTransport() }}, {reg_ev_true}true)"
         ),
         (true, false) => writeln!(
             out,
-            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java), 0L, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java) }}, 0L, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), {reg_ev_true}true)"
         ),
         (false, true) => writeln!(
             out,
-            "    {default_sig} : this(null, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+            "    {default_sig} : this(null, io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); io.github.nativeview.host.NvDefaultTransportFactory.ensureRustModuleLoaded(\"nativeview_{snake}\", \"NV_{upper}_LIB\"); defaultTransport() }}, {reg_ev_true}true)"
         ),
         (false, false) => writeln!(
             out,
-            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)"
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); defaultTransport() }}, {reg_ev_true}true)"
         ),
     }
     writeln!(out);
@@ -140,9 +147,9 @@ pub(crate) fn emit_kotlin_unified_client(
         writeln!(out, "    /** Uses an explicit in-process provider (tests and custom setups). */");
         let ev_arg = if model.events.is_empty() { "null" } else { "events" };
         if model.is_rust_impl {
-            writeln!(out, "    {sig} : this(provider, surfaceToken, null, {ev_arg}, true)");
+            writeln!(out, "    {sig} : this(provider, surfaceToken, null, {ev_arg}, {reg_ev_false}true)");
         } else {
-            writeln!(out, "    {sig} : this(provider, surfaceToken, {ev_arg}, true)");
+            writeln!(out, "    {sig} : this(provider, surfaceToken, {ev_arg}, {reg_ev_false}true)");
         }
         writeln!(out);
         api.push_member(
@@ -164,10 +171,10 @@ pub(crate) fn emit_kotlin_unified_client(
         "    /** Calls through an explicit transport. */"
     );
     match (model.has_in_process_host, model.is_rust_impl) {
-        (true, true) => writeln!(out, "    {transport_sig} : this(null, 0L, null, transport, true)"),
-        (true, false) => writeln!(out, "    {transport_sig} : this(null, 0L, transport, true)"),
-        (false, true) => writeln!(out, "    {transport_sig} : this(null, transport, true)"),
-        (false, false) => writeln!(out, "    {transport_sig} : this(transport, true)"),
+        (true, true) => writeln!(out, "    {transport_sig} : this(null, 0L, null, transport, {reg_ev_false}true)"),
+        (true, false) => writeln!(out, "    {transport_sig} : this(null, 0L, transport, {reg_ev_false}true)"),
+        (false, true) => writeln!(out, "    {transport_sig} : this(null, transport, {reg_ev_false}true)"),
+        (false, false) => writeln!(out, "    {transport_sig} : this(transport, {reg_ev_false}true)"),
     }
     writeln!(out);
     api.push_member(
@@ -183,9 +190,9 @@ pub(crate) fn emit_kotlin_unified_client(
         let sig = format!("fun direct(): {client}");
         writeln!(out, "        /** Connects directly to the bundled JNI module implementation. */");
         if model.has_in_process_host {
-            writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)");
+            writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), io.github.nativeview.host.NvServiceRegistry.defaultTransport(), {reg_ev_true}true)");
         } else {
-            writeln!(out, "        {sig} = {client}({pascal}DirectClient.create(), io.github.nativeview.host.NvServiceRegistry.defaultTransport(), true)");
+            writeln!(out, "        {sig} = {client}({pascal}DirectClient.create(), io.github.nativeview.host.NvServiceRegistry.defaultTransport(), {reg_ev_true}true)");
         }
         writeln!(out, "    }}");
         writeln!(out);
@@ -425,9 +432,10 @@ fn emit_kotlin_client_method(
         writeln!(out, "        }}");
     }
 
+    let kebab = to_snake_case(&model.module.name).replace('_', "-");
     writeln!(
         out,
-        "        val _nvTx = transport ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"{pascal}Client has no active transport\")"
+        "        val _nvTx = transport ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"{pascal} is not available: add the io.github.nativeview:nativeview-{kebab}-android dependency or attach a Native View runtime.\")"
     );
         writeln!(
             out,
@@ -503,10 +511,28 @@ fn emit_kotlin_client_event(
     let e_upper = to_snake_case(&ev.spec.name).to_ascii_uppercase();
     let sig = format!("val {ev_prop}: Flow<{ev_type}>");
 
+    let kebab = to_snake_case(&model.module.name).replace('_', "-");
     write_sdk_block_doc(out, "    ", ev.spec.doc.as_deref(), "kotlin");
     writeln!(out, "    {sig}");
     writeln!(out, "        get() {{");
-    writeln!(out, "            val _nvTx = transport ?: return emptyFlow()");
+    writeln!(
+        out,
+        "            val _nvTx = transport ?: if (useRegistryEvents) io.github.nativeview.host.NvServiceRegistry.eventTransport({pascal}DirectConstants.SERVICE_ID) else null"
+    );
+    writeln!(out, "            if (_nvTx == null) {{");
+    if model.has_in_process_host {
+        writeln!(
+            out,
+            "                val _nvMsg = if (inProcessHost != null) \"{pascal} events are not available: no event source or Native View runtime attached.\" else \"{pascal} is not available: add the io.github.nativeview:nativeview-{kebab}-android dependency or attach a Native View runtime.\""
+        );
+    } else {
+        writeln!(
+            out,
+            "                val _nvMsg = \"{pascal} is not available: add the io.github.nativeview:nativeview-{kebab}-android dependency or attach a Native View runtime.\""
+        );
+    }
+    writeln!(out, "                return flow {{ throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, _nvMsg) }}");
+    writeln!(out, "            }}");
     writeln!(out, "            return callbackFlow {{");
     writeln!(
         out,

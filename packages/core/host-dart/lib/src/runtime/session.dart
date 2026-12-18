@@ -22,6 +22,7 @@ import '../scene/paragraph_measure.dart';
 import '../ffi/native_heap.dart';
 import 'api.dart';
 import 'router_transport.dart';
+import 'service_transport.dart';
 import '../scene/reader.dart';
 import '../ffi/scene_view.dart';
 import '../codec/utf8.dart' show utf8EncodedLength;
@@ -61,11 +62,14 @@ final class RuntimeSession {
     }
   }
 
-  RuntimeSession._(this.api, this._handle, this.surfaceId);
+  RuntimeSession._(this.api, this._handle, this.surfaceId) {
+    NvServiceRegistry.setDefaultTransport(_defaultTransport = NvRuntimeRouterTransport(api, _handle));
+  }
 
   final RuntimeApi api;
   final int surfaceId;
   NvRuntimeHandle _handle;
+  NvRuntimeRouterTransport? _defaultTransport;
   ffi.NativeCallable<NvRuntimeWakeNative>? _wake;
   ffi.NativeCallable<NvRuntimeIntrinsicSizeInvalidatedNative>? _intrinsicSize;
   final Map<Key64, ffi.NativeCallable<NvRuntimeMeasureLeafNative>> _leafMeasurers =
@@ -599,6 +603,11 @@ final class RuntimeSession {
   void dispose() {
     if (_inScene) throw StateError('RuntimeSession.dispose inside withScene');
     if (_handle.address == 0) return;
+    if (_defaultTransport case final tx?) {
+      _defaultTransport = null;
+      NvServiceRegistry.clearDefaultTransportIf(tx);
+      tx.dispose();
+    }
     // Dispose child router transports BEFORE destroying `_handle` so no transport holds a
     // dangling `NvRuntimeHandle` or active native listener.
     for (final tx in List<NvRuntimeRouterTransport>.of(_routerTransports)) {

@@ -608,52 +608,6 @@ class RuntimeRouterTransport final : public ServiceTransport {
   std::unordered_map<uint32_t, uint64_t> verified_schemas_;
 };
 
-/// Process-wide registry of in-process module providers and the default `ServiceTransport` used by
-/// zero-argument generated client constructors (`<Name>Client{}`).
-class ServiceRegistry final {
- public:
-  static void register_provider(uint32_t service_id, std::shared_ptr<void> provider) {
-    auto& st = state();
-    std::lock_guard<std::mutex> lock(st.mu);
-    if (provider) st.providers[service_id] = std::move(provider);
-    else st.providers.erase(service_id);
-  }
-  static void unregister_provider(uint32_t service_id) {
-    auto& st = state();
-    std::lock_guard<std::mutex> lock(st.mu);
-    st.providers.erase(service_id);
-  }
-  template <typename T>
-  [[nodiscard]] static std::shared_ptr<T> provider(uint32_t service_id) {
-    auto& st = state();
-    std::lock_guard<std::mutex> lock(st.mu);
-    const auto it = st.providers.find(service_id);
-    return it == st.providers.end() ? nullptr : std::static_pointer_cast<T>(it->second);
-  }
-  static void set_default_transport(std::shared_ptr<ServiceTransport> transport) {
-    auto& st = state();
-    std::lock_guard<std::mutex> lock(st.mu);
-    st.default_transport = std::move(transport);
-  }
-  [[nodiscard]] static std::shared_ptr<ServiceTransport> default_transport() {
-    auto& st = state();
-    std::lock_guard<std::mutex> lock(st.mu);
-    return st.default_transport;
-  }
-  static void clear() {
-    auto& st = state();
-    std::lock_guard<std::mutex> lock(st.mu);
-    st.providers.clear();
-    st.default_transport.reset();
-  }
-
- private:
-  struct State {
-    std::mutex mu;
-    std::unordered_map<uint32_t, std::shared_ptr<void>> providers;
-    std::shared_ptr<ServiceTransport> default_transport;
-  };
-  static State& state() noexcept { static State s; return s; }
-};
-
 }  // namespace nv::host
+
+#include "service_registry.hpp"

@@ -77,8 +77,7 @@ class ExampleClipboardHost final : public nv::hybrid::ClipboardProvider {
 }  // namespace
 
 int main() {
-  nv::host::ServiceRegistry::register_provider(
-      nv::hybrid::ClipboardClient::kServiceId, std::make_shared<ExampleClipboardHost>());
+  nv::hybrid::ClipboardClient::register_provider(std::make_shared<ExampleClipboardHost>());
 
   // #region quickstart
   nv::hybrid::ClipboardClient clipboard;

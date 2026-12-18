@@ -32,11 +32,33 @@ public enum ModStatus: Int32, Hashable, Sendable {
 }
 
 /// Errors surfaced by generated Swift Direct-First clients and host bridges.
-public enum DirectError: Error, Equatable, Sendable {
+public enum DirectError: Error, Equatable, Sendable, LocalizedError, CustomStringConvertible {
     case status(Int32)
+    case unavailable(String)
     case remote(String)
     case codec(String)
     case invalidEnum(String, Int64)
+
+    public var statusCode: Int32 {
+        switch self {
+        case .status(let code): return code
+        case .unavailable: return ModStatus.unsupported.rawValue
+        case .remote: return ModStatus.errMessage.rawValue
+        case .codec, .invalidEnum: return ModStatus.codec.rawValue
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .status(let code): return "DirectError(status: \(code))"
+        case .unavailable(let message): return message
+        case .remote(let message): return message
+        case .codec(let message): return "DirectError(codec: \(message))"
+        case .invalidEnum(let name, let raw): return "DirectError(invalidEnum: \(name)(\(raw)))"
+        }
+    }
+
+    public var errorDescription: String? { description }
 }
 
 public extension Result where Failure == DirectError {

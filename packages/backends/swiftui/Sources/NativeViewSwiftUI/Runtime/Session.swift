@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 
 // The generated C structs satisfy the zero-dependency `NativeViewHost` reader protocols unchanged.
 extension NvTableView: @retroactive TableViewABI {}
@@ -88,6 +89,7 @@ public final class NvRuntimeSession {
     internal var leafMeasurerBoxes: [Key64: Unmanaged<LeafMeasurerBox>] = [:]
     private let validationCacheLock = NSLock()
     private var validationCache = SceneValidationCache()
+    private var defaultRouterTransport: NvRuntimeRouterTransport?
 
     /// The `NvRuntimeApi` of the `libnv_runtime` linked into this process, if any.
     public static func linkedApi() -> UnsafePointer<NvRuntimeApi>? {
@@ -130,9 +132,17 @@ public final class NvRuntimeSession {
         guard let handle = api.pointee.create(&config) else { throw NvRuntimeError.createFailed }
         self.api = api
         self.handle = handle
+        let router = NvRuntimeRouterTransport(api: api, handle: handle)
+        self.defaultRouterTransport = router
+        NvServiceRegistry.shared.setDefaultTransport(router)
     }
 
     deinit {
+        if let router = defaultRouterTransport {
+            NvServiceRegistry.shared.clearDefaultTransportIf(router)
+            router.shutdown()
+            defaultRouterTransport = nil
+        }
         // Clear callbacks via the ABI before destroying the handle: if `deinit` runs off the owner
         // thread, clearing returns `WRONG_THREAD` and `destroy` returns early without stopping
         // workers. `swapBox` releases each callback box ONLY when the runtime returned `OK`,

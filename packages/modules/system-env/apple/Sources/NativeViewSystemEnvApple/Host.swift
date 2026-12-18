@@ -162,3 +162,30 @@ public final class AppleSystemEnvHost: SystemEnvProvider, Sendable {
         }
     }
 }
+
+private let _nvDefaultSystemEnvHost = NvLockedState<AppleSystemEnvHost?>(nil)
+
+private func _nvSharedDefaultSystemEnvHost() -> AppleSystemEnvHost {
+    _nvDefaultSystemEnvHost.withLock { slot in
+        if let existing = slot { return existing }
+        let host = AppleSystemEnvHost()
+        slot = host
+        return host
+    }
+}
+
+private let _nvRegisterSystemEnvOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: SystemEnvDirectConstants.serviceId) {
+        _nvSharedDefaultSystemEnvHost()
+    }
+    NvServiceRegistry.shared.registerDefaultEventTransportFactory(for: SystemEnvDirectConstants.serviceId) {
+        let hub = NvLocalEventHub()
+        _nvSharedDefaultSystemEnvHost().startObserving(sink: hub.directEventSink)
+        return hub
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureSystemEnvRegistered() {
+    _ = _nvRegisterSystemEnvOnce
+}

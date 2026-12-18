@@ -12,14 +12,24 @@ import io.github.nativeview.filesystem.ActivityDocumentPickerDelegate
 import io.github.nativeview.filesystem.AndroidFilesystemHost
 import io.github.nativeview.haptics.AndroidHapticsHost
 import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.NvServiceRegistry
+import io.github.nativeview.hybrid.AppSceneDirectConstants
 import io.github.nativeview.hybrid.AppSceneHostBridge
+import io.github.nativeview.hybrid.ClipboardDirectConstants
 import io.github.nativeview.hybrid.ClipboardHostBridge
+import io.github.nativeview.hybrid.FilesystemDirectConstants
 import io.github.nativeview.hybrid.FilesystemHostBridge
+import io.github.nativeview.hybrid.GpuSurfaceDirectConstants
 import io.github.nativeview.hybrid.GpuSurfaceHostBridge
+import io.github.nativeview.hybrid.HapticsDirectConstants
 import io.github.nativeview.hybrid.HapticsHostBridge
+import io.github.nativeview.hybrid.SecureStoreDirectConstants
 import io.github.nativeview.hybrid.SecureStoreHostBridge
+import io.github.nativeview.hybrid.ShareDirectConstants
 import io.github.nativeview.hybrid.ShareHostBridge
+import io.github.nativeview.hybrid.SystemEnvDirectConstants
 import io.github.nativeview.hybrid.SystemEnvHostBridge
+import io.github.nativeview.hybrid.VideoDirectConstants
 import io.github.nativeview.hybrid.VideoHostBridge
 import io.github.nativeview.modules.gpu_canvas.AndroidGpuSurfaceHost
 import io.github.nativeview.modules.gpu_canvas.GpuSurfaceNative
@@ -46,6 +56,7 @@ class NvAndroidDirectHosts private constructor(context: Context) : AutoCloseable
     private val regs = mutableListOf<AutoCloseable>()
 
     private fun register() {
+        registerDefaultProviders()
         try {
             NativeRuntimeHost.loadLibrary()
         } catch (_: UnsatisfiedLinkError) {
@@ -85,7 +96,32 @@ class NvAndroidDirectHosts private constructor(context: Context) : AutoCloseable
         }
     }
 
+    private fun registerDefaultProviders() {
+        NvServiceRegistry.registerProvider(AppSceneDirectConstants.SERVICE_ID, appScene)
+        NvServiceRegistry.registerProvider(ClipboardDirectConstants.SERVICE_ID, clipboard)
+        NvServiceRegistry.registerProvider(FilesystemDirectConstants.SERVICE_ID, filesystem)
+        NvServiceRegistry.registerProvider(SecureStoreDirectConstants.SERVICE_ID, secureStore)
+        NvServiceRegistry.registerProvider(ShareDirectConstants.SERVICE_ID, share)
+        NvServiceRegistry.registerProvider(SystemEnvDirectConstants.SERVICE_ID, systemEnv)
+        NvServiceRegistry.registerProvider(VideoDirectConstants.SERVICE_ID, video)
+        NvServiceRegistry.registerProvider(HapticsDirectConstants.SERVICE_ID, haptics)
+        NvServiceRegistry.registerProvider(GpuSurfaceDirectConstants.SERVICE_ID, gpuSurface)
+    }
+
     override fun close() {
+        for (sid in intArrayOf(
+            AppSceneDirectConstants.SERVICE_ID,
+            ClipboardDirectConstants.SERVICE_ID,
+            FilesystemDirectConstants.SERVICE_ID,
+            SecureStoreDirectConstants.SERVICE_ID,
+            ShareDirectConstants.SERVICE_ID,
+            SystemEnvDirectConstants.SERVICE_ID,
+            VideoDirectConstants.SERVICE_ID,
+            HapticsDirectConstants.SERVICE_ID,
+            GpuSurfaceDirectConstants.SERVICE_ID,
+        )) {
+            NvServiceRegistry.unregisterProvider(sid)
+        }
         appScene.close()
         systemEnv.detachEventSink()
         filesystem.attachPicker(null)
