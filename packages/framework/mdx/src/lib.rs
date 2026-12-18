@@ -94,9 +94,9 @@ pub mod validate;
 pub use api::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME, ApiCrate,
     ApiIndex, ApiIndexError, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
-    ApiRouteMatch, ApiScope, ApiSearchHit, CodeRef, CodeRefTarget, GeneratedApiItem,
-    GeneratedApiMember, GeneratedCrateApi, LinkedRun, ResolvedApiLink, api_crate_shard_path,
-    first_doc_summary, highlighted_source, overlay_code_refs, rust_std_doc_url,
+    ApiRouteMatch, ApiScope, ApiSearchHit, CodeRef, CodeRefTarget, LinkedRun, ResolvedApiLink,
+    api_crate_shard_path, first_doc_summary, highlighted_source, overlay_code_refs,
+    rust_std_doc_url,
 };
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,

@@ -11,14 +11,13 @@ use nativeview_docs::{
 };
 use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
-    CompileOptions, GeneratedApiItem, GeneratedApiMember, GeneratedCrateApi, SiteSource,
-    compile_site,
+    CompileOptions, SiteSource, compile_site,
 };
 use nativeview_tables::TestIdExt;
 use nativeview_web_html_web::register_web_html_systems;
 
 fn multilang_api_index() -> ApiIndex {
-    let mut index = ApiIndex::new(
+    ApiIndex::new(
         vec![
             ApiCrate {
                 name: "nativeview-view".into(),
@@ -70,62 +69,46 @@ fn multilang_api_index() -> ApiIndex {
                     docs: "Reads UTF-8 clipboard text.".into(),
                 }],
             },
-        ],
-    );
-
-    index.merge_generated_api(
-        GeneratedCrateApi {
-            crate_name: "nativeview-clipboard".into(),
-            module_name: "NativeViewClipboard".into(),
-            language: ApiLanguage::Swift,
-            docs: "System clipboard access.".into(),
-            items: vec![GeneratedApiItem {
+            ApiItem {
+                crate_idx: 1,
+                language: ApiLanguage::Swift,
                 kind: ApiItemKind::Class,
                 name: "ClipboardClient".into(),
                 module_path: String::new(),
                 signature: "public final class ClipboardClient: Sendable".into(),
+                summary: "Reads and writes the system pasteboard.".into(),
                 docs: "Reads and writes the system pasteboard.".into(),
                 source_file: "packages/modules/clipboard/src/spec.rs".into(),
                 source_line: 20,
-                members: vec![GeneratedApiMember {
+                members: vec![ApiMember {
                     kind: ApiMemberKind::Method,
                     name: "readText".into(),
                     signature: "public func readText() async throws -> String?".into(),
+                    summary: "Returns the current pasteboard text, if any.".into(),
                     docs: "Returns the current pasteboard text, if any.".into(),
                 }],
-            }],
-        },
-        "0.1.0",
-        false,
-    );
-
-    index.merge_generated_api(
-        GeneratedCrateApi {
-            crate_name: "nativeview-clipboard".into(),
-            module_name: "io.github.nativeview.clipboard".into(),
-            language: ApiLanguage::Kotlin,
-            docs: "System clipboard access.".into(),
-            items: vec![GeneratedApiItem {
+            },
+            ApiItem {
+                crate_idx: 1,
+                language: ApiLanguage::Kotlin,
                 kind: ApiItemKind::Class,
                 name: "ClipboardClient".into(),
                 module_path: String::new(),
                 signature: "class ClipboardClient : AutoCloseable".into(),
+                summary: "Reads and writes the system clipboard on Android and JVM.".into(),
                 docs: "Reads and writes the system clipboard on Android and JVM.".into(),
                 source_file: "packages/modules/clipboard/src/spec.rs".into(),
                 source_line: 20,
-                members: vec![GeneratedApiMember {
+                members: vec![ApiMember {
                     kind: ApiMemberKind::Method,
                     name: "readText".into(),
                     signature: "suspend fun readText(): String?".into(),
+                    summary: "Suspends until the clipboard string is available.".into(),
                     docs: "Suspends until the clipboard string is available.".into(),
                 }],
-            }],
-        },
-        "0.1.0",
-        false,
-    );
-
-    index
+            },
+        ],
+    )
 }
 
 fn sample_site() -> Arc<nativeview_mdx::CompiledSite> {

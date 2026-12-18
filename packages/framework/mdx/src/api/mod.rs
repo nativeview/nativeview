@@ -6,7 +6,6 @@ use nativeview_codec::NvCodec;
 
 mod code_refs;
 mod codec;
-mod generated;
 mod language;
 mod lookup;
 mod resolve;
@@ -23,7 +22,6 @@ pub use codec::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME,
     ApiIndexError, api_crate_shard_path,
 };
-pub use generated::{GeneratedApiItem, GeneratedApiMember, GeneratedCrateApi};
 pub use language::ApiLanguage;
 pub use resolve::ResolvedApiLink;
 pub use search::ApiSearchHit;

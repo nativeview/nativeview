@@ -1,11 +1,11 @@
-//! Loader and direct codegen bridge for per-language API metadata alongside rustdoc JSON.
+//! Direct `nativeview-codegen` [`GeneratedApi`] consumer for multi-language [`ApiIndex`] shards.
 //!
-//! 1. Extracts real Swift, Kotlin, Dart, C++, and TypeScript API items straight from
-//!    `nativeview-codegen` (`parse_hybrid_rust_spec_file` + `generate_hybrid_target`) for every
-//!    selected workspace package that ships `src/spec.rs`.
-//! 2. Optionally layers `*.json` files (single [`GeneratedCrateApi`] object or array of objects)
-//!    and pre-encoded `*.nv-api` shards from `<target>/nv-docs-api/generated/` (or
-//!    `--generated-dir`) into the unified [`ApiIndex`] without clobbering Rust or other languages.
+//! 1. Extracts real Swift, Kotlin, Dart, C++, and TypeScript [`GeneratedApi`] inventories straight
+//!    from `nativeview-codegen` (`parse_hybrid_rust_spec_file` + `generate_hybrid_target`) for
+//!    every selected workspace package that ships `src/spec.rs`.
+//! 2. Optionally layers `*.json` files serialized from [`GeneratedApi`] (single object or array,
+//!    with optional `"crate_name"` / `"source_file"` envelope fields) and pre-encoded `*.nv-api`
+//!    shards from `<target>/nv-docs-api/generated/` (or `--generated-dir`) into [`ApiIndex`].
 
 use std::collections::HashMap;
 use std::fs;
@@ -16,9 +16,10 @@ use nativeview_codegen::{
     parse_hybrid_rust_spec_file,
 };
 use nativeview_mdx::{
-    ApiIndex, ApiItemKind, ApiLanguage, ApiMemberKind, GeneratedApiItem, GeneratedApiMember,
-    GeneratedCrateApi,
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
+    first_doc_summary,
 };
+use serde::Deserialize;
 
 /// Foreign SDK codegen targets emitted alongside rustdoc JSON.
 const CODEGEN_TARGETS: &[HybridTarget] = &[
@@ -42,6 +43,24 @@ pub(crate) struct GeneratedLoadSummary {
     pub items: usize,
 }
 
+/// Optional JSON envelope wrapping [`GeneratedApi`] with an explicit Cargo `crate_name` / `source_file`.
+#[derive(Debug, Deserialize)]
+struct GeneratedApiJsonEntry {
+    #[serde(default)]
+    crate_name: Option<String>,
+    #[serde(default)]
+    source_file: Option<String>,
+    #[serde(flatten)]
+    api: GeneratedApi,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum GeneratedApiJsonDoc {
+    One(GeneratedApiJsonEntry),
+    Many(Vec<GeneratedApiJsonEntry>),
+}
+
 /// Extracts real multi-language API surfaces via `nativeview-codegen` for every selected package
 /// that defines a Hybrid FFI `src/spec.rs`, merging each non-empty language shard into `index`.
 pub(crate) fn extract_codegen_apis_for_packages(
@@ -63,53 +82,63 @@ pub(crate) fn extract_codegen_apis_for_packages(
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|| spec_path.to_string_lossy().replace('\\', "/"));
-        let crate_apis = extract_codegen_apis_from_spec(crate_name, &spec_path, &source_file)?;
-        if crate_apis.is_empty() {
+        let shards =
+            extract_codegen_shards_from_spec(crate_name, version, published, &spec_path, &source_file)?;
+        if shards.is_empty() {
             continue;
         }
         summary.files += 1;
-        for api in crate_apis {
+        for shard in shards {
             summary.crates += 1;
-            summary.items += api.items.len();
-            index.merge_generated_api(api, version, published);
+            summary.items += shard.items.len();
+            *index = index.merge_crate_shard(&shard);
         }
     }
     Ok(summary)
 }
 
-/// Parses one `src/spec.rs` and emits [`GeneratedCrateApi`]s for all five foreign SDK targets.
-pub(crate) fn extract_codegen_apis_from_spec(
+/// Parses one `src/spec.rs` and emits single-`(crate, language)` [`ApiIndex`] shards for all five
+/// foreign SDK targets directly from [`GeneratedApi`].
+pub(crate) fn extract_codegen_shards_from_spec(
     crate_name: &str,
+    version: &str,
+    published: bool,
     spec_path: &Path,
     source_file: &str,
-) -> Result<Vec<GeneratedCrateApi>, String> {
+) -> Result<Vec<ApiIndex>, String> {
     let spec = parse_hybrid_rust_spec_file(spec_path)
         .map_err(|e| format!("parse hybrid spec {}: {e}", spec_path.display()))?;
     let mut out = Vec::with_capacity(CODEGEN_TARGETS.len());
     for &target in CODEGEN_TARGETS {
         let generated = generate_hybrid_target(&spec, target)
             .map_err(|e| format!("codegen `{crate_name}` ({target:?}): {e}"))?;
-        let crate_api = codegen_api_to_crate_api(crate_name, source_file, &generated.api)?;
-        if !crate_api.items.is_empty() {
-            out.push(crate_api);
+        let shard =
+            codegen_api_to_shard(crate_name, version, published, source_file, &generated.api)?;
+        if !shard.items.is_empty() {
+            out.push(shard);
         }
     }
     Ok(out)
 }
 
-/// Converts a `nativeview-codegen` [`GeneratedApi`] inventory into a [`GeneratedCrateApi`]
-/// grouped into top-level items and nested members for [`ApiIndex`].
-pub(crate) fn codegen_api_to_crate_api(
+/// Converts a `nativeview-codegen` [`GeneratedApi`] directly into a single-crate, single-language
+/// [`ApiIndex`] shard ready for [`ApiIndex::merge_crate_shard`].
+pub(crate) fn codegen_api_to_shard(
     crate_name: &str,
+    version: &str,
+    published: bool,
     source_file: &str,
     api: &GeneratedApi,
-) -> Result<GeneratedCrateApi, String> {
+) -> Result<ApiIndex, String> {
     let language = ApiLanguage::parse(&api.language).ok_or_else(|| {
-        format!("unknown codegen API language `{}` for `{crate_name}`", api.language)
+        format!(
+            "unknown codegen API language `{}` for `{crate_name}`",
+            api.language
+        )
     })?;
-    let module_name = format_language_module_name(language, &api.namespace);
+    let lib_name = crate_name.replace('-', "_");
 
-    let mut items: Vec<GeneratedApiItem> = Vec::new();
+    let mut items: Vec<ApiItem> = Vec::new();
     let mut parent_idx: HashMap<&str, usize> = HashMap::new();
     let mut crate_docs = String::new();
 
@@ -123,11 +152,14 @@ pub(crate) fn codegen_api_to_crate_api(
         }
         let idx = items.len();
         parent_idx.entry(entry.name.as_str()).or_insert(idx);
-        items.push(GeneratedApiItem {
+        items.push(ApiItem {
+            crate_idx: 0,
+            language,
             kind: map_codegen_item_kind(entry.kind),
             name: entry.name.clone(),
             module_path: String::new(),
             signature: entry.signature.clone(),
+            summary: first_doc_summary(&doc),
             docs: doc,
             source_file: source_file.to_owned(),
             source_line: 0,
@@ -141,18 +173,22 @@ pub(crate) fn codegen_api_to_crate_api(
         };
         let doc = entry.doc.as_deref().unwrap_or_default().to_owned();
         if let Some(&idx) = parent_idx.get(parent_name) {
-            items[idx].members.push(GeneratedApiMember {
+            items[idx].members.push(ApiMember {
                 kind: map_codegen_member_kind(entry.kind),
                 name: entry.name.clone(),
                 signature: entry.signature.clone(),
+                summary: first_doc_summary(&doc),
                 docs: doc,
             });
         } else {
-            items.push(GeneratedApiItem {
+            items.push(ApiItem {
+                crate_idx: 0,
+                language,
                 kind: map_codegen_item_kind(entry.kind),
                 name: entry.name.clone(),
                 module_path: parent_name.to_owned(),
                 signature: entry.signature.clone(),
+                summary: first_doc_summary(&doc),
                 docs: doc,
                 source_file: source_file.to_owned(),
                 source_line: 0,
@@ -161,27 +197,15 @@ pub(crate) fn codegen_api_to_crate_api(
         }
     }
 
-    Ok(GeneratedCrateApi {
-        crate_name: crate_name.to_owned(),
-        language,
-        module_name,
+    let krate = ApiCrate {
+        name: crate_name.to_owned(),
+        lib_name,
+        version: version.to_owned(),
+        summary: first_doc_summary(&crate_docs),
         docs: crate_docs,
-        items,
-    })
-}
-
-fn format_language_module_name(language: ApiLanguage, namespace: &str) -> String {
-    let snake = naming::to_snake_case(namespace);
-    let pascal = naming::to_pascal_case(namespace);
-    let kebab = snake.replace('_', "-");
-    match language {
-        ApiLanguage::Rust => format!("nativeview_{snake}"),
-        ApiLanguage::Swift => format!("NativeView{pascal}"),
-        ApiLanguage::Kotlin => format!("io.github.nativeview.{snake}"),
-        ApiLanguage::Dart => format!("nativeview_{snake}"),
-        ApiLanguage::Cpp => format!("nv::hybrid::{snake}"),
-        ApiLanguage::TypeScript => format!("@nativeview/{kebab}"),
-    }
+        published,
+    };
+    Ok(ApiIndex::new(vec![krate], items))
 }
 
 const fn map_codegen_item_kind(kind: GeneratedApiKind) -> ApiItemKind {
@@ -212,7 +236,8 @@ const fn map_codegen_member_kind(kind: GeneratedApiKind) -> ApiMemberKind {
     }
 }
 
-/// Loads all codegen-produced API files from `dir` into `index`.
+/// Loads all codegen-produced [`GeneratedApi`] JSON files and pre-encoded `*.nv-api` shards from
+/// `dir` into `index`.
 ///
 /// Missing default directories return `Ok(Default::default())`; an explicit `--generated-dir` that
 /// does not exist returns an error.
@@ -239,17 +264,36 @@ pub(crate) fn load_generated_dir(
             Some("json") => {
                 let raw = fs::read_to_string(&path)
                     .map_err(|e| format!("read {}: {e}", path.display()))?;
-                let apis = parse_generated_json(&raw)
+                let doc: GeneratedApiJsonDoc = serde_json::from_str(&raw)
                     .map_err(|e| format!("parse {}: {e}", path.display()))?;
+                let entries = match doc {
+                    GeneratedApiJsonDoc::One(entry) => vec![entry],
+                    GeneratedApiJsonDoc::Many(entries) => entries,
+                };
                 summary.files += 1;
-                for api in apis {
+                for entry in entries {
+                    let crate_name = entry.crate_name.unwrap_or_else(|| {
+                        let kebab = naming::to_snake_case(&entry.api.namespace).replace('_', "-");
+                        format!("nativeview-{kebab}")
+                    });
                     let (version, published) = pkg_meta
-                        .get(&api.crate_name)
+                        .get(&crate_name)
                         .map(|(v, p)| (v.as_str(), *p))
                         .unwrap_or(("0.1.0", false));
+                    let source_file = entry.source_file.as_deref().unwrap_or("");
+                    let shard = codegen_api_to_shard(
+                        &crate_name,
+                        version,
+                        published,
+                        source_file,
+                        &entry.api,
+                    )?;
+                    if shard.items.is_empty() {
+                        continue;
+                    }
                     summary.crates += 1;
-                    summary.items += api.items.len();
-                    index.merge_generated_api(api, version, published);
+                    summary.items += shard.items.len();
+                    *index = index.merge_crate_shard(&shard);
                 }
             }
             Some("nv-api") => {
@@ -284,179 +328,9 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Parses one JSON document containing either a single [`GeneratedCrateApi`] object or a JSON
-/// array of [`GeneratedCrateApi`] objects.
-pub(crate) fn parse_generated_json(raw: &str) -> Result<Vec<GeneratedCrateApi>, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(raw).map_err(|e| format!("invalid JSON: {e}"))?;
-    match value {
-        serde_json::Value::Array(arr) => arr.iter().map(parse_crate_api).collect(),
-        serde_json::Value::Object(_) => Ok(vec![parse_crate_api(&value)?]),
-        _ => Err("expected JSON object or array of generated crate APIs".to_owned()),
-    }
-}
-
-fn parse_crate_api(val: &serde_json::Value) -> Result<GeneratedCrateApi, String> {
-    let crate_name = req_str(val, "crate_name")?;
-    let lang_raw = req_str(val, "language")?;
-    let language = ApiLanguage::parse(lang_raw)
-        .ok_or_else(|| format!("unknown API language `{lang_raw}` for `{crate_name}`"))?;
-    let module_name = opt_str(val, "module_name").unwrap_or_default().to_owned();
-    let docs = opt_str(val, "docs").unwrap_or_default().to_owned();
-    let items_val = val
-        .get("items")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| format!("missing `items` array for `{crate_name}` ({lang_raw})"))?;
-
-    let mut items = Vec::with_capacity(items_val.len());
-    for item_val in items_val {
-        items.push(parse_item(item_val)?);
-    }
-
-    Ok(GeneratedCrateApi {
-        crate_name: crate_name.to_owned(),
-        language,
-        module_name,
-        docs,
-        items,
-    })
-}
-
-fn parse_item(val: &serde_json::Value) -> Result<GeneratedApiItem, String> {
-    let kind_raw = req_str(val, "kind")?;
-    let kind = parse_item_kind(kind_raw)
-        .ok_or_else(|| format!("unknown API item kind `{kind_raw}`"))?;
-    let name = req_str(val, "name")?.to_owned();
-    let module_path = opt_str(val, "module_path").unwrap_or_default().to_owned();
-    let signature = req_str(val, "signature")?.to_owned();
-    let docs = opt_str(val, "docs").unwrap_or_default().to_owned();
-    let source_file = opt_str(val, "source_file").unwrap_or_default().to_owned();
-    let source_line = val
-        .get("source_line")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(0);
-    let mut members = Vec::new();
-    if let Some(arr) = val.get("members").and_then(serde_json::Value::as_array) {
-        for m in arr {
-            members.push(parse_member(m)?);
-        }
-    }
-    Ok(GeneratedApiItem {
-        kind,
-        name,
-        module_path,
-        signature,
-        docs,
-        source_file,
-        source_line,
-        members,
-    })
-}
-
-fn parse_member(val: &serde_json::Value) -> Result<GeneratedApiMember, String> {
-    let kind_raw = req_str(val, "kind")?;
-    let kind = parse_member_kind(kind_raw)
-        .ok_or_else(|| format!("unknown API member kind `{kind_raw}`"))?;
-    Ok(GeneratedApiMember {
-        kind,
-        name: req_str(val, "name")?.to_owned(),
-        signature: req_str(val, "signature")?.to_owned(),
-        docs: opt_str(val, "docs").unwrap_or_default().to_owned(),
-    })
-}
-
-fn req_str<'a>(val: &'a serde_json::Value, key: &str) -> Result<&'a str, String> {
-    val.get(key)
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| format!("missing string field `{key}`"))
-}
-
-fn opt_str<'a>(val: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    val.get(key).and_then(serde_json::Value::as_str)
-}
-
-fn parse_item_kind(raw: &str) -> Option<ApiItemKind> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "mod" | "module" | "namespace" => Some(ApiItemKind::Module),
-        "struct" | "data_class" => Some(ApiItemKind::Struct),
-        "class" | "client" | "batch_builder" => Some(ApiItemKind::Class),
-        "enum" => Some(ApiItemKind::Enum),
-        "trait" => Some(ApiItemKind::Trait),
-        "interface" | "protocol" | "host_protocol" => Some(ApiItemKind::Interface),
-        "fn" | "func" | "fun" | "function" | "event" => Some(ApiItemKind::Function),
-        "macro" => Some(ApiItemKind::Macro),
-        "type" | "type_alias" | "typealias" | "typedef" | "using" => Some(ApiItemKind::TypeAlias),
-        "const" | "constant" | "static" => Some(ApiItemKind::Constant),
-        _ => None,
-    }
-}
-
-fn parse_member_kind(raw: &str) -> Option<ApiMemberKind> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "field" | "property" | "prop" => Some(ApiMemberKind::Field),
-        "variant" | "case" | "enum_case" => Some(ApiMemberKind::Variant),
-        "method" | "func" | "fun" | "function" | "event" => Some(ApiMemberKind::Method),
-        "assoc_type" | "associatedtype" | "type" => Some(ApiMemberKind::AssocType),
-        "assoc_const" | "associatedconstant" | "const" | "constant" => {
-            Some(ApiMemberKind::AssocConst)
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn loads_generated_json_and_merges_alongside_rust_items() {
-        let dir = std::env::temp_dir().join(format!("nv_cli_gen_api_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("mkdir");
-        fs::write(
-            dir.join("clipboard.swift.json"),
-            r#"{
-              "crate_name": "nativeview-clipboard",
-              "language": "swift",
-              "module_name": "NativeViewClipboard",
-              "docs": "Clipboard access on Apple platforms.",
-              "items": [
-                {
-                  "kind": "class",
-                  "name": "ClipboardClient",
-                  "signature": "public final class ClipboardClient",
-                  "docs": "Reads and writes text and images on the system clipboard.",
-                  "source_file": "packages/modules/clipboard/src/spec.rs",
-                  "source_line": 10,
-                  "members": [
-                    {
-                      "kind": "method",
-                      "name": "readText",
-                      "signature": "public func readText() throws -> String?",
-                      "docs": "Returns the current plain-text clipboard entry."
-                    }
-                  ]
-                }
-              ]
-            }"#,
-        )
-        .expect("write json");
-
-        let mut index = ApiIndex::default();
-        let pkg_meta = HashMap::from([("nativeview-clipboard".to_owned(), ("0.2.0".to_owned(), true))]);
-        let summary = load_generated_dir(&dir, true, &pkg_meta, &mut index).expect("load");
-        assert_eq!(summary.files, 1);
-        assert_eq!(summary.crates, 1);
-        assert_eq!(summary.items, 1);
-        assert_eq!(index.crates.len(), 1);
-        assert_eq!(index.crates[0].version, "0.2.0");
-        assert!(index.crates[0].published);
-        assert!(index.crate_has_language(0, ApiLanguage::Swift));
-        assert!(!index.crate_has_language(0, ApiLanguage::Rust));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
 
     fn repo_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -465,6 +339,46 @@ mod tests {
             .and_then(|p| p.parent())
             .expect("repo root")
             .to_path_buf()
+    }
+
+    #[test]
+    fn loads_codegen_generated_api_json_alongside_rust_items() {
+        let dir = std::env::temp_dir().join(format!("nv_cli_gen_api_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        let mut api = GeneratedApi::new(HybridTarget::Swift, "clipboard");
+        api.push(
+            "ClipboardClient",
+            GeneratedApiKind::Client,
+            "public final class ClipboardClient: Sendable",
+            Some("Reads and writes the system clipboard."),
+        );
+        api.push_member(
+            "ClipboardClient",
+            "readText",
+            GeneratedApiKind::Method,
+            "public func readText() throws -> String?",
+            Some("Returns the current plain-text clipboard entry."),
+        );
+        let json = serde_json::to_string(&api).expect("serialize GeneratedApi");
+        fs::write(dir.join("clipboard.swift.json"), json).expect("write json");
+
+        let mut index = ApiIndex::default();
+        let pkg_meta =
+            HashMap::from([("nativeview-clipboard".to_owned(), ("0.2.0".to_owned(), true))]);
+        let summary = load_generated_dir(&dir, true, &pkg_meta, &mut index).expect("load");
+        assert_eq!(summary.files, 1);
+        assert_eq!(summary.crates, 1);
+        assert_eq!(summary.items, 1);
+        assert_eq!(index.crates.len(), 1);
+        assert_eq!(index.crates[0].name, "nativeview-clipboard");
+        assert_eq!(index.crates[0].version, "0.2.0");
+        assert!(index.crates[0].published);
+        assert!(index.crate_has_language(0, ApiLanguage::Swift));
+        assert!(!index.crate_has_language(0, ApiLanguage::Rust));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -525,10 +439,16 @@ mod tests {
             let cap = dir.file_name().unwrap().to_string_lossy();
             let crate_name = format!("nativeview-{cap}");
             let source_file = format!("packages/modules/{cap}/src/spec.rs");
-            let apis = extract_codegen_apis_from_spec(&crate_name, &spec_path, &source_file)
-                .unwrap_or_else(|e| panic!("failed to extract {source_file}: {e}"));
+            let shards = extract_codegen_shards_from_spec(
+                &crate_name,
+                "0.1.0",
+                true,
+                &spec_path,
+                &source_file,
+            )
+            .unwrap_or_else(|e| panic!("failed to extract {source_file}: {e}"));
             assert!(
-                !apis.is_empty(),
+                !shards.is_empty(),
                 "{source_file} produced zero non-Rust API surfaces"
             );
         }
