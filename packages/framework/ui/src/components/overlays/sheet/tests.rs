@@ -11,7 +11,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_view::{view, Node, ReactiveSurface, Text};
 use nativeview_web_html_web::register_web_html_systems;
 
-use super::{Sheet, SheetSide};
+use super::{PresenterEffectConfig, Sheet, SheetDetent, SheetEdge, SheetPresenter, SheetVariant};
 use crate::theme::{AppBrand, Polarity, Theme, ThemeProvider};
 
 #[test]
@@ -22,7 +22,7 @@ fn sheet_emits_fixed_side_anchored_modal_dialog_and_closes_on_escape() {
             ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
                 Sheet(
                     open: open,
-                    side: SheetSide::Left,
+                    edge: SheetEdge::Leading,
                     width_px: 300.0,
                     title: "Navigation",
                     close_label: "Close",
@@ -129,7 +129,7 @@ fn sheet_close_button_supports_custom_a11y_label_and_enter_keydown() {
             ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
                 Sheet(
                     open: open,
-                    side: SheetSide::Right,
+                    edge: SheetEdge::Trailing,
                     close_label: "×",
                     close_accessibility_label: "Dismiss navigation drawer",
                     test_id: "right-sheet",
@@ -225,4 +225,68 @@ fn dialog_keep_mounted_clearing_previous_focus_clears_overlay_return_focus_id() 
         Some(""),
         "clearing previous_focus on keep_mounted Dialog must clear Overlay::return_focus_id"
     );
+}
+
+#[test]
+fn sheet_presenter_applies_scale_corners_blur_and_flips_leading_edge_in_rtl() {
+    use nativeview_tables::tables::{Transform, Visual};
+    use nativeview_tables::LayoutDirection;
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let open = Signal::new(true);
+        let dir = LocalSignal::new(LayoutDirection::Rtl);
+        view! {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
+                SheetPresenter(
+                    test_id: "presenter-surface",
+                    effect: PresenterEffectConfig::blurred(8.0),
+                ) {
+                    Node {
+                        Text("Underlying screen")
+                        Sheet(
+                            open: open,
+                            edge: SheetEdge::Leading,
+                            direction: move || Some(dir.get()),
+                            variant: SheetVariant::Glass,
+                            detents: vec![SheetDetent::Px(320.0)],
+                            test_id: "rtl-leading-sheet",
+                            on_close: move |()| open.set(false),
+                        ) {
+                            Text("RTL Leading sheet")
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // Leading in RTL anchors physically to the Right edge!
+    let sheet_id = surface
+        .store()
+        .find_by_test_id("rtl-leading-sheet")
+        .expect("sheet mounted");
+    let layout = surface.store().try_row::<Layout>(sheet_id).expect("layout");
+    assert_eq!(layout.inset_right(), Length::points(0.0));
+    assert!(layout.inset_left().is_auto());
+    assert_eq!(layout.width(), Length::points(320.0));
+
+    // SheetPresenter surface must receive scale(0.94), corner radius 16px, and blur filter!
+    let pres_id = surface
+        .store()
+        .find_by_test_id("presenter-surface")
+        .expect("presenter surface");
+    let tf = surface
+        .store()
+        .try_row::<Transform>(pres_id)
+        .expect("presenter transform row");
+    assert!((tf.scale_x() - 0.94).abs() < 1e-3, "scale_x={}", tf.scale_x());
+    assert!(tf.translate_x() < 0.0, "right-anchored RTL leading sheet pushes presenter left");
+    let vis = surface
+        .store()
+        .try_row::<Visual>(pres_id)
+        .expect("presenter visual row");
+    assert!((vis.border_radius() - 16.0).abs() < 1e-2);
+    assert!(!vis.filter().is_none(), "blurred presenter must attach Visual::filter");
 }

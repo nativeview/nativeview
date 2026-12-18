@@ -7,7 +7,7 @@
 //! - a literal height of at most [`RULE_MAX_PX`] (hairlines, handle bars): too thin to hold text
 //! - `primitives/icon.rs::Icon`: square vector icon sized via `dim = size.resolved_px(&theme)` (`theme.scaled_control_px`)
 //! - `forms.rs::Switch`: `track_style` (`track_h`) & `thumb_style` (`thumb_dim`) scaled geometry only
-//! - `bottom_sheet.rs::BottomSheet`: `sheet_style` (`sheet_h`) detent only
+//! - `sheet/mod.rs::Sheet`: `sheet_style` (`sheet_h`) detent only
 //! - Anchored overlay viewport clamping (`overlays/mod.rs::apply_anchored_viewport_bounds`):
 //!   the single shared helper applying viewport-computed `.max_height_px(mh)` to anchored overlays
 //! - [`GEOMETRY`]: audited functions whose heights are geometry (divider thickness, hardware pane
@@ -132,8 +132,8 @@ pub fn scan_dynamic_type_fixed_height(
                         ("track_style", Some("track_h")) | ("thumb_style", Some("thumb_dim"))
                     );
                 }
-                if self.rel == "packages/framework/ui/src/components/overlays/bottom_sheet.rs"
-                    && fn_name == "BottomSheet"
+                if self.rel == "packages/framework/ui/src/components/overlays/sheet/mod.rs"
+                    && fn_name == "Sheet"
                 {
                     return binding == "sheet_style"
                         && arg.and_then(single_ident).as_deref() == Some("sheet_h");
@@ -298,17 +298,17 @@ mod tests {
         );
 
         let sheet_src = r#"
-            fn BottomSheet() {
+            fn Sheet() {
                 let sheet_style = TypedStyle::new().height_px(sheet_h);
                 let handle_bar_style = TypedStyle::new().height_px(4.0);
                 let title_style = TypedStyle::new().height_px(28.0);
                 let detent_alias = TypedStyle::new().height_px(sheet_h);
             }
         "#;
-        let ast = syn::parse_file(sheet_src).expect("parse synthetic bottom_sheet");
+        let ast = syn::parse_file(sheet_src).expect("parse synthetic sheet");
         let mut out = Vec::new();
         scan_dynamic_type_fixed_height(
-            "packages/framework/ui/src/components/overlays/bottom_sheet.rs",
+            "packages/framework/ui/src/components/overlays/sheet/mod.rs",
             sheet_src,
             &ast,
             &mut out,
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(
             out.len(),
             2,
-            "expected BottomSheet title_style + unbound detent violations, got {out:?}"
+            "expected Sheet title_style + unbound detent violations, got {out:?}"
         );
 
         let overlay_src = r#"

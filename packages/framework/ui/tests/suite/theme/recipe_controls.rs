@@ -197,7 +197,7 @@ fn migrated_overlays_inputs_data_and_nav_emit_web_data_slot_and_apply_recipe_the
         "data-slot=\"tooltip\"",
         "data-slot=\"tooltip-bubble\"",
         "data-slot=\"sheet\"",
-        "data-slot=\"bottom-sheet\"",
+        "data-slot=\"sheet-handle\"",
         "data-slot=\"slider\"",
         "data-slot=\"range-slider\"",
         "data-slot=\"radio-group\"",

@@ -57,14 +57,15 @@ pub use crate::components::Combobox;
 #[cfg(feature = "overlays")]
 pub use crate::components::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-    days_in_month, default_combobox_filter, end_of_week, start_of_week, use_toast, BottomSheet,
-    BottomSheetState, CalendarCell, CalendarMonthGrid, ComboboxAction, ComboboxOption,
+    days_in_month, default_combobox_filter, end_of_week, start_of_week, use_sheet_presenter,
+    use_toast, BottomSheet, CalendarCell, CalendarMonthGrid, ComboboxAction, ComboboxOption,
     ComboboxState, DateConstraints, DatePicker, DatePickerAction, DatePickerState, DateRange,
     DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput,
     DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff, DropdownMenu, HourCycle,
-    HoverCard, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome, Select,
-    SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, SheetVariant,
-    TimeOfDay,
+    HoverCard, MenuItem, Modal, Popover, PresenterEffectConfig, PresenterTransform, RangeEndpoint,
+    SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetConfig, SheetDetent,
+    SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter, SheetPresenterContext,
+    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant, TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue,
     ToastVariant, ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
 };

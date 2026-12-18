@@ -13,7 +13,7 @@ use nativeview_motion::projection::LayoutGroup;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaCurrent, AriaRole, Display};
-use nativeview_ui::{link_href_modifier, use_theme, Orientation, Separator, Sheet, SheetSide};
+use nativeview_ui::{link_href_modifier, use_theme, Orientation, Separator, Sheet, SheetEdge};
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
 
 use self::filter::SidebarFilter;
@@ -149,7 +149,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> impl View {
     if mobile_overlay {
         return AnyView::new(
             Sheet::new(move || state.mobile_drawer_open())
-                .side(SheetSide::Left)
+                .edge(SheetEdge::Leading)
                 .width_px(DRAWER_WIDTH)
                 .title("Navigation")
                 .close_label("Close")

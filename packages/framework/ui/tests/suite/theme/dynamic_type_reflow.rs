@@ -590,7 +590,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
                 }
                 Sheet(
                     open: true,
-                    side: SheetSide::Left,
+                    edge: SheetEdge::Leading,
                     width_px: 300.0,
                     test_id: "ov-sheet",
                     title: "Workspace Navigation",

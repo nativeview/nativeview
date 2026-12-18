@@ -135,11 +135,13 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Sheet`].
+    /// Multi-part slot recipe for [`crate::Sheet`] across all four physical edges.
     pub struct SheetRecipe {
-        slots: { root, header, title, close, close_label, content },
+        slots: { root, handle, handle_bar, header, title, close, close_label, content },
         base: {
-            root: "fixed top-0 bottom-0 max-w-[88%] h-full flex flex-col bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
+            root: "fixed flex flex-col bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
+            handle: "w-full shrink-0 py-2 flex flex-row items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            handle_bar: "w-[44px] h-1 rounded-full bg-border-strong",
             header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
             title: "shrink min-w-0 break-words text-sm font-bold text-left text-foreground",
             close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
@@ -147,12 +149,23 @@ recipe! {
             content: "flex-1 shrink min-h-0 w-full flex flex-col",
         },
         variants: {
-            side: crate::SheetSide {
+            side: nativeview_tables::tables::Side {
+                Bottom => {
+                    root: "bottom-0 left-0 right-0 w-full max-h-[92%]",
+                },
+                Top => {
+                    root: "top-0 left-0 right-0 w-full max-h-[92%]",
+                },
                 Left => {
-                    root: "left-0",
+                    root: "top-0 bottom-0 left-0 max-w-[88%] h-full",
                 },
                 Right => {
-                    root: "right-0",
+                    root: "top-0 bottom-0 right-0 max-w-[88%] h-full",
+                },
+            },
+            dragging: bool {
+                true => {
+                    handle: "cursor-grabbing",
                 },
             },
             glass: bool {
@@ -162,7 +175,8 @@ recipe! {
             },
         },
         default_variants: {
-            side: Left,
+            side: Bottom,
+            dragging: false,
             glass: false,
         },
     }

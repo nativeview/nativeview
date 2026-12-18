@@ -3,8 +3,10 @@
 //! sizing/edge primitives ([`SheetEdge`], [`SheetDetent`]), and presenter effect wrapper
 //! ([`SheetPresenter`] / [`SheetHost`]).
 
+mod drag;
 pub mod edge;
 pub mod presenter;
+mod presenter_host;
 pub mod state;
 
 #[cfg(test)]
@@ -60,8 +62,8 @@ pub fn Root(
     #[prop(default)] open: OptProp<bool>,
     #[prop(default = false)] default_open: bool,
     #[prop(default = SheetEdge::Trailing)] edge: SheetEdge,
-    #[prop(default)] side: Option<SheetSide>,
-    #[prop(default)] direction: Option<LayoutDirection>,
+    #[prop(optional, strip_option)] side: Option<SheetSide>,
+    #[prop(optional, strip_option)] direction: Option<LayoutDirection>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = true)] close_on_backdrop: Prop<bool>,

@@ -2,7 +2,6 @@
 //! and re-exported [`DropdownMenu`] / [`MenuItem`].
 
 pub mod bottom_sheet;
-pub mod bottom_sheet_state;
 pub mod context_menu;
 pub mod dialog;
 pub mod dropdown;

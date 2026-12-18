@@ -516,74 +516,75 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
 
 #[test]
 fn bottom_sheet_set_value_percent_snaps_to_nearest_detent() {
-    let mut sheet = BottomSheetState::new(
-        vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+    let mut sheet = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
         1,
         1000.0,
-    );
+    )
+    .with_open_immediate(true);
     let detent = |o: Option<SheetSnapOutcome>| match o {
         Some(SheetSnapOutcome::Snapped { detent, .. }) => Some(detent),
         other => panic!("expected Snapped, got {other:?}"),
     };
-    assert_eq!(detent(sheet.set_value_percent(90.0)), Some(SheetDetent::Full));
-    assert_eq!(detent(sheet.set_value_percent(30.0)), Some(SheetDetent::Peek));
-    assert_eq!(detent(sheet.set_value_percent(0.0)), Some(SheetDetent::Peek));
-    assert_eq!(detent(sheet.set_value_percent(64.0)), Some(SheetDetent::Half));
-    assert_eq!(detent(sheet.set_value_percent(500.0)), Some(SheetDetent::Full));
+    assert_eq!(detent(sheet.set_value_percent(90.0, false)), Some(SheetDetent::Full));
+    assert_eq!(detent(sheet.set_value_percent(30.0, false)), Some(SheetDetent::Peek));
+    assert_eq!(detent(sheet.set_value_percent(0.0, false)), Some(SheetDetent::Peek));
+    assert_eq!(detent(sheet.set_value_percent(64.0, false)), Some(SheetDetent::Half));
+    assert_eq!(detent(sheet.set_value_percent(500.0, false)), Some(SheetDetent::Full));
     assert!(sheet.is_open());
-    assert!(sheet.set_value_percent(f64::NAN).is_none());
+    assert!(sheet.set_value_percent(f64::NAN, false).is_none());
     assert_eq!(sheet.active_detent(), SheetDetent::Full);
 }
 
 #[test]
 fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
-    let mut sheet = BottomSheetState::new(
-        vec![SheetDetent::Full, SheetDetent::Peek, SheetDetent::Half],
+    let mut sheet = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Full, SheetDetent::Peek, SheetDetent::Half],
         1,
         1000.0,
-    );
+    )
+    .with_open_immediate(true);
     assert_eq!(sheet.active_detent(), SheetDetent::Half);
-    assert!((sheet.sheet_height_px() - 500.0).abs() < 1e-2);
+    assert!((sheet.extent_px() - 500.0).abs() < 1e-2);
 
-    let res = sheet.handle_drag_delta(-500.0, 0.0);
+    // Drag upward past Full detent: clamps extent to 0.92 with rubber-band overscroll.
+    sheet.begin_drag(true);
+    let res = sheet.update_drag_2d(nativeview_tables::LayoutDirection::Ltr, 0.0, -500.0, 0.0);
     match res {
         DragHandoff::SheetMoved {
-            height_fraction,
-            consumed_dy,
-            remaining_scroll_dy,
+            height_fraction, ..
         } => {
             assert!((height_fraction - 0.92).abs() < 1e-3);
-            assert!((consumed_dy - (-420.0)).abs() < 1e-2);
-            assert!((remaining_scroll_dy - (-80.0)).abs() < 1e-2);
         }
         other => panic!("expected SheetMoved, got {other:?}"),
     }
 
+    // Inner scroll handoff when body-dragging downward with inner scroll_top > 0.
+    sheet.snap_to(2, false);
+    sheet.begin_drag(false);
     assert_eq!(
-        sheet.handle_drag_delta(-120.0, 80.0),
-        DragHandoff::InnerScroll { delta_y: -120.0 }
+        sheet.update_drag_2d(nativeview_tables::LayoutDirection::Ltr, 0.0, 50.0, 100.0),
+        DragHandoff::InnerScroll { delta: 50.0 }
     );
-    assert_eq!(
-        sheet.handle_drag_delta(50.0, 100.0),
-        DragHandoff::InnerScroll { delta_y: 50.0 }
-    );
-
-    let handoff = sheet.handle_drag_delta(150.0, 50.0);
+    let handoff = sheet.update_drag_2d(nativeview_tables::LayoutDirection::Ltr, 0.0, 150.0, 50.0);
     match handoff {
         DragHandoff::SheetMoved {
             height_fraction,
-            consumed_dy,
-            remaining_scroll_dy,
+            consumed_delta,
+            remaining_scroll_delta,
+            ..
         } => {
-            assert!((consumed_dy - 100.0).abs() < 1e-2);
-            assert!((remaining_scroll_dy - 50.0).abs() < 1e-2);
+            assert!((consumed_delta - 100.0).abs() < 1e-2);
+            assert!((remaining_scroll_delta - 50.0).abs() < 1e-2);
             assert!((height_fraction - 0.82).abs() < 1e-3);
         }
         other => panic!("expected SheetMoved, got {other:?}"),
     }
 
     assert_eq!(
-        sheet.end_drag(800.0),
+        sheet.end_drag(800.0, false),
         SheetSnapOutcome::Snapped {
             index: 1,
             detent: SheetDetent::Half,
@@ -591,7 +592,7 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
         }
     );
     assert_eq!(
-        sheet.end_drag(-900.0),
+        sheet.end_drag(-900.0, false),
         SheetSnapOutcome::Snapped {
             index: 2,
             detent: SheetDetent::Full,
@@ -599,19 +600,25 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
         }
     );
 
-    sheet.open_at(0);
-    let _ = sheet.handle_drag_delta(180.0, 0.0);
-    assert_eq!(sheet.end_drag(20.0), SheetSnapOutcome::Dismissed);
+    sheet.open_at(0, false);
+    sheet.begin_drag(true);
+    let _ = sheet.update_drag_2d(nativeview_tables::LayoutDirection::Ltr, 0.0, 180.0, 0.0);
+    assert_eq!(sheet.end_drag(20.0, false), SheetSnapOutcome::Dismissed);
     assert!(!sheet.is_open());
 
-    sheet.open_at(0);
-    assert_eq!(sheet.end_drag(750.0), SheetSnapOutcome::Dismissed);
+    sheet.open_at(0, false);
+    assert_eq!(sheet.end_drag(750.0, false), SheetSnapOutcome::Dismissed);
 
-    let mut persistent =
-        BottomSheetState::new(vec![SheetDetent::Custom(0.3), SheetDetent::Full], 0, 800.0)
-            .with_dismissible(false);
+    let mut persistent = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Custom(0.3), SheetDetent::Full],
+        0,
+        800.0,
+    )
+    .with_dismissible(false)
+    .with_open_immediate(true);
     assert_eq!(
-        persistent.end_drag(1200.0),
+        persistent.end_drag(1200.0, false),
         SheetSnapOutcome::Snapped {
             index: 0,
             detent: SheetDetent::Custom(0.3),

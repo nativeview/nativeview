@@ -66,7 +66,7 @@ pub use date::{
     picker as date_picker, range_state as date_picker_range_state, state as date_picker_state,
 };
 #[cfg(feature = "overlays")]
-pub use overlays::{bottom_sheet, bottom_sheet_state, context_menu, dropdown, hover_card, sheet};
+pub use overlays::{bottom_sheet, context_menu, dropdown, hover_card, sheet};
 pub use feedback::tooltip;
 #[cfg(feature = "button")]
 pub use feedback::error_boundary;
@@ -147,9 +147,7 @@ pub use actions::{
 #[cfg(feature = "button")]
 pub use attachment_picker::{AttachmentItem, AttachmentList, AttachmentPicker, AttachmentStatus};
 #[cfg(feature = "overlays")]
-pub use bottom_sheet::{
-    BottomSheet, BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
-};
+pub use bottom_sheet::BottomSheet;
 #[cfg(all(feature = "overlays", feature = "text-input"))]
 pub use combobox::Combobox;
 #[cfg(feature = "overlays")]
@@ -286,7 +284,12 @@ pub use nativeview_primitives::hover_intent::{
     TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WARM_GROUP_WINDOW_MS,
 };
 #[cfg(feature = "overlays")]
-pub use sheet::{Sheet, SheetSide, SheetVariant};
+pub use sheet::{
+    use_sheet_presenter, DragHandoff, PresenterEffectConfig, PresenterTransform, Sheet,
+    SheetConfig, SheetDetent, SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter,
+    SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
+    SheetVariant,
+};
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
 pub use table::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,

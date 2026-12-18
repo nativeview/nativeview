@@ -824,19 +824,21 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
         true,
     );
 
-    // P2-2: BottomSheetState::set_drag_from_start resets height_fraction when reversing below scroll_top.
-    let mut bs = BottomSheetState::new(
-        vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+    // P2-2: SheetState::update_drag_2d resets extent when reversing below scroll_top.
+    let mut bs = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
         1,
         800.0,
     )
-    .with_open(true);
-    let _ = bs.set_drag_from_start(0.5, 200.0, 100.0);
-    assert!(bs.height_fraction() < 0.5);
-    let handoff = bs.set_drag_from_start(0.5, 50.0, 100.0);
+    .with_open_immediate(true);
+    bs.begin_drag(false);
+    let _ = bs.update_drag_2d(nativeview_tables::LayoutDirection::Ltr, 0.0, 200.0, 100.0);
+    assert!(bs.extent_fraction() < 0.5);
+    let handoff = bs.update_drag_2d(nativeview_tables::LayoutDirection::Ltr, 0.0, 50.0, 100.0);
     assert!(matches!(handoff, DragHandoff::InnerScroll { .. }));
     assert!(
-        (bs.height_fraction() - 0.5).abs() < 1e-4,
-        "reversing total_dy back below inner_scroll_top must reset height_fraction to start_fraction"
+        (bs.extent_fraction() - 0.5).abs() < 1e-4,
+        "reversing total_dy back below inner_scroll_top must reset extent_fraction to start"
     );
 }

@@ -199,7 +199,7 @@ fn keyboard_avoiding_view_consumes_bottom_safe_area_only_when_included() {
 #[cfg(feature = "overlays")]
 #[test]
 fn sheet_and_bottom_sheet_respect_and_consume_safe_area_by_default() {
-    use nativeview_ui::{BottomSheet, Sheet, SheetSide};
+    use nativeview_ui::{BottomSheet, Sheet, SheetEdge};
 
     SAFE_STORE.with(|s| *s.borrow_mut() = None);
     let h = UiHarness::new(|| {
@@ -207,7 +207,7 @@ fn sheet_and_bottom_sheet_respect_and_consume_safe_area_by_default() {
             let open = Signal::new(true);
             view! {
                 Node {
-                    Sheet(open: open, side: SheetSide::Left, test_id: "left-sheet") {
+                    Sheet(open: open, edge: SheetEdge::Leading, test_id: "left-sheet") {
                         InsetReadout(test_id: "left-sheet-inner")
                     }
                     BottomSheet(open: open, test_id: "bot-sheet") {
@@ -348,7 +348,7 @@ fn caller_nv_style_padding_combines_additively_with_safe_area_across_layout_chro
 #[test]
 fn caller_nv_style_padding_combines_additively_with_safe_area_across_sheets() {
     use nativeview_style::TypedStyle;
-    use nativeview_ui::{BottomSheet, Sheet, SheetSide};
+    use nativeview_ui::{BottomSheet, Sheet, SheetEdge};
 
     SAFE_STORE.with(|s| *s.borrow_mut() = None);
     let h = UiHarness::new(|| {
@@ -358,7 +358,7 @@ fn caller_nv_style_padding_combines_additively_with_safe_area_across_sheets() {
                 Node {
                     Sheet(
                         open: open,
-                        side: SheetSide::Left,
+                        edge: SheetEdge::Leading,
                         test_id: "left-sheet-pad",
                         nv_style: TypedStyle::new().padding(12.0),
                     ) {
