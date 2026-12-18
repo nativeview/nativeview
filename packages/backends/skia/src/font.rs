@@ -141,7 +141,7 @@ impl BitmapFontTextMeasurer {
 
         match max_width {
             // Min-content probe: the longest word, one line per word (monospace advances).
-            Some(mw) if !(mw > 0.0) => {
+            Some(mw) if mw.is_nan() || mw <= 0.0 => {
                 let (longest, words) = text
                     .split_whitespace()
                     .fold((0usize, 0usize), |(l, n), w| (l.max(w.chars().count()), n + 1));

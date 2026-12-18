@@ -70,7 +70,7 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
     let sections = Match::new(
         move || query.get(),
         move |q: &String| -> AnyView {
-            let needle = q.trim().to_ascii_lowercase();
+            let needle = q.trim();
             if needle.is_empty() {
                 let mut views: Vec<AnyView> = Vec::new();
                 if !key_items.is_empty() {
@@ -107,8 +107,8 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                 return AnyView::new(views);
             }
             let matches = |it: &CrateItemDoc| {
-                it.name.to_ascii_lowercase().contains(&needle)
-                    || it.summary.to_ascii_lowercase().contains(&needle)
+                nativeview_abi::contains_ignore_ascii_case(&it.name, needle)
+                    || nativeview_abi::contains_ignore_ascii_case(&it.summary, needle)
             };
             let views: Vec<AnyView> = all_groups
                 .iter()

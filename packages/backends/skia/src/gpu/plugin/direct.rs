@@ -178,8 +178,7 @@ impl DirectCacheEntry {
                 CacheOp::Drop => drop(Box::from_raw(p.cast::<T>().as_ptr())),
             } }
         }
-        // SAFETY: `Box::into_raw` is always non-null (even for ZSTs).
-        let ptr = unsafe { NonNull::new_unchecked(Box::into_raw(Box::new(val))) }.cast::<()>();
+        let ptr = Box::into_non_null(Box::new(val)).cast::<()>();
         Self { slot, type_id: TypeId::of::<T>(), ptr, op: dispatch::<T> }
     }
 

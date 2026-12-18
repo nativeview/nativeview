@@ -221,7 +221,7 @@ pub fn minify_css(css: &str) -> String {
                 }
             }
             pending_space = false;
-            let ch = css[i..].chars().next().unwrap();
+            let Some(ch) = css[i..].chars().next() else { break };
             out.push(ch);
             i += ch.len_utf8();
             continue;
@@ -230,7 +230,7 @@ pub fn minify_css(css: &str) -> String {
             out.push(b as char);
             if b == b'\\' && i + 1 < bytes.len() {
                 i += 1;
-                let ch = css[i..].chars().next().unwrap();
+                let Some(ch) = css[i..].chars().next() else { break };
                 out.push(ch);
                 i += ch.len_utf8();
                 continue;

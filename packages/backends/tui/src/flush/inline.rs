@@ -260,8 +260,8 @@ impl InlineState {
                 let clear_from = if clear_spare { target_rows } else { keep_rows };
                 write_move_cursor(out, *cur_x, *cur_y, 0, clear_from, width, false);
                 out.extend_from_slice(b"\x1b[0m\x1b[J");
-                for r in usize::from(clear_from)..INLINE_ROW_LEN_CAP {
-                    self.row_lens[r] = 0;
+                if let Some(stale) = self.row_lens.get_mut(usize::from(clear_from)..) {
+                    stale.fill(0);
                 }
                 *cur_x = Some(0);
                 *cur_y = Some(clear_from);

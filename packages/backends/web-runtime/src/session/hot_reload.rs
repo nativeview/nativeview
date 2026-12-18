@@ -208,10 +208,14 @@ impl WebAppSession {
                 component_stack_of: &|id| app_ref.component_stack_of(id),
                 reactivity_graph: &|| app_ref.reactivity_graph(),
                 animations: &|| {
-                    let mut out = self.tick_hooks.collect_active_animations();
                     #[cfg(target_arch = "wasm32")]
-                    collect_browser_waapi_animations(&mut out);
-                    out
+                    {
+                        let mut out = self.tick_hooks.collect_active_animations();
+                        collect_browser_waapi_animations(&mut out);
+                        out
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.tick_hooks.collect_active_animations()
                 },
             };
             let mut ro = ReadOnlyStore(app_ref.store());

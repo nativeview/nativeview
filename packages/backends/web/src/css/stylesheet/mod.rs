@@ -235,7 +235,7 @@ impl StyleSheetCache {
             || store
                 .try_row::<Interaction>(id)
                 .is_some_and(|i| !i.state_rules().is_none());
-        let idx = id.index() as usize;
+        let idx = id.index();
         let raw_id = id.raw();
         let is_churning = !has_layered_overrides
             && self

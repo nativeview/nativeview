@@ -429,8 +429,12 @@ fn significant_words(text: &str) -> Vec<String> {
     ];
     let mut words: Vec<String> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .map(str::to_ascii_lowercase)
-        .filter(|w| w.len() >= 4 && !STOP.contains(&w.as_str()))
+        .filter(|w| w.len() >= 4 && !STOP.iter().any(|stop| w.eq_ignore_ascii_case(stop)))
+        .map(|w| {
+            let mut word = w.to_owned();
+            word.make_ascii_lowercase();
+            word
+        })
         .collect();
     words.sort();
     words.dedup();

@@ -17,6 +17,6 @@ mod scroll_snap;
 mod state;
 #[cfg(target_arch = "wasm32")] pub(crate) mod wasm_helpers;
 pub use scroll_snap::{
-    compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollSnapFallbackTracker,
+    compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
 };
 pub use state::*;

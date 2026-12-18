@@ -89,12 +89,6 @@ pub(crate) fn warmup_critical_ui_pipelines(dc: &mut DirectContext) {
     warmup_selected_pipelines(dc, true, false, SyncCpu::No);
 }
 
-/// Pre-compiles non-critical/deferred UI shader permutations on `dc` (`SyncCpu::No`).
-#[cfg(all(feature = "skia-metal", test))]
-pub(crate) fn warmup_deferred_ui_pipelines(dc: &mut DirectContext) {
-    warmup_selected_pipelines(dc, false, true, SyncCpu::No);
-}
-
 /// Pre-compiles all core UI shader/PSO permutations on `dc` and submits asynchronously (`SyncCpu::No`).
 #[cfg(any(feature = "skia-vulkan", feature = "skia-d3d", test))]
 pub(crate) fn warmup_ui_pipelines(dc: &mut DirectContext) {

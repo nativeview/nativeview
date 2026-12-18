@@ -206,7 +206,7 @@ fn capture_image_view(
         attrs
     }));
 
-    let aspect = (width > 0 && height > 0).then(|| width as f32 / height as f32);
+    let aspect = (width > 0 && height > 0).then_some(width as f32 / height as f32);
     let mut image = Image::new(ImageSrc::from(src_url))
         .alt(alt_text.clone())
         .fit(ImageFit::Contain)

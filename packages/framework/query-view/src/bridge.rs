@@ -376,7 +376,8 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
             let bridge_for_drop = bridge.clone();
             let client_for_drop = client.clone();
             on_cleanup_in_scope(provider_scope, move || {
-                drop(ssr_guard);
+                // Detaches SSR hydration (a no-op guard off the web DOM) when the provider unmounts.
+                let _detach_ssr_hydration = ssr_guard;
                 bridge_for_drop.mark_unmounted();
                 client_for_drop.clear_wake_callback(wake_token);
             });

@@ -64,15 +64,25 @@ impl DocsLanguage {
     /// The language a code fence tag (`rust`, `kt`, `c++`, `tsx`, …) or an `sdk=<token>` value
     /// names, case-insensitively.
     pub fn parse(tag: &str) -> Option<Self> {
-        let tag = tag.trim().to_ascii_lowercase();
-        let token = match tag.as_str() {
-            "rs" => "rust",
-            "kt" | "kts" => "kotlin",
-            "c++" | "cxx" | "cc" | "hpp" => "cpp",
-            "ts" | "tsx" | "javascript" | "js" | "jsx" => "typescript",
-            other => other,
-        };
-        Self::ALL.into_iter().find(|l| l.as_str() == token)
+        const ALIASES: [(&str, DocsLanguage); 12] = [
+            ("rs", DocsLanguage::Rust),
+            ("kt", DocsLanguage::Kotlin),
+            ("kts", DocsLanguage::Kotlin),
+            ("c++", DocsLanguage::Cpp),
+            ("cxx", DocsLanguage::Cpp),
+            ("cc", DocsLanguage::Cpp),
+            ("hpp", DocsLanguage::Cpp),
+            ("ts", DocsLanguage::TypeScript),
+            ("tsx", DocsLanguage::TypeScript),
+            ("javascript", DocsLanguage::TypeScript),
+            ("js", DocsLanguage::TypeScript),
+            ("jsx", DocsLanguage::TypeScript),
+        ];
+        let trimmed = tag.trim();
+        Self::ALL
+            .into_iter()
+            .find(|l| l.as_str().eq_ignore_ascii_case(trimmed))
+            .or_else(|| nativeview_abi::lookup_ignore_ascii_case(&ALIASES, trimmed))
     }
 
     /// The language of the `/sdks/<token>` content route (`None` elsewhere, including `/sdks`).

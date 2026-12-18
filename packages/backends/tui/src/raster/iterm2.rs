@@ -165,10 +165,7 @@ fn encode_rgba_png_with_scratch(
         }
     }
 
-    if !write_png_chunk(out, *b"IDAT", idat_scratch) || !write_png_chunk(out, *b"IEND", &[]) {
-        return false;
-    }
-    true
+    write_png_chunk(out, *b"IDAT", idat_scratch) && write_png_chunk(out, *b"IEND", &[])
 }
 
 fn write_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], data: &[u8]) -> bool {

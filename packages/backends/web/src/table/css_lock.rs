@@ -14,10 +14,13 @@ use std::collections::HashMap;
 
 use nativeview_store::NodeId;
 
+/// Live CSS property-value pairs keyed by `(system_id, node_id)`.
+type InlineDeclMap = HashMap<(u64, NodeId), Vec<(&'static str, String)>>;
+
 /// Per-module table of the live inline declarations of `(system_id, node_id)`.
 #[derive(Default)]
 pub struct LiveInlineCss {
-    decls: RefCell<HashMap<(u64, NodeId), Vec<(&'static str, String)>>>,
+    decls: RefCell<InlineDeclMap>,
 }
 
 impl LiveInlineCss {

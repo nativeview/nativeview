@@ -1,7 +1,8 @@
 //! Terminal capability detection, protocol selection, configuration, and statistics for
 //! [`super::PixelPresenter`].
 
-use crate::color::{contains_ascii_ci, ColorDepth};
+use crate::color::ColorDepth;
+use nativeview_abi::contains_ignore_ascii_case;
 use crate::terminal::probe::TerminalCaps;
 
 use super::blocks::RasterFallback;
@@ -118,13 +119,13 @@ impl RasterCaps {
         let term = self.term.as_deref().unwrap_or("");
 
         // Konsole has inconsistent graphics placeholder support -> pure Unicode blocks.
-        if contains_ascii_ci(xtv, "konsole") || contains_ascii_ci(tp, "konsole") {
+        if contains_ignore_ascii_case(xtv, "konsole") || contains_ignore_ascii_case(tp, "konsole") {
             return RasterProtocol::Unicode(fallback);
         }
 
         // WezTerm & Contour lack Kitty U=1 Unicode placeholders -> blacklist Kitty.
-        let is_wezterm = contains_ascii_ci(xtv, "wezterm") || contains_ascii_ci(tp, "wezterm");
-        let is_contour = contains_ascii_ci(xtv, "contour") || contains_ascii_ci(tp, "contour");
+        let is_wezterm = contains_ignore_ascii_case(xtv, "wezterm") || contains_ignore_ascii_case(tp, "wezterm");
+        let is_contour = contains_ignore_ascii_case(xtv, "contour") || contains_ignore_ascii_case(tp, "contour");
         let kitty_blacklisted = is_wezterm || is_contour;
 
         let is_kitty_like = if self.in_tmux {
@@ -134,11 +135,11 @@ impl RasterCaps {
         } else {
             self.kitty_graphics
                 || self.has_kitty_env
-                || contains_ascii_ci(xtv, "kitty")
-                || contains_ascii_ci(xtv, "ghostty")
-                || contains_ascii_ci(tp, "ghostty")
-                || contains_ascii_ci(term, "xterm-kitty")
-                || contains_ascii_ci(term, "xterm-ghostty")
+                || contains_ignore_ascii_case(xtv, "kitty")
+                || contains_ignore_ascii_case(xtv, "ghostty")
+                || contains_ignore_ascii_case(tp, "ghostty")
+                || contains_ignore_ascii_case(term, "xterm-kitty")
+                || contains_ignore_ascii_case(term, "xterm-ghostty")
         };
 
         if is_kitty_like && !kitty_blacklisted && self.color_depth == ColorDepth::TrueColor {
@@ -151,9 +152,9 @@ impl RasterCaps {
 
         // iTerm2 & WezTerm support OSC 1337 lossless PNG inline graphics.
         let is_iterm2 = is_wezterm
-            || contains_ascii_ci(xtv, "iterm2")
-            || contains_ascii_ci(tp, "iterm.app")
-            || contains_ascii_ci(tp, "mintty");
+            || contains_ignore_ascii_case(xtv, "iterm2")
+            || contains_ignore_ascii_case(tp, "iterm.app")
+            || contains_ignore_ascii_case(tp, "mintty");
         if is_iterm2 && self.color_depth == ColorDepth::TrueColor {
             return RasterProtocol::Iterm2;
         }

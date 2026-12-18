@@ -101,10 +101,16 @@ pub(crate) fn first_route(nodes: &[NavNode]) -> Option<&str> {
 mod tests {
     use super::*;
 
+    fn lower(title: &str) -> String {
+        let mut slug = title.to_owned();
+        slug.make_ascii_lowercase();
+        slug
+    }
+
     fn page(title: &str) -> NavNode {
         NavNode::Page {
             title: title.into(),
-            route: format!("/m/{}", title.to_ascii_lowercase()),
+            route: format!("/m/{}", lower(title)),
             badge: None,
             icon: None,
         }
@@ -119,7 +125,7 @@ mod tests {
     fn folder(title: &str, children: Vec<NavNode>) -> NavNode {
         NavNode::Folder {
             title: title.into(),
-            slug: title.to_ascii_lowercase(),
+            slug: lower(title),
             index_route: None,
             collapsed: false,
             badge: None,

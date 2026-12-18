@@ -114,9 +114,10 @@ impl<E> LayoutObservationMap<E> {
         changes: &ChangeSet,
         state: &WebEventState,
         retagged: &[NodeId],
-        lookup: impl Fn(NodeId) -> Option<E>,
-        visit_all_live: impl FnOnce(&mut dyn FnMut(NodeId, E)),
-    ) {
+        live_elements: &HashMap<NodeId, E>,
+    ) where
+        E: Clone,
+    {
         if !state.want_layout_observer() {
             if !self.entries.is_empty() {
                 self.clear(ops);
@@ -137,29 +138,29 @@ impl<E> LayoutObservationMap<E> {
                 self.unobserve_id(ops, id);
             }
             for &id in &tc.nodes {
-                self.sync_candidate(ops, store, state, id, &lookup);
+                self.sync_candidate(ops, store, state, id, live_elements);
             }
         }
 
         // 2. Observe newly created subscribing nodes.
         for &id in &changes.created {
-            self.sync_candidate(ops, store, state, id, &lookup);
+            self.sync_candidate(ops, store, state, id, live_elements);
         }
 
         // 3. Swap observed DOM elements on retag (`div <-> span` or plugin tag transitions).
         for &id in retagged {
-            self.sync_candidate(ops, store, state, id, &lookup);
+            self.sync_candidate(ops, store, state, id, live_elements);
         }
 
         // 4. Cold-start fallback: if subscribers already existed in `live_elements` prior to this
         //    commit without appearing in `changes` (e.g. post-hydration adoption), seed them once.
         if was_empty && self.entries.len() < state.non_root_layout_listener_count() as usize {
-            visit_all_live(&mut |id, el| {
+            for (&id, el) in live_elements {
                 if id != NodeId::ROOT && store.is_live(id) && state.listens_any_layout(id) {
                     let listeners = state.tracker.listeners_of::<Layout>(id);
-                    self.observe_element(ops, id, el, listeners);
+                    self.observe_element(ops, id, el.clone(), listeners);
                 }
-            });
+            }
         }
 
         if self.entries.is_empty() {
@@ -181,14 +182,16 @@ impl<E> LayoutObservationMap<E> {
         store: &NodeStore,
         state: &WebEventState,
         id: NodeId,
-        lookup: &impl Fn(NodeId) -> Option<E>,
-    ) {
+        live_elements: &HashMap<NodeId, E>,
+    ) where
+        E: Clone,
+    {
         if id == NodeId::ROOT {
             return;
         }
         if store.is_live(id) && state.listens_any_layout(id) {
             let listeners = state.tracker.listeners_of::<Layout>(id);
-            if let Some(el) = lookup(id) {
+            if let Some(el) = live_elements.get(&id).cloned() {
                 self.observe_element(ops, id, el, listeners);
             } else {
                 self.unobserve_id(ops, id);
@@ -313,19 +316,7 @@ mod tests {
         elements: &HashMap<NodeId, u32>,
     ) {
         state.sync(store, changes, |_, _, _| {});
-        map.sync(
-            ops,
-            store,
-            changes,
-            state,
-            retagged,
-            |id| elements.get(&id).copied(),
-            |visit| {
-                for (&id, &el) in elements {
-                    visit(id, el);
-                }
-            },
-        );
+        map.sync(ops, store, changes, state, retagged, elements);
     }
 
     #[test]

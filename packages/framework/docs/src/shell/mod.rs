@@ -50,13 +50,16 @@ use crate::render::{html_data_attrs_reactive, scroll_y, DocsMarkdownHostProvider
 use crate::route::DocsRoute;
 use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContext};
 
+/// The mounted page entry's live `(scroll y, viewport height)` signal, once it mounts.
+type ActiveScrollMetrics = Rc<Cell<Option<Signal<(f32, f32)>>>>;
+
 /// Modifier that maintains one child `ScopeId` per `history_entry_id` on a shared scroll
 /// container (`docs-main-scroll` / `docs-custom-scroll`), dehydrating its `StateSlab` scroll
 /// metrics via `dump_scope_subtree` on navigation and rehydrating via `with_scope_snapshot` on
 /// Back / Forward without remounting persistent sibling stages.
 struct EntryScopedScrollModifier {
     state: DocsState,
-    active_metrics: Rc<Cell<Option<Signal<(f32, f32)>>>>,
+    active_metrics: ActiveScrollMetrics,
 }
 
 impl Modifier for EntryScopedScrollModifier {
@@ -168,7 +171,7 @@ impl Modifier for EntryScopedScrollModifier {
 /// scoped `StateSlab` dehydration/rehydration (`EntryScopedScrollModifier`), applies explicit ToC
 /// / `#anchor` scroll jumps, and reports live scroll offsets to `DocsScrollSpyState`.
 fn page_scroll(node: Node, state: DocsState) -> Node {
-    let active_metrics: Rc<Cell<Option<Signal<(f32, f32)>>>> = Rc::new(Cell::new(None));
+    let active_metrics: ActiveScrollMetrics = Rc::new(Cell::new(None));
     let metrics_for_req = Rc::clone(&active_metrics);
     let metrics_for_scroll = Rc::clone(&active_metrics);
     let mut last_req_seq: u32 = 0;

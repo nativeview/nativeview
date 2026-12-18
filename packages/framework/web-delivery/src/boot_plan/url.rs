@@ -58,7 +58,9 @@ pub(crate) fn normalize_origin_url(raw: &str) -> Option<String> {
             return None;
         }
         let port = parse_optional_port(port_rem)?;
-        (host_raw.to_ascii_lowercase(), port)
+        let mut host = host_raw.to_owned();
+        host.make_ascii_lowercase();
+        (host, port)
     };
 
     match port {

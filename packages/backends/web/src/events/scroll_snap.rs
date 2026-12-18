@@ -89,25 +89,46 @@ impl ScrollSnapFallbackTracker {
     }
 }
 
+/// One scroll container's geometry in CSS px: its scroll offset, its viewport (client box) and
+/// its scrollable content size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollMetrics {
+    /// Current scroll offset `(x, y)`.
+    pub offset: (f64, f64),
+    /// Visible viewport size `(width, height)`.
+    pub viewport: (f64, f64),
+    /// Scrollable content size `(width, height)`.
+    pub content: (f64, f64),
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ScrollMetrics {
+    /// Reads `el`'s scroll offset, client size and scroll size.
+    pub(crate) fn of(el: &web_sys::Element) -> Self {
+        Self {
+            offset: crate::scroll_dom::read_scroll_xy_f64(el),
+            viewport: (el.client_width() as f64, el.client_height() as f64),
+            content: (el.scroll_width() as f64, el.scroll_height() as f64),
+        }
+    }
+}
+
 /// Computes a bounded speculative prepare rect `(x, y, width, height)` ahead of a wheel or scroll
-/// delta `(delta_x, delta_y)` (positive advances toward larger offset), extending 1–2 viewports
-/// along each active axis and clamped to `[0, content]`. Returns `None` for non-finite/degenerate
-/// viewports or when the projected rect does not extend past the current viewport.
+/// `delta` `(x, y)` (positive advances toward larger offset), extending 1–2 viewports along each
+/// active axis and clamped to `[0, content]`. Returns `None` for non-finite/degenerate viewports
+/// or when the projected rect does not extend past the current viewport.
 pub fn compute_scroll_prepare_rect(
-    offset_x: f64,
-    offset_y: f64,
-    viewport_w: f64,
-    viewport_h: f64,
-    content_w: f64,
-    content_h: f64,
-    delta_x: f64,
-    delta_y: f64,
+    metrics: ScrollMetrics,
+    delta: (f64, f64),
 ) -> Option<(f32, f32, f32, f32)> {
-    if !viewport_w.is_finite()
-        || !viewport_h.is_finite()
-        || !(viewport_w > 0.0)
-        || !(viewport_h > 0.0)
-    {
+    let ScrollMetrics {
+        offset: (offset_x, offset_y),
+        viewport: (viewport_w, viewport_h),
+        content: (content_w, content_h),
+    } = metrics;
+    let (delta_x, delta_y) = delta;
+    let positive = |v: f64| v.is_finite() && v > 0.0;
+    if !positive(viewport_w) || !positive(viewport_h) {
         return None;
     }
     let cw = if content_w.is_finite() { content_w.max(viewport_w) } else { viewport_w };
@@ -126,7 +147,7 @@ pub fn compute_scroll_prepare_rect(
     let ry1 = if dy > 0.0 { (oy + viewport_h + ly).min(ch) } else { (oy + viewport_h).min(ch) };
     let rw = rx1 - rx0;
     let rh = ry1 - ry0;
-    if !(rw > 0.0) || !(rh > 0.0) {
+    if !positive(rw) || !positive(rh) {
         return None;
     }
     let extends = (ox - rx0) > 0.5
@@ -153,7 +174,9 @@ mod wasm_impl {
     };
     use crate::scroll_dom::read_scroll_xy_f64;
 
-    use super::{compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollSnapFallbackTracker};
+    use super::{
+        compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
+    };
 
     const SCROLL_SNAP_DEBOUNCE_MS: i32 = 120;
 
@@ -417,18 +440,14 @@ mod wasm_impl {
                     ) else {
                         continue;
                     };
-                    let t = &chain[i].1;
-                    let (vw, vh) = (t.client_width() as f64, t.client_height() as f64);
-                    let (cw, ch) = (t.scroll_width() as f64, t.scroll_height() as f64);
-                    let (dx, dy) = match mode {
+                    let metrics = ScrollMetrics::of(&chain[i].1);
+                    let (vw, vh) = metrics.viewport;
+                    let delta = match mode {
                         1 => (raw_dx * 16.0, raw_dy * 16.0),
                         2 => (raw_dx * vw, raw_dy * vh),
                         _ => (raw_dx, raw_dy),
                     };
-                    let (ox, oy) = read_scroll_xy_f64(t);
-                    if let Some(rect) =
-                        compute_scroll_prepare_rect(ox, oy, vw, vh, cw, ch, dx, dy)
-                    {
+                    if let Some(rect) = compute_scroll_prepare_rect(metrics, delta) {
                         found = Some((id, rect));
                         break;
                     }
@@ -465,23 +484,14 @@ mod wasm_impl {
             ) else {
                 return;
             };
-            let t = &chain[0].1;
-            let (ox, oy) = read_scroll_xy_f64(t);
-            let (dx, dy) = {
+            let metrics = ScrollMetrics::of(&chain[0].1);
+            let (ox, oy) = metrics.offset;
+            let delta = {
                 let mut map = last_offsets.borrow_mut();
                 let prev = map.insert(id, (ox, oy)).unwrap_or((0.0, 0.0));
                 (ox - prev.0, oy - prev.1)
             };
-            if let Some((x, y, width, height)) = compute_scroll_prepare_rect(
-                ox,
-                oy,
-                t.client_width() as f64,
-                t.client_height() as f64,
-                t.scroll_width() as f64,
-                t.scroll_height() as f64,
-                dx,
-                dy,
-            ) {
+            if let Some((x, y, width, height)) = compute_scroll_prepare_rect(metrics, delta) {
                 sinks_scroll.emit(|q, sid, ts| {
                     q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
                         surface: sid,

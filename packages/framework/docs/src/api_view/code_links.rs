@@ -42,11 +42,13 @@ pub(crate) struct CodeLink {
     pub target: CodeLinkTarget,
 }
 
+/// The last page's scope: `(content route, site, API index, scope)`.
+type PageScope = (String, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>);
+
 thread_local! {
     /// Scope of the last page asked for: `(content route, site, API index, scope)`. Weak handles
     /// keep both allocations alive so a later site or index can never reuse their addresses.
-    static PAGE_SCOPE: RefCell<Option<(String, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>)>> =
-        const { RefCell::new(None) };
+    static PAGE_SCOPE: RefCell<Option<PageScope>> = const { RefCell::new(None) };
 }
 
 /// Scope of the active page: its crate plus the API types it references (cached per page, site,
@@ -396,7 +398,7 @@ mod tests {
                 for (is_code, segment) in inline_spans(line) {
                     if is_code {
                         if let Some(url) = repo_file_url(REPO, segment) {
-                            let rel = url.splitn(2, "/main/").nth(1).unwrap_or_default();
+                            let rel = url.split_once("/main/").map(|(_, rel)| rel).unwrap_or_default();
                             if !root.join(rel).exists() {
                                 missing.push(at(segment));
                             }

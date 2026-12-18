@@ -379,8 +379,7 @@ impl<P: RoomPolicy> Room<P> {
             &mut scratch.expired_peers,
             &mut scratch.expired_local_peers,
         );
-        for i in 0..scratch.expired_peers.len() {
-            let expired_peer = scratch.expired_peers[i];
+        for &expired_peer in &scratch.expired_peers {
             self.broadcast_peer_left(expired_peer, None, now_ms);
         }
         self.presence

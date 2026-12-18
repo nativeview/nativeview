@@ -63,7 +63,7 @@ pub(crate) const MIN_CONTENT_PROBE_WIDTH: f32 = f32::MIN_POSITIVE;
 /// `w <= 0` or NaN; layout engines send `Some(0.0)` for a min-content probe).
 #[inline]
 pub(crate) fn is_min_content_probe(max_width: Option<f32>) -> bool {
-    max_width.is_some_and(|w| !(w > 0.0))
+    max_width.is_some_and(|w| w.is_nan() || w <= 0.0)
 }
 
 /// `cosmic-text` wrap mode of a min-content probe (CSS Text 3 §5.5, the same policy as the C++,

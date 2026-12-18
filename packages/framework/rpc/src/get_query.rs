@@ -82,15 +82,15 @@ pub const fn encoded_base64url_len(raw_len: usize) -> usize {
 /// Appends RFC 4648 URL-safe base64 (without `=` padding) for `cbor` into `out`.
 pub fn encode_get_query_param_into(cbor: &[u8], out: &mut String) {
     out.reserve(encoded_base64url_len(cbor.len()));
-    let mut chunks = cbor.chunks_exact(3);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = cbor.as_chunks::<3>();
+    for chunk in chunks {
         let n = ((chunk[0] as u32) << 16) | ((chunk[1] as u32) << 8) | (chunk[2] as u32);
         out.push(B64URL_ALPHABET[((n >> 18) & 0x3F) as usize] as char);
         out.push(B64URL_ALPHABET[((n >> 12) & 0x3F) as usize] as char);
         out.push(B64URL_ALPHABET[((n >> 6) & 0x3F) as usize] as char);
         out.push(B64URL_ALPHABET[(n & 0x3F) as usize] as char);
     }
-    match chunks.remainder() {
+    match remainder {
         [] => {}
         [b0] => {
             let n = (*b0 as u32) << 16;
@@ -168,8 +168,8 @@ pub fn decode_get_query_param(
     }
 
     let mut out = Vec::with_capacity(decoded_len);
-    let mut chunks = bytes.chunks_exact(4);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<4>();
+    for chunk in chunks {
         let v0 = B64URL_DECODE[chunk[0] as usize];
         let v1 = B64URL_DECODE[chunk[1] as usize];
         let v2 = B64URL_DECODE[chunk[2] as usize];
@@ -183,7 +183,7 @@ pub fn decode_get_query_param(
         out.push((n & 0xFF) as u8);
     }
 
-    match chunks.remainder() {
+    match remainder {
         [] => {}
         [c0, c1] => {
             let v0 = B64URL_DECODE[*c0 as usize];

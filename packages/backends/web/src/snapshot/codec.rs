@@ -135,15 +135,15 @@ fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
 }
 
 fn encode_base64_standard(input: &[u8], out: &mut String) {
-    let mut chunks = input.chunks_exact(3);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = input.as_chunks::<3>();
+    for chunk in chunks {
         let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
         out.push(B64_TABLE[((n >> 18) & 0x3f) as usize] as char);
         out.push(B64_TABLE[((n >> 12) & 0x3f) as usize] as char);
         out.push(B64_TABLE[((n >> 6) & 0x3f) as usize] as char);
         out.push(B64_TABLE[(n & 0x3f) as usize] as char);
     }
-    match chunks.remainder() {
+    match remainder {
         [a] => {
             let n = u32::from(*a) << 16;
             out.push(B64_TABLE[((n >> 18) & 0x3f) as usize] as char);
@@ -191,7 +191,7 @@ fn decode_base64_standard(input: &str) -> Option<Vec<u8>> {
     let out_len = (bytes.len() / 4) * 3 - pad;
     let mut out = Vec::with_capacity(out_len);
     let full_chunks = if pad == 0 { bytes.len() } else { bytes.len() - 4 };
-    for chunk in bytes[..full_chunks].chunks_exact(4) {
+    for chunk in bytes[..full_chunks].as_chunks::<4>().0 {
         let v0 = decode_b64_char(chunk[0])?;
         let v1 = decode_b64_char(chunk[1])?;
         let v2 = decode_b64_char(chunk[2])?;
