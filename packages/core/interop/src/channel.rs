@@ -52,9 +52,9 @@ impl ChannelPayload {
         Self(bytes.into())
     }
 
-    /// Converts an owned `Vec<u8>` into a shared [`ChannelPayload`].
+    /// Converts an owned `Vec<u8>` into a shared [`ChannelPayload`] in a single allocation.
     pub fn from_vec(bytes: Vec<u8>) -> Self {
-        Self(Arc::from(bytes.into_boxed_slice()))
+        Self(Arc::from(bytes.as_slice()))
     }
 
     /// Copies a byte slice once into a shared [`ChannelPayload`].
@@ -331,35 +331,77 @@ impl NvChannelBus {
         payload: ChannelPayload,
         retain: bool,
     ) -> Result<usize, InteropError> {
-        let (msg, callbacks) = {
+        self.publish_by_id_with(channel_id, sender_surface, encoding, retain, || payload)
+    }
+
+    /// Publishes a borrowed byte slice directly by C-friendly [`ChannelId`].
+    ///
+    /// Performs zero heap allocations when `retain` is `false` and the channel has no active
+    /// subscribers; otherwise copies `payload` once into a shared [`ChannelPayload`].
+    pub fn publish_slice_by_id(
+        &mut self,
+        channel_id: ChannelId,
+        sender_surface: Option<SurfaceId>,
+        encoding: PayloadEncoding,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<usize, InteropError> {
+        self.publish_by_id_with(channel_id, sender_surface, encoding, retain, || {
+            ChannelPayload::from_slice(payload)
+        })
+    }
+
+    fn publish_by_id_with(
+        &mut self,
+        channel_id: ChannelId,
+        sender_surface: Option<SurfaceId>,
+        encoding: PayloadEncoding,
+        retain: bool,
+        make_payload: impl FnOnce() -> ChannelPayload,
+    ) -> Result<usize, InteropError> {
+        const INLINE_SUBS: usize = 8;
+        let mut inline_cbs: [Option<SubscriberCallback>; INLINE_SUBS] = [const { None }; INLINE_SUBS];
+        let mut inline_len = 0usize;
+        let mut overflow_cbs: Vec<SubscriberCallback> = Vec::new();
+
+        let msg = {
             let channel = self
                 .channels
                 .get_mut(&channel_id)
                 .ok_or(InteropError::ChannelNotFound(channel_id))?;
             channel.seq = channel.seq.saturating_add(1);
+            if !retain && channel.subscribers.is_empty() {
+                return Ok(0);
+            }
             let msg = ChannelMessage {
                 channel_id: channel.id,
                 topic: channel.topic.clone(),
                 seq: channel.seq,
                 sender_surface,
                 encoding,
-                payload,
+                payload: make_payload(),
             };
             if retain {
                 channel.retained = Some(msg.clone());
             }
-            let callbacks: Vec<SubscriberCallback> = channel
-                .subscribers
-                .iter()
-                .map(|s| Arc::clone(&s.callback))
-                .collect();
-            (msg, callbacks)
+            for sub in &channel.subscribers {
+                if inline_len < INLINE_SUBS {
+                    inline_cbs[inline_len] = Some(Arc::clone(&sub.callback));
+                    inline_len += 1;
+                } else {
+                    overflow_cbs.push(Arc::clone(&sub.callback));
+                }
+            }
+            msg
         };
 
-        for cb in &callbacks {
+        for cb in inline_cbs.iter().take(inline_len).flatten() {
             cb(&msg);
         }
-        Ok(callbacks.len())
+        for cb in &overflow_cbs {
+            cb(&msg);
+        }
+        Ok(inline_len + overflow_cbs.len())
     }
 
     /// Returns the latest retained shared-state message for `topic`, if any.

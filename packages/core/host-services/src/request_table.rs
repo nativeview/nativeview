@@ -3,13 +3,16 @@
 
 use std::collections::BTreeMap;
 
+use nativeview_abi::NvHostStatus;
+
 use crate::error::ServiceError;
 use crate::provider::ResponseBuf;
 
-/// Owned async completion callback invoked at most once when a pending `NV_IFACE_HOST = 5`
+/// Async completion callback invoked at most once when a pending `NV_IFACE_HOST = 5`
 /// request settles or cancels.
 pub(crate) enum AsyncCallback {
     Owned(Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>),
+    Borrowed(Box<dyn FnOnce(Result<&[u8], ServiceError>) + Send + 'static>),
 }
 
 impl AsyncCallback {
@@ -17,6 +20,18 @@ impl AsyncCallback {
     pub(crate) fn invoke_vec(self, res: Result<Vec<u8>, ServiceError>) {
         match self {
             Self::Owned(cb) => cb(res),
+            Self::Borrowed(cb) => match res {
+                Ok(v) => cb(Ok(v.as_slice())),
+                Err(e) => cb(Err(e)),
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn invoke_slice(self, res: Result<&[u8], ServiceError>) {
+        match self {
+            Self::Owned(cb) => cb(res.map(<[u8]>::to_vec)),
+            Self::Borrowed(cb) => cb(res),
         }
     }
 
@@ -24,6 +39,10 @@ impl AsyncCallback {
     pub(crate) fn invoke_buf(self, res: Result<ResponseBuf, ServiceError>) {
         match self {
             Self::Owned(cb) => cb(res.map(ResponseBuf::into_vec)),
+            Self::Borrowed(cb) => match res {
+                Ok(buf) => cb(Ok(buf.as_slice())),
+                Err(e) => cb(Err(e)),
+            },
         }
     }
 
@@ -31,6 +50,7 @@ impl AsyncCallback {
     pub(crate) fn invoke_err(self, err: ServiceError) {
         match self {
             Self::Owned(cb) => cb(Err(err)),
+            Self::Borrowed(cb) => cb(Err(err)),
         }
     }
 }
@@ -162,6 +182,60 @@ impl RequestTable {
             Some(RequestSlot::Pending { callback: None }) => {
                 self.overflow
                     .insert(request_id, RequestSlot::Completed(result));
+                None
+            }
+            Some(done @ RequestSlot::Completed(_)) => {
+                self.overflow.insert(request_id, done);
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// Resolves `request_id` from a borrowed payload slice **exactly once** with zero heap
+    /// allocation for unknown/duplicate IDs, error statuses, and borrowed callbacks.
+    ///
+    /// Returns any registered callback so the caller can invoke it outside the mutex lock with
+    /// the borrowed slice; only allocates `payload.to_vec()` when storing into a polled slot.
+    pub(crate) fn resolve_callback_ref(
+        &mut self,
+        request_id: u64,
+        status: NvHostStatus,
+        payload: &[u8],
+    ) -> Option<AsyncCallback> {
+        let make_owned = || {
+            if status.is_ok() {
+                Ok(payload.to_vec())
+            } else {
+                Err(ServiceError::from_status(status))
+            }
+        };
+        for slot in &mut self.inline {
+            if let Some((id, _)) = slot
+                && *id == request_id
+            {
+                return match slot.take() {
+                    Some((_, RequestSlot::Pending { callback: Some(cb) })) => Some(cb),
+                    Some((id, RequestSlot::Pending { callback: None })) => {
+                        *slot = Some((id, RequestSlot::Completed(make_owned())));
+                        None
+                    }
+                    Some((id, done @ RequestSlot::Completed(_))) => {
+                        *slot = Some((id, done));
+                        None
+                    }
+                    None => None,
+                };
+            }
+        }
+        if self.overflow.is_empty() {
+            return None;
+        }
+        match self.overflow.remove(&request_id) {
+            Some(RequestSlot::Pending { callback: Some(cb) }) => Some(cb),
+            Some(RequestSlot::Pending { callback: None }) => {
+                self.overflow
+                    .insert(request_id, RequestSlot::Completed(make_owned()));
                 None
             }
             Some(done @ RequestSlot::Completed(_)) => {

@@ -35,11 +35,41 @@ impl ResponseBuf {
         }
     }
 
-    /// Constructs a [`ResponseBuf`] from `buf[..len]` of a stack-allocated FFI buffer.
+    /// Creates an uninitialized inline [`ResponseBuf`] (`len == 0`) with zero heap allocation and
+    /// zero 4 KiB stack `memset`, ready to be written directly by an FFI `invoke` callback.
     #[inline]
-    pub fn from_inline(buf: [u8; FFI_STACK_BUF_SIZE], len: usize) -> Self {
-        debug_assert!(len <= FFI_STACK_BUF_SIZE);
-        Self::from_slice_or_vec(&buf[..len.min(FFI_STACK_BUF_SIZE)])
+    pub const fn new_inline_uninit() -> Self {
+        Self {
+            inner: ResponseBufInner::Inline {
+                buf: [MaybeUninit::uninit(); FFI_STACK_BUF_SIZE],
+                len: 0,
+            },
+        }
+    }
+
+    /// Borrows the raw uninitialized 4 KiB inline storage for in-place FFI writes.
+    /// Returns `None` if this buffer is heap-backed.
+    #[inline]
+    pub fn as_uninit_mut(&mut self) -> Option<&mut [MaybeUninit<u8>]> {
+        match &mut self.inner {
+            ResponseBufInner::Inline { buf, .. } => Some(buf.as_mut_slice()),
+            ResponseBufInner::Heap(_) => None,
+        }
+    }
+
+    /// Sets the initialized prefix length of an inline [`ResponseBuf`] after writing directly into
+    /// [`Self::as_uninit_mut`].
+    ///
+    /// # Safety
+    ///
+    /// `self` must be inline (`is_inline() == true`), `new_len` must be `<= FFI_STACK_BUF_SIZE`,
+    /// and the first `new_len` bytes of the inline buffer must have been initialized.
+    #[inline]
+    pub unsafe fn set_inline_len(&mut self, new_len: usize) {
+        debug_assert!(new_len <= FFI_STACK_BUF_SIZE);
+        if let ResponseBufInner::Inline { len, .. } = &mut self.inner {
+            *len = new_len.min(FFI_STACK_BUF_SIZE);
+        }
     }
 
     /// Wraps an already heap-allocated `Vec<u8>` without copying.

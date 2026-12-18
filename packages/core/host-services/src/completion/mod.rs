@@ -10,18 +10,19 @@ mod state;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    host_batch_padded_record_len, NvHostBatchError, NvHostEventBatchBuilder, NvHostEventKind,
-    NvHostStatus, NvOwnedBuf, NvSharedBytes, NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD,
-    NV_HOST_RECORD_FLAG_RETAIN, SERVICE_CHANNEL,
+    NvHostBatchError, NvHostEventBatchBuilder, NvHostEventKind, NvHostStatus, NvOwnedBuf,
+    NvSharedBytes, NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD, NV_HOST_RECORD_FLAG_RETAIN,
+    SERVICE_CHANNEL,
 };
 
 use crate::error::ServiceError;
 use crate::provider::{
     next_host_request_id, HostChannelEvent, HostEvent, HostPushEvent, ResponseBuf,
 };
-pub use state::DirectCompleteFn;
+pub use state::{DirectBorrowedCompleteFn, DirectCompleteFn};
 use state::{
-    CompletionSinkState, PendingMeta, QueuedRecord, ReadyWakeFn, INLINE_IN_FLIGHT_SLOTS,
+    CompletionSinkState, ExtractedCompleters, PendingMeta, QueuedRecord, ReadyWakeFn,
+    INLINE_IN_FLIGHT_SLOTS,
 };
 
 /// High-bit tag separating owner-scoped (`owner_tag != 0`) host request tokens from typical
@@ -131,6 +132,23 @@ impl CompletionSink {
         }
     }
 
+    /// Registers a synchronous zero-copy borrowed completion interceptor invoked by
+    /// [`Self::complete_borrowed`] before any `Vec<u8>` allocation or queueing, returning its
+    /// removal token.
+    pub fn add_borrowed_completer(&self, callback: DirectBorrowedCompleteFn) -> u64 {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = st.next_completer_id;
+        st.next_completer_id = st.next_completer_id.wrapping_add(1).max(1);
+        st.borrowed_completers.push((id, callback));
+        id
+    }
+
+    /// Removes a previously registered borrowed completion interceptor by token.
+    pub fn remove_borrowed_completer(&self, token: u64) {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        st.borrowed_completers.retain(|(id, _)| *id != token);
+    }
+
     /// Registers an in-flight request before invoking a [`crate::HostServiceHandler`].
     /// Returns `false` without overwriting when `request_id` is already in flight.
     pub fn register_in_flight(&self, request_id: u64, service_id: u32, method_id: u32) -> bool {
@@ -219,7 +237,7 @@ impl CompletionSink {
 
     /// Resolves an in-flight `request_id` with `(status, payload)` **at most once**.
     pub fn complete(&self, request_id: u64, status: NvHostStatus, payload: Vec<u8>) -> bool {
-        let (meta, final_status, final_payload, first, extras) = {
+        let (meta, final_status, final_payload, completers) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(meta) = st.remove_in_flight(request_id) else {
                 return false;
@@ -230,23 +248,65 @@ impl CompletionSink {
             } else {
                 (status, payload)
             };
-            let (first, extras) = if (request_id & (1u64 << 62)) != 0 {
+            let completers = if (request_id & (1u64 << 62)) != 0 {
                 st.extract_direct_completers()
             } else {
-                (None, Vec::new())
+                ExtractedCompleters::empty()
             };
-            if first.is_none() && extras.is_empty() {
+            if completers.is_empty() {
                 st.push_record_bounded(QueuedRecord::response(request_id, meta, final_status, final_payload));
                 let wake = st.on_ready.clone();
                 drop(st);
                 if let Some(cb) = wake { cb(); }
                 return true;
             }
-            (meta, final_status, final_payload, first, extras)
+            (meta, final_status, final_payload, completers)
         };
         CompletionSinkState::deliver_direct_or_queue(
-            &self.inner, request_id, meta, final_status, NvOwnedBuf::from_vec(final_payload), first, extras,
+            &self.inner, request_id, meta, final_status, NvOwnedBuf::from_vec(final_payload), completers,
         )
+    }
+
+    /// Resolves an in-flight `request_id` from a borrowed `&[u8]` payload **at most once**
+    /// (zero heap allocations when unknown, empty/oversized, or claimed by a borrowed completer).
+    pub fn complete_borrowed(&self, request_id: u64, status: NvHostStatus, payload: &[u8]) -> bool {
+        let (meta, final_status, effective_payload, borrowed, owned_completers) = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(meta) = st.remove_in_flight(request_id) else {
+                return false;
+            };
+            let (final_status, effective_payload) = if payload.len() > NV_HOST_BATCH_MAX_PAYLOAD {
+                st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
+                (NvHostStatus::InternalError, &[][..])
+            } else {
+                (status, payload)
+            };
+            let borrowed = st.extract_borrowed_completers();
+            let owned_completers = if (request_id & (1u64 << 62)) != 0 {
+                st.extract_direct_completers()
+            } else {
+                ExtractedCompleters::empty()
+            };
+            if borrowed.is_empty() && owned_completers.is_empty() {
+                st.push_record_bounded(QueuedRecord::response(
+                    request_id, meta, final_status, effective_payload.to_vec(),
+                ));
+                let wake = st.on_ready.clone();
+                drop(st);
+                if let Some(cb) = wake { cb(); }
+                return true;
+            }
+            (meta, final_status, effective_payload, borrowed, owned_completers)
+        };
+        CompletionSinkState::deliver_borrowed_or_queue(
+            &self.inner, request_id, meta, final_status, effective_payload, borrowed, owned_completers,
+        )
+    }
+
+    /// Resolves an in-flight `request_id` with `NvHostStatus::Ok` and a borrowed payload slice.
+    #[inline]
+    pub fn complete_ok_borrowed(&self, request_id: u64, payload: &[u8]) -> bool {
+        self.complete_borrowed(request_id, NvHostStatus::Ok, payload)
     }
 
     /// Resolves `request_id` with a refcounted [`NvSharedBytes`], transferring ownership with 0 copies.
@@ -257,7 +317,7 @@ impl CompletionSink {
 
     /// Resolves `request_id` with an owned [`NvOwnedBuf`], transferring ownership with 0 copies.
     pub fn complete_owned(&self, request_id: u64, status: NvHostStatus, payload: NvOwnedBuf) -> bool {
-        let (meta, final_status, owned, first, extras) = {
+        let (meta, final_status, owned, completers) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(meta) = st.remove_in_flight(request_id) else {
                 // SAFETY: Unclaimed owned payload must be released when request_id is unknown.
@@ -266,20 +326,21 @@ impl CompletionSink {
             };
             let (final_status, owned) = if payload.len > NV_HOST_BATCH_MAX_PAYLOAD {
                 st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
+                // SAFETY: Oversized owned payload is discarded and must be released immediately.
                 unsafe { payload.release_now() };
                 (NvHostStatus::InternalError, NvOwnedBuf::EMPTY)
             } else {
                 (status, payload)
             };
-            let (first, extras) = if (request_id & (1u64 << 62)) != 0 {
+            let completers = if (request_id & (1u64 << 62)) != 0 {
                 st.extract_direct_completers()
             } else {
-                (None, Vec::new())
+                ExtractedCompleters::empty()
             };
-            (meta, final_status, owned, first, extras)
+            (meta, final_status, owned, completers)
         };
         CompletionSinkState::deliver_direct_or_queue(
-            &self.inner, request_id, meta, final_status, owned, first, extras,
+            &self.inner, request_id, meta, final_status, owned, completers,
         )
     }
 
@@ -347,28 +408,42 @@ impl CompletionSink {
     /// Drains all queued `Push` and `Channel` records as [`HostEvent`]s in-place, leaving
     /// `Response` records intact in the sink.
     pub fn poll_host_events(&self) -> Vec<HostEvent> {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut events = Vec::new();
+        let _ = self.poll_host_events_into(&mut events);
+        events
+    }
+
+    /// Drains all queued `Push` and `Channel` records as [`HostEvent`]s into `out` in-place,
+    /// reusing `out`'s capacity and leaving `Response` records intact in the sink.
+    pub fn poll_host_events_into(&self, out: &mut Vec<HostEvent>) -> usize {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut drained = 0usize;
         let initial_len = st.records.len();
         for _ in 0..initial_len {
             let Some(rec) = st.records.pop_front() else {
                 break;
             };
             match rec.kind {
-                NvHostEventKind::Push => events.push(HostEvent::Push(HostPushEvent {
-                    service_id: nativeview_abi::HostServiceId(rec.service_id),
-                    event_id: crate::provider::HostEventId(rec.method_or_event_or_channel),
-                    payload: rec.payload,
-                })),
-                NvHostEventKind::Channel => events.push(HostEvent::Channel(HostChannelEvent {
-                    channel_id: crate::provider::HostChannelId(rec.method_or_event_or_channel),
-                    retain: (rec.flags & NV_HOST_RECORD_FLAG_RETAIN) != 0,
-                    payload: rec.payload,
-                })),
+                NvHostEventKind::Push => {
+                    out.push(HostEvent::Push(HostPushEvent {
+                        service_id: nativeview_abi::HostServiceId(rec.service_id),
+                        event_id: crate::provider::HostEventId(rec.method_or_event_or_channel),
+                        payload: rec.payload,
+                    }));
+                    drained += 1;
+                }
+                NvHostEventKind::Channel => {
+                    out.push(HostEvent::Channel(HostChannelEvent {
+                        channel_id: crate::provider::HostChannelId(rec.method_or_event_or_channel),
+                        retain: (rec.flags & NV_HOST_RECORD_FLAG_RETAIN) != 0,
+                        payload: rec.payload,
+                    }));
+                    drained += 1;
+                }
                 NvHostEventKind::Response => st.records.push_back(rec),
             }
         }
-        events
+        drained
     }
 
     /// Returns the number of records dropped because their payload exceeded [`NV_HOST_BATCH_MAX_PAYLOAD`].
@@ -468,57 +543,9 @@ impl CompletionSink {
         &self,
         builder: &mut NvHostEventBatchBuilder,
         max_bytes: usize,
-        mut matches: impl FnMut(&QueuedRecord) -> bool,
+        matches: impl FnMut(&QueuedRecord) -> bool,
     ) -> Result<usize, NvHostBatchError> {
-        let (written, remaining_wake) = {
-            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let mut written = 0usize;
-            let mut stopped_on_cap = false;
-            let initial_len = st.records.len();
-            for _ in 0..initial_len {
-                let Some(rec) = st.records.pop_front() else {
-                    break;
-                };
-                if !matches(&rec) || stopped_on_cap {
-                    st.records.push_back(rec);
-                    continue;
-                }
-                let rec_bytes =
-                    host_batch_padded_record_len(rec.payload.len()).unwrap_or(usize::MAX);
-                if written > 0 && builder.as_bytes().len().saturating_add(rec_bytes) > max_bytes {
-                    st.records.push_back(rec);
-                    stopped_on_cap = true;
-                    continue;
-                }
-                match builder.push_record(
-                    rec.kind,
-                    rec.flags,
-                    rec.status,
-                    rec.service_id,
-                    rec.method_or_event_or_channel,
-                    rec.request_id,
-                    &rec.payload,
-                ) {
-                    Ok(()) => written += 1,
-                    Err(NvHostBatchError::PayloadTooLarge(_)) => {
-                        st.dropped_oversized_records =
-                            st.dropped_oversized_records.saturating_add(1);
-                    }
-                    Err(_) => {
-                        st.records.push_back(rec);
-                        stopped_on_cap = true;
-                    }
-                }
-            }
-            let wake = (stopped_on_cap && !st.records.is_empty())
-                .then(|| st.on_ready.clone())
-                .flatten();
-            (written, wake)
-        };
-        if let Some(cb) = remaining_wake {
-            cb();
-        }
-        Ok(written)
+        CompletionSinkState::drain_filtered_into_with_budget(&self.inner, builder, max_bytes, matches)
     }
 
     /// Drains unscoped `Push` and `Channel` broadcast records into `builder` in-place (leaving all

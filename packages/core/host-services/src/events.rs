@@ -74,6 +74,24 @@ impl TypedHostEvent {
     pub fn downcast_arc<E: Send + Sync + 'static>(&self) -> Option<Arc<E>> {
         Arc::clone(&self.payload).downcast::<E>().ok()
     }
+
+    /// Consumes this event and unwraps the underlying `Arc<E>` without bumping its refcount if
+    /// its concrete type matches `E`, allowing callers to take ownership via `Arc::unwrap_or_clone`
+    /// with zero cloning when unshared.
+    #[inline]
+    pub fn into_arc<E: Send + Sync + 'static>(self) -> Result<Arc<E>, Self> {
+        if self.type_id == TypeId::of::<E>() {
+            match self.payload.downcast::<E>() {
+                Ok(arc) => Ok(arc),
+                Err(payload) => Err(Self {
+                    type_id: self.type_id,
+                    payload,
+                }),
+            }
+        } else {
+            Err(self)
+        }
+    }
 }
 
 type SubscriberFn = Arc<dyn Fn(&dyn Any) + Send + Sync>;
@@ -176,10 +194,24 @@ impl TypedEventBus {
         retain: bool,
         enqueue: bool,
     ) -> usize {
+        const INLINE_SUBS: usize = 8;
         let tid = TypeId::of::<E>();
         let any_arc: Arc<dyn Any + Send + Sync> = event;
-        let callbacks: Vec<SubscriberFn> = {
+        let mut inline_cbs: [Option<SubscriberFn>; INLINE_SUBS] = [const { None }; INLINE_SUBS];
+        let mut inline_len = 0usize;
+        let mut overflow_cbs: Vec<SubscriberFn> = Vec::new();
+        {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(subs) = st.subscribers.get(&tid) {
+                for s in subs {
+                    if inline_len < INLINE_SUBS {
+                        inline_cbs[inline_len] = Some(Arc::clone(&s.callback));
+                        inline_len += 1;
+                    } else {
+                        overflow_cbs.push(Arc::clone(&s.callback));
+                    }
+                }
+            }
             if retain {
                 st.retained.insert(tid, Arc::clone(&any_arc));
             }
@@ -188,21 +220,27 @@ impl TypedEventBus {
                     let _ = st.queue.pop_front();
                     st.dropped_events = st.dropped_events.saturating_add(1);
                 }
+                if inline_len == 0 {
+                    // Move directly into queue with zero extra atomic refcount inc/dec.
+                    st.queue.push_back(TypedHostEvent {
+                        type_id: tid,
+                        payload: any_arc,
+                    });
+                    return 0;
+                }
                 st.queue.push_back(TypedHostEvent {
                     type_id: tid,
                     payload: Arc::clone(&any_arc),
                 });
             }
-            st.subscribers
-                .get(&tid)
-                .map(|subs| subs.iter().map(|s| Arc::clone(&s.callback)).collect())
-                .unwrap_or_default()
-        };
-        let count = callbacks.len();
-        for cb in callbacks {
+        }
+        for cb in inline_cbs.iter().take(inline_len).flatten() {
             cb(any_arc.as_ref());
         }
-        count
+        for cb in &overflow_cbs {
+            cb(any_arc.as_ref());
+        }
+        inline_len + overflow_cbs.len()
     }
 
     /// Registers a typed listener for events of type `E`.
@@ -299,65 +337,123 @@ impl TypedEventBus {
         self.drain_typed_where(|_| true)
     }
 
+    /// Drains all queued events of concrete type `E` in FIFO order into `out` (zero queue
+    /// reallocation).
+    pub fn drain_typed_into<E: Send + Sync + 'static>(&self, out: &mut Vec<Arc<E>>) -> usize {
+        self.drain_typed_where_into(|_| true, out)
+    }
+
     /// Drains queued events of concrete type `E` matching `predicate` in FIFO order, leaving
     /// non-matching events of type `E` and all other event types untouched.
     pub fn drain_typed_where<E: Send + Sync + 'static, F: FnMut(&E) -> bool>(
         &self,
-        mut predicate: F,
+        predicate: F,
     ) -> Vec<Arc<E>> {
+        let mut matched = Vec::new();
+        let _ = self.drain_typed_where_into(predicate, &mut matched);
+        matched
+    }
+
+    /// Drains queued events of concrete type `E` matching `predicate` in FIFO order into `out`,
+    /// partitioning the internal `VecDeque` in place with zero temporary queue allocation.
+    pub fn drain_typed_where_into<E: Send + Sync + 'static, F: FnMut(&E) -> bool>(
+        &self,
+        mut predicate: F,
+        out: &mut Vec<Arc<E>>,
+    ) -> usize {
         let tid = TypeId::of::<E>();
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut matched = Vec::new();
-        let mut remaining = VecDeque::with_capacity(st.queue.len());
-        while let Some(ev) = st.queue.pop_front() {
+        let initial_len = st.queue.len();
+        let mut drained = 0usize;
+        for _ in 0..initial_len {
+            let Some(ev) = st.queue.pop_front() else {
+                break;
+            };
             if ev.type_id == tid {
                 match ev.payload.downcast::<E>() {
-                    Ok(typed) if predicate(typed.as_ref()) => matched.push(typed),
-                    Ok(typed) => remaining.push_back(TypedHostEvent {
+                    Ok(typed) if predicate(typed.as_ref()) => {
+                        out.push(typed);
+                        drained += 1;
+                    }
+                    Ok(typed) => st.queue.push_back(TypedHostEvent {
                         type_id: ev.type_id,
                         payload: typed,
                     }),
-                    Err(payload) => remaining.push_back(TypedHostEvent {
+                    Err(payload) => st.queue.push_back(TypedHostEvent {
                         type_id: ev.type_id,
                         payload,
                     }),
                 }
             } else {
-                remaining.push_back(ev);
+                st.queue.push_back(ev);
             }
         }
-        st.queue = remaining;
-        matched
+        drained
     }
 
     /// Drains queued [`TypedHostEvent`]s matching `predicate` in FIFO order, leaving other events
     /// untouched.
     pub fn drain_matching<F: FnMut(&TypedHostEvent) -> bool>(
         &self,
-        mut predicate: F,
+        predicate: F,
     ) -> Vec<TypedHostEvent> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut matched = Vec::new();
-        let mut remaining = VecDeque::with_capacity(st.queue.len());
-        while let Some(ev) = st.queue.pop_front() {
+        let _ = self.drain_matching_into(predicate, &mut matched);
+        matched
+    }
+
+    /// Drains queued [`TypedHostEvent`]s matching `predicate` in FIFO order into `out`,
+    /// partitioning the internal `VecDeque` in place with zero temporary queue allocation.
+    pub fn drain_matching_into<F: FnMut(&TypedHostEvent) -> bool>(
+        &self,
+        mut predicate: F,
+        out: &mut Vec<TypedHostEvent>,
+    ) -> usize {
+        let mut drained = 0usize;
+        self.drain_matching_each(|ev| {
             if predicate(&ev) {
-                matched.push(ev);
+                out.push(ev);
+                drained += 1;
+                None
             } else {
-                remaining.push_back(ev);
+                Some(ev)
+            }
+        });
+        drained
+    }
+
+    /// Visits every currently queued [`TypedHostEvent`] in FIFO order while partitioning the queue
+    /// in place with zero heap allocation: returning `None` consumes the event, while returning
+    /// `Some(ev)` leaves it in the queue in its relative FIFO position.
+    pub fn drain_matching_each<F: FnMut(TypedHostEvent) -> Option<TypedHostEvent>>(
+        &self,
+        mut on_event: F,
+    ) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let initial_len = st.queue.len();
+        for _ in 0..initial_len {
+            let Some(ev) = st.queue.pop_front() else {
+                break;
+            };
+            if let Some(keep) = on_event(ev) {
+                st.queue.push_back(keep);
             }
         }
-        st.queue = remaining;
-        matched
     }
 
     /// Drains every queued [`TypedHostEvent`] in FIFO order.
     pub fn poll_all(&self) -> Vec<TypedHostEvent> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .queue
-            .drain(..)
-            .collect()
+        let mut out = Vec::new();
+        let _ = self.poll_all_into(&mut out);
+        out
+    }
+
+    /// Drains every queued [`TypedHostEvent`] in FIFO order into `out` (reusing `out`'s capacity).
+    pub fn poll_all_into(&self, out: &mut Vec<TypedHostEvent>) -> usize {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let n = st.queue.len();
+        out.extend(st.queue.drain(..));
+        n
     }
 
     /// Number of events currently queued across all event types.

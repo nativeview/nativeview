@@ -5,7 +5,8 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use nativeview_interop::{ChannelPayload, NvChannelBus, PayloadEncoding};
+use nativeview_abi::{NvHostBatchError, NvHostEventBatchBuilder};
+use nativeview_interop::{NvChannelBus, PayloadEncoding};
 
 use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
@@ -85,6 +86,15 @@ impl HostServiceRegistry {
     /// `NvHostEventBatch` byte buffer ready for `NvHostApi::dispatch_host_events`.
     pub fn drain_host_event_batch(&self) -> Option<Vec<u8>> {
         self.completion_sink.drain_batch()
+    }
+
+    /// Drains queued async responses, push events, and channel messages into a reusable
+    /// [`NvHostEventBatchBuilder`] with zero steady-state allocations.
+    pub fn drain_host_event_batch_into(
+        &self,
+        builder: &mut NvHostEventBatchBuilder,
+    ) -> Result<usize, NvHostBatchError> {
+        self.completion_sink.drain_batch_into(builder)
     }
 
     /// Registers a capability handler under its [`HostServiceHandler::service_id`].
@@ -330,11 +340,11 @@ impl HostServiceProvider for HostServiceRegistry {
         payload: &[u8],
     ) -> Result<(), ServiceError> {
         let mut bus = self.channel_bus.lock().unwrap_or_else(|e| e.into_inner());
-        bus.publish_by_id(
+        bus.publish_slice_by_id(
             channel_id,
             None,
             PayloadEncoding::Binary,
-            ChannelPayload::from_slice(payload),
+            payload,
             retain,
         )
         .map(|_| ())

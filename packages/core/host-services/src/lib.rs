@@ -92,7 +92,10 @@ pub mod slots;
 
 pub use bridge::{dispatch_ffi_channel_publish, dispatch_ffi_invoke, HostCallbackBridge};
 pub use codec::{MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS};
-pub use completion::{CompletionSink, HandlerReply, DEFAULT_COMPLETION_QUEUE_CAP};
+pub use completion::{
+    CompletionSink, DirectBorrowedCompleteFn, DirectCompleteFn, HandlerReply,
+    DEFAULT_COMPLETION_QUEUE_CAP,
+};
 pub use error::ServiceError;
 pub use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvCodec, NvDecode, NvEncode};
 pub use events::{
@@ -100,7 +103,8 @@ pub use events::{
     DEFAULT_TYPED_EVENT_QUEUE_CAP,
 };
 pub use ffi_client::{
-    BatchIngestStats, FfiHostServices, RequestTable, FFI_MAX_RESPONSE_BYTES, FFI_STACK_BUF_SIZE,
+    BatchIngestStats, FfiHostServices, RequestTable, SyncPushHandler, FFI_MAX_RESPONSE_BYTES,
+    FFI_STACK_BUF_SIZE,
 };
 pub use memory::MemoryHostServices;
 pub use provider::{

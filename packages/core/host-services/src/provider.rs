@@ -221,6 +221,7 @@ pub trait HostServiceProvider: Send + Sync {
     }
 
     /// Invokes `service_id::method_id` with a freshly allocated monotonic `request_id`.
+    #[inline]
     fn invoke_raw(
         &self,
         service_id: u32,
@@ -231,6 +232,7 @@ pub trait HostServiceProvider: Send + Sync {
     }
 
     /// Convenience helper requiring a synchronous response payload.
+    #[inline]
     fn invoke_sync(
         &self,
         service_id: u32,
