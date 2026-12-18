@@ -11,6 +11,7 @@
 #include <gtk/gtk.h>
 
 #include <nv/system_env/gtk/host.hpp>
+#include <nv/system_env/locale_parser.hpp>
 #include "../presets.hpp"
 
 namespace {
@@ -99,14 +100,6 @@ void on_wire_done(
     cap->status = NV_MOD_INTERNAL_ERROR;
     cap->bytes.clear();
   }
-}
-
-bool same_theme_snapshot(
-    const nv::hybrid::RawThemeSnapshot& a, const nv::hybrid::RawThemeSnapshot& b) noexcept {
-  return a.colorScheme == b.colorScheme && a.contrast == b.contrast &&
-         a.reducedMotion == b.reducedMotion && a.reducedTransparency == b.reducedTransparency &&
-         a.accentRgba == b.accentRgba && a.fontScaleX1000 == b.fontScaleX1000 &&
-         a.scaleFactorX100 == b.scaleFactorX100;
 }
 
 int run_self_test() {
@@ -206,7 +199,7 @@ int run_self_test() {
   for (size_t i = after_scale; i < collector.events.size(); ++i) {
     if (collector.events[i].theme.has_value() &&
         (collector.events[i].theme->scaleFactorX100 != 200u ||
-         same_theme_snapshot(*collector.events[i].theme, *scale_200_theme))) {
+         nv::system_env_cxx::theme_snapshots_equal(*collector.events[i].theme, *scale_200_theme))) {
       std::cerr << "FAIL: duplicate or invalid scale factor emitted spurious themeChanged event\n";
       host.stop_watching();
       return 1;
