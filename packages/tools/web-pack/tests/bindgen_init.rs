@@ -4,6 +4,7 @@
 //! - The 0.2.130 default-init shape through `bundle_esm_entry`: a bare `init()` still fetches the
 //!   rewritten hashed `.wasm` URL after flattening, split-loader wrapping, and minification.
 //! - `pack_web_bundle` refuses glue generated without that URL.
+#![cfg(test)]
 
 use std::collections::BTreeMap;
 use std::fs;

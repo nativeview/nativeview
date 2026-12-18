@@ -187,7 +187,11 @@ fn extract_link_rels(tag: &str) -> Vec<String> {
     extract_attr_value(LINK_REL_ATTR_RE.as_ref(), tag)
         .map(|raw| {
             raw.split_ascii_whitespace()
-                .map(str::to_ascii_lowercase)
+                .map(|rel| {
+                    let mut rel = rel.to_owned();
+                    rel.make_ascii_lowercase();
+                    rel
+                })
                 .collect()
         })
         .unwrap_or_default()

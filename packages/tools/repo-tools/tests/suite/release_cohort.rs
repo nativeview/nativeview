@@ -55,7 +55,8 @@ fn package_crate(name: &str, vers: &str, cargo_toml: &str, lib_rs: &str, deps: V
 }
 
 fn sparse_index_rel(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
+    let mut lower = name.to_owned();
+    lower.make_ascii_lowercase();
     match lower.len() {
         1 => format!("1/{lower}"),
         2 => format!("2/{lower}"),

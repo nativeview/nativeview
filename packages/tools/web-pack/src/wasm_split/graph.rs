@@ -276,12 +276,12 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
     // 5. Partition defined functions: a non-root function belongs exclusively to chunk `i` iff it
     //    is NOT in `primary_state.funcs` and is in `chunk_states[i].funcs` for EXACTLY ONE `i`.
     let mut exclusive_owner: Vec<Option<usize>> = vec![None; num_def_funcs];
-    for def_idx in 0..num_def_funcs {
+    for (def_idx, owner) in exclusive_owner.iter_mut().enumerate() {
         let orig_func = num_imp_funcs + def_idx as u32;
         if split_root_set.contains(&orig_func) || primary_state.funcs.contains(&orig_func) {
             continue;
         }
-        exclusive_owner[def_idx] = unique_owner_in(&chunk_states, |s| s.funcs.contains(&orig_func));
+        *owner = unique_owner_in(&chunk_states, |s| s.funcs.contains(&orig_func));
     }
 
     // 6. Build Primary kept-function list & index map (imports stay 0..num_imp_funcs; kept defined

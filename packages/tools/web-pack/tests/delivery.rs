@@ -4,6 +4,7 @@
 //! - RFC 9842 `.dcb` compression dictionary generation inside `pack_web_bundle`
 //! - Hosting adapters (`_headers` / `vercel.json` / `static`)
 
+#![cfg(test)]
 #![cfg(feature = "bundle")]
 
 use std::fs;

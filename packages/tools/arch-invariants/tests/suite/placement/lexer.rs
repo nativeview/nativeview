@@ -54,7 +54,7 @@ fn rust_comments_strings_and_docs_are_blanked() {
     let text = "/// FooImageCache doc\n//! inner\nfn a() { /* x /* nested */ y */ let s = \"ImageCache\"; let c = 'x'; }\n#[doc = \"kept attr\"] fn b() {}\n";
     let w = words(Lang::Rust, text);
     assert!(!w.iter().any(|w| w.contains("ImageCache") || w == "inner" || w == "nested" || w == "x" || w == "y"), "{w:?}");
-    assert!(w.contains(&"doc".to_string()), "a written #[doc] attribute is code: {w:?}");
+    assert!(w.iter().any(|word| word == "doc"), "a written #[doc] attribute is code: {w:?}");
     let kept = strip(Lang::Rust, "let s = \"a // b\";\n", Strip::Comments);
     assert_eq!(kept, "let s = \"a // b\";\n", "comment-only mode keeps strings");
 }

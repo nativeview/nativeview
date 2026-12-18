@@ -9,6 +9,7 @@
 //! - Full `pack_web_bundle` integration: `AssetManifest.wasm_chunks`, `.br`/`.gz`/SRI, non-preload
 //!   guarantee in `WebBootPlan::head_link_entries()`, and live Node.js execution of the emitted
 //!   `__nvHost.loadWasmChunk` helper with in-flight promise deduplication.
+#![cfg(test)]
 
 use std::borrow::Cow;
 use std::fs;
@@ -43,10 +44,10 @@ fn memarg(offset: u64) -> MemArg {
 /// - Func 2: `main(x)` (exported): stores `x * 3` at mem[64], returns `shared_helper(x) + call_indirect(0, x)`
 /// - Func 3: `cross_chunk_shared(x) -> x + 50` (called by BOTH alpha and beta, NOT main -> stays in Primary)
 /// - Func 4: `alpha_exclusive(x)` (exclusive to alpha): loads mem[64], adds `x * 10 + 3` + padding ops,
-///           stores `x + 111` at mem[68], increments global 0 by 5, returns sum
+///   stores `x + 111` at mem[68], increments global 0 by 5, returns sum
 /// - Func 5: `__nv_split_alpha(x)` (exported): returns `alpha_exclusive(x) + shared_helper(x) + cross_chunk_shared(x)`
 /// - Func 6: `beta_exclusive(x)` (exclusive to beta): loads mem[68], multiplies by `x`, adds `shared_helper(1)` + padding ops,
-///           stores result at mem[72], returns result
+///   stores result at mem[72], returns result
 /// - Func 7: `__nv_split_beta(x)` (exported): returns `beta_exclusive(x) + shared_helper(x) + cross_chunk_shared(x)`
 fn build_multi_chunk_wasm() -> Vec<u8> {
     let mut m = Module::new();

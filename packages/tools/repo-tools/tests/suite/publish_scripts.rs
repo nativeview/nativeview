@@ -335,8 +335,8 @@ fn crates_oidc_token_refresh_honors_interval_and_bootstrap_override() {
     assert!(r.stdout.contains("REFRESHED=true"), "{}", r.all());
     assert!(!r.all().contains("fresh-crates-token"));
     let seen = stub.take();
-    assert!(seen.contains(&"GET /oidc?run=1&audience=crates.io".to_string()), "{seen:?}");
-    assert!(seen.contains(&"POST /api/v1/trusted_publishing/tokens".to_string()), "{seen:?}");
+    assert!(seen.iter().any(|r| r == "GET /oidc?run=1&audience=crates.io"), "{seen:?}");
+    assert!(seen.iter().any(|r| r == "POST /api/v1/trusted_publishing/tokens"), "{seen:?}");
     // A fresh token does not.
     let r = env(&fresh, "");
     assert_eq!(r.code, 0, "{}", r.stderr);

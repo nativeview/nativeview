@@ -5,6 +5,7 @@
 //! - Pure-Rust `.br` (quality 11) and `.gz` (level 9) bit-for-bit decompression round-trips.
 //! - Multi-chunk `AssetManifest` JSON round-trip, preload/script HTML tags, SRI, and brotli budgets.
 //! - Standalone HTML rewriting & idempotency.
+#![cfg(test)]
 
 use std::fs;
 use std::io::Read;

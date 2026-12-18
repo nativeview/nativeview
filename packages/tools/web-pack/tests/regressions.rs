@@ -7,6 +7,7 @@
 //! - HTML rewriting for nested `../pkg/` paths, `?query`/`#hash`, dangling `.wasm` preloads,
 //!   per-URL idempotent injection, and `<!doctype>` placement.
 //! - Baseline Rust WASM feature flags on stripped `.wasm` binaries in `wasm-opt`.
+#![cfg(test)]
 
 use std::fs;
 use std::path::Path;

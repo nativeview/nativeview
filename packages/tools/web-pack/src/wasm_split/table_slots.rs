@@ -369,16 +369,15 @@ fn try_apply_exact_reloc_code(
             return false;
         }
         match entry.rtype {
-            R_WASM_FUNCTION_INDEX_LEB => {
-                if entry.offset == 0 || !matches!(code_bytes[entry.offset - 1], 0x10 | 0x12 | 0xd2)
-                {
-                    return false;
-                }
+            R_WASM_FUNCTION_INDEX_LEB
+                if entry.offset == 0 || !matches!(code_bytes[entry.offset - 1], 0x10 | 0x12 | 0xd2) =>
+            {
+                return false;
             }
-            R_WASM_TABLE_INDEX_SLEB | R_WASM_MEMORY_ADDR_SLEB => {
-                if entry.offset == 0 || code_bytes[entry.offset - 1] != 0x41 {
-                    return false;
-                }
+            R_WASM_TABLE_INDEX_SLEB | R_WASM_MEMORY_ADDR_SLEB
+                if entry.offset == 0 || code_bytes[entry.offset - 1] != 0x41 =>
+            {
+                return false;
             }
             _ => {}
         }

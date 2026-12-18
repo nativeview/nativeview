@@ -177,8 +177,6 @@ fn test_affected(args: &[&str], fail: &[(&str, u8)]) -> Run {
 
 fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
-    // The scripts pass the pinned toolchain (`rust-toolchain.toml`) to Forge as `+<channel>`.
-    let forge = format!("forge +{}", common::pinned_channel());
     let bin = tmp();
     let fails: String = fail.iter().map(|(p, code)| format!("case \"$*\" in {p}) exit {code};; esac\n")).collect();
     put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n{fails}"));
