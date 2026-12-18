@@ -177,6 +177,13 @@ fn test_affected(args: &[&str], fail: &[(&str, u8)]) -> Run {
 
 fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
+    // The scripts pass the pinned toolchain (`rust-toolchain.toml`) to Forge as `+<channel>`.
+    let pinned: toml::Table = std::fs::read_to_string(repo_root().join("rust-toolchain.toml"))
+        .expect("rust-toolchain.toml")
+        .parse()
+        .expect("rust-toolchain.toml parses");
+    let channel = pinned["toolchain"]["channel"].as_str().expect("toolchain.channel");
+    let forge = format!("forge +{channel}");
     let bin = tmp();
     let fails: String = fail.iter().map(|(p, code)| format!("case \"$*\" in {p}) exit {code};; esac\n")).collect();
     put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n{fails}"));
@@ -213,6 +220,13 @@ fn cargo_affected_runs_one_subcommand_over_the_affected_packages() {
 
 #[test]
 fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
+    // The scripts pass the pinned toolchain (`rust-toolchain.toml`) to Forge as `+<channel>`.
+    let pinned: toml::Table = std::fs::read_to_string(repo_root().join("rust-toolchain.toml"))
+        .expect("rust-toolchain.toml")
+        .parse()
+        .expect("rust-toolchain.toml parses");
+    let channel = pinned["toolchain"]["channel"].as_str().expect("toolchain.channel");
+    let forge = format!("forge +{channel}");
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
     let run_with = |forge_help: &str, envs: &[(&str, &str)]| {
         let bin = tmp();
@@ -240,14 +254,14 @@ fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
     // Forge with nextest support routes build, nextest, and doctests through `forge +<tc>`.
     let with_nextest = run_with("usage: forge build | test | nextest | check", &[]);
     assert_eq!(with_nextest.code, 0, "{}", with_nextest.all());
-    assert!(with_nextest.stdout.contains("forge +1.100.1 build --locked -p nativeview-example-kitchen-sink"), "{}", with_nextest.stdout);
-    assert!(with_nextest.stdout.contains("forge +1.100.1 nextest run --locked"), "{}", with_nextest.stdout);
+    assert!(with_nextest.stdout.contains(&format!("{forge} build --locked -p nativeview-example-kitchen-sink")), "{}", with_nextest.stdout);
+    assert!(with_nextest.stdout.contains(&format!("{forge} nextest run --locked")), "{}", with_nextest.stdout);
     assert!(!with_nextest.stdout.lines().any(|l| l.starts_with("cargo ")), "{}", with_nextest.stdout);
 
     // Stock Forge without nextest support falls back to `cargo` for nextest only.
     let stock = run_with("usage: forge build | test | check", &[]);
     assert_eq!(stock.code, 0, "{}", stock.all());
-    assert!(stock.stdout.contains("forge +1.100.1 build --locked"), "{}", stock.stdout);
+    assert!(stock.stdout.contains(&format!("{forge} build --locked")), "{}", stock.stdout);
     assert!(stock.stdout.contains("cargo nextest run --locked"), "{}", stock.stdout);
 
     // CI stays on plain `cargo` (GHCR OCI kache).
@@ -258,8 +272,8 @@ fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
     // NV_FORGE_LLVM=1 passes `--llvm` while keeping Forge's shared store.
     let llvm = run_with("usage: forge build | test | nextest | check", &[("NV_FORGE_LLVM", "1")]);
     assert_eq!(llvm.code, 0, "{}", llvm.all());
-    assert!(llvm.stdout.contains("forge +1.100.1 --llvm build --locked -p nativeview-example-kitchen-sink"), "{}", llvm.stdout);
-    assert!(llvm.stdout.contains("forge +1.100.1 --llvm nextest run --locked"), "{}", llvm.stdout);
+    assert!(llvm.stdout.contains(&format!("{forge} --llvm build --locked -p nativeview-example-kitchen-sink")), "{}", llvm.stdout);
+    assert!(llvm.stdout.contains(&format!("{forge} --llvm nextest run --locked")), "{}", llvm.stdout);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::common::{get, repo_root};
+use crate::common::{get, job, repo_root, run_text, steps, uses, SETUP_RUST};
 use regex::Regex;
 use serde_json::Value;
 
@@ -12,22 +12,6 @@ fn text() -> String {
 
 fn workflow() -> Value {
     serde_yaml_ng::from_str(&text()).expect("release.yml parses")
-}
-
-fn job<'a>(wf: &'a Value, name: &str) -> &'a Value {
-    wf["jobs"].get(name).expect(name)
-}
-
-fn steps(job: &Value) -> &[Value] {
-    job["steps"].as_array().map_or(&[], |s| s.as_slice())
-}
-
-fn uses(step: &Value) -> &str {
-    step["uses"].as_str().unwrap_or("")
-}
-
-fn run_text(job: &Value) -> String {
-    steps(job).iter().filter_map(|s| s["run"].as_str()).collect::<Vec<_>>().join("\n")
 }
 
 fn needs(job: &Value) -> BTreeSet<String> {
@@ -295,7 +279,7 @@ fn stage2_runner_consolidation_abi_reuse_and_caching() {
     assert!(apple_run.contains("cargo build --locked --release -p nativeview-cli -p nativeview-runtime-cdylib --target"));
     assert!(apple_run.contains("cargo build --locked --release -p nativeview-skia-shell --target \"$TARGET\" --features skia-metal"));
     assert!(!apple_run.contains("cargo xtask codegen abi"));
-    let toolchain = steps(apple).iter().find(|s| uses(s) == "dtolnay/rust-toolchain@stable").expect("toolchain step");
+    let toolchain = steps(apple).iter().find(|s| uses(s) == SETUP_RUST).expect("toolchain step");
     let targets: BTreeSet<String> =
         toolchain["with"]["targets"].as_str().expect("targets").split(',').map(|t| t.trim().to_string()).collect();
     assert_eq!(
@@ -362,7 +346,7 @@ fn stage2_runner_consolidation_abi_reuse_and_caching() {
     }
     for name in ["build-sdk", "build-npm-stage", "publish-maven", "publish-swift-mirror", "publish-pub", "publish-npm"] {
         let u: Vec<&str> = steps(job(&wf, name)).iter().map(uses).collect();
-        assert!(!u.iter().any(|u| u.starts_with("dtolnay/rust-toolchain")), "{name} installs Rust");
+        assert!(!u.iter().any(|u| *u == SETUP_RUST || u.starts_with("dtolnay/rust-toolchain")), "{name} installs Rust");
         assert!(!u.iter().any(|u| u.starts_with("Swatinem/rust-cache")), "{name} configures rust-cache");
     }
     assert!(run_text(job(&wf, "build-sdk")).contains(

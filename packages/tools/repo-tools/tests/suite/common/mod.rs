@@ -97,3 +97,27 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, String> {
 pub fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
+
+/// The composite action every workflow installs Rust with: it reads the toolchain
+/// `rust-toolchain.toml` pins (plus a job's extra `targets` / `components`).
+pub const SETUP_RUST: &str = "./.github/actions/setup-rust";
+
+/// Job `name` of a parsed GitHub workflow.
+pub fn job<'a>(wf: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    wf["jobs"].get(name).expect(name)
+}
+
+/// The steps of a workflow job (empty when it has none).
+pub fn steps(job: &serde_json::Value) -> &[serde_json::Value] {
+    job["steps"].as_array().map_or(&[], |s| s.as_slice())
+}
+
+/// A step's `uses:` action reference (empty for `run:` steps).
+pub fn uses(step: &serde_json::Value) -> &str {
+    step["uses"].as_str().unwrap_or("")
+}
+
+/// Every `run:` block of a job, joined by newlines.
+pub fn run_text(job: &serde_json::Value) -> String {
+    steps(job).iter().filter_map(|s| s["run"].as_str()).collect::<Vec<_>>().join("\n")
+}

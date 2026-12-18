@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::common::{get, repo_root};
+use crate::common::{get, job, repo_root, run_text, steps, uses, SETUP_RUST};
 
 fn text() -> String {
     get(&repo_root(), ".github/workflows/companion-release.yml")
@@ -13,22 +13,6 @@ fn text() -> String {
 
 fn workflow() -> Value {
     serde_yaml_ng::from_str(&text()).expect("companion-release.yml parses")
-}
-
-fn job<'a>(wf: &'a Value, name: &str) -> &'a Value {
-    wf["jobs"].get(name).expect(name)
-}
-
-fn steps(job: &Value) -> &[Value] {
-    job["steps"].as_array().map_or(&[], |s| s.as_slice())
-}
-
-fn uses(step: &Value) -> &str {
-    step["uses"].as_str().unwrap_or("")
-}
-
-fn run_text(job: &Value) -> String {
-    steps(job).iter().filter_map(|s| s["run"].as_str()).collect::<Vec<_>>().join("\n")
 }
 
 fn needs(job: &Value) -> BTreeSet<String> {
@@ -121,10 +105,6 @@ fn companion_release_workflow_permissions_triggers_and_no_shell_injection() {
 #[test]
 fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provenance() {
     let wf = workflow();
-    let toolchain: toml::Value = toml::from_str(&get(&repo_root(), "rust-toolchain.toml"))
-        .expect("workspace toolchain parses");
-    let channel = toolchain["toolchain"]["channel"].as_str().expect("toolchain.channel");
-    let rust_action = format!("dtolnay/rust-toolchain@{channel}");
 
     // Rust targets explicitly installed across all 5 OS jobs.
     const MACOS_WORKFLOW: &str = ".github/workflows/companion-macos.yml";
@@ -136,8 +116,8 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
     let targets_for_job = |j: &Value, label: &str| -> BTreeSet<String> {
         let tc = steps(j)
             .iter()
-            .find(|s| uses(s) == rust_action)
-            .unwrap_or_else(|| panic!("{label} must install the workspace toolchain: {rust_action}"));
+            .find(|s| uses(s) == SETUP_RUST)
+            .unwrap_or_else(|| panic!("{label} must install the pinned toolchain through {SETUP_RUST}"));
         tc["with"]["targets"]
             .as_str()
             .expect("targets")
