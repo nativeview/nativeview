@@ -128,11 +128,14 @@ void main() {
       expect(corrupt.opacity, 1.0);
     });
 
-    test('buttonScaleAlpha scales packed alpha channel cleanly', () {
+    test('Rgba.scaleAlpha scales only the packed alpha channel', () {
       final red = _packRgba(255, 0, 0, 200);
-      final half = buttonScaleAlpha(red, 0.5);
+      final half = Rgba(red).scaleAlpha(0.5).packed;
       expect(half & 0x00FFFFFF, red & 0x00FFFFFF);
       expect((half >>> 24) & 0xFF, 100);
+      expect(Rgba(red).scaleAlpha(2.0).packed, red, reason: 'factor clamps to 1');
+      expect(Rgba(red).scaleAlpha(-1.0).a, 0, reason: 'factor clamps to 0');
+      expect(Rgba(red).scaleAlpha(double.nan).packed, red, reason: 'non-finite keeps alpha');
     });
   });
 }

@@ -4,13 +4,12 @@
 /// continuous corner clipping.
 library;
 
-import 'dart:async' show Timer, scheduleMicrotask;
+import 'dart:async' show Timer;
 import 'dart:collection' show LinkedHashMap;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show Listenable, visibleForTesting;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
@@ -131,16 +130,6 @@ final class NvShaderTablePainter extends NvTablePainter {
 
   ResourceVersions _versionsFor(NvSceneResources resources) =>
       _versionsByResources[resources] ??= ResourceVersions();
-
-  static void _deferDisposeShader(ui.FragmentShader shader) {
-    try {
-      SchedulerBinding.instance.addPostFrameCallback((_) => shader.dispose());
-      return;
-    } catch (_) {
-      // Headless `dart:ui` tests run without `SchedulerBinding`.
-    }
-    scheduleMicrotask(shader.dispose);
-  }
 
   void _evictVersion(int retiredVersion) {
     _uniformsCache.removeWhere((k, _) => k.$2 == retiredVersion);
@@ -495,7 +484,7 @@ final class NvShaderTablePainter extends NvTablePainter {
       final oldestKey = _fragmentShaders.keys.first;
       final evicted = _fragmentShaders.remove(oldestKey);
       if (evicted != null) {
-        _deferDisposeShader(evicted);
+        nvDisposeAfterFrame(evicted.dispose);
       }
     }
     final created = program.fragmentShader();
@@ -552,7 +541,7 @@ final class NvShaderTablePainter extends NvTablePainter {
       _uniformsCache.clear();
       _sourceCache.clear();
       for (final shader in _fragmentShaders.values) {
-        _deferDisposeShader(shader);
+        nvDisposeAfterFrame(shader.dispose);
       }
       _fragmentShaders.clear();
     }
@@ -569,7 +558,7 @@ final class NvShaderTablePainter extends NvTablePainter {
     _uniformsCache.clear();
     _sourceCache.clear();
     for (final shader in _fragmentShaders.values) {
-      _deferDisposeShader(shader);
+      nvDisposeAfterFrame(shader.dispose);
     }
     _fragmentShaders.clear();
     if (_ownsCache) {

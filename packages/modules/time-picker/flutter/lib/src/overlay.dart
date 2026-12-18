@@ -159,7 +159,7 @@ final class NvTimePickerFlutterOverlay extends NvTableOverlay<NvTimePickerOverla
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (timePickerHasVisualChildren(tree, index)) return null;
+    if (tree.hasVisualChildren(index)) return null;
     final decoded = decodeTimePickerNode(tree, table, row, index, coreDisabledOverride: disabled);
     return NvTimePickerOverlaySnapshot(
       nodeId: tree.s.nodeId(index),
@@ -252,15 +252,6 @@ final class _NvTimePickerTriggerState extends State<_NvTimePickerTrigger> {
         next.pointerEventsNone) {
       _openEpoch++;
     }
-  }
-
-  static FontWeight _fontWeight(int w) {
-    if (w >= 800) return FontWeight.w800;
-    if (w >= 700) return FontWeight.w700;
-    if (w >= 600) return FontWeight.w600;
-    if (w >= 500) return FontWeight.w500;
-    if (w <= 300) return FontWeight.w300;
-    return FontWeight.w400;
   }
 
   Future<void> _openPicker(bool effectiveDark) async {
@@ -364,7 +355,7 @@ final class _NvTimePickerTriggerState extends State<_NvTimePickerTrigger> {
     );
     final displayText = formatted ?? snapshot.placeholder;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fontWeight = _fontWeight(snapshot.fontWeight);
+    final fontWeight = nvFontWeight(snapshot.fontWeight);
     final rawFamily = snapshot.textStyle.fontFamily;
     final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 

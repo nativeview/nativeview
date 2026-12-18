@@ -31,7 +31,7 @@ final class NvSelectTablePainter extends NvTablePainter {
 
   @override
   bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
-      !selectHasVisualChildren(tree, index);
+      !tree.hasVisualChildren(index);
 
   @override
   String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
@@ -39,21 +39,12 @@ final class NvSelectTablePainter extends NvTablePainter {
     return label.isEmpty ? null : label;
   }
 
-  static FontWeight _fontWeight(int w) {
-    if (w >= 800) return FontWeight.w800;
-    if (w >= 700) return FontWeight.w700;
-    if (w >= 600) return FontWeight.w600;
-    if (w >= 500) return FontWeight.w500;
-    if (w <= 300) return FontWeight.w300;
-    return FontWeight.w400;
-  }
-
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
-    if (selectHasVisualChildren(ctx.tree, index)) {
+    if (ctx.tree.hasVisualChildren(index)) {
       return;
     }
 
@@ -142,7 +133,7 @@ final class NvSelectTablePainter extends NvTablePainter {
                 style: TextStyle(
                   color: nvColor(fgRgba),
                   fontSize: decoded.fontSize,
-                  fontWeight: _fontWeight(decoded.fontWeight),
+                  fontWeight: nvFontWeight(decoded.fontWeight),
                   fontFamily: ctx.defaultFontFamily,
                 ),
               ),

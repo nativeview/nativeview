@@ -5,7 +5,7 @@ library;
 import 'dart:async' show Timer;
 import 'dart:ffi' as ffi;
 import 'dart:math' as math;
-import 'dart:ui' show Offset, Size;
+import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -289,6 +289,15 @@ class NvCanvasController extends ChangeNotifier {
     final listener = onEvent;
     if (listener != null) events.forEach(listener);
     scheduleTick();
+  }
+
+  /// Dispatches a timestamped [RuntimeEvent.press] on [nodeId] at the center of its on-screen
+  /// [rect]: the activation a native overlay control (button, checkbox, switch) reports.
+  void dispatchPressAt(int nodeId, Rect rect) {
+    final center = rect.center;
+    dispatch(<RuntimeEvent>[
+      RuntimeEvent.press(nodeId, center.dx, center.dy, timestampUs: DateTime.now().microsecondsSinceEpoch),
+    ]);
   }
 
   /// Dispatches one untargeted raw pointer sample ([RuntimeEvent.pointerRaw]) to the core pointer

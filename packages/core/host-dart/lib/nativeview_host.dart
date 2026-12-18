@@ -19,6 +19,8 @@ export 'src/generated/nv_gesture_policy.generated.dart';
 export 'src/generated/nv_tables.generated.dart';
 export 'src/generated/scene_facts.generated.dart';
 export 'src/runtime/hybrid.dart';
+export 'src/runtime/memory_pressure.dart';
+export 'src/codec/option_words.dart';
 export 'src/codec/key64.dart' show Key64, read32LE, write32LE;
 export 'src/scene/leaf_measure.dart';
 export 'src/scene/overlay_focus_restore.dart';

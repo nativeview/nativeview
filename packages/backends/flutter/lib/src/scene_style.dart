@@ -71,6 +71,9 @@ const int nvDefaultTextColor = 0xFF000000;
 Color nvColor(int packed) =>
     Color.fromARGB((packed >>> 24) & 0xFF, packed & 0xFF, (packed >>> 8) & 0xFF, (packed >>> 16) & 0xFF);
 
+/// Flutter [FontWeight] nearest to CSS numeric [weight] (clamped to `100..900`).
+FontWeight nvFontWeight(int weight) => FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1];
+
 /// Current Unix epoch seconds as a [BigInt], using an injected [clock] when present.
 BigInt nvCurrentEpochS(int Function()? clock) =>
     BigInt.from(clock != null ? clock() : DateTime.now().millisecondsSinceEpoch ~/ 1000);
@@ -227,7 +230,7 @@ final class NvTextStyle {
     return TextStyle(
       color: nvColor(colorOverride ?? color),
       fontSize: fontSize,
-      fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
+      fontWeight: nvFontWeight(fontWeight),
       fontStyle: italic ? FontStyle.italic : FontStyle.normal,
       fontFamily: family,
       fontFamilyFallback: fallback,

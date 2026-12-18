@@ -1,7 +1,8 @@
-/// Pure-Flutter MethodChannel error mapping helpers (zero `dart:ffi`, safe on Flutter Web).
+/// Pure-Flutter MethodChannel plugin helpers: error mapping and binding readiness (zero
+/// `dart:ffi`, safe on Flutter Web).
 library;
 
-import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException, ServicesBinding;
 import 'package:nativeview_host/nativeview_host.dart';
 
 /// Maps a Flutter [PlatformException] (`NV_<status>` or symbolic code) back to [DirectException].
@@ -28,3 +29,14 @@ DirectException nvMapChannelError(Object error, {String pluginName = 'NativeView
       PlatformException() => nvMapPlatformException(error),
       _ => DirectException(ModStatus.ioError.code, '$error'),
     };
+
+/// `true` once a [ServicesBinding] exists, so a MethodChannel call can reach the platform; pure
+/// Dart tests and pre-`runApp` callers get `false` instead of a binding assertion.
+bool nvServicesBindingReady() {
+  try {
+    ServicesBinding.instance;
+    return true;
+  } on Object catch (_) {
+    return false;
+  }
+}

@@ -163,7 +163,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (selectHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeSelectNode(
@@ -198,15 +198,6 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
       hasTint: decoded.hasTint,
       hasExplicitTextColor: decoded.hasExplicitTextColor,
     );
-  }
-
-  static FontWeight _fontWeight(int w) {
-    if (w >= 800) return FontWeight.w800;
-    if (w >= 700) return FontWeight.w700;
-    if (w >= 600) return FontWeight.w600;
-    if (w >= 500) return FontWeight.w500;
-    if (w <= 300) return FontWeight.w300;
-    return FontWeight.w400;
   }
 
   @override
@@ -251,7 +242,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
         snapshot.selectedIndex >= 0 && snapshot.selectedIndex < snapshot.options.length;
     final currentVal = hasSelection ? snapshot.selectedIndex : null;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fontWeight = _fontWeight(snapshot.fontWeight);
+    final fontWeight = nvFontWeight(snapshot.fontWeight);
     final rawFamily = snapshot.textStyle.fontFamily;
     final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 

@@ -28,7 +28,7 @@ final class NvStepperTablePainter extends NvTablePainter {
 
   @override
   bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
-      !stepperHasVisualChildren(tree, index);
+      !tree.hasVisualChildren(index);
 
   @override
   String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
@@ -41,7 +41,7 @@ final class NvStepperTablePainter extends NvTablePainter {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
-    if (stepperHasVisualChildren(ctx.tree, index)) return;
+    if (ctx.tree.hasVisualChildren(index)) return;
 
     final decoded = decodeStepperNode(ctx.tree, table, row, index);
     final st = decoded.style;

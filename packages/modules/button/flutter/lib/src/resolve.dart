@@ -24,23 +24,6 @@ bool buttonHasVisualChildren(NvSceneTree tree, int index) {
   return false;
 }
 
-/// Returns `true` when [index] or any ancestor sets `Interaction.disabled`, bounded by capacity.
-bool isSubtreeInteractionDisabled(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0 && inter.boolean(ir, InteractionTable.disabled)) {
-      return true;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
 /// Resolves ancestor-inherited `Interaction.disabled` and nearest explicit
 /// `Interaction.pointerEvents == None` in a single bounded ancestor walk.
 ({bool disabled, bool pointerEventsNone}) resolvePressableInteraction(
@@ -76,19 +59,6 @@ bool isSubtreeInteractionDisabled(NvSceneTree tree, int index) {
     cur = parentId == 0 ? 0 : s.indexOf(parentId);
   }
   return (disabled: disabled, pointerEventsNone: pointerEventsNone ?? false);
-}
-
-/// Reads optional `Accessibility.label`, `Accessibility.hint`, and `Accessibility.role` for [index].
-({String label, String hint, int? role}) readButtonAccessibility(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final a11y = s.findTable(AccessibilityTable.key);
-  final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '', role: null);
-  return (
-    label: s.str(a11y!, ar, AccessibilityTable.label),
-    hint: s.str(a11y, ar, AccessibilityTable.hint),
-    role: a11y.optEnumValue(ar, AccessibilityTable.role),
-  );
 }
 
 /// Decoded `nv.button` row + resolved [NvResolvedButtonStyle] and accessibility metadata.
@@ -138,7 +108,7 @@ NvButtonDecodedNode decodeButtonNode(
   final loading = table.boolean(row, ButtonTable.loading);
   final tintRgba = table.optColor(row, ButtonTable.tint)?.packed;
 
-  final coreDisabled = coreDisabledOverride ?? isSubtreeInteractionDisabled(tree, index);
+  final coreDisabled = coreDisabledOverride ?? tree.isSubtreeDisabled(index);
 
   var visBg = 0;
   var visBorderColor = 0;
@@ -176,7 +146,7 @@ NvButtonDecodedNode decodeButtonNode(
     }
   }
 
-  final a11y = readButtonAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
 
   final style = resolveButtonStyle(
     variant: variant,
@@ -249,7 +219,7 @@ NvPressableDecodedNode decodePressableNode(
   final disabled = table.boolean(row, PressableTable.disabled);
   final loading = table.boolean(row, PressableTable.loading);
   final inter = resolvePressableInteraction(tree, index, coreDisabledOverride: coreDisabledOverride);
-  final a11y = readButtonAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
   return NvPressableDecodedNode(
     role: role,
     disabled: disabled,

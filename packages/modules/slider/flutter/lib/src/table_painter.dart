@@ -31,7 +31,7 @@ final class NvSliderTablePainter extends NvTablePainter {
 
   @override
   bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
-      !sliderHasVisualChildren(tree, index);
+      !tree.hasVisualChildren(index);
 
   @override
   String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
@@ -44,7 +44,7 @@ final class NvSliderTablePainter extends NvTablePainter {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
-    if (sliderHasVisualChildren(ctx.tree, index)) {
+    if (ctx.tree.hasVisualChildren(index)) {
       return;
     }
 

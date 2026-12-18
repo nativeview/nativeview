@@ -9,23 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
-bool _isPointerEventsNone(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0) {
-      final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
-      if (pe != null) return pe == NvPointerEvents.none;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
 final class _BackSentinel {
   const _BackSentinel();
 }
@@ -115,7 +98,7 @@ final class NvContextMenuFlutterOverlay extends NvTableOverlay<NvContextMenuOver
     final label = tree.s.text(labelId);
     final specId = table.u32(row, ContextMenuTable.spec);
     final defId = table.u32(row, ContextMenuTable.deferredResolution);
-    final pointerEventsNone = _isPointerEventsNone(tree, index);
+    final pointerEventsNone = tree.isPointerEventsNone(index);
 
     var spec = NvContextMenuSpec.empty;
     if (specId != 0 && resources != null) {

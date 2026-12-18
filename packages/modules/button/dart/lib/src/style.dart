@@ -21,13 +21,6 @@ int clampButtonVariant(int variant) =>
 int clampButtonSize(int size) =>
     (size >= 0 && size < NvButtonPolicy.buttonHeightPx.length) ? size : NvButtonSize.md;
 
-/// Scales the alpha channel of a packed engine RGBA word (`r | g << 8 | b << 16 | a << 24`).
-int buttonScaleAlpha(int packedRgba, double factor) {
-  final clamped = factor.isFinite ? factor.clamp(0.0, 1.0) : 1.0;
-  final alpha = (((packedRgba >>> 24) & 0xFF) * clamped).round().clamp(0, 255);
-  return (packedRgba & 0x00FFFFFF) | (alpha << 24);
-}
-
 /// Returns `true` when an `nv.button` or `nv.pressable` control should block user presses.
 bool isButtonEffectivelyDisabled({
   required bool disabled,

@@ -148,7 +148,7 @@ final class NvStepperFlutterOverlay extends NvTableOverlay<NvStepperOverlaySnaps
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (stepperHasVisualChildren(tree, index)) return null;
+    if (tree.hasVisualChildren(index)) return null;
     final decoded = decodeStepperNode(tree, table, row, index, coreDisabledOverride: disabled);
     return NvStepperOverlaySnapshot(
       nodeId: tree.s.nodeId(index),

@@ -212,7 +212,7 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
     final vPad = snapshot.rect.height > 0.0
         ? math.min(st.padY, math.max(0.0, (snapshot.rect.height - st.fontSize) * 0.25))
         : st.padY;
-    final weight = FontWeight.values[((st.fontWeight.clamp(100, 900) + 50) ~/ 100) - 1];
+    final weight = nvFontWeight(st.fontWeight);
     final labelStyle = snapshot.textStyle.toTextStyle(colorOverride: st.fgRgba).copyWith(
           fontSize: st.fontSize,
           fontWeight: weight,
@@ -237,17 +237,7 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
     );
 
     final VoidCallback? onPressed = enabled
-        ? () {
-            final center = snapshot.rect.center;
-            controller.dispatch(<RuntimeEvent>[
-              RuntimeEvent.press(
-                snapshot.nodeId,
-                center.dx,
-                center.dy,
-                timestampUs: DateTime.now().microsecondsSinceEpoch,
-              ),
-            ]);
-          }
+        ? () => controller.dispatchPressAt(snapshot.nodeId, snapshot.rect)
         : null;
 
     final Widget child;
@@ -458,17 +448,7 @@ final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlayS
   ) {
     final enabled = snapshot.visible && !snapshot.disabled;
     final interactive = enabled && !snapshot.pointerEventsNone && snapshot.listensPress;
-    void dispatchPress() {
-      final center = snapshot.rect.center;
-      controller.dispatch(<RuntimeEvent>[
-        RuntimeEvent.press(
-          snapshot.nodeId,
-          center.dx,
-          center.dy,
-          timestampUs: DateTime.now().microsecondsSinceEpoch,
-        ),
-      ]);
-    }
+    void dispatchPress() => controller.dispatchPressAt(snapshot.nodeId, snapshot.rect);
 
     Widget wrapped = Semantics(
       container: true,

@@ -37,13 +37,6 @@ int checkboxToggledState(int state) =>
         ? NvCheckboxState.unchecked
         : NvCheckboxState.checked;
 
-/// Scales the alpha channel of a packed engine RGBA word (`r | g << 8 | b << 16 | a << 24`).
-int checkboxScaleAlpha(int packedRgba, double factor) {
-  final clamped = factor.isFinite ? factor.clamp(0.0, 1.0) : 1.0;
-  final alpha = (((packedRgba >>> 24) & 0xFF) * clamped).round().clamp(0, 255);
-  return (packedRgba & 0x00FFFFFF) | (alpha << 24);
-}
-
 /// Resolved geometry, colors (packed engine RGBA), and opacity for one standalone `nv.checkbox`.
 final class NvResolvedCheckboxStyle {
   const NvResolvedCheckboxStyle({

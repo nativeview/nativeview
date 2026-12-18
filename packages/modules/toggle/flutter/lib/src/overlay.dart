@@ -123,7 +123,7 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (toggleHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeToggleNode(tree, table, row, index, coreDisabledOverride: disabled);
@@ -161,17 +161,7 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
         ? nvColor(snapshot.visBgRgba)
         : _defaultInactiveTrack;
 
-    void dispatchPress() {
-      final center = snapshot.rect.center;
-      controller.dispatch(<RuntimeEvent>[
-        RuntimeEvent.press(
-          snapshot.nodeId,
-          center.dx,
-          center.dy,
-          timestampUs: DateTime.now().microsecondsSinceEpoch,
-        ),
-      ]);
-    }
+    void dispatchPress() => controller.dispatchPressAt(snapshot.nodeId, snapshot.rect);
 
     final ValueChanged<bool>? onChanged = interactive ? (_) => dispatchPress() : null;
 

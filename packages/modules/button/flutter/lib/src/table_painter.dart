@@ -75,13 +75,13 @@ final class NvButtonTablePainter extends NvTablePainter {
         ? nvButtonDisabledOpacity
         : 1.0;
 
-    final fillEff = buttonScaleAlpha(st.fillRgba, alphaFactor);
+    final fillEff = Rgba(st.fillRgba).scaleAlpha(alphaFactor).packed;
     if (((fillEff >>> 24) & 0xFF) > 0) {
       _fill.color = nvColor(fillEff);
       canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(effRadius)), _fill);
     }
 
-    final borderEff = buttonScaleAlpha(st.borderRgba, alphaFactor);
+    final borderEff = Rgba(st.borderRgba).scaleAlpha(alphaFactor).packed;
     if (st.borderWidth > 0.0 && ((borderEff >>> 24) & 0xFF) > 0) {
       final half = st.borderWidth * 0.5;
       final bw = math.max(0.0, w - st.borderWidth);
@@ -99,7 +99,7 @@ final class NvButtonTablePainter extends NvTablePainter {
       );
     }
 
-    final fgEff = buttonScaleAlpha(st.fgRgba, alphaFactor);
+    final fgEff = Rgba(st.fgRgba).scaleAlpha(alphaFactor).packed;
     if (decoded.loading) {
       if (((fgEff >>> 24) & 0xFF) > 0) {
         final dotR = (h * 0.08).clamp(2.0, 4.0);
@@ -127,7 +127,7 @@ final class NvButtonTablePainter extends NvTablePainter {
         : TextDirection.ltr;
     final key = (label, fgEff, st.fontSize, st.fontWeight, family, availW, dir);
     _used.add(key);
-    final weight = FontWeight.values[((st.fontWeight.clamp(100, 900) + 50) ~/ 100) - 1];
+    final weight = nvFontWeight(st.fontWeight);
     final tp = _cache[key] ??= TextPainter(
       text: TextSpan(
         text: label,

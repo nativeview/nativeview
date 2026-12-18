@@ -7,93 +7,6 @@ library;
 import 'package:nativeview_date_picker_dart/nativeview_date_picker_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
-/// Returns `true` when node [index] owns at least one non-`display: none`, non-inline,
-/// non-hoisted visual child.
-bool datePickerHasVisualChildren(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final rawKids = s.children(index);
-  if (rawKids.isEmpty) return false;
-  for (var i = 0; i < rawKids.length; i++) {
-    final childId = rawKids[i];
-    final child = s.indexOf(childId);
-    if (child <= 0 ||
-        s.isInline(child) ||
-        tree.isDisplayNone(child) ||
-        s.overlays.topLayerState(childId) == nvTopLayerStateHoisted) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-/// Returns `true` when the nearest explicit `Interaction.pointerEvents` on [index] or an ancestor
-/// is [NvPointerEvents.none], bounded by node capacity.
-bool isDatePickerPointerEventsNone(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0) {
-      final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
-      if (pe != null) return pe == NvPointerEvents.none;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Returns `true` when [index] or any ancestor sets `Interaction.disabled`, bounded by capacity.
-bool isDatePickerSubtreeDisabled(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0 && inter.boolean(ir, InteractionTable.disabled)) {
-      return true;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Resolves inherited `Visual.colorScheme` by walking from [index] to the root for the nearest
-/// explicit [NvColorSchemeHint.light] or [NvColorSchemeHint.dark], or [NvColorSchemeHint.auto].
-int resolveDatePickerColorScheme(NvSceneTree tree, int index) {
-  final v = tree.visual;
-  if (v == null || index <= 0) return NvColorSchemeHint.auto;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final vr = s.rowOf(v, cur);
-    if (vr >= 0) {
-      final cs = v.enumValue(vr, VisualTable.colorScheme);
-      if (cs == NvColorSchemeHint.dark || cs == NvColorSchemeHint.light) return cs;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return NvColorSchemeHint.auto;
-}
-
-/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
-({String label, String hint}) readDatePickerAccessibility(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final a11y = s.findTable(AccessibilityTable.key);
-  final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '');
-  return (
-    label: s.str(a11y!, ar, AccessibilityTable.label),
-    hint: s.str(a11y, ar, AccessibilityTable.hint),
-  );
-}
-
 /// Decoded `nv.date_picker` row merged with `Interaction`, `Visual`, `Typography`, and `Accessibility`.
 final class NvDatePickerDecodedNode {
   const NvDatePickerDecodedNode({
@@ -152,8 +65,8 @@ NvDatePickerDecodedNode decodeDatePickerNode(
   final placeholder = s.str(table, row, DatePickerTable.placeholder);
   final label = s.str(table, row, DatePickerTable.label);
   final tintRgba = table.optColor(row, DatePickerTable.tint)?.packed;
-  final coreDisabled = coreDisabledOverride ?? isDatePickerSubtreeDisabled(tree, index);
-  final pointerEventsNone = isDatePickerPointerEventsNone(tree, index);
+  final coreDisabled = coreDisabledOverride ?? tree.isSubtreeDisabled(index);
+  final pointerEventsNone = tree.isPointerEventsNone(index);
   final isRtl = s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
 
   var visBg = 0;
@@ -192,7 +105,7 @@ NvDatePickerDecodedNode decodeDatePickerNode(
         v.enumValue(vr, VisualTable.overflowY) == NvOverflow.visible;
   }
 
-  final colorScheme = resolveDatePickerColorScheme(tree, index);
+  final colorScheme = tree.inheritedColorScheme(index);
   final hasVisBg = ((visBg >>> 24) & 0xFF) > 0;
   int? explicitTextRgba;
   var hasExplicitTextColor = false;
@@ -247,7 +160,7 @@ NvDatePickerDecodedNode decodeDatePickerNode(
     explicitOpacity: explicitOpacity,
     dark: colorScheme == NvColorSchemeHint.dark,
   );
-  final a11y = readDatePickerAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
   return NvDatePickerDecodedNode(
     value: value,
     min: min,

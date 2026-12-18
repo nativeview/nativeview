@@ -107,7 +107,7 @@ final class NvCheckboxFlutterOverlay extends NvTableOverlay<NvCheckboxOverlaySna
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (checkboxHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeCheckboxNode(tree, table, row, index, coreDisabledOverride: disabled);
@@ -143,17 +143,7 @@ final class NvCheckboxFlutterOverlay extends NvTableOverlay<NvCheckboxOverlaySna
     final borderColor = nvColor(st.borderRgba);
     final checkColor = nvColor(st.checkRgba);
 
-    void dispatchPress() {
-      final center = snapshot.rect.center;
-      controller.dispatch(<RuntimeEvent>[
-        RuntimeEvent.press(
-          snapshot.nodeId,
-          center.dx,
-          center.dy,
-          timestampUs: DateTime.now().microsecondsSinceEpoch,
-        ),
-      ]);
-    }
+    void dispatchPress() => controller.dispatchPressAt(snapshot.nodeId, snapshot.rect);
 
     final ValueChanged<bool?>? onChanged = interactive ? (_) => dispatchPress() : null;
 

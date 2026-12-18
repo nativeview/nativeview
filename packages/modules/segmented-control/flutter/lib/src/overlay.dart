@@ -164,7 +164,7 @@ final class NvSegmentedControlFlutterOverlay
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (segmentedControlHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeSegmentedControlNode(
@@ -201,15 +201,6 @@ final class NvSegmentedControlFlutterOverlay
     );
   }
 
-  static FontWeight _fontWeight(int w) {
-    if (w >= 800) return FontWeight.w800;
-    if (w >= 700) return FontWeight.w700;
-    if (w >= 600) return FontWeight.w600;
-    if (w >= 500) return FontWeight.w500;
-    if (w <= 300) return FontWeight.w300;
-    return FontWeight.w400;
-  }
-
   @override
   Widget buildOverlay(
     BuildContext context,
@@ -241,7 +232,7 @@ final class NvSegmentedControlFlutterOverlay
     final count = math.min(snapshot.options.length, nvMaxSegments);
     final hasSelection = snapshot.selectedIndex >= 0 && snapshot.selectedIndex < count;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fontWeight = _fontWeight(snapshot.fontWeight);
+    final fontWeight = nvFontWeight(snapshot.fontWeight);
     final rawFamily = snapshot.textStyle.fontFamily;
     final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 
@@ -267,7 +258,7 @@ final class NvSegmentedControlFlutterOverlay
               style: TextStyle(
                 fontSize: snapshot.fontSize,
                 fontWeight: i == snapshot.selectedIndex
-                    ? _fontWeight(math.max(snapshot.fontWeight, 600))
+                    ? nvFontWeight(math.max(snapshot.fontWeight, 600))
                     : fontWeight,
                 fontFamily: fontFamily,
               ),

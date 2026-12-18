@@ -7,76 +7,6 @@ library;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
 
-/// Returns `true` when node [index] owns at least one non-`display: none`, non-inline,
-/// non-hoisted visual child (matching Android/Compose/Skia `hasVisualChildren`).
-bool sliderHasVisualChildren(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final rawKids = s.children(index);
-  if (rawKids.isEmpty) {
-    return false;
-  }
-  for (var i = 0; i < rawKids.length; i++) {
-    final childId = rawKids[i];
-    final child = s.indexOf(childId);
-    if (child <= 0 ||
-        s.isInline(child) ||
-        tree.isDisplayNone(child) ||
-        s.overlays.topLayerState(childId) == nvTopLayerStateHoisted) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-/// Returns `true` when the nearest explicit `Interaction.pointerEvents` on [index] or an ancestor
-/// is [NvPointerEvents.none], bounded by node capacity.
-bool isSliderPointerEventsNone(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0) {
-      final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
-      if (pe != null) return pe == NvPointerEvents.none;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Returns `true` when [index] or any ancestor sets `Interaction.disabled`, bounded by capacity.
-bool isSliderSubtreeDisabled(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0 && inter.boolean(ir, InteractionTable.disabled)) {
-      return true;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
-({String label, String hint}) readSliderAccessibility(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final a11y = s.findTable(AccessibilityTable.key);
-  final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '');
-  return (
-    label: s.str(a11y!, ar, AccessibilityTable.label),
-    hint: s.str(a11y, ar, AccessibilityTable.hint),
-  );
-}
-
 /// Decoded `nv.slider` row merged with inherited `Interaction`, `Visual`, and `Accessibility`.
 final class NvSliderDecodedNode {
   const NvSliderDecodedNode({
@@ -124,8 +54,8 @@ NvSliderDecodedNode decodeSliderNode(
   final vertical = table.boolean(row, SliderTable.vertical);
   final label = s.str(table, row, SliderTable.label);
   final tintRgba = table.optColor(row, SliderTable.tint)?.packed;
-  final coreDisabled = coreDisabledOverride ?? isSliderSubtreeDisabled(tree, index);
-  final pointerEventsNone = isSliderPointerEventsNone(tree, index);
+  final coreDisabled = coreDisabledOverride ?? tree.isSubtreeDisabled(index);
+  final pointerEventsNone = tree.isPointerEventsNone(index);
   final isRtl = s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
 
   var visBg = 0;
@@ -147,7 +77,7 @@ NvSliderDecodedNode decodeSliderNode(
     visBackgroundRgba: visBg,
     explicitOpacity: explicitOpacity,
   );
-  final a11y = readSliderAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
   return NvSliderDecodedNode(
     value: value,
     min: min,

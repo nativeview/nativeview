@@ -151,7 +151,7 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (datePickerHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeDatePickerNode(tree, table, row, index, coreDisabledOverride: disabled);
@@ -210,15 +210,6 @@ final class _NvDatePickerTrigger extends StatefulWidget {
 
 final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
   bool _dialogOpen = false;
-
-  static FontWeight _fontWeight(int w) {
-    if (w >= 800) return FontWeight.w800;
-    if (w >= 700) return FontWeight.w700;
-    if (w >= 600) return FontWeight.w600;
-    if (w >= 500) return FontWeight.w500;
-    if (w <= 300) return FontWeight.w300;
-    return FontWeight.w400;
-  }
 
   Future<void> _openPicker() async {
     if (_dialogOpen) return;
@@ -299,7 +290,7 @@ final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
     final iso = formatIsoDate(snapshot.value);
     final displayText = iso ?? snapshot.placeholder;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fontWeight = _fontWeight(snapshot.fontWeight);
+    final fontWeight = nvFontWeight(snapshot.fontWeight);
     final rawFamily = snapshot.textStyle.fontFamily;
     final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 

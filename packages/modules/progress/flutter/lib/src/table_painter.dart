@@ -83,7 +83,7 @@ final class NvProgressTablePainter extends NvTablePainter {
 
   @override
   bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
-      !progressHasVisualChildren(tree, index);
+      !tree.hasVisualChildren(index);
 
   @override
   Listenable? get repaint => _ticker;
@@ -108,7 +108,7 @@ final class NvProgressTablePainter extends NvTablePainter {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
-    if (progressHasVisualChildren(ctx.tree, index)) {
+    if (ctx.tree.hasVisualChildren(index)) {
       return;
     }
     // `NvScenePainter._node` already wraps explicit `Visual.opacity < 1.0` in `pushOpacity`/`saveLayer`;

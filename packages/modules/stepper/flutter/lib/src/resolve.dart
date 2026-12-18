@@ -5,88 +5,6 @@ library;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_stepper_dart/nativeview_stepper_dart.dart';
 
-/// Returns `true` when node [index] owns at least one visual child.
-bool stepperHasVisualChildren(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final rawKids = s.children(index);
-  if (rawKids.isEmpty) return false;
-  for (var i = 0; i < rawKids.length; i++) {
-    final childId = rawKids[i];
-    final child = s.indexOf(childId);
-    if (child <= 0 ||
-        s.isInline(child) ||
-        tree.isDisplayNone(child) ||
-        s.overlays.topLayerState(childId) == nvTopLayerStateHoisted) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-/// Returns `true` when nearest explicit `Interaction.pointerEvents` on [index] or an ancestor is none.
-bool isStepperPointerEventsNone(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0) {
-      final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
-      if (pe != null) return pe == NvPointerEvents.none;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Returns `true` when [index] or any ancestor sets `Interaction.disabled`.
-bool isStepperSubtreeDisabled(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0 && inter.boolean(ir, InteractionTable.disabled)) return true;
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Resolves inherited `Visual.colorScheme` walking from [index] toward root.
-int resolveStepperColorScheme(NvSceneTree tree, int index) {
-  final v = tree.visual;
-  if (v == null || index <= 0) return NvColorSchemeHint.auto;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final vr = s.rowOf(v, cur);
-    if (vr >= 0) {
-      final cs = v.enumValue(vr, VisualTable.colorScheme);
-      if (cs == NvColorSchemeHint.dark || cs == NvColorSchemeHint.light) return cs;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return NvColorSchemeHint.auto;
-}
-
-/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
-({String label, String hint}) readStepperAccessibility(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final a11y = s.findTable(AccessibilityTable.key);
-  final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '');
-  return (
-    label: s.str(a11y!, ar, AccessibilityTable.label),
-    hint: s.str(a11y, ar, AccessibilityTable.hint),
-  );
-}
-
 /// Decoded `nv.stepper` row merged with `Interaction`, `Visual`, `Typography`, and `Accessibility`.
 final class NvStepperDecodedNode {
   const NvStepperDecodedNode({
@@ -123,8 +41,8 @@ NvStepperDecodedNode decodeStepperNode(
 }) {
   final s = tree.s;
   final row = readStepperRow(s, table, rowIndex);
-  final coreDisabled = coreDisabledOverride ?? isStepperSubtreeDisabled(tree, index);
-  final pointerEventsNone = isStepperPointerEventsNone(tree, index);
+  final coreDisabled = coreDisabledOverride ?? tree.isSubtreeDisabled(index);
+  final pointerEventsNone = tree.isPointerEventsNone(index);
   final isRtl = s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
 
   var visBg = 0;
@@ -164,7 +82,7 @@ NvStepperDecodedNode decodeStepperNode(
         v.enumValue(vr, VisualTable.colorScheme) == NvColorSchemeHint.auto;
   }
 
-  final colorScheme = resolveStepperColorScheme(tree, index);
+  final colorScheme = tree.inheritedColorScheme(index);
   final hasVisBg = ((visBg >>> 24) & 0xFF) > 0;
   int? explicitGlyphRgba;
   var hasExplicitTextColor = false;
@@ -207,7 +125,7 @@ NvStepperDecodedNode decodeStepperNode(
     explicitOpacity: explicitOpacity,
     dark: colorScheme == NvColorSchemeHint.dark,
   );
-  final a11y = readStepperAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
   return NvStepperDecodedNode(
     row: row,
     isRtl: isRtl,

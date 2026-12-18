@@ -165,7 +165,7 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (sliderHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeSliderNode(tree, table, row, index, coreDisabledOverride: disabled);

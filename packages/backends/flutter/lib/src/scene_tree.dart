@@ -139,14 +139,13 @@ final class NvSceneTree {
     return sr >= 0 ? scroll!.u32(sr, ScrollTable.requestedScrollSeq) : 0;
   }
 
-  /// `true` when [index] or any live ancestor carries `Interaction.disabled == true`.
-  bool isSubtreeDisabled(int index) {
-    final inter = interaction;
-    if (inter == null) return false;
+  /// First non-null [probe] result over [index] and its live ancestors (nearest first), bounded
+  /// by node capacity so a corrupt parent chain cannot hang the walk; `null` when none answers.
+  T? inherited<T extends Object>(int index, T? Function(int index) probe) {
     var cur = index, depth = 0;
     while (cur > 0 && cur < s.nodeCapacity && s.isLive(cur) && depth < s.nodeCapacity) {
-      final r = s.rowOf(inter, cur);
-      if (r >= 0 && inter.boolean(r, InteractionTable.disabled)) return true;
+      final hit = probe(cur);
+      if (hit != null) return hit;
       final pid = s.parentId(cur);
       if (pid == 0) break;
       final next = s.indexOf(pid);
@@ -154,7 +153,72 @@ final class NvSceneTree {
       cur = next;
       depth++;
     }
+    return null;
+  }
+
+  /// `true` when [index] or any live ancestor carries `Interaction.disabled == true`.
+  bool isSubtreeDisabled(int index) {
+    final inter = interaction;
+    if (inter == null) return false;
+    return inherited(index, (i) {
+          final r = s.rowOf(inter, i);
+          return r >= 0 && inter.boolean(r, InteractionTable.disabled) ? true : null;
+        }) ??
+        false;
+  }
+
+  /// `true` when the nearest explicit `Interaction.pointerEvents` on [index] or an ancestor is
+  /// [NvPointerEvents.none].
+  bool isPointerEventsNone(int index) {
+    final inter = interaction;
+    if (inter == null) return false;
+    final pe = inherited(index, (i) {
+      final r = s.rowOf(inter, i);
+      return r >= 0 ? inter.optEnumValue(r, InteractionTable.pointerEvents) : null;
+    });
+    return pe == NvPointerEvents.none;
+  }
+
+  /// Nearest explicit [NvColorSchemeHint.light] / [NvColorSchemeHint.dark] `Visual.colorScheme`
+  /// on [index] or an ancestor, else [NvColorSchemeHint.auto].
+  int inheritedColorScheme(int index) {
+    final v = visual;
+    if (v == null) return NvColorSchemeHint.auto;
+    return inherited(index, (i) {
+          final r = s.rowOf(v, i);
+          if (r < 0) return null;
+          final cs = v.enumValue(r, VisualTable.colorScheme);
+          return cs == NvColorSchemeHint.dark || cs == NvColorSchemeHint.light ? cs : null;
+        }) ??
+        NvColorSchemeHint.auto;
+  }
+
+  /// `true` when [index] owns at least one non-`display: none`, non-inline, non-hoisted child:
+  /// leaf controls defer to their authored children instead of drawing their own content.
+  bool hasVisualChildren(int index) {
+    for (final childId in s.children(index)) {
+      final child = s.indexOf(childId);
+      if (child > 0 &&
+          !s.isInline(child) &&
+          !isDisplayNone(child) &&
+          s.overlays.topLayerState(childId) != nvTopLayerStateHoisted) {
+        return true;
+      }
+    }
     return false;
+  }
+
+  /// Node-own `Accessibility.label` / `Accessibility.hint` / `Accessibility.role` of [index]
+  /// (empty strings and `null` role when absent).
+  ({String label, String hint, int? role}) accessibilityText(int index) {
+    final a11y = s.findTable(AccessibilityTable.key);
+    final r = s.rowOf(a11y, index);
+    if (r < 0) return (label: '', hint: '', role: null);
+    return (
+      label: s.str(a11y!, r, AccessibilityTable.label),
+      hint: s.str(a11y, r, AccessibilityTable.hint),
+      role: a11y.optEnumValue(r, AccessibilityTable.role),
+    );
   }
 
   /// `Interaction` listener bitmask (`NvInteractionEventSet`) of [index] (`0` when absent or disabled).

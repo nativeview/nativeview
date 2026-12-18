@@ -8,8 +8,7 @@ import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show VoidCallback;
-import 'package:flutter/scheduler.dart' show SchedulerBinding;
-import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
 /// Cache key identifying one rasterized shader frame (includes `sourceHash` and `quantizedScale`
@@ -48,18 +47,6 @@ final class NvShaderImageCache {
   int get inFlightCount => _inFlight.length;
   int get renderCount => _renderCount;
   bool get isDisposed => _disposed;
-
-  /// Defers `img.dispose()` until after the current Flutter frame finishes rasterizing (falling
-  /// back to `scheduleMicrotask` in headless `dart:ui` unit tests with no initialized binding).
-  static void deferDisposeImage(ui.Image img) {
-    try {
-      SchedulerBinding.instance.addPostFrameCallback((_) => img.dispose());
-      return;
-    } catch (_) {
-      // Headless `dart:ui` tests run without `SchedulerBinding`.
-    }
-    scheduleMicrotask(img.dispose);
-  }
 
   /// Returns a cached [ui.Image] synchronously and promotes it to MRU, or `null` on miss.
   ui.Image? getCached(NvShaderImageKey key) {
@@ -179,13 +166,13 @@ final class NvShaderImageCache {
   void _insert(NvShaderImageKey key, ui.Image image) {
     final prev = _entries.remove(key);
     if (prev != null && !identical(prev, image)) {
-      deferDisposeImage(prev);
+      nvDisposeAfterFrame(prev.dispose);
     }
     while (_entries.length >= maxEntries) {
       final oldest = _entries.keys.first;
       final evicted = _entries.remove(oldest);
       if (evicted != null) {
-        deferDisposeImage(evicted);
+        nvDisposeAfterFrame(evicted.dispose);
       }
     }
     _entries[key] = image;
@@ -204,7 +191,7 @@ final class NvShaderImageCache {
     for (final k in toRemove) {
       final evicted = _entries.remove(k);
       if (evicted != null) {
-        deferDisposeImage(evicted);
+        nvDisposeAfterFrame(evicted.dispose);
       }
     }
     _inFlight.removeWhere((k, _) => k.$2 == uniformVersion);
@@ -212,15 +199,7 @@ final class NvShaderImageCache {
 
   /// Trims cached GPU images in response to OS memory pressure ([NvMemoryPressureLevel]).
   void trimMemory(NvMemoryPressureLevel level) {
-    if (_disposed) return;
-    switch (level) {
-      case NvMemoryPressureLevel.critical:
-        clear();
-      case NvMemoryPressureLevel.background:
-        _evictDownTo(maxEntries ~/ 4);
-      case NvMemoryPressureLevel.moderate:
-        _evictDownTo(maxEntries ~/ 2);
-    }
+    if (!_disposed) level.trim(maxEntries, clear: clear, evictDownTo: _evictDownTo);
   }
 
   void _evictDownTo(int target) {
@@ -228,7 +207,7 @@ final class NvShaderImageCache {
       final oldest = _entries.keys.first;
       final evicted = _entries.remove(oldest);
       if (evicted != null) {
-        deferDisposeImage(evicted);
+        nvDisposeAfterFrame(evicted.dispose);
       }
     }
   }
@@ -238,7 +217,7 @@ final class NvShaderImageCache {
   void clear() {
     _generation++;
     for (final img in _entries.values) {
-      deferDisposeImage(img);
+      nvDisposeAfterFrame(img.dispose);
     }
     _entries.clear();
     _inFlight.clear();

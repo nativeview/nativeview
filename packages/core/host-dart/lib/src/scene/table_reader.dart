@@ -237,6 +237,13 @@ extension type const Rgba(int packed) {
   int get g => (packed >>> 8) & 0xFF;
   int get b => (packed >>> 16) & 0xFF;
   int get a => (packed >>> 24) & 0xFF;
+
+  /// This color with its alpha multiplied by [factor] (clamped to `0..1`; non-finite keeps it).
+  Rgba scaleAlpha(double factor) {
+    final clamped = factor.isFinite ? factor.clamp(0.0, 1.0) : 1.0;
+    final alpha = (a * clamped).round().clamp(0, 255);
+    return Rgba((packed & 0x00FFFFFF) | (alpha << 24));
+  }
 }
 
 final ByteData _bits = ByteData(8);

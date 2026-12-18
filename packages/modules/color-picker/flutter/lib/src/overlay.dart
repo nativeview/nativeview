@@ -149,7 +149,7 @@ final class NvColorPickerFlutterOverlay extends NvTableOverlay<NvColorPickerOver
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (colorPickerHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeColorPickerNode(tree, table, row, index, coreDisabledOverride: disabled);

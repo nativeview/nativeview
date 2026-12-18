@@ -2,7 +2,7 @@
 library;
 
 import 'package:flutter/widgets.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart' show NvSceneResources, ResourceVersions, SceneReader;
+import 'package:nativeview_flutter/nativeview_flutter.dart' show NvSceneResources, ResourceVersions, SceneReader, nvColor, nvFontWeight;
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 /// Bounded LRU cache of decoded [NvTextInputSpans] keyed by `(spansId, version)` via
@@ -64,19 +64,6 @@ final class NvTextInputSpansCache {
   }
 }
 
-/// Maps a CSS font weight (`1..=1000`) to Flutter's nearest [FontWeight] step, matching
-/// `packages/backends/flutter`'s `NvTextStyle` weight quantization.
-FontWeight nvSpanFontWeight(int weight) =>
-    FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1];
-
-/// Converts packed little-endian RGBA `(r, g, b, a)` channels to a Flutter [Color].
-Color nvSpanRgbaColor(int rgba) => Color.fromARGB(
-      (rgba >>> 24) & 0xFF,
-      rgba & 0xFF,
-      (rgba >>> 8) & 0xFF,
-      (rgba >>> 16) & 0xFF,
-    );
-
 TextDecoration? _combineDecorations({
   TextDecoration? base,
   required bool underline,
@@ -118,9 +105,9 @@ TextStyle _applySpanStyle(
       ? _combineDecorations(base: base.decoration, underline: underline, lineThrough: strike)
       : base.decoration;
   return base.copyWith(
-    color: span.hasColor ? nvSpanRgbaColor(span.colorRgba) : null,
-    backgroundColor: span.hasBackground ? nvSpanRgbaColor(span.backgroundRgba) : null,
-    fontWeight: span.fontWeight > 0 ? nvSpanFontWeight(span.fontWeight) : null,
+    color: span.hasColor ? nvColor(span.colorRgba) : null,
+    backgroundColor: span.hasBackground ? nvColor(span.backgroundRgba) : null,
+    fontWeight: span.fontWeight > 0 ? nvFontWeight(span.fontWeight) : null,
     fontStyle: span.italic ? FontStyle.italic : null,
     fontFamily: span.monospace ? 'monospace' : null,
     decoration: decoration,

@@ -9,21 +9,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
-import 'package:nativeview_flutter/platform_errors.dart' show nvMapPlatformException;
+import 'package:nativeview_flutter/platform_errors.dart' show nvMapPlatformException, nvServicesBindingReady;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_share_dart/web.dart';
 
 /// Default Flutter MethodChannel name for the native share plugin.
 const String nvShareFlutterChannelName = 'io.github.nativeview.share/host';
-
-bool _isServicesBindingInitialized() {
-  try {
-    ServicesBinding.instance;
-    return true;
-  } on Object catch (_) {
-    return false;
-  }
-}
 
 bool _isNativePluginPlatform(TargetPlatform platform) =>
     !kIsWeb &&
@@ -55,13 +46,13 @@ final class FlutterShareAdapter implements SharePlatformAdapter {
   bool get _isSupportedPlatform => _isNativePluginPlatform(_platformOverride ?? defaultTargetPlatform);
 
   bool get _canUseChannel =>
-      _isSupportedPlatform && !_pluginUnavailable && _isServicesBindingInitialized();
+      _isSupportedPlatform && !_pluginUnavailable && nvServicesBindingReady();
 
   Future<T> _invokeChannel<T>(
     Future<T> Function() op,
     FutureOr<T> Function() onUnavailable,
   ) async {
-    if (!_isSupportedPlatform || !_isServicesBindingInitialized()) {
+    if (!_isSupportedPlatform || !nvServicesBindingReady()) {
       return await onUnavailable();
     }
     try {

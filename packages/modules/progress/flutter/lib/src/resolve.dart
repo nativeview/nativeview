@@ -9,40 +9,6 @@ import 'dart:math' as math;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 
-/// Returns `true` when node [index] owns at least one non-`display: none`, non-inline,
-/// non-hoisted visual child (matching Android/Compose/Skia `hasVisualChildren`).
-bool progressHasVisualChildren(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final rawKids = s.children(index);
-  if (rawKids.isEmpty) {
-    return false;
-  }
-  for (var i = 0; i < rawKids.length; i++) {
-    final childId = rawKids[i];
-    final child = s.indexOf(childId);
-    if (child <= 0 ||
-        s.isInline(child) ||
-        tree.isDisplayNone(child) ||
-        s.overlays.topLayerState(childId) == nvTopLayerStateHoisted) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
-({String label, String hint}) readProgressAccessibility(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final a11y = s.findTable(AccessibilityTable.key);
-  final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '');
-  return (
-    label: s.str(a11y!, ar, AccessibilityTable.label),
-    hint: s.str(a11y, ar, AccessibilityTable.hint),
-  );
-}
-
 /// Computes the translucent track RGBA derived from indicator [fg] when no explicit `Visual.background` is set.
 int progressDefaultTrackRgba(Rgba fg) {
   final bgAlpha = math.max(24, (fg.a * 51 + 127) ~/ 255);
@@ -115,7 +81,7 @@ NvProgressDecodedNode decodeProgressNode(
     }
   }
   final trackRgba = ((visBg >>> 24) & 0xFF) > 0 ? visBg : progressDefaultTrackRgba(fg);
-  final a11y = readProgressAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
 
   return NvProgressDecodedNode(
     value: value,

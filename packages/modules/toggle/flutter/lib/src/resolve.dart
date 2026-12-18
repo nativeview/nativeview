@@ -13,76 +13,6 @@ const int nvToggleDefaultCheckedTint = 0xFFFF7A00;
 /// Implicit disabled opacity when no explicit `Visual.opacity` is authored.
 const double nvToggleDisabledOpacity = 0.5;
 
-/// Returns `true` when node [index] owns at least one non-`display: none`, non-inline,
-/// non-hoisted visual child (matching Android/Compose/Skia `hasVisualChildren`).
-bool toggleHasVisualChildren(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final rawKids = s.children(index);
-  if (rawKids.isEmpty) {
-    return false;
-  }
-  for (var i = 0; i < rawKids.length; i++) {
-    final childId = rawKids[i];
-    final child = s.indexOf(childId);
-    if (child <= 0 ||
-        s.isInline(child) ||
-        tree.isDisplayNone(child) ||
-        s.overlays.topLayerState(childId) == nvTopLayerStateHoisted) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-/// Returns `true` when the nearest explicit `Interaction.pointerEvents` on [index] or an ancestor
-/// is [NvPointerEvents.none], bounded by node capacity.
-bool isTogglePointerEventsNone(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0) {
-      final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
-      if (pe != null) return pe == NvPointerEvents.none;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Returns `true` when [index] or any ancestor sets `Interaction.disabled`, bounded by capacity.
-bool isToggleSubtreeDisabled(NvSceneTree tree, int index) {
-  final inter = tree.interaction;
-  if (inter == null || index <= 0) return false;
-  final s = tree.s;
-  final cap = s.nodeCapacity;
-  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
-    final ir = s.rowOf(inter, cur);
-    if (ir >= 0 && inter.boolean(ir, InteractionTable.disabled)) {
-      return true;
-    }
-    final parentId = s.parentId(cur);
-    cur = parentId == 0 ? 0 : s.indexOf(parentId);
-  }
-  return false;
-}
-
-/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
-({String label, String hint}) readToggleAccessibility(NvSceneTree tree, int index) {
-  final s = tree.s;
-  final a11y = s.findTable(AccessibilityTable.key);
-  final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '');
-  return (
-    label: s.str(a11y!, ar, AccessibilityTable.label),
-    hint: s.str(a11y, ar, AccessibilityTable.hint),
-  );
-}
-
 /// Decoded `nv.toggle` row merged with inherited `Interaction.disabled`, `pointerEvents`, `Visual`, and a11y.
 final class NvToggleDecodedNode {
   const NvToggleDecodedNode({
@@ -126,9 +56,9 @@ NvToggleDecodedNode decodeToggleNode(
   final disabled = table.boolean(row, ToggleTable.disabled);
   final label = s.str(table, row, ToggleTable.label);
   final tintRgba = table.optColor(row, ToggleTable.tint)?.packed;
-  final coreDisabled = coreDisabledOverride ?? isToggleSubtreeDisabled(tree, index);
+  final coreDisabled = coreDisabledOverride ?? tree.isSubtreeDisabled(index);
   final effectiveDisabled = disabled || coreDisabled;
-  final pointerEventsNone = isTogglePointerEventsNone(tree, index);
+  final pointerEventsNone = tree.isPointerEventsNone(index);
 
   var visBg = 0;
   var hasExplicitOpacity = false;
@@ -144,7 +74,7 @@ NvToggleDecodedNode decodeToggleNode(
     }
   }
 
-  final a11y = readToggleAccessibility(tree, index);
+  final a11y = tree.accessibilityText(index);
   return NvToggleDecodedNode(
     checked: checked,
     disabled: disabled,

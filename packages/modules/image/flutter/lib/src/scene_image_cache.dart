@@ -180,15 +180,7 @@ class NvSceneImageCache {
   /// Trims decoded entries to a fraction of capacity (`maxEntries ~/ 2`, `maxEntries ~/ 4`, `0`)
   /// in response to OS memory pressure ([NvMemoryPressureLevel]), keeping repeated trims idempotent.
   void trimMemory(NvMemoryPressureLevel level) {
-    if (_disposed) return;
-    switch (level) {
-      case NvMemoryPressureLevel.critical:
-        clear();
-      case NvMemoryPressureLevel.background:
-        _evictDownTo(maxEntries ~/ 4);
-      case NvMemoryPressureLevel.moderate:
-        _evictDownTo(maxEntries ~/ 2);
-    }
+    if (!_disposed) level.trim(maxEntries, clear: clear, evictDownTo: _evictDownTo);
   }
 
   void _evictDownTo(int target) {

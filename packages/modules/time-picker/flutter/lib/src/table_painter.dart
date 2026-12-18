@@ -28,21 +28,12 @@ final class NvTimePickerTablePainter extends NvTablePainter {
 
   @override
   bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
-      !timePickerHasVisualChildren(tree, index);
+      !tree.hasVisualChildren(index);
 
   @override
   String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
     final label = scene.str(table, row, TimePickerTable.label);
     return label.isEmpty ? null : label;
-  }
-
-  static FontWeight _fontWeight(int w) {
-    if (w >= 800) return FontWeight.w800;
-    if (w >= 700) return FontWeight.w700;
-    if (w >= 600) return FontWeight.w600;
-    if (w >= 500) return FontWeight.w500;
-    if (w <= 300) return FontWeight.w300;
-    return FontWeight.w400;
   }
 
   void _drawClockGlyph(Canvas canvas, double cx, double cy, double sz, int colorRgba) {
@@ -61,7 +52,7 @@ final class NvTimePickerTablePainter extends NvTablePainter {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
-    if (timePickerHasVisualChildren(ctx.tree, index)) return;
+    if (ctx.tree.hasVisualChildren(index)) return;
 
     final decoded = decodeTimePickerNode(ctx.tree, table, row, index);
     final st = decoded.style;
@@ -135,7 +126,7 @@ final class NvTimePickerTablePainter extends NvTablePainter {
                 style: TextStyle(
                   color: nvColor(fgRgba),
                   fontSize: decoded.fontSize,
-                  fontWeight: _fontWeight(decoded.fontWeight),
+                  fontWeight: nvFontWeight(decoded.fontWeight),
                   fontFamily: ctx.defaultFontFamily,
                 ),
               ),

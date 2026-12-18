@@ -30,7 +30,7 @@ final class NvCheckboxTablePainter extends NvTablePainter {
 
   @override
   bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
-      !checkboxHasVisualChildren(tree, index);
+      !tree.hasVisualChildren(index);
 
   @override
   String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
@@ -43,7 +43,7 @@ final class NvCheckboxTablePainter extends NvTablePainter {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
-    if (checkboxHasVisualChildren(ctx.tree, index)) {
+    if (ctx.tree.hasVisualChildren(index)) {
       return;
     }
 

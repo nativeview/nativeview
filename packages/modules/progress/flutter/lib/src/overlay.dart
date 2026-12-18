@@ -153,7 +153,7 @@ final class NvProgressFlutterOverlay extends NvTableOverlay<NvProgressOverlaySna
     NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
-    if (progressHasVisualChildren(tree, index)) {
+    if (tree.hasVisualChildren(index)) {
       return null;
     }
     final decoded = decodeProgressNode(tree, table, row, index);

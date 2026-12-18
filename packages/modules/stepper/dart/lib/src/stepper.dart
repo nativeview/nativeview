@@ -3,36 +3,25 @@
 library;
 
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'nv_stepper_tables.generated.dart';
 
-final ByteData _f32Scratch = ByteData(4);
-
 double _toF32(double v) {
-  final canonical = v == 0.0 ? 0.0 : v;
-  _f32Scratch.setFloat32(0, canonical, Endian.little);
-  final out = _f32Scratch.getFloat32(0, Endian.little);
-  return out == 0.0 ? 0.0 : out;
+  final f = f32FromBits(f32ToBits(v));
+  return f == 0.0 ? 0.0 : f;
 }
 
 double _roundHalfAwayFromZero(double x) => x >= 0.0 ? (x + 0.5).floorToDouble() : (x - 0.5).ceilToDouble();
 
 /// Encodes a stepper value into an inline IEEE-754 `f32` `u32` payload word, canonicalizing `-0.0`.
-int encodeStepperValue(double v) {
-  final canonical = v == 0.0 ? 0.0 : v;
-  _f32Scratch.setFloat32(0, canonical, Endian.little);
-  return _f32Scratch.getUint32(0, Endian.little);
-}
+int encodeStepperValue(double v) => f32ToBits(v == 0.0 ? 0.0 : v);
 
 /// Decodes a finite IEEE-754 `f32` stepper value from an inline `u32` payload word, or `null`.
 double? decodeStepperValue(int word) {
-  _f32Scratch.setUint32(0, word & 0xFFFFFFFF, Endian.little);
-  final v = _f32Scratch.getFloat32(0, Endian.little);
-  if (!v.isFinite) return null;
-  return v == 0.0 ? 0.0 : v;
+  final v = f32FromBits(word);
+  return v.isFinite ? (v == 0.0 ? 0.0 : v) : null;
 }
 
 /// Normalizes `(min, max)` into a finite ordered pair `(min, max)` after narrowing to `f32`.

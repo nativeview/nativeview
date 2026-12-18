@@ -85,7 +85,7 @@ final class NvRunKey {
         color: shows ? nvColor(color) : const Color(0x00000000),
         backgroundColor: shows && (background >>> 24) != 0 ? nvColor(background) : null,
         fontSize: size,
-        fontWeight: FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1],
+        fontWeight: nvFontWeight(weight),
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
         fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback,

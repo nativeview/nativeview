@@ -3,8 +3,9 @@
 /// `nativeview-segmented-control` Rust semantics across VM and Web.
 library;
 
-import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:nativeview_host/nativeview_host.dart' show decodeOptionWords, encodeOptionWords;
 
 /// Maximum number of segments permitted in one `nv.res.segmented_options` resource.
 const int nvMaxSegments = 32;
@@ -119,123 +120,28 @@ final class NvSegmentOption {
 
   @override
   bool operator ==(Object other) =>
-      other is NvSegmentOption &&
-      other.value == value &&
-      other.label == label &&
-      other.disabled == disabled;
+      other is NvSegmentOption && other.value == value && other.label == label && other.disabled == disabled;
 
   @override
   int get hashCode => Object.hash(value, label, disabled);
 }
 
-const Utf8Decoder _strictUtf8 = Utf8Decoder(allowMalformed: false);
-
-/// Strictly validates and decodes an `nv.res.segmented_options` little-endian word buffer
-/// matching `SegmentedOptions::validate`, returning an unmodifiable list of
-/// [NvSegmentOption] or `null` when malformed.
+/// Strictly validates and decodes an `nv.res.segmented_options` little-endian word buffer matching
+/// `SegmentedOptions::validate`, returning an unmodifiable list of [NvSegmentOption] or `null` when malformed.
 List<NvSegmentOption>? decodeSegmentedOptions(Uint8List bytes) {
-  if (bytes.length < 4 || (bytes.length & 3) != 0) {
-    return null;
-  }
-  final data = ByteData.sublistView(bytes);
-  final totalWords = bytes.length >>> 2;
-  final count = data.getUint32(0, Endian.little);
-  if (count > nvMaxSegments) {
-    return null;
-  }
-  if (count == 0) {
-    return totalWords == 1 ? const <NvSegmentOption>[] : null;
-  }
-  final out = <NvSegmentOption>[];
-  var pos = 1;
-  for (var i = 0; i < count; i++) {
-    if (pos >= totalWords) return null;
-    final flags = data.getUint32(pos << 2, Endian.little);
-    if ((flags & ~nvSegmentOptionFlagDisabled) != 0) return null;
-    pos++;
-
-    final valueRes = _readStrWords(bytes, data, totalWords, pos);
-    if (valueRes == null) return null;
-    pos = valueRes.nextPos;
-
-    final labelRes = _readStrWords(bytes, data, totalWords, pos);
-    if (labelRes == null) return null;
-    pos = labelRes.nextPos;
-
-    out.add(NvSegmentOption(
-      value: valueRes.text,
-      label: labelRes.text,
-      disabled: (flags & nvSegmentOptionFlagDisabled) != 0,
-    ));
-  }
-  if (pos != totalWords) return null;
-  return List<NvSegmentOption>.unmodifiable(out);
+  final words = decodeOptionWords(bytes,
+      maxItems: nvMaxSegments, maxStrBytes: nvMaxSegmentStrBytes, allowedFlags: nvSegmentOptionFlagDisabled);
+  if (words == null) return null;
+  return List<NvSegmentOption>.unmodifiable([
+    for (final w in words)
+      NvSegmentOption(value: w.value, label: w.label, disabled: (w.flags & nvSegmentOptionFlagDisabled) != 0),
+  ]);
 }
 
-({String text, int nextPos})? _readStrWords(
-  Uint8List bytes,
-  ByteData data,
-  int totalWords,
-  int pos,
-) {
-  if (pos >= totalWords) return null;
-  final byteLen = data.getUint32(pos << 2, Endian.little);
-  if (byteLen > nvMaxSegmentStrBytes) return null;
-  final wordLen = (byteLen + 3) >>> 2;
-  if (pos + 1 + wordLen > totalWords) return null;
-  final startByte = (pos + 1) << 2;
-  final endByte = startByte + byteLen;
-  final paddedEnd = startByte + (wordLen << 2);
-  for (var b = endByte; b < paddedEnd; b++) {
-    if (bytes[b] != 0) return null;
-  }
-  final String text;
-  if (byteLen == 0) {
-    text = '';
-  } else {
-    try {
-      text = _strictUtf8.convert(bytes, startByte, endByte);
-    } on FormatException {
-      return null;
-    }
-  }
-  return (text: text, nextPos: pos + 1 + wordLen);
-}
-
-/// Encodes [items] into the canonical `nv.res.segmented_options` little-endian flat word
-/// buffer, returning `null` if [items] exceeds [nvMaxSegments] or any UTF-8 string
-/// exceeds [nvMaxSegmentStrBytes].
-Uint8List? encodeSegmentedOptions(List<NvSegmentOption> items) {
-  if (items.length > nvMaxSegments) return null;
-  final valBytes = <Uint8List>[];
-  final lblBytes = <Uint8List>[];
-  var totalWords = 1;
-  for (var i = 0; i < items.length; i++) {
-    final vb = utf8.encode(items[i].value);
-    final lb = utf8.encode(items[i].label);
-    if (vb.length > nvMaxSegmentStrBytes || lb.length > nvMaxSegmentStrBytes) {
-      return null;
-    }
-    valBytes.add(vb);
-    lblBytes.add(lb);
-    totalWords += 1 + (1 + ((vb.length + 3) >>> 2)) + (1 + ((lb.length + 3) >>> 2));
-  }
-  final out = Uint8List(totalWords << 2);
-  final data = ByteData.sublistView(out);
-  data.setUint32(0, items.length, Endian.little);
-  var pos = 1;
-  for (var i = 0; i < items.length; i++) {
-    data.setUint32(pos << 2, items[i].disabled ? nvSegmentOptionFlagDisabled : 0, Endian.little);
-    pos++;
-    pos = _writeStrWords(out, data, pos, valBytes[i]);
-    pos = _writeStrWords(out, data, pos, lblBytes[i]);
-  }
-  return out;
-}
-
-int _writeStrWords(Uint8List out, ByteData data, int pos, Uint8List bytes) {
-  data.setUint32(pos << 2, bytes.length, Endian.little);
-  final startByte = (pos + 1) << 2;
-  out.setRange(startByte, startByte + bytes.length, bytes);
-  return pos + 1 + ((bytes.length + 3) >>> 2);
-}
+/// Encodes [items] into the canonical `nv.res.segmented_options` little-endian flat word buffer, returning
+/// `null` if [items] exceeds [nvMaxSegments] or any UTF-8 string exceeds [nvMaxSegmentStrBytes].
+Uint8List? encodeSegmentedOptions(List<NvSegmentOption> items) => encodeOptionWords(
+      [for (final o in items) (flags: o.disabled ? nvSegmentOptionFlagDisabled : 0, value: o.value, label: o.label)],
+      maxItems: nvMaxSegments,
+      maxStrBytes: nvMaxSegmentStrBytes,
+    );

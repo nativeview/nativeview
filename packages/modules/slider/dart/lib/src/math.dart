@@ -2,7 +2,7 @@
 /// derived from single-source [NvSliderPolicy] (VM and Web safe).
 library;
 
-import 'dart:typed_data';
+import 'package:nativeview_host/nativeview_host.dart' show f32FromBits, f32ToBits;
 
 import 'nv_slider_policy.generated.dart';
 
@@ -24,26 +24,18 @@ double get nvSliderDefaultThumbDiameter => NvSliderPolicy.sliderThumbDiameterPx.
 /// Default disabled muted RGBA word from [NvSliderPolicy].
 int get nvSliderDefaultDisabledRgba => NvSliderPolicy.sliderDisabledRgba;
 
-final ByteData _f32Scratch = ByteData(4);
-
 /// Encodes a slider value as an unsigned 32-bit IEEE-754 `f32` bit pattern (`payload[0]`).
-int encodeSliderValueBits(double v) {
-  final canonical = v == 0.0 ? 0.0 : v;
-  _f32Scratch.setFloat32(0, canonical, Endian.little);
-  return _f32Scratch.getUint32(0, Endian.little);
-}
+int encodeSliderValueBits(double v) => f32ToBits(v == 0.0 ? 0.0 : v);
 
 /// Decodes an IEEE-754 `f32` payload word into a finite `double`, or `null` for `NaN`/infinity.
 double? decodeSliderValueBits(int bits) {
-  _f32Scratch.setUint32(0, bits & 0xFFFFFFFF, Endian.little);
-  final v = _f32Scratch.getFloat32(0, Endian.little);
+  final v = f32FromBits(bits);
   return v.isFinite ? (v == 0.0 ? 0.0 : v) : null;
 }
 
 /// Rounds [v] through single-precision `f32` so Dart/JS values match Rust `f32` exactly.
 double _toF32(double v) {
-  _f32Scratch.setFloat32(0, v, Endian.little);
-  final f = _f32Scratch.getFloat32(0, Endian.little);
+  final f = f32FromBits(f32ToBits(v));
   return f == 0.0 ? 0.0 : f;
 }
 
@@ -122,13 +114,6 @@ int? sliderDivisions(double min, double max, double step) {
     return null;
   }
   return rounded;
-}
-
-/// Scales the alpha channel of a packed engine RGBA word (`r | g << 8 | b << 16 | a << 24`).
-int sliderScaleAlpha(int packedRgba, double factor) {
-  final clamped = factor.isFinite ? factor.clamp(0.0, 1.0) : 1.0;
-  final alpha = (((packedRgba >>> 24) & 0xFF) * clamped).round().clamp(0, 255);
-  return (packedRgba & 0x00FFFFFF) | (alpha << 24);
 }
 
 /// Resolved colors (packed engine RGBA) and opacity for one standalone `nv.slider`.
