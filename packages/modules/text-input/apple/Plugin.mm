@@ -221,11 +221,16 @@
   });
 }
 
-- (void)textFieldDidBeginEditing:(UITextField *)textField {
+/// Shared `UITextField` / `UITextView` begin-editing: focus, then any selection queued while unfocused.
+- (void)_didBeginEditingInput:(UIView<UITextInput> *)input {
   [self notifyFocus:YES];
   if (const auto st = _state.lock(); st && _nodeId != 0u) {
-    st->apply_pending_selection_if_needed(_nodeId, textField, textField.markedTextRange != nil);
+    st->apply_pending_selection_if_needed(_nodeId, input, input.markedTextRange != nil);
   }
+}
+
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+  [self _didBeginEditingInput:textField];
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
@@ -265,10 +270,7 @@
 }
 
 - (void)textViewDidBeginEditing:(UITextView *)textView {
-  [self notifyFocus:YES];
-  if (const auto st = _state.lock(); st && _nodeId != 0u) {
-    st->apply_pending_selection_if_needed(_nodeId, textView, textView.markedTextRange != nil);
-  }
+  [self _didBeginEditingInput:textView];
 }
 
 - (void)textViewDidEndEditing:(UITextView *)textView {

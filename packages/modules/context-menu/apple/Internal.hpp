@@ -4,6 +4,7 @@
 #import <nv/apple/component_view_base.h>
 
 #include <nv/context_menu/state.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 
 #include <span>
 #include <string_view>
@@ -11,12 +12,6 @@
 NS_ASSUME_NONNULL_BEGIN
 
 namespace nv::context_menu::apple {
-
-inline NSString *nsstring_from_sv(std::string_view sv) {
-  if (sv.empty()) return @"";
-  NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
-  return s != nil ? s : @"";
-}
 
 inline bool decode_nsdata_spec(NSData *_Nullable data, MenuSpec &out) {
   if (data == nil || data.length == 0u) {
@@ -34,6 +29,19 @@ inline bool decode_nsdata_deferred(NSData *_Nullable data, DeferredPayload &out)
   }
   const auto *ptr = static_cast<const uint8_t *>(data.bytes);
   return decode_deferred(std::span<const uint8_t>(ptr, data.length), out);
+}
+
+/// Dispatches a `nv.context_menu` table event for `node_id`, carrying `word0` when `has_word`.
+inline void dispatch_event(NvAppleComponentHost *_Nullable host, uint32_t node_id, uint32_t event_id, uint32_t word0,
+                           bool has_word) {
+  if (host == nil || node_id == 0u) return;
+  [host dispatchTableEvent:event_id
+                  forTable:NV_TABLE_CONTEXT_MENU_KEY
+                    nodeId:node_id
+                     flags:0u
+                   payload:(has_word ? &word0 : nullptr)
+              payloadCount:(has_word ? 1u : 0u)
+                     bytes:nil];
 }
 
 }  // namespace nv::context_menu::apple

@@ -5,6 +5,7 @@
 
 #include <nv/host/bound_table.hpp>
 #include <nv/host/leaf_measure.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/utf8.h>
 #include <nv/paint_helpers.hpp>
 #include <nv/select/nv_select_policy.generated.h>
@@ -39,12 +40,6 @@ struct SelectProps {
   std::optional<uint32_t> tint{std::nullopt};
 };
 
-NSString *nsstring_from_sv(std::string_view sv) {
-  if (sv.empty()) return @"";
-  NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
-  return s != nil ? s : @"";
-}
-
 #if !TARGET_OS_OSX
 /// The UIKit trigger's button configuration showing `title`: one source for the realized button and
 /// the measuring probe, so the measured size is the drawn size.
@@ -76,7 +71,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
     [probe removeAllItems];
     NSMenu *menu = probe.menu;
     for_each_trigger_label(input, [&](std::string_view label) {
-      [menu addItem:[[NSMenuItem alloc] initWithTitle:nsstring_from_sv(label) action:nil keyEquivalent:@""]];
+      [menu addItem:[[NSMenuItem alloc] initWithTitle:nv::host::apple::nsstring_from_utf8_or_empty(label) action:nil keyEquivalent:@""]];
     });
     if (menu.numberOfItems == 0) [menu addItem:[[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""]];
     const NSSize fit = probe.fittingSize;
@@ -92,7 +87,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
         w = std::max(w, size.width);
         h = std::max(h, size.height);
       };
-      for_each_trigger_label(input, [&](std::string_view label) { fit(nsstring_from_sv(label)); });
+      for_each_trigger_label(input, [&](std::string_view label) { fit(nv::host::apple::nsstring_from_utf8_or_empty(label)); });
       if (h <= 0.0) fit(@"");
     }
 #endif
@@ -257,7 +252,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
   const bool hasValid = sel >= 0 && static_cast<size_t>(sel) < options_.size();
   NSString *ph = self.placeholderText != nil ? self.placeholderText : @"";
   NSString *displayTitle = hasValid
-      ? nv::select::apple::nsstring_from_sv(options_[static_cast<size_t>(sel)].label)
+      ? nv::host::apple::nsstring_from_utf8_or_empty(options_[static_cast<size_t>(sel)].label)
       : ph;
 
   UIColor *validColor = self.hasTint ? nv::apple::color_from_rgba(self.controlledTint) : [UIColor labelColor];
@@ -278,7 +273,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
     __weak UIButton *weakButton = button;
     for (size_t i = 0u; i < options_.size(); ++i) {
       const auto &opt = options_[i];
-      NSString *title = nv::select::apple::nsstring_from_sv(opt.label);
+      NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(opt.label);
       const uint32_t optIdx = static_cast<uint32_t>(i);
       UIAction *act = [UIAction actionWithTitle:title
                                           image:nil
@@ -495,7 +490,7 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
       target.nodeId = ctx.node_id;
       target.interactive = interactive ? YES : NO;
       target.controlledIndex = valid_index;
-      target.placeholderText = nsstring_from_sv(props.placeholder);
+      target.placeholderText = nv::host::apple::nsstring_from_utf8_or_empty(props.placeholder);
     }
 
     const nv::apple::NodeSemantics *sem = ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr;
@@ -527,7 +522,7 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
           menu.autoenablesItems = NO;
           for (size_t i = 0u; i < target->options_.size(); ++i) {
             const auto &opt = target->options_[i];
-            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:nsstring_from_sv(opt.label)
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:nv::host::apple::nsstring_from_utf8_or_empty(opt.label)
                                                           action:nil
                                                    keyEquivalent:@""];
             item.enabled = opt.disabled ? NO : YES;

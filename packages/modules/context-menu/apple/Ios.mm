@@ -79,14 +79,7 @@
 }
 
 - (void)_dispatchEvent:(uint32_t)eventId word0:(uint32_t)w0 hasWord:(BOOL)hasWord {
-  if (self.host == nil || self.nodeId == 0u) return;
-  [self.host dispatchTableEvent:eventId
-                       forTable:NV_TABLE_CONTEXT_MENU_KEY
-                         nodeId:self.nodeId
-                          flags:0u
-                        payload:(hasWord ? &w0 : nullptr)
-                   payloadCount:(hasWord ? 1u : 0u)
-                          bytes:nil];
+  nv::context_menu::apple::dispatch_event(self.host, self.nodeId, eventId, w0, hasWord);
 }
 
 - (void)_enqueueDeferred:(uint32_t)defId completion:(NvDeferredCompletion)completion {
@@ -130,9 +123,9 @@
 
     UIMenuElement *el = nil;
     if (it.kind == nv::context_menu::kElementAction) {
-      NSString *title = nv::context_menu::apple::nsstring_from_sv(it.title);
+      NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(it.title);
       UIImage *img = !it.icon.empty()
-                         ? [UIImage systemImageNamed:nv::context_menu::apple::nsstring_from_sv(it.icon)]
+                         ? [UIImage systemImageNamed:nv::host::apple::nsstring_from_utf8_or_empty(it.icon)]
                          : nil;
       const uint32_t actId = it.id;
       UIAction *act = [UIAction actionWithTitle:title
@@ -147,9 +140,9 @@
                                         }];
       if (!it.subtitle.empty()) {
         if (@available(iOS 15.0, *)) {
-          act.subtitle = nv::context_menu::apple::nsstring_from_sv(it.subtitle);
+          act.subtitle = nv::host::apple::nsstring_from_utf8_or_empty(it.subtitle);
         } else {
-          act.discoverabilityTitle = nv::context_menu::apple::nsstring_from_sv(it.subtitle);
+          act.discoverabilityTitle = nv::host::apple::nsstring_from_utf8_or_empty(it.subtitle);
         }
       }
       UIMenuElementAttributes attrs = 0;
@@ -167,9 +160,9 @@
       }
       el = act;
     } else if (it.kind == nv::context_menu::kElementSubmenu) {
-      NSString *title = nv::context_menu::apple::nsstring_from_sv(it.title);
+      NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(it.title);
       UIImage *img = !it.icon.empty()
-                         ? [UIImage systemImageNamed:nv::context_menu::apple::nsstring_from_sv(it.icon)]
+                         ? [UIImage systemImageNamed:nv::host::apple::nsstring_from_utf8_or_empty(it.icon)]
                          : nil;
       UIMenuOptions opts = 0;
       if (it.is_display_inline()) opts |= UIMenuOptionsDisplayInline;
@@ -183,7 +176,7 @@
                                   options:opts
                                  children:[self _buildElements:it.children depth:depth + 1u visited:visited]];
       if (!it.subtitle.empty()) {
-        if (@available(iOS 15.0, *)) sub.subtitle = nv::context_menu::apple::nsstring_from_sv(it.subtitle);
+        if (@available(iOS 15.0, *)) sub.subtitle = nv::host::apple::nsstring_from_utf8_or_empty(it.subtitle);
       }
       el = sub;
     } else if (it.kind == nv::context_menu::kElementDeferred) {
@@ -278,7 +271,7 @@
                      (void)suggestedActions;
                      NvIOSContextMenuDelegate *s = weakSelf;
                      if (s == nil) return nil;
-                     NSString *title = nv::context_menu::apple::nsstring_from_sv(s->spec_.title);
+                     NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(s->spec_.title);
                      std::unordered_set<uint32_t> visited;
                      return [UIMenu menuWithTitle:title children:[s _buildElements:s->spec_.items depth:0u visited:visited]];
                    }];

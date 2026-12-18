@@ -5,6 +5,7 @@
 
 #include <nv/host/bound_table.hpp>
 #include <nv/host/leaf_measure.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/utf8.h>
 #include <nv/paint_helpers.hpp>
 #include <nv/segmented_control/nv_segmented_control_policy.generated.h>
@@ -89,12 +90,6 @@ bool decode_segmented_options(NSData *_Nullable data, DecodedSegments &out) noex
   parsed.count = count;
   out = parsed;
   return true;
-}
-
-NSString *nsstring_from_sv(std::string_view sv) {
-  if (sv.empty()) return @"";
-  NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
-  return s != nil ? s : @"";
 }
 
 }  // namespace
@@ -334,7 +329,7 @@ std::string_view labels_of(const NvLeafMeasureInput &input) noexcept {
 bool probe_native_segments(const NvLeafMeasureInput &input, float &out_w, float &out_h) {
   if (![NSThread isMainThread]) return false;
   NSMutableArray<NSString *> *labels = [NSMutableArray array];
-  nv::host::leaf_for_each_line(labels_of(input), [&](std::string_view line) { [labels addObject:nsstring_from_sv(line)]; });
+  nv::host::leaf_for_each_line(labels_of(input), [&](std::string_view line) { [labels addObject:nv::host::apple::nsstring_from_utf8_or_empty(line)]; });
   if (labels.count == 0) [labels addObject:@""];
   CGSize fit = CGSizeZero;
   @autoreleasepool {
@@ -510,7 +505,7 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
           control.segmentCount = static_cast<NSInteger>(segs.count);
           for (uint32_t i = 0u; i < segs.count; ++i) {
             const auto &opt = segs.items[i];
-            [control setLabel:nsstring_from_sv(opt.label) forSegment:static_cast<NSInteger>(i)];
+            [control setLabel:nv::host::apple::nsstring_from_utf8_or_empty(opt.label) forSegment:static_cast<NSInteger>(i)];
             [control setEnabled:(opt.disabled ? NO : YES) forSegment:static_cast<NSInteger>(i)];
           }
           target.optionsSynced = YES;
@@ -536,14 +531,14 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
           if (static_cast<uint32_t>(control.numberOfSegments) == segs.count) {
             for (uint32_t i = 0u; i < segs.count; ++i) {
               const auto &opt = segs.items[i];
-              [control setTitle:nsstring_from_sv(opt.label) forSegmentAtIndex:i];
+              [control setTitle:nv::host::apple::nsstring_from_utf8_or_empty(opt.label) forSegmentAtIndex:i];
               [control setEnabled:(opt.disabled ? NO : YES) forSegmentAtIndex:i];
             }
           } else {
             [control removeAllSegments];
             for (uint32_t i = 0u; i < segs.count; ++i) {
               const auto &opt = segs.items[i];
-              [control insertSegmentWithTitle:nsstring_from_sv(opt.label) atIndex:i animated:NO];
+              [control insertSegmentWithTitle:nv::host::apple::nsstring_from_utf8_or_empty(opt.label) atIndex:i animated:NO];
               [control setEnabled:(opt.disabled ? NO : YES) forSegmentAtIndex:i];
             }
           }

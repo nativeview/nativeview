@@ -177,7 +177,6 @@ NV_CAMERA_APPLE_AVCAPTURE_API
 @property(nonatomic, assign) uint32_t configuredBarcodeThrottleMs;
 
 - (instancetype)initWithCoreObj:(NvCameraAppleCoreObj*)coreObj surface:(NvSurfaceToken)surface;
-- (void)emitSessionState:(NvHybridCameraSessionState)state;
 - (void)installSessionObservers NV_CAMERA_APPLE_AVCAPTURE_API;
 @end
 
@@ -205,9 +204,13 @@ NV_CAMERA_APPLE_AVCAPTURE_API
 @property(nonatomic, strong) NSMutableArray<id<NSObject>>* observers;
 
 - (instancetype)initWithCoreObj:(NvCameraAppleCoreObj*)coreObj surface:(NvSurfaceToken)surface;
-- (void)emitSessionState:(NvHybridCameraSessionState)state;
 @end
 #endif
+
+/* Session state events (`session_events.m`), shared by both session implementations. */
+@interface NvCameraAppleSessionObj (NvSessionEvents)
+- (void)emitSessionState:(NvHybridCameraSessionState)state;
+@end
 
 #if TARGET_OS_IOS
 /* Clamps requested zoom strictly inside `[minAvailableVideoZoomFactor, maxAvailableVideoZoomFactor]`

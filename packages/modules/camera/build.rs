@@ -80,6 +80,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "apple/Sources/NativeViewCameraAppleCore/discovery.m",
             "apple/Sources/NativeViewCameraAppleCore/format.m",
             "apple/Sources/NativeViewCameraAppleCore/session.m",
+            "apple/Sources/NativeViewCameraAppleCore/session_events.m",
             "apple/Sources/NativeViewCameraAppleCore/barcode.m",
             "apple/Sources/NativeViewCameraAppleCore/controls.m",
             "apple/Sources/NativeViewCameraAppleCore/preview.m",

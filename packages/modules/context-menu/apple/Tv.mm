@@ -36,19 +36,19 @@ NSString *tv_format_action_title(const nv::context_menu::MenuItem &it) {
     case nv::context_menu::MenuItemState::Mixed: [buf appendString:@"\u2212 "]; break;
     case nv::context_menu::MenuItemState::Off: break;
   }
-  [buf appendString:nv::context_menu::apple::nsstring_from_sv(it.title)];
+  [buf appendString:nv::host::apple::nsstring_from_utf8_or_empty(it.title)];
   if (!it.subtitle.empty()) {
     [buf appendString:@" \u2014 "];
-    [buf appendString:nv::context_menu::apple::nsstring_from_sv(it.subtitle)];
+    [buf appendString:nv::host::apple::nsstring_from_utf8_or_empty(it.subtitle)];
   }
   return buf;
 }
 
 NSString *tv_format_submenu_title(const nv::context_menu::MenuItem &it) {
-  NSMutableString *buf = [NSMutableString stringWithString:nv::context_menu::apple::nsstring_from_sv(it.title)];
+  NSMutableString *buf = [NSMutableString stringWithString:nv::host::apple::nsstring_from_utf8_or_empty(it.title)];
   if (!it.subtitle.empty()) {
     [buf appendString:@" \u2014 "];
-    [buf appendString:nv::context_menu::apple::nsstring_from_sv(it.subtitle)];
+    [buf appendString:nv::host::apple::nsstring_from_utf8_or_empty(it.subtitle)];
   }
   [buf appendString:@" \u203A"];
   return buf;
@@ -96,7 +96,7 @@ TvResolvedLevel tv_resolve_level(const nv::context_menu::MenuSpec &spec,
                                  const nv::context_menu::DeferredPayload &deferred,
                                  std::vector<TvSubmenuHop> &path) {
   TvResolvedLevel level{};
-  level.title = !spec.title.empty() ? nv::context_menu::apple::nsstring_from_sv(spec.title) : nil;
+  level.title = !spec.title.empty() ? nv::host::apple::nsstring_from_utf8_or_empty(spec.title) : nil;
   std::unordered_set<uint32_t> visited;
   tv_collect_level_items(spec.items, deferred, 0u, visited, level.items);
 
@@ -119,8 +119,8 @@ TvResolvedLevel tv_resolve_level(const nv::context_menu::MenuSpec &spec,
       path.resize(hopIdx);
       break;
     }
-    level.title = !matched->title.empty() ? nv::context_menu::apple::nsstring_from_sv(matched->title) : nil;
-    level.message = !matched->subtitle.empty() ? nv::context_menu::apple::nsstring_from_sv(matched->subtitle) : nil;
+    level.title = !matched->title.empty() ? nv::host::apple::nsstring_from_utf8_or_empty(matched->title) : nil;
+    level.message = !matched->subtitle.empty() ? nv::host::apple::nsstring_from_utf8_or_empty(matched->subtitle) : nil;
     level.depth = hopIdx + 1u;
     std::vector<const nv::context_menu::MenuItem *> nextItems;
     std::unordered_set<uint32_t> childVisited;
@@ -185,14 +185,7 @@ TvResolvedLevel tv_resolve_level(const nv::context_menu::MenuSpec &spec,
 }
 
 - (void)_dispatchEvent:(uint32_t)eventId word0:(uint32_t)w0 hasWord:(BOOL)hasWord {
-  if (self.host == nil || self.nodeId == 0u) return;
-  [self.host dispatchTableEvent:eventId
-                       forTable:NV_TABLE_CONTEXT_MENU_KEY
-                         nodeId:self.nodeId
-                          flags:0u
-                        payload:(hasWord ? &w0 : nullptr)
-                   payloadCount:(hasWord ? 1u : 0u)
-                          bytes:nil];
+  nv::context_menu::apple::dispatch_event(self.host, self.nodeId, eventId, w0, hasWord);
 }
 
 - (void)_finishClose {
