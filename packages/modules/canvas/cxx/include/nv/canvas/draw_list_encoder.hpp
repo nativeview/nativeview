@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <nv/host/api.h>
+#include <nv/host/le_bytes.hpp>
 
 #include "draw_list.hpp"
 
@@ -19,24 +20,18 @@ namespace nv::canvas {
 
 namespace detail {
 
-inline void write_le_u32(std::vector<uint8_t>& buf, uint32_t v) {
-  const size_t at = buf.size();
-  buf.resize(at + 4u);
-  nv_store_u32_le(buf.data() + at, v);
-}
-
 inline void write_le_f32(std::vector<uint8_t>& buf, float v) {
   const float finite = std::isfinite(v) ? v : 0.0f;
   uint32_t bits = 0u;
   std::memcpy(&bits, &finite, sizeof(uint32_t));
-  write_le_u32(buf, bits);
+  host::append_u32_le(buf, bits);
 }
 
 inline void write_le_non_negative_f32(std::vector<uint8_t>& buf, float v) {
   const float safe = (std::isfinite(v) && v >= 0.0f) ? v : 0.0f;
   uint32_t bits = 0u;
   std::memcpy(&bits, &safe, sizeof(uint32_t));
-  write_le_u32(buf, bits);
+  host::append_u32_le(buf, bits);
 }
 
 }  // namespace detail
@@ -45,27 +40,27 @@ class DrawListEncoder {
  public:
   explicit DrawListEncoder(size_t capacity_bytes = 256u) {
     buf_.reserve(std::max(capacity_bytes, kDrawListHeaderSize));
-    detail::write_le_u32(buf_, 0u);  // word 0: op_count placeholder
+    host::append_u32_le(buf_, 0u);  // word 0: op_count placeholder
   }
 
   uint32_t op_count() const noexcept { return op_count_; }
 
   DrawListEncoder& clear(DrawColorRgba color) {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::Clear));
-    detail::write_le_u32(buf_, color.to_u32());
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::Clear));
+    host::append_u32_le(buf_, color.to_u32());
     ++op_count_;
     return *this;
   }
 
   DrawListEncoder& fill_rect(float x, float y, float w, float h, DrawColorRgba color) {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::FillRect));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::FillRect));
     detail::write_le_f32(buf_, x);
     detail::write_le_f32(buf_, y);
     detail::write_le_f32(buf_, w);
     detail::write_le_f32(buf_, h);
-    detail::write_le_u32(buf_, color.to_u32());
+    host::append_u32_le(buf_, color.to_u32());
     ++op_count_;
     return *this;
   }
@@ -78,24 +73,24 @@ class DrawListEncoder {
       float radius,
       DrawColorRgba color) {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::FillRoundedRect));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::FillRoundedRect));
     detail::write_le_f32(buf_, x);
     detail::write_le_f32(buf_, y);
     detail::write_le_f32(buf_, w);
     detail::write_le_f32(buf_, h);
     detail::write_le_non_negative_f32(buf_, radius);
-    detail::write_le_u32(buf_, color.to_u32());
+    host::append_u32_le(buf_, color.to_u32());
     ++op_count_;
     return *this;
   }
 
   DrawListEncoder& fill_circle(float cx, float cy, float radius, DrawColorRgba color) {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::FillCircle));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::FillCircle));
     detail::write_le_f32(buf_, cx);
     detail::write_le_f32(buf_, cy);
     detail::write_le_non_negative_f32(buf_, radius);
-    detail::write_le_u32(buf_, color.to_u32());
+    host::append_u32_le(buf_, color.to_u32());
     ++op_count_;
     return *this;
   }
@@ -108,13 +103,13 @@ class DrawListEncoder {
       float width,
       DrawColorRgba color) {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::StrokeLine));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::StrokeLine));
     detail::write_le_f32(buf_, x0);
     detail::write_le_f32(buf_, y0);
     detail::write_le_f32(buf_, x1);
     detail::write_le_f32(buf_, y1);
     detail::write_le_non_negative_f32(buf_, width);
-    detail::write_le_u32(buf_, color.to_u32());
+    host::append_u32_le(buf_, color.to_u32());
     ++op_count_;
     return *this;
   }
@@ -125,10 +120,10 @@ class DrawListEncoder {
       DrawColorRgba color) {
     if (!can_push()) return *this;
     const size_t clamped = std::min(points.size(), kMaxPolylinePoints);
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::StrokePolyline));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::StrokePolyline));
     detail::write_le_non_negative_f32(buf_, width);
-    detail::write_le_u32(buf_, color.to_u32());
-    detail::write_le_u32(buf_, static_cast<uint32_t>(clamped));
+    host::append_u32_le(buf_, color.to_u32());
+    host::append_u32_le(buf_, static_cast<uint32_t>(clamped));
     for (size_t i = 0u; i < clamped; ++i) {
       detail::write_le_f32(buf_, points[i].x);
       detail::write_le_f32(buf_, points[i].y);
@@ -139,7 +134,7 @@ class DrawListEncoder {
 
   DrawListEncoder& clip_rect(float x, float y, float w, float h) {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::ClipRect));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::ClipRect));
     detail::write_le_f32(buf_, x);
     detail::write_le_f32(buf_, y);
     detail::write_le_f32(buf_, w);
@@ -150,7 +145,7 @@ class DrawListEncoder {
 
   DrawListEncoder& restore_clip() {
     if (!can_push()) return *this;
-    detail::write_le_u32(buf_, static_cast<uint32_t>(DrawOpcode::RestoreClip));
+    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::RestoreClip));
     ++op_count_;
     return *this;
   }

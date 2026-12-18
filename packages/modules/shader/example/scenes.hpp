@@ -4,6 +4,7 @@
 #include "../cxx/tests/scene_helper.hpp"
 
 #include <nv/host/api.h>
+#include <nv/host/le_bytes.hpp>
 #include <nv/host/xxh64.hpp>
 #include <nv/shader/paint_state.hpp>
 #include <nv/shader/uniforms.hpp>
@@ -139,20 +140,20 @@ class ShaderUniformsEncoder {
 
     std::vector<uint8_t> out;
     out.reserve(12u + entries_.size() * 32u);
-    push_u32(out, 0u);  // content_hash_lo
-    push_u32(out, 0u);  // content_hash_hi
-    push_u32(out, static_cast<uint32_t>(entries_.size()));
+    host::append_u32_le(out, 0u);  // content_hash_lo
+    host::append_u32_le(out, 0u);  // content_hash_hi
+    host::append_u32_le(out, static_cast<uint32_t>(entries_.size()));
 
     for (const Entry& e : entries_) {
-      push_u32(out, e.hash.lo());
-      push_u32(out, e.hash.hi());
-      push_u32(out, static_cast<uint32_t>(e.value.type));
+      host::append_u32_le(out, e.hash.lo());
+      host::append_u32_le(out, e.hash.hi());
+      host::append_u32_le(out, static_cast<uint32_t>(e.value.type));
       if (e.value.type == UniformType::Float) {
-        push_u32(out, std::bit_cast<uint32_t>(sanitize_f32(e.value.f[0])));
+        host::append_u32_le(out, std::bit_cast<uint32_t>(sanitize_f32(e.value.f[0])));
       } else if (e.value.type == UniformType::Color) {
-        push_u32(out, e.value.color.pack_le());
+        host::append_u32_le(out, e.value.color.pack_le());
       }
-      push_u32(out, static_cast<uint32_t>(e.name.size()));
+      host::append_u32_le(out, static_cast<uint32_t>(e.name.size()));
       out.insert(out.end(), e.name.begin(), e.name.end());
       while ((out.size() & 3u) != 0u) out.push_back(0u);
     }
@@ -169,12 +170,6 @@ class ShaderUniformsEncoder {
     std::string name;
     ShaderUniformValue value{};
   };
-
-  static void push_u32(std::vector<uint8_t>& out, uint32_t v) {
-    const size_t off = out.size();
-    out.resize(off + 4u);
-    nv_store_u32_le(out.data() + off, v);
-  }
 
   std::vector<Entry> entries_;
 };

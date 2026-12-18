@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "api.h"
+#include "le_bytes.hpp"
 #include "detail/background_fill.hpp"
 #include "font_settings.hpp"
 #include "utf8.h"
@@ -61,10 +62,6 @@ class ResourceCursor {
   std::span<const uint8_t> b_;
   size_t at_ = 0u;
 };
-
-inline void put_u32(std::vector<uint8_t>& out, uint32_t v) {
-  for (uint32_t s = 0; s < 32u; s += 8u) out.push_back(static_cast<uint8_t>(v >> s));
-}
 
 inline void pad4(std::vector<uint8_t>& out) {
   while ((out.size() & 3u) != 0u) out.push_back(0u);
@@ -141,13 +138,13 @@ struct BoxShadowShape {
 
 [[nodiscard]] inline std::vector<uint8_t> encode_box_shadows(std::span<const BoxShadow> shadows) {
   std::vector<uint8_t> out;
-  detail::put_u32(out, static_cast<uint32_t>(shadows.size()));
+  append_u32_le(out, static_cast<uint32_t>(shadows.size()));
   for (const BoxShadow& s : shadows) {
     for (const float f : {s.offset_x, s.offset_y, s.blur_radius, s.spread_radius}) {
-      detail::put_u32(out, std::bit_cast<uint32_t>(f));
+      append_u32_le(out, std::bit_cast<uint32_t>(f));
     }
-    detail::put_u32(out, s.color);
-    detail::put_u32(out, s.inset ? 1u : 0u);
+    append_u32_le(out, s.color);
+    append_u32_le(out, s.inset ? 1u : 0u);
   }
   return out;
 }
@@ -202,10 +199,10 @@ struct AriaRelations {
 
 [[nodiscard]] inline std::vector<uint8_t> encode_aria_relations(const AriaRelations& rel) {
   std::vector<uint8_t> out;
-  detail::put_u32(out, static_cast<uint32_t>(rel.controls.size()));
-  detail::put_u32(out, static_cast<uint32_t>(rel.labelled_by.size()));
-  detail::put_u32(out, static_cast<uint32_t>(rel.described_by.size()));
-  detail::put_u32(out, static_cast<uint32_t>(rel.active_descendant.size()));
+  append_u32_le(out, static_cast<uint32_t>(rel.controls.size()));
+  append_u32_le(out, static_cast<uint32_t>(rel.labelled_by.size()));
+  append_u32_le(out, static_cast<uint32_t>(rel.described_by.size()));
+  append_u32_le(out, static_cast<uint32_t>(rel.active_descendant.size()));
   for (const std::string_view s : {rel.controls, rel.labelled_by, rel.described_by, rel.active_descendant}) {
     out.insert(out.end(), s.begin(), s.end());
   }
