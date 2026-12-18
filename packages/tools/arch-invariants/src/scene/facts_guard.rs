@@ -31,13 +31,13 @@ pub const RESOLVER_CALLS: [(&str, &str); 5] = [
 /// Trees that may spell `"nv.fact.*"`: the registry's docs and codegen's templates, and this guard.
 const FACT_STRING_ALLOWED: [&str; 3] = ["docs/", "packages/core/codegen/templates/", "packages/tools/arch-invariants/"];
 
-/// `NvSceneView`'s scalar fields (counts, lengths, identity): pinned, so the view cannot grow a
+/// `NvSceneView`'s scalar fields (counts, lengths, identity, slab-version epochs): pinned, so the view cannot grow a
 /// per-frame answer outside the fact table.
-pub const SCENE_VIEW_SCALARS: [&str; 19] = [
+pub const SCENE_VIEW_SCALARS: [&str; 21] = [
     "schema_hash", "frame_id", "node_capacity", "dirty_count", "removed_count", "text_slab_len",
     "children_slab_len", "table_count", "scroll_count", "scene_epoch", "dirty_resource_count", "moved_count",
-    "paragraph_count", "paragraph_run_count", "paragraph_text_len", "overlay_count", "fact_count",
-    "compositor_animation_count", "anim_keyframe_count",
+    "paragraph_count", "paragraph_run_count", "paragraph_text_len", "overlay_count", "text_slab_epoch",
+    "paragraph_epoch", "fact_count", "compositor_animation_count", "anim_keyframe_count",
 ];
 
 /// `NvSceneView`'s borrowed slabs and why each is a view field rather than a [`SceneFact`]
