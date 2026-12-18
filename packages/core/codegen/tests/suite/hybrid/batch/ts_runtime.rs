@@ -223,21 +223,13 @@ fn ts_wasm32_batch_bidirectional_memory_grow_and_adversarial() {
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
     let ts_out = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
     ts_out.write_to_dir(&dir).expect("write TS");
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
 
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let gen_rlib = dir.join("libbatch_services.rlib");
-    wasm_rustc.build(
+    let gen_rlib = wasm_rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &[
-            "--target=wasm32-unknown-unknown",
-            "--crate-type=lib",
-            "--crate-name=batch_services",
-        ],
-        &[],
-        &gen_rs,
-        &gen_rlib,
+        "batch_services",
+        BATCH_SERVICES_SPEC,
+        &["--target=wasm32-unknown-unknown"],
+        "",
     );
     let provider_rs = dir.join("provider.rs");
     std::fs::write(&provider_rs, WASM_BATCH_PROVIDER_RS).unwrap();

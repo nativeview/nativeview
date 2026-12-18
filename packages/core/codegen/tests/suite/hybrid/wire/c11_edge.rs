@@ -88,32 +88,24 @@ fn multi_module_c11_rust_runtime_parity() {
     for (cap_dir, stem, crate_name) in modules {
         let spec_path = ws.join(format!("packages/modules/{cap_dir}/src/spec.rs"));
         let spec = parse_hybrid_rust_spec_file(&spec_path).expect("parse module spec");
-        let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("rust codegen");
         let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).expect("cpp codegen");
         let rust_dir = dir.join("rs").join(stem);
         std::fs::create_dir_all(&rust_dir).expect("mkdir rs");
-        rust_out.write_to_dir(&rust_dir).expect("write rust");
         let hdr_dir = mod_inc.join("nv").join(stem);
         std::fs::create_dir_all(&hdr_dir).expect("mkdir hdr");
         cpp_out.write_to_dir(&hdr_dir).expect("write c/cpp");
-        let gen_rs = rust_dir.join(format!("{crate_name}.generated.rs"));
-        let entry_rs = if spec.modules.iter().any(|m| m.contract.is_some()) {
-            let mut src = format!("include!(r#\"{}\"#);\n", gen_rs.display());
-            for m in &spec.modules {
-                if let Some(path) = m.contract.as_deref()
-                    && let Some(ident) = path.strip_prefix("crate::")
-                {
-                    let trait_name = format!("{}Contract", m.name);
-                    src.push_str(&format!("pub struct {ident};\nimpl {trait_name} for {ident} {{}}\n"));
-                }
+        let mut extra_tail = String::new();
+        for m in &spec.modules {
+            if let Some(path) = m.contract.as_deref()
+                && let Some(ident) = path.strip_prefix("crate::")
+            {
+                let trait_name = format!("{}Contract", m.name);
+                extra_tail.push_str(&format!(
+                    "pub struct {ident};\nimpl {trait_name} for {ident} {{}}\n"
+                ));
             }
-            let wrapper = rust_dir.join("lib.rs");
-            std::fs::write(&wrapper, src).expect("write contract wrapper");
-            wrapper
-        } else {
-            gen_rs
-        };
-        let rlib = rustc.build_lib(&dir, crate_name, &entry_rs);
+        }
+        let rlib = rustc.build_hybrid_spec_file_lib(&rust_dir, crate_name, &spec_path, &[], &extra_tail);
         rlibs.push((crate_name, rlib));
     }
 
@@ -143,9 +135,7 @@ fn synthetic_edge_cases_c11_rust_runtime_parity() {
     common::write_generated_c_abi_headers(&inc);
 
     let spec = parse_hybrid_rust_spec(SYNTHETIC_EDGE_SPEC).expect("parse synthetic spec");
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("rust codegen");
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).expect("cpp codegen");
-    rust_out.write_to_dir(&dir).expect("write rust");
     cpp_out.write_to_dir(&dir).expect("write c/cpp");
 
 
@@ -161,7 +151,7 @@ fn synthetic_edge_cases_c11_rust_runtime_parity() {
     assert!(wire_hdr.contains("nv_mod_edge_case_async_str_err_complete_err_msg("));
 
     let rustc = common::rustc::Rustc::locate();
-    let edge_rlib = rustc.build_lib(&dir, "edge_case_hybrid", &dir.join("edge_case_hybrid.generated.rs"));
+    let edge_rlib = rustc.build_hybrid_spec_lib(&dir, "edge_case_hybrid", SYNTHETIC_EDGE_SPEC);
     let bridge_rs = dir.join("edge_bridge.rs");
     std::fs::write(&bridge_rs, SYNTHETIC_RUST_BRIDGE).expect("write edge_bridge.rs");
     let rust_lib = dir.join("libedge_bridge.a");

@@ -88,10 +88,7 @@ fn build_rust_provider(dir: &Path) -> PathBuf {
     let rustc = Rustc::locate();
     let rlibs: Vec<(&str, PathBuf)> = E2E_SPECS
         .iter()
-        .map(|&(_, _, crate_name)| {
-            let src = dir.join(format!("{crate_name}.generated.rs"));
-            (crate_name, rustc.build_lib(dir, crate_name, &src))
-        })
+        .map(|&(src, _, crate_name)| (crate_name, rustc.build_hybrid_spec_lib(dir, crate_name, src)))
         .collect();
     let externs: Vec<(&str, &Path)> = rlibs.iter().map(|(n, p)| (*n, p.as_path())).collect();
     let provider = dir.join("provider.rs");
@@ -116,7 +113,7 @@ fn generated_swift_calls_live_rust_provider_end_to_end() {
     let mut bridge = String::new();
     for (src, stem, _) in E2E_SPECS {
         let spec = parse_hybrid_rust_spec(src).expect("parse hybrid spec");
-        for target in [HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::Rust] {
+        for target in [HybridTarget::Cpp, HybridTarget::Swift] {
             generate_hybrid_target(&spec, target)
                 .expect("generate hybrid target")
                 .write_to_dir(&dir)

@@ -135,8 +135,7 @@ pub mod ffi {
     assert!(swift_src.contains("\\\\(swift)"));
     assert!(swift_src.contains("\\\"quoted\\\""));
 
-    // 4. Rust + C++20: verify real compilers accept the emitted code cleanly!
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).unwrap();
+    // 4. C++20 & Rust proc-macro: verify real compilers accept the emitted code cleanly!
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).unwrap();
 
     if common::require_tool("clang++") {
@@ -210,10 +209,9 @@ void check() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Real rustc verification of adversarial Rust output
+    // Real rustc verification of adversarial Rust proc-macro expansion
     let dir = temp_test_dir("adversarial_rust");
-    rust_out.write_to_dir(&dir).unwrap();
-    common::rustc::Rustc::locate().build_lib(&dir, "safe_banner_hybrid", &dir.join("safe_banner_hybrid.generated.rs"));
+    common::rustc::Rustc::locate().build_hybrid_spec_lib(&dir, "safe_banner_hybrid", adversarial_spec);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -34,7 +34,10 @@ impl Rustc {
     /// directories (e.g. a `--no-default-features` wire-free build) while keeping the located host
     /// `nativeview_hybrid_macros` proc-macro dylib.
     #[must_use]
-    pub fn with_nv_abi(&self, nv_abi_rlib: PathBuf, dep_dirs: Vec<PathBuf>) -> Self {
+    pub fn with_nv_abi(&self, nv_abi_rlib: PathBuf, mut dep_dirs: Vec<PathBuf>) -> Self {
+        if let Some(parent) = self.hybrid_macros_dylib.as_deref().and_then(Path::parent) {
+            dep_dirs.push(parent.to_path_buf());
+        }
         Self {
             nv_abi_rlib,
             dep_dirs,
@@ -55,11 +58,9 @@ impl Rustc {
         let mut cmd = Command::new("rustc");
         cmd.args(["--edition=2024", "-D", "warnings"]).args(args);
         add_dep_search_dirs(&mut cmd, work_dir, &self.dep_dirs);
-        cmd.arg("--extern")
-            .arg(format!("nativeview_abi={}", self.nv_abi_rlib.display()));
+        push_extern(&mut cmd, "nativeview_abi", &self.nv_abi_rlib);
         for (name, artifact) in externs {
-            cmd.arg("--extern")
-                .arg(format!("{name}={}", artifact.display()));
+            push_extern(&mut cmd, name, artifact);
         }
         let output = cmd.arg(src).arg("-o").arg(out).output().expect("run rustc");
         assert!(
@@ -255,6 +256,9 @@ impl Rustc {
             }
         }
         let hybrid_macros_dylib = locate_host_proc_macro_dylib("nativeview_hybrid_macros");
+        if let Some(parent) = hybrid_macros_dylib.as_deref().and_then(Path::parent) {
+            dep_dirs.push(parent.to_path_buf());
+        }
         Some(Self {
             nv_abi_rlib,
             dep_dirs,
@@ -363,10 +367,13 @@ fn locate_nv_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
     if !classic.is_empty() {
         return (newest_wire_rlib(classic, &deps), vec![deps]);
     }
-    let build_root = profile_dir.join("build");
+    locate_nv_abi_in_build_root(&profile_dir.join("build"))
+}
+
+fn locate_nv_abi_in_build_root(build_root: &Path) -> (PathBuf, Vec<PathBuf>) {
     let mut candidates = Vec::new();
     let mut dep_dirs = Vec::new();
-    for pkg_entry in std::fs::read_dir(&build_root)
+    for pkg_entry in std::fs::read_dir(build_root)
         .into_iter()
         .flatten()
         .flatten()
@@ -393,14 +400,14 @@ fn locate_nv_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
                     e.path()
                         .extension()
                         .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| matches!(ext, "rlib" | "dll" | "so" | "dylib"))
+                        .is_some_and(|ext| matches!(ext, "rlib" | "rmeta" | "dll" | "so" | "dylib"))
                 });
             if has_lib {
                 dep_dirs.push(out_dir);
             }
         }
     }
-    (newest_wire_rlib(candidates, &build_root), dep_dirs)
+    (newest_wire_rlib(candidates, build_root), dep_dirs)
 }
 
 type NvAbiRlib = (bool, SystemTime, PathBuf);
@@ -456,44 +463,7 @@ fn locate_nv_abi_and_dep_dirs() -> (PathBuf, Vec<PathBuf>) {
         .ancestors()
         .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("build"))
         .expect("expected Cargo deps/ or build/ ancestor directory for test executable");
-
-    let mut candidates = Vec::new();
-    let mut dep_dirs = Vec::new();
-    for pkg_entry in std::fs::read_dir(build_root)
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let pkg_path = pkg_entry.path();
-        let is_nv_abi = pkg_entry.file_name() == "nativeview-abi";
-        for hash_entry in std::fs::read_dir(&pkg_path)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let out_dir = hash_entry.path().join("out");
-            if !out_dir.is_dir() {
-                continue;
-            }
-            if is_nv_abi {
-                candidates.extend(nv_abi_rlibs_in(&out_dir));
-            }
-            let has_lib = std::fs::read_dir(&out_dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|e| {
-                    e.path()
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| matches!(ext, "rlib" | "dll" | "so" | "dylib"))
-                });
-            if has_lib {
-                dep_dirs.push(out_dir);
-            }
-        }
-    }
-    (newest_wire_rlib(candidates, build_root), dep_dirs)
+    locate_nv_abi_in_build_root(build_root)
 }
 
 fn proc_macro_dylibs_in(dir: &Path, crate_name: &str) -> Vec<(SystemTime, PathBuf)> {
@@ -548,6 +518,18 @@ fn locate_host_proc_macro_dylib(crate_name: &str) -> Option<PathBuf> {
         .into_iter()
         .max_by_key(|(t, _)| *t)
         .map(|(_, path)| path)
+}
+
+fn push_extern(cmd: &mut Command, name: &str, artifact: &Path) {
+    cmd.arg("--extern")
+        .arg(format!("{name}={}", artifact.display()));
+    if artifact.extension().and_then(|e| e.to_str()) == Some("rlib") {
+        let rmeta = artifact.with_extension("rmeta");
+        if rmeta.is_file() {
+            cmd.arg("--extern")
+                .arg(format!("{name}={}", rmeta.display()));
+        }
+    }
 }
 
 fn add_dep_search_dirs(cmd: &mut Command, temp_dir: &Path, dep_dirs: &[PathBuf]) {

@@ -7,7 +7,8 @@ use crate::common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::parse_hybrid_rust_spec;
+use nativeview_hybrid_spec::generate_hybrid_rust_body;
 
 const REALISTIC_HYBRID_SPEC: &str = include_str!("../../../fixtures/realistic_hybrid.rs");
 
@@ -27,18 +28,12 @@ fn temp_test_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// Generates the Rust bindings of `spec_src`, builds them as an rlib, then builds and runs
-/// `main_src` against them; returns the program's stdout.
+/// Compiles `spec_src` through `#[nativeview_hybrid_spec]` as an rlib, then builds and runs
+/// `main_src` against it; returns the program's stdout.
 fn compile_and_run(tag: &str, spec_src: &str, crate_name: &str, main_src: &str) -> String {
-    let spec = parse_hybrid_rust_spec(spec_src).expect("spec parses");
-    let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("Rust bindings generate");
     let dir = temp_test_dir(tag);
-    out.write_to_dir(&dir).expect("write bindings");
-    assert_eq!(out.files.len(), 1, "the Rust target emits one module");
-
     let rustc = common::rustc::Rustc::locate();
-    let generated = dir.join(&out.files[0].relative_path);
-    let rlib = rustc.build_lib(&dir, crate_name, &generated);
+    let rlib = rustc.build_hybrid_spec_lib(&dir, crate_name, spec_src);
     let main_rs = dir.join("main.rs");
     std::fs::write(&main_rs, main_src).expect("write main.rs");
     let bin = dir.join(format!("e2e{}", std::env::consts::EXE_SUFFIX));
@@ -57,8 +52,7 @@ fn compile_and_run(tag: &str, spec_src: &str, crate_name: &str, main_src: &str) 
 
 fn generated_rust(spec_src: &str) -> String {
     let spec = parse_hybrid_rust_spec(spec_src).expect("spec parses");
-    let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("Rust bindings generate");
-    out.files.into_iter().map(|f| f.content).collect()
+    generate_hybrid_rust_body(&spec).expect("Rust bindings expand")
 }
 
 #[test]
@@ -153,7 +147,7 @@ pub trait NetSpec {
 "#;
     let spec = parse_hybrid_rust_spec(spec_src).expect("spec parses");
     let err =
-        generate_hybrid_target(&spec, HybridTarget::Rust).expect_err("pointer payloads are C-only");
+        generate_hybrid_rust_body(&spec).expect_err("pointer payloads are C-only");
     let message = err.to_string();
     assert!(
         message.contains("module 'Net' method 'send' param 'packets'"),
@@ -207,12 +201,8 @@ fn minimal_and_unusual_specs_compile_cleanly() {
     ];
     let rustc = common::rustc::Rustc::locate();
     for (tag, spec_src) in specs {
-        let spec = parse_hybrid_rust_spec(spec_src).unwrap_or_else(|e| panic!("{tag}: {e}"));
-        let out =
-            generate_hybrid_target(&spec, HybridTarget::Rust).expect("Rust bindings generate");
         let dir = temp_test_dir(tag);
-        out.write_to_dir(&dir).expect("write bindings");
-        rustc.build_lib(&dir, tag, &dir.join(&out.files[0].relative_path));
+        let _rlib = rustc.build_hybrid_spec_lib(&dir, tag, spec_src);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

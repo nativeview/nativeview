@@ -49,19 +49,13 @@ const CPP20_BATCH_MAIN_CPP: &str = include_str!("../../../fixtures/batch_runtime
 #[test]
 fn rust_batch_bidirectional_wire_and_adversarial_fuzz() {
     let dir = temp_test_dir("rust");
-    let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
-    let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate rust");
-    out.write_to_dir(&dir).expect("write rust");
-
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&out.files[0].relative_path);
-    let rlib = dir.join("libbatch_services.rlib");
-    rustc.build(
+    let rlib = rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &["--crate-type=lib", "--crate-name=batch_services", "-C", "opt-level=2"],
-        &[],
-        &gen_rs,
-        &rlib,
+        "batch_services",
+        BATCH_SERVICES_SPEC,
+        &["-C", "opt-level=2"],
+        "",
     );
 
     let main_rs = dir.join("batch_adv_main.rs");
@@ -96,9 +90,7 @@ fn cpp20_asan_ubsan_batch_bidirectional_lifecycle_and_fuzz() {
     };
     let dir = temp_test_dir("cpp");
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("gen rust");
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).expect("gen cpp");
-    rust_out.write_to_dir(&dir).expect("write rust");
     cpp_out.write_to_dir(&dir).expect("write cpp");
 
     let root = workspace_root();
@@ -139,14 +131,12 @@ fn cpp20_asan_ubsan_batch_bidirectional_lifecycle_and_fuzz() {
 
     // 2. Compile Rust rlib + staticlib exporting BatchKv + rust_drive_cpp_hosts
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let rlib = dir.join("libbatch_services.rlib");
-    rustc.build(
+    let rlib = rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &["--crate-type=lib", "--crate-name=batch_services", "-C", "opt-level=2"],
-        &[],
-        &gen_rs,
-        &rlib,
+        "batch_services",
+        BATCH_SERVICES_SPEC,
+        &["-C", "opt-level=2"],
+        "",
     );
     let bridge_rs = dir.join("bridge_staticlib.rs");
     std::fs::write(&bridge_rs, RUST_CPP_BRIDGE_STATICLIB_RS).unwrap();

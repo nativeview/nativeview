@@ -7,17 +7,15 @@ fn real_cross_language_cpp20_calls_generated_rust_vtable_end_to_end() {
     }
 
     let spec = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).unwrap();
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).unwrap();
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).unwrap();
 
     let dir = temp_test_dir("cross_lang_e2e");
-    rust_out.write_to_dir(&dir).unwrap();
     cpp_out.write_to_dir(&dir).unwrap();
 
     let rustc = common::rustc::Rustc::locate();
 
-    // 1. Compile generated `crypto_hybrid.generated.rs` as an rlib
-    let hybrid_rlib = rustc.build_lib(&dir, "crypto_hybrid", &dir.join("crypto_hybrid.generated.rs"));
+    // 1. Compile `REALISTIC_HYBRID_SPEC` through `#[nativeview_hybrid_spec]` as an rlib
+    let hybrid_rlib = rustc.build_hybrid_spec_lib(&dir, "crypto_hybrid", REALISTIC_HYBRID_SPEC);
 
     // 2. Compile a Rust staticlib exporting `nv_get_interface` backed by `build_crypto_vtable` & `build_video_surface_vtable`
     let provider_rs = dir.join("provider.rs");

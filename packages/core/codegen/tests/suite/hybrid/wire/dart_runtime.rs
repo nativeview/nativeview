@@ -471,14 +471,6 @@ fn real_cross_language_dart_vm_calls_generated_rust_cdylib_end_to_end() {
     let realistic = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).unwrap();
     let multi_opt = parse_hybrid_rust_spec(MULTI_OPTION_SHADOW_SPEC).unwrap();
 
-    generate_hybrid_target(&realistic, HybridTarget::Rust)
-        .unwrap()
-        .write_to_dir(&dir)
-        .unwrap();
-    generate_hybrid_target(&multi_opt, HybridTarget::Rust)
-        .unwrap()
-        .write_to_dir(&dir)
-        .unwrap();
     generate_hybrid_target(&realistic, HybridTarget::Dart)
         .unwrap()
         .write_to_dir(&lib_dir)
@@ -489,12 +481,9 @@ fn real_cross_language_dart_vm_calls_generated_rust_cdylib_end_to_end() {
         .unwrap();
 
     let rustc = common::rustc::Rustc::locate();
-    let crypto_rlib = rustc.build_lib(&dir, "crypto_hybrid", &dir.join("crypto_hybrid.generated.rs"));
-    let multi_rlib = rustc.build_lib(
-        &dir,
-        "multi_opt_shadow_hybrid",
-        &dir.join("multi_opt_shadow_hybrid.generated.rs"),
-    );
+    let crypto_rlib = rustc.build_hybrid_spec_lib(&dir, "crypto_hybrid", REALISTIC_HYBRID_SPEC);
+    let multi_rlib =
+        rustc.build_hybrid_spec_lib(&dir, "multi_opt_shadow_hybrid", MULTI_OPTION_SHADOW_SPEC);
 
     // Build a real Rust cdylib implementing all four interfaces (`Crypto`, `VideoSurface`,
     // `MultiOptShadow`, `ShadowView`) and exporting `nv_get_interface`.

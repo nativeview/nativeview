@@ -209,21 +209,19 @@ fn camera_c11_rust_byte_identical_roundtrip_and_adversarial() {
 
     let spec_path = common::workspace_root().join("packages/modules/camera/src/spec.rs");
     let spec = parse_hybrid_rust_spec_file(&spec_path).expect("parse camera/src/spec.rs");
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("rust codegen");
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).expect("cpp codegen");
-    rust_out.write_to_dir(&dir).expect("write rust");
     cpp_out.write_to_dir(&dir).expect("write c/cpp");
 
-    // Build generated Rust camera bindings as rlib, then build a Rust staticlib exposing
-    // canonical Rust-encoded bytes and Rust decode verifiers across C ABI.
+    // Build camera/src/spec.rs through `#[nativeview_hybrid_spec]` as an rlib, then build a Rust
+    // staticlib exposing canonical Rust-encoded bytes and Rust decode verifiers across C ABI.
     let rustc = common::rustc::Rustc::locate();
-    let cam_wrapper = dir.join("camera_hybrid_wrapper.rs");
-    std::fs::write(
-        &cam_wrapper,
-        "include!(\"camera_hybrid.generated.rs\");\npub struct CameraRules;\nimpl CameraContract for CameraRules {}\n",
-    )
-    .expect("write camera hybrid wrapper");
-    let cam_rlib = rustc.build_lib(&dir, "camera_hybrid", &cam_wrapper);
+    let cam_rlib = rustc.build_hybrid_spec_file_lib(
+        &dir,
+        "camera_hybrid",
+        &spec_path,
+        &[],
+        "pub struct CameraRules;\nimpl CameraContract for CameraRules {}\n",
+    );
 
     let rust_bridge = dir.join("rust_bridge.rs");
     std::fs::write(&rust_bridge, RUST_BRIDGE_SRC).expect("write rust bridge");

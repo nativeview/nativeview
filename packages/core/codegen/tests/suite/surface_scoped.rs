@@ -1,6 +1,7 @@
 //! Tests for opt-in `surface_scoped = true` Direct-FFI codegen across all targets.
 
 use nativeview_codegen::{generate_hybrid_all, parse_hybrid_rust_spec, HybridTarget};
+use nativeview_hybrid_spec::generate_hybrid_rust_body;
 
 /// Generated direct clients forward teardown to `DirectClientCore`, which canonicalizes the token
 /// and drops the null surface once for every module.
@@ -49,6 +50,12 @@ fn surface_scoped_false_has_zero_overhead_and_matches_default() {
         default_spec.modules[0].schema_hash(&default_spec),
         false_spec.modules[0].schema_hash(&false_spec)
     );
+
+    let default_rust = generate_hybrid_rust_body(&default_spec).expect("expand plain rust");
+    let false_rust = generate_hybrid_rust_body(&false_spec).expect("expand false rust");
+    assert_eq!(default_rust, false_rust);
+    assert!(!default_rust.contains("on_surface_teardown"));
+    assert!(!default_rust.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
 
     let default_outputs =
         generate_hybrid_all(&default_spec, HybridTarget::ALL).expect("generate plain");
@@ -100,7 +107,7 @@ fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
             .content
     };
 
-    let rust = find(".generated.rs");
+    let rust = generate_hybrid_rust_body(&scoped_spec).expect("expand surface_scoped rust");
     assert!(rust.contains("fn ping(&self, surface: nativeview_abi::SurfaceToken, x: u32)"));
     assert!(rust.contains("fn fetch(&self, surface: nativeview_abi::SurfaceToken, key: &str,"));
     assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));
@@ -205,7 +212,7 @@ pub mod batch_scoped {
             .content
     };
 
-    let rust = find(".generated.rs");
+    let rust = generate_hybrid_rust_body(&spec).expect("expand batchable surface_scoped rust");
     assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));
     assert!(rust.contains("fn execute_batch(&self, surface: nativeview_abi::SurfaceToken, cmds: &[u8]"));
     assert!(rust.contains("default_execute_batch_scoped_batch(self, surface, cmds"));
@@ -253,7 +260,7 @@ pub mod async_scoped {
             .content
     };
 
-    let rust = find(".generated.rs");
+    let rust = generate_hybrid_rust_body(&spec).expect("expand async-only surface_scoped rust");
     assert!(!rust.contains("pub trait AsyncScopedBackend"));
     assert!(rust.contains("pub trait AsyncScopedAsyncBackend"));
     assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));

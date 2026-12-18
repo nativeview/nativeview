@@ -774,8 +774,7 @@ fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
     assert!(!spec.find_struct("FilterCfg").unwrap().no_default);
     assert!(spec.find_struct("FilterCfg").unwrap().supports_default(&spec));
 
-    let files = nativeview_codegen::generate_hybrid_rust(&spec).expect("generate rust");
-    let generated = &files[0].content;
+    let generated = nativeview_hybrid_spec::generate_hybrid_rust_body(&spec).expect("expand rust");
     assert!(
         generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct LocaleCfg"),
         "LocaleCfg must derive Eq+Hash+NvCodec and omit Default:\n{generated}"

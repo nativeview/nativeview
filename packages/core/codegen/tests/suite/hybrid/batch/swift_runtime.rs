@@ -660,7 +660,7 @@ fn swift6_batch_bidirectional_adversarial_and_wire_bridge() {
     let host = build_host_swift(&dir, &flags);
 
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
-    for target in [HybridTarget::Rust, HybridTarget::Cpp, HybridTarget::Swift] {
+    for target in [HybridTarget::Cpp, HybridTarget::Swift] {
         generate_hybrid_target(&spec, target)
             .expect("generate batch_services")
             .write_to_dir(&dir)
@@ -672,8 +672,7 @@ fn swift6_batch_bidirectional_adversarial_and_wire_bridge() {
     typecheck_generated(&host, &abi_h, &swift_gen);
 
     let rustc = Rustc::locate();
-    let gen_rs = dir.join("batch_services_hybrid.generated.rs");
-    let rlib = rustc.build_lib(&dir, "batch_services", &gen_rs);
+    let rlib = rustc.build_hybrid_spec_lib(&dir, "batch_services", BATCH_SERVICES_SPEC);
     let provider_rs = dir.join("provider.rs");
     std::fs::write(&provider_rs, RUST_BATCH_SWIFT_PROVIDER_RS).unwrap();
     let staticlib = dir.join("libbatch_swift_provider.a");

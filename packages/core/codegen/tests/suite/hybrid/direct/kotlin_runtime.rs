@@ -541,7 +541,7 @@ int main() {
 fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
     let dir = temp_test_dir("e2e");
     let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
-    for target in [HybridTarget::Rust, HybridTarget::Cpp, HybridTarget::Kotlin] {
+    for target in [HybridTarget::Cpp, HybridTarget::Kotlin] {
         generate_hybrid_target(&spec, target)
             .expect("generate target")
             .write_to_dir(&dir)
@@ -559,8 +559,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
 
     if common::require_tool("c++") {
         let rustc = Rustc::locate();
-        let gen_rs = dir.join("direct_services_hybrid.generated.rs");
-        let rlib = rustc.build_lib(&dir, "direct_services", &gen_rs);
+        let rlib = rustc.build_hybrid_spec_lib(&dir, "direct_services", DIRECT_SERVICES_SPEC);
         let provider_rs = dir.join("provider.rs");
         std::fs::write(&provider_rs, RUST_JNI_PROVIDER_SRC).unwrap();
         let staticlib = dir.join("libdirect_jni_provider.a");

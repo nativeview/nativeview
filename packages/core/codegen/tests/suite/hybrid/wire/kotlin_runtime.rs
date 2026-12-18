@@ -308,11 +308,7 @@ fn generated_kotlin_compiles_with_werror_and_round_trips_on_the_jvm() {
 /// `nv_get_interface`.
 fn build_overlay_provider(dir: &Path) -> PathBuf {
     let rustc = common::rustc::Rustc::locate();
-    let rlib = rustc.build_lib(
-        dir,
-        "overlay_view_hybrid",
-        &dir.join("overlay_view_hybrid.generated.rs"),
-    );
+    let rlib = rustc.build_hybrid_spec_lib(dir, "overlay_view_hybrid", OVERLAY_SPEC);
     let provider = dir.join("overlay_provider.rs");
     std::fs::write(&provider, OVERLAY_PROVIDER_RS).expect("write provider");
     let staticlib = dir.join("liboverlay_provider.a");
@@ -354,7 +350,7 @@ fn overlay_jni_glue_runs_live_on_a_fake_jni_env_and_a_real_jvm() {
     }
     let (_, overlay) = specs();
     let dir = temp_test_dir("overlay_jni");
-    for target in [HybridTarget::Rust, HybridTarget::Cpp, HybridTarget::Kotlin] {
+    for target in [HybridTarget::Cpp, HybridTarget::Kotlin] {
         generate(&overlay, target, &dir);
     }
     common::write_generated_c_abi_headers(&dir);

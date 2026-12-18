@@ -5,7 +5,6 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
     let dir = temp_test_dir("golden");
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
     for target in [
-        HybridTarget::Rust,
         HybridTarget::Cpp,
         HybridTarget::Swift,
         HybridTarget::Kotlin,
@@ -19,7 +18,7 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
 
     // 1. Rust golden reference
     let rustc = Rustc::locate();
-    let rlib = rustc.build_lib(&dir, "batch_services", &dir.join("batch_services_hybrid.generated.rs"));
+    let rlib = rustc.build_hybrid_spec_lib(&dir, "batch_services", BATCH_SERVICES_SPEC);
     let rust_main = dir.join("parity_main.rs");
     std::fs::write(&rust_main, RUST_PARITY_RS).unwrap();
     let rust_exe = dir.join("rust_parity");

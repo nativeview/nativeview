@@ -49,12 +49,10 @@ fn run_ok(cmd: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Generates Rust for `SPEC` into `dir` and builds the Rust provider as `crate_type` at `out`.
+/// Compiles `SPEC` via `#[nativeview_hybrid_spec]` and builds the Rust provider as `crate_type` at `out`.
 fn build_provider(dir: &Path, crate_type: &str, out: &Path) {
-    generate(SPEC, &[HybridTarget::Rust], dir);
     let rustc = Rustc::locate();
-    let src = dir.join("fixed_codec_hybrid.generated.rs");
-    let rlib = rustc.build_lib(dir, "fixed_codec_hybrid", &src);
+    let rlib = rustc.build_hybrid_spec_lib(dir, "fixed_codec_hybrid", SPEC);
     let provider = dir.join("provider.rs");
     std::fs::write(&provider, PROVIDER_RS).expect("write provider");
     let externs = [("fixed_codec_hybrid", rlib.as_path())];
@@ -242,7 +240,7 @@ fn opaque_pointers_to_fixed_arrays_keep_their_struct_out_of_the_c_abi() {
                #[nv_hybrid_c_fn]\npub extern \"C\" fn nv_holder_pick(index: Option<u32>) -> u32;\n\
                }\n";
     let dir = temp_test_dir("array_ptr");
-    let targets = [HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::TypeScript, HybridTarget::Rust];
+    let targets = [HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::TypeScript];
     generate(src, &targets, &dir);
     let abi = std::fs::read_to_string(dir.join("HolderHybridAbi.generated.h")).expect("read C header");
     assert!(abi.contains("typedef struct NvHybridHolder NvHybridHolder;"), "an opaque handle, not a C struct");
@@ -267,13 +265,16 @@ fn opaque_pointers_to_fixed_arrays_keep_their_struct_out_of_the_c_abi() {
         );
     }
     let spec = parse_hybrid_rust_spec(src).expect("parse opaque-pointer spec");
-    for target in [HybridTarget::Dart, HybridTarget::Rust] {
-        let out = generate_hybrid_target(&spec, target).expect("generate");
-        assert!(
-            out.files.iter().all(|f| !f.content.contains("NvHybridOptU32")),
-            "{target:?} binds no C function, so it declares none of their options"
-        );
-    }
+    let dart_out = generate_hybrid_target(&spec, HybridTarget::Dart).expect("generate Dart");
+    assert!(
+        dart_out.files.iter().all(|f| !f.content.contains("NvHybridOptU32")),
+        "Dart binds no C function, so it declares none of their options"
+    );
+    let rust_body = nativeview_hybrid_spec::generate_hybrid_rust_body(&spec).expect("expand Rust");
+    assert!(
+        !rust_body.contains("NvHybridOptU32"),
+        "Rust macro expansion binds no C function, so it declares none of their options"
+    );
     analyze_dart(src, &dir.join("dart"), "nv_holder");
     tsc_check(&dir);
     let _ = std::fs::remove_dir_all(&dir);

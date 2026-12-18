@@ -9,7 +9,6 @@ fn six_language_live_boundary_benchmarks() {
     let dir = temp_test_dir("bench");
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
     for target in [
-        HybridTarget::Rust,
         HybridTarget::Cpp,
         HybridTarget::Swift,
         HybridTarget::Kotlin,
@@ -22,13 +21,12 @@ fn six_language_live_boundary_benchmarks() {
     }
 
     let rustc = Rustc::locate();
-    let rlib = dir.join("libbatch_services_opt.rlib");
-    rustc.build(
+    let rlib = rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &["-C", "opt-level=3", "--crate-type=lib", "--crate-name=batch_services"],
-        &[],
-        &dir.join("batch_services_hybrid.generated.rs"),
-        &rlib,
+        "batch_services",
+        BATCH_SERVICES_SPEC,
+        &["-C", "opt-level=3"],
+        "",
     );
     let provider_rs = dir.join("bench_provider.rs");
     std::fs::write(&provider_rs, BENCH_RUST_PROVIDER_RS).unwrap();
@@ -271,13 +269,14 @@ fun main(args: Array<String>) {
     // 3. TypeScript / WASM32 (-C opt-level=3 wasm on warmed Node V8)
     if let Some(wasm_rustc) = Rustc::locate_wasm32() {
         let hook = common::ts::prepare_offline_host_ts_pkg(&dir);
-        let gen_rlib = dir.join("libbatch_services_w.rlib");
-        wasm_rustc.build(
-            &dir,
-            &["-C", "opt-level=3", "--target=wasm32-unknown-unknown", "--crate-type=lib", "--crate-name=batch_services"],
-            &[],
-            &dir.join("batch_services_hybrid.generated.rs"),
-            &gen_rlib,
+        let wasm_dir = dir.join("wasm_build");
+        std::fs::create_dir_all(&wasm_dir).unwrap();
+        let gen_rlib = wasm_rustc.build_hybrid_spec_lib_with_args(
+            &wasm_dir,
+            "batch_services",
+            BATCH_SERVICES_SPEC,
+            &["-C", "opt-level=3", "--target=wasm32-unknown-unknown"],
+            "",
         );
         let wasm_bin = dir.join("bench.wasm");
         wasm_rustc.build(

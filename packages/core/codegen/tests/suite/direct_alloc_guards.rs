@@ -2,15 +2,15 @@
 //! Hybrid FFI clients (`Direct*Client`), zero-waste `wire::Wire*Client` + `dispatch_*_wire`, and
 //! `> 512 B` heap-spill exact-1-allocation proofs.
 //!
-//! Compiles `direct_services.rs` -> `direct_services_hybrid.generated.rs` with `rustc -O` and
-//! executes a standalone binary that installs `nativeview_test_support`'s counting global allocator, so
-//! measurements observe real optimized release codegen with zero test-harness allocator noise.
+//! Compiles `direct_services.rs` and `batch_services.rs` via `#[nativeview_hybrid_spec]` with
+//! `rustc -O` and executes a standalone binary that installs `nativeview_test_support`'s counting
+//! global allocator, so measurements observe real optimized release codegen with zero test-harness
+//! allocator noise.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use crate::common::rustc::Rustc;
-use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("../fixtures/direct_services.rs");
 const BATCH_SERVICES_SPEC: &str = include_str!("../fixtures/batch_services.rs");
@@ -193,19 +193,13 @@ fn main() {
 #[test]
 fn direct_ffi_and_zero_waste_wire_hot_paths_are_zero_alloc_with_exact_spill() {
     let dir = temp_test_dir("run");
-    let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
-    let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    out.write_to_dir(&dir).expect("write Rust");
-
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&out.files[0].relative_path);
-    let rlib = dir.join("libdirect_services.rlib");
-    rustc.build(
+    let rlib = rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &["--crate-type=lib", "--crate-name=direct_services", "-C", "opt-level=2"],
-        &[],
-        &gen_rs,
-        &rlib,
+        "direct_services",
+        DIRECT_SERVICES_SPEC,
+        &["-C", "opt-level=2"],
+        "",
     );
 
     let main_rs = dir.join("alloc_guard_main.rs");
@@ -454,19 +448,13 @@ fn main() {
 #[test]
 fn direct_batch_hot_paths_are_zero_alloc_with_exact_spill() {
     let dir = temp_test_dir("batch");
-    let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
-    let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    out.write_to_dir(&dir).expect("write Rust");
-
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&out.files[0].relative_path);
-    let rlib = dir.join("libbatch_services.rlib");
-    rustc.build(
+    let rlib = rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &["--crate-type=lib", "--crate-name=batch_services", "-C", "opt-level=2"],
-        &[],
-        &gen_rs,
-        &rlib,
+        "batch_services",
+        BATCH_SERVICES_SPEC,
+        &["-C", "opt-level=2"],
+        "",
     );
 
     let main_rs = dir.join("alloc_guard_batch_main.rs");

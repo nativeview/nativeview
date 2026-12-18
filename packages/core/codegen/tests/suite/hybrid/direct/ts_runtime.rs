@@ -408,21 +408,13 @@ fn ts_direct_ffi_passes_strict_erasable_tsc_and_runs_real_wasm32_on_node() {
     }
     ts_out.write_to_dir(&dir).expect("write TS");
 
-    // Compile real Rust generated module + provider into a genuine wasm32-unknown-unknown cdylib.
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let gen_rlib = dir.join("libdirect_services.rlib");
-    wasm_rustc.build(
+    // Compile real Rust proc-macro spec + provider into a genuine wasm32-unknown-unknown cdylib.
+    let gen_rlib = wasm_rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &[
-            "--target=wasm32-unknown-unknown",
-            "--crate-type=lib",
-            "--crate-name=direct_services",
-        ],
-        &[],
-        &gen_rs,
-        &gen_rlib,
+        "direct_services",
+        DIRECT_SERVICES_SPEC,
+        &["--target=wasm32-unknown-unknown"],
+        "",
     );
     let provider_rs = dir.join("provider.rs");
     std::fs::write(&provider_rs, WASM_RUST_PROVIDER).expect("write wasm provider");
@@ -559,17 +551,12 @@ console.log('DIRECT_TS_USIZE_OK');
     let spec = parse_hybrid_rust_spec(USIZE_SPEC).expect("parse usize_edge");
     let ts_out = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
     ts_out.write_to_dir(&dir).expect("write TS");
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
-
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let gen_rlib = dir.join("libusize_edge.rlib");
-    wasm_rustc.build(
+    let gen_rlib = wasm_rustc.build_hybrid_spec_lib_with_args(
         &dir,
-        &["--target=wasm32-unknown-unknown", "--crate-type=lib", "--crate-name=usize_edge"],
-        &[],
-        &gen_rs,
-        &gen_rlib,
+        "usize_edge",
+        USIZE_SPEC,
+        &["--target=wasm32-unknown-unknown"],
+        "",
     );
     let provider_rs = dir.join("provider.rs");
     std::fs::write(&provider_rs, USIZE_PROVIDER_RS).expect("write provider");

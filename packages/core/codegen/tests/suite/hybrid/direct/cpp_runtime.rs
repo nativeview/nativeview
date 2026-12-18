@@ -623,12 +623,10 @@ fn c11_and_cpp20_direct_ffi_compile_with_qt_macros_and_run_bidirectional_e2e() {
     }
     let dir = temp_test_dir("e2e");
     let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
-    for target in [HybridTarget::Rust, HybridTarget::Cpp] {
-        generate_hybrid_target(&spec, target)
-            .expect("generate target")
-            .write_to_dir(&dir)
-            .expect("write generated");
-    }
+    generate_hybrid_target(&spec, HybridTarget::Cpp)
+        .expect("generate Cpp")
+        .write_to_dir(&dir)
+        .expect("write generated");
 
     let host_cxx_inc = workspace_root().join("packages/core/host-cxx/include");
 
@@ -669,8 +667,7 @@ fn c11_and_cpp20_direct_ffi_compile_with_qt_macros_and_run_bidirectional_e2e() {
 
     // 2. Build Rust staticlib (DirectMath + DirectCounter + Rust-calls-C++-hosts harness).
     let rustc = Rustc::locate();
-    let gen_rs = dir.join("direct_services_hybrid.generated.rs");
-    let rlib = rustc.build_lib(&dir, "direct_services", &gen_rs);
+    let rlib = rustc.build_hybrid_spec_lib(&dir, "direct_services", DIRECT_SERVICES_SPEC);
     let provider_rs = dir.join("provider.rs");
     std::fs::write(&provider_rs, RUST_PROVIDER_SRC).unwrap();
     let staticlib = dir.join("libdirect_cpp_provider.a");

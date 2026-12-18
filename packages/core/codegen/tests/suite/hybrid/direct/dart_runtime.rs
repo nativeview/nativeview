@@ -447,11 +447,8 @@ fn dart_direct_full_spec_passes_strict_analyze_and_runs_bidirectional_e2e() {
     std::fs::write(&driver, DART_E2E_DRIVER).unwrap();
     common::dart::analyze(&dir);
 
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let rlib = rustc.build_lib(&dir, "direct_services", &gen_rs);
+    let rlib = rustc.build_hybrid_spec_lib(&dir, "direct_services", DIRECT_SERVICES_SPEC);
     let cdylib_src = dir.join("provider.rs");
     std::fs::write(&cdylib_src, RUST_CDYLIB_SRC).unwrap();
     let cdylib = dir.join(format!(
@@ -844,11 +841,8 @@ Future<void> main(List<String> args) async {
     std::fs::write(&driver, EDGE_DART_DRIVER).unwrap();
     common::dart::analyze(&dir);
 
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let rlib = rustc.build_lib(&dir, "dart_edge", &gen_rs);
+    let rlib = rustc.build_hybrid_spec_lib(&dir, "dart_edge", EDGE_SPEC);
     let cdylib_src = dir.join("provider.rs");
     std::fs::write(&cdylib_src, EDGE_RUST_SRC).unwrap();
     let cdylib = dir.join(format!(

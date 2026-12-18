@@ -552,7 +552,7 @@ int main() {
 fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
     let dir = temp_test_dir("e2e");
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
-    for target in [HybridTarget::Rust, HybridTarget::Cpp, HybridTarget::Kotlin] {
+    for target in [HybridTarget::Cpp, HybridTarget::Kotlin] {
         generate_hybrid_target(&spec, target)
             .expect("generate batch_services")
             .write_to_dir(&dir)
@@ -565,8 +565,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
 
     if common::require_tool("c++") {
         let rustc = Rustc::locate();
-        let gen_rs = dir.join("batch_services_hybrid.generated.rs");
-        let rlib = rustc.build_lib(&dir, "batch_services", &gen_rs);
+        let rlib = rustc.build_hybrid_spec_lib(&dir, "batch_services", BATCH_SERVICES_SPEC);
         let provider_rs = dir.join("provider.rs");
         std::fs::write(&provider_rs, RUST_BATCH_JNI_PROVIDER_RS).unwrap();
         let staticlib = dir.join("libbatch_jni_provider.a");

@@ -542,11 +542,8 @@ fn dart_ffi_batch_bidirectional_and_adversarial() {
     std::fs::write(&driver, DART_BATCH_DRIVER).unwrap();
     common::dart::analyze(&dir);
 
-    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
-    rust_out.write_to_dir(&dir).expect("write Rust");
     let rustc = Rustc::locate();
-    let gen_rs = dir.join(&rust_out.files[0].relative_path);
-    let rlib = rustc.build_lib(&dir, "batch_services", &gen_rs);
+    let rlib = rustc.build_hybrid_spec_lib(&dir, "batch_services", BATCH_SERVICES_SPEC);
     let cdylib_src = dir.join("provider.rs");
     std::fs::write(&cdylib_src, RUST_BATCH_DART_CDYLIB_RS).unwrap();
     let cdylib = dir.join(format!(
