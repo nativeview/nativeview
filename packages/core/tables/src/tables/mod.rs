@@ -15,6 +15,7 @@ pub mod overlay;
 pub mod resources;
 pub mod responsive;
 pub mod scroll;
+pub mod shared_transition;
 pub mod text;
 pub mod text_transform;
 pub mod visual;
@@ -54,6 +55,11 @@ pub use scroll::{
     FadingEdgeExtents, KeyboardDismissMode, MaintainVisibleContentPosition, OverflowAnchor,
     OverscrollBehavior, Scroll, ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars,
     compute_fading_edge_extents, fading_edge_mask_stops,
+};
+pub use shared_transition::{
+    SharedTransition, SharedTransitionMode, SharedTransitionMut, SharedTransitionRef,
+    SharedTransitionRole, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
+    derive_view_transition_name,
 };
 pub use list_marker::{GeneratedText, ListStylePosition, ListStyleType, MarkerPart};
 pub use text::{
@@ -126,6 +132,7 @@ define_core_tables!(
     DebugId,
     Scroll,
     Overlay,
+    SharedTransition,
 );
 
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].

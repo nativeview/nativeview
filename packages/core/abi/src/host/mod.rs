@@ -122,6 +122,14 @@ nativeview_abi_macros::abi_consts! {
     /// request native presentation, and drop their own chrome, only from a host that lists it.
     #[nativeview_abi(hex)]
     pub const NV_HOST_CAP_NATIVE_OVERLAY: TableKey = Key64::of("nv.overlay.native");
+    /// Key a host lists in `NV_EVENT_WINDOW_HOST_ENVIRONMENT` when it presents `nv.shared_transition`
+    /// zoom destinations natively (iOS 18+ UIKit `preferredTransition = .zoom`, iOS 18+ SwiftUI
+    /// `.matchedTransitionSource` / `.navigationTransition(.zoom)`, Android Views shared-element +
+    /// predictive back, Android Compose `SharedTransitionLayout` + `PredictiveBackHandler`).
+    /// `Hero` uses native transitions by default on hosts that advertise this key and falls back to
+    /// the cross-platform spring `FlipFlight4D` solver elsewhere.
+    #[nativeview_abi(hex)]
+    pub const NV_HOST_CAP_NATIVE_ZOOM_TRANSITION: TableKey = Key64::of("nv.transition.zoom.native");
     /// Host toolkit: NV's GPU Skia renderer.
     pub const NV_HOST_TOOLKIT_SKIA: u32 = 0;
     /// Host toolkit: macOS AppKit.
