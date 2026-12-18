@@ -11,8 +11,14 @@
 //!   strictly below user `TypedStyle` (`@layer nv-s`).
 //! - For composite sliders that own visual children, leaves the element tag and children untouched
 //!   while syncing ARIA and `data-nv-slider*` attributes.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_slider_web::register(web.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::{Arc, Mutex};

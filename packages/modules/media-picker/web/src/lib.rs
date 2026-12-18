@@ -1,8 +1,13 @@
 //! Web leaf of `nativeview-media-picker`: renders the `nv.media_picker` table through
 //! [`WebTableSystem`], emitting SSR attributes and bubbling [`MEDIA_PICKER_BIND_EVENT`] on
 //! connect so `js/host.js` binds the interactive inline dropzone / embedded picker grid.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_media_picker_web::register(web.table_registry_mut());
+//! ```
 
 use nativeview_abi::format_u32_ascii;
 use nativeview_backend_web::html::write_attr;

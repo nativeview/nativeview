@@ -1,27 +1,34 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-toggle-web`
 
-Thin Web (`nativeview-backend-web`) leaf adapter rendering standalone `nativeview-toggle` (`nv.toggle`)
-nodes as native `<input type="checkbox" role="switch">` controls across SSR and live `wasm32` DOM,
-while staying non-destructive for composite switches with visual children.
+[![crates.io](https://img.shields.io/crates/v/nativeview-toggle-web.svg)](https://crates.io/crates/nativeview-toggle-web)
+[![docs.rs](https://docs.rs/nativeview-toggle-web/badge.svg)](https://docs.rs/nativeview-toggle-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `ToggleWebSystem` (and `register`) implementing `WebTableSystem` for `Toggle` (`nv.toggle`).
-- For standalone switches (`!has_visual_children`): emits `<input type="checkbox" role="switch">`
-  with `checked`, `disabled`, `aria-checked`, `aria-label`, `data-nv-toggle-checked`, live `wasm32`
-  `HtmlInputElement` `.checked`/`.disabled` IDL sync, controlled click `preventDefault()`, and
-  `@layer nv-base` styles (static `nv-toggle`/`nv-toggle-dis` plus hashed `nv-t-` tint rules for
-  dark/light SSR polarity diffing) strictly below user `TypedStyle` (`@layer nv-s`).
-- For composite switches (`has_visual_children`, e.g. `nativeview-ui::Switch`): leaves the element
-  tag and fallback children untouched while syncing ARIA and `data-nv-toggle-*` attributes.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-toggle-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/toggle/web)
 
-## Invariants
+Web DOM & SSR adapter for `nativeview-toggle` (`WebTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-toggle`.
-- Avoids emitting duplicate SSR ARIA attributes when core `Accessibility` or `Interaction` already owns them.
+- For standalone `nv.toggle` nodes (`!has_visual_children`), renders a native
+  `<input type="checkbox" role="switch">` with `checked`, `disabled`, `aria-checked`,
+  `aria-label`, `data-nv-toggle-checked`, live DOM `.checked`/`.disabled` IDL sync plus
+  order-independent controlled snapback (post-dispatch microtask on `click` + synchronous
+  `change`) on `wasm32`, and `@layer nv-base` styles (static base
+  classes + hashed `--nv-toggle-tint` / `accent-color` rules that diff across dark/light SSR
+  polarities) strictly below user `TypedStyle` (`@layer nv-s`).
+- For composite switches that own visual children (such as `nativeview-ui::Switch`), leaves
+  the element tag and children untouched while syncing ARIA and `data-nv-toggle-*` attributes.
 
-## Verification
+## Registration
 
-```bash
-cargo test -p nativeview-toggle-web
+```rust
+let mut web = nativeview_backend_web::WebBackend::new();
+nativeview_toggle_web::register(web.table_registry_mut());
 ```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

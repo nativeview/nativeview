@@ -12,7 +12,6 @@
 //!   to every live [`EventSubscription`] (one per mounted surface / app host).
 //! - **Marshaling**: scalars, strings and bytes cross as `wasm-bindgen` natives; structs, `Vec`s
 //!   and optional scalars as plain JS values built and read by generated code over [`marshal`].
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 #[cfg(target_arch = "wasm32")]
 mod async_table;

@@ -10,8 +10,14 @@
 //!   `TypedStyle` (`@layer nv-s`).
 //! - For composite checkboxes that own visual children, leaves the element tag and children
 //!   untouched while syncing ARIA and `data-nv-checkbox-*` attributes.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_checkbox_web::register(web.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::{Arc, Mutex};

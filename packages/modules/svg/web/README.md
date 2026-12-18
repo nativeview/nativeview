@@ -1,18 +1,30 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-svg-web`
 
-Thin Web (`nativeview-backend-web`) leaf adapter rendering `nativeview-svg` `Svg` nodes as sanitized inline `<svg>` elements across SSR and WASM DOM.
+[![crates.io](https://img.shields.io/crates/v/nativeview-svg-web.svg)](https://crates.io/crates/nativeview-svg-web)
+[![docs.rs](https://docs.rs/nativeview-svg-web/badge.svg)](https://docs.rs/nativeview-svg-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `register_svg_web_system(registry: &mut WebTableRegistry)` implementing `WebTableSystem` for `Svg`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-svg-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/svg/web)
 
-## Invariants
+Web DOM & SSR adapter for `nativeview-svg` (`WebTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-svg`.
-- Strips unsafe script/event-handler SVG payloads before emitting markup.
+[`SvgWebSystem`](https://docs.rs/nativeview-svg-web/latest/nativeview_svg_web/?search=SvgWebSystem) renders `nv.svg` nodes as inline `<svg>` elements in SSR and the live `wasm32`
+DOM. The markup is generated from the node's validated `SvgPicture` vector data rather than copied
+from the source file, `<defs>` ids are scoped per node so two icons never collide on `url(#...)`,
+`tint` maps to `currentColor` through `--nv-svg-tint`, and directional icons carry
+`data-nv-mirror="directional"` so they flip in right-to-left layouts.
 
-## Verification
+## Registration
 
-```bash
-cargo test -p nativeview-svg-web
+```rust
+let mut web = nativeview_backend_web::WebBackend::new();
+web.table_registry_mut().register(nativeview_svg_web::SvgWebSystem);
 ```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -5,8 +5,14 @@
 //! `Interaction::disabled` without double-applying explicit `Visual::opacity`, and defers
 //! (`return false`) when visual children exist so `nativeview-ui::Switch` renders its own
 //! track/thumb children cleanly.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_toggle_skia::register(skia.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};

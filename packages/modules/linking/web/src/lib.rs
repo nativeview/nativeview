@@ -10,8 +10,20 @@
 //! [`WebLinking`] is `WebLinkingHost` on `wasm32` and the shared in-memory
 //! [`nativeview_linking::MemoryLinking`] elsewhere (native tests of web hosts), so hosts name one
 //! type and box it with [`web_linking_host_ops`].
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! [`LinkWebSystem`] renders `nv.link` nodes as `<a>` elements with a sanitized `href`, `target`, and
+//! `rel` (`noopener noreferrer` is added for `target="_blank"`).
+//!
+//! The JS host (`js/host.js`) opens URLs with `window.open(url, '_blank', 'noopener,noreferrer')`
+//! and reports `Unsupported` when `window.open` is missing or throws; `canOpenUrl` is true when
+//! `window.open` exists, and `takePendingUrl` returns the page's launch URL once per host instance.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_linking_web::install_linking_web(&mut web);
+//! ```
 
 pub mod table;
 

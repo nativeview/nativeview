@@ -15,9 +15,18 @@
 //! | [`include_css_theme!`] | `CssThemePack` | Import Tailwind v4 / shadcn / Uniwind `.css` theme files at compile time with Cargo rebuild tracking |
 //! | [`css_theme!`] | `CssThemePack` | Compile an inline CSS `@theme` / `@variant` string into a `CssThemePack` |
 //! | [`recipe!`] | `struct <Name>` | Compile multi-part component slot recipes (`slots`, `base`, `variants`, `compound_*`, `extends`) |
+//!
+//! ## Example
+//!
+//! ```rust
+//! use nativeview_style::{tw, SemanticColor, StyleEnv, ThemeValues};
+//!
+//! let button = tw!("flex-row items-center gap-2 px-4 py-2 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground");
+//! let resolved = button.resolve(&ThemeValues::light(), &StyleEnv::default());
+//! assert_eq!(resolved.style().background, ThemeValues::light().color(SemanticColor::Primary));
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]

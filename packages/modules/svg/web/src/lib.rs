@@ -1,6 +1,17 @@
 //! Web DOM & SSR adapter for `nativeview-svg` (`WebTableSystem`).
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! [`SvgWebSystem`] renders `nv.svg` nodes as inline `<svg>` elements in SSR and the live `wasm32`
+//! DOM. The markup is generated from the node's validated `SvgPicture` vector data rather than copied
+//! from the source file, `<defs>` ids are scoped per node so two icons never collide on `url(#...)`,
+//! `tint` maps to `currentColor` through `--nv-svg-tint`, and directional icons carry
+//! `data-nv-mirror="directional"` so they flip in right-to-left layouts.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! web.table_registry_mut().register(nativeview_svg_web::SvgWebSystem);
+//! ```
 
 use std::sync::{Arc, Mutex, OnceLock};
 

@@ -5,8 +5,14 @@
 //! `max` when `!wraps`, RTL ordering (`−` on leading half, `+` on trailing half), and single-pass
 //! disabled dimming with zero steady-state heap allocations. Also provides zero-allocation
 //! RTL-aware pointer hit-testing and keyboard/pointer dispatch helpers.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_stepper_skia::register(skia.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};

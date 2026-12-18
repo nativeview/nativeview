@@ -5,8 +5,13 @@
 //! `width` / `height` HTML attributes, and content-addressed `object-fit` / `image-rendering` CSS
 //! declarations. Bundled `asset://<rel>` sources map to document-base-relative `assets/<rel>` URLs
 //! ([`nativeview_assets::asset_web_url`]) under the same path policy as every native leaf.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! web.table_registry_mut().register(nativeview_image_web::ImageWebSystem);
+//! ```
 
 use std::borrow::Cow;
 

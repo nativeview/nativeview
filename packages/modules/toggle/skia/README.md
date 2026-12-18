@@ -1,23 +1,30 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-toggle-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter painting standalone `nativeview-toggle` (`nv.toggle`)
-switches directly onto Skia canvases while deferring to visual children when present.
+[![crates.io](https://img.shields.io/crates/v/nativeview-toggle-skia.svg)](https://crates.io/crates/nativeview-toggle-skia)
+[![docs.rs](https://docs.rs/nativeview-toggle-skia/badge.svg)](https://docs.rs/nativeview-toggle-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `ToggleSkiaSystem` (and `register`) implementing `SkiaTableSystem` for `Toggle` (`nv.toggle`).
-- Paints a rounded capsule track and thumb inset by explicit `Layout` padding and `Visual::border_width`
-  when the node has no visual children (ignoring `Display::None` children), honors `Interaction::disabled`
-  without double-applying explicit `Visual::opacity`, and returns `false` when visual children exist so
-  `nativeview-ui::Switch` renders its own subtree cleanly.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-toggle-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/toggle/skia)
 
-## Invariants
+Skia adapter for `nativeview-toggle` (`SkiaTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-skia` has zero dependency on `nativeview-toggle`.
-- Zero heap allocations on the `paint` hot path (verified with `nativeview_test_support::CountingAlloc`).
+Paints a rounded capsule track + circular thumb inset by explicit `Layout` padding and
+`Visual::border_width` when a [`Toggle`](https://docs.rs/nativeview-toggle-skia/latest/nativeview_toggle_skia/?search=Toggle) node has no visual children, honoring
+`Interaction::disabled` without double-applying explicit `Visual::opacity`, and defers
+(`return false`) when visual children exist so `nativeview-ui::Switch` renders its own
+track/thumb children cleanly.
 
-## Verification
+## Registration
 
-```bash
-cargo test -p nativeview-toggle-skia
+```rust
+let mut skia = nativeview_backend_skia::SkiaBackend::new();
+nativeview_toggle_skia::register(skia.table_registry_mut());
 ```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

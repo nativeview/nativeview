@@ -4,8 +4,20 @@
 //! or [`WebBackend`](nativeview_backend_web::WebBackend) provides `<input>` / `<textarea>` tag resolution,
 //! SSR attributes & `<textarea>` value text, live `wasm32` DOM sync with echo suppression, lazy
 //! `input`/`composition*`/`submit`/`Enter` listeners, and 3-way SSR hydration reconciliation.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! - **Tag & SSR emission**: resolves `<input>` / `<textarea>` tags, emits HTML attributes (`type`,
+//!   `placeholder`, `value`, `inputmode`, `autocomplete`, `readonly`, `disabled`), and writes escaped
+//!   `<textarea>` content during SSR.
+//! - **Live DOM & hydration**: synchronizes controlled values without echoing them back to Rust
+//!   ([`sync::InputSyncTracker`]), holds back CJK/IME composition updates until the composition ends
+//!   ([`sync::ImeCompositionGuard`]), and reconciles SSR markup with the live DOM on hydration.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! web.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
+//! ```
 
 #[cfg(target_arch = "wasm32")]
 mod events;

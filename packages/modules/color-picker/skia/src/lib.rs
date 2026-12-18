@@ -5,8 +5,14 @@
 //! disabled dimming when a [`ColorPicker`] node has no visual children. Also provides
 //! zero-allocation keyboard and pointer dispatch helpers emitting
 //! [`nativeview_color_picker::ColorPickerEvent::Change`] and `Commit`.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_color_picker_skia::register(skia.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};

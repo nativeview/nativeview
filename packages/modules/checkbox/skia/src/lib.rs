@@ -5,8 +5,16 @@
 //! visual children, honoring `tint`, explicit `Visual::background` / `Visual::border_radius`, and
 //! `Interaction::disabled` without double-applying explicit `Visual::opacity`. Defers
 //! (`return false`) when visual children exist.
+//!
+//! Repaints whenever the node's `Visual`, `Interaction`, or `Layout` row changes.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_checkbox_skia::register(skia.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};

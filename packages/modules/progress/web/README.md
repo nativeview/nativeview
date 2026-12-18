@@ -1,25 +1,33 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-progress-web`
 
-Thin Web (`nativeview-backend-web`) leaf adapter rendering standalone `nativeview-progress` (`nv.progress`)
-nodes as native HTML `<progress>` elements across SSR and live `wasm32` DOM.
+[![crates.io](https://img.shields.io/crates/v/nativeview-progress-web.svg)](https://crates.io/crates/nativeview-progress-web)
+[![docs.rs](https://docs.rs/nativeview-progress-web/badge.svg)](https://docs.rs/nativeview-progress-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `ProgressWebSystem` (and `register`) implementing `WebTableSystem` for `Progress` (`nv.progress`).
-- For standalone progress bars (`!has_visual_children`): emits `<progress>` with `max` and `value`
-  for determinate / timer-interval rows, omits `value` for indeterminate rows, and emits `@layer nv-base`
-  styles (static `nv-progress` plus hashed `nv-p-` tint rules for dark/light SSR polarity diffing)
-  strictly below user `TypedStyle` (`@layer nv-s`).
-- Defers tag and base styling when visual children exist.
-- Supports `ProgressWebSystem::with_fixed_now(epoch_s)` for deterministic SSR and tests.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-progress-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/progress/web)
 
-## Invariants
+Web DOM & SSR adapter for `nativeview-progress` (`WebTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-progress`.
-- Works cleanly on both native SSR and `wasm32-unknown-unknown` without panicking on clocks.
+For standalone `nv.progress` nodes (`!has_visual_children`), renders a native `<progress>`
+element with `max` / `value` (omitting `value` for native indeterminate animation), timer
+interval sync, `@layer nv-base` default styling strictly below user `TypedStyle` (`@layer nv-s`),
+and `--nv-progress-tint` / `accent-color` class rules that diff cleanly across dark/light SSR
+polarities. Defers tag and base styling when visual children exist.
 
-## Verification
+For deterministic SSR output and tests, register
+[`ProgressWebSystem::with_fixed_now`](https://docs.rs/nativeview-progress-web/latest/nativeview_progress_web/?search=ProgressWebSystem%3A%3Awith_fixed_now) instead, which pins the clock timer-interval rows read.
 
-```bash
-cargo test -p nativeview-progress-web
+## Registration
+
+```rust
+let mut web = nativeview_backend_web::WebBackend::new();
+nativeview_progress_web::register(web.table_registry_mut());
 ```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -5,8 +5,17 @@
 //! interval sync, `@layer nv-base` default styling strictly below user `TypedStyle` (`@layer nv-s`),
 //! and `--nv-progress-tint` / `accent-color` class rules that diff cleanly across dark/light SSR
 //! polarities. Defers tag and base styling when visual children exist.
+//!
+//! For deterministic SSR output and tests, register
+//! [`ProgressWebSystem::with_fixed_now`] instead, which pins the clock timer-interval rows read.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_progress_web::register(web.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_abi::ColorRgba;

@@ -9,8 +9,14 @@
 //!   `@layer nv-base` light/dark `color-scheme` CSS strictly below `@layer nv-s`.
 //! - For composite steppers that own visual children, leaves children untouched while syncing
 //!   ARIA and `data-nv-stepper*` attributes.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_stepper_web::register(web.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]

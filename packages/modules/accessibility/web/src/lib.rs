@@ -5,8 +5,16 @@
 //! `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) identically in SSR
 //! (`write_ssr_attrs`) and live DOM (`commit_node`) with dirty-word gating and stack-formatted
 //! integers (zero heap allocations on SSR).
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! ## Registration
+//!
+//! [`install_accessibility_web`] registers the system on a `WebBackend`;
+//! [`register_accessibility_web_tables`] does the same on a bare `WebTableRegistry`.
+//!
+//! ```rust
+//! let mut web = nativeview_backend_web::WebBackend::new();
+//! nativeview_accessibility_web::install_accessibility_web(&mut web);
+//! ```
 
 use nativeview_abi::num::format_u64;
 pub use nativeview_accessibility::{

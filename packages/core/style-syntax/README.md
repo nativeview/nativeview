@@ -1,3 +1,5 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-style-syntax`
 
 [![crates.io](https://img.shields.io/crates/v/nativeview-style-syntax.svg)](https://crates.io/crates/nativeview-style-syntax)
@@ -8,9 +10,13 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-style-syntax) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/style-syntax)
 
-Pure-Rust, zero-proc-macro parser for Tailwind CSS v4 and Uniwind utility class lists and compile-time `@theme` / `@variant` CSS theme sheets.
+Zero-proc-macro Tailwind CSS v4 and Uniwind utility class parser and compile-time
+`@theme` / `@variant` CSS stylesheet parser with exact byte spans and bounded edit-distance
+error suggestions.
 
-`nativeview-style-syntax` depends only on `nativeview-hash` (zero `syn`, `proc-macro2`, or `serde_json`), so it can be shared between compile-time macros, CLI tooling, and build scripts.
+`nativeview-style-syntax` depends only on `nativeview-hash` (no `syn`, `proc-macro2`, or
+`serde_json`), making it reusable across compile-time proc-macros, CLI/hot-reload tooling, and
+build scripts.
 
 ## Quick Start
 
@@ -61,9 +67,12 @@ assert!(matches!(
 
 ## Key Types & Functions
 
-- `parse_classes` & `parse_class_token` — parse whitespace-separated utility classes with composable variant stacks and exact `ByteSpan`s.
-- `parse_css_theme` & `parse_color_expr` — parse `@theme`, `@theme inline`, `:root`, `.dark`, `[data-theme="..."]`, `@layer theme`, and nested `@variant` blocks.
-- `StyleSyntaxError` & `CssParseError` — structured diagnostics with byte spans, 1-based `line:col` locations, and bounded Damerau-Levenshtein suggestions.
+- [`parse_classes`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=parse_classes) & [`parse_class_token`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=parse_class_token) — parse whitespace-separated utility classes with
+  variant stacks and exact [`ByteSpan`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=ByteSpan)s.
+- [`parse_css_theme`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=parse_css_theme) & [`parse_color_expr`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=parse_color_expr) — parse `@theme`, `@theme inline`, `:root`,
+  `.dark`, `[data-theme="..."]`, `@layer theme`, and nested `@variant` blocks.
+- [`StyleSyntaxError`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=StyleSyntaxError) & [`CssParseError`](https://docs.rs/nativeview-style-syntax/latest/nativeview_style_syntax/?search=CssParseError) — structured diagnostics with byte spans, `line:col`
+  locations, and bounded Damerau-Levenshtein `"Did you mean '...'?"` suggestions.
 
 ## License
 

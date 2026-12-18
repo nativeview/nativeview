@@ -5,8 +5,14 @@
 //! centered segment labels when a [`SegmentedControl`] node has no visual children. Also provides
 //! zero-allocation pointer click hit-testing and RTL-aware keyboard dispatch helpers emitting
 //! [`SegmentedControlEvent::Change`].
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_segmented_control_skia::register(skia.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};

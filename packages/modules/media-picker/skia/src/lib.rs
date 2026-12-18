@@ -4,8 +4,13 @@
 //! On CPU/GPU Skia desktop targets where no out-of-process OS photo grid exists, paints a crisp
 //! rounded dropzone / embedded-picker surface (or invokes an optional app-provided painter for
 //! simulated photo grids in showcases).
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_media_picker_skia::register(skia.table_registry_mut());
+//! ```
 
 use std::sync::Arc;
 

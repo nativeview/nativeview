@@ -1,40 +1,53 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-svg-macros`
 
-Compile-time SVG lowering and baking for `nv.svg`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-svg-macros.svg)](https://crates.io/crates/nativeview-svg-macros)
+[![docs.rs](https://docs.rs/nativeview-svg-macros/badge.svg)](https://docs.rs/nativeview-svg-macros)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `svg_picture!("assets/illustrations/card.svg")` reads the file (relative to the calling crate's
-  `Cargo.toml`) at compile time, lowers it to canonical flat `SvgPicture` words, and expands to a
-  `const`-evaluable `nativeview_svg::SvgPicture` borrowing static words directly (zero runtime
-  decode, zero rehash, zero heap allocation).
-- Local UTF-8 files can be up to 8 MiB. The macro ignores the standard SVG 1.1 public doctype
-  without loading a DTD or external resources. It preserves the authored `viewBox` origin
-  and `currentColor` paints. The runtime markup parser keeps its 1 MiB limit.
-- Uses the same SVG grammar for all file sizes with the picture's geometry limits.
-  Host-only `usvg` handles CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance (`xlink:href`,
-  `objectBoundingBox`, `gradientTransform`), `<clipPath>`, and Figma `<filter>` drop-shadow/blur
-  chains.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-svg-macros) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/svg/macros)
+
+Compile-time SVG baking for `nv.svg`: [`svg_picture!`](https://docs.rs/nativeview-svg-macros/latest/nativeview_svg_macros/?search=svg_picture) lowers an SVG file at compile time
+(using the shared markup parser with build-time limits and host-only `usvg` lowering as a
+fallback for CSS `<style>`, `<symbol>`, complex `<use>`, gradient inheritance, and Figma
+drop-shadow/blur filter graphs) into canonical flat picture words, so app binaries and web
+bundles never link an XML parser or `usvg`.
+
+## Usage
+
+`svg_picture!("assets/illustrations/card.svg")` reads the file (relative to the calling crate's
+`Cargo.toml`) at compile time and expands to a `const`-evaluable `nativeview_svg::SvgPicture`
+that borrows static words directly: no runtime decoding, rehashing, or heap allocation. The
+calling crate must depend on `nativeview-svg` (the expansion names `::nativeview_svg`).
+
+```rust
+use nativeview_svg::SvgPicture;
+use nativeview_svg_macros::svg_picture;
+
+const MIXED: SvgPicture = svg_picture!("tests/mixed.svg");
+assert!(MIXED.shape_count() > 0);
+```
+
+- Local UTF-8 files can be up to 8 MiB (the runtime markup parser keeps its 1 MiB limit). The
+  standard SVG 1.1 public doctype is ignored without loading a DTD or external resources.
+- The authored `viewBox` origin and `currentColor` paints are preserved; CSS paint declarations
+  accept `currentColor` in inline styles and embedded stylesheets, mixed-case keywords, and XML
+  character references.
+- Default centered artwork keeps its authored view box. With a custom root
+  `preserveAspectRatio`, the picture uses the already fitted viewport so the renderer applies the
+  requested alignment only once.
+- `usvg` (host only) handles CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance
+  (`xlink:href`, `objectBoundingBox`, `gradientTransform`), `<clipPath>`, and Figma `<filter>`
+  drop-shadow/blur chains.
 - Markup outside the supported vector subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,
   non-normal blend modes, unsupported filter primitives) is a compile error naming the file and
-  the reason; editing the file rebuilds the caller (`include_bytes!` dependency).
-- Default centered artwork keeps its authored view box. With a custom root
-  `preserveAspectRatio`, the picture uses the already fitted viewport so the
-  renderer applies the requested alignment only once.
-- CSS paint declarations support `currentColor` in inline styles and embedded
-  stylesheets. Mixed-case keywords and XML character references work as well.
-- The calling crate depends on `nativeview-svg` (the expansion names `::nativeview_svg`).
+  the reason. Editing the file rebuilds the calling crate.
+- Neither `roxmltree` nor `usvg` reaches the caller's target build or WASM bundle; app binaries
+  carry only the flat picture words.
 
-## Invariants
+## License
 
-- Host-only proc-macro: neither `roxmltree` nor `usvg` reaches the caller's target build or WASM
-  bundle; app binaries carry only the canonical flat picture words.
-- Simple icon files match `SvgPicture::from_markup` bit-for-bit (`tests/picture.rs`), and Figma
-  illustrations round-trip through `SvgPicture::validate` and inline `<svg>` emission with zero
-  steady-state allocations (`tests/figma_illustrations.rs`).
-
-## Verification
-
-```bash
-cargo test -p nativeview-svg-macros
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

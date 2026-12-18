@@ -1,10 +1,34 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-date-picker-web`
 
-Web DOM & SSR `WebTableSystem` leaf for `nativeview-date-picker` (`nv.date_picker`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-date-picker-web.svg)](https://crates.io/crates/nativeview-date-picker-web)
+[![docs.rs](https://docs.rs/nativeview-date-picker-web/badge.svg)](https://docs.rs/nativeview-date-picker-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Behavior
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Standalone `nv.date_picker` nodes (`!has_visual_children`) render native `<input type="date">` elements with ISO-8601 `value`, `min`, and `max` attributes (omitted when unset `0`), `disabled`, fallback `aria-label`, and `data-nv-date-picker*` attributes.
-- Styles live in `@layer nv-base` (`.nv-date-picker`, `.nv-date-picker-dis`, and hashed `.nv-dp-*` tint rules), strictly below caller `TypedStyle` (`@layer nv-s`) and preserving Compact hydration inference.
-- On `wasm32`, syncs `HtmlInputElement` `.value` and `.disabled` IDL properties and attaches a lazy root `change` listener forwarding clamped dates into `DatePickerEvent::Change` with controlled snapback whenever Rust rejects/clamps the date or has no listener.
-- Composite nodes owning visual children keep their default container tag (`<div>`) and children untouched while syncing ARIA and `data-nv-date-picker*` attributes.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-date-picker-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/date-picker/web)
+
+Web DOM & SSR adapter for `nativeview-date-picker` (`WebTableSystem`).
+
+- For standalone `nv.date_picker` nodes (`!has_visual_children`), renders a native
+  `<input type="date">` with ISO-8601 `value`, `min`, and `max` attributes (omitted when `0`),
+  `disabled`, fallback `aria-label`, `data-nv-date-picker=""`, live DOM `.value`/`.disabled`
+  IDL sync plus controlled `change` forwarding (`DatePickerEvent::Change`) with immediate
+  snapback on `wasm32`, and `@layer nv-base` styles (`.nv-date-picker`, `.nv-date-picker-dis`,
+  and hashed `--nv-date-picker-tint` / `accent-color` rules) strictly below user `TypedStyle`
+  (`@layer nv-s`).
+- For composite date pickers that own visual children, leaves the element tag and children
+  untouched while syncing ARIA and `data-nv-date-picker*` attributes.
+
+## Registration
+
+```rust
+let mut web = nativeview_backend_web::WebBackend::new();
+nativeview_date_picker_web::register(web.table_registry_mut());
+```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

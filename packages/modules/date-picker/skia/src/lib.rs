@@ -7,8 +7,14 @@
 //! `Visual::border_radius(0.0)`, and `Interaction::disabled` via a single `save_layer_alpha_f`
 //! pass without double-applying explicit `Visual::opacity`. Defers (`return false`) when visual
 //! children exist.
+//!
+//! ## Registration
+//!
+//! ```rust
+//! let mut skia = nativeview_backend_skia::SkiaBackend::new();
+//! nativeview_date_picker_skia::register(skia.table_registry_mut());
+//! ```
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
