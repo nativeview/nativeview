@@ -181,9 +181,19 @@ fn measure_content_height(
     id: &str,
 ) -> Result<f32, String> {
     let mut max_bottom = 0.0_f32;
-    for &child in store.children(NodeId::ROOT) {
-        if let Some(rect) = backend.visual_rect_of(store, child) {
+    let mut stack: Vec<NodeId> = store.children(NodeId::ROOT).to_vec();
+    while let Some(node) = stack.pop() {
+        let is_contents = store
+            .try_row::<nativeview_tables::tables::Layout>(node)
+            .is_some_and(|l| l.display() == nativeview_tables::tables::Display::Contents);
+        if is_contents {
+            stack.extend_from_slice(store.children(node));
+            continue;
+        }
+        if let Some(rect) = backend.visual_rect_of(store, node) {
             max_bottom = max_bottom.max(rect.y + rect.height);
+        } else {
+            stack.extend_from_slice(store.children(node));
         }
     }
     if max_bottom > 10.0 {
@@ -192,6 +202,30 @@ fn measure_content_height(
         Err(format!(
             "bento '{id}' rendered empty layout (measured height {max_bottom:.1}pt <= 10.0pt)"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_registered_bento_measures_and_renders_non_empty_png() {
+        for spec in MODULE_BENTOS {
+            let png = render_bento_png(
+                spec,
+                BentoMode::MarketingCard,
+                Appearance::DARK,
+                spec.marketing_width_pt,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("render bento '{}': {e}", spec.id));
+            assert!(
+                png.starts_with(&[0x89, b'P', b'N', b'G']),
+                "bento '{}' did not produce valid PNG bytes",
+                spec.id
+            );
+        }
     }
 }
 
