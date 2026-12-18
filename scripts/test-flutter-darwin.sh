@@ -46,6 +46,14 @@ NOTIFICATIONS_CORE_INC="$REPO_ROOT/packages/modules/notifications/apple/Sources/
 NOTIFICATIONS_POLICY_INC="$REPO_ROOT/packages/modules/notifications/cxx/include"
 NOTIFICATIONS_ABI_INC="$REPO_ROOT/packages/core/host-cxx/include"
 
+if command -v node >/dev/null 2>&1 && [ -f "$REPO_ROOT/scripts/lib/verify-spec-stamp.mjs" ]; then
+  node "$REPO_ROOT/scripts/lib/verify-spec-stamp.mjs" \
+    packages/modules/webview \
+    packages/modules/video \
+    packages/modules/clipboard \
+    packages/modules/notifications
+fi
+
 for generated in \
   "$WEBVIEW_CLASSES/NvWebviewPolicy.generated.swift" \
   "$VIDEO_CLASSES/NvVideoPolicy.generated.swift" \

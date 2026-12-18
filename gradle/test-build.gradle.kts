@@ -36,3 +36,5 @@ subprojects {
         }
     }
 }
+
+apply(from = rootProject.file("gradle/nv-spec-sync.gradle.kts"))

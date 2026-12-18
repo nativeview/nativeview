@@ -16,6 +16,7 @@
 include_guard(GLOBAL)
 
 option(NV_SKIP_CODEGEN "Skip automatic nativeview-xtask ABI codegen during CMake configure" OFF)
+option(NV_CODEGEN_CHECK "Verify generated ABI/spec files instead of rewriting (fails on drift)" OFF)
 
 function(_nv_detect_prebuilt_codegen_sdk repo_root out_is_prebuilt out_sdk_root)
   set(_candidates "${repo_root}")
@@ -110,53 +111,14 @@ function(nv_ensure_abi_codegen)
     "${_nv_repo_root}/packages/modules/date-text/cxx/include/nv/date_text/nv_date_text_tables.generated.h"
     "${_nv_repo_root}/packages/modules/toggle/cxx/include/nv/toggle/nv_toggle_tables.generated.h"
     "${_nv_repo_root}/packages/modules/widgets/cxx/include/nv/widgets/nv_widgets_tables.generated.h"
-    "${_nv_repo_root}/packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/filesystem/cxx/include/nv/filesystem/FilesystemHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/filesystem/cxx/include/nv/filesystem/FilesystemHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/filesystem/cxx/include/nv/filesystem/FilesystemHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/secure-store/cxx/include/nv/secure_store/SecureStoreHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/secure-store/cxx/include/nv/secure_store/SecureStoreHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/secure-store/cxx/include/nv/secure_store/SecureStoreHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/linking/cxx/include/nv/linking/LinkingHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/linking/cxx/include/nv/linking/LinkingHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/linking/cxx/include/nv/linking/LinkingHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/system-env/cxx/include/nv/system_env/SystemEnvHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/system-env/cxx/include/nv/system_env/SystemEnvHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/system-env/cxx/include/nv/system_env/SystemEnvHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/haptics/cxx/include/nv/haptics/HapticsHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/haptics/cxx/include/nv/haptics/HapticsHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/haptics/cxx/include/nv/haptics/HapticsHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridWire.generated.h"
     "${_nv_repo_root}/packages/modules/desktop-menu/cxx/include/nv/desktop_menu/nv_desktop_menu_core_abi.generated.h"
     "${_nv_repo_root}/packages/modules/layout-yoga/cxx/include/nv/layout_yoga/nv_shim_abi.generated.h"
     "${_nv_repo_root}/packages/modules/accessibility/windows/include/nv/accessibility/windows/nv_a11y_win_action_abi.generated.h"
-    "${_nv_repo_root}/packages/modules/storage/cxx/include/nv/storage/StorageHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/storage/cxx/include/nv/storage/StorageHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/storage/cxx/include/nv/storage/StorageHybridWire.generated.h"
-    "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/CameraHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/CameraHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/CameraHybridWire.generated.h"
     "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/nv_camera_policy.generated.h"
     "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/nv_app_scene_policy.generated.h"
-    "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/AppSceneHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/AppSceneHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/AppSceneHybridWire.generated.h"
     "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/nv_app_scene_surface_policy.generated.h"
-    "${_nv_repo_root}/packages/modules/video/cxx/include/nv/video/VideoHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/video/cxx/include/nv/video/VideoHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/video/cxx/include/nv/video/VideoHybridWire.generated.h"
     "${_nv_repo_root}/packages/modules/video/cxx/include/nv/video/nv_video_policy.generated.h"
-    "${_nv_repo_root}/packages/modules/webview/cxx/include/nv/webview/WebviewHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/webview/cxx/include/nv/webview/WebviewHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/webview/cxx/include/nv/webview/WebviewHybridWire.generated.h"
     "${_nv_repo_root}/packages/modules/webview/cxx/include/nv/webview/nv_webview_policy.generated.h"
-    "${_nv_repo_root}/packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridAbi.generated.h"
-    "${_nv_repo_root}/packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridSpec.generated.hpp"
-    "${_nv_repo_root}/packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridWire.generated.h"
   )
   # `codegen abi` leaves unchanged files untouched, so freshness is judged against this stamp,
   # written after every successful run, never against the outputs' timestamps.
@@ -201,6 +163,8 @@ function(nv_ensure_abi_codegen)
       "${_nv_repo_root}/packages/modules/layout-yoga/src/ffi.rs"
       "${_nv_repo_root}/packages/modules/accessibility/windows/src/action.rs"
       "${_nv_repo_root}/packages/modules/*/src/spec.rs"
+      "${_nv_repo_root}/packages/modules/*/src/schema/*.rs"
+      "${_nv_repo_root}/packages/framework/*/src/spec.rs"
       "${_nv_repo_root}/packages/modules/*/Cargo.toml"
       "${_nv_repo_root}/packages/modules/*/*/Cargo.toml"
       "${_nv_repo_root}/packages/core/hybrid-spec/src/*.rs"
@@ -228,18 +192,31 @@ function(nv_ensure_abi_codegen)
       "$ENV{USERPROFILE}/.cargo/bin"
   )
 
+  set(_nv_check_mode FALSE)
+  if(NV_CODEGEN_CHECK OR "$ENV{NV_CODEGEN_CHECK}" STREQUAL "1" OR "$ENV{NV_CODEGEN_CHECK}" STREQUAL "true")
+    set(_nv_check_mode TRUE)
+    set(_nv_needs_codegen TRUE)
+    set(_nv_reason "NV_CODEGEN_CHECK enabled")
+  endif()
+
   if(_nv_needs_codegen)
     if(NOT _nv_cargo_bin)
       message(FATAL_ERROR
-        "NV generated host ABI headers need regeneration (${_nv_reason}), "
-        "but 'cargo' was not found. Run 'cargo run --locked -p nativeview-xtask -- codegen abi' "
+        "NV generated host ABI/spec headers need regeneration (${_nv_reason}), "
+        "but 'cargo' was not found. Run 'cargo run --locked -p nativeview-xtask -- codegen abi && "
+        "cargo run --locked -p nativeview-xtask -- codegen specs' "
         "from ${_nv_repo_root} or pass -DNV_SKIP_CODEGEN=ON."
       )
     endif()
 
-    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-xtask -- codegen abi' (${_nv_reason})")
+    set(_nv_check_arg "")
+    if(_nv_check_mode)
+      set(_nv_check_arg "--check")
+    endif()
+
+    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-xtask -- codegen abi ${_nv_check_arg}' (${_nv_reason})")
     execute_process(
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi
+      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi ${_nv_check_arg}
       WORKING_DIRECTORY "${_nv_repo_root}"
       RESULT_VARIABLE _nv_codegen_rc
     )
@@ -249,15 +226,29 @@ function(nv_ensure_abi_codegen)
         "Run 'cargo run --locked -p nativeview-xtask -- codegen abi' manually to inspect."
       )
     endif()
+
+    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-xtask -- codegen specs ${_nv_check_arg}' (${_nv_reason})")
+    execute_process(
+      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen specs ${_nv_check_arg}
+      WORKING_DIRECTORY "${_nv_repo_root}"
+      RESULT_VARIABLE _nv_specs_rc
+    )
+    if(NOT _nv_specs_rc EQUAL 0)
+      message(FATAL_ERROR
+        "Automatic NV per-crate spec codegen failed with exit code ${_nv_specs_rc}. "
+        "Run 'cargo run --locked -p nativeview-xtask -- codegen specs' manually to inspect."
+      )
+    endif()
     file(TOUCH "${_nv_stamp}")
   endif()
 
   if(_nv_cargo_bin AND NOT TARGET nv_codegen_abi)
     add_custom_target(nv_codegen_abi
       COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi
+      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen specs
       COMMAND "${CMAKE_COMMAND}" -E touch "${_nv_stamp}"
       WORKING_DIRECTORY "${_nv_repo_root}"
-      COMMENT "Regenerating NV host ABI / table / XXH64 vector files"
+      COMMENT "Regenerating NV host ABI / table / per-crate spec bindings"
       VERBATIM
     )
   endif()

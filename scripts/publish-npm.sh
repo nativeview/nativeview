@@ -253,6 +253,11 @@ build_pack_and_publish() {
   echo "=== Processing ${pkg_name} (${pkg_dir}) ==="
 
   if [ "$kind" = "js" ]; then
+    local parent_crate
+    parent_crate="$(dirname "$pkg_dir")"
+    if [ -f "${parent_crate}/Cargo.toml" ] && [ -f "${REPO_ROOT}/scripts/lib/verify-spec-stamp.mjs" ]; then
+      node "${REPO_ROOT}/scripts/lib/verify-spec-stamp.mjs" --leaf web "$parent_crate"
+    fi
     if [ -f "${pkg_dir}/tsconfig.build.json" ]; then
       if ! (cd "$pkg_dir" && npx --no-install tsc -p tsconfig.build.json 2>/dev/null); then
         (cd "$pkg_dir" && npx --yes -p typescript@5.8 tsc -p tsconfig.build.json)

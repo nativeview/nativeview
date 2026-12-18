@@ -284,3 +284,50 @@ fn tracks_included_spec_files_and_derives_target_dir_from_cachedir_tag() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn stamp_sha256_and_drift_detection_fail_loudly_on_stale_bindings_or_spec_edits() {
+    // NIST FIPS 180-4 test vectors.
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    let root = temp_dir("stamp");
+    let crate_dir = root.join("demo");
+    write_crate_fixture(&crate_dir, &["android", "web"], &minimal_spec("demo", "Demo"));
+
+    let opts = EmitSpecOptions {
+        crate_dir: &crate_dir,
+        out_dir: None,
+        target_docs_api_dir: None,
+        source_file_prefix: None,
+        check: false,
+        emit_cargo_directives: false,
+    };
+    emit_spec_bindings_with(&opts).expect("emit with stamp");
+    let stamp_path = crate_dir.join(SPEC_STAMP_FILE);
+    assert!(stamp_path.is_file(), "nv_spec.generated.stamp must be emitted");
+    verify_spec_stamp_in(&crate_dir).expect("fresh stamp must verify");
+    check_spec_bindings_in(&crate_dir).expect("check mode must pass when stamp + leaves match");
+
+    // Mutate a generated Kotlin file -> both verify_spec_stamp_in and check_spec_bindings_in fail.
+    let kt_path = crate_dir.join("android/src/main/kotlin/io/github/nativeview/hybrid/DemoHybridSpec.generated.kt");
+    let orig_kt = fs::read(&kt_path).expect("read kt");
+    fs::write(&kt_path, "// stale SERVICE_ID = 0x0018\n").unwrap();
+    let err = verify_spec_stamp_in(&crate_dir).expect_err("stale kt must fail stamp verification");
+    assert!(err.contains("DemoHybridSpec.generated.kt"), "unexpected error: {err}");
+    fs::write(&kt_path, orig_kt).unwrap();
+    verify_spec_stamp_in(&crate_dir).expect("restored kt verifies again");
+
+    // Mutate src/spec.rs -> stamp verification fails loudly.
+    fs::write(crate_dir.join("src/spec.rs"), &minimal_spec("demo", "DemoRenamed")).unwrap();
+    let err = verify_spec_stamp_in(&crate_dir).expect_err("edited spec must fail stamp verification");
+    assert!(err.contains("src/spec.rs"), "unexpected error: {err}");
+
+    let _ = fs::remove_dir_all(&root);
+}

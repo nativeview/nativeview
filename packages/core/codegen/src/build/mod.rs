@@ -45,11 +45,15 @@
 //!   verification mode and fails on any missing, drifted, or stale generated leaf file.
 
 mod api_json;
+mod stamp;
 mod workspace;
 
 #[cfg(test)]
 mod tests;
 
+pub use stamp::{
+    SPEC_STAMP_FILE, current_id_scheme, render_spec_stamp, sha256_hex, verify_spec_stamp_in,
+};
 pub use workspace::{
     SpecCrateMetadata, is_spec_crate_manifest, parse_spec_crate_metadata,
     workspace_manifest_paths, workspace_spec_crates,
@@ -320,7 +324,57 @@ pub fn emit_spec_bindings_with(opts: &EmitSpecOptions<'_>) -> Result<EmitSpecRep
         }
     }
 
-    // 4. Prune (or flag in check mode) stale spec-generated files in this crate's present leaves.
+    // 4. Write or verify the per-crate SHA-256 stamp (`nv_spec.generated.stamp`) when at least one
+    //    writable leaf exists so Gradle, CMake, SwiftPM, Flutter, and npm builds fail on drift.
+    let writable_leaf_exists = expected_by_leaf
+        .keys()
+        .any(|leaf| !read_only_leaves.contains(leaf));
+    if writable_leaf_exists {
+        let mut stamp_inputs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let spec_bytes =
+            std::fs::read(&spec_path).map_err(|e| CodegenError::io_path(&spec_path, e))?;
+        stamp_inputs.insert(meta.spec_rel.clone(), spec_bytes);
+        for inc in &report.included_files {
+            let inc_bytes = std::fs::read(inc).map_err(|e| CodegenError::io_path(inc, e))?;
+            stamp_inputs.insert(display_rel(opts.crate_dir, inc), inc_bytes);
+        }
+        let mut stamp_outputs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for (top_leaf, entries) in &expected_by_leaf {
+            if read_only_leaves.contains(top_leaf) {
+                continue;
+            }
+            for (full_path, content) in entries {
+                stamp_outputs.insert(
+                    display_rel(opts.crate_dir, full_path),
+                    content.as_bytes().to_vec(),
+                );
+            }
+        }
+        let service_ids: Vec<(String, u32, u64)> = spec
+            .modules
+            .iter()
+            .map(|m| (m.name.clone(), m.interface_id().0, m.schema_hash(&spec)))
+            .collect();
+        let stamp_content = stamp::render_spec_stamp(
+            &meta.package_name,
+            &meta.spec_rel,
+            &service_ids,
+            &stamp_inputs,
+            &stamp_outputs,
+        );
+        let stamp_path = opts.crate_dir.join(stamp::SPEC_STAMP_FILE);
+        if opts.check {
+            match std::fs::read_to_string(&stamp_path) {
+                Ok(existing) if existing.replace("\r\n", "\n") == stamp_content => {}
+                Ok(_) => drifted.push(format!("{} (stamp drifted)", stamp::SPEC_STAMP_FILE)),
+                Err(e) => drifted.push(format!("{} ({e})", stamp::SPEC_STAMP_FILE)),
+            }
+        } else {
+            let _ = write_if_changed_optional(&stamp_path, stamp_content.as_bytes())?;
+        }
+    }
+
+    // 5. Prune (or flag in check mode) stale spec-generated files in this crate's present leaves.
     let expected_paths: BTreeSet<PathBuf> = expected_by_leaf
         .values()
         .flat_map(|v| v.iter().map(|(p, _)| p.clone()))

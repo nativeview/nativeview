@@ -99,8 +99,18 @@ DERIVED_DATA="$BUILD_DIR/DerivedData"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 
 if [[ "$SKIP_CODEGEN" != "1" ]]; then
-  echo "==> [1/4] Generating NV ABI / Swift bindings..."
-  (cd "$REPO_ROOT" && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen specs >/dev/null)
+  echo "==> [1/4] Verifying / generating NV ABI & Swift bindings..."
+  if [[ "${NV_CODEGEN_CHECK:-0}" == "1" ]]; then
+    (cd "$REPO_ROOT" && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen abi --check >/dev/null)
+    node "$REPO_ROOT/scripts/lib/verify-spec-stamp.mjs" --check --leaf apple "$PACKAGE_DIR"
+  else
+    (cd "$REPO_ROOT" && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null)
+    if command -v node >/dev/null 2>&1 && [[ -f "$REPO_ROOT/scripts/lib/verify-spec-stamp.mjs" ]]; then
+      node "$REPO_ROOT/scripts/lib/verify-spec-stamp.mjs" --leaf apple "$PACKAGE_DIR"
+    else
+      (cd "$REPO_ROOT" && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen specs >/dev/null)
+    fi
+  fi
 else
   echo "==> [1/4] Skipping NV ABI codegen (NV_SKIP_CODEGEN=1)..."
 fi

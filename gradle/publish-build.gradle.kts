@@ -45,3 +45,5 @@ subprojects {
         pluginManager.apply("nativeview.maven-publish")
     }
 }
+
+apply(from = rootProject.file("gradle/nv-spec-sync.gradle.kts"))

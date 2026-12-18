@@ -51,22 +51,22 @@ _msdk_cap_pkg() { _msdk_cap_field "$1" 1; }
 _msdk_cap_dir() { _msdk_cap_field "$1" 2; }
 _msdk_cap_is_spec() { [ "$(_msdk_cap_field "$1" 4 2>/dev/null || echo 0)" = "1" ]; }
 
-# Runs `cargo build --locked -p <pkg>...` for each targeted spec crate (or every workspace spec
-# crate when called with no args) so each crate's `build.rs` emits its Swift/Kotlin/Dart/C++/TS
-# bindings before foreign SDK builds run.
+# Ensures each targeted spec crate's Swift/Kotlin/Dart/C++/TS bindings are fresh relative to
+# `nv_spec.generated.stamp`, spec sources, and the ID scheme before foreign SDK builds run
+# (fast-path stamp check via `verify-spec-stamp.mjs`; regenerates via `cargo build --locked -p`
+# on drift or fails loudly when `NV_CODEGEN_CHECK=1`).
 _msdk_ensure_spec_bindings() {
-  if ! command -v cargo >/dev/null 2>&1; then
-    return 0
-  fi
   _msdk_load_metadata || return 1
-  local pkgs=() pkg rel slug is_spec cap
+  local dirs=() pkgs=() pkg rel slug is_spec cap
   if [ "$#" -gt 0 ]; then
     for cap in "$@"; do
       _msdk_cap_is_spec "$cap" || continue
       pkg="$(_msdk_cap_pkg "$cap")" || continue
+      rel="$(_msdk_cap_dir "$cap")" || continue
       case "$_MSDK_BUILT_SPEC_PKGS" in
         *" $pkg "*) continue ;;
       esac
+      dirs+=("$rel")
       pkgs+=(-p "$pkg")
       _MSDK_BUILT_SPEC_PKGS="${_MSDK_BUILT_SPEC_PKGS}${pkg} "
     done
@@ -76,11 +76,17 @@ _msdk_ensure_spec_bindings() {
       case "$_MSDK_BUILT_SPEC_PKGS" in
         *" $pkg "*) continue ;;
       esac
+      dirs+=("$rel")
       pkgs+=(-p "$pkg")
       _MSDK_BUILT_SPEC_PKGS="${_MSDK_BUILT_SPEC_PKGS}${pkg} "
     done <<< "$_MSDK_META_ROWS"
   fi
-  if [ "${#pkgs[@]}" -gt 0 ]; then
+  if [ "${#dirs[@]}" -eq 0 ]; then
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1 && [ -f "$MODULE_SDK_ROOT/scripts/lib/verify-spec-stamp.mjs" ]; then
+    node "$MODULE_SDK_ROOT/scripts/lib/verify-spec-stamp.mjs" "${dirs[@]}" || return 1
+  elif command -v cargo >/dev/null 2>&1; then
     (cd "$MODULE_SDK_ROOT" && cargo build --locked "${pkgs[@]}") || return 1
   fi
 }
