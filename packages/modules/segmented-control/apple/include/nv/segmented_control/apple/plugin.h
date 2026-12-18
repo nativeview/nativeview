@@ -11,13 +11,6 @@
 #ifdef __cplusplus
 namespace nv::segmented_control::apple {
 
-/// One zero-copy decoded segment entry from `nv.res.segmented_options`.
-struct SegmentOptionSlice {
-  std::string_view value;
-  std::string_view label;
-  bool disabled{false};
-};
-
 /// Decoded `nv.segmented_control` + core disabled state applied to a native Apple segmented
 /// control (`NSSegmentedControl`/`UISegmentedControl`).
 struct SegmentedControlProps {

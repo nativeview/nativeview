@@ -17,6 +17,7 @@
 
 #include <nv/segmented_control/nv_segmented_control_policy.generated.h>
 #include <nv/segmented_control/nv_segmented_control_tables.generated.h>
+#include <nv/segmented_control/options.hpp>
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -44,35 +47,11 @@ constexpr uint8_t kSegmentedSlot = 28u;
 
 uint32_t f32_bits(float x) noexcept { return std::bit_cast<uint32_t>(x); }
 
-struct SegSpec {
-  std::string value;
-  std::string label;
-  bool disabled = false;
-};
+using nv::segmented_control::SegmentOptionView;
 
-std::vector<uint8_t> encode_segmented_options(const std::vector<SegSpec> &opts) {
-  std::vector<uint8_t> out;
-  auto push_u32 = [&](uint32_t v) {
-    const uint8_t b[4] = {
-        static_cast<uint8_t>(v & 0xFFu),
-        static_cast<uint8_t>((v >> 8u) & 0xFFu),
-        static_cast<uint8_t>((v >> 16u) & 0xFFu),
-        static_cast<uint8_t>((v >> 24u) & 0xFFu),
-    };
-    out.insert(out.end(), std::begin(b), std::end(b));
-  };
-  auto push_str = [&](const std::string &s) {
-    push_u32(static_cast<uint32_t>(s.size()));
-    out.insert(out.end(), s.begin(), s.end());
-    while ((out.size() % 4u) != 0u) out.push_back(0u);
-  };
-  push_u32(static_cast<uint32_t>(opts.size()));
-  for (const auto &o : opts) {
-    push_u32(o.disabled ? 1u : 0u);
-    push_str(o.value);
-    push_str(o.label);
-  }
-  return out;
+std::vector<uint8_t> encode_segmented_options(std::initializer_list<SegmentOptionView> opts) {
+  return nv::segmented_control::encode_segmented_options_bytes(
+      std::span<const SegmentOptionView>(opts.begin(), opts.size()));
 }
 
 void declare_tables_with_segmented(Nv02FrameBuilder &b) {
