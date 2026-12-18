@@ -518,6 +518,9 @@ final class _AdapterLocalProvider implements ClipboardLocalProvider {
 
 /// Adapts any pure-Dart/Flutter [ClipboardPlatformAdapter] into a zero-FFI [ClipboardClient].
 extension ClipboardPlatformAdapterClientExt on ClipboardPlatformAdapter {
+  /// Returns an in-process [ClipboardLocalProvider] backed by this adapter (web-safe, zero FFI hop).
+  ClipboardLocalProvider toLocalProvider() => _AdapterLocalProvider(this);
+
   /// Returns an in-process [ClipboardClient] backed by this adapter (web-safe, zero FFI hop).
   ClipboardClient toClient() => ClipboardClient.inProcess(_AdapterLocalProvider(this));
 

@@ -228,4 +228,34 @@ int32_t AppleSystemEnvHost::notifyLocaleChanged(
   return nv::hybrid::SystemEnvHostRegistration::pushLocaleChanged(cur, target, loc);
 }
 
+namespace {
+struct SystemEnvAppleAutoRegister {
+  SystemEnvAppleAutoRegister() {
+    auto shared_host = std::make_shared<std::shared_ptr<AppleSystemEnvHost>>();
+    auto shared_mu = std::make_shared<std::mutex>();
+    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<AppleSystemEnvHost> {
+      std::lock_guard<std::mutex> lock(*shared_mu);
+      if (!*shared_host) *shared_host = std::make_shared<AppleSystemEnvHost>();
+      return *shared_host;
+    };
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SystemEnvProvider>(
+        nv::hybrid::SystemEnvClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::hybrid::SystemEnvProvider> {
+          return ensure_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::SystemEnvClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto host = ensure_host();
+          auto hub = std::make_shared<nv::host::LocalEventHub>();
+          host->startObserving(hub->direct_event_sink());
+          return hub;
+        });
+  }
+};
+const SystemEnvAppleAutoRegister g_system_env_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::system_env::apple
+
+extern "C" void nv_system_env_apple_autoregister_anchor() noexcept {}

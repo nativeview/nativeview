@@ -4,6 +4,10 @@
   "description": "NativeView HTTP (impl = rust) TypeScript bindings: HttpClient (.fromWasm and .fromTransport) backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./dist/js/web.js",
+    "./dist/js/index.js"
+  ],
   "main": "./dist/js/index.js",
   "types": "./dist/js/index.d.ts",
   "exports": {

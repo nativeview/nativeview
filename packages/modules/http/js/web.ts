@@ -38,7 +38,7 @@ export interface LoadedHttpModule {
  */
 export async function loadHttpWasm(
   source: _nv.WasmModuleSource,
-  router?: _nv.WasmServiceRouter,
+  router: _nv.WasmServiceRouter | null = _nv.getDefaultWasmRouter(),
   fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
 ): Promise<LoadedHttpModule> {
   const host = new _nv.DirectWasmHost();
@@ -151,3 +151,90 @@ export async function loadHttpWasm(
 
   return { client, host, dispose };
 }
+
+interface NodeFsLike {
+  existsSync?(path: string | URL): boolean;
+  readFileSync?(path: string | URL): Uint8Array;
+}
+
+interface NodeProcessLike {
+  env?: Record<string, string | undefined>;
+  getBuiltinModule?(id: string): NodeFsLike | undefined;
+}
+
+let _lazyHttpSource: _nv.WasmModuleSource | null = null;
+let _lazyHttpLoad: Promise<LoadedHttpModule> | null = null;
+
+/** Overrides the default WASM source used for lazy auto-loading by `new HttpClient()`. */
+export function setDefaultHttpWasmSource(source: _nv.WasmModuleSource): void {
+  _lazyHttpSource = source;
+  _lazyHttpLoad = null;
+}
+
+function resolveDefaultHttpWasmSource(): _nv.WasmModuleSource | null {
+  if (_lazyHttpSource) return _lazyHttpSource;
+  const proc = (globalThis as { process?: NodeProcessLike }).process;
+  const fs = proc?.getBuiltinModule?.('node:fs');
+  if (fs?.readFileSync) {
+    const candidates: Array<string | URL> = [];
+    const envPath = proc?.env?.NV_HTTP_WASM;
+    if (envPath) candidates.push(envPath);
+    candidates.push(new URL('../wasm/nativeview_http.wasm', import.meta.url));
+    candidates.push(new URL('../../wasm/nativeview_http.wasm', import.meta.url));
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync && !fs.existsSync(candidate)) continue;
+        return fs.readFileSync(candidate);
+      } catch {
+        // Try next candidate path.
+      }
+    }
+    return null;
+  }
+  if (typeof fetch === 'function') {
+    return fetch(new URL('../wasm/nativeview_http.wasm', import.meta.url));
+  }
+  return null;
+}
+
+function ensureLazyHttpRegistered(): void {
+  const router = _nv.getDefaultWasmRouter();
+  if (router.has(HttpClient.SERVICE_ID)) return;
+  router.register(HttpClient.SERVICE_ID, {
+    async invokeAsync(
+      methodId: number,
+      request: Uint8Array,
+      options?: _nv.DirectCallOptions,
+    ): Promise<Uint8Array> {
+      if (methodId !== HttpMethods.send) {
+        throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown http method ${methodId}`);
+      }
+      if (!_lazyHttpLoad) {
+        const source = resolveDefaultHttpWasmSource();
+        if (!source) {
+          throw new _nv.DirectError(
+            _nv.ModStatus.Unsupported,
+            'Http is not available: nativeview_http.wasm could not be located (set NV_HTTP_WASM or call loadHttpWasm).',
+          );
+        }
+        _lazyHttpLoad = loadHttpWasm(source, router).catch((err) => {
+          _lazyHttpLoad = null;
+          throw err;
+        });
+      }
+      const loaded = await _lazyHttpLoad;
+      const r = new _nv.WireReader(request);
+      const req = decodeHttpRequestWire(r);
+      r.requireEnd();
+      const resp = await loaded.client.send(req, options);
+      const w = new _nv.WireWriter();
+      encodeHttpResponseWire(w, resp);
+      return w.toBytes();
+    },
+  });
+}
+
+_nv.NvServiceRegistry.registerDefaultModuleLoader(
+  HttpClient.SERVICE_ID,
+  ensureLazyHttpRegistered,
+);

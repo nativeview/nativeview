@@ -131,4 +131,34 @@ void LinuxSystemEnvHost::notify_locale_changed(bool force) {
       state_->mu, state_->last_locale, state_->event_sink, state_->event_target, loc, force);
 }
 
+namespace {
+struct SystemEnvLinuxAutoRegister {
+  SystemEnvLinuxAutoRegister() {
+    auto shared_host = std::make_shared<std::shared_ptr<LinuxSystemEnvHost>>();
+    auto shared_mu = std::make_shared<std::mutex>();
+    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<LinuxSystemEnvHost> {
+      std::lock_guard<std::mutex> lock(*shared_mu);
+      if (!*shared_host) *shared_host = std::make_shared<LinuxSystemEnvHost>();
+      return *shared_host;
+    };
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SystemEnvProvider>(
+        nv::hybrid::SystemEnvClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::hybrid::SystemEnvProvider> {
+          return ensure_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::SystemEnvClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto host = ensure_host();
+          auto hub = std::make_shared<nv::host::LocalEventHub>();
+          host->start_watching(hub->direct_event_sink());
+          return hub;
+        });
+  }
+};
+const SystemEnvLinuxAutoRegister g_system_env_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::system_env_linux
+
+extern "C" void nv_system_env_linux_autoregister_anchor() noexcept {}

@@ -21,3 +21,14 @@ export function createBrowserClipboardClient(
 ): ClipboardClient {
   return ClipboardClient.fromProvider(createClipboardHost(undefined, rt) as unknown as ClipboardProvider);
 }
+
+let _defaultClipboardHost: ClipboardProvider | null = null;
+NvServiceRegistry.registerDefaultProviderFactory(ClipboardClient.SERVICE_ID, () => {
+  if (!_defaultClipboardHost) {
+    _defaultClipboardHost = createClipboardHost(
+      undefined,
+      createHybridHostRuntime(),
+    ) as unknown as ClipboardProvider;
+  }
+  return _defaultClipboardHost;
+});

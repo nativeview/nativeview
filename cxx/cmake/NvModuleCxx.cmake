@@ -166,6 +166,9 @@ function(nv_define_os_module)
     target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/gtk/include" "${_root_cxx_include}")
     target_compile_options(${_t} PRIVATE ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi} PkgConfig::GTK4)
+    if(ARG_AUTOREGISTER)
+      _nv_attach_autoregister(${_t} ${ARG_NAME} gtk)
+    endif()
   endif()
 
   # Qt 6 Widgets leaf (`qt/`, Linux display-server / window-attached exceptions only).
@@ -178,6 +181,9 @@ function(nv_define_os_module)
     target_compile_definitions(${_t} PRIVATE QT_NO_KEYWORDS)
     target_compile_options(${_t} PRIVATE ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi} Qt6::Widgets)
+    if(ARG_AUTOREGISTER)
+      _nv_attach_autoregister(${_t} ${ARG_NAME} qt)
+    endif()
   elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt/include" AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt/CMakeLists.txt" AND TARGET Qt6::Widgets AND NOT TARGET nv_${ARG_NAME}_qt)
     # Header-only Qt leaf (e.g. `linking/qt`'s `QEvent::FileOpen` forwarder over the OS leaf):
     # `nv_link_qt_os_modules` links it next to whichever OS leaf the module resolves to.

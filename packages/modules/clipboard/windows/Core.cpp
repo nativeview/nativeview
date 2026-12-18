@@ -255,4 +255,19 @@ void WinClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   tombstones_.record(request_id);
 }
 
+namespace {
+struct ClipboardWinAutoRegister {
+  ClipboardWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ClipboardProvider>(
+        nv::hybrid::ClipboardClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ClipboardProvider> {
+          return std::make_shared<WinClipboardHost>();
+        });
+  }
+};
+const ClipboardWinAutoRegister g_clipboard_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::clipboard_win
+
+extern "C" void nv_clipboard_win_autoregister_anchor() noexcept {}

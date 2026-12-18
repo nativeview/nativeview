@@ -1,5 +1,7 @@
 package io.github.nativeview.http
 
+import io.github.nativeview.host.NvDefaultTransportFactory
+
 /**
  * Dynamic native loader for `libnativeview_http.so` (and its shared `libnv_runtime.so` /
  * `libnv_android_shell.so` dependencies).
@@ -23,6 +25,7 @@ object HttpModule {
             System.loadLibrary("nv_android_shell")
             System.loadLibrary("nativeview_http")
             loaded = true
+            NvDefaultTransportFactory.ensureHeadlessRuntimeTransport()
         }
     }
 
@@ -35,6 +38,7 @@ object HttpModule {
             System.load(androidShellPath)
             System.load(modulePath)
             loaded = true
+            NvDefaultTransportFactory.ensureHeadlessRuntimeTransport()
         }
     }
 }

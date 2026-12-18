@@ -1,0 +1,43 @@
+name: nativeview_system_env_flutter
+description: >-
+  NativeView Flutter system environment plugin observing PlatformDispatcher theme, accessibility,
+  text scale, DPR, and locale traits and auto-registering SystemEnvClient().
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - system-env
+  - theme
+  - locale
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_host: ^0.1.0
+  nativeview_system_env_dart: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        dartPluginClass: NvSystemEnvFlutterPlugin
+      ios:
+        dartPluginClass: NvSystemEnvFlutterPlugin
+      macos:
+        dartPluginClass: NvSystemEnvFlutterPlugin
+      linux:
+        dartPluginClass: NvSystemEnvFlutterPlugin
+      windows:
+        dartPluginClass: NvSystemEnvFlutterPlugin

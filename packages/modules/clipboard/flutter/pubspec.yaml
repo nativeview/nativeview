@@ -36,9 +36,16 @@ flutter:
       android:
         package: io.github.nativeview.clipboard.flutter
         pluginClass: NvClipboardFlutterPlugin
+        dartPluginClass: NvClipboardFlutterPlugin
       ios:
         pluginClass: NvClipboardFlutterPlugin
+        dartPluginClass: NvClipboardFlutterPlugin
         sharedDarwinSource: true
       macos:
         pluginClass: NvClipboardFlutterPlugin
+        dartPluginClass: NvClipboardFlutterPlugin
         sharedDarwinSource: true
+      linux:
+        dartPluginClass: NvClipboardFlutterPlugin
+      windows:
+        dartPluginClass: NvClipboardFlutterPlugin

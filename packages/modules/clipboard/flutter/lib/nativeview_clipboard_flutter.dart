@@ -8,3 +8,4 @@ export 'package:nativeview_clipboard_dart/web.dart';
 
 export 'src/adapter.dart';
 export 'src/channel.dart';
+export 'src/plugin.dart';

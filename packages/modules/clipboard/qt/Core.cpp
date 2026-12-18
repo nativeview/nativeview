@@ -574,4 +574,19 @@ void QtClipboardHost::writeFilesAsync(
       std::move(on_done));
 }
 
+namespace {
+struct ClipboardQtAutoRegister {
+  ClipboardQtAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ClipboardProvider>(
+        nv::hybrid::ClipboardClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ClipboardProvider> {
+          return std::make_shared<QtClipboardHost>();
+        });
+  }
+};
+const ClipboardQtAutoRegister g_clipboard_qt_autoregister{};
+}  // namespace
+
 }  // namespace nv::clipboard_qt
+
+extern "C" void nv_clipboard_qt_autoregister_anchor() noexcept {}

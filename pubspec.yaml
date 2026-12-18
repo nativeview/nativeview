@@ -69,6 +69,7 @@ workspace:
   - packages/modules/splash/flutter
   - packages/modules/stepper/flutter
   - packages/modules/svg/flutter
+  - packages/modules/system-env/flutter
   - packages/modules/text-input/flutter
   - packages/modules/time-picker/flutter
   - packages/modules/toggle/flutter

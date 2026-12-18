@@ -223,4 +223,19 @@ void AppleClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id)
   tombstones_.record(request_id);
 }
 
+namespace {
+struct ClipboardAppleAutoRegister {
+  ClipboardAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ClipboardProvider>(
+        nv::hybrid::ClipboardClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ClipboardProvider> {
+          return std::make_shared<AppleClipboardHost>();
+        });
+  }
+};
+const ClipboardAppleAutoRegister g_clipboard_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::clipboard::apple
+
+extern "C" void nv_clipboard_apple_autoregister_anchor() noexcept {}

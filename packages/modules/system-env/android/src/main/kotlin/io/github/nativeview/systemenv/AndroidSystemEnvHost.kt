@@ -9,7 +9,9 @@ import android.text.TextUtils
 import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.View
+import io.github.nativeview.host.NvLocalEventHub
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.SystemEnvDirectConstants
 import io.github.nativeview.hybrid.SystemEnvProvider
 import io.github.nativeview.hybrid.LocaleSnapshot
 import io.github.nativeview.hybrid.RawColorScheme
@@ -31,6 +33,7 @@ class AndroidSystemEnvHost(
     private val localeEmitter: ((Long, LocaleSnapshot) -> Int)? = null,
 ) : SystemEnvProvider {
     @Volatile private var eventSinkFnPtr: Long = 0L
+    @Volatile private var localEventHub: NvLocalEventHub? = null
 
     fun attachEventSink(sinkFnPtr: Long) {
         eventSinkFnPtr = sinkFnPtr
@@ -38,6 +41,10 @@ class AndroidSystemEnvHost(
 
     fun detachEventSink() {
         eventSinkFnPtr = 0L
+    }
+
+    fun attachLocalEventHub(hub: NvLocalEventHub?) {
+        localEventHub = hub
     }
 
     override fun getTheme(surfaceToken: Long): RawThemeSnapshot =
@@ -120,15 +127,37 @@ class AndroidSystemEnvHost(
     private fun emitTheme(targetToken: Long, snapshot: RawThemeSnapshot): Int {
         themeEmitter?.let { return it(targetToken, snapshot) }
         val fn = eventSinkFnPtr
-        if (fn == 0L) return WireCodec.ModStatus.OK.code
-        return SystemEnvHostBridge.emitThemeChanged(fn, 0L, targetToken, snapshot)
+        if (fn != 0L) {
+            return SystemEnvHostBridge.emitThemeChanged(fn, 0L, targetToken, snapshot)
+        }
+        val hub = localEventHub ?: return WireCodec.ModStatus.OK.code
+        val w = WireCodec.Writer()
+        snapshot.encodeWire(w)
+        hub.emit(
+            SystemEnvDirectConstants.SERVICE_ID,
+            SystemEnvDirectConstants.EVENT_THEME_CHANGED,
+            RETAINED_EVENT_FLAG,
+            w.toBytes(),
+        )
+        return WireCodec.ModStatus.OK.code
     }
 
     private fun emitLocale(targetToken: Long, locale: LocaleSnapshot): Int {
         localeEmitter?.let { return it(targetToken, locale) }
         val fn = eventSinkFnPtr
-        if (fn == 0L) return WireCodec.ModStatus.OK.code
-        return SystemEnvHostBridge.emitLocaleChanged(fn, 0L, targetToken, locale)
+        if (fn != 0L) {
+            return SystemEnvHostBridge.emitLocaleChanged(fn, 0L, targetToken, locale)
+        }
+        val hub = localEventHub ?: return WireCodec.ModStatus.OK.code
+        val w = WireCodec.Writer()
+        locale.encodeWire(w)
+        hub.emit(
+            SystemEnvDirectConstants.SERVICE_ID,
+            SystemEnvDirectConstants.EVENT_LOCALE_CHANGED,
+            RETAINED_EVENT_FLAG,
+            w.toBytes(),
+        )
+        return WireCodec.ModStatus.OK.code
     }
 
     private fun resolveAccentRgba(): Int {
@@ -156,6 +185,7 @@ class AndroidSystemEnvHost(
         const val MAX_SCALE_FACTOR_X100: Int = 1000
 
         private const val DEFAULT_ACCENT_RGBA = 0x007A_FFFF
+        private const val RETAINED_EVENT_FLAG = 1
 
         internal fun argbToRgba(argb: Int): Int =
             ((argb and 0x00FF_FFFF) shl 8) or ((argb ushr 24) and 0xFF)

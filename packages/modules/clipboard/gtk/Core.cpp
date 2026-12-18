@@ -574,4 +574,19 @@ void GtkClipboardHost::writeFilesAsync(
   }
 }
 
+namespace {
+struct ClipboardGtkAutoRegister {
+  ClipboardGtkAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ClipboardProvider>(
+        nv::hybrid::ClipboardClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ClipboardProvider> {
+          return std::make_shared<GtkClipboardHost>();
+        });
+  }
+};
+const ClipboardGtkAutoRegister g_clipboard_gtk_autoregister{};
+}  // namespace
+
 }  // namespace nv::clipboard_gtk
+
+extern "C" void nv_clipboard_gtk_autoregister_anchor() noexcept {}
