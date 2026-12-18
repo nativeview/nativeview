@@ -155,7 +155,7 @@ pub(crate) fn emit_ts_unified_client(
             ),
             (false, false) => format!("static fromHost(host: {host}): {client}"),
         };
-        writeln!(out, "  /** Calls a same-language `{host}` directly in process (zero FFI hop). */");
+        writeln!(out, "  /** Uses an implementation registered in this app. */");
         writeln!(out, "  {sig} {{");
         let args = match (model.module.surface_scoped, has_events) {
             (true, true) => "events, host, surface",
@@ -171,7 +171,7 @@ pub(crate) fn emit_ts_unified_client(
             "fromHost",
             GeneratedApiKind::Method,
             sig,
-            Some("Calls a same-language host directly in process with zero FFI hop."),
+            Some("Uses an implementation registered in this app."),
         );
     }
 
@@ -180,7 +180,7 @@ pub(crate) fn emit_ts_unified_client(
         let sig = format!(
             "static fromWasm(wasm: {pascal}DirectWasmExports, host: DirectWasmHost): {client}"
         );
-        writeln!(out, "  /** Calls Rust `wasm32` exports directly over `DirectWasmHost` (zero-copy). */");
+        writeln!(out, "  /** Connects to the WebAssembly module instance. */");
         writeln!(out, "  {sig} {{");
         writeln!(out, "    return new {client}(null, new _Nv{pascal}WasmBackend(wasm, host));");
         writeln!(out, "  }}");
@@ -190,12 +190,12 @@ pub(crate) fn emit_ts_unified_client(
             "fromWasm",
             GeneratedApiKind::Method,
             sig,
-            Some("Calls compiled Rust wasm32 exports over DirectWasmHost."),
+            Some("Connects to the WebAssembly module instance."),
         );
     }
 
     let transport_sig = format!("static fromTransport(transport: NvServiceTransport): {client}");
-    writeln!(out, "  /** Routes calls through `transport` (e.g. runtime router or test fixture). */");
+    writeln!(out, "  /** Calls through the Native View runtime. */");
     writeln!(out, "  {transport_sig} {{");
     let t_args = match (model.has_in_process_host, model.is_rust_impl, model.module.surface_scoped) {
         (true, false, true) => "transport, null, 0n",
@@ -211,7 +211,7 @@ pub(crate) fn emit_ts_unified_client(
         "fromTransport",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Routes calls through an NvServiceTransport."),
+        Some("Calls through the Native View runtime."),
     );
 
     if model.is_rust_impl {

@@ -16,6 +16,132 @@ use crate::{RepoIndex, Violation};
 /// silently go vacuous.
 const MIN_EXPECTED_SPEC_MODULES: usize = 15;
 
+/// Shrinking allowlist for `[INV:spec-docs-language-neutral]` listing pre-existing spec modules
+/// whose `///` comments still mention Rust-only idioms (`Ok(`, `Err(`, `None`, `Some(`, `&str`,
+/// `Vec<`, `Result<`). Remove a slug as soon as its spec docs are made language-neutral (stale
+/// entries fail the guard). New modules must be language-neutral on day one.
+const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[
+    "app-scene",
+    "desktop-menu",
+    "filesystem",
+    "linking",
+    "media-picker",
+    "notifications",
+    "secure-store",
+    "storage",
+    "webview",
+    "widgets",
+];
+
+const RUST_ONLY_DOC_TOKENS: &[&str] = &["Ok(", "Err(", "Some(", "&str", "Vec<", "Result<"];
+
+/// Enforces `[INV:spec-docs-language-neutral]`: `///` doc comments in
+/// `packages/modules/<cap>/src/spec.rs` (which flow into Swift, Kotlin, Dart, C++, and TypeScript
+/// API docs) must stay language-neutral and never leak Rust-only idioms (`Ok(`, `Err(`, `None`,
+/// `Some(`, `&str`, `Vec<`, `Result<`).
+pub fn check_spec_docs_language_neutral(idx: &RepoIndex) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let spec_modules = discover_spec_modules(idx);
+    assert!(
+        spec_modules.len() >= MIN_EXPECTED_SPEC_MODULES,
+        "expected >= {MIN_EXPECTED_SPEC_MODULES} spec modules under packages/modules/*/src/spec.rs, found {} ([INV:spec-docs-language-neutral])",
+        spec_modules.len()
+    );
+
+    let spec_set: BTreeSet<&str> = spec_modules.iter().map(String::as_str).collect();
+    for &slug in SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST {
+        if !spec_set.contains(slug) {
+            violations.push(Violation::new(
+                "packages/tools/arch-invariants/src/guards/langtabs.rs",
+                1,
+                slug,
+                format!(
+                    "Stale SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST entry `{slug}`: no `packages/modules/{slug}/src/spec.rs` exists ([INV:spec-docs-language-neutral])"
+                ),
+            ));
+        }
+    }
+
+    for slug in &spec_modules {
+        let rel = format!("packages/modules/{slug}/src/spec.rs");
+        let Some(src) = idx.read_text(&rel) else {
+            continue;
+        };
+        let allowlisted = SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST.contains(&slug.as_str());
+        let mut hits: Vec<(usize, String, String)> = Vec::new();
+        for (line_idx, line) in src.lines().enumerate() {
+            let trimmed = line.trim_start();
+            let Some(doc) = trimmed
+                .strip_prefix("///")
+                .filter(|rest| !rest.starts_with('/'))
+            else {
+                continue;
+            };
+            if let Some(tok) = find_rust_only_doc_token(doc) {
+                hits.push((line_idx + 1, tok.to_owned(), trimmed.to_owned()));
+            }
+        }
+        if hits.is_empty() {
+            if allowlisted {
+                violations.push(Violation::new(
+                    "packages/tools/arch-invariants/src/guards/langtabs.rs",
+                    1,
+                    slug.as_str(),
+                    format!(
+                        "Stale SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST entry `{slug}`: `{rel}` is now language-neutral; remove `{slug}` to shrink the ratchet ([INV:spec-docs-language-neutral])"
+                    ),
+                ));
+            }
+        } else if !allowlisted {
+            for (line_no, tok, snippet) in hits {
+                violations.push(Violation::new(
+                    &rel,
+                    line_no,
+                    snippet,
+                    format!(
+                        "Spec doc comment in `{rel}` uses Rust-only idiom `{tok}`; rewrite in language-neutral prose because spec docs appear in Swift/Kotlin/Dart/C++/TS API docs ([INV:spec-docs-language-neutral])"
+                    ),
+                ));
+            }
+        }
+    }
+
+    violations
+}
+
+fn find_rust_only_doc_token(doc: &str) -> Option<&'static str> {
+    for &tok in RUST_ONLY_DOC_TOKENS {
+        if let Some(pos) = doc.find(tok) {
+            let prev = doc[..pos].chars().next_back();
+            let boundary_ok = tok.starts_with('&')
+                || prev.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+            if boundary_ok {
+                return Some(tok);
+            }
+        }
+    }
+    // Flag standalone `None` (not an explicit enum variant like `PredefinedMenuRole::None`).
+    let mut search = doc;
+    let mut offset = 0usize;
+    while let Some(rel_pos) = search.find("None") {
+        let abs = offset + rel_pos;
+        let before = &doc[..abs];
+        let after = &doc[abs + 4..];
+        let prev_char = before.chars().next_back();
+        let next_char = after.chars().next();
+        let is_enum_variant = before.ends_with("::");
+        let boundary_ok = !is_enum_variant
+            && prev_char.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+            && next_char.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        if boundary_ok {
+            return Some("None");
+        }
+        offset = abs + 4;
+        search = &doc[offset..];
+    }
+    None
+}
+
 /// Enforces `[INV:langtabs-complete]` across all `packages/modules/<cap>/src/spec.rs` modules.
 pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -285,6 +411,42 @@ const x = 1;
             "expected stale allowlist violation when {sample_slug} becomes complete: {stale_v:?}"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flags_rust_only_idioms_in_spec_docs_and_exempts_enum_variants() {
+        assert_eq!(find_rust_only_doc_token(" returns `Ok(None)` when empty"), Some("Ok("));
+        assert_eq!(find_rust_only_doc_token(" returns `Err(InvalidArg)`"), Some("Err("));
+        assert_eq!(find_rust_only_doc_token(" `None` means absent"), Some("None"));
+        assert_eq!(find_rust_only_doc_token(" `Some(x)` overrides default"), Some("Some("));
+        assert_eq!(find_rust_only_doc_token(" takes `&str`"), Some("&str"));
+        assert_eq!(find_rust_only_doc_token(" returns `Vec<u8>`"), Some("Vec<"));
+        assert_eq!(find_rust_only_doc_token(" returns `Result<bool, E>`"), Some("Result<"));
+        assert_eq!(find_rust_only_doc_token(" `PredefinedMenuRole::None` otherwise"), None);
+        assert_eq!(find_rust_only_doc_token(" returns empty when absent"), None);
+
+        let base = repo_index();
+        assert!(
+            check_spec_docs_language_neutral(base).is_empty(),
+            "repo baseline must pass [INV:spec-docs-language-neutral]: {:?}",
+            check_spec_docs_language_neutral(base)
+        );
+        let dir = scratch_dir("spec-docs");
+        let bad_idx = base.overlaid(
+            [(
+                "packages/modules/clipboard/src/spec.rs".into(),
+                "/// Returns `Ok(None)` when empty.\npub mod ffi {}\n".into(),
+            )],
+            &dir.join("bad"),
+        );
+        let bad_v = check_spec_docs_language_neutral(&bad_idx);
+        assert!(
+            bad_v
+                .iter()
+                .any(|v| v.path == "packages/modules/clipboard/src/spec.rs" && v.reason.contains("Ok(")),
+            "expected violation for Rust idiom in clipboard spec docs: {bad_v:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

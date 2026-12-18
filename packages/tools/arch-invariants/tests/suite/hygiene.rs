@@ -419,3 +419,13 @@ fn spec_module_getting_started_langtabs_cover_all_six_sdks() {
         &langtabs_guard::check_langtabs_complete(idx),
     );
 }
+
+/// Enforces [INV:spec-docs-language-neutral].
+#[test]
+fn spec_module_docs_avoid_rust_only_idioms() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Spec `///` doc comments under packages/modules/<cap>/src/spec.rs stay language-neutral across all SDK targets ([INV:spec-docs-language-neutral])",
+        &langtabs_guard::check_spec_docs_language_neutral(idx),
+    );
+}

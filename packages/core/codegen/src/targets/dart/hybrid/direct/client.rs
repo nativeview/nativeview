@@ -111,7 +111,7 @@ pub(crate) fn emit_dart_unified_client(
             format!("factory {client}.inProcess({in_proc} host, {{NvServiceTransport? events}})")
         };
         let ev_arg = if model.events.is_empty() { "null" } else { "events" };
-        writeln!(out, "  /// Calls [host] directly in process with zero FFI overhead.");
+        writeln!(out, "  /// Uses an implementation registered in this app.");
         writeln!(out, "  {sig} => {client}._(host, {ev_arg});");
         writeln!(out);
         api.push_member(
@@ -119,13 +119,13 @@ pub(crate) fn emit_dart_unified_client(
             "inProcess",
             GeneratedApiKind::Method,
             sig,
-            Some("Calls a same-language Dart host directly in process with zero FFI hop."),
+            Some("Uses an implementation registered in this app."),
         );
     }
 
     if model.is_rust_impl {
         let resolve_sig = format!("factory {client}.resolve(ffi.DynamicLibrary library)");
-        writeln!(out, "  /// Resolves the linked Rust module symbols from [library] via `dart:ffi`.");
+        writeln!(out, "  /// Loads the bundled module from a dynamic library.");
         writeln!(out, "  {resolve_sig} => {client}._({pascal}DirectClient.resolve(library), null);");
         writeln!(out);
         api.push_member(
@@ -133,11 +133,11 @@ pub(crate) fn emit_dart_unified_client(
             "resolve",
             GeneratedApiKind::Method,
             resolve_sig,
-            Some("Resolves the linked Rust module symbols from a dynamic library via dart:ffi."),
+            Some("Loads the bundled module from a dynamic library."),
         );
 
         let sig = format!("factory {client}.direct({pascal}DirectClient directClient)");
-        writeln!(out, "  /// Wraps an already-resolved direct `dart:ffi` client (`{pascal}DirectClient`).");
+        writeln!(out, "  /// Wraps an existing module connection.");
         writeln!(out, "  {sig} => {client}._(directClient, null);");
         writeln!(out);
         api.push_member(
@@ -145,11 +145,11 @@ pub(crate) fn emit_dart_unified_client(
             "direct",
             GeneratedApiKind::Method,
             sig,
-            Some("Wraps a resolved direct dart:ffi Rust module client."),
+            Some("Wraps an existing module connection."),
         );
 
         let dispose_sig = "void dispose()".to_owned();
-        writeln!(out, "  /// Releases any underlying direct `dart:ffi` module handle.");
+        writeln!(out, "  /// Releases resources held by this client.");
         writeln!(out, "  {dispose_sig} {{");
         writeln!(out, "    _directFfi?.dispose();");
         writeln!(out, "  }}");
@@ -159,12 +159,12 @@ pub(crate) fn emit_dart_unified_client(
             "dispose",
             GeneratedApiKind::Method,
             dispose_sig,
-            Some("Releases any underlying direct dart:ffi module handle."),
+            Some("Releases resources held by this client."),
         );
     }
 
     let transport_sig = format!("factory {client}.transport(NvServiceTransport transport)");
-    writeln!(out, "  /// Routes calls through [transport] (e.g. `NvRuntimeRouterTransport`).");
+    writeln!(out, "  /// Calls through the Native View runtime.");
     if model.has_in_process_host || model.is_rust_impl {
         writeln!(out, "  {transport_sig} => {client}._(null, transport);");
     } else {
@@ -176,7 +176,7 @@ pub(crate) fn emit_dart_unified_client(
         "transport",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Routes calls through an NvServiceTransport."),
+        Some("Calls through the Native View runtime."),
     );
 
     for cm in &model.methods {

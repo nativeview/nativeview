@@ -82,7 +82,7 @@ pub(crate) fn emit_kotlin_unified_client(
         } else {
             format!("constructor(host: {host}, surfaceToken: Long = 0L, events: NvTransport? = null)")
         };
-        writeln!(out, "    /** Calls `host` directly in process with zero FFI overhead. */");
+        writeln!(out, "    /** Uses an implementation registered in this app. */");
         let ev_arg = if model.events.is_empty() { "null" } else { "events" };
         if model.is_rust_impl {
             writeln!(out, "    {sig} : this(host, surfaceToken, null, {ev_arg}, true)");
@@ -99,14 +99,14 @@ pub(crate) fn emit_kotlin_unified_client(
             },
             GeneratedApiKind::Method,
             sig,
-            Some("Calls a same-language host implementation directly in process with zero FFI hop."),
+            Some("Uses an implementation registered in this app."),
         );
     }
 
     let transport_sig = "constructor(transport: NvTransport)".to_owned();
     writeln!(
         out,
-        "    /** Routes calls through `transport` (e.g. `JniNvTransport`). */"
+        "    /** Calls through the Native View runtime. */"
     );
     match (model.has_in_process_host, model.is_rust_impl) {
         (true, true) => writeln!(out, "    {transport_sig} : this(null, 0L, null, transport, true)"),
@@ -120,13 +120,13 @@ pub(crate) fn emit_kotlin_unified_client(
         "constructor(transport:)",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Routes calls through an NvTransport implementation (JNI or test transport)."),
+        Some("Calls through the Native View runtime."),
     );
 
     if model.is_rust_impl {
         writeln!(out, "    companion object {{");
         let sig = format!("fun create(): {client}");
-        writeln!(out, "        /** Connects directly to the linked Rust module over JNI. */");
+        writeln!(out, "        /** Connects to the bundled module implementation. */");
         if model.has_in_process_host {
             writeln!(out, "        {sig} = {client}(null, 0L, {pascal}DirectClient.create(), null, true)");
         } else {
@@ -139,7 +139,7 @@ pub(crate) fn emit_kotlin_unified_client(
             "create",
             GeneratedApiKind::Method,
             sig,
-            Some("Connects directly to the linked Rust module over JNI."),
+            Some("Connects to the bundled module implementation."),
         );
     }
 

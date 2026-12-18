@@ -76,7 +76,7 @@ pub(crate) fn emit_cpp_unified_client(
                 "explicit {client}(std::shared_ptr<{host}> host, NvSurfaceToken surface = {{0u, 0u}}, std::shared_ptr<nv::host::ServiceTransport> events = nullptr) noexcept"
             )
         };
-        writeln!(out, "  /// Calls `host` directly in process with zero FFI overhead.");
+        writeln!(out, "  /// Uses an implementation registered in this app.");
         if model.events.is_empty() {
             writeln!(out, "  {sig} : host_(std::move(host)), surface_(surface) {{}}");
         } else {
@@ -91,13 +91,13 @@ pub(crate) fn emit_cpp_unified_client(
             client,
             GeneratedApiKind::Method,
             sig,
-            Some("Calls a same-language C++ host directly in process with zero FFI hop."),
+            Some("Uses an implementation registered in this app."),
         );
     }
 
     if model.is_rust_impl {
         let sig = format!("{client}()");
-        writeln!(out, "  /// Connects directly to the linked Rust C-ABI module.");
+        writeln!(out, "  /// Connects to the bundled module implementation.");
         if model.batch.is_some() {
             writeln!(out, "  template <class DirectT = {pascal}DirectClient>");
             writeln!(out, "  {sig} {{");
@@ -115,12 +115,12 @@ pub(crate) fn emit_cpp_unified_client(
             client,
             GeneratedApiKind::Method,
             sig,
-            Some("Connects directly to the linked Rust module over its C ABI."),
+            Some("Connects to the bundled module implementation."),
         );
     }
 
     let t_sig = format!("explicit {client}(std::shared_ptr<nv::host::ServiceTransport> transport) noexcept");
-    writeln!(out, "  /// Routes calls through `transport` (e.g. `nv::host::RuntimeRouterTransport`).");
+    writeln!(out, "  /// Calls through the Native View runtime.");
     writeln!(out, "  {t_sig} : transport_(std::move(transport)) {{}}");
     writeln!(out);
     api.push_member(
@@ -128,7 +128,7 @@ pub(crate) fn emit_cpp_unified_client(
         client,
         GeneratedApiKind::Method,
         t_sig,
-        Some("Routes calls through an nv::host::ServiceTransport."),
+        Some("Calls through the Native View runtime."),
     );
 
     for cm in &model.methods {

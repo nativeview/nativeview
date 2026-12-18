@@ -86,7 +86,7 @@ pub(crate) fn emit_swift_unified_client(
                 "public init(inProcess host: any {host}, surface: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0))"
             )
         };
-        writeln!(out, "    /// Calls `host` directly in process with zero FFI overhead.");
+        writeln!(out, "    /// Uses an implementation registered in this app.");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        self._transport = .inProcess(host, surface)");
         if has_events {
@@ -103,14 +103,14 @@ pub(crate) fn emit_swift_unified_client(
             },
             GeneratedApiKind::Method,
             sig,
-            Some("Calls a same-language host implementation directly in process with zero FFI hop."),
+            Some("Uses an implementation registered in this app."),
         );
     }
 
     if model.is_rust_impl {
         let sig = "public init() throws".to_owned();
         writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
-        writeln!(out, "    /// Connects directly to the linked Rust C-ABI module.");
+        writeln!(out, "    /// Connects to the bundled module implementation.");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        self._transport = .directC(try {pascal}DirectClient())");
         if !model.events.is_empty() {
@@ -124,12 +124,12 @@ pub(crate) fn emit_swift_unified_client(
             "init()",
             GeneratedApiKind::Method,
             sig,
-            Some("Connects directly to the linked Rust module over its C ABI."),
+            Some("Connects to the bundled module implementation."),
         );
     }
 
     let transport_sig = "public init(transport: any NvServiceTransport)".to_owned();
-    writeln!(out, "    /// Routes calls through `transport` (e.g. `NvRuntimeRouterTransport`).");
+    writeln!(out, "    /// Calls through the Native View runtime.");
     writeln!(out, "    {transport_sig} {{");
     writeln!(out, "        self._transport = .router(transport)");
     if !model.events.is_empty() {
@@ -142,7 +142,7 @@ pub(crate) fn emit_swift_unified_client(
         "init(transport:)",
         GeneratedApiKind::Method,
         transport_sig,
-        Some("Routes calls through an NvServiceTransport such as NvRuntimeRouterTransport."),
+        Some("Calls through the Native View runtime."),
     );
 
     if model.has_in_process_host && model.methods.iter().any(|m| m.is_async) {
