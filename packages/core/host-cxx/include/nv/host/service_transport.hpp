@@ -13,6 +13,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -191,6 +192,11 @@ class ServiceTransport {
  public:
   virtual ~ServiceTransport() = default;
 
+  [[nodiscard]] virtual Expected<void, DirectError> verify_schema(
+      uint32_t /*service_id*/, uint64_t /*schema_hash*/, std::string_view /*service_name*/) {
+    return {};
+  }
+
   [[nodiscard]] virtual Expected<std::vector<uint8_t>, DirectError> invoke_sync(
       uint32_t service_id, uint32_t method_id, std::span<const uint8_t> request) = 0;
 
@@ -322,6 +328,36 @@ class RuntimeRouterTransport final : public ServiceTransport {
         DirectError(NV_MOD_INTERNAL_ERROR, "invoke_host_service exceeded buffer resize retries"));
   }
 
+  [[nodiscard]] Expected<void, DirectError> verify_schema(
+      uint32_t service_id, uint64_t schema_hash, std::string_view service_name) override {
+    if (api_ == nullptr || handle_ == nullptr) return {};
+    {
+      std::lock_guard<std::mutex> lock(schema_mu_);
+      const auto it = verified_schemas_.find(service_id);
+      if (it != verified_schemas_.end() && it->second == schema_hash) return {};
+    }
+    std::vector<uint8_t> req(8u + service_name.size());
+    for (size_t i = 0u; i < 8u; ++i) req[i] = static_cast<uint8_t>((schema_hash >> (i * 8u)) & 0xFFu);
+    if (!service_name.empty()) std::memcpy(req.data() + 8u, service_name.data(), service_name.size());
+    uint8_t stack_buf[1024];
+    size_t out_len = 0u;
+    const NvBufferSlice req_slice{req.data(), req.size()};
+    const int32_t rc = api_->invoke_host_service(
+        handle_, owner_tag_, service_id, NV_HOST_METHOD_VERIFY_SCHEMA, req_slice,
+        stack_buf, sizeof(stack_buf), &out_len, nullptr, nullptr, nullptr);
+    if (rc == NV_HOST_SCHEMA_MISMATCH) {
+      std::string msg = out_len > 0u
+          ? std::string(reinterpret_cast<const char*>(stack_buf), out_len)
+          : std::string("service schema mismatch");
+      return Unexpected<DirectError>(DirectError(NV_MOD_SCHEMA_MISMATCH, std::move(msg)));
+    }
+    if (rc == NV_HOST_OK) {
+      std::lock_guard<std::mutex> lock(schema_mu_);
+      verified_schemas_[service_id] = schema_hash;
+    }
+    return {};
+  }
+
   [[nodiscard]] Expected<std::vector<uint8_t>, DirectError> invoke_sync(
       uint32_t service_id, uint32_t method_id, std::span<const uint8_t> request) override {
     if (api_ == nullptr || handle_ == nullptr) {
@@ -338,6 +374,10 @@ class RuntimeRouterTransport final : public ServiceTransport {
     }
     if (rc == NV_HOST_BUFFER_TOO_SMALL) {
       return retry_buffer_too_small(service_id, method_id, req_slice, out_len);
+    }
+    if (rc == NV_HOST_SCHEMA_MISMATCH && out_len > 0u) {
+      return Unexpected<DirectError>(DirectError(
+          NV_MOD_SCHEMA_MISMATCH, std::string(reinterpret_cast<const char*>(stack_buf), out_len)));
     }
     return Unexpected<DirectError>(DirectError(map_host_error(rc), "invoke_host_service failed"));
   }
@@ -375,6 +415,9 @@ class RuntimeRouterTransport final : public ServiceTransport {
       cb(std::vector<uint8_t>(stack_buf, stack_buf + out_len));
     } else if (rc == NV_HOST_BUFFER_TOO_SMALL) {
       cb(retry_buffer_too_small(service_id, method_id, req_slice, out_len));
+    } else if (rc == NV_HOST_SCHEMA_MISMATCH && out_len > 0u) {
+      cb(Unexpected<DirectError>(DirectError(
+          NV_MOD_SCHEMA_MISMATCH, std::string(reinterpret_cast<const char*>(stack_buf), out_len))));
     } else {
       cb(Unexpected<DirectError>(DirectError(map_host_error(rc), "invoke_host_service failed")));
     }
@@ -561,6 +604,8 @@ class RuntimeRouterTransport final : public ServiceTransport {
   NvRuntimeHandle handle_ = nullptr;
   uint64_t owner_tag_ = 0u;
   std::shared_ptr<EventState> ev_state_;
+  std::mutex schema_mu_;
+  std::unordered_map<uint32_t, uint64_t> verified_schemas_;
 };
 
 /// Process-wide registry of in-process module providers and the default `ServiceTransport` used by
@@ -570,19 +615,14 @@ class ServiceRegistry final {
   static void register_provider(uint32_t service_id, std::shared_ptr<void> provider) {
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
-    if (provider) {
-      st.providers[service_id] = std::move(provider);
-    } else {
-      st.providers.erase(service_id);
-    }
+    if (provider) st.providers[service_id] = std::move(provider);
+    else st.providers.erase(service_id);
   }
-
   static void unregister_provider(uint32_t service_id) {
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
     st.providers.erase(service_id);
   }
-
   template <typename T>
   [[nodiscard]] static std::shared_ptr<T> provider(uint32_t service_id) {
     auto& st = state();
@@ -590,19 +630,16 @@ class ServiceRegistry final {
     const auto it = st.providers.find(service_id);
     return it == st.providers.end() ? nullptr : std::static_pointer_cast<T>(it->second);
   }
-
   static void set_default_transport(std::shared_ptr<ServiceTransport> transport) {
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
     st.default_transport = std::move(transport);
   }
-
   [[nodiscard]] static std::shared_ptr<ServiceTransport> default_transport() {
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
     return st.default_transport;
   }
-
   static void clear() {
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
@@ -616,11 +653,7 @@ class ServiceRegistry final {
     std::unordered_map<uint32_t, std::shared_ptr<void>> providers;
     std::shared_ptr<ServiceTransport> default_transport;
   };
-
-  static State& state() noexcept {
-    static State s;
-    return s;
-  }
+  static State& state() noexcept { static State s; return s; }
 };
 
 }  // namespace nv::host

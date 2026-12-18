@@ -38,6 +38,13 @@ public interface NvTransport {
     }
 
     /**
+     * Verifies that the runtime's registered service for {@code (serviceId, serviceName)} matches
+     * {@code schemaHash}, throwing {@link DirectException} with {@code SCHEMA_MISMATCH} on drift.
+     * No-op for transports without a native runtime registry (e.g. unit-test mocks).
+     */
+    default void verifySchema(int serviceId, long schemaHash, String serviceName) {}
+
+    /**
      * Synchronously invokes {@code (serviceId, methodId, request)} and returns the reply bytes.
      * Throws {@link WireCodec.DirectException} on non-OK status.
      */

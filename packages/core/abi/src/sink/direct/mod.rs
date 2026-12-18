@@ -39,7 +39,7 @@ nativeview_abi_macros::abi_consts! {
 /// Signed status codes returned by Direct-First Hybrid FFI functions and host ops:
 /// - `0` (`Ok`): success (or `Ok(Some(v))` for `Result<Option<T>, E>`)
 /// - `1` (`OkNone`): `Ok(None)` for `Result<Option<T>, E>` (zero extra parameters or framing bytes)
-/// - `< 0`: error (`-2..-8` locked identical to [`NvHostStatus`])
+/// - `< 0`: error (`-2..-9` locked identical to [`NvHostStatus`])
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi, ReprEnum, NvCodec)]
 #[nativeview_abi(c_prefix = "NV_MOD_")]
@@ -83,6 +83,7 @@ const _: () = {
     assert!(NvModStatus::Cancelled as i32 == NvHostStatus::Cancelled as i32);
     assert!(NvModStatus::IoError as i32 == NvHostStatus::IoError as i32);
     assert!(NvModStatus::InternalError as i32 == NvHostStatus::InternalError as i32);
+    assert!(NvModStatus::SchemaMismatch as i32 == NvHostStatus::SchemaMismatch as i32);
 };
 
 impl NvModStatus {

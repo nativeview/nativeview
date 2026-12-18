@@ -93,6 +93,17 @@ impl DirectWireBridgeRegistry {
             .map(|e| e.bridge_fn)
     }
 
+    /// Returns the `schema_hash` of the first registered wire bridge matching `interface_id`
+    /// (diagnostic helper for surfacing schema-hash drift instead of silent `Unsupported`).
+    #[must_use]
+    pub fn registered_hash_for(&self, interface_id: InterfaceId) -> Option<u64> {
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter()
+            .find(|e| e.interface_id == interface_id)
+            .map(|e| e.schema_hash)
+    }
+
     /// Invokes a registered bridge function passing `call_id` explicitly across the C ABI.
     ///
     /// # Safety

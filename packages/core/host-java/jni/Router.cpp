@@ -220,6 +220,9 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_invokeHostSe
           env, s, static_cast<uint64_t>(owner_tag), static_cast<uint32_t>(service_id),
           static_cast<uint32_t>(method_id), req_bytes, out_len, out_reply);
     }
+    if (rc == NV_HOST_SCHEMA_MISMATCH && out_len > 0u) {
+      store_reply_array(env, out_reply, stack_buf, out_len);
+    }
     return rc;
   });
 }
@@ -297,6 +300,9 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_invokeHostSe
           return retry_host_buffer_too_small(
               env, s, static_cast<uint64_t>(owner_tag), static_cast<uint32_t>(service_id),
               static_cast<uint32_t>(method_id), req_bytes, out_len, out_reply);
+        }
+        if (rc == NV_HOST_SCHEMA_MISMATCH && out_len > 0u) {
+          store_reply_array(env, out_reply, stack_buf, out_len);
         }
         return rc;
       });

@@ -442,6 +442,11 @@ fn emit_swift_client_method(
 
     // 3. Transport router branch (canonical wire format matching `wire_to_direct_<snake>`)
     writeln!(out, "        case .router(let _router):");
+    writeln!(
+        out,
+        "            try _router.verifySchema(serviceId: {pascal}DirectConstants.serviceId, schemaHash: {pascal}DirectConstants.schemaHash, serviceName: \"{}\")",
+        model.module.name
+    );
     if consumed_param.is_some() {
         writeln!(out, "            var _w = WireWriter(); _w.putU64(_nvTakenId)");
         writeln!(out, "            let _req = _w.bytes");

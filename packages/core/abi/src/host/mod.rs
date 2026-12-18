@@ -86,6 +86,14 @@ nativeview_abi_macros::abi_consts! {
     /// Built-in host service ID for window geometry, keyboard/safe-area insets, and frame requests.
     #[nativeview_abi(hex)]
     pub const NV_SERVICE_WINDOW: u32 = 0x0002;
+    /// Reserved host-router method ID (`0`) used by generated clients to verify `(service_id,
+    /// schema_hash, service_name)` against registered runtime services before invoking methods.
+    ///
+    /// Request payload: 8-byte little-endian `u64` client `schema_hash` followed by UTF-8
+    /// `service_name` bytes. Returns `NV_HOST_OK` on match, `NV_HOST_UNSUPPORTED` when the
+    /// service is not registered in `DirectHostRegistry`, or `NV_HOST_SCHEMA_MISMATCH` (`-9`)
+    /// with a UTF-8 diagnostic message written into `out_buf` naming the service and both hashes.
+    pub const NV_HOST_METHOD_VERIFY_SCHEMA: u32 = 0;
     /// `NV_SERVICE_WINDOW` push event carrying an 8-byte little-endian `KeyboardInsets` payload
     /// (`height: f32`, `animation_duration_ms: u16`, `flags: u16`).
     pub const NV_EVENT_WINDOW_KEYBOARD_INSETS: u32 = 1;
@@ -259,6 +267,8 @@ pub enum NvHostStatus {
     IoError = -7,
     /// Unclassified internal host error (`-8`).
     InternalError = -8,
+    /// Client/runtime service-ID or schema-hash mismatch (`-9`; locked to `NvModStatus::SchemaMismatch`).
+    SchemaMismatch = -9,
 }
 
 impl NvHostStatus {
@@ -286,6 +296,7 @@ impl fmt::Display for NvHostStatus {
             Self::Cancelled => "cancelled",
             Self::IoError => "io_error",
             Self::InternalError => "internal_error",
+            Self::SchemaMismatch => "schema_mismatch",
         };
         f.write_str(label)
     }

@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/linking",
   "version": "0.1.0",
-  "description": "NativeView Linking browser/WASM Direct-FFI (0x0013) TypeScript bindings backed by @nativeview/host.",
+  "description": "NativeView Linking browser/WASM Direct-FFI TypeScript bindings backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",

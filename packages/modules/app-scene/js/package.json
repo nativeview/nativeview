@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/app-scene",
   "version": "0.1.0",
-  "description": "NativeView App Scene (0x001A) browser host: generated host-implementer types (AppSceneProvider, CreateAppSceneHost) and the checked createAppSceneHost realization, backed by @nativeview/host.",
+  "description": "NativeView App Scene browser host: generated host-implementer types (AppSceneProvider, CreateAppSceneHost) and the checked createAppSceneHost realization, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",

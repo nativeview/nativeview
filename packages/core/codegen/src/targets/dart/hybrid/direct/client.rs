@@ -479,6 +479,11 @@ fn emit_dart_client_method(
         out,
         "    if (_t == null) throw DirectException(ModStatus.nullHandle.code, '{client} has no transport');"
     );
+    writeln!(
+        out,
+        "    _t.verifySchema({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, '{}');",
+        model.module.name
+    );
     if consumed_param.is_some() {
         writeln!(out, "    final _w = WireWriter(); _w.putU64(_nvTakenId);");
         writeln!(out, "    final _req = _w.toBytes();");

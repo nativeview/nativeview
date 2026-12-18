@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DirectError,
+  Key64,
   ModStatus,
   RuntimeRouterTransport,
   WireCodecError,
@@ -278,4 +279,42 @@ test('RuntimeRouterTransport replays retained events to late subscribers and rej
   );
   ac1.abort();
   ac2.abort();
+});
+
+test('RuntimeRouterTransport verifySchema caches OK and throws SchemaMismatch with diagnostic message', () => {
+  let verifyCalls = 0;
+  const diag = "schema mismatch for service 'Storage': client=0x1, runtime=0x2";
+  const tx = new RuntimeRouterTransport({
+    invokeHostService(_owner, serviceId, methodId, request) {
+      if (methodId === 0) {
+        verifyCalls += 1;
+        assert.ok(request.length >= 8);
+        if (serviceId === 0x1000_0001) {
+          return { status: HOST_OK, payload: new Uint8Array(0) };
+        }
+        return { status: ModStatus.SchemaMismatch, payload: new TextEncoder().encode(diag) };
+      }
+      return { status: HOST_OK, payload: new Uint8Array(0) };
+    },
+    cancelHostRequest: () => 0,
+    setHostEventCallback: () => 0,
+  });
+
+  // OK result is cached so repeat verifySchema calls make zero extra bridge hops.
+  const hash = new Key64(0x1122_3344, 0x5566_7788);
+  tx.verifySchema(0x1000_0001, hash, 'Storage');
+  tx.verifySchema(0x1000_0001, hash, 'Storage');
+  assert.equal(verifyCalls, 1);
+
+  // SchemaMismatch fails loudly with the runtime diagnostic message.
+  assert.throws(
+    () => tx.verifySchema(0x0018, hash, 'Storage'),
+    (err: unknown) =>
+      err instanceof DirectError &&
+      err.code === ModStatus.SchemaMismatch &&
+      err.message.includes('Storage') &&
+      err.message.includes('0x1') &&
+      err.message.includes('0x2'),
+  );
+  tx.dispose();
 });

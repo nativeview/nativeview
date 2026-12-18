@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/storage",
   "version": "0.1.0",
-  "description": "NativeView Storage (0x0018, impl = rust) TypeScript bindings: StorageClient (.fromWasm and .fromTransport) and StorageBatch backed by @nativeview/host.",
+  "description": "NativeView Storage (impl = rust) TypeScript bindings: StorageClient (.fromWasm and .fromTransport) and StorageBatch backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "./dist/js/index.js",

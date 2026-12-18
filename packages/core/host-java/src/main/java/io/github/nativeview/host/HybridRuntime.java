@@ -1,5 +1,6 @@
 package io.github.nativeview.host;
 
+import io.github.nativeview.host.generated.NvAbi;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -34,8 +35,17 @@ public final class HybridRuntime {
 
     /** Status of {@code NvHostCallbacks::invoke} / {@code channel_publish} (Rust {@code NvHostStatus}). */
     public enum HostStatus {
-        OK(0), PENDING(1), BUFFER_TOO_SMALL(-1), UNSUPPORTED(-2), PERMISSION_DENIED(-3), INVALID_ARG(-4),
-        NOT_FOUND(-5), CANCELLED(-6), IO_ERROR(-7), INTERNAL_ERROR(-8);
+        OK(NvAbi.HOST_OK),
+        PENDING(NvAbi.HOST_PENDING),
+        BUFFER_TOO_SMALL(NvAbi.HOST_BUFFER_TOO_SMALL),
+        UNSUPPORTED(NvAbi.HOST_UNSUPPORTED),
+        PERMISSION_DENIED(NvAbi.HOST_PERMISSION_DENIED),
+        INVALID_ARG(NvAbi.HOST_INVALID_ARG),
+        NOT_FOUND(NvAbi.HOST_NOT_FOUND),
+        CANCELLED(NvAbi.HOST_CANCELLED),
+        IO_ERROR(NvAbi.HOST_IO_ERROR),
+        INTERNAL_ERROR(NvAbi.HOST_INTERNAL_ERROR),
+        SCHEMA_MISMATCH(NvAbi.HOST_SCHEMA_MISMATCH);
 
         public final int code;
 

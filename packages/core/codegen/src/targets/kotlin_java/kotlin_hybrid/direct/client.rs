@@ -429,6 +429,11 @@ fn emit_kotlin_client_method(
         out,
         "        val _nvTx = transport ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, \"{pascal}Client has no active transport\")"
     );
+        writeln!(
+            out,
+            "        _nvTx.verifySchema({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.SCHEMA_HASH, \"{}\")",
+            model.module.name
+        );
     if consumed_param.is_some() {
         writeln!(out, "        val _nvW = WireCodec.Writer(); _nvW.putU64(_nvTakenId)");
         writeln!(out, "        val _nvReqBytes = _nvW.toByteArray()");

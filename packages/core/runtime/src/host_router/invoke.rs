@@ -7,6 +7,7 @@ use std::sync::Arc;
 use nativeview_abi::{
     DirectHostRegistry, DirectWireBridgeRegistry, HostRequestId, HostServiceId, InterfaceId,
     NvBufferSlice, NvHostInvokeCompleteFn, NvHostStatus, SurfaceToken,
+    NV_HOST_METHOD_VERIFY_SCHEMA, NV_HYBRID_INTERFACE_ID_BASE, NV_SERVICE_WINDOW,
 };
 use nativeview_host_services::InvokeResult;
 
@@ -14,7 +15,10 @@ use super::caller_slots::{
     cancel_entry_unlocked, deliver_completion, CallerEntry, CommitOutcome, DirectBridgeCancel,
     DirectFinish, EntryState, HostCallerGuard, HostCallerSlots, HostCompletionTarget, SyncOutBuf,
 };
-use super::events::{direct_bridge_on_done, mod_status_to_host_status, write_reply_to_out_buf};
+use super::events::{
+    direct_bridge_on_done, mod_status_to_host_status, write_error_to_out_buf,
+    write_reply_to_out_buf,
+};
 use super::{AcquiredBackend, HostRouterShared};
 
 unsafe fn deliver_commit_outcome(
@@ -111,7 +115,62 @@ pub(super) unsafe fn invoke_from_host(
         ctx: complete_ctx,
     });
 
-    // 1. Try installed `RuntimeHostRouter` backend (`Callbacks` or `Provider`).
+    // 1. Schema verification (`method_id == NV_HOST_METHOD_VERIFY_SCHEMA (0)`).
+    //    Payload: 8-byte LE `client_schema_hash` followed by optional UTF-8 `service_name`.
+    //    Runs against `DirectHostRegistry` first so schema/service-ID drift fails loudly with
+    //    `NV_HOST_SCHEMA_MISMATCH (-9)` + diagnostic message naming the service and both hashes.
+    if method_id == NV_HOST_METHOD_VERIFY_SCHEMA {
+        if req_bytes.len() < 8 {
+            if !out_len.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            return NvHostStatus::InvalidArg.as_i32();
+        }
+        let client_schema_hash = u64::from_le_bytes(req_bytes[..8].try_into().unwrap_or([0; 8]));
+        let Ok(service_name) = std::str::from_utf8(&req_bytes[8..]) else {
+            if !out_len.is_null() {
+                // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                unsafe { *out_len = 0 };
+            }
+            return NvHostStatus::InvalidArg.as_i32();
+        };
+        let iface = InterfaceId(service_id.raw());
+        return match DirectHostRegistry::global().verify_schema(
+            iface,
+            client_schema_hash,
+            service_name,
+        ) {
+            Ok(true) => {
+                if !out_len.is_null() {
+                    // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                    unsafe { *out_len = 0 };
+                }
+                NvHostStatus::Ok.as_i32()
+            }
+            Ok(false) => {
+                if !out_len.is_null() {
+                    // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+                    unsafe { *out_len = 0 };
+                }
+                NvHostStatus::Unsupported.as_i32()
+            }
+            Err(msg) => {
+                // SAFETY: `out_buf`, `out_cap`, `out_len` validated by caller contract.
+                unsafe {
+                    write_error_to_out_buf(
+                        NvHostStatus::SchemaMismatch,
+                        &msg,
+                        out_buf,
+                        out_cap,
+                        out_len,
+                    )
+                }
+            }
+        };
+    }
+
+    // 2. Try installed `RuntimeHostRouter` backend (`Callbacks` or `Provider`).
     let backend_rc = match shared.acquire_backend() {
         AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
         AcquiredBackend::Callbacks(slot_guard) => {
@@ -217,17 +276,55 @@ pub(super) unsafe fn invoke_from_host(
         return backend_rc;
     }
 
-    // 2. Fallback to Direct-FFI wire bridge when registered in `DirectHostRegistry`.
-    if method_id == 0 {
-        return NvHostStatus::InvalidArg.as_i32();
-    }
+    // 3. Fallback to Direct-FFI wire bridge when registered in `DirectHostRegistry`.
     let iface = InterfaceId(service_id.raw());
     let Some((ops, schema_hash, keep_alive)) =
         DirectHostRegistry::global().acquire_by_interface_id(iface)
     else {
+        if iface.0 > NV_SERVICE_WINDOW
+            && iface.0 < NV_HYBRID_INTERFACE_ID_BASE
+            && !DirectHostRegistry::global().is_empty()
+        {
+            let registered = DirectHostRegistry::global()
+                .registered_services_snapshot()
+                .into_iter()
+                .map(|(id, hash)| format!("0x{:08X} (schema_hash=0x{hash:016X})", id.0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let msg = format!(
+                "service-ID/schema mismatch: client invoked retired manual service_id=0x{:08X} (expected XXH64 ID >= 0x{NV_HYBRID_INTERFACE_ID_BASE:08X}); registered runtime services: [{registered}]; rebuild the module crate to regenerate stale bindings",
+                iface.0
+            );
+            // SAFETY: `out_buf`, `out_cap`, `out_len` validated by caller contract.
+            return unsafe {
+                write_error_to_out_buf(
+                    NvHostStatus::SchemaMismatch,
+                    &msg,
+                    out_buf,
+                    out_cap,
+                    out_len,
+                )
+            };
+        }
         return NvHostStatus::Unsupported.as_i32();
     };
     if DirectWireBridgeRegistry::global().get(iface, schema_hash).is_none() {
+        if let Some(bridge_hash) = DirectWireBridgeRegistry::global().registered_hash_for(iface) {
+            let msg = format!(
+                "schema mismatch for service_id=0x{:08X}: host ops schema_hash=0x{schema_hash:016X}, wire bridge schema_hash=0x{bridge_hash:016X}",
+                iface.0
+            );
+            // SAFETY: `out_buf`, `out_cap`, `out_len` validated by caller contract.
+            return unsafe {
+                write_error_to_out_buf(
+                    NvHostStatus::SchemaMismatch,
+                    &msg,
+                    out_buf,
+                    out_cap,
+                    out_len,
+                )
+            };
+        }
         return NvHostStatus::Unsupported.as_i32();
     }
     let router_token = shared.router_token();

@@ -11,7 +11,7 @@ public enum HybridStatus: Int32, Sendable {
 public enum HostStatus: Int32, Sendable {
     case ok = 0, pending = 1
     case bufferTooSmall = -1, unsupported = -2, permissionDenied = -3, invalidArg = -4
-    case notFound = -5, cancelled = -6, ioError = -7, internalError = -8
+    case notFound = -5, cancelled = -6, ioError = -7, internalError = -8, schemaMismatch = -9
 }
 
 extension HybridStatus {

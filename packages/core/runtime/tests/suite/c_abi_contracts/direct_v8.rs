@@ -5,8 +5,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_abi::{
-    DirectOpsHeader, HostServiceId, InterfaceId, NvModStatus, NvRuntimeConfig, NvRuntimeStatus,
-    NvSurfaceToken, SurfaceId, NV_DIRECT_ABI_VERSION,
+    DirectOpsHeader, HostServiceId, InterfaceId, NvBufferSlice, NvHostStatus, NvModStatus,
+    NvRuntimeConfig, NvRuntimeStatus, NvSurfaceToken, SurfaceId, NV_DIRECT_ABI_VERSION,
+    NV_HOST_METHOD_VERIFY_SCHEMA,
 };
 
 use super::get_api;
@@ -180,4 +181,140 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
 
     // SAFETY: Destroy once on owner thread.
     unsafe { (api.destroy)(h) };
+}
+
+#[test]
+fn invoke_host_service_reports_schema_mismatch_with_service_name_and_hashes() {
+    let api = get_api();
+    let cfg = NvRuntimeConfig {
+        surface_id: 23,
+        width: 320.0,
+        height: 240.0,
+        scale_factor: 1.0,
+        flags: 0,
+        _reserved: 0,
+    };
+    let h = unsafe { (api.create)(&cfg) };
+    assert!(!h.is_null());
+
+    let svc_name = "SchemaDriftProbe";
+    let canonical_id =
+        InterfaceId(nativeview_abi::hybrid_module_interface_id(svc_name).0);
+    let runtime_hash = 0x1122_3344_5566_7788u64;
+    let stale_hash = 0xAABB_CCDD_EEFF_0011u64;
+    let ops_size = std::mem::size_of::<DummyDirectOps>();
+    let ops = Box::into_raw(Box::new(DummyDirectOps {
+        header: DirectOpsHeader {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: ops_size as u32,
+            interface_id: canonical_id,
+            reserved: 0,
+            schema_hash: runtime_hash,
+        },
+        host_ctx: std::ptr::null_mut(),
+        drop_fn: dummy_drop,
+    }));
+
+    let mut verify_req = Vec::new();
+    verify_req.extend_from_slice(&runtime_hash.to_le_bytes());
+    verify_req.extend_from_slice(svc_name.as_bytes());
+
+    let mut stale_req = Vec::new();
+    stale_req.extend_from_slice(&stale_hash.to_le_bytes());
+    stale_req.extend_from_slice(svc_name.as_bytes());
+
+    unsafe {
+        assert_eq!(
+            (api.register_host_ops)(canonical_id, runtime_hash, ops.cast(), ops_size),
+            NvModStatus::Ok.as_i32()
+        );
+
+        let mut out_buf = [0u8; 512];
+        let mut out_len = 0usize;
+
+        // 1. Matching `(service_id, schema_hash, service_name)` -> NV_HOST_OK.
+        let rc_ok = (api.invoke_host_service)(
+            h,
+            1,
+            HostServiceId(canonical_id.0),
+            NV_HOST_METHOD_VERIFY_SCHEMA,
+            NvBufferSlice::from_slice(&verify_req),
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(rc_ok, NvHostStatus::Ok.as_i32());
+
+        // 2. Schema-hash mismatch -> NV_HOST_SCHEMA_MISMATCH (-9) naming service + both hashes.
+        out_len = 0;
+        let rc_hash = (api.invoke_host_service)(
+            h,
+            1,
+            HostServiceId(canonical_id.0),
+            NV_HOST_METHOD_VERIFY_SCHEMA,
+            NvBufferSlice::from_slice(&stale_req),
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(rc_hash, NvHostStatus::SchemaMismatch.as_i32());
+        let msg = std::str::from_utf8(&out_buf[..out_len]).expect("UTF-8 diagnostic");
+        assert!(msg.contains(svc_name), "missing service name: {msg}");
+        assert!(msg.contains("0xAABBCCDDEEFF0011"), "missing client hash: {msg}");
+        assert!(msg.contains("0x1122334455667788"), "missing runtime hash: {msg}");
+
+        // 3. Stale manual service ID (0x0018) on normal method (method_id = 1) -> NV_HOST_SCHEMA_MISMATCH (-9), NOT Unsupported (-2).
+        out_len = 0;
+        let rc_legacy = (api.invoke_host_service)(
+            h,
+            1,
+            HostServiceId(0x0018),
+            1,
+            NvBufferSlice::EMPTY,
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(rc_legacy, NvHostStatus::SchemaMismatch.as_i32());
+        let legacy_msg = std::str::from_utf8(&out_buf[..out_len]).expect("UTF-8 diagnostic");
+        assert!(legacy_msg.contains("0x00000018"), "missing retired ID: {legacy_msg}");
+        assert!(
+            legacy_msg.contains("0x1122334455667788"),
+            "missing registered runtime hash: {legacy_msg}"
+        );
+
+        // 4. Genuinely absent valid XXH64 service ID -> NV_HOST_UNSUPPORTED (-2).
+        let absent_id = nativeview_abi::hybrid_module_interface_id("UnloadedOptionalService");
+        out_len = 0;
+        let rc_absent = (api.invoke_host_service)(
+            h,
+            1,
+            HostServiceId(absent_id.0),
+            1,
+            NvBufferSlice::EMPTY,
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+            &mut out_len,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(rc_absent, NvHostStatus::Unsupported.as_i32());
+
+        assert_eq!(
+            (api.unregister_host_ops)(canonical_id, runtime_hash, ops.cast()),
+            1
+        );
+        drop(Box::from_raw(ops));
+        (api.destroy)(h);
+    }
 }

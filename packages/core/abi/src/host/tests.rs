@@ -24,6 +24,7 @@ fn host_status_roundtrips_all_discriminants() {
         NvHostStatus::Cancelled,
         NvHostStatus::IoError,
         NvHostStatus::InternalError,
+        NvHostStatus::SchemaMismatch,
     ] {
         assert_eq!(NvHostStatus::from_i32(status.as_i32()), status);
     }

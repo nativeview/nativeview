@@ -433,6 +433,81 @@ impl DirectHostRegistry {
         None
     }
 
+    /// Returns `true` when no Direct-FFI host ops tables are currently registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    /// Returns a diagnostic snapshot of all registered `(interface_id, schema_hash)` entries.
+    #[must_use]
+    pub fn registered_services_snapshot(&self) -> Vec<(InterfaceId, u64)> {
+        self.entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|e| (e.interface_id, e.schema_hash))
+            .collect()
+    }
+
+    /// Verifies `(interface_id, expected_schema_hash, service_name)` against registered services.
+    ///
+    /// Returns `Ok(true)` on exact match, `Ok(false)` when absent with no drift detected, or
+    /// `Err(msg)` naming the service and both hashes/IDs on schema-hash or service-ID drift.
+    pub fn verify_schema(
+        &self,
+        interface_id: InterfaceId,
+        expected_schema_hash: u64,
+        service_name: &str,
+    ) -> Result<bool, String> {
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        let label = if service_name.is_empty() { "<unnamed>" } else { service_name };
+
+        if let Some(entry) = guard.iter().find(|e| e.interface_id == interface_id) {
+            if entry.schema_hash == expected_schema_hash {
+                return Ok(true);
+            }
+            return Err(format!(
+                "schema mismatch for service '{label}' (service_id=0x{:08X}): client schema_hash=0x{expected_schema_hash:016X}, runtime schema_hash=0x{:016X}; rebuild the module crate to regenerate bindings",
+                interface_id.0, entry.schema_hash
+            ));
+        }
+
+        if !service_name.is_empty() {
+            let canonical_id =
+                InterfaceId(nativeview_hash::hybrid_interface_id_raw("module", service_name));
+            if canonical_id != interface_id {
+                if let Some(entry) = guard.iter().find(|e| e.interface_id == canonical_id) {
+                    return Err(format!(
+                        "service-ID/schema mismatch for service '{label}': client (service_id=0x{:08X}, schema_hash=0x{expected_schema_hash:016X}), runtime (service_id=0x{:08X}, schema_hash=0x{:016X}); rebuild the module crate to regenerate stale bindings",
+                        interface_id.0, entry.interface_id.0, entry.schema_hash
+                    ));
+                }
+                return Err(format!(
+                    "service-ID mismatch for service '{label}': client sent service_id=0x{:08X} (schema_hash=0x{expected_schema_hash:016X}), expected canonical XXH64 service_id=0x{:08X}; rebuild the module crate to regenerate stale bindings",
+                    interface_id.0, canonical_id.0
+                ));
+            }
+        }
+
+        if interface_id.0 > crate::host::NV_SERVICE_WINDOW
+            && interface_id.0 < nativeview_hash::NV_HYBRID_INTERFACE_ID_BASE
+            && !guard.is_empty()
+        {
+            let registered = guard
+                .iter()
+                .map(|e| format!("0x{:08X} (schema_hash=0x{:016X})", e.interface_id.0, e.schema_hash))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "service-ID mismatch for service '{label}': client uses retired manual service_id=0x{:08X} (client schema_hash=0x{expected_schema_hash:016X}); registered runtime services: [{registered}]; rebuild the module crate to regenerate stale bindings",
+                interface_id.0
+            ));
+        }
+
+        Ok(false)
+    }
+
     /// Resolves a typed [`HostOpsLease<T>`] keeping the ops table and `host_ctx` valid for the
     /// lifetime of the returned lease.
     #[must_use]

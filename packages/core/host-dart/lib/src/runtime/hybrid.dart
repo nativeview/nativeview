@@ -39,7 +39,8 @@ enum HostStatus {
   notFound(-5),
   cancelled(-6),
   ioError(-7),
-  internalError(-8);
+  internalError(-8),
+  schemaMismatch(-9);
 
   const HostStatus(this.code);
   final int code;

@@ -80,8 +80,10 @@ private final class _RouterEventHubRegistry: Sendable {
     }
 }
 
-private let _nvHostBufferTooSmall: Int32 = -1
-private let _nvHostPending: Int32 = 1
+private let _nvHostOk: Int32 = NV_HOST_OK.rawValue
+private let _nvHostPending: Int32 = NV_HOST_PENDING.rawValue
+private let _nvHostBufferTooSmall: Int32 = NV_HOST_BUFFER_TOO_SMALL.rawValue
+private let _nvHostSchemaMismatch: Int32 = NV_HOST_SCHEMA_MISMATCH.rawValue
 private let _nvMaxBufferRetries = 3
 private let _nvStackScratchCap = 4096
 
@@ -171,6 +173,7 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
 
     private let cond = NSCondition()
     private var evState = EventState()
+    private let verifiedSchemas = NvLockedState<[UInt32: UInt64]>([:])
 
     public init(
         api: UnsafePointer<NvRuntimeApi>,
@@ -296,9 +299,44 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         throw DirectError.status(ModStatus.internalError.rawValue)
     }
 
+    public func verifySchema(serviceId: UInt32, schemaHash: UInt64, serviceName: String) throws {
+        let alreadyOk = verifiedSchemas.withLock { $0[serviceId] == schemaHash }
+        if alreadyOk { return }
+        var req = [UInt8]()
+        req.reserveCapacity(8 + serviceName.utf8.count)
+        var le = schemaHash.littleEndian
+        withUnsafeBytes(of: &le) { req.append(contentsOf: $0) }
+        req.append(contentsOf: serviceName.utf8)
+        var outLen: Int = 0
+        var diag: String? = nil
+        let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 1024) { outPtr in
+            let status: Int32 = req.withUnsafeBufferPointer { reqPtr in
+                let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
+                return api.pointee.invoke_host_service(
+                    handle, ownerTag, serviceId, UInt32(NV_HOST_METHOD_VERIFY_SCHEMA), reqSlice,
+                    outPtr.baseAddress, outPtr.count, &outLen, nil, nil, nil
+                )
+            }
+            if status == _nvHostSchemaMismatch && outLen > 0 {
+                diag = String(decoding: outPtr.prefix(outLen), as: UTF8.self)
+            }
+            return status
+        }
+        if rc == _nvHostSchemaMismatch {
+            if let msg = diag {
+                throw DirectError.remote(msg)
+            }
+            throw DirectError.status(ModStatus.schemaMismatch.rawValue)
+        }
+        if rc == _nvHostOk {
+            verifiedSchemas.withLock { $0[serviceId] = schemaHash }
+        }
+    }
+
     public func invokeSync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) throws -> [UInt8] {
         var outLen: Int = 0
         var reply: [UInt8]? = nil
+        var diag: String? = nil
         let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
             let status: Int32 = request.withUnsafeBufferPointer { reqPtr in
                 let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
@@ -307,8 +345,10 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
                     outPtr.baseAddress, outPtr.count, &outLen, nil, nil, nil
                 )
             }
-            if status == 0 {
+            if status == _nvHostOk {
                 reply = outLen == 0 ? [] : Array(outPtr.prefix(outLen))
+            } else if status == _nvHostSchemaMismatch && outLen > 0 {
+                diag = String(decoding: outPtr.prefix(outLen), as: UTF8.self)
             }
             return status
         }
@@ -317,6 +357,9 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         }
         if rc == _nvHostBufferTooSmall {
             return try retryBufferTooSmall(serviceId: serviceId, methodId: methodId, request: request, initialNeed: outLen)
+        }
+        if rc == _nvHostSchemaMismatch, let msg = diag {
+            throw DirectError.remote(msg)
         }
         throw DirectError.status(_mapHostError(rc))
     }

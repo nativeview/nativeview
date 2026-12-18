@@ -2,6 +2,7 @@
  * Byte-level service transport and `AsyncIterable` event channel shared by generated TypeScript
  * caller clients across browsers, Node, WASM hosts, and runtime routers.
  */
+import type { Key64 } from '../codec/key64.ts';
 import type { DirectCallOptions } from './direct_wasm.ts';
 
 export interface NvRawHostEvent {
@@ -12,6 +13,7 @@ export interface NvRawHostEvent {
 }
 
 export interface NvServiceTransport {
+  verifySchema?(serviceId: number, schemaHash: Key64, serviceName: string): void;
   invokeSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array;
   invokeAsync(
     serviceId: number,

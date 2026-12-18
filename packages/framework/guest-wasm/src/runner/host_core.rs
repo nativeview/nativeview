@@ -400,6 +400,7 @@ pub(crate) fn handle_service_window(
         NvHostStatus::NotFound => NvModStatus::NotFound.as_i32(),
         NvHostStatus::Cancelled => NvModStatus::Cancelled.as_i32(),
         NvHostStatus::IoError => NvModStatus::IoError.as_i32(),
+        NvHostStatus::SchemaMismatch => NvModStatus::SchemaMismatch.as_i32(),
         _ => NvModStatus::InternalError.as_i32(),
     };
     let written = out_len.min(out_buf.len());

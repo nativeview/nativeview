@@ -3,6 +3,8 @@ library;
 
 import 'dart:typed_data';
 
+import '../codec/key64.dart';
+
 /// Cooperative cancellation token passed to [NvServiceTransport.invokeAsync].
 final class NvCancelToken {
   bool _cancelled = false;
@@ -64,6 +66,21 @@ abstract interface class NvServiceTransport {
 
   /// Returns a [Stream] of raw push events emitted for [serviceId].
   Stream<NvRawHostEvent> events(int serviceId);
+}
+
+/// Optional interface implemented by runtime router transports that verify client schema hashes.
+abstract interface class NvSchemaVerifyingTransport {
+  void verifySchema(int serviceId, Key64 schemaHash, String serviceName);
+}
+
+/// Default schema verification dispatch on any [NvServiceTransport] (no-op for mock transports).
+extension NvServiceTransportSchemaExt on NvServiceTransport {
+  void verifySchema(int serviceId, Key64 schemaHash, String serviceName) {
+    final self = this;
+    if (self is NvSchemaVerifyingTransport) {
+      self.verifySchema(serviceId, schemaHash, serviceName);
+    }
+  }
 }
 
 /// Isolate-wide registry of in-process module providers and the default [NvServiceTransport] used

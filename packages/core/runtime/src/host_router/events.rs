@@ -333,6 +333,42 @@ pub(super) fn write_reply_to_out_buf(
     NvHostStatus::Ok.as_i32()
 }
 
+/// Writes a UTF-8 diagnostic message into `(out_buf, out_cap, out_len)` (truncated cleanly on a
+/// UTF-8 character boundary if `out_cap < msg.len()`), records it in the thread-local runtime
+/// `last_error`, and returns `status.as_i32()`.
+pub(super) unsafe fn write_error_to_out_buf(
+    status: NvHostStatus,
+    msg: &str,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    crate::c_api::set_last_error(msg);
+    let bytes = msg.as_bytes();
+    let copy_len = if out_buf.is_null() || out_cap == 0 {
+        0
+    } else if bytes.len() <= out_cap {
+        bytes.len()
+    } else {
+        let mut end = out_cap;
+        while end > 0 && !msg.is_char_boundary(end) {
+            end -= 1;
+        }
+        end
+    };
+    if !out_len.is_null() {
+        // SAFETY: Caller supplied a writable aligned `out_len` pointer.
+        unsafe { *out_len = copy_len };
+    }
+    if copy_len > 0 {
+        // SAFETY: `out_buf` is non-null with capacity `out_cap >= copy_len`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, copy_len);
+        }
+    }
+    status.as_i32()
+}
+
 /// Maps a Direct-FFI [`NvModStatus`] discriminant into the canonical [`NvHostStatus`].
 #[inline]
 pub(super) fn mod_status_to_host_status(raw: i32) -> NvHostStatus {
@@ -340,10 +376,10 @@ pub(super) fn mod_status_to_host_status(raw: i32) -> NvHostStatus {
         NvModStatus::Ok | NvModStatus::OkNone => NvHostStatus::Ok,
         NvModStatus::Unsupported => NvHostStatus::Unsupported,
         NvModStatus::PermissionDenied => NvHostStatus::PermissionDenied,
-        NvModStatus::InvalidArg
-        | NvModStatus::Codec
-        | NvModStatus::SchemaMismatch
-        | NvModStatus::NullHandle => NvHostStatus::InvalidArg,
+        NvModStatus::InvalidArg | NvModStatus::Codec | NvModStatus::NullHandle => {
+            NvHostStatus::InvalidArg
+        }
+        NvModStatus::SchemaMismatch => NvHostStatus::SchemaMismatch,
         NvModStatus::NotFound => NvHostStatus::NotFound,
         NvModStatus::Cancelled => NvHostStatus::Cancelled,
         NvModStatus::IoError => NvHostStatus::IoError,

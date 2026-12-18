@@ -404,6 +404,18 @@ fn emit_cpp_client_method(
         writeln!(out, "      return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_NULL_HANDLE, \"{client} has no transport\"));");
     }
     writeln!(out, "    }}");
+    writeln!(
+        out,
+        "    if (auto _v = transport_->verify_schema(kServiceId, kSchemaHash, \"{}\"); !_v) {{",
+        model.module.name
+    );
+    if cm.is_async {
+        writeln!(out, "      if (on_done) on_done(nv::host::Unexpected<DirectError>(_v.error()));");
+        writeln!(out, "      return {{}};");
+    } else {
+        writeln!(out, "      return nv::host::Unexpected<DirectError>(_v.error());");
+    }
+    writeln!(out, "    }}");
 
     if consumed_param.is_some() {
         writeln!(out, "    WireWriter _w; _w.put_u64(*_nv_taken_id);");

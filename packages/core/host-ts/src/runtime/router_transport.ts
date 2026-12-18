@@ -3,15 +3,23 @@
  * `cancel_host_request`, `set_host_event_callback`) for Node/Electron/WASM embedders.
  */
 import { EMPTY_BYTES } from '../codec/wire.ts';
+import type { Key64 } from '../codec/key64.ts';
+import {
+  NV_DIRECT_EVENT_FLAG_RETAINED,
+  NV_HOST_METHOD_VERIFY_SCHEMA,
+  NV_HOST_STATUS,
+} from '../generated/nv_abi.generated.ts';
 import { DirectError, ModStatus } from './direct_hybrid.ts';
 import type { DirectCallOptions } from './direct_wasm.ts';
 import { NvEventChannel, type NvRawHostEvent, type NvServiceTransport } from './service_transport.ts';
 
-const NV_HOST_OK = 0;
-const NV_HOST_PENDING = 1;
-const NV_HOST_BUFFER_TOO_SMALL = -1;
-const NV_DIRECT_EVENT_FLAG_RETAINED = 1;
+const NV_HOST_OK = NV_HOST_STATUS.OK;
+const NV_HOST_PENDING = NV_HOST_STATUS.PENDING;
+const NV_HOST_BUFFER_TOO_SMALL = NV_HOST_STATUS.BUFFER_TOO_SMALL;
+const NV_HOST_SCHEMA_MISMATCH = NV_HOST_STATUS.SCHEMA_MISMATCH;
 const MAX_BUFFER_RETRIES = 3;
+const _utf8Encoder = new TextEncoder();
+const _utf8Decoder = new TextDecoder();
 
 export interface NvRouterInvokeResult {
   readonly status: number;
@@ -67,6 +75,7 @@ export class RuntimeRouterTransport implements NvServiceTransport {
   private readonly channels = new Map<number, Set<NvEventChannel<NvRawHostEvent>>>();
   private readonly retained = new Map<number, Map<number, NvRawHostEvent>>();
   private readonly pendingRejects = new Set<(err: DirectError) => void>();
+  private readonly verifiedSchemas = new Map<number, string>();
   private eventInstalled = false;
   private closed = false;
 
@@ -98,6 +107,35 @@ export class RuntimeRouterTransport implements NvServiceTransport {
     throw new DirectError(ModStatus.InternalError, 'invokeHostService exceeded buffer resize retries');
   }
 
+  verifySchema(serviceId: number, schemaHash: Key64, serviceName: string): void {
+    if (this.closed) return;
+    const hashKey = schemaHash.toString();
+    if (this.verifiedSchemas.get(serviceId) === hashKey) return;
+    const nameBytes = _utf8Encoder.encode(serviceName);
+    const req = new Uint8Array(8 + nameBytes.length);
+    const dv = new DataView(req.buffer);
+    dv.setUint32(0, schemaHash.lo, true);
+    dv.setUint32(4, schemaHash.hi, true);
+    req.set(nameBytes, 8);
+    const res = this.bridge.invokeHostService(
+      this.ownerTag,
+      serviceId,
+      NV_HOST_METHOD_VERIFY_SCHEMA,
+      req,
+      1024,
+    );
+    if (res.status === NV_HOST_SCHEMA_MISMATCH) {
+      const msg =
+        res.payload && res.payload.length > 0
+          ? _utf8Decoder.decode(res.payload)
+          : `service schema mismatch: ${res.status}`;
+      throw new DirectError(ModStatus.SchemaMismatch, msg);
+    }
+    if (res.status === NV_HOST_OK) {
+      this.verifiedSchemas.set(serviceId, hashKey);
+    }
+  }
+
   invokeSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array {
     if (this.closed) {
       throw new DirectError(ModStatus.Cancelled, 'transport closed');
@@ -108,6 +146,9 @@ export class RuntimeRouterTransport implements NvServiceTransport {
     }
     if (res.status === NV_HOST_BUFFER_TOO_SMALL) {
       return this.retryBufferTooSmall(serviceId, methodId, request, res.needed ?? 0);
+    }
+    if (res.status === NV_HOST_SCHEMA_MISMATCH && res.payload && res.payload.length > 0) {
+      throw new DirectError(ModStatus.SchemaMismatch, _utf8Decoder.decode(res.payload));
     }
     throw new DirectError(mapHostError(res.status), `invokeHostService failed: ${res.status}`);
   }

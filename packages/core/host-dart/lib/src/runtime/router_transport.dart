@@ -3,9 +3,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
+import '../codec/key64.dart';
 import '../ffi/native_heap.dart';
 import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
@@ -29,7 +31,7 @@ int _allocDartOwnerTag() {
 /// Maps a non-OK `NvHostStatus` to a `ModStatus` error code, preventing `NV_HOST_BUFFER_TOO_SMALL (-1)`
 /// from colliding with `NV_MOD_ERR_MESSAGE (-1)`.
 int _mapHostStatus(int rc) {
-  if (rc == HostStatus.bufferTooSmall.code || rc >= 0) {
+  if (rc == NvHostStatus.bufferTooSmall.code || rc >= 0) {
     return ModStatus.internalError.code;
   }
   return rc;
@@ -49,7 +51,7 @@ final class _PendingCall {
 /// are copied into owned native memory synchronously before `NativeCallable.listener` posts to
 /// the Dart isolate, eliminating cross-thread UAF. Keeps reusable 4 KiB native scratch buffers for
 /// zero `calloc`/`free` syscalls per steady-state call.
-final class NvRuntimeRouterTransport implements NvServiceTransport {
+final class NvRuntimeRouterTransport implements NvServiceTransport, NvSchemaVerifyingTransport {
   NvRuntimeRouterTransport(this._api, this._handle, {int? ownerTag})
       : ownerTag = ownerTag ?? _allocDartOwnerTag() {
     _completeCallable = ffi.NativeCallable<NvHostInvokeCompleteNative>.listener(_onComplete)
@@ -82,6 +84,7 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
   final Map<int, List<StreamController<NvRawHostEvent>>> _eventStreams =
       <int, List<StreamController<NvRawHostEvent>>>{};
   final Map<int, Map<int, NvRawHostEvent>> _retained = <int, Map<int, NvRawHostEvent>>{};
+  final Map<int, Key64> _verifiedSchemas = <int, Key64>{};
   int _nextCtxId = 1;
   bool _eventCallbackInstalled = false;
   bool _closed = false;
@@ -160,6 +163,42 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
   }
 
   @override
+  void verifySchema(int serviceId, Key64 schemaHash, String serviceName) {
+    if (_closed) return;
+    if (_verifiedSchemas[serviceId] == schemaHash) return;
+    final nameBytes = utf8.encode(serviceName);
+    final req = Uint8List(8 + nameBytes.length);
+    final bd = ByteData.sublistView(req);
+    bd.setUint32(0, schemaHash.lo, Endian.little);
+    bd.setUint32(4, schemaHash.hi, Endian.little);
+    req.setAll(8, nameBytes);
+    final useScratch = req.length <= _scratchCap;
+    final reqPtr = useScratch ? _reqScratch : NativeHeap.zeroed<ffi.Uint8>(req.length);
+    try {
+      reqPtr.asTypedList(req.length).setAll(0, req);
+      final reqSlice = ffi.Struct.create<NvBufferSlice>()
+        ..ptr = reqPtr
+        ..len = req.length;
+      final rc = _api.invokeHostService(
+        _handle, ownerTag, serviceId, nvHostMethodVerifySchema, reqSlice,
+        _outScratch, _scratchCap, _outLenScratch, ffi.nullptr, ffi.nullptr, ffi.nullptr,
+      );
+      if (rc == NvHostStatus.schemaMismatch.code) {
+        final len = _outLenScratch.value;
+        final msg = len > 0
+            ? utf8.decode(_outScratch.asTypedList(len), allowMalformed: true)
+            : 'service schema mismatch: $rc';
+        throw DirectException(ModStatus.schemaMismatch.code, msg);
+      }
+      if (rc == NvHostStatus.ok.code) {
+        _verifiedSchemas[serviceId] = schemaHash;
+      }
+    } finally {
+      if (!useScratch) NativeHeap.free(reqPtr);
+    }
+  }
+
+  @override
   Uint8List invokeSync(int serviceId, int methodId, Uint8List request) {
     if (_closed) {
       throw DirectException(ModStatus.cancelled.code, 'transport closed');
@@ -179,12 +218,19 @@ final class NvRuntimeRouterTransport implements NvServiceTransport {
         _handle, ownerTag, serviceId, methodId, reqSlice,
         _outScratch, _scratchCap, _outLenScratch, ffi.nullptr, ffi.nullptr, ffi.nullptr,
       );
-      if (rc == HostStatus.ok.code) {
+      if (rc == NvHostStatus.ok.code) {
         final len = _outLenScratch.value;
         return len == 0 ? Uint8List(0) : Uint8List.fromList(_outScratch.asTypedList(len));
       }
-      if (rc == HostStatus.bufferTooSmall.code) {
+      if (rc == NvHostStatus.bufferTooSmall.code) {
         return _retryBufferTooSmall(serviceId, methodId, reqSlice);
+      }
+      if (rc == NvHostStatus.schemaMismatch.code) {
+        final len = _outLenScratch.value;
+        final msg = len > 0
+            ? utf8.decode(_outScratch.asTypedList(len), allowMalformed: true)
+            : 'invokeHostService failed: $rc';
+        throw DirectException(ModStatus.schemaMismatch.code, msg);
       }
       throw DirectException(_mapHostStatus(rc), 'invokeHostService failed: $rc');
     } finally {

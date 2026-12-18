@@ -1,7 +1,10 @@
 package io.github.nativeview.host;
 
+import io.github.nativeview.host.generated.NvAbi;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -20,6 +23,7 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
     private final long ownerTag;
     private final HostEventHub eventHub;
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final ConcurrentHashMap<Integer, Long> verifiedSchemas = new ConcurrentHashMap<>();
 
     public JniNvTransport(long runtimeHandle) {
         this(runtimeHandle, allocOwnerTag());
@@ -48,6 +52,46 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
         return rc;
     }
 
+    private static byte[] encodeVerifySchemaRequest(long schemaHash, String serviceName) {
+        final byte[] nameBytes = serviceName != null ? serviceName.getBytes(StandardCharsets.UTF_8) : EMPTY;
+        final byte[] req = new byte[8 + nameBytes.length];
+        for (int i = 0; i < 8; i++) {
+            req[i] = (byte) ((schemaHash >>> (i * 8)) & 0xFFL);
+        }
+        System.arraycopy(nameBytes, 0, req, 8, nameBytes.length);
+        return req;
+    }
+
+    private static DirectException hostError(int rc, byte[] diagBytes, String fallbackPrefix) {
+        if (rc == HybridRuntime.HostStatus.SCHEMA_MISMATCH.code && diagBytes != null && diagBytes.length > 0) {
+            return new DirectException(
+                    WireCodec.ModStatus.SCHEMA_MISMATCH.code,
+                    new String(diagBytes, StandardCharsets.UTF_8));
+        }
+        return new DirectException(mapHostError(rc), fallbackPrefix + rc);
+    }
+
+    @Override
+    public void verifySchema(int serviceId, long schemaHash, String serviceName) {
+        if (closed.get()) return;
+        final Long cached = verifiedSchemas.get(serviceId);
+        if (cached != null && cached.longValue() == schemaHash) return;
+        final byte[][] outReply = new byte[1][];
+        final int rc = NativeRuntime.invokeHostService(
+                runtimeHandle,
+                ownerTag,
+                serviceId,
+                NvAbi.HOST_METHOD_VERIFY_SCHEMA,
+                encodeVerifySchemaRequest(schemaHash, serviceName),
+                outReply);
+        if (rc == HybridRuntime.HostStatus.SCHEMA_MISMATCH.code) {
+            throw hostError(rc, outReply[0], "service schema mismatch: status=");
+        }
+        if (rc == HybridRuntime.HostStatus.OK.code) {
+            verifiedSchemas.put(serviceId, schemaHash);
+        }
+    }
+
     @Override
     public byte[] invokeSync(int serviceId, int methodId, byte[] request) {
         if (closed.get()) {
@@ -59,7 +103,7 @@ public final class JniNvTransport implements NvTransport, AutoCloseable {
         if (rc == HybridRuntime.HostStatus.OK.code) {
             return outReply[0] != null ? outReply[0] : EMPTY;
         }
-        throw new DirectException(mapHostError(rc), "invokeHostService failed: status=" + rc);
+        throw hostError(rc, outReply[0], "invokeHostService failed: status=");
     }
 
     /**

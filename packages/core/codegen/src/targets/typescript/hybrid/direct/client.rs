@@ -438,6 +438,11 @@ fn emit_ts_client_method(
     // 3. Transport branch
     writeln!(out, "    const _t = this._transport;");
     writeln!(out, "    if (!_t) throw new _nv.DirectError(_nv.ModStatus.NullHandle, '{client} has no transport');");
+    writeln!(
+        out,
+        "    _t.verifySchema?.({client}.SERVICE_ID, {client}.SCHEMA_HASH, '{}');",
+        model.module.name
+    );
     if consumed_param.is_some() {
         writeln!(out, "    const _w = new _nv.WireWriter(); _w.putU64(_nvTakenId);");
         writeln!(out, "    const _req = _w.toBytes();");

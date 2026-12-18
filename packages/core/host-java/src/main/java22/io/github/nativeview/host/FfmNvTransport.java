@@ -1,5 +1,6 @@
 package io.github.nativeview.host;
 
+import io.github.nativeview.host.generated.NvAbi;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -11,6 +12,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -179,6 +181,7 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     private final long ownerTag;
     private final ThreadLocal<ThreadScratch> tls = ThreadLocal.withInitial(ThreadScratch::new);
     private final ConcurrentHashMap<Long, Completion> pending = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, Long> verifiedSchemas = new ConcurrentHashMap<>();
     private final AtomicLong nextCtxId = new AtomicLong(1L);
     private final HostEventHub eventHub;
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -222,6 +225,48 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
     }
 
     @Override
+    public void verifySchema(int serviceId, long schemaHash, String serviceName) {
+        if (closed.get()) return;
+        final Long cached = verifiedSchemas.get(serviceId);
+        if (cached != null && cached.longValue() == schemaHash) return;
+        final byte[] nameBytes = serviceName != null ? serviceName.getBytes(StandardCharsets.UTF_8) : EMPTY;
+        final byte[] req = new byte[8 + nameBytes.length];
+        for (int i = 0; i < 8; i++) {
+            req[i] = (byte) ((schemaHash >>> (i * 8)) & 0xFFL);
+        }
+        System.arraycopy(nameBytes, 0, req, 8, nameBytes.length);
+        final ThreadScratch sc = tls.get();
+        final int rc;
+        if (req.length <= SCRATCH_CAP) {
+            writeSlice(sc.reqSlice, sc.reqBuf, req);
+            rc = callInvoke(
+                    serviceId, NvAbi.HOST_METHOD_VERIFY_SCHEMA, sc.reqSlice, sc.outBuf, SCRATCH_CAP, sc.outLen,
+                    MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
+        } else {
+            try (Arena tmp = Arena.ofConfined()) {
+                final MemorySegment bigReq = tmp.allocate(req.length);
+                MemorySegment.copy(req, 0, bigReq, ValueLayout.JAVA_BYTE, 0, req.length);
+                final MemorySegment slice = tmp.allocate(NV_BUFFER_SLICE);
+                slice.set(ValueLayout.ADDRESS, 0L, bigReq);
+                setSizeT(slice, SLICE_LEN_OFFSET, req.length);
+                rc = callInvoke(
+                        serviceId, NvAbi.HOST_METHOD_VERIFY_SCHEMA, slice, sc.outBuf, SCRATCH_CAP, sc.outLen,
+                        MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
+            }
+        }
+        if (rc == HybridRuntime.HostStatus.SCHEMA_MISMATCH.code) {
+            final byte[] diag = copyOut(sc.outBuf, getSizeT(sc.outLen));
+            final String msg = diag.length > 0
+                    ? new String(diag, StandardCharsets.UTF_8)
+                    : "service schema mismatch: status=" + rc;
+            throw new DirectException(WireCodec.ModStatus.SCHEMA_MISMATCH.code, msg);
+        }
+        if (rc == HybridRuntime.HostStatus.OK.code) {
+            verifiedSchemas.put(serviceId, schemaHash);
+        }
+    }
+
+    @Override
     public byte[] invokeSync(int serviceId, int methodId, byte[] request) {
         if (closed.get()) {
             throw new DirectException(WireCodec.ModStatus.CANCELLED.code, "transport closed");
@@ -251,6 +296,13 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         }
         if (rc == HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code) {
             return retryBufferTooSmall(sc, serviceId, methodId, reqSlice);
+        }
+        if (rc == HybridRuntime.HostStatus.SCHEMA_MISMATCH.code) {
+            final byte[] diag = copyOut(sc.outBuf, getSizeT(sc.outLen));
+            final String msg = diag.length > 0
+                    ? new String(diag, StandardCharsets.UTF_8)
+                    : "invoke_host_service failed: status=" + rc;
+            throw new DirectException(WireCodec.ModStatus.SCHEMA_MISMATCH.code, msg);
         }
         throw new DirectException(mapHostError(rc), "invoke_host_service failed: status=" + rc);
     }

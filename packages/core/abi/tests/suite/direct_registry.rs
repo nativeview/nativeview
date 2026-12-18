@@ -376,3 +376,85 @@ fn owned_host_ops_dispatches_surface_teardown_with_ops_host_ctx_when_distinct_fr
     drop(owned);
     assert!(dropped.load(Ordering::Acquire));
 }
+
+#[test]
+fn verify_schema_detects_hash_drift_and_service_id_drift() {
+    #[repr(C)]
+    struct DummyOps {
+        header: DirectOpsHeader,
+        host_ctx: *mut c_void,
+    }
+    let reg = DirectHostRegistry::new();
+    let canonical_id = InterfaceId(nativeview_hash::hybrid_interface_id_raw("module", "Storage"));
+    let runtime_hash = 0x0B1F_E0EB_92EC_1C9Fu64;
+    let stale_hash = 0xDEAD_BEEF_0000_0001u64;
+    let ops = DummyOps {
+        header: DirectOpsHeader {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: size_of::<DummyOps>() as u32,
+            interface_id: canonical_id,
+            reserved: 0,
+            schema_hash: runtime_hash,
+        },
+        host_ctx: core::ptr::null_mut(),
+    };
+    assert_eq!(
+        unsafe {
+            reg.register(
+                canonical_id,
+                runtime_hash,
+                (&raw const ops).cast(),
+                size_of::<DummyOps>(),
+            )
+        },
+        NvModStatus::Ok
+    );
+
+    // 1. Exact match -> Ok(true).
+    assert_eq!(
+        reg.verify_schema(canonical_id, runtime_hash, "Storage"),
+        Ok(true)
+    );
+
+    // 2. Same service ID, stale schema hash -> Err naming service + both hashes.
+    let err = reg
+        .verify_schema(canonical_id, stale_hash, "Storage")
+        .expect_err("schema hash mismatch must fail loudly");
+    assert!(err.contains("Storage"), "missing service name: {err}");
+    assert!(
+        err.contains(&format!("0x{stale_hash:016X}")),
+        "missing client hash: {err}"
+    );
+    assert!(
+        err.contains(&format!("0x{runtime_hash:016X}")),
+        "missing runtime hash: {err}"
+    );
+
+    // 3. Stale manual service ID (0x0018) with service name "Storage" -> Err naming both IDs + hashes.
+    let err = reg
+        .verify_schema(InterfaceId(0x0018), stale_hash, "Storage")
+        .expect_err("stale manual service ID must fail loudly");
+    assert!(err.contains("Storage"), "missing service name: {err}");
+    assert!(err.contains("0x00000018"), "missing client ID: {err}");
+    assert!(
+        err.contains(&format!("0x{:08X}", canonical_id.0)),
+        "missing runtime ID: {err}"
+    );
+    assert!(
+        err.contains(&format!("0x{stale_hash:016X}")),
+        "missing client hash: {err}"
+    );
+    assert!(
+        err.contains(&format!("0x{runtime_hash:016X}")),
+        "missing runtime hash: {err}"
+    );
+
+    // 4. Unloaded optional module with valid canonical XXH64 ID -> Ok(false) (Unsupported, not mismatch).
+    let other_id = InterfaceId(nativeview_hash::hybrid_interface_id_raw("module", "Clipboard"));
+    assert_eq!(
+        reg.verify_schema(other_id, 0x1234_5678, "Clipboard"),
+        Ok(false)
+    );
+
+    assert!(reg.unregister(canonical_id, runtime_hash, (&raw const ops).cast()));
+}

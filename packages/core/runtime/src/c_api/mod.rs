@@ -45,7 +45,7 @@ thread_local! {
     static LAST_RUNTIME_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-fn set_last_error(msg: impl Into<String>) {
+pub(crate) fn set_last_error(msg: impl Into<String>) {
     let s = msg.into();
     let _ = LAST_RUNTIME_ERROR.try_with(|cell| {
         if let Ok(mut slot) = cell.try_borrow_mut() {

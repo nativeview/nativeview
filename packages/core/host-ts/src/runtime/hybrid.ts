@@ -1,6 +1,7 @@
 /** Hybrid FFI prelude shared by every generated TypeScript / WASM hybrid client. */
 import { BIN_VALUE_MAX_DEPTH, BinCodecError, BinReader, BinTag, BinWriter } from '../codec/bin.ts';
 import { Key64 } from '../codec/key64.ts';
+import { NV_HOST_STATUS } from '../generated/nv_abi.generated.ts';
 
 /** Status of a fallible hybrid FFI trampoline (Rust `NvHybridStatus`, `#[repr(i32)]`). */
 export const HybridStatus = { Ok: 0, Err: 1, InvalidArg: 2, SchemaMismatch: 3, NullHandle: 4 } as const;
@@ -8,16 +9,17 @@ export type HybridStatus = (typeof HybridStatus)[keyof typeof HybridStatus];
 
 /** Status of `NvHostCallbacks::invoke` / `channel_publish` (Rust `NvHostStatus`, `#[repr(i32)]`). */
 export const HostStatus = {
-  Ok: 0,
-  Pending: 1,
-  BufferTooSmall: -1,
-  Unsupported: -2,
-  PermissionDenied: -3,
-  InvalidArg: -4,
-  NotFound: -5,
-  Cancelled: -6,
-  IoError: -7,
-  InternalError: -8,
+  Ok: NV_HOST_STATUS.OK,
+  Pending: NV_HOST_STATUS.PENDING,
+  BufferTooSmall: NV_HOST_STATUS.BUFFER_TOO_SMALL,
+  Unsupported: NV_HOST_STATUS.UNSUPPORTED,
+  PermissionDenied: NV_HOST_STATUS.PERMISSION_DENIED,
+  InvalidArg: NV_HOST_STATUS.INVALID_ARG,
+  NotFound: NV_HOST_STATUS.NOT_FOUND,
+  Cancelled: NV_HOST_STATUS.CANCELLED,
+  IoError: NV_HOST_STATUS.IO_ERROR,
+  InternalError: NV_HOST_STATUS.INTERNAL_ERROR,
+  SchemaMismatch: NV_HOST_STATUS.SCHEMA_MISMATCH,
 } as const;
 export type HostStatus = (typeof HostStatus)[keyof typeof HostStatus];
 

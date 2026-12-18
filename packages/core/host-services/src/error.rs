@@ -31,6 +31,8 @@ pub enum ServiceError {
     IoError(String),
     /// Internal host or bridge failure.
     InternalError(String),
+    /// Client/runtime service-ID or schema-hash mismatch.
+    SchemaMismatch(String),
     /// Binary wire payload was corrupt, truncated, or invalid UTF-8.
     Codec(String),
 }
@@ -84,6 +86,7 @@ impl_host_status_mapping! {
         InvalidArg => Self::InvalidArg("invalid argument".into()); Self::InvalidArg(_),
         IoError => Self::IoError("host I/O error".into()); Self::IoError(_),
         InternalError => Self::InternalError("host internal error".into()); Self::InternalError(_),
+        SchemaMismatch => Self::SchemaMismatch("service schema mismatch".into()); Self::SchemaMismatch(_),
     }
     extra_to_status: {
         Self::Codec(_) => InvalidArg,
@@ -162,10 +165,10 @@ impl_mod_status_mapping! {
         InvalidArg => Self::InvalidArg("invalid argument".into()); Self::InvalidArg(_),
         IoError => Self::IoError("host I/O error".into()); Self::IoError(_),
         InternalError => Self::InternalError("host internal error".into()); Self::InternalError(_),
+        SchemaMismatch => Self::SchemaMismatch("module schema mismatch".into()); Self::SchemaMismatch(_),
         Codec => Self::Codec("binary codec error".into()); Self::Codec(_),
     }
     extra_from_status: {
-        NvModStatus::SchemaMismatch => Self::InternalError("module schema mismatch".into()),
         NvModStatus::NullHandle => Self::InvalidArg("null module handle".into()),
         NvModStatus::ErrMessage => Self::InternalError("host module error".into()),
         NvModStatus::Ok | NvModStatus::OkNone => {
@@ -206,6 +209,9 @@ macro_rules! impl_transport_error_mapping {
                                 "host output buffer too small (required {required} bytes)"
                             ))
                         }
+                    }
+                    ServiceError::SchemaMismatch(_) => {
+                        Self::Status(NvHostStatus::SchemaMismatch.as_i32())
                     }
                     ServiceError::Pending { .. } => Self::Status(NvHostStatus::Pending.as_i32()),
                 }
@@ -264,6 +270,7 @@ impl fmt::Display for ServiceError {
             Self::Cancelled => f.write_str("operation cancelled"),
             Self::IoError(msg) => write!(f, "I/O error: {msg}"),
             Self::InternalError(msg) => write!(f, "internal host error: {msg}"),
+            Self::SchemaMismatch(msg) => write!(f, "schema mismatch: {msg}"),
             Self::Codec(msg) => write!(f, "binary codec error: {msg}"),
         }
     }
@@ -287,6 +294,7 @@ mod tests {
             NvHostStatus::Cancelled,
             NvHostStatus::IoError,
             NvHostStatus::InternalError,
+            NvHostStatus::SchemaMismatch,
         ] {
             assert_eq!(ServiceError::from_status(status).to_status(), status);
         }
@@ -352,7 +360,7 @@ mod tests {
         ));
         assert!(matches!(
             ServiceError::from(NvModStatus::SchemaMismatch),
-            ServiceError::InternalError(_)
+            ServiceError::SchemaMismatch(_)
         ));
         assert!(matches!(
             ServiceError::from(NvModStatus::Ok),

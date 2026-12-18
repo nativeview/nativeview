@@ -31,6 +31,13 @@ public protocol NvServiceTransport: Sendable {
 
     /// Returns an `AsyncStream` yielding raw push events emitted for `serviceId`.
     func events(serviceId: UInt32) -> AsyncStream<NvRawHostEvent>
+
+    /// Verifies that the runtime's registered service matches `(serviceId, schemaHash, serviceName)`.
+    func verifySchema(serviceId: UInt32, schemaHash: UInt64, serviceName: String) throws
+}
+
+public extension NvServiceTransport {
+    func verifySchema(serviceId: UInt32, schemaHash: UInt64, serviceName: String) throws {}
 }
 
 /// Process-wide registry of in-process module providers and the default runtime transport used by
