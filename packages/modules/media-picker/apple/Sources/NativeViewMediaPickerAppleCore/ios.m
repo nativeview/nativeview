@@ -1,5 +1,12 @@
 #import "internal.h"
 
+#ifdef NV_MEDIA_PICKER_APPLE_RUST_BUILD
+/* Keep Objective-C runtime class names distinct in Cargo-compiled builds (`[INV:os-module-single-source]`). */
+#define NvIosModalPickerDelegate NvIosRustModalPickerDelegate
+#define NvIosCameraCaptureDelegate NvIosRustCameraCaptureDelegate
+#define NvIosEmbeddedSession NvIosRustEmbeddedSession
+#endif
+
 #if TARGET_OS_IOS
 #import <PhotosUI/PhotosUI.h>
 #import <UIKit/UIKit.h>

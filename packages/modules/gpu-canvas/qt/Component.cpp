@@ -32,11 +32,7 @@ using nv::hybrid::GpuSurfacePixelFormat;
 }  // namespace
 
 GpuBackingMask qt_supported_backings() noexcept {
-#if defined(__APPLE__)
-  return GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
-#else
-  return GpuBackingMask::Cpu;
-#endif
+  return nv::gpu_canvas::cpu_mappable_backing_mask();
 }
 
 QtGpuSurfacePaintComponent::QtGpuSurfacePaintComponent(FrameStore* store)

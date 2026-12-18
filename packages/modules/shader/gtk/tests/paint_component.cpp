@@ -272,7 +272,7 @@ std::vector<uint8_t> make_single_float_uniform(std::string_view name, float valu
 
 void test_live_gtk_opengl_custom_glsl_if_available() {
   using namespace nv::shader_cxx;
-#if !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__unix__)  // X11/Wayland desktops (macOS and Windows do not define `__unix__`)
   if (std::getenv("DISPLAY") == nullptr && std::getenv("WAYLAND_DISPLAY") == nullptr) return;
 #endif
   if (!gtk_init_check()) return;

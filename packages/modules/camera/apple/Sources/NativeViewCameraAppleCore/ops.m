@@ -5,10 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef NV_CAMERA_APPLE_RUST_BUILD
-#define NvCameraAppleCoreObj NvCameraAppleRustCoreObj
-#endif
-
 enum { kNvCamMaxCancelTombstones = 256u };
 
 @interface NvCameraAppleCoreObj : NSObject {

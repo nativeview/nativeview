@@ -106,11 +106,9 @@ void destroy_idle_payload(gpointer data) {
 
 GpuBackingMask gtk_supported_backings() noexcept {
 #if GTK_CHECK_VERSION(4, 14, 0) && defined(__linux__)
-  return GpuBackingMask::DmaBuf | GpuBackingMask::Cpu;
-#elif defined(__APPLE__)
-  return GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
+  return GpuBackingMask::DmaBuf | nv::gpu_canvas::cpu_mappable_backing_mask();
 #else
-  return GpuBackingMask::Cpu;
+  return nv::gpu_canvas::cpu_mappable_backing_mask();
 #endif
 }
 

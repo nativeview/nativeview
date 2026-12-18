@@ -18,6 +18,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef NV_WEB_AUTH_APPLE_RUST_BUILD
+/* Keep Objective-C runtime class names distinct in Cargo-compiled builds (`[INV:os-module-single-source]`). */
+#define NvWebAuthSessionState NvWebAuthRustSessionState
+#define NvWebAuthAppleState NvWebAuthAppleRustState
+#endif
+
 #define NV_APPLE_MAX_CALLBACK_THREADS 16u
 
 #if !TARGET_OS_WATCH && !TARGET_OS_TV

@@ -222,16 +222,21 @@ fn main() {
             .into(),
         ),
         (
-            "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_internal.h".into(),
-            "#ifdef NV_PRIV_APPLE_RUST_BUILD\n#define NvPrivHelper NvPrivRustHelper\n#endif\n".into(),
-        ),
-        (
             "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_unused.h".into(),
             "#ifdef NV_PRIV_APPLE_RUST_BUILD\n#define NvUnimportedHelper NvUnimportedRustHelper\n#endif\n".into(),
         ),
         (
             "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_apple_core.m".into(),
-            "#import \"nv_priv_internal.h\"\n@interface NvPrivHelper : NSObject\n@end\n@interface NvUnimportedHelper : NSObject\n@end\n".into(),
+            "#import \"nv_priv_internal.h\"\n@interface NvPrivHelper : NSObject\n@end\n@interface NvUnimportedHelper : NSObject\n@end\n@interface NvNestedHelper : NSObject\n@end\n".into(),
+        ),
+        // Renames reached through a private header the imported one includes count too.
+        (
+            "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_internal.h".into(),
+            "#include \"nv_priv_syms.h\"\n#ifdef NV_PRIV_APPLE_RUST_BUILD\n#define NvPrivHelper NvPrivRustHelper\n#endif\n".into(),
+        ),
+        (
+            "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_syms.h".into(),
+            "#ifdef NV_PRIV_APPLE_RUST_BUILD\n#define NvNestedHelper NvNestedRustHelper\n#endif\n".into(),
         ),
     ];
     let v_priv = check_os_module_single_source_files(&priv_hdr_files);

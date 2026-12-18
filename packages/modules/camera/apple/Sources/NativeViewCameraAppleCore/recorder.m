@@ -10,10 +10,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifdef NV_CAMERA_APPLE_RUST_BUILD
-#define NvCameraAppleRecorderObj NvCameraAppleRustRecorderObj
-#endif
-
 static const int64_t kNvDefaultFrameStepNs = 33333333LL; /* 30 fps fallback when paused after 1 frame */
 static const int64_t kNvProgressThrottleNs = 250000000LL; /* 250 ms progress emit cadence */
 static const uint64_t kNvSizeCheckIntervalFrames = 15u;

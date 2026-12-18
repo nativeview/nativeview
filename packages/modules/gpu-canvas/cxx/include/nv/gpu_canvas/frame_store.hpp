@@ -70,6 +70,17 @@ enum class GpuBackingMask : uint32_t {
 #endif
 }
 
+/// Backings `OwnedFrame::map_cpu_readonly` can read on this OS: CPU frames everywhere, plus
+/// IOSurface (locked read-only) on Apple. Toolkit leaves that upload through CPU memory accept
+/// exactly these, so they never branch on the OS themselves.
+[[nodiscard]] constexpr GpuBackingMask cpu_mappable_backing_mask() noexcept {
+#if defined(__APPLE__)
+  return GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
+#else
+  return GpuBackingMask::Cpu;
+#endif
+}
+
 /// Construction options controlling which backing kinds a `FrameStore` advertises and accepts.
 struct FrameStoreOptions {
   GpuBackingMask supported_backings = default_os_backing_mask();

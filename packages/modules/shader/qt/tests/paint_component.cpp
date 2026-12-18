@@ -255,7 +255,7 @@ void test_qt_live_opengl_custom_glsl_if_available(int& argc, char** argv) {
   // Skip creating QGuiApplication on headless CI without a display server unless explicitly requested.
   const char* qpa = std::getenv("QT_QPA_PLATFORM");
   if (qpa != nullptr && std::string_view(qpa) == "offscreen") return;
-#if !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__unix__)  // X11/Wayland desktops (macOS and Windows do not define `__unix__`)
   if (std::getenv("DISPLAY") == nullptr && std::getenv("WAYLAND_DISPLAY") == nullptr) return;
 #endif
   QGuiApplication app(argc, argv);

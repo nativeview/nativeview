@@ -49,10 +49,6 @@ NvHybridCameraDimensions nv_camera_apple_match_live_photo_dims(
 
 #if NV_CAMERA_APPLE_HAS_AVCAPTURE
 
-#ifdef NV_CAMERA_APPLE_RUST_BUILD
-#define NvCameraApplePhotoOp NvCameraAppleRustPhotoOp
-#endif
-
 NV_CAMERA_APPLE_AVCAPTURE_API
 @interface NvCameraApplePhotoOp : NSObject <AVCapturePhotoCaptureDelegate> {
  @public

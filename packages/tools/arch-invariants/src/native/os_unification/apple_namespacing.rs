@@ -176,6 +176,33 @@ fn extract_objc_interface_defs(src: &str) -> Vec<(String, usize)> {
     defs
 }
 
+/// Private headers directly inside `core_prefix` that `m_src` imports by quoted name, followed
+/// transitively (`a.m` -> `"internal.h"` -> `"internal_rust_syms.h"`).
+fn imported_private_headers<'a>(
+    files: &BTreeMap<&'a str, String>,
+    core_prefix: &str,
+    m_src: &str,
+) -> BTreeSet<&'a str> {
+    let private: Vec<(&'a str, &str, &str)> = files
+        .iter()
+        .filter_map(|(&rel, src)| {
+            let name = rel.strip_prefix(core_prefix)?;
+            (name.ends_with(".h") && !name.contains('/')).then_some((rel, name, src.as_str()))
+        })
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![m_src];
+    while let Some(src) = pending.pop() {
+        for &(rel, name, h_src) in &private {
+            if !seen.contains(rel) && src.contains(&format!("\"{name}\"")) {
+                seen.insert(rel);
+                pending.push(h_src);
+            }
+        }
+    }
+    seen
+}
+
 pub(super) fn check_apple_core_objc_class_namespacing(
     files: &BTreeMap<&str, String>,
     violations: &mut Vec<Violation>,
@@ -213,16 +240,12 @@ pub(super) fn check_apple_core_objc_class_namespacing(
         let core_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
         let core_prefix = format!("{core_dir}/");
         let include_prefix = format!("{core_dir}/include/");
+        let imported_private = imported_private_headers(files, &core_prefix, m_src);
         for (&h_rel, h_src) in files {
             if !h_rel.ends_with(".h") {
                 continue;
             }
-            let in_include = h_rel.starts_with(&include_prefix);
-            let in_core_dir = h_rel
-                .strip_prefix(&core_prefix)
-                .is_some_and(|r| !r.contains('/'));
-            let h_name = h_rel.rsplit('/').next().unwrap_or(h_rel);
-            if in_include || (in_core_dir && m_src.contains(&format!("\"{h_name}\""))) {
+            if h_rel.starts_with(&include_prefix) || imported_private.contains(h_rel) {
                 header_guarded
                     .extend(collect_guarded_defines(h_src, &rust_build_macros).into_keys());
             }
