@@ -141,7 +141,7 @@ void QtGpuSurfacePaintComponent::prepare_batch(const host::SceneReader& scene,
       const uint32_t nid = *owner_id;
       const uint32_t idx = host::node_index(nid);
       if (!scene.is_live(idx) || scene.node_id(idx) != nid) continue;
-      entries_[nid] = NodeEntry{
+      entries_[nid] = SurfaceNode{
           table.bits(r, NV_TABLE_GPU_SURFACE_SURFACE_ID).value_or(0u),
           table.bits(r, NV_TABLE_GPU_SURFACE_FRAME_REV).value_or(0u),
       };
@@ -161,7 +161,7 @@ void QtGpuSurfacePaintComponent::prepare_batch(const host::SceneReader& scene,
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
       continue;
     }
-    const NodeEntry next{
+    const SurfaceNode next{
         table.bits(*row, NV_TABLE_GPU_SURFACE_SURFACE_ID).value_or(0u),
         table.bits(*row, NV_TABLE_GPU_SURFACE_FRAME_REV).value_or(0u),
     };
@@ -234,8 +234,7 @@ void QtGpuSurfacePaintComponent::invalidate_surface(uint32_t surface_id) {
 }
 
 uint32_t QtGpuSurfacePaintComponent::surface_id_for(uint32_t node_id) const noexcept {
-  const auto it = entries_.find(node_id);
-  return it != entries_.end() ? it->second.surface_id : 0u;
+  return surface_id_of(entries_, node_id);
 }
 
 std::unique_ptr<nv::qt::QtPaintComponent> make_gpu_surface_component(FrameStore* store) {

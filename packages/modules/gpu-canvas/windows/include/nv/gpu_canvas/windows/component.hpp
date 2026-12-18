@@ -4,6 +4,7 @@
 #pragma once
 
 #include <nv/gpu_canvas/frame_store.hpp>
+#include <nv/gpu_canvas/surface_nodes.hpp>
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <nv/windows/component.hpp>
 
@@ -61,11 +62,6 @@ class WinGpuSurfacePaintComponent final : public nv::win::WinPaintComponent {
   [[nodiscard]] size_t cached_bitmap_count() const noexcept;
 
  private:
-  struct NodeEntry {
-    uint32_t surface_id = 0u;
-    uint32_t frame_rev = 0u;
-  };
-
   struct ObserverBridge {
     std::atomic<bool> alive{true};
     std::atomic<bool> has_dirty{false};
@@ -99,7 +95,7 @@ class WinGpuSurfacePaintComponent final : public nv::win::WinPaintComponent {
   nv::gpu_canvas::FrameStoreRef store_;
   std::shared_ptr<ObserverBridge> bridge_;
   uint64_t observer_id_ = 0u;
-  std::unordered_map<uint32_t, NodeEntry> entries_;
+  SurfaceNodes entries_;
 };
 
 /// Creates the `nv.gpu_surface` `WinPaintComponent` plugin.

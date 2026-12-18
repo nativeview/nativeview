@@ -4,6 +4,7 @@
 #pragma once
 
 #include <nv/gpu_canvas/frame_store.hpp>
+#include <nv/gpu_canvas/surface_nodes.hpp>
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <nv/qt/component.hpp>
 
@@ -52,11 +53,6 @@ class QtGpuSurfacePaintComponent final : public nv::qt::QtPaintComponent {
   [[nodiscard]] uint32_t surface_id_for(uint32_t node_id) const noexcept;
 
  private:
-  struct NodeEntry {
-    uint32_t surface_id = 0u;
-    uint32_t frame_rev = 0u;
-  };
-
   struct ObserverBridge {
     std::mutex mutex;
     bool alive = true;
@@ -74,7 +70,7 @@ class QtGpuSurfacePaintComponent final : public nv::qt::QtPaintComponent {
   QMetaObject::Connection app_destroyed_conn_;
   QMetaObject::Connection app_quit_conn_;
   uint64_t observer_id_ = 0u;
-  std::unordered_map<uint32_t, NodeEntry> entries_;
+  SurfaceNodes entries_;
 };
 
 /// Creates the `nv.gpu_surface` `QtPaintComponent` plugin.

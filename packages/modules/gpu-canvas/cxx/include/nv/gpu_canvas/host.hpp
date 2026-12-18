@@ -5,27 +5,13 @@
 
 #include <nv/gpu_canvas/GpuCanvasHybridSpec.generated.hpp>
 #include <nv/gpu_canvas/frame_store.hpp>
+#include <nv/gpu_canvas/wire_bridge.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
 namespace nv::gpu_canvas {
-
-/// Wire-safe `NvDirectWireBridgeFn` for `GpuSurface` (`0x0020`):
-/// - Rejects `PUBLISH_GPU_FRAME` across remote wire transport with `NV_MOD_UNSUPPORTED` so
-///   untrusted remote `uint64_t` pointers/handles are never dereferenced and `nv pair` falls back
-///   cleanly to `publish_cpu_frame`.
-/// - Strips local-process GPU handle capabilities from remote `CAPABILITIES` responses.
-/// - Delegates `PUBLISH_CPU_FRAME`, `REMOVE_SURFACE`, and cancellation to the generated wire bridge.
-int32_t wire_to_direct_gpu_surface_safe(const void* raw_ops,
-                                        NvSurfaceToken surface,
-                                        uint64_t request_id,
-                                        uint32_t method_id,
-                                        const uint8_t* req_ptr,
-                                        size_t req_len,
-                                        NvAsyncBytesDone on_done,
-                                        void* done_ctx) noexcept;
 
 /// Cross-platform Direct-FFI `GpuSurface` host delegating synchronously to a `FrameStore`.
 ///
