@@ -10,9 +10,9 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs/modules/notifications) · [API Reference](https://docs.rs/nativeview-notifications) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/notifications)
 
-Local and remote OS notifications for Native View Engine: scheduling, action buttons, inline
-replies, attachments, channels, badges, deep links, and remote push across iOS, macOS, Android,
-Web, Windows, and Linux.
+Local, live, and remote OS notifications for Native View Engine: scheduling, live progress and
+timer updates, action buttons, inline replies, attachments, channels, badges, deep links, and
+remote push across iOS, macOS, Android, Web, Windows, and Linux.
 
 Use this crate for local alerts, scheduled reminders, interactive notification actions, app
 badges, and push registrations. Pair it with `nativeview-router` for routing notification taps

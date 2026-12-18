@@ -78,13 +78,16 @@ assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(15, 23, 42));
   predicates and flat rule tables.
 - [`interaction`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=interaction) — Pseudo-state [`InteractionState`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=InteractionState) bitflags, [`CursorKind`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=CursorKind),
   `:focus-visible` modality rules, and zero-alloc cascade traversal.
+- [`filter`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=filter) — CSS `filter` / `backdrop-filter` lists, their spec color matrices, lowering to
+  blur / color-matrix / drop-shadow stages, and list interpolation.
 - [`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint) & [`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform) — Linear/radial gradients, premultiplied color interpolation, and
   2D affine transforms.
 - [`semantics`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=semantics) & [`a11y_action`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=a11y_action) — WAI-ARIA role/accname resolution, semantic queries, and
   platform-independent assistive-technology actions.
 - [`snapshots`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=snapshots) & [`layout_ext`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=layout_ext) — Compact layout/visual snapshots, CSS Grid types, and
-  `position: sticky` clamping math.
-- [`keyboard`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=keyboard) & [`client_hints`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=client_hints) — Cross-platform soft-keyboard insets and RFC 8941 SSR
+  `position: sticky` clamping math; [`reveal`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=reveal) — one-axis scroll-into-view deltas.
+- [`keyboard`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=keyboard) & [`client_hints`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=client_hints) — Cross-platform soft-keyboard insets, [`keyboard::KeyboardMode`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=keyboard%3A%3AKeyboardMode),
+  browser keyboard geometry, and RFC 8941 SSR
   `Sec-CH-*` Client Hints parsing.
 
 ## License

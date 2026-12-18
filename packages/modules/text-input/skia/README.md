@@ -10,7 +10,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-text-input-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/text-input/skia)
 
-Skia [`SkiaTableSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaTableSystem) + [`EditHandler`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=EditHandler) leaf adapter for `nv.text_input`
+Skia [`SkiaTableSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaTableSystem) + [`EditHandler`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=EditHandler) leaf adapter for `nv.text_input`
 ([`TextInputSkiaSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem)).
 
 <picture>
@@ -22,8 +22,7 @@ Skia [`SkiaTableSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativ
 Registering [`TextInputSkiaSystem::new`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem%3A%3Anew) onto a [`SkiaBackend`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=SkiaBackend)
 wires both direct-paint rendering (focus ring, selection highlights, placeholder, password
 bullet masking, multiline text, IME preedit underline, device-pixel-snapped caret) and
-interactive UAX #29 editing, BiDi caret navigation, clipboard copy/cut/paste, pointer
-multi-click/drag selection, IME composition, and AccessKit editing.
+interactive UAX #29 editing via [`nativeview_text_input::editing::TextInputEditController`](https://docs.rs/nativeview-text-input/latest/nativeview_text_input/?search=editing%3A%3ATextInputEditController).
 
 ## Quick Start
 
@@ -40,20 +39,6 @@ assert_eq!((text.as_str(), caret), ("hello world", 11));
 let (trimmed, caret) = delete_backward(&text, caret, None).expect("non-empty");
 assert_eq!((trimmed.as_str(), caret), ("hello worl", 10));
 ```
-
-## Feature Flags
-
-| Feature | Default | Description |
-| :--- | :---: | :--- |
-| `skia-metal` | No | Forwards Metal GPU support to `nativeview-backend-skia` (Apple targets) |
-| `skia-vulkan` | No | Forwards Vulkan GPU support to `nativeview-backend-skia` |
-| `skia-d3d` | No | Forwards Direct3D 12 GPU support to `nativeview-backend-skia` (Windows targets) |
-
-## Key Modules & Types
-
-- [`TextInputSkiaSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem) — `SkiaTableSystem` + `EditHandler` plugin with shared focus/IME state.
-- [`edit`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=edit) — Pure UAX #29 grapheme editing, paste sanitization, and W3C key classification.
-- [`geometry`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=geometry) — Inner-rect inset math, BiDi hit-testing, horizontal scrolling, selection rects, and caret snapping.
 
 ## License
 

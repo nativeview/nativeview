@@ -57,6 +57,7 @@ let mut session = WebAppSession::with_app(
 );
 
 session.render_initial().expect("render Frame 0");
+assert!(session.node_count() >= 2);
 assert!(session.render_html().contains("Hello Web Runtime"));
 ```
 
@@ -65,8 +66,8 @@ assert!(session.render_html().contains("Hello Web Runtime"));
 | Feature | Enables | Key Items |
 | :--- | :--- | :--- |
 | *(default)* | [`WebAppSession`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=WebAppSession), [`ReactiveWebApp`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=ReactiveWebApp), [`WebDirectState`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=WebDirectState), [`RafVsyncPacer`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=RafVsyncPacer), [`WakeScheduler`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=WakeScheduler) | `session`, `host`, `wake` (`wasm` on `wasm32`) |
-| `hydrate` | Positional SSR DOM hydration (`hydrate_reactive_app_with`) without pulling `ssr` or `base64` | `wasm::api` (`wasm32` only) |
-| `ssr` | Server/client SSR rendering (`SsrRenderResult`) and 0ms `WebSnapshotStore` snapshot persistence | `wasm::ssr`, `wasm::snapshot`, `session` |
+| `hydrate` | Positional SSR DOM hydration (`hydrate_reactive_app_with`) and 0ms `WebSnapshotStore` snapshot persistence without pulling `ssr` or `base64` | `wasm::api`, `wasm::snapshot` (`wasm32` only) |
+| `ssr` | Server/client SSR rendering (`SsrRenderResult`, `render_html`) | `wasm::ssr`, `session` |
 | `dev` | `nv dev` v2 binary hot-reload (`HotReloadAction`) and `NvWireFrame` thin-client pairing (`PairedWebSession`, `PairClientMachine`); enables `hydrate` + `ssr` | `pairing`, `session::hot_reload` |
 | `multi-window` | Secondary popup window coordination and `BroadcastChannel` sync (`WebMultiWindowHost`, `PopupWindowSpec`) | `multi_window` |
 | `wasm-bindgen-exports` | Opt-in `#[wasm_bindgen]` JavaScript exports for runnable browser shells (`SsrRenderResult`, `WebPopupController`) | `wasm` (`wasm32` only) |

@@ -43,6 +43,9 @@ nv doctor              # Verify local Rust, platform SDK, and toolchain setup
 | `nv sdk` | Inspect or install prebuilt NativeView C++/host SDK archives |
 | `nv codegen` | Generate 6-language Direct-FFI hybrid bindings (`hybrid`, `import-rn`, `export`) |
 | `nv docs` | Check, build, or live-preview a `nativeview-docs` documentation site |
+| `nv add <component...>` | Copy editable `recipe!`-styled UI component sources into `src/ui` |
+| `nv theme import <file.css>` | Import Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks |
+| `nv shader` | Validate and compile portable WGSL/WESL fragment shaders across 6 targets and `.nvshader` bundles |
 | `nv cache` | Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache |
 | `nv doctor` | Diagnose local toolchains and platform host prerequisites |
 

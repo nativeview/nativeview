@@ -20,7 +20,7 @@ through the Skia API — either onto an always-available CPU raster surface ([`C
 or hardware GPU swapchains (`skia-metal`, `skia-vulkan`, `skia-d3d`).
 
 Capability modules (`svg`, `canvas`, `image`, `motion`, 3P plugins) integrate at runtime via
-[`SkiaTableSystem`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=SkiaTableSystem) and [`CompositorFrameHook`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=CompositorFrameHook) with zero compile-time module dependencies.
+[`SkiaTableSystem`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=SkiaTableSystem) and [`CompositorFrameHook`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=CompositorFrameHook) with zero compile-time module dependencies.
 
 Most desktop apps pair this crate with `nativeview-backend-skia-desktop` or depend on the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
@@ -83,8 +83,8 @@ assert_eq!(pixels.get_rgb(20, 20), Some((56, 189, 248)));
 - [`retained`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=retained): Skia replay bridge over [`CompositorScene`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=CompositorScene) and property-tree sync stats.
 - [`table_system`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=table_system): Zero-dependency capability plugin seam ([`SkiaTableSystem`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=SkiaTableSystem),
   [`SkiaTableRegistry`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=SkiaTableRegistry), [`PluginCanvas`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=PluginCanvas), [`FramePaintLayers`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=FramePaintLayers)).
-- [`text`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=text): HarfBuzz/Unicode [`CosmicTextEngine`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=CosmicTextEngine), rich paragraph shaping, and [`EditHandler`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=EditHandler).
-- [`frame_hook`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=frame_hook): Per-frame animation override integration ([`CompositorFrameHook`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=CompositorFrameHook), [`CompositorFrameHookList`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=CompositorFrameHookList)).
+- [`text`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=text): HarfBuzz/Unicode [`CosmicTextEngine`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=CosmicTextEngine), rich paragraph shaping, and [`EditHandler`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=EditHandler).
+- [`frame_hook`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=frame_hook): Per-frame animation override integration ([`CompositorFrameHook`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=CompositorFrameHook), [`CompositorFrameHookList`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=CompositorFrameHookList)).
 - [`font`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=font): Embedded zero-dependency 5×7 ASCII bitmap fallback font.
 
 ## License

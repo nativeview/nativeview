@@ -54,10 +54,12 @@ assert_eq!(renderer.realized(nav).unwrap().tag, "nav");
 
 ## Key Types & Functions
 
-- [`register_web_html_systems`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=register_web_html_systems) — installs all 8 HTML5 & streaming plugins onto a [`WebTableRegistry`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=WebTableRegistry).
+- [`register_web_html_systems`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=register_web_html_systems) — installs all 9 HTML5, overlay & streaming plugins onto a [`WebTableRegistry`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=WebTableRegistry).
 - [`WebHtmlWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=WebHtmlWebSystem) — renders trusted [`WebHtml`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=WebHtml) fragments and wrapper tags.
 - [`HtmlSemanticsWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=HtmlSemanticsWebSystem) — maps semantic tags, `<dialog>`/`<details>` `open`, `[popover]`
   top-layer state, and emulated outside-press light dismiss.
+- [`PlainOverlayWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=PlainOverlayWebSystem) — routes close requests (`Escape`, Android back) to `Overlay` rows
+  on plain elements and to every overlay the browser does not watch (`CloseWatcher`).
 - [`HtmlFormWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=HtmlFormWebSystem) & [`HtmlFormControlWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=HtmlFormControlWebSystem) — `<form>` and submit-control attributes
   plus lazy `submit` delegation.
 - [`HtmlInvokerWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=HtmlInvokerWebSystem), [`HtmlTableCellWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=HtmlTableCellWebSystem), [`HtmlDataAttrsWebSystem`](https://docs.rs/nativeview-web-html-web/latest/nativeview_web_html_web/?search=HtmlDataAttrsWebSystem), and

@@ -1,10 +1,20 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-macos-dmg-installer`
 
-Single-sourced macOS `.dmg` double-click self-installer shared by macOS NativeView hosts (`macos-shell` via C ABI and `skia-shell` via Rust API).
+[![crates.io](https://img.shields.io/crates/v/nativeview-macos-dmg-installer.svg)](https://crates.io/crates/nativeview-macos-dmg-installer)
+[![docs.rs](https://docs.rs/nativeview-macos-dmg-installer/badge.svg)](https://docs.rs/nativeview-macos-dmg-installer)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-When an `.app` bundle has `NvAutoInstallFromDMG = true` in `Contents/Info.plist` and is launched from a read-only mounted `.dmg` (including macOS App Translocation), `maybe_auto_install_from_dmg()`:
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-1. Resolves the original mounted `.dmg` path via `SecTranslocateCreateOriginalPathForURL` when translocated.
-2. Copies the bundle atomically via `/usr/bin/ditto` into `/Applications` (or `~/Applications` if `/Applications` is not writable — zero password prompt).
-3. Strips `com.apple.quarantine` on the installed copy.
-4. Spawns a detached helper to relaunch the installed `.app` and unmount the `.dmg` (`hdiutil detach`), returning `true` so the DMG process can exit immediately.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-macos-dmg-installer) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/macos-dmg-installer)
+
+Single-sourced macOS double-click `.dmg` self-installer.
+
+Opt-in via `NvAutoInstallFromDMG = true` in `Contents/Info.plist` (emitted by
+`nv build --target macos --dmg`) and disabled whenever `NV_DISABLE_DMG_INSTALL=1` is set.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

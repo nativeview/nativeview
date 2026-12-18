@@ -33,8 +33,8 @@ crate with `features = ["web"]` or `features = ["ssr"]` (re-exported as `nativev
 
 ## Quick Start
 
-Render a subtree with [`WebStoreRenderer::render_ssr`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebStoreRenderer%3A%3Arender_ssr) on native servers or `wasm32`.
-Enable `features = ["ssr"]` for standalone documents with generated CSS.
+Commit a [`NodeStore`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=NodeStore) into [`WebBackend`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebBackend); enable `features = ["ssr"]` for deterministic HTML5
+fragments and standalone documents with generated CSS.
 
 ```rust
 use nativeview_abi::SurfaceId;

@@ -1,93 +1,32 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-ai`
 
-Universal pluggable AI capability module for NativeView (`SLOT_AI`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-ai.svg)](https://crates.io/crates/nativeview-ai)
+[![docs.rs](https://docs.rs/nativeview-ai/badge.svg)](https://docs.rs/nativeview-ai)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-`nativeview-ai` provides one object-safe `AiProvider` trait and an ordered `AiRouter` fallback chain that combines:
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Native OS on-device AI (`NativeOsAiProvider`)** via Direct-FFI host leaves:
-  - **Apple**: `FoundationModels` (`SystemLanguageModel.default` and `LanguageModelSession` on macOS 26 / iOS 26+, returning `Unavailable` on older OS versions).
-  - **Android**: API 29+ `TextClassificationManager.textClassifier.suggestConversationActions` for on-device smart replies.
-  - **Web (`nativeview-ai-web`)**: Chrome built-in Prompt API (`LanguageModel.availability()` / `LanguageModel.create()` / `prompt()`), returning `Unavailable` when absent.
-  - **C++ / Desktop (`nv::ai::CallbackAiHost`)**: Pluggable callback host for Windows, Linux, and macOS C++ shells.
-  - **Dart (`nativeview_ai_dart`)**: Direct-FFI `DartAiHost` and `AiPlatformAdapter` wrapper.
-- **Cloud & local HTTP LLMs (`GenAiProvider`, `genai` feature on non-wasm32 targets)**:
-  - OpenAI, Anthropic, Gemini, DeepSeek, Groq, and other providers resolved through standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`).
-  - Local Ollama (`GenAiProvider::ollama("llama3.2")`).
-  - Custom OpenAI-compatible servers such as LM Studio, vLLM, and OpenRouter (`GenAiProvider::openai_compatible(base_url, api_key, model)`).
-- **Offline on-device models (`OfflineModelProvider`, `OfflineModelRuntime`)**:
-  - Runtime-agnostic local model descriptor (`OfflineModelSpec`) with an optional `executorch` Cargo feature for `.pte` bundles.
-- **Heuristic smart replies (`HeuristicSmartReplyProvider`)**:
-  - Instant, zero-dependency offline fallback for common conversational patterns (choices, scheduling, yes/no questions, greetings, thanks, apologies).
+[Docs](https://nativeview.org/docs/modules/ai) · [API Reference](https://docs.rs/nativeview-ai) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/ai)
 
-## Quick Start
+Universal pluggable AI capability module (`SLOT_AI`, Direct-FFI `interface_id = 0x0024`).
 
-### Default smart-reply chain (Native OS -> Heuristic fallback)
+`nativeview-ai` unifies on-device OS AI engines, cloud/local HTTP LLM providers, offline
+on-device model runtimes, and zero-dependency heuristic fallbacks behind one object-safe
+[`AiProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=AiProvider) trait and ordered [`AiRouter`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=AiRouter) fallback chain:
 
-```rust
-use nativeview_ai::{AiProvider, AiRouter, SmartReplyEntry, SmartReplyRequest};
+- **Native OS bridge** ([`NativeOsAiProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=NativeOsAiProvider)): bridges to the Direct-FFI [`AiSpec`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=AiSpec) host
+  service implemented per platform (Apple `FoundationModels`, Android `TextClassificationManager`
+  smart replies, Browser Chrome Prompt API `LanguageModel`, C++ desktop callbacks, Dart).
+- **Cloud & local HTTP LLMs** ([`GenAiProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=GenAiProvider), `genai` feature on non-wasm32 targets):
+  wraps `genai::Client` for OpenAI, Anthropic, Gemini, Ollama, and custom OpenAI-compatible
+  endpoints (LM Studio, vLLM, OpenRouter).
+- **Offline on-device models** ([`OfflineModelProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=OfflineModelProvider), [`OfflineModelRuntime`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=OfflineModelRuntime)): runtime-agnostic
+  abstraction for local `.pte`/weights models with an optional `executorch` feature hook.
+- **Heuristic smart replies** ([`HeuristicSmartReplyProvider`](https://docs.rs/nativeview-ai/latest/nativeview_ai/?search=HeuristicSmartReplyProvider)): instant, zero-dependency
+  offline contextual reply suggestions when no LLM or OS AI engine is available.
 
-async fn suggest(entries: Vec<SmartReplyEntry>) {
-    let router = AiRouter::default_smart_reply();
-    let req = SmartReplyRequest::new(entries)
-        .with_max_suggestions(3)
-        .with_tone_hint("casual");
+## License
 
-    if let Ok(suggestions) = router.suggest_replies(req).await {
-        for s in suggestions {
-            println!("{}", s.text);
-        }
-    }
-}
-```
-
-### Multi-provider routing with `GenAiProvider` and custom providers
-
-```rust
-use nativeview_ai::{
-    AiGenerationRequest, AiProvider, AiRouter, FallbackPolicy, GenAiProvider,
-};
-
-async fn generate_text() {
-    let router = AiRouter::new()
-        .with_fallback_policy(FallbackPolicy::OnAnyBackendError)
-        .with_native_os()
-        .with_provider(GenAiProvider::ollama("llama3.2"))
-        .with_provider(GenAiProvider::new("gpt-4o-mini"))
-        .with_heuristic_fallback();
-
-    let req = AiGenerationRequest::prompt("Summarize the release notes in two bullets.")
-        .with_system_prompt("Be concise.")
-        .with_max_tokens(120)
-        .with_temperature(0.3);
-
-    let response = router.generate(req).await;
-    println!("{response:?}");
-}
-```
-
-### Custom OpenAI-compatible endpoint or closure provider
-
-```rust
-use nativeview_ai::{AiGenerationResponse, FnAiProvider, GenAiProvider};
-
-let lm_studio = GenAiProvider::openai_compatible(
-    "http://127.0.0.1:1234/v1",
-    "lm-studio",
-    "qwen2.5-7b-instruct",
-);
-
-let custom = FnAiProvider::new("echo", |req| {
-    let text = req.messages.last().map(|m| m.content).unwrap_or_default();
-    Ok(AiGenerationResponse {
-        text,
-        model: "echo".into(),
-        finish_reason: Some("stop".into()),
-    })
-});
-```
-
-## Cargo Features
-
-- `spec` (default): Direct-FFI specification types, `AiProvider`, `AiRouter`, `NativeOsAiProvider`, `OfflineModelProvider`, and `HeuristicSmartReplyProvider`.
-- `genai` (default on non-wasm32 targets): enables `GenAiProvider` backed by the `genai` crate.
-- `executorch` (opt-in on non-wasm32 targets): enables `offline::executorch_runtime::ExecuTorchRuntime` without requiring `libexecutorch` on default builds.
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

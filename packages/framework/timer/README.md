@@ -53,8 +53,10 @@ drop(pending);
   Android, GTK, Qt, Windows).
 - **Native targets**: one lazily spawned background thread (`nativeview-timer`) services every
   pending sleep via a deadline-ordered map and `Condvar` — zero async runtime dependencies.
-- **`wasm32`**: delegates to global `setTimeout` / `clearTimeout` (works in both `Window` and
-  Web Worker scopes, chunking delays beyond `i32::MAX` ms).
+- **`wasm32` (`web-dom` feature, default)**: delegates to global `setTimeout` / `clearTimeout`
+  (works in both `Window` and Web Worker scopes, chunking delays beyond `i32::MAX` ms).
+- **`wasm32` (`--no-default-features`)**: uses a zero-dependency guest deadline wheel driven by
+  [`poll_guest_timers`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=poll_guest_timers) and [`set_guest_timer_wake_hook`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=set_guest_timer_wake_hook).
 - **Cancel-on-drop**: dropping an incomplete [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) immediately unschedules it.
 
 ## Key APIs

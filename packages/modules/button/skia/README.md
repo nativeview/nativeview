@@ -12,11 +12,10 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 Skia adapter for `nativeview-button` (`SkiaTableSystem`).
 
-Paints a native-style rounded button (fill, border for `Outline`/`Secondary`, disabled/loading
-opacity modulation, centered `label` or three loading dots) when an [`Button`](https://docs.rs/nativeview-button-skia/latest/nativeview_button_skia/?search=Button) (`nv.button`)
-node has no visual children, respecting explicit `Visual` and `Typography` overrides and
-falling back to [`nativeview_button::policy::BUTTON_POLICY`](https://docs.rs/nativeview-button/latest/nativeview_button/?search=policy%3A%3ABUTTON_POLICY). Defers (`return false`) when
-visual children exist.
+Paints a native-style rounded button (policy fill/border only when `Visual` does not already
+paint them, disabled opacity modulation only when `Visual::opacity` is unset, centered `label`
+clipped to horizontal padding, or three loading dots) when a [`Button`](https://docs.rs/nativeview-button-skia/latest/nativeview_button_skia/?search=Button) (`nv.button`) node has
+no visual children. Defers (`return false`) when visual children exist.
 
 ## License
 

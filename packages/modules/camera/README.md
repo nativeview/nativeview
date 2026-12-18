@@ -21,8 +21,10 @@ effects, frame processing, and hardware-free testing.
 
 ## Quick Start
 
-Run a complete camera flow headlessly with `MemoryCameraBackend` (or swap in
-`DirectCameraClient::new()` against a live host):
+Run a complete camera flow with `MemoryCameraBackend`, a virtual camera for tests. In an
+app, connect to the real camera with `DirectCameraClient::new`, or inside a view with
+`use_direct_host().client::<DirectCameraClient>()` so sessions close with the window; both
+offer the same methods.
 
 ```rust
 use nativeview_camera::{
@@ -71,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   pause/resume, driver-supported zoom & 3A controls).
 - **Linux**: PipeWire (with XDG Camera Portal) and V4L2 fallback (JPEG stills, MJPEG-AVI
   recording with pause/resume, V4L2 controls).
-- **Web (WASM)**: `MediaDevices.getUserMedia`, `ImageCapture`, and `MediaRecorder` in
+- **Web**: `MediaDevices.getUserMedia`, `ImageCapture`, and `MediaRecorder` in
   secure contexts (`https://` / `localhost`).
 - **Headless / Tests**: `MemoryCameraBackend` with virtual back/front devices and formats.
 

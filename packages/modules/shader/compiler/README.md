@@ -1,29 +1,23 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-shader-compiler`
 
-Portable WGSL and WESL fragment shader compiler (`wesl 0.6` + `naga 31`) targeting all six `nativeview-shader` `ShaderSource` backends (`SkSL`/AGSL, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and aligned 32-bit `SPIR-V`) with uniform reflection and zero-allocation std140 packing.
+[![crates.io](https://img.shields.io/crates/v/nativeview-shader-compiler.svg)](https://crates.io/crates/nativeview-shader-compiler)
+[![docs.rs](https://docs.rs/nativeview-shader-compiler/badge.svg)](https://docs.rs/nativeview-shader-compiler)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Virtual module compilation (`compile_wesl_virtual`) and single-file WGSL compilation (`compile_wgsl`) build on both native targets and `wasm32-unknown-unknown`. Filesystem-backed WESL compilation (`compile_wesl_file`) is available on non-`wasm32` targets and returns every resolved `.wesl`/`.wgsl` dependency path.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Usage
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-shader-compiler) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/shader/compiler)
 
-```rust,no_run
-use nativeview_shader_compiler::{CompileOptions, compile_wgsl};
+Portable WGSL/WESL fragment shader compiler (`wesl 0.6` + `naga 31`) targeting all 6
+[`ShaderSource`](https://docs.rs/nativeview-shader-compiler/latest/nativeview_shader_compiler/?search=ShaderSource) backend languages (`SkSL`/AGSL, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and
+aligned `SPIR-V`) with full uniform reflection and zero-allocation std140 packing.
 
-let wgsl = r#"
-struct Uniforms {
-    iResolution: vec2<f32>,
-    iTime: f32,
-};
-@group(0) @binding(0) var<uniform> u: Uniforms;
+Virtual in-memory WESL module resolution and single-file WGSL compilation work on both native
+targets and `wasm32-unknown-unknown`. Filesystem-backed WESL compilation with exact dependency
+tracking ([`compile_wesl_file`](https://docs.rs/nativeview-shader-compiler/latest/nativeview_shader_compiler/?search=compile_wesl_file)) is available on non-`wasm32` targets.
 
-@fragment
-fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = pos.xy / max(u.iResolution, vec2<f32>(1.0));
-    return vec4<f32>(uv, 0.5 + 0.5 * sin(u.iTime), 1.0);
-}
-"#;
+## License
 
-let compiled = compile_wgsl(wgsl, &CompileOptions::default()).expect("compile");
-assert!(compiled.reflection.uses_resolution);
-assert!(compiled.reflection.uses_time);
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

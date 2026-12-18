@@ -12,8 +12,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 Skia adapter for `nativeview-progress` (`SkiaTableSystem`).
 
-Paints a rounded track + filled progress bar (or centered indeterminate capsule) directly onto
-a Skia `Canvas` with zero heap allocations on the paint hot path.
+Paints a rounded track + filled progress bar (or centered indeterminate capsule) inset by
+explicit `Layout` padding and `Visual::border_width` directly onto a Skia `Canvas` with zero
+heap allocations on the paint hot path, skipping the default track fill when `Visual` already
+paints an explicit background, deferring when visual children exist, and letting the compositor
+apply `Visual::opacity` once on `effect_node`.
 
 ## License
 

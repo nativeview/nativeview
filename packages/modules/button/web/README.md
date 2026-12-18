@@ -13,13 +13,18 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Web DOM & SSR [`WebTableSystem`](https://docs.rs/nativeview-button-web/latest/nativeview_button_web/?search=WebTableSystem) leaf adapters for `nativeview-button`:
 
 - [`ButtonWebSystem`](https://docs.rs/nativeview-button-web/latest/nativeview_button_web/?search=ButtonWebSystem) (`nv.button`): renders `<button type="..." data-nv-button-variant="..."
-  data-nv-button-size="...">` with `--nv-button-tint` inline custom property, `disabled` /
-  `aria-busy`, label text sync when no visual children exist, and `@layer nv-base` default
-  variant styles that user `TypedStyle` rules in `@layer nv-s` cleanly override.
+  data-nv-button-size="...">` with `--nv-button-tint` inline custom property, `disabled` (only
+  when disabled, never on loading so keyboard focus is preserved), `aria-disabled` / `aria-busy`,
+  `SSR_INNER` (`data-nv-html-hash`) label text sync when no visual children exist, and
+  `@layer nv-base` default variant styles (including Safari UA `appearance:none;margin:0;`) that
+  user `TypedStyle` rules in `@layer nv-s` cleanly override. Variant colors resolve through
+  `light-dark()` against the inherited CSS `color-scheme` (the surface's `ColorSchemeHint`, the
+  same signal Skia reads as `is_dark_color_scheme`), and hover / press draw a `currentColor`
+  state layer ([`BUTTON_STATES_CSS`](https://docs.rs/nativeview-button-web/latest/nativeview_button_web/?search=BUTTON_STATES_CSS)) so every variant has visible feedback in both schemes.
 - [`PressableWebSystem`](https://docs.rs/nativeview-button-web/latest/nativeview_button_web/?search=PressableWebSystem) (`nv.pressable`): renders `<button type="..." data-nv-pressable="">`
-  with `disabled` / `aria-busy` and a `@layer nv-base` chrome reset (`appearance:none;
-  background:transparent;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;`)
-  that **never** overrides user `TypedStyle` rules.
+  when compatible with `<button>` (deferring tag choice when an incompatible `AriaRole` or
+  higher-priority plugin like `Link` owns the tag, and gating `type="..."` on `tag == "button"`),
+  with zero-allocation `@layer nv-base` chrome reset that **never** overrides user `TypedStyle`.
 
 ## License
 
