@@ -422,7 +422,7 @@ fn emit_cpp_client_event(
     writeln!(out, "      if (_eid != {ev_const}) return;");
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "      {ev_struct} _v{{}}; cb(_v);");
+            writeln!(out, "      (void)_payload; {ev_struct} _v{{}}; cb(_v);");
         }
         WirePayloadShape::RawStr => {
             let f = cpp_ident(&ev.spec.params[0].name);

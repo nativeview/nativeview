@@ -175,12 +175,12 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                 Node(
                     style: TypedStyle::new()
                         .position_absolute()
-                        .inset_top_px(96.0)
-                        .inset_left_px(240.0)
-                        .width_px(130.0)
-                        .height_px(130.0)
-                        .radius(24.0)
-                        .bg(ColorRgba::rgba(255, 255, 255, 165)),
+                        .inset_top_px(92.0)
+                        .inset_left_px(280.0)
+                        .width_px(140.0)
+                        .height_px(140.0)
+                        .radius(70.0)
+                        .bg(ColorRgba::rgba(99, 102, 241, 185)),
                 ) {}
                 Node(
                     style: TypedStyle::new()
@@ -206,6 +206,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                         with: glass_modifier(Some(GlassSpec::regular().continuous_corners(true))),
                         style: TypedStyle::new()
                             .flex_grow(1.0)
+                            .flex_basis_px(180.0)
                             .min_width_px(150.0)
                             .padding(16.0)
                             .radius(20.0)
@@ -232,6 +233,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                         with: glass_modifier(Some(GlassSpec::clear().continuous_corners(true))),
                         style: TypedStyle::new()
                             .flex_grow(1.0)
+                            .flex_basis_px(180.0)
                             .min_width_px(150.0)
                             .padding(16.0)
                             .radius(20.0)
@@ -262,6 +264,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                         )),
                         style: TypedStyle::new()
                             .flex_grow(1.0)
+                            .flex_basis_px(180.0)
                             .min_width_px(150.0)
                             .padding(16.0)
                             .radius(20.0)
@@ -460,14 +463,19 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                         }
                     }
 
-                    Text(
-                        move || format!("Tab: {} · {}", active_tab.get(), last_action.get()),
+                    Node(
                         test_id: "ks-glass-status",
-                        style: TypedStyle::new()
-                            .font_size(12.0)
-                            .font_weight(600)
-                            .color(ColorRgba::rgba(255, 255, 255, 235)),
-                    )
+                        with: glass_modifier(Some(GlassSpec::clear().continuous_corners(true))),
+                        style: TypedStyle::new().padding_xy(12.0, 6.0).radius(999.0),
+                    ) {
+                        Text(
+                            move || format!("Tab: {} · {}", active_tab.get(), last_action.get()),
+                            style: TypedStyle::new()
+                                .font_size(12.0)
+                                .font_weight(600)
+                                .color(ColorRgba::WHITE),
+                        )
+                    }
                 }
             }
         }

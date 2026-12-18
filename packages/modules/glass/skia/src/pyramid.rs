@@ -21,6 +21,7 @@ pub(crate) struct BackdropBlurPyramid {
     pub(crate) base_size: ISize,
     context_tag: u32,
     pub(crate) after_glass_gen: u32,
+    built_this_frame: bool,
     valid: bool,
     mip_surfaces: [Option<Surface>; PYRAMID_LEVELS],
     pub(crate) mip_images: [Option<Image>; PYRAMID_LEVELS],
@@ -32,6 +33,7 @@ impl Default for BackdropBlurPyramid {
             base_size: ISize::new(0, 0),
             context_tag: 0,
             after_glass_gen: 0,
+            built_this_frame: false,
             valid: false,
             mip_surfaces: [const { None }; PYRAMID_LEVELS],
             mip_images: [const { None }; PYRAMID_LEVELS],
@@ -40,6 +42,11 @@ impl Default for BackdropBlurPyramid {
 }
 
 impl BackdropBlurPyramid {
+    #[inline]
+    pub(crate) fn begin_frame(&mut self) {
+        self.built_this_frame = false;
+    }
+
     pub(crate) fn clear(&mut self) {
         for s in &mut self.mip_surfaces {
             *s = None;
@@ -49,6 +56,7 @@ impl BackdropBlurPyramid {
         }
         self.base_size = ISize::new(0, 0);
         self.after_glass_gen = 0;
+        self.built_this_frame = false;
         self.valid = false;
     }
 
@@ -96,7 +104,7 @@ impl BackdropBlurPyramid {
         if self.valid
             && self.base_size == base_size
             && self.context_tag == context_tag
-            && self.after_glass_gen == surf_gen
+            && (self.built_this_frame || self.after_glass_gen == surf_gen)
             && self.mip_images.iter().all(Option::is_some)
         {
             return true;
@@ -141,6 +149,7 @@ impl BackdropBlurPyramid {
         }
 
         self.valid = true;
+        self.built_this_frame = true;
         #[cfg(test)]
         TEST_PYRAMID_BUILDS.fetch_add(1, Ordering::Relaxed);
         true

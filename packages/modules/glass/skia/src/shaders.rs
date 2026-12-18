@@ -116,13 +116,15 @@ half4 main(float2 coord) {
     }
 
     // Dual opposing directional specular rim highlights (key -pi/4 top-left, fill +3pi/4 bottom-right).
-    float rimBand = smoothstep(-3.2, -0.4, d) * smoothstep(0.6, -0.35, d);
-    float innerSheen = smoothstep(-9.0, -0.8, d) * 0.14;
+    float outerEdge = smoothstep(-1.4, -0.15, d) * smoothstep(0.5, -0.1, d);
+    rgb *= 1.0 - outerEdge * 0.08;
+    float rimBand = smoothstep(-1.6, -0.3, d) * smoothstep(0.45, -0.2, d);
+    float innerSheen = smoothstep(-5.5, -0.6, d) * 0.045;
     float2 keyDir = float2(-0.70710678, -0.70710678);
     float2 fillDir = float2(0.70710678, 0.70710678);
-    float keyAmt = pow(max(dot(normal, keyDir), 0.0), 1.6) * 0.85;
-    float fillAmt = pow(max(dot(normal, fillDir), 0.0), 1.8) * 0.55;
-    float rimLight = (rimBand * (0.20 + keyAmt + fillAmt) + innerSheen * (0.35 + 0.65 * keyAmt)) * uParams.w;
+    float keyAmt = pow(max(dot(normal, keyDir), 0.0), 2.2) * 0.44;
+    float fillAmt = pow(max(dot(normal, fillDir), 0.0), 2.5) * 0.24;
+    float rimLight = (rimBand * (0.08 + keyAmt + fillAmt) + innerSheen * (0.25 + 0.75 * keyAmt)) * uParams.w;
     if (uMerge.w > 0.5) {
         rimLight *= 1.15;
     }
@@ -220,13 +222,15 @@ half4 main(float2 coord) {
         rgb = mix(rgb, uTint.rgb, uTint.a);
     }
 
-    float rimBand = smoothstep(-3.2, -0.4, d) * smoothstep(0.6, -0.35, d);
-    float innerSheen = smoothstep(-9.0, -0.8, d) * 0.14;
+    float outerEdge = smoothstep(-1.4, -0.15, d) * smoothstep(0.5, -0.1, d);
+    rgb *= 1.0 - outerEdge * 0.08;
+    float rimBand = smoothstep(-1.6, -0.3, d) * smoothstep(0.45, -0.2, d);
+    float innerSheen = smoothstep(-5.5, -0.6, d) * 0.045;
     float2 keyDir = float2(-0.70710678, -0.70710678);
     float2 fillDir = float2(0.70710678, 0.70710678);
-    float keyAmt = pow(max(dot(normal, keyDir), 0.0), 1.6) * 0.85;
-    float fillAmt = pow(max(dot(normal, fillDir), 0.0), 1.8) * 0.55;
-    float rimLight = (rimBand * (0.20 + keyAmt + fillAmt) + innerSheen * (0.35 + 0.65 * keyAmt)) * uParams.w;
+    float keyAmt = pow(max(dot(normal, keyDir), 0.0), 2.2) * 0.44;
+    float fillAmt = pow(max(dot(normal, fillDir), 0.0), 2.5) * 0.24;
+    float rimLight = (rimBand * (0.08 + keyAmt + fillAmt) + innerSheen * (0.25 + 0.75 * keyAmt)) * uParams.w;
     if (uMerge.w > 0.5) {
         rimLight *= 1.15;
     }

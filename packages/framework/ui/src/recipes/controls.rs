@@ -303,6 +303,7 @@ recipe! {
             glass: bool {
                 true => {
                     list: "bg-transparent border-transparent rounded-full",
+                    trigger_label: "text-foreground",
                 },
             },
         },

@@ -35,7 +35,7 @@ class GlassTablePlugin final : public nv::apple::NativeViewComponent {
     if (![view isKindOfClass:[NvAppleGlassSurfaceView class]]) return;
     const nv::host::RowRef row = table_.at(ctx.node_index);
     const uint32_t rawVariant = row.bits(NV_TABLE_GLASS_VARIANT);
-    const uint32_t flags = row.u32(NV_TABLE_GLASS_GLASS_FLAGS);
+    const uint32_t flags = row.bits(NV_TABLE_GLASS_GLASS_FLAGS);
     const auto tint = row.opt_color(NV_TABLE_GLASS_TINT);
     const float refraction = row.f32(NV_TABLE_GLASS_REFRACTION);
     const float specular = row.f32(NV_TABLE_GLASS_SPECULAR);

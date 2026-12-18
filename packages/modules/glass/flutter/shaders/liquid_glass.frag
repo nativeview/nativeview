@@ -59,38 +59,39 @@ void main() {
   vec4 orig = sampleBackdrop(coord);
   float d = evalSdf(coord);
   float cov = smoothstep(0.75, -0.75, d);
-  if (cov <= 0.001) {
-    fragColor = orig;
-    return;
+  vec4 outColor = orig;
+  if (cov > 0.001) {
+    float eps = 0.85;
+    float gx = evalSdf(coord + vec2(eps, 0.0)) - evalSdf(coord - vec2(eps, 0.0));
+    float gy = evalSdf(coord + vec2(0.0, eps)) - evalSdf(coord - vec2(0.0, eps));
+    vec2 normal = vec2(gx, gy) / max(length(vec2(gx, gy)), 1e-4);
+
+    float bevel = clamp(18.0, 2.0, min(uRect.z, uRect.w) * 0.48);
+    float edgeT = clamp(1.0 - (-d / bevel), 0.0, 1.0);
+    float dome = edgeT * edgeT * (3.0 - 2.0 * edgeT);
+    vec2 refractOff = -normal * (dome * uParams.z);
+
+    vec4 sR = sampleBackdrop(coord + refractOff * 1.08);
+    vec4 sG = sampleBackdrop(coord + refractOff);
+    vec4 sB = sampleBackdrop(coord + refractOff * 0.92);
+    vec3 rgb = vec3(sR.r, sG.g, sB.b);
+
+    float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    rgb = mix(vec3(luma), rgb, uOptics.x) * uOptics.y;
+    rgb = mix(rgb, vec3(1.0), uOptics.z);
+    if (uTint.a > 0.001) {
+      rgb = mix(rgb, uTint.rgb, uTint.a);
+    }
+
+    float outerEdge = smoothstep(-1.4, -0.15, d) * smoothstep(0.5, -0.1, d);
+    rgb *= 1.0 - outerEdge * 0.08;
+    float rimBand = smoothstep(-1.6, -0.3, d) * smoothstep(0.45, -0.2, d);
+    float keyAmt = pow(max(dot(normal, vec2(-0.70710678, -0.70710678)), 0.0), 2.2) * 0.44;
+    float fillAmt = pow(max(dot(normal, vec2(0.70710678, 0.70710678)), 0.0), 2.5) * 0.24;
+    float rimLight = rimBand * (0.08 + keyAmt + fillAmt) * uParams.w * (uOptics.w > 0.5 ? 1.15 : 1.0);
+    rgb = clamp(rgb + vec3(rimLight), 0.0, 1.0);
+
+    outColor = mix(orig, vec4(rgb, 1.0), cov);
   }
-
-  float eps = 0.85;
-  float gx = evalSdf(coord + vec2(eps, 0.0)) - evalSdf(coord - vec2(eps, 0.0));
-  float gy = evalSdf(coord + vec2(0.0, eps)) - evalSdf(coord - vec2(0.0, eps));
-  vec2 normal = vec2(gx, gy) / max(length(vec2(gx, gy)), 1e-4);
-
-  float bevel = clamp(18.0, 2.0, min(uRect.z, uRect.w) * 0.48);
-  float edgeT = clamp(1.0 - (-d / bevel), 0.0, 1.0);
-  float dome = edgeT * edgeT * (3.0 - 2.0 * edgeT);
-  vec2 refractOff = -normal * (dome * uParams.z);
-
-  vec4 sR = sampleBackdrop(coord + refractOff * 1.08);
-  vec4 sG = sampleBackdrop(coord + refractOff);
-  vec4 sB = sampleBackdrop(coord + refractOff * 0.92);
-  vec3 rgb = vec3(sR.r, sG.g, sB.b);
-
-  float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-  rgb = mix(vec3(luma), rgb, uOptics.x) * uOptics.y;
-  rgb = mix(rgb, vec3(1.0), uOptics.z);
-  if (uTint.a > 0.001) {
-    rgb = mix(rgb, uTint.rgb, uTint.a);
-  }
-
-  float rimBand = smoothstep(-3.2, -0.4, d) * smoothstep(0.6, -0.35, d);
-  float keyAmt = pow(max(dot(normal, vec2(-0.70710678, -0.70710678)), 0.0), 1.6) * 0.85;
-  float fillAmt = pow(max(dot(normal, vec2(0.70710678, 0.70710678)), 0.0), 1.8) * 0.55;
-  float rimLight = rimBand * (0.20 + keyAmt + fillAmt) * uParams.w * (uOptics.w > 0.5 ? 1.15 : 1.0);
-  rgb = clamp(rgb + vec3(rimLight), 0.0, 1.0);
-
-  fragColor = mix(orig, vec4(rgb, 1.0), cov);
+  fragColor = outColor;
 }

@@ -11,7 +11,7 @@ use nativeview_abi::hash::HashMap;
 use nativeview_abi::InteractionEvent;
 use nativeview_engine::is_subtree_disabled;
 use nativeview_reactive::{
-    on_cleanup, provide_context, try_use_context, untrack, Callback,
+    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, LocalSignal,
 };
 use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
@@ -57,6 +57,7 @@ struct TabsContext {
     orientation: Orientation,
     id_prefix: String,
     slots: TabsSlots,
+    glass_list: LocalSignal<bool>,
 }
 
 impl TabsContext {
@@ -216,6 +217,7 @@ pub fn TabsRoot(
         orientation,
         id_prefix: prefix,
         slots,
+        glass_list: LocalSignal::new(false),
     };
     provide_context(ctx);
 
@@ -262,6 +264,7 @@ pub fn TabList(
         .as_ref()
         .map(|c| c.orientation)
         .unwrap_or(Orientation::Horizontal);
+    let glass_sig = ctx.as_ref().map(|c| c.glass_list);
     let slot_list = ctx.map(|c| c.slots.list).unwrap_or_default();
     let variant = variant.into_copy();
     let class = class.into_copy();
@@ -271,6 +274,11 @@ pub fn TabList(
         variant.get() == TabListVariant::Glass
             || (variant.get() == TabListVariant::Surface && use_theme().prefers_glass_chrome())
     };
+    if let Some(sig) = glass_sig {
+        create_effect(move || {
+            sig.set_if_changed(is_glass());
+        });
+    }
     let list_class = Prop::Derived(Box::new(move || {
         let props = TabsRecipeProps {
             selected: false,
@@ -376,7 +384,12 @@ pub fn TabTrigger(
     let is_sel_aria = is_selected.clone();
     let is_sel_tab = is_selected.clone();
     let is_sel_style = is_selected.clone();
+    let is_sel_glass = is_selected.clone();
     let is_sel_text = is_selected;
+
+    let glass_sig_trigger = ctx.as_ref().map(|c| c.glass_list);
+    let glass_sig_label = glass_sig_trigger;
+    let nv_style = nv_style.into_copy();
 
     let ctx_press = ctx.clone();
     let val_press = value.clone();
@@ -444,7 +457,7 @@ pub fn TabTrigger(
                 selected: is_sel_text(),
                 disabled: disabled.get(),
                 vertical: is_vertical,
-                glass: false,
+                glass: glass_sig_label.is_some_and(|s| s.get()),
             };
             let resolved = match recipe_theme {
                 Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
@@ -453,6 +466,37 @@ pub fn TabTrigger(
             resolved.trigger_label.merge(slot_trigger_label.clone())
         })
         .child(children);
+
+    let trigger_style = OptProp::Derived(Box::new(move || {
+        let on_glass = glass_sig_trigger.is_some_and(|s| s.get());
+        let selected = is_sel_glass();
+        let mut base = nv_style.get();
+        if on_glass {
+            let theme = use_theme();
+            let mut glass_s = if selected {
+                let pill_bg = if theme.is_dark() {
+                    nativeview_abi::ColorRgba::rgba(255, 255, 255, 68)
+                } else {
+                    nativeview_abi::ColorRgba::rgba(255, 255, 255, 192)
+                };
+                let pill_border = nativeview_abi::ColorRgba::rgba(255, 255, 255, 120);
+                TypedStyle::new()
+                    .bg(pill_bg)
+                    .border(1.0, pill_border)
+                    .radius(999.0)
+            } else {
+                TypedStyle::new()
+                    .bg(nativeview_abi::ColorRgba::TRANSPARENT)
+                    .border(1.0, nativeview_abi::ColorRgba::TRANSPARENT)
+                    .radius(999.0)
+            };
+            if let Some(explicit) = base {
+                glass_s.merge(&explicit);
+            }
+            base = Some(glass_s);
+        }
+        base
+    }));
 
     let mut pressable = Pressable::builder()
         .id(tab_id_default)
@@ -477,7 +521,7 @@ pub fn TabTrigger(
             })
         })))
         .activation_keys(PressActivationKeys::None)
-        .nv_style(nv_style)
+        .nv_style(trigger_style)
         .with(mods)
         .children(inner);
 

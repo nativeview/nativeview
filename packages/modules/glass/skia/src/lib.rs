@@ -41,6 +41,7 @@ use crate::shaders::{DUAL_KAWASE_DOWN_SKSL, LIQUID_GLASS_BACKDROP_SKSL, LIQUID_G
 
 const MAX_CACHED_BLURS: usize = 8;
 const MAX_TRACKED_SHAPES: usize = 32;
+const MAX_PAINTED_GROUPS: usize = 16;
 
 #[derive(Clone, Copy, Default)]
 struct TrackedGlassShape {
@@ -70,6 +71,8 @@ struct GlassSkiaCache {
     prev_len: usize,
     curr_shapes: [TrackedGlassShape; MAX_TRACKED_SHAPES],
     curr_len: usize,
+    painted_groups: [u64; MAX_PAINTED_GROUPS],
+    painted_groups_len: usize,
 }
 
 impl Default for GlassSkiaCache {
@@ -88,6 +91,8 @@ impl Default for GlassSkiaCache {
             prev_len: 0,
             curr_shapes: [TrackedGlassShape::default(); MAX_TRACKED_SHAPES],
             curr_len: 0,
+            painted_groups: [0; MAX_PAINTED_GROUPS],
+            painted_groups_len: 0,
         }
     }
 }
@@ -139,6 +144,8 @@ impl GlassSkiaCache {
             self.prev_shapes[..self.curr_len].copy_from_slice(&self.curr_shapes[..self.curr_len]);
             self.prev_len = self.curr_len;
             self.curr_len = 0;
+            self.painted_groups_len = 0;
+            self.pyramid.begin_frame();
         }
         if self.curr_len < MAX_TRACKED_SHAPES {
             self.curr_shapes[self.curr_len] = shape;
@@ -146,6 +153,25 @@ impl GlassSkiaCache {
         }
     }
 
+    #[inline]
+    fn is_group_painted(&self, group_key: u64) -> bool {
+        group_key != 0 && self.painted_groups[..self.painted_groups_len].contains(&group_key)
+    }
+
+    #[inline]
+    fn mark_group_painted(&mut self, group_key: u64) {
+        if group_key != 0
+            && !self.is_group_painted(group_key)
+            && self.painted_groups_len < MAX_PAINTED_GROUPS
+        {
+            self.painted_groups[self.painted_groups_len] = group_key;
+            self.painted_groups_len += 1;
+        }
+    }
+
+    /// Collects completed previous-frame siblings in `group_key` so the first member visited in a
+    /// frame renders the entire merged smooth-union silhouette in one seamless pass over their
+    /// union bounds without clip seams or double-blending.
     fn collect_siblings(
         &self,
         self_node: NodeId,
@@ -158,25 +184,20 @@ impl GlassSkiaCache {
         }
         let mut count = 0usize;
         let mut seen = [NodeId::ROOT; GLASS_MAX_MERGED_SIBLINGS];
-        for src in [
-            &self.curr_shapes[..self.curr_len],
-            &self.prev_shapes[..self.prev_len],
-        ] {
-            for s in src {
-                if s.group_key != group_key || s.node == self_node {
-                    continue;
-                }
-                if seen[..count].contains(&s.node) {
-                    continue;
-                }
-                if count == GLASS_MAX_MERGED_SIBLINGS {
-                    return count;
-                }
-                seen[count] = s.node;
-                out_rects[count] = [s.cx, s.cy, s.hw, s.hh];
-                out_radii[count] = s.radius;
-                count += 1;
+        for s in &self.prev_shapes[..self.prev_len] {
+            if s.group_key != group_key || s.node == self_node {
+                continue;
             }
+            if seen[..count].contains(&s.node) {
+                continue;
+            }
+            if count == GLASS_MAX_MERGED_SIBLINGS {
+                return count;
+            }
+            seen[count] = s.node;
+            out_rects[count] = [s.cx, s.cy, s.hw, s.hh];
+            out_radii[count] = s.radius;
+            count += 1;
         }
         count
     }
@@ -207,6 +228,7 @@ impl DirectPluginCache for GlassSkiaCache {
         self.blur_evict = 0;
         self.prev_len = 0;
         self.curr_len = 0;
+        self.painted_groups_len = 0;
     }
 }
 
@@ -396,11 +418,17 @@ impl SkiaTableSystem for GlassSkiaSystem {
         // temporary `Surface` handle is dropped before `draw_direct` returns.
         let mut live_surface = unsafe { canvas.surface() };
 
-        let (pyramid_filter, fallback_effect, fallback_blur, sib_count) =
+        let (skip_draw, pyramid_filter, fallback_effect, fallback_blur, sib_count) =
             ctx.with_cache(|cache: &mut GlassSkiaCache, _gpu| {
                 cache.ensure_effects();
                 cache.record_shape(shape);
+                if cache.is_group_painted(group_key) {
+                    return (true, None, None, None, 0);
+                }
                 let n = cache.collect_siblings(node, group_key, &mut sib_rects, &mut sib_radii);
+                if n > 0 {
+                    cache.mark_group_painted(group_key);
+                }
                 let merge_u = [
                     n as f32,
                     if n > 0 { merge_k } else { 0.0 },
@@ -434,12 +462,13 @@ impl SkiaTableSystem for GlassSkiaSystem {
                         if let Some(f) =
                             image_filters::runtime_shader(&builder, "uBackdrop", Some(mip_filter))
                         {
-                            return (Some(f), None, None, n);
+                            return (false, Some(f), None, None, n);
                         }
                     }
                 }
 
                 (
+                    false,
                     None,
                     cache.backdrop_effect.clone(),
                     cache.blur_filter(optics.blur_sigma),
@@ -447,17 +476,22 @@ impl SkiaTableSystem for GlassSkiaSystem {
                 )
             });
 
-        let pad = if sib_count > 0 {
-            (merge_k * 0.55).min(32.0)
-        } else {
-            1.0
-        };
-        let sk_rect = Rect::from_xywh(
-            rect.x - pad,
-            rect.y - pad,
-            rect.width + pad * 2.0,
-            rect.height + pad * 2.0,
-        );
+        if skip_draw {
+            return;
+        }
+
+        let mut min_x = rect.x;
+        let mut min_y = rect.y;
+        let mut max_x = rect.x + rect.width;
+        let mut max_y = rect.y + rect.height;
+        for sib in &sib_rects[..sib_count] {
+            min_x = min_x.min(sib[0] - sib[2]);
+            min_y = min_y.min(sib[1] - sib[3]);
+            max_x = max_x.max(sib[0] + sib[2]);
+            max_y = max_y.max(sib[1] + sib[3]);
+        }
+        let pad = if sib_count > 0 { 4.0 } else { 1.0 };
+        let sk_rect = Rect::from_ltrb(min_x - pad, min_y - pad, max_x + pad, max_y + pad);
 
         if let Some(filter) = pyramid_filter {
             let mut paint = Paint::default();

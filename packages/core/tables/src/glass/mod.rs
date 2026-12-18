@@ -195,9 +195,9 @@ impl GlassVariant {
     #[inline]
     pub const fn default_base_tint_alpha(self) -> f32 {
         match self {
-            Self::Regular => 0.14,
-            Self::Clear => 0.06,
-            Self::Tinted => 0.26,
+            Self::Regular => 0.05,
+            Self::Clear => 0.02,
+            Self::Tinted => 0.10,
             Self::Container => 0.0,
         }
     }
@@ -231,7 +231,7 @@ impl GlassVariant {
         } else {
             base_spec
         };
-        let brightness = if interactive { 1.07 } else { 1.04 };
+        let brightness = if interactive { 1.04 } else { 1.02 };
         GlassOptics {
             blur_sigma: self.default_blur_sigma(),
             saturation: self.default_saturation(),
