@@ -185,7 +185,7 @@ fn pub_tool_selection_and_64_wave1_packages() {
     for p in [
         "nativeview_media_fit_dart",
         "nativeview_flutter_test_support",
-        "nativeview_blur_dart",
+        "nativeview_glass_dart",
         "nativeview_button_dart",
         "nativeview_canvas_dart",
         "nativeview_charts_dart",
@@ -210,7 +210,7 @@ fn pub_tool_selection_and_64_wave1_packages() {
         "nativeview_toggle_dart",
         "nativeview_video_dart",
         "nativeview_webview_dart",
-        "nativeview_blur_flutter",
+        "nativeview_glass_flutter",
         "nativeview_button_flutter",
         "nativeview_canvas_flutter",
         "nativeview_charts_flutter",

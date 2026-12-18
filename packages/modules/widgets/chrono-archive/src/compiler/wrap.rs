@@ -2,7 +2,7 @@
 //! shadow, `ChronoEffect` GPU effects, 2D transform, `nv.motion` tag-11 loops, opacity,
 //! `WidgetStyle`, and `WidgetAction` / `Link` interactive modifiers).
 
-use nativeview_blur::{BlurMaterial, BlurSurface};
+use nativeview_glass::{Glass, GLASS_FLAG_INTERACTIVE};
 use nativeview_linking::Link;
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes, FilterListView};
 use nativeview_tables::tables::{Transform, Visual};
@@ -81,33 +81,32 @@ impl ChronoArchiveCompiler<'_> {
                 });
             }
         }
-        if let Some(bs) = scene.words_of::<BlurSurface>(idx) {
-            let mat = BlurSurface::MATERIAL.get(bs);
-            let intensity = BlurSurface::INTENSITY.get(bs).clamp(0.0, 2.0);
-            let base_radius = match mat {
-                BlurMaterial::UltraThin => 8.0,
-                BlurMaterial::Thin => 14.0,
-                BlurMaterial::Regular => 20.0,
-                BlurMaterial::Thick => 28.0,
-                BlurMaterial::Chrome => 16.0,
-                BlurMaterial::SystemMaterial => 18.0,
-            };
-            let tint = BlurSurface::TINT
-                .get(bs)
-                .map(ColorHdr::from_rgba)
-                .unwrap_or_else(|| ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.1));
-            return Some(DlContent::Backdrop {
-                scale: 0.5,
-                tint,
-                filters: vec![
-                    DlFilter::Blur {
-                        radius: base_radius * intensity,
-                        is_opaque: false,
-                        dither: false,
-                    },
-                    DlFilter::Saturation(1.3),
-                ],
-            });
+        if let Some(gl) = scene.words_of::<Glass>(idx) {
+            let variant = Glass::VARIANT.get(gl);
+            if !variant.is_container() {
+                let flags = Glass::GLASS_FLAGS.get(gl);
+                let optics = variant.resolve_optics(
+                    Glass::REFRACTION.get(gl),
+                    Glass::SPECULAR.get(gl),
+                    (flags & GLASS_FLAG_INTERACTIVE) != 0,
+                );
+                let tint = variant
+                    .effective_tint(Glass::TINT.get(gl))
+                    .map(ColorHdr::from_rgba)
+                    .unwrap_or_else(|| ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, optics.base_tint_alpha));
+                return Some(DlContent::Backdrop {
+                    scale: 0.5,
+                    tint,
+                    filters: vec![
+                        DlFilter::Blur {
+                            radius: optics.blur_sigma,
+                            is_opaque: false,
+                            dither: true,
+                        },
+                        DlFilter::Saturation(f64::from(optics.saturation)),
+                    ],
+                });
+            }
         }
         if let Some(list) = scene.words_of::<Visual>(idx).and_then(|v| filter_list(scene, v, Visual::BACKDROP_FILTER)) {
             let filters = dl_filters(&list);
@@ -161,6 +160,25 @@ impl ChronoArchiveCompiler<'_> {
         if let Some(list) = visual.and_then(|v| filter_list(scene, v, Visual::FILTER)) {
             for f in dl_filters(&list) {
                 node_items = vec![DlItem::effect(self.alloc_id(), local_frame, DlEffect::Filter(f), node_items)];
+            }
+        }
+
+        if let Some(gl) = scene.words_of::<Glass>(idx) {
+            let variant = Glass::VARIANT.get(gl);
+            if !variant.is_container() && w > 0.0 && h > 0.0 {
+                let flags = Glass::GLASS_FLAGS.get(gl);
+                let optics = variant.resolve_optics(
+                    Glass::REFRACTION.get(gl),
+                    Glass::SPECULAR.get(gl),
+                    (flags & GLASS_FLAG_INTERACTIVE) != 0,
+                );
+                let sdf = DlSdfShape::apple_liquid_glass(shape_path.clone(), optics.blur_sigma.max(4.0), 1.0);
+                node_items = vec![DlItem::effect(
+                    self.alloc_id(),
+                    local_frame,
+                    DlEffect::SdfShape(sdf),
+                    node_items,
+                )];
             }
         }
 

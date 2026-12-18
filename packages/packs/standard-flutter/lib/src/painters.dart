@@ -3,7 +3,6 @@
 /// `gauge`, `progress`, `date-text`, `charts`, `text-input`) and interactive overlays.
 library;
 
-import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
 import 'package:nativeview_button_flutter/nativeview_button_flutter.dart';
 import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
 import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
@@ -13,6 +12,7 @@ import 'package:nativeview_date_picker_flutter/nativeview_date_picker_flutter.da
 import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
+import 'package:nativeview_glass_flutter/nativeview_glass_flutter.dart';
 import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
 import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
@@ -61,7 +61,7 @@ void registerStandardFlutterPainters(
 
 /// Appends the standard component [NvTableLayerPainter]s onto [target].
 void registerStandardFlutterLayerPainters(List<NvTableLayerPainter> target) {
-  target.add(NvBlurTableLayerPainter());
+  target.add(NvGlassTableLayerPainter());
 }
 
 /// Appends the standard interactive [NvTableOverlay]s onto [target] (plus optional

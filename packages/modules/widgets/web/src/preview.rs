@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebBackend, WebTableSystem};
-use nativeview_blur::BlurMaterial;
+use nativeview_tables::filter::BlurMaterial;
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_widgets::{WidgetFamily, MAX_WIDGET_ANIM_DURATION_MS};

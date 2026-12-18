@@ -22,12 +22,12 @@ layout = [
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-adaptive-paint = { workspace = true }
-nativeview-blur = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-date-text = { workspace = true }
 nativeview-gauge = { workspace = true }
+nativeview-glass = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-linking = { workspace = true }

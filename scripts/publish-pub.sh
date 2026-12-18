@@ -224,7 +224,7 @@ publish_layer 0 \
 # Layer 1 (33 packages: Flutter backend + 32 pure-Dart modules)
 publish_layer 1 \
   "nativeview_flutter:packages/backends/flutter" \
-  "nativeview_blur_dart:packages/modules/blur/dart" \
+  "nativeview_glass_dart:packages/modules/glass/dart" \
   "nativeview_button_dart:packages/modules/button/dart" \
   "nativeview_camera_dart:packages/modules/camera/dart" \
   "nativeview_canvas_dart:packages/modules/canvas/dart" \
@@ -264,7 +264,7 @@ publish_layer 2 \
 
 # Layer 3 (25 Flutter module leaves)
 publish_layer 3 \
-  "nativeview_blur_flutter:packages/modules/blur/flutter" \
+  "nativeview_glass_flutter:packages/modules/glass/flutter" \
   "nativeview_button_flutter:packages/modules/button/flutter" \
   "nativeview_camera_flutter:packages/modules/camera/flutter" \
   "nativeview_canvas_flutter:packages/modules/canvas/flutter" \

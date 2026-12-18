@@ -28,7 +28,7 @@ pub const NON_RUST_BACKEND_ROOTS: &[&str] = &[
 /// neither canonical `#[nv_table(name = ...)]` names nor legacy shorthands can reappear.
 pub const HISTORICAL_COMPONENT_TABLE_ALIASES: &[&str] = &[
     "nv.charts",
-    "nv.blur",
+    "nv.glass",
     "nv.video",
     "nv.webview",
     "nv.camera",

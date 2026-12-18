@@ -2,7 +2,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
-#import <nv/blur/apple/surface_view.h>
+#import <nv/glass/apple/surface_view.h>
 #import <nv/camera/apple/plugin.h>
 #import <nv/apple/component_host.h>
 #import <nv/video/apple/player_view.h>
@@ -11,7 +11,8 @@
 #import <nv/webview/apple/host.h>
 #import <nv/macos_shell/component_view.h>
 
-#include <nv/blur/nv_blur_tables.generated.h>
+#include <nv/glass/nv_glass_policy.generated.h>
+#include <nv/glass/nv_glass_tables.generated.h>
 #include <nv/camera/nv_camera_tables.generated.h>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/nv02_writer.hpp>
@@ -52,13 +53,13 @@ void set_box_size(nv::host::Nv02Writer &w, uint32_t node, float width, float hei
 
 void test_end_to_end_plugins_and_commands() {
   constexpr uint32_t kRoot = 1u;
-  constexpr uint32_t kBlur = 2u;
-  constexpr uint32_t kBlurChild = 3u;
+  constexpr uint32_t kGlass = 2u;
+  constexpr uint32_t kGlassChild = 3u;
   constexpr uint32_t kVideo = 4u;
   constexpr uint32_t kWeb = 5u;
   constexpr uint32_t kCam = 6u;
 
-  __weak NvAppleBlurSurfaceView *weakBlur = nil;
+  __weak NvAppleGlassSurfaceView *weakGlass = nil;
   __weak NvAppleVideoPlayerView *weakVideo = nil;
   __weak NvAppleWebViewContainer *weakWeb = nil;
   __weak WKWebView *weakWk = nil;
@@ -111,29 +112,28 @@ void test_end_to_end_plugins_and_commands() {
     // Frame 1: mount all 4 module tables BEFORE registering any NativeViewComponent -> plain NSViews.
     nv::host::Nv02Writer w;
     w.create(kRoot);
-    w.create(kBlur);
-    w.create(kBlurChild);
+    w.create(kGlass);
+    w.create(kGlassChild);
     w.create(kVideo);
     w.create(kWeb);
     w.create(kCam);
-    const std::array<uint32_t, 4> rootKids{kBlur, kVideo, kWeb, kCam};
-    const std::array<uint32_t, 1> blurKids{kBlurChild};
+    const std::array<uint32_t, 4> rootKids{kGlass, kVideo, kWeb, kCam};
+    const std::array<uint32_t, 1> glassKids{kGlassChild};
     w.set_children(kRoot, rootKids);
-    w.set_children(kBlur, blurKids);
+    w.set_children(kGlass, glassKids);
     set_box_size(w, kRoot, 800.0f, 600.0f);
-    set_box_size(w, kBlur, 200.0f, 100.0f);
-    set_box_size(w, kBlurChild, 50.0f, 20.0f);
+    set_box_size(w, kGlass, 200.0f, 100.0f);
+    set_box_size(w, kGlassChild, 50.0f, 20.0f);
     set_box_size(w, kVideo, 320.0f, 180.0f);
     set_box_size(w, kWeb, 400.0f, 300.0f);
     set_box_size(w, kCam, 240.0f, 180.0f);
 
-    // Visual opacity=0.8 on blur to verify composition with intensity=0.5 -> alpha=0.4.
-    CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.8f));
+    CHECK(w.set_f32(kGlass, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.8f));
 
-    // BlurSurface: UltraThin, intensity=0.5, LE Rgba(r=0x10, g=0x20, b=0x30, a=0x80) = 0x80302010.
-    CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, NV_BLUR_MATERIAL_ULTRA_THIN));
-    CHECK(w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY, 0.5f));
-    CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT, 0x80302010u));
+    // Glass: Clear + interactive + LE Rgba(r=0x10, g=0x20, b=0x30, a=0x80) = 0x80302010.
+    CHECK(w.set(kGlass, NV_TABLE_GLASS_DESC, NV_TABLE_GLASS_VARIANT, NV_GLASS_VARIANT_CLEAR));
+    CHECK(w.set(kGlass, NV_TABLE_GLASS_DESC, NV_TABLE_GLASS_GLASS_FLAGS, NV_GLASS_FLAG_INTERACTIVE));
+    CHECK(w.set(kGlass, NV_TABLE_GLASS_DESC, NV_TABLE_GLASS_TINT, 0x80302010u));
 
     // Slim presentation-only VideoPlayer (0 commands, 0 table events): bind session_id, Cover, controls=false.
     CHECK(w.set(kVideo, NV_TABLE_VIDEO_PLAYER_DESC, NV_TABLE_VIDEO_PLAYER_SESSION_ID, videoSessionId));
@@ -154,39 +154,28 @@ void test_end_to_end_plugins_and_commands() {
                 NV_CAMERA_ORIENTATION_LOCK_PORTRAIT));
 
     CHECK([host submitNv02Frame:data_from_span(w.finish(1u))]);
-    CHECK(![[host nativeViewForNodeId:kBlur] isKindOfClass:[NvAppleBlurSurfaceView class]]);
+    CHECK(![[host nativeViewForNodeId:kGlass] isKindOfClass:[NvAppleGlassSurfaceView class]]);
     CHECK(![[host nativeViewForNodeId:kVideo] isKindOfClass:[NvAppleVideoPlayerView class]]);
     CHECK(![[host nativeViewForNodeId:kWeb] isKindOfClass:[NvAppleWebViewContainer class]]);
     CHECK(![[host nativeViewForNodeId:kCam] isKindOfClass:[NvAppleCameraPreviewView class]]);
 
     // Register all 4 opt-in plugins -> automatic resync recreates module views cleanly.
-    [rootView registerTablePlugin:nv::blur::apple::make_blur_table_plugin()];
+    [rootView registerTablePlugin:nv::glass::apple::make_glass_table_plugin()];
     [rootView registerTablePlugin:nv::video::apple::make_video_table_plugin(vidReg)];
     [rootView registerTablePlugin:nv::webview::apple::make_webview_table_plugin(webViewHost.registry())];
     [rootView registerTablePlugin:nv::apple::make_camera_table_plugin()];
 
-    // Verify BlurSurface view, LE RGBA tint, opacity composition, click-through overlay, and child.
-    NSView *blurRaw = [host nativeViewForNodeId:kBlur];
-    CHECK([blurRaw isKindOfClass:[NvAppleBlurSurfaceView class]]);
-    NvAppleBlurSurfaceView *blurView = (NvAppleBlurSurfaceView *)blurRaw;
-    weakBlur = blurView;
-    CHECK(blurView.nvBlurMaterial == nv::blur::apple::BlurMaterial::UltraThin);
-    CHECK(std::fabs(blurView.nvBlurIntensity - 0.5f) < 1e-4f);
-    CHECK(std::fabs(blurView.nvEffectiveAlpha - 0.4f) < 1e-4f);
-    CHECK(std::fabs(static_cast<float>(blurView.alphaValue) - 0.4f) < 1e-4f);
-    CHECK(blurView.nvHasTint && blurView.nvTintRgba == 0x80302010u);
-    CHECK(blurView.nvTintOverlayView != nil);
-    CHECK([blurView.nvTintOverlayView hitTest:NSMakePoint(10.0, 10.0)] == nil);
-    CGColorRef tintCg = blurView.nvTintOverlayView.layer.backgroundColor;
-    CHECK(tintCg != nullptr);
-    NSColor *tintColor = [[NSColor colorWithCGColor:tintCg] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    CHECK(tintColor != nil);
-    CHECK(std::fabs(tintColor.redComponent - (0x10 / 255.0)) < 0.01);
-    CHECK(std::fabs(tintColor.greenComponent - (0x20 / 255.0)) < 0.01);
-    CHECK(std::fabs(tintColor.blueComponent - (0x30 / 255.0)) < 0.01);
-    CHECK(std::fabs(tintColor.alphaComponent - (0x80 / 255.0)) < 0.01);
-    NSView *blurChildView = [host nativeViewForNodeId:kBlurChild];
-    CHECK(blurChildView != nil && blurChildView.superview == blurView);
+    // Verify Glass view, LE RGBA tint, opacity, interactive flag, and child mounting.
+    NSView *glassRaw = [host nativeViewForNodeId:kGlass];
+    CHECK([glassRaw isKindOfClass:[NvAppleGlassSurfaceView class]]);
+    NvAppleGlassSurfaceView *glassView = (NvAppleGlassSurfaceView *)glassRaw;
+    weakGlass = glassView;
+    CHECK(glassView.nvGlassVariantRaw == NV_APPLE_GLASS_VARIANT_CLEAR);
+    CHECK((glassView.nvGlassFlags & NV_GLASS_FLAG_INTERACTIVE) != 0u);
+    CHECK(std::fabs(static_cast<float>(glassView.alphaValue) - 0.8f) < 1e-4f);
+    CHECK(glassView.nvGlassHasTint && glassView.nvGlassTintRgba == 0x80302010u);
+    NSView *glassChildView = [host nativeViewForNodeId:kGlassChild];
+    CHECK(glassChildView != nil && glassChildView.superview == glassView.nvChildContainer);
 
     // Verify slim VideoPlayerView attached to Direct-FFI session & videoGravity.
     NSView *vidRaw = [host nativeViewForNodeId:kVideo];
@@ -229,9 +218,9 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(camView.nvOrientationLock == nv::apple::CameraOrientationLock::Portrait);
     CHECK(camView.nvEventMask == (NV_CAMERA_PREVIEW_EVENT_SET_READY | NV_CAMERA_PREVIEW_EVENT_SET_ERROR));
 
-    // Frame 2: visibility=hidden on BlurSurface, Direct-FFI Video controls, WebView commands,
+    // Frame 2: visibility=hidden on Glass, Direct-FFI Video controls, WebView commands,
     // and CameraPreview presentation update.
-    CHECK(w.set(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_VISIBILITY, NV_VISIBILITY_HIDDEN));
+    CHECK(w.set(kGlass, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_VISIBILITY, NV_VISIBILITY_HIDDEN));
     CHECK(w.set(kVideo, NV_TABLE_VIDEO_PLAYER_DESC, NV_TABLE_VIDEO_PLAYER_FIT, NV_VIDEO_RESIZE_MODE_FILL));
 
     // Direct-FFI video control-plane calls (zero table commands!).
@@ -292,9 +281,8 @@ void test_end_to_end_plugins_and_commands() {
 
     CHECK([host submitNv02Frame:data_from_span(w.finish(2u))]);
 
-    // Blur hidden -> alpha 0.
-    CHECK(std::fabs(blurView.nvEffectiveAlpha) < 1e-6f);
-    CHECK(std::fabs(static_cast<float>(blurView.alphaValue)) < 1e-6f);
+    // Glass hidden -> alpha 0.
+    CHECK(std::fabs(static_cast<float>(glassView.alphaValue)) < 1e-6f);
 
     // Video fit updated to Fill.
     CHECK(vidView.nvFit == NV_APPLE_VIDEO_FIT_FILL);
@@ -318,7 +306,7 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(w.set_bool(kWeb, NV_TABLE_WEB_VIEW_DESC, NV_TABLE_WEB_VIEW_SCROLLABLE, false));
     webViewHost.setAllowsBackForward(webSurface, webSid, false);
     expect_direct_err([&] { webViewHost.goBack(webSurface, webSid); }, NV_MOD_PERMISSION_DENIED);
-    const std::array<uint32_t, 3> remainingKids{kBlur, kVideo, kWeb};
+    const std::array<uint32_t, 3> remainingKids{kGlass, kVideo, kWeb};
     w.set_children(kRoot, remainingKids);
     w.remove(kCam);
     CHECK([host submitNv02Frame:data_from_span(w.finish(3u))]);
@@ -426,14 +414,14 @@ void test_end_to_end_plugins_and_commands() {
     });
     CHECK(cancelStatus == NV_MOD_CANCELLED);
 
-    // Replacing blur plugin recreates blur view while keeping video/web views intact.
-    NSView *prevBlur = [host nativeViewForNodeId:kBlur];
-    [rootView registerTablePlugin:nv::blur::apple::make_blur_table_plugin()];
-    NSView *nextBlur = [host nativeViewForNodeId:kBlur];
-    CHECK(nextBlur != nil && nextBlur != prevBlur);
+    // Replacing glass plugin recreates glass view while keeping video/web views intact.
+    NSView *prevGlass = [host nativeViewForNodeId:kGlass];
+    [rootView registerTablePlugin:nv::glass::apple::make_glass_table_plugin()];
+    NSView *nextGlass = [host nativeViewForNodeId:kGlass];
+    CHECK(nextGlass != nil && nextGlass != prevGlass);
     CHECK([host nativeViewForNodeId:kVideo] == vidView);
     CHECK([host nativeViewForNodeId:kWeb] == webView);
-    weakBlur = (NvAppleBlurSurfaceView *)nextBlur;
+    weakGlass = (NvAppleGlassSurfaceView *)nextGlass;
 
     // `onSurfaceTeardown(webSurface)` closes webSid (detaching WKWebView) while keeping otherSid alive.
     webViewHost.onSurfaceTeardown(webSurface);
@@ -452,7 +440,7 @@ void test_end_to_end_plugins_and_commands() {
   }
 
   // Verify zero retain cycles across all mounted native views & WKWebView after host dealloc!
-  CHECK(weakBlur == nil);
+  CHECK(weakGlass == nil);
   CHECK(weakVideo == nil);
   CHECK(weakWeb == nil);
   CHECK(weakWk == nil);
@@ -753,9 +741,9 @@ void test_video_direct_ffi_background_end_and_background_audio() {
 class ReentrantTriggerPlugin final : public nv::apple::NativeViewComponent {
  public:
   explicit ReentrantTriggerPlugin(std::atomic<uint32_t> *triggers) : triggers_(triggers) {}
-  uint64_t table_key() const noexcept override { return NV_TABLE_BLUR_SURFACE_KEY; }
+  uint64_t table_key() const noexcept override { return NV_TABLE_GLASS_KEY; }
   void bind(const nv::host::SceneReader &scene) noexcept override {
-    table_.bind(scene, NV_TABLE_BLUR_SURFACE_DESC);
+    table_.bind(scene, NV_TABLE_GLASS_DESC);
   }
   NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
     (void)ctx;
@@ -766,7 +754,7 @@ class ReentrantTriggerPlugin final : public nv::apple::NativeViewComponent {
     if (triggers_->fetch_add(1u) == 0u && ctx.host != nil) {
       // Both calls happen while `_reconciling == YES` and must defer cleanly to the next turn.
       [ctx.host forceResync];
-      [ctx.host registerTablePlugin:nv::blur::apple::make_blur_table_plugin()];
+      [ctx.host registerTablePlugin:nv::glass::apple::make_glass_table_plugin()];
     }
   }
 
@@ -778,7 +766,7 @@ class ReentrantTriggerPlugin final : public nv::apple::NativeViewComponent {
 void test_reentrant_resync_and_plugin_registration() {
   @autoreleasepool {
     constexpr uint32_t kRoot = 1u;
-    constexpr uint32_t kBlur = 2u;
+    constexpr uint32_t kGlass = 2u;
     std::atomic<uint32_t> triggers{0u};
     RCTNvMacComponentView *rootView = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     NvAppleComponentHost *host = rootView.nvHost;
@@ -787,19 +775,19 @@ void test_reentrant_resync_and_plugin_registration() {
 
     nv::host::Nv02Writer w;
     w.create(kRoot);
-    w.create(kBlur);
-    const std::array<uint32_t, 1> kids{kBlur};
+    w.create(kGlass);
+    const std::array<uint32_t, 1> kids{kGlass};
     w.set_children(kRoot, kids);
     set_box_size(w, kRoot, 300.0f, 200.0f);
-    set_box_size(w, kBlur, 120.0f, 80.0f);
-    CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, NV_BLUR_MATERIAL_THIN));
+    set_box_size(w, kGlass, 120.0f, 80.0f);
+    CHECK(w.set(kGlass, NV_TABLE_GLASS_DESC, NV_TABLE_GLASS_VARIANT, NV_GLASS_VARIANT_CLEAR));
     CHECK([host submitNv02Frame:data_from_span(w.finish(1u))]);
     CHECK(triggers.load() == 1u);
-    CHECK(![[host nativeViewForNodeId:kBlur] isKindOfClass:[NvAppleBlurSurfaceView class]]);
+    CHECK(![[host nativeViewForNodeId:kGlass] isKindOfClass:[NvAppleGlassSurfaceView class]]);
 
     // Pumping the main runloop runs the deferred plugin replacement + resync cleanly.
     CHECK(spin_main_runloop_until(2.0, ^BOOL {
-      return [[host nativeViewForNodeId:kBlur] isKindOfClass:[NvAppleBlurSurfaceView class]];
+      return [[host nativeViewForNodeId:kGlass] isKindOfClass:[NvAppleGlassSurfaceView class]];
     }));
   }
 }

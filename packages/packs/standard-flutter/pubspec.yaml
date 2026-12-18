@@ -21,7 +21,6 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_blur_flutter: ^0.1.0
   nativeview_button_flutter: ^0.1.0
   nativeview_canvas_flutter: ^0.1.0
   nativeview_charts_flutter: ^0.1.0
@@ -34,6 +33,7 @@ dependencies:
   nativeview_filesystem_dart: ^0.1.0
   nativeview_flutter: ^0.1.0
   nativeview_gauge_flutter: ^0.1.0
+  nativeview_glass_flutter: ^0.1.0
   nativeview_haptics_dart: ^0.1.0
   nativeview_host: ^0.1.0
   nativeview_image_flutter: ^0.1.0

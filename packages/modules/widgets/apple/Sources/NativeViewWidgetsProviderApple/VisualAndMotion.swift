@@ -1,5 +1,5 @@
 import Foundation
-import NativeViewBlurApple
+import NativeViewGlassApple
 import NativeViewHost
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -51,10 +51,10 @@ extension NvWidgetSceneLowerer {
             }
         }
 
-        if let blurTable = tables.blurSurface,
-           let row = reader.tableRow(blurTable, forNode: node)
+        if let glassTable = tables.glassSurface,
+           let row = reader.tableRow(glassTable, forNode: node)
         {
-            style.blurSurface = NvBlurSurfaceProps.decode(table: blurTable, row: row)
+            style.glassSurface = NvGlassProps.decode(table: glassTable, row: row)
         }
 
         if let ws = tables.widgetStyle, let row = widgetStyleRow {
@@ -181,21 +181,14 @@ public func nvWidgetRadialGradientGeometry(
     )
 }
 
-/// Maps `NvBlurMaterial` to its canonical SwiftUI `Material` tier.
+/// Maps `NvGlassVariant` to its fallback SwiftUI `Material` tier on OS < 26.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
-internal func nvWidgetBlurMaterial(_ material: NvBlurMaterial) -> Material {
-    switch material {
-    case .ultraThin: return .ultraThinMaterial
-    case .thin: return .thinMaterial
+internal func nvWidgetGlassFallbackMaterial(_ variant: NvGlassVariant) -> Material {
+    switch variant {
+    case .clear: return .ultraThinMaterial
     case .regular: return .regularMaterial
-    case .thick: return .thickMaterial
-    case .chrome:
-        #if os(tvOS) || os(watchOS)
-        return .regularMaterial
-        #else
-        return .bar
-        #endif
-    case .systemMaterial: return .regularMaterial
+    case .tinted: return .thickMaterial
+    case .container: return .ultraThinMaterial
     }
 }
 
@@ -251,18 +244,15 @@ internal func nvWidgetPrimaryColor(for fill: NvBackgroundFillView) -> Color? {
 internal struct NvWidgetBackgroundFillView: View {
     let background: NvWidgetColor?
     let backgroundFill: NvBackgroundFillView?
-    let blurSurface: NvBlurSurfaceProps?
+    let glassSurface: NvGlassProps?
 
     @ViewBuilder
     var body: some View {
         ZStack {
-            if let blur = blurSurface {
-                if blur.intensity > 0 {
-                    Rectangle()
-                        .fill(nvWidgetBlurMaterial(blur.material))
-                        .opacity(Double(blur.intensity))
-                }
-                if let tint = blur.tint, tint.a > 0 {
+            if let glass = glassSurface, glass.variant != .container {
+                Rectangle()
+                    .fill(nvWidgetGlassFallbackMaterial(glass.variant))
+                if let tint = glass.tint, tint.a > 0 {
                     tint.swiftUIColor
                 }
             }

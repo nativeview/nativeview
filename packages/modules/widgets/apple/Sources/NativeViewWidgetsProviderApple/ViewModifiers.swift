@@ -1,6 +1,6 @@
 #if canImport(SwiftUI)
 import Foundation
-import NativeViewBlurApple
+import NativeViewGlassApple
 import NativeViewHost
 import SwiftUI
 #if canImport(WidgetKit)
@@ -75,7 +75,7 @@ internal extension NvWidgetVerticalAlignment {
 internal struct NvWidgetSurfaceModifier: ViewModifier {
     let background: NvWidgetColor?
     let backgroundFill: NvBackgroundFillView?
-    let blurSurface: NvBlurSurfaceProps?
+    let glassSurface: NvGlassProps?
     let boxShadows: [NvBoxShadow]
     let borderColor: NvWidgetColor?
     let borderWidth: Float
@@ -86,7 +86,7 @@ internal struct NvWidgetSurfaceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let hasBorder = borderWidth > 0 && borderColor != nil
-        let hasFill = background != nil || backgroundFill != nil || blurSurface != nil
+        let hasFill = background != nil || backgroundFill != nil || glassSurface != nil
         let hasSurface = hasFill || hasBorder || cornerRadius > 0 || containerRelativeShape
         surfaceBody(content: content, hasSurface: hasSurface, hasFill: hasFill, hasBorder: hasBorder)
             .modifier(NvWidgetBoxShadowsModifier(
@@ -111,7 +111,7 @@ internal struct NvWidgetSurfaceModifier: ViewModifier {
             let fillLayer = NvWidgetBackgroundFillView(
                 background: background,
                 backgroundFill: backgroundFill,
-                blurSurface: blurSurface
+                glassSurface: glassSurface
             )
 
             if containerRelativeShape {
@@ -160,7 +160,7 @@ internal struct NvWidgetRootBackgroundView: View {
         let fillLayer = NvWidgetBackgroundFillView(
             background: rootBg.background,
             backgroundFill: rootBg.backgroundFill,
-            blurSurface: rootBg.blurSurface
+            glassSurface: rootBg.glassSurface
         )
         ZStack {
             if rootBg.containerRelativeShape {
@@ -212,7 +212,7 @@ internal struct NvWidgetStyleModifier: ViewModifier {
             .modifier(NvWidgetSurfaceModifier(
                 background: style.background,
                 backgroundFill: style.backgroundFill,
-                blurSurface: style.blurSurface,
+                glassSurface: style.glassSurface,
                 boxShadows: style.boxShadows,
                 borderColor: style.borderColor,
                 borderWidth: style.borderWidth,

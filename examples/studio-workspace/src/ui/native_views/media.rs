@@ -12,7 +12,7 @@ use std::sync::{
 };
 
 #[cfg(feature = "blur")]
-use nativeview_blur::{BlurMaterial, BlurSurface};
+use nativeview_style::BlurMaterial;
 #[cfg(feature = "camera")]
 use nativeview_camera::{
     CameraMirrorMode, CameraPreviewTable, CameraResizeMode, CameraSessionConfig, DirectCameraClient,
@@ -22,9 +22,11 @@ use nativeview_reactive::LocalSignal;
 use nativeview_reactive::{SharedSignal, create_effect, on_cleanup};
 #[cfg(feature = "blur")]
 use nativeview_store::Rgba;
-use nativeview_style::{cn, tw, StyleSpec};
+use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant};
-use nativeview_view::{View, component, table_effect, view};
+#[cfg(feature = "camera")]
+use nativeview_view::table_effect;
+use nativeview_view::{View, component, view};
 
 #[cfg(feature = "camera")]
 use nativeview_app::{DirectHostHandle, use_direct_host};
@@ -49,26 +51,12 @@ fn media_btn_class(active: Option<bool>) -> StyleSpec {
     }
 }
 
-/// Opt-in backdrop blur surface card writing `nv.blur_surface` (`BlurSurface`) rows reactively.
+/// Opt-in backdrop blur surface card driving `Visual::backdrop_filter` with `BlurMaterial` presets.
 #[cfg(feature = "blur")]
 #[component]
 pub(crate) fn BlurSurfaceCard() -> impl View {
     let mat_idx = LocalSignal::new(2usize); // BlurMaterial::Regular
     let full_intensity = LocalSignal::new(true);
-
-    let blur_mod = table_effect(
-        move || {
-            let (mat, _) = BLUR_MATERIALS[mat_idx.get() % BLUR_MATERIALS.len()];
-            let intensity = if full_intensity.get() { 1.0_f32 } else { 0.5_f32 };
-            (mat, intensity)
-        },
-        |tx, node, &(material, intensity)| {
-            tx.edit::<BlurSurface>(node)
-                .material(material)
-                .intensity(intensity)
-                .tint(Some(Rgba(0x1E29_3B38)));
-        },
-    );
 
     view! {
         Card(
@@ -90,10 +78,16 @@ pub(crate) fn BlurSurfaceCard() -> impl View {
             }
             Node(
                 test_id: "studio-blur-surface",
-                with: blur_mod,
+                style: move || {
+                    let (mat, _) = BLUR_MATERIALS[mat_idx.get() % BLUR_MATERIALS.len()];
+                    let intensity = if full_intensity.get() { 1.0_f32 } else { 0.5_f32 };
+                    TypedStyle::new()
+                        .backdrop_material_intensity(mat, intensity)
+                        .background(Rgba(0x1E29_3B38).into())
+                },
                 class: "w-full h-9 p-1.5 rounded-md border border-border",
             ) {
-                Text("nv.blur_surface live backdrop", class: "text-[10px] text-muted-foreground")
+                Text("backdrop_material live preset", class: "text-[10px] text-muted-foreground")
             }
             Node(class: "w-full flex-row gap-1") {
                 Button(
@@ -318,7 +312,9 @@ mod tests {
     use nativeview_abi::{EventBatchBuf, FrameId, NvModStatus, SurfaceId, TimestampUs};
     use nativeview_app::ReactiveRuntimeApp;
     use nativeview_backend_headless::HeadlessBackend;
-    use nativeview_blur::{BlurMaterial, BlurSurface};
+    use nativeview_style::BlurMaterial;
+    use nativeview_tables::filter::FilterListView;
+    use nativeview_tables::tables::Visual;
     use nativeview_camera::{
         CameraPreviewTable, CameraResizeMode, MemoryCameraBackend, box_camera_host_ops,
     };
@@ -370,32 +366,37 @@ mod tests {
                 .expect("frame 2");
         }
 
-        // 1. Verify BlurSurface table row writes and updates reactively.
+        // 1. Verify Visual::backdrop_filter material preset writes and updates reactively.
         let blur_node = app
             .surface()
             .store()
             .get_by_test_id("studio-blur-surface")
             .expect("blur surface node");
-        let initial_blur = app
-            .surface()
-            .store()
-            .try_row::<BlurSurface>(blur_node)
-            .expect("BlurSurface row");
-        assert_eq!(initial_blur.material(), BlurMaterial::Regular);
-        assert!((initial_blur.intensity() - 1.0).abs() < 1e-4);
+        let read_material = |app: &ReactiveRuntimeApp| {
+            let store = app.surface().store();
+            let res_id = store
+                .try_row::<Visual>(blur_node)
+                .expect("Visual row")
+                .backdrop_filter();
+            let words = store
+                .resources()
+                .raw_words(res_id)
+                .expect("backdrop_filter words");
+            let view = FilterListView::new(&words).expect("valid FilterListView");
+            (view.material_hint(), view.functions())
+        };
+        let (init_mat, init_fns) = read_material(&app);
+        assert_eq!(init_mat, Some(BlurMaterial::Regular));
+        assert!(!init_fns.is_empty());
 
         press_id(&mut app, "studio-blur-cycle");
         press_id(&mut app, "studio-blur-intensity");
         app.surface_mut()
             .commit_to(FrameId(3), &mut backend)
             .expect("frame 3");
-        let updated_blur = app
-            .surface()
-            .store()
-            .try_row::<BlurSurface>(blur_node)
-            .expect("updated BlurSurface row");
-        assert_eq!(updated_blur.material(), BlurMaterial::Thick);
-        assert!((updated_blur.intensity() - 0.5).abs() < 1e-4);
+        let (upd_mat, upd_fns) = read_material(&app);
+        assert_eq!(upd_mat, Some(BlurMaterial::Thick));
+        assert!(!upd_fns.is_empty());
 
         // 2. Verify CameraPreviewTable binds live Direct-FFI session and closes cleanly.
         let cam_node = app

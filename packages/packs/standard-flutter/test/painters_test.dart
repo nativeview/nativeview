@@ -11,8 +11,8 @@ final _imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.den
 final _svgShape = TableShape(SvgTable.key, SvgTable.words, !SvgTable.dense, SvgTable.defaults);
 final _canvasShape = TableShape(CanvasTable.key, CanvasTable.words, !CanvasTable.dense, CanvasTable.defaults);
 final _shaderShape = TableShape(ShaderTable.key, ShaderTable.words, !ShaderTable.dense, ShaderTable.defaults);
-final _blurShape =
-    TableShape(BlurSurfaceTable.key, BlurSurfaceTable.words, !BlurSurfaceTable.dense, BlurSurfaceTable.defaults);
+final _glassShape =
+    TableShape(GlassTable.key, GlassTable.words, !GlassTable.dense, GlassTable.defaults);
 final _nativeComponentShape = TableShape(
   NativeComponentTable.key,
   NativeComponentTable.words,
@@ -94,7 +94,7 @@ NvSceneTree _allComponentsScene() {
     ..pinSlot(_imageShape, 29)
     ..pinSlot(_canvasShape, 30)
     ..pinSlot(_shaderShape, 31)
-    ..pinSlot(_blurShape, 32)
+    ..pinSlot(_glassShape, 32)
     ..bits(_svgShape, svgNode, SvgTable.picture, 2)
     ..primarySlot(svgNode, 22)
     ..bits(_toggleShape, toggleNode, ToggleTable.checked, 1)
@@ -128,9 +128,9 @@ NvSceneTree _allComponentsScene() {
     ..primarySlot(shaderNode, 31)
     ..bits(visualShape, blurLeftBg, VisualTable.background, packRgba(255, 0, 0))
     ..bits(visualShape, blurRightBg, VisualTable.background, packRgba(0, 0, 255))
-    ..bits(_blurShape, blurNode, BlurSurfaceTable.material, NvBlurMaterial.regular)
-    ..f32(_blurShape, blurNode, BlurSurfaceTable.intensity, 1.0)
-    ..optBits(_blurShape, blurNode, BlurSurfaceTable.tint, packRgba(0, 255, 0, 128))
+    ..bits(_glassShape, blurNode, GlassTable.variant, NvGlassVariant.regular)
+    ..bits(_glassShape, blurNode, GlassTable.glassFlags, NvGlassPolicy.glassFlagInteractive)
+    ..optBits(_glassShape, blurNode, GlassTable.tint, packRgba(0, 255, 0, 128))
     ..primarySlot(blurNode, 32);
   return b.tree();
 }
@@ -162,7 +162,7 @@ void main() {
       StepperTable.key,
     ]);
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
-    expect(layerKeys, <Key64>[BlurSurfaceTable.key]);
+    expect(layerKeys, <Key64>[GlassTable.key]);
     final overlayKeys = standardFlutterOverlays().map((o) => o.tableKey).toList();
     expect(overlayKeys, <Key64>[
       TextInputTable.key,

@@ -78,7 +78,7 @@ SWIFT_PROVIDER_OBJ_LIBS=()
 for obj in \
   "$PRODUCTS_DIR/NativeViewHost.o" \
   "$PRODUCTS_DIR/NativeViewAdaptivePaintApple.o" \
-  "$PRODUCTS_DIR/NativeViewBlurApple.o" \
+  "$PRODUCTS_DIR/NativeViewGlassApple.o" \
   "$PRODUCTS_DIR/NativeViewLinkingTables.o" \
   "$PRODUCTS_DIR/NativeViewMediaFit.o" \
   "$PRODUCTS_DIR/NativeViewImageApple.o" \

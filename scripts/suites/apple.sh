@@ -77,8 +77,8 @@ suite_ios_simulator_sdk() {
     cmake --build "$base_dir" --target nv_backend_apple --parallel || return 1
   fi
 
-  # 2. Full iOS Simulator host (`-DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview;native-component"`).
-  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNV_ENABLE_E2E_PROBE=ON -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview;native-component" || return 1
+  # 2. Full iOS Simulator host (`-DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;glass;video;webview;native-component"`).
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNV_ENABLE_E2E_PROBE=ON -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;glass;video;webview;native-component" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$all_dir" --target nv_ios_shell --parallel || return 1
     otool -L "$all_dir/nv_ios_shell" | grep -q 'AVFoundation' || {
@@ -94,7 +94,7 @@ suite_ios_simulator_sdk() {
       return 1
     }
   else
-    cmake --build "$all_dir" --target nv_backend_apple nv_svg_apple nv_canvas_apple nv_image_apple nv_text_input_apple nv_toggle_apple nv_gauge_apple nv_progress_apple nv_date_text_apple nv_charts_apple nv_blur_apple nv_video_view_apple nv_webview_view_apple nv_camera_apple nv_native_component_apple --parallel || return 1
+    cmake --build "$all_dir" --target nv_backend_apple nv_svg_apple nv_canvas_apple nv_image_apple nv_text_input_apple nv_toggle_apple nv_gauge_apple nv_progress_apple nv_date_text_apple nv_charts_apple nv_glass_apple nv_video_view_apple nv_webview_view_apple nv_camera_apple nv_native_component_apple --parallel || return 1
   fi
 
   # 3. visionOS Simulator syntax check on UIKit app-scene core (when xrsimulator SDK is installed).
@@ -143,7 +143,7 @@ suite_swiftui_kit() {
     --package-path "$REPO_ROOT/packages/backends/swiftui" \
     --scratch-path "$BUILD_ROOT/backend-swiftui" \
     -Xswiftc -warnings-as-errors
-  for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts blur; do
+  for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts glass; do
     swift test \
       --package-path "$REPO_ROOT/packages/modules/$mod" \
       --scratch-path "$BUILD_ROOT/${mod}-apple" \

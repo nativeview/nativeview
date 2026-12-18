@@ -5,7 +5,6 @@
 /// platform adapters, and the optional `libnv_os_modules` C-ABI loader.
 library;
 
-export 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
 export 'package:nativeview_button_flutter/nativeview_button_flutter.dart';
 export 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
 export 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
@@ -18,6 +17,7 @@ export 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 export 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
 export 'package:nativeview_flutter/nativeview_flutter.dart';
 export 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
+export 'package:nativeview_glass_flutter/nativeview_glass_flutter.dart';
 export 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
 export 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 export 'package:nativeview_linking_dart/nativeview_linking_dart.dart';

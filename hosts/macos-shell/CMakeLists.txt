@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;glass;video;webview)")
 
 option(NV_ENABLE_COMPANION "Build macOS shell in Native View Companion mode" OFF)
 set(NV_STATIC_APP_LIB "" CACHE FILEPATH "Optional static app archive linked directly into nv_macos_shell")
@@ -124,7 +124,7 @@ foreach(_entry
   markdown_editor:platform/markdown_editor
   motion_card:platform/motion_card
   rolling_balance:platform/rolling_balance
-  blur:rendering/blur
+  glass:rendering/glass
   conformance:conformance
   pack_conformance:pack_conformance
 )
@@ -149,7 +149,7 @@ target_link_libraries(nv_macos_press_focus_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_markdown_editor_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple)
 target_link_libraries(nv_macos_motion_card_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
 target_link_libraries(nv_macos_rolling_balance_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
-target_link_libraries(nv_macos_blur_test PRIVATE nv::blur_apple)
+target_link_libraries(nv_macos_glass_test PRIVATE nv::glass_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
   nv::gauge_apple nv::date_text_apple nv::charts_apple)
@@ -185,7 +185,7 @@ add_executable(nv_macos_native_views_test tests/platform/native_views.mm)
 target_compile_options(nv_macos_native_views_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_native_views_test PRIVATE
   nv_test_macos_shell
-  nv::blur_apple
+  nv::glass_apple
   nv::video_view_apple
   nv::webview_view_apple
   nv::camera_apple
@@ -406,7 +406,7 @@ nv_host_sanitize(
   nv_color_picker_apple
   nv_date_text_apple
   nv_charts_apple
-  nv_blur_apple
+  nv_glass_apple
   nv_video_apple
   nv_video_view_apple
   nv_webview_apple

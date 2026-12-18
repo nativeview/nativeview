@@ -1,5 +1,5 @@
 import Foundation
-import NativeViewBlurApple
+import NativeViewGlassApple
 import NativeViewHost
 import NativeViewWidgetsProviderApple
 import XCTest
@@ -188,16 +188,16 @@ final class VisualAndMotionTests: XCTestCase {
         }
         b.setRow(
             node: b.rootNode,
-            key: NvBlurTables.BlurSurface.key,
-            words: NvBlurTables.BlurSurface.words,
-            defaults: NvBlurTables.BlurSurface.defaults
+            key: NvGlassTables.Glass.key,
+            words: NvGlassTables.Glass.words,
+            defaults: NvGlassTables.Glass.defaults
         ) { r in
             TestWidgetSceneBuilder.setField(
                 &r,
-                NvBlurTables.BlurSurface.material,
-                raw: NvBlurMaterial.ultraThin.rawValue
+                NvGlassTables.Glass.variant,
+                raw: NvGlassVariant.clear.rawValue
             )
-            TestWidgetSceneBuilder.setField(&r, NvBlurTables.BlurSurface.intensity, raw: Float(0.75).bitPattern)
+            TestWidgetSceneBuilder.setField(&r, NvGlassTables.Glass.glassFlags, raw: UInt32(NvGlassPolicy.glassFlagInteractive))
         }
 
         // Child badge has radial gradient + box shadow + non-identity transform.
@@ -246,14 +246,14 @@ final class VisualAndMotionTests: XCTestCase {
         } else {
             XCTFail("Expected hoisted linear gradient on rootBackground, got \(String(describing: rootBg.backgroundFill))")
         }
-        XCTAssertEqual(rootBg.blurSurface?.material, .ultraThin)
-        XCTAssertEqual(rootBg.blurSurface?.intensity ?? 0, 0.75, accuracy: 0.001)
+        XCTAssertEqual(rootBg.glassSurface?.variant, .clear)
+        XCTAssertEqual(rootBg.glassSurface?.isInteractive, true)
 
         guard case let .vStack(_, _, children, _, rootStrippedStyle) = scene.root else {
             return XCTFail("Expected root vStack, got \(scene.root)")
         }
         XCTAssertNil(rootStrippedStyle.backgroundFill)
-        XCTAssertNil(rootStrippedStyle.blurSurface)
+        XCTAssertNil(rootStrippedStyle.glassSurface)
         XCTAssertEqual(children.count, 2)
 
         guard case let .vStack(_, _, _, _, badgeStyle) = children[0] else {
@@ -287,7 +287,7 @@ final class VisualAndMotionTests: XCTestCase {
         XCTAssertFalse(NvWidgetNodeStyle(animDurationMs: 250).isTransparentWrapper)
         XCTAssertFalse(NvWidgetNodeStyle(animCurve: .springBouncy).isTransparentWrapper)
         XCTAssertFalse(NvWidgetNodeStyle(transform: NvTransform2D(translateX: 4)).isTransparentWrapper)
-        XCTAssertFalse(NvWidgetNodeStyle(blurSurface: NvBlurSurfaceProps(material: .thin)).isTransparentWrapper)
+        XCTAssertFalse(NvWidgetNodeStyle(glassSurface: NvGlassProps(variant: .clear)).isTransparentWrapper)
         XCTAssertFalse(
             NvWidgetNodeStyle(
                 backgroundFill: .solid(Rgba(r: 255, g: 0, b: 0, a: 255))
@@ -355,7 +355,7 @@ final class VisualAndMotionTests: XCTestCase {
                         NvGradientStop(offset: 1, color: Rgba(r: 40, g: 50, b: 60, a: 255)),
                     ]
                 ),
-                blurSurface: NvBlurSurfaceProps(material: .regular, intensity: 0.8)
+                glassSurface: NvGlassProps(variant: .regular)
             ),
             root: .vStack(
                 alignment: .leading,
@@ -522,26 +522,26 @@ final class VisualAndMotionTests: XCTestCase {
         XCTAssertEqual(loweredCard.root.nodeStyle?.boxShadows ?? [], [])
 
         #if canImport(CoreGraphics)
-        // Blur intensity == 0 skips Material; tint still renders at its own alpha.
-        let zeroBlur = NvWidgetScene(
+        // Glass container variant renders transparent; tinted glass paints its tint color.
+        let containerGlass = NvWidgetScene(
             family: .liveActivityDynamicIslandExpandedBottom,
             root: .vStack(alignment: .center, spacing: 0, children: [], overlays: [], style: NvWidgetNodeStyle(
-                blurSurface: NvBlurSurfaceProps(material: .thick, intensity: 0, tint: nil),
+                glassSurface: NvGlassProps(variant: .container),
                 size: NvWidgetSizeConstraint(width: 24, height: 24)
             ))
         )
-        let zeroBlurPx = Self.pixel(try Self.renderRGBA(NvWidgetRootView(scene: zeroBlur), width: 24, height: 24), width: 24, x: 12, y: 12)
-        XCTAssertEqual(zeroBlurPx.a, 0, "intensity == 0 without tint must render transparent")
+        let containerPx = Self.pixel(try Self.renderRGBA(NvWidgetRootView(scene: containerGlass), width: 24, height: 24), width: 24, x: 12, y: 12)
+        XCTAssertEqual(containerPx.a, 0, "container glass variant must render transparent")
 
-        let tintOnlyBlur = NvWidgetScene(
+        let tintedGlass = NvWidgetScene(
             family: .liveActivityDynamicIslandExpandedBottom,
             root: .vStack(alignment: .center, spacing: 0, children: [], overlays: [], style: NvWidgetNodeStyle(
-                blurSurface: NvBlurSurfaceProps(material: .thick, intensity: 0, tint: Rgba(r: 0, g: 220, b: 0, a: 255)),
+                glassSurface: NvGlassProps(variant: .tinted, tint: Rgba(r: 0, g: 220, b: 0, a: 255)),
                 size: NvWidgetSizeConstraint(width: 24, height: 24)
             ))
         )
-        let tintPx = Self.pixel(try Self.renderRGBA(NvWidgetRootView(scene: tintOnlyBlur), width: 24, height: 24), width: 24, x: 12, y: 12)
-        XCTAssertGreaterThan(tintPx.g, 180, "tint alpha must not be multiplied by blur.intensity")
+        let tintPx = Self.pixel(try Self.renderRGBA(NvWidgetRootView(scene: tintedGlass), width: 24, height: 24), width: 24, x: 12, y: 12)
+        XCTAssertGreaterThan(tintPx.g, 180, "glass tint must render green channel")
 
         // Box shadow spread & CSS stacking order: index 0 (red, spread 6) paints over index 1 (blue, spread 12).
         let shadowScene = NvWidgetScene(

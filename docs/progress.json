@@ -648,7 +648,7 @@
         "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core: macOS Contents/Resources, iOS <bundle>/assets; <exe dir>/assets on Linux/Windows; symlink-contained, regular-file-only, 32 MiB-capped reads), the header-only C++ resolver (cxx/, nv::assets_cxx, live MSVC /W4 /WX verified on Windows) shared by the GTK, Qt and Windows image leaves, and one URI-trim + relative-path policy (ASCII-only trim, no ':'/NTFS streams, no Windows device names) shared by Rust, C/C++, Swift, Java and Dart via common fixtures. Image-leaf asset:// on Apple, GTK, Qt, Windows, Android (AssetManager), Flutter (AssetBundle assets/<rel>) and web (base-relative assets/<rel>, staged by nv build --target web, hosts/web-shell/build.sh, nativeview-docs-site, and served by nv dev)."
       },
       {
-        "id": "blur",
+        "id": "glass",
         "category": "graphics",
         "level": "L3",
         "direct_spec": false,
@@ -672,7 +672,7 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified live on AppKit, UIKit iOS Simulator, and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift), verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, shared C++20 spec decoder and state leaf (cxx/, ASan/UBSan + live MSVC /W4 /WX CTest verified), GTK4 GSK gtk_snapshot_push_blur NativeViewComponent leaf (gtk/, circular + continuous squircle clipping + unblurred child container, CTest verified), Qt 6 Widgets ClippedBlurEffect/QGraphicsBlurEffect + Qt Quick QQuickPaintedItem leaf (qt/, CTest verified), Windows Direct2D CLSID_D2D1GaussianBlur PaintComponent leaf (windows/, live MSVC /W4 /WX Direct2D CTest + windows-shell verified), and Android Views (android/, API 31+ RenderEffect.createBlurEffect with API < 31 translucent tint fallback and clean detach) + Jetpack Compose (compose/, Modifier.blur with rounded/continuous clip behind crisp children) leaves wired in standard-android and verified via Robolectric."
+        "summary": "Standalone nv.glass Liquid Glass NvTable spec + GLASS_POLICY (replacing nv.blur_surface, with BlurMaterial folded into core Visual::backdrop_filter presets): Apple OS 26+ native UIGlassEffect/UIGlassContainerEffect (UIKit), NSGlassEffectView/NSGlassEffectContainerView (AppKit), and SwiftUI .glassEffect/GlassEffectContainer with older-OS fallback; Skia O(1) shared 3-level Dual-Kawase blur pyramid + SkSL lens refraction/chromatic dispersion/smooth-union merging/specular rim (0-alloc warm frames); Android 13+ shared per-root O(1) backdrop blur pyramid + AGSL RuntimeShader (Views & Compose); Flutter BackdropKey O(1) shared blur + Impeller FragmentProgram shader with Skia fallback; Web Chromium SVG displacement map + Safari/Firefox backdrop-filter fallback; Windows Direct2D shared 2-level blur pyramid + CLSID_D2D1DisplacementMap; GTK4 GSK blur + rim; Qt 6 blur + rim; TUI frosted backdrop + rim."
       },
       {
         "id": "button",
@@ -2100,7 +2100,7 @@
         "id": "ios-shell",
         "level": "L3",
         "disposition": "keep",
-        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v17 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds, and automated headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1` + `hosts/ios-shell/e2e/run.sh` in `scripts/check-all.sh --only ios`) verifying live UIKit view hierarchy, laid-out rects, `set_props`, tap event dispatch, outbound events, `NvBlurAppleComponent`, `NvNativeComponentAppleComponent` UIKit factory/props/emit/placeholder/remount/ARC teardown, and clean teardown."
+        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v17 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds, and automated headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1` + `hosts/ios-shell/e2e/run.sh` in `scripts/check-all.sh --only ios`) verifying live UIKit view hierarchy, laid-out rects, `set_props`, tap event dispatch, outbound events, `NvGlassAppleComponent`, `NvNativeComponentAppleComponent` UIKit factory/props/emit/placeholder/remount/ARC teardown, and clean teardown."
       },
       {
         "id": "macos-shell",

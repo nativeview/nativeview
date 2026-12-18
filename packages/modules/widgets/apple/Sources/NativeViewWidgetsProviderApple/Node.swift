@@ -1,5 +1,5 @@
 import Foundation
-import NativeViewBlurApple
+import NativeViewGlassApple
 import NativeViewDateTextApple
 import NativeViewGaugeApple
 import NativeViewHost
@@ -151,7 +151,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
     public var backgroundFill: NvBackgroundFillView?
     public var boxShadows: [NvBoxShadow]
     public var transform: NvTransform2D?
-    public var blurSurface: NvBlurSurfaceProps?
+    public var glassSurface: NvGlassProps?
     public var borderColor: NvWidgetColor?
     public var borderWidth: Float
     public var cornerRadius: Float
@@ -181,7 +181,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         backgroundFill: NvBackgroundFillView? = nil,
         boxShadows: [NvBoxShadow] = [],
         transform: NvTransform2D? = nil,
-        blurSurface: NvBlurSurfaceProps? = nil,
+        glassSurface: NvGlassProps? = nil,
         borderColor: NvWidgetColor? = nil,
         borderWidth: Float = 0,
         cornerRadius: Float = 0,
@@ -208,7 +208,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         self.backgroundFill = backgroundFill
         self.boxShadows = boxShadows
         self.transform = transform
-        self.blurSurface = blurSurface
+        self.glassSurface = glassSurface
         self.borderColor = borderColor
         self.borderWidth = borderWidth
         self.cornerRadius = cornerRadius
@@ -239,7 +239,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
             && backgroundFill == nil
             && boxShadows.isEmpty
             && transform == nil
-            && blurSurface == nil
+            && glassSurface == nil
             && (borderWidth <= 0 || borderColor == nil)
             && cornerRadius <= 0
             && opacity >= 0.999
@@ -485,7 +485,7 @@ public indirect enum NvWidgetNode: Equatable, Sendable {
 public struct NvWidgetRootBackground: Hashable, Sendable {
     public var background: NvWidgetColor?
     public var backgroundFill: NvBackgroundFillView?
-    public var blurSurface: NvBlurSurfaceProps?
+    public var glassSurface: NvGlassProps?
     public var padding: NvWidgetEdgeInsets
     public var borderColor: NvWidgetColor?
     public var borderWidth: Float
@@ -495,7 +495,7 @@ public struct NvWidgetRootBackground: Hashable, Sendable {
     public init(
         background: NvWidgetColor? = nil,
         backgroundFill: NvBackgroundFillView? = nil,
-        blurSurface: NvBlurSurfaceProps? = nil,
+        glassSurface: NvGlassProps? = nil,
         padding: NvWidgetEdgeInsets = .zero,
         borderColor: NvWidgetColor? = nil,
         borderWidth: Float = 0,
@@ -504,7 +504,7 @@ public struct NvWidgetRootBackground: Hashable, Sendable {
     ) {
         self.background = background
         self.backgroundFill = backgroundFill
-        self.blurSurface = blurSurface
+        self.glassSurface = glassSurface
         self.padding = padding
         self.borderColor = borderColor
         self.borderWidth = borderWidth
@@ -516,7 +516,7 @@ public struct NvWidgetRootBackground: Hashable, Sendable {
     public var hasVisibleSurface: Bool {
         background != nil
             || backgroundFill != nil
-            || blurSurface != nil
+            || glassSurface != nil
             || (borderWidth > 0 && borderColor != nil)
     }
 }

@@ -1,4 +1,3 @@
-import NativeViewBlurSwiftUI
 import NativeViewButtonSwiftUI
 import NativeViewCanvasSwiftUI
 import NativeViewChartsSwiftUI
@@ -8,6 +7,7 @@ import NativeViewColorPickerSwiftUI
 import NativeViewDatePickerSwiftUI
 import NativeViewDateTextSwiftUI
 import NativeViewGaugeSwiftUI
+import NativeViewGlassSwiftUI
 import NativeViewImageSwiftUI
 import NativeViewNativeComponentSwiftUI
 import NativeViewProgressSwiftUI
@@ -28,7 +28,7 @@ import NativeViewWebViewSwiftUI
 /// `nv.image`, `nv.canvas`, `nv.shader`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.checkbox`,
 /// `nv.slider`, `nv.select`, `nv.date_picker`, `nv.time_picker`, `nv.stepper`,
 /// `nv.segmented_control`, `nv.color_picker`, `nv.date_text`, `nv.chart`, `nv.text_input`,
-/// `nv.button`, `nv.pressable`, `nv.blur_surface`, `nv.web_view`, `nv.video_player`,
+/// `nv.button`, `nv.pressable`, `nv.glass`, `nv.web_view`, `nv.video_player`,
 /// `nv.native_component`, and `nv.context_menu`).
 public enum NvStandardComponents {
     /// Registers all 7 standard visual `PaintComponent` modules and the 18 overlay components onto `registry`.
@@ -45,7 +45,7 @@ public enum NvStandardComponents {
             NvSelectOverlayComponent(), NvDatePickerOverlayComponent(),
             NvTimePickerOverlayComponent(), NvStepperOverlayComponent(),
             NvSegmentedControlOverlayComponent(), NvColorPickerOverlayComponent(),
-            NvBlurOverlayComponent(), NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
+            NvGlassOverlayComponent(), NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
             NvNativeComponentOverlayComponent(), NvContextMenuOverlayComponent(),
         ])
     }

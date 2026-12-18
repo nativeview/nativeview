@@ -4289,7 +4289,6 @@ dependencies = [
  "nativeview-accessibility-windows",
  "nativeview-adaptive-paint",
  "nativeview-app-scene",
- "nativeview-blur",
  "nativeview-button",
  "nativeview-camera",
  "nativeview-canvas",
@@ -4774,60 +4773,6 @@ dependencies = [
  "nativeview-workspace-hack",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "nativeview-blur"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nativeview-abi",
- "nativeview-store",
- "nativeview-workspace-hack",
-]
-
-[[package]]
-name = "nativeview-blur-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nativeview-abi",
- "nativeview-backend-skia",
- "nativeview-blur",
- "nativeview-engine",
- "nativeview-store",
- "nativeview-tables",
- "nativeview-test-support",
- "nativeview-workspace-hack",
- "skia-safe",
-]
-
-[[package]]
-name = "nativeview-blur-tui"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nativeview-abi",
- "nativeview-backend-tui",
- "nativeview-blur",
- "nativeview-compositor",
- "nativeview-engine",
- "nativeview-layout",
- "nativeview-store",
- "nativeview-tables",
- "nativeview-test-support",
- "nativeview-workspace-hack",
-]
-
-[[package]]
-name = "nativeview-blur-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nativeview-backend-web",
- "nativeview-blur",
- "nativeview-store",
- "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -7942,7 +7887,6 @@ dependencies = [
  "nativeview-assets",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
- "nativeview-blur-skia",
  "nativeview-button",
  "nativeview-button-skia",
  "nativeview-camera",
@@ -8330,8 +8274,6 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-web",
- "nativeview-blur",
- "nativeview-blur-web",
  "nativeview-camera",
  "nativeview-camera-web",
  "nativeview-canvas",
@@ -8876,7 +8818,6 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-app-scene",
  "nativeview-backend-tui",
- "nativeview-blur-tui",
  "nativeview-camera-tui",
  "nativeview-canvas",
  "nativeview-canvas-tui",
@@ -9403,7 +9344,6 @@ dependencies = [
  "nativeview-app-scene-web",
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
- "nativeview-blur-web",
  "nativeview-button-web",
  "nativeview-camera",
  "nativeview-camera-web",
@@ -9548,13 +9488,13 @@ dependencies = [
  "nativeview-abi",
  "nativeview-adaptive-paint",
  "nativeview-app",
- "nativeview-blur",
  "nativeview-canvas",
  "nativeview-charts",
  "nativeview-codec",
  "nativeview-date-text",
  "nativeview-engine",
  "nativeview-gauge",
+ "nativeview-glass",
  "nativeview-hash",
  "nativeview-image",
  "nativeview-layout",
@@ -9612,7 +9552,6 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
- "nativeview-blur",
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",

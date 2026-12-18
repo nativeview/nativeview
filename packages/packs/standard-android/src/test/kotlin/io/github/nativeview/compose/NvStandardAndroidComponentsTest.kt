@@ -28,10 +28,11 @@ import io.github.nativeview.android.TestResourceHost
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables
-import io.github.nativeview.modules.blur.NvBlurSurfaceView
-import io.github.nativeview.modules.blur.compose.NvBlurComposeComponent
-import io.github.nativeview.modules.blur.compose.NvBlurSnapshot
-import io.github.nativeview.modules.blur.generated.NvBlurTables
+import io.github.nativeview.modules.glass.NvGlassSurfaceView
+import io.github.nativeview.modules.glass.compose.NvGlassComposeComponent
+import io.github.nativeview.modules.glass.compose.NvGlassSnapshot
+import io.github.nativeview.modules.glass.generated.NvGlassPolicy
+import io.github.nativeview.modules.glass.generated.NvGlassTables
 import io.github.nativeview.modules.button.NvButtonAndroidComponent
 import io.github.nativeview.modules.button.compose.NvButtonComposeComponent
 import io.github.nativeview.modules.button.compose.NvButtonSnapshot
@@ -250,7 +251,7 @@ class NvStandardAndroidComponentsTest {
         val tpTbl = scene.table(NvTimePickerTables.TimePicker.KEY, NvTimePickerTables.TimePicker.WORDS)
         val stTbl = scene.table(NvStepperTables.Stepper.KEY, NvStepperTables.Stepper.WORDS)
         val gpuTbl = scene.table(NvGpuCanvasTables.GpuSurface.KEY, NvGpuCanvasTables.GpuSurface.WORDS)
-        val blurTbl = scene.table(NvBlurTables.BlurSurface.KEY, NvBlurTables.BlurSurface.WORDS)
+        val glassTbl = scene.table(NvGlassTables.Glass.KEY, NvGlassTables.Glass.WORDS).withDefaults(NvGlassTables.Glass.defaults())
         val canvasTbl = scene.table(NvCanvasTables.Canvas.KEY, NvCanvasTables.Canvas.WORDS)
         val shaderTbl = scene.table(NvShaderTables.Shader.KEY, NvShaderTables.Shader.WORDS)
         val ncTbl = scene.table(NvNativeComponentTables.NativeComponent.KEY, NvNativeComponentTables.NativeComponent.WORDS)
@@ -291,9 +292,9 @@ class NvStandardAndroidComponentsTest {
             .set(19, NvStepperTables.Stepper.STEP, 1f)
         gpuTbl.set(20, NvGpuCanvasTables.GpuSurface.SURFACE_ID, 77)
             .set(20, NvGpuCanvasTables.GpuSurface.FRAME_REV, 1)
-        blurTbl.set(21, NvBlurTables.BlurSurface.MATERIAL, NvBlurTables.Values.BlurMaterial.THICK)
-            .set(21, NvBlurTables.BlurSurface.INTENSITY, 0.5f)
-            .set(21, NvBlurTables.BlurSurface.TINT, packRgba(30, 80, 180, 128))
+        glassTbl.set(21, NvGlassTables.Glass.VARIANT, NvGlassTables.Values.GlassVariant.TINTED)
+            .set(21, NvGlassTables.Glass.GLASS_FLAGS, NvGlassPolicy.GLASS_FLAG_INTERACTIVE)
+            .set(21, NvGlassTables.Glass.TINT, packRgba(30, 80, 180, 128))
         canvasTbl.set(22, NvCanvasTables.Canvas.DRAW_LIST, 16)
         shaderTbl.set(23, NvShaderTables.Shader.PRESET, NvShaderTables.Values.ShaderPreset.AURORA_GLOW)
             .set(23, NvShaderTables.Shader.TIME_S, 0.5f)
@@ -471,9 +472,11 @@ class NvStandardAndroidComponentsTest {
         }
         assertTrue(countNonZeroCompose(gpuComposeImg) > 100)
 
-        val blurNode = state[scene.id(21)]!!
-        assertTrue(compose.componentAtSlot(blurNode.componentSlot) is NvBlurComposeComponent)
-        assertEquals(12f, (blurNode.component as NvBlurSnapshot).blurRadiusDp, 0.001f)
+        val glassNode = state[scene.id(21)]!!
+        assertTrue(compose.componentAtSlot(glassNode.componentSlot) is NvGlassComposeComponent)
+        val glassSnap = glassNode.component as NvGlassSnapshot
+        assertEquals(NvGlassTables.Values.GlassVariant.TINTED, glassSnap.props.variant)
+        assertTrue(glassSnap.props.isInteractive)
 
         val ncNode = state[scene.id(24)]!!
         assertTrue(compose.componentAtSlot(ncNode.componentSlot) is NvNativeComponentComposeComponent)
@@ -563,9 +566,9 @@ class NvStandardAndroidComponentsTest {
         assertTrue(countNonZeroAndroid(gpuAndroidBmp) > 100)
         GpuSurfaceFrameStore.shared().removeSurface(77)
 
-        val blurView = renderer.viewOf(scene.id(21)) as NvBlurSurfaceView
-        assertTrue(blurView.hasRenderEffect())
-        assertEquals(12f, blurView.blurRadiusPx(), 0.001f)
+        val glassView = renderer.viewOf(scene.id(21)) as NvGlassSurfaceView
+        assertEquals(NvGlassTables.Values.GlassVariant.TINTED, glassView.currentProps().variant)
+        assertTrue(glassView.currentProps().isInteractive)
 
         assertNotNull("Android Views native-component placeholder mounted", renderer.viewOf(scene.id(24)))
 

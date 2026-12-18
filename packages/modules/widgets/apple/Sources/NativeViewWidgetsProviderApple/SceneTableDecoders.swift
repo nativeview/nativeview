@@ -1,6 +1,6 @@
 import Foundation
 import NativeViewAdaptivePaintApple
-import NativeViewBlurApple
+import NativeViewGlassApple
 import NativeViewHost
 import NativeViewImageApple
 import NativeViewLinkingTables
@@ -21,7 +21,7 @@ extension NvWidgetSceneLowerer {
         let accessibility: TableReader?
         let adaptivePaint: TableReader?
         let transform: TableReader?
-        let blurSurface: TableReader?
+        let glassSurface: TableReader?
         let widgetStyle: TableReader?
         let widgetAction: TableReader?
         let adapters: [UInt64: TableReader]
@@ -37,7 +37,7 @@ extension NvWidgetSceneLowerer {
             self.accessibility = reader.table(key: NvTables.Accessibility.key)
             self.adaptivePaint = reader.table(key: NvAdaptivePaintTables.AdaptivePaint.key)
             self.transform = reader.table(key: NvTables.Transform.key)
-            self.blurSurface = reader.table(key: NvBlurTables.BlurSurface.key)
+            self.glassSurface = reader.table(key: NvGlassTables.Glass.key)
             self.widgetStyle = reader.table(key: NvWidgetsTables.WidgetStyle.key)
             self.widgetAction = reader.table(key: NvWidgetsTables.WidgetAction.key)
             var resolved: [UInt64: TableReader] = [:]

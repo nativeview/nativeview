@@ -466,7 +466,7 @@ public struct NvWidgetSceneLowerer: Sendable {
     private func shouldHoistRootStyle(_ style: NvWidgetNodeStyle) -> Bool {
         style.background != nil
             || style.backgroundFill != nil
-            || style.blurSurface != nil
+            || style.glassSurface != nil
             || !style.padding.isZero
             || style.borderWidth > 0
             || style.cornerRadius > 0
@@ -476,7 +476,7 @@ public struct NvWidgetSceneLowerer: Sendable {
         let bg = NvWidgetRootBackground(
             background: style.background,
             backgroundFill: style.backgroundFill,
-            blurSurface: style.blurSurface,
+            glassSurface: style.glassSurface,
             padding: style.padding,
             borderColor: style.borderColor,
             borderWidth: style.borderWidth,
@@ -486,7 +486,7 @@ public struct NvWidgetSceneLowerer: Sendable {
         var stripped = style
         stripped.background = nil
         stripped.backgroundFill = nil
-        stripped.blurSurface = nil
+        stripped.glassSurface = nil
         stripped.boxShadows = []
         stripped.padding = .zero
         stripped.borderColor = nil

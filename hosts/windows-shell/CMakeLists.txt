@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;blur;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;glass;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
 
 option(NV_ENABLE_COMPANION "Build nv_windows_shell in Companion Shell mode" OFF)
 option(NV_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nv_rnw_component)" OFF)
@@ -323,13 +323,26 @@ nv_set_desktop_warnings(nv_windows_gpu_surface_test)
 target_link_libraries(nv_windows_gpu_surface_test PRIVATE nv::gpu_canvas_windows nv::backend_windows nv::host_test_support)
 add_test(NAME windows_gpu_surface_test COMMAND nv_windows_gpu_surface_test)
 
+if(NOT TARGET nv::glass_windows)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/glass/windows"
+    "${CMAKE_BINARY_DIR}/nv_glass_windows"
+  )
+endif()
+add_executable(nv_windows_glass_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/glass/windows/tests/component.cpp"
+)
+nv_set_desktop_warnings(nv_windows_glass_test)
+target_link_libraries(nv_windows_glass_test PRIVATE nv::glass_windows nv::backend_windows nv::host_test_support)
+add_test(NAME windows_glass_test COMMAND nv_windows_glass_test)
+
 add_executable(nv_windows_hot_reload_test tests/hot_reload.cpp)
 nv_set_desktop_warnings(nv_windows_hot_reload_test)
 nv_use_app_module_fixtures(nv_windows_hot_reload_test nv_win_fixture)
 target_link_libraries(nv_windows_hot_reload_test PRIVATE nv::backend_windows nv::host_test_support)
 add_test(NAME windows_hot_reload_test COMMAND nv_windows_hot_reload_test)
 
-nv_host_sanitize(nv_backend_windows nv_windows_shell_test nv_windows_backend_consumer_check nv_gpu_canvas_host nv_gpu_canvas_windows nv_windows_gpu_surface_test nv_windows_hot_reload_test)
+nv_host_sanitize(nv_backend_windows nv_windows_shell_test nv_windows_backend_consumer_check nv_gpu_canvas_host nv_gpu_canvas_windows nv_windows_gpu_surface_test nv_glass_windows nv_windows_glass_test nv_windows_hot_reload_test)
 if(TARGET nv_windows_shell)
   nv_host_sanitize(nv_windows_shell)
 endif()

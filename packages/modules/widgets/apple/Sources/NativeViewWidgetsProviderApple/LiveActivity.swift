@@ -375,7 +375,7 @@ public enum NvLiveActivityLockScreenStyle {
     /// delegating solely to `.activityBackgroundTint(_:)`.
     public static func usesInlineRootBackground(for scene: NvWidgetScene) -> Bool {
         guard let rootBg = scene.rootBackground else { return false }
-        if rootBg.blurSurface != nil { return true }
+        if rootBg.glassSurface != nil { return true }
         if rootBg.borderWidth > 0 && rootBg.borderColor != nil { return true }
         if rootBg.cornerRadius > 0 || rootBg.containerRelativeShape { return true }
         if let fill = rootBg.backgroundFill {
@@ -410,7 +410,7 @@ public enum NvLiveActivityLockScreenStyle {
     }
 
     private static func hasVisibleFill(_ rootBg: NvWidgetRootBackground) -> Bool {
-        if rootBg.blurSurface != nil { return true }
+        if rootBg.glassSurface != nil { return true }
         if let fill = rootBg.backgroundFill {
             switch fill {
             case let .solid(rgba):
