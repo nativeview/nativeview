@@ -344,3 +344,16 @@ Widget nvBuildOverlayPlatformView({
     _ => SizedBox.expand(key: key),
   };
 }
+
+/// Activation helpers over [NvCanvasController.dispatch], shared by every overlay (and by test
+/// fakes implementing the controller).
+extension NvCanvasPress on NvCanvasController {
+  /// Dispatches a timestamped [RuntimeEvent.press] on [nodeId] at the center of its on-screen
+  /// [rect]: the activation a native overlay control (button, checkbox, switch) reports.
+  void dispatchPressAt(int nodeId, Rect rect) {
+    final center = rect.center;
+    dispatch(<RuntimeEvent>[
+      RuntimeEvent.press(nodeId, center.dx, center.dy, timestampUs: DateTime.now().microsecondsSinceEpoch),
+    ]);
+  }
+}
