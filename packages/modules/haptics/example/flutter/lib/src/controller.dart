@@ -58,18 +58,18 @@ final class HapticEventEntry {
           : status.label;
 }
 
-/// Interactive controller wiring UI triggers through [HapticsPlatformAdapter].
+/// Interactive controller wiring UI triggers through [HapticsClient].
 final class HapticsShowcaseController extends ChangeNotifier {
   HapticsShowcaseController({
     HapticsPlatformAdapter? adapter,
     this.surfaceId = 1,
     this.reloadGen = 1,
-    this.backendSummary = 'HapticsPlatformAdapter -> FlutterHapticsAdapter',
-  }) : _adapter = adapter ?? const FlutterHapticsAdapter();
+    this.backendSummary = 'HapticsClient -> FlutterHapticsAdapter',
+  }) : _client = (adapter ?? const FlutterHapticsAdapter()).toClient();
 
   static const int maxHistoryCount = 60;
 
-  final HapticsPlatformAdapter _adapter;
+  final HapticsClient _client;
   final int surfaceId;
   final int reloadGen;
   final String backendSummary;
@@ -121,7 +121,7 @@ final class HapticsShowcaseController extends ChangeNotifier {
       category: HapticEventCategory.impact,
       label: 'Impact ${HapticsCatalog.impactLabel(style)}',
       detail: 'impact(${style.name})',
-      action: () => _adapter.impact(style),
+      action: () => _client.impact(style),
     );
   }
 
@@ -133,7 +133,7 @@ final class HapticsShowcaseController extends ChangeNotifier {
       category: HapticEventCategory.notification,
       label: 'Notify ${HapticsCatalog.notificationLabel(kind)}',
       detail: 'notification(${kind.name})',
-      action: () => _adapter.notification(kind),
+      action: () => _client.notification(kind),
     );
   }
 
@@ -145,7 +145,7 @@ final class HapticsShowcaseController extends ChangeNotifier {
       category: HapticEventCategory.selection,
       label: 'Selection',
       detail: 'selection()',
-      action: () => _adapter.selection(),
+      action: () => _client.selection(),
     );
   }
 
@@ -157,7 +157,7 @@ final class HapticsShowcaseController extends ChangeNotifier {
       category: HapticEventCategory.interaction,
       label: HapticsCatalog.interactionLabel(kind),
       detail: 'interaction(${kind.name})',
-      action: () => _adapter.interaction(kind),
+      action: () => _client.interaction(kind),
     );
   }
 
@@ -173,15 +173,15 @@ final class HapticsShowcaseController extends ChangeNotifier {
         switch (interaction) {
           case HapticInteraction.tap:
           case HapticInteraction.snap:
-            _adapter.selection();
+            _client.selection();
           case HapticInteraction.pressDown:
-            _adapter.impact(ImpactStyle.light);
+            _client.impact(ImpactStyle.light);
           case HapticInteraction.toggleOn:
-            _adapter.interaction(InteractionHaptic.toggleOn);
+            _client.interaction(InteractionHaptic.toggleOn);
           case HapticInteraction.toggleOff:
-            _adapter.interaction(InteractionHaptic.toggleOff);
+            _client.interaction(InteractionHaptic.toggleOff);
           case HapticInteraction.longPress:
-            _adapter.interaction(InteractionHaptic.longPress);
+            _client.interaction(InteractionHaptic.longPress);
         }
       },
     );
@@ -205,7 +205,7 @@ final class HapticsShowcaseController extends ChangeNotifier {
       category: HapticEventCategory.interaction,
       label: 'Scroll Snap #${clamped + 1}',
       detail: 'snap detent ${clamped + 1}/5 -> selection()',
-      action: () => _adapter.selection(),
+      action: () => _client.selection(),
     );
   }
 
@@ -223,7 +223,7 @@ final class HapticsShowcaseController extends ChangeNotifier {
       return;
     }
     try {
-      _adapter.prepare(style);
+      _client.prepare(style);
       _preparedCount += 1;
       _lastError = null;
       _record(

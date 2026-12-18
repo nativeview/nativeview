@@ -1,36 +1,126 @@
 ---
 title: "Getting Started"
-description: "Install nativeview-haptics, attach declarative view! triggers, call imperative and batched APIs, wire platform hosts, and handle NvModStatus."
+description: "Add the Haptics module to your project, trigger impact, notification, selection, and interaction feedback across all 6 SDK languages, and handle status codes."
 order: 1
 ---
 
 # Getting Started
 
-This guide covers feature flags, declarative `view!` modifiers, imperative and batched playback, host wiring, and error handling.
+This guide covers adding Haptics to your project, triggering haptic feedback across all 6 SDK languages, and handling platform status codes.
 
-## Installation & Feature Flags
+## Adding the Dependency
 
-Add `nativeview-haptics` to `Cargo.toml` with the features your crate needs:
+Add the Haptics package to your project:
 
-```toml
-[dependencies]
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
 # Declarative UI modifiers inside a view! app:
+[dependencies]
 nativeview-haptics = { version = "0.1", features = ["view"] }
 
 # Host binary linking OS-native haptics (macOS / iOS / Windows):
-# nativeview-haptics = { version = "0.1", features = ["native", "runtime"] }
+[dependencies]
+nativeview-haptics = { version = "0.1", features = ["native", "runtime"] }
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/haptics"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewHapticsApple", package: "haptics"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/haptics/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-haptics-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_haptics_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/haptics)
+target_link_libraries(my_app PRIVATE nv_mod_haptics)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/haptics": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 | Feature | Default | What It Enables |
 | :--- | :---: | :--- |
 | `spec` | Yes | `HapticsBackend`, `DirectHapticsClient`, `HapticsBatch`, `HapticsService`, `MemoryHaptics`, `Haptic` table, `dispatch_haptic_event`, `policy::HAPTICS_WEB_POLICY` |
-| `view` | No | `NodeHapticExt` (`.haptic`, `.haptic_on`, `.haptic_down`, `.haptic_long_press`, `.haptic_snap`, `.haptic_for`), `haptic_modifier`, `press_haptic_modifier`, `opt_press_haptic_modifier` (a component's optional `haptic` prop; `None` clears the lane), and automatic `ReactiveSurface` pre-dispatch |
+| `view` | No | `NodeHapticExt` (`.haptic`, `.haptic_on`, `.haptic_down`, `.haptic_long_press`, `.haptic_snap`, `.haptic_for`), `haptic_modifier`, `press_haptic_modifier`, `opt_press_haptic_modifier`, and automatic `ReactiveSurface` pre-dispatch |
 | `runtime` | No | `HapticPressInterceptor` and `install_haptics_runtime` for `SurfaceRuntime` |
 | `native` | No | `NativeHaptics` OS backend (Apple `AppKit`/`UIKit` and Windows `SimpleHapticsController`; `Unsupported` elsewhere) |
 
 <Callout kind="warning" title="Keep `native` in the Host Process">
 Leave `native` disabled in shared UI crates and hot-reloaded app dylibs so only the host process links OS frameworks. Your UI code dispatches through the host's bound `DirectHapticsClient` automatically.
 </Callout>
+
+</LangOnly>
+
+## Quick Start
+
+Pre-warm the haptic generator and trigger impact, notification, selection, and semantic interaction feedback:
+
+<LangTabs>
+
+```rust
+use nativeview_haptics::{
+    HapticStyle, HapticsBackend, ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic,
+};
+
+let haptics = MemoryHaptics::new();
+
+haptics.prepare(HapticStyle::ImpactMedium)?;
+haptics.impact(ImpactStyle::Medium)?;
+haptics.notification(NotificationHaptic::Success)?;
+haptics.selection()?;
+haptics.interaction(InteractionHaptic::ToggleOn)?;
+```
+
+```swift file=../examples/swift/Sources/HapticsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 ## Declarative Haptics in `view!`
 
@@ -242,9 +332,13 @@ In a `wasm32` web host using `nativeview-haptics-web`:
 </Tab>
 </Tabs>
 
+</LangOnly>
+
 ## Handling Status Codes & Errors
 
-Every `HapticsBackend` method returns `Result<(), NvModStatus>`. Haptics are an enhancement, so treat `Unsupported` as a normal outcome on hardware without actuators:
+Haptics are an enhancement, so treat `Unsupported` as a normal outcome on hardware without actuators:
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::NvModStatus;
@@ -270,3 +364,12 @@ fn main() {
 ```
 
 For `execute_batch` / `submit_batch`, errors return `BatchError<NvModStatus>`, which reports both the failing status and the 0-based `op_index` where execution stopped. Declarative dispatch (`dispatch_haptic_event`) automatically swallows `NvModStatus::Unsupported` so non-haptic platforms stay quiet without app-level error handling.
+
+</LangOnly>
+
+| Status | Common Causes |
+| :--- | :--- |
+| `Unsupported` | Hardware without a haptic actuator (Linux, standard desktop Windows PC, headless host, iOS Simulator without Taptic Engine), Safari without switch fallback, or browser refused `navigator.vibrate`. |
+| `PermissionDenied` | Android `Vibrator` fallback called without `android.permission.VIBRATE` when no `View` is attached. |
+| `InvalidArg` | Invalid enum discriminant passed across the ABI. |
+| `IoError` | OS haptic controller or actuator I/O failure. |

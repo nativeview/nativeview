@@ -47,3 +47,54 @@ final class UnsupportedHapticsAdapter implements HapticsPlatformAdapter {
   @override
   void prepare(HapticStyle style) => _unsupported();
 }
+
+/// Opt-in recording adapter for headless tests and standalone examples (never a default fallback).
+final class RecordingHapticsAdapter implements HapticsPlatformAdapter {
+  final List<String> log = <String>[];
+
+  @override
+  void impact(ImpactStyle style) => log.add('impact:${style.name}');
+
+  @override
+  void notification(NotificationHaptic kind) => log.add('notification:${kind.name}');
+
+  @override
+  void selection() => log.add('selection');
+
+  @override
+  void interaction(InteractionHaptic kind) => log.add('interaction:${kind.name}');
+
+  @override
+  void prepare(HapticStyle style) => log.add('prepare:${style.name}');
+}
+
+final class _AdapterLocalProvider implements HapticsLocalProvider {
+  _AdapterLocalProvider(this._adapter);
+  final HapticsPlatformAdapter _adapter;
+
+  @override
+  void impact(ImpactStyle style) => _adapter.impact(style);
+
+  @override
+  void notification(NotificationHaptic kind) => _adapter.notification(kind);
+
+  @override
+  void selection() => _adapter.selection();
+
+  @override
+  void interaction(InteractionHaptic kind) => _adapter.interaction(kind);
+
+  @override
+  void prepare(HapticStyle style) => _adapter.prepare(style);
+}
+
+/// Adapts any pure-Dart/Flutter [HapticsPlatformAdapter] into a zero-FFI [HapticsClient].
+extension HapticsPlatformAdapterClientExt on HapticsPlatformAdapter {
+  /// Returns an in-process [HapticsClient] backed by this adapter (web-safe, zero FFI hop).
+  HapticsClient toClient() => HapticsClient.inProcess(_AdapterLocalProvider(this));
+
+  /// Registers this adapter as the default in-process provider for `HapticsClient()`.
+  void registerDefault() {
+    NvServiceRegistry.registerProvider(HapticsDirectConstants.serviceId, _AdapterLocalProvider(this));
+  }
+}

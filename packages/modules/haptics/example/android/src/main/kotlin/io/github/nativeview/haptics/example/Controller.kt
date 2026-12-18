@@ -2,6 +2,7 @@ package io.github.nativeview.haptics.example
 
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HapticStyle
+import io.github.nativeview.hybrid.HapticsClient
 import io.github.nativeview.hybrid.HapticsProvider
 import io.github.nativeview.hybrid.ImpactStyle
 import io.github.nativeview.hybrid.InteractionHaptic
@@ -54,9 +55,10 @@ data class HapticLogEntry(
 }
 
 class ShowcaseController(
-    private val host: HapticsProvider,
-    private val surfaceToken: Long = DEFAULT_SURFACE_TOKEN,
+    host: HapticsProvider,
+    surfaceToken: Long = DEFAULT_SURFACE_TOKEN,
 ) {
+    private val client = HapticsClient(host, surfaceToken)
     var isMuted: Boolean = false
         set(value) {
             if (field != value) {
@@ -108,7 +110,7 @@ class ShowcaseController(
             label = "Impact ${style.name}",
             detail = "impact(${style.name})",
         ) {
-            host.impact(surfaceToken, style)
+            client.impact(style)
         }
     }
 
@@ -121,7 +123,7 @@ class ShowcaseController(
             label = "Notify ${kind.name}",
             detail = "notification(${kind.name})",
         ) {
-            host.notification(surfaceToken, kind)
+            client.notification(kind)
         }
     }
 
@@ -134,7 +136,7 @@ class ShowcaseController(
             label = "Selection",
             detail = "selection()",
         ) {
-            host.selection(surfaceToken)
+            client.selection()
         }
     }
 
@@ -149,15 +151,15 @@ class ShowcaseController(
         ) {
             when (interaction) {
                 DeclarativeInteraction.Tap, DeclarativeInteraction.Snap ->
-                    host.selection(surfaceToken)
+                    client.selection()
                 DeclarativeInteraction.PressDown ->
-                    host.impact(surfaceToken, ImpactStyle.Light)
+                    client.impact(ImpactStyle.Light)
                 DeclarativeInteraction.ToggleOn ->
-                    host.interaction(surfaceToken, InteractionHaptic.ToggleOn)
+                    client.interaction(InteractionHaptic.ToggleOn)
                 DeclarativeInteraction.ToggleOff ->
-                    host.interaction(surfaceToken, InteractionHaptic.ToggleOff)
+                    client.interaction(InteractionHaptic.ToggleOff)
                 DeclarativeInteraction.LongPress ->
-                    host.interaction(surfaceToken, InteractionHaptic.LongPress)
+                    client.interaction(InteractionHaptic.LongPress)
             }
         }
     }
@@ -179,7 +181,7 @@ class ShowcaseController(
             label = "Scroll Snap #${clamped + 1}",
             detail = "snap detent ${clamped + 1}/$SNAP_DETENT_COUNT -> selection()",
         ) {
-            host.selection(surfaceToken)
+            client.selection()
         }
     }
 
@@ -221,7 +223,7 @@ class ShowcaseController(
             return
         }
         try {
-            host.prepare(surfaceToken, style)
+            client.prepare(style)
             preparedCount += 1
             clearError()
             record(HapticCategory.Prepare, label, detail, HapticOutcome.Dispatched)

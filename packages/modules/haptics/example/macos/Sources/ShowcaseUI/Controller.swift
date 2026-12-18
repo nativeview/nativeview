@@ -53,7 +53,7 @@ public struct HapticEventEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Main-actor view model driving `HapticsProvider` (`AppleHapticsHost` by default)
+/// Main-actor view model driving `HapticsClient` (backed by `AppleHapticsHost` by default)
 /// with live event history, mute control, and optional pre-warming.
 @MainActor
 public final class HapticsShowcaseController: ObservableObject {
@@ -72,7 +72,7 @@ public final class HapticsShowcaseController: ObservableObject {
     public let capability: HapticsCapability
     public let surface: NvSurfaceToken
 
-    private let host: any HapticsProvider
+    private let client: HapticsClient
     private var nextEventId: Int = 1
 
     public init(
@@ -80,7 +80,7 @@ public final class HapticsShowcaseController: ObservableObject {
         surface: NvSurfaceToken = NvSurfaceToken(surface_id: 1, reload_gen: 1),
         capability: HapticsCapability? = nil
     ) {
-        self.host = host
+        self.client = HapticsClient(provider: host, surface: surface)
         self.surface = surface
         self.capability = capability ?? HapticsCapability.currentPlatform()
     }
@@ -92,7 +92,7 @@ public final class HapticsShowcaseController: ObservableObject {
             prepare(HapticsCatalog.prepareStyle(for: style))
         }
         dispatchTrigger(category: .impact, label: label, detail: detail) {
-            try host.impact(surface: surface, style: style)
+            try client.impact(style)
         }
     }
 
@@ -103,7 +103,7 @@ public final class HapticsShowcaseController: ObservableObject {
             prepare(HapticsCatalog.prepareStyle(for: kind))
         }
         dispatchTrigger(category: .notification, label: label, detail: detail) {
-            try host.notification(surface: surface, kind: kind)
+            try client.notification(kind)
         }
     }
 
@@ -112,7 +112,7 @@ public final class HapticsShowcaseController: ObservableObject {
             prepare(.selection)
         }
         dispatchTrigger(category: .selection, label: "Selection", detail: "selection()") {
-            try host.selection(surface: surface)
+            try client.selection()
         }
     }
 
@@ -123,7 +123,7 @@ public final class HapticsShowcaseController: ObservableObject {
             prepare(HapticsCatalog.prepareStyle(for: kind))
         }
         dispatchTrigger(category: .interaction, label: label, detail: detail) {
-            try host.interaction(surface: surface, kind: kind)
+            try client.interaction(kind)
         }
     }
 
@@ -138,15 +138,15 @@ public final class HapticsShowcaseController: ObservableObject {
         ) {
             switch interaction {
             case .tap, .snap:
-                try host.selection(surface: surface)
+                try client.selection()
             case .pressDown:
-                try host.impact(surface: surface, style: .light)
+                try client.impact(.light)
             case .toggleOn:
-                try host.interaction(surface: surface, kind: .toggleOn)
+                try client.interaction(.toggleOn)
             case .toggleOff:
-                try host.interaction(surface: surface, kind: .toggleOff)
+                try client.interaction(.toggleOff)
             case .longPress:
-                try host.interaction(surface: surface, kind: .longPress)
+                try client.interaction(.longPress)
             }
         }
     }
@@ -172,7 +172,7 @@ public final class HapticsShowcaseController: ObservableObject {
             label: "Scroll Snap #\(clamped + 1)",
             detail: "snap detent \(clamped + 1)/5 -> selection()"
         ) {
-            try host.selection(surface: surface)
+            try client.selection()
         }
     }
 
@@ -184,7 +184,7 @@ public final class HapticsShowcaseController: ObservableObject {
             return
         }
         do {
-            try host.prepare(surface: surface, style: style)
+            try client.prepare(style)
             preparedCount += 1
             lastError = nil
             record(category: .prepare, label: label, detail: detail, outcome: .dispatched)

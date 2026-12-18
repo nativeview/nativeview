@@ -16,7 +16,6 @@ camera
 desktop-menu
 filesystem
 gpu-canvas
-haptics
 http
 linking
 media-picker

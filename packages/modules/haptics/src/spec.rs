@@ -1,6 +1,6 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "haptics")]
 pub mod ffi {
-    /// Impact intensity style for `DirectHapticsClient::impact`.
+    /// Impact intensity style for `impact`.
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum ImpactStyle {
@@ -16,7 +16,7 @@ pub mod ffi {
         Rigid = 5,
     }
 
-    /// Notification feedback style for `DirectHapticsClient::notification`.
+    /// Notification feedback style for `notification`.
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum NotificationHaptic {
@@ -40,7 +40,7 @@ pub mod ffi {
         LongPress = 3,
     }
 
-    /// Any haptic style as one identifier, used by `HapticsSpec::prepare`.
+    /// Any haptic style as one identifier, used by `prepare`.
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum HapticStyle {
@@ -87,7 +87,7 @@ pub mod ffi {
         /// Plays a semantic interaction haptic (`ToggleOn`, `ToggleOff`, or `LongPress`).
         fn interaction(&self, kind: InteractionHaptic) -> Result<(), NvModStatus>;
         /// Warms up the haptic hardware for `style`, e.g. on pointer down, so the
-        /// next feedback plays with less delay. Returns `Err` with the status on failure.
+        /// next feedback plays with less delay.
         fn prepare(&self, style: HapticStyle) -> Result<(), NvModStatus>;
     }
 }
