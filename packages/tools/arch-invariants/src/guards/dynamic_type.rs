@@ -3,14 +3,15 @@
 //! fixed pixel `.height_px(...)`, `.height(Dimension::Points(...))`, `.max_height_px(...)`, or
 //! `.max_height(Dimension::Points(...))` constraints that clip 150%–300% Dynamic Type.
 //!
-//! Only explicitly audited geometric (non-text) or viewport-clamped overlay containers are permitted:
-//! - `layout.rs::Separator`: 1px hairline divider (`height_px(1.0)` only)
+//! Permitted:
+//! - a literal height of at most [`RULE_MAX_PX`] (hairlines, handle bars): too thin to hold text
 //! - `primitives/icon.rs::Icon`: square vector icon sized via `dim = size.resolved_px(&theme)` (`theme.scaled_control_px`)
 //! - `forms.rs::Switch`: `track_style` (`track_h`) & `thumb_style` (`thumb_dim`) scaled geometry only
-//! - `bottom_sheet.rs::BottomSheet`: `sheet_style` (`sheet_h`) detent & `handle_bar_style` (`4.0`) only
+//! - `bottom_sheet.rs::BottomSheet`: `sheet_style` (`sheet_h`) detent only
 //! - Anchored overlay viewport clamping (`overlays/mod.rs::apply_anchored_viewport_bounds`):
 //!   the single shared helper applying viewport-computed `.max_height_px(mh)` to anchored overlays
-//! - `split_pane.rs`: viewport/divider geometry
+//! - [`GEOMETRY`]: audited functions whose heights are geometry (divider thickness, hardware pane
+//!   sizes, document or canvas coordinates), never a text box
 
 use syn::visit::{self, Visit};
 
@@ -18,9 +19,21 @@ use crate::{is_cfg_test_attr, RepoIndex, Violation};
 
 const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 
-const GEOMETRIC_EXEMPT_FILES: &[&str] = &[
-    "packages/framework/ui/src/components/layout/split_pane.rs",
+/// A literal height at most this thin is a rule or handle bar, never a text box.
+const RULE_MAX_PX: f64 = 4.0;
+
+/// `(file, function or "" for the whole file, why)`: audited geometry, never a text box.
+pub const GEOMETRY: &[(&str, &str, &str)] = &[
+    ("packages/framework/ui/src/components/layout/split_pane.rs", "", "viewport and divider geometry"),
+    ("packages/framework/ui/src/components/layout/dock/view.rs", "render_split", "splitter thickness"),
+    ("packages/framework/ui/src/components/layout/foldable.rs", "TwoPaneFoldable", "pane and hinge sizes reported by the device posture"),
+    ("packages/framework/ui/src/components/document/preview.rs", "render_sheet", "page and shape boxes in document coordinates"),
+    ("packages/framework/ui/src/components/canvas_viewport/mod.rs", "InfiniteCanvas", "viewport size and item bounds in canvas coordinates"),
 ];
+
+fn is_geometry(rel: &str, func: &str) -> bool {
+    GEOMETRY.iter().any(|&(p, f, _)| p == rel && (f.is_empty() || f == func))
+}
 
 pub(crate) fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
     loop {
@@ -83,7 +96,7 @@ pub fn scan_dynamic_type_fixed_height(
     ast: &syn::File,
     out: &mut Vec<Violation>,
 ) {
-    if is_cfg_test_attr(&ast.attrs) || GEOMETRIC_EXEMPT_FILES.contains(&rel) {
+    if is_cfg_test_attr(&ast.attrs) || is_geometry(rel, "") {
         return;
     }
 
@@ -99,13 +112,12 @@ pub fn scan_dynamic_type_fixed_height(
         fn is_allowed_height_call(&self, method: &str, arg: Option<&syn::Expr>) -> bool {
             let fn_name = self.current_fn.as_deref().unwrap_or("");
             let binding = self.current_binding.as_deref().unwrap_or("");
+            if is_geometry(self.rel, fn_name) {
+                return true;
+            }
             if method == "height_px" {
-                if self.rel == "packages/framework/ui/src/components/layout/mod.rs"
-                    && fn_name == "Separator"
-                {
-                    return arg
-                        .and_then(literal_f64)
-                        .is_some_and(|v| (v - 1.0).abs() < 1e-6);
+                if arg.and_then(literal_f64).is_some_and(|v| (0.0..=RULE_MAX_PX).contains(&v)) {
+                    return true;
                 }
                 if self.rel == "packages/framework/ui/src/components/primitives/icon.rs"
                     && fn_name == "Icon"
@@ -123,18 +135,8 @@ pub fn scan_dynamic_type_fixed_height(
                 if self.rel == "packages/framework/ui/src/components/overlays/bottom_sheet.rs"
                     && fn_name == "BottomSheet"
                 {
-                    if binding == "sheet_style"
-                        && arg.and_then(single_ident).as_deref() == Some("sheet_h")
-                    {
-                        return true;
-                    }
-                    if binding == "handle_bar_style"
-                        && arg
-                            .and_then(literal_f64)
-                            .is_some_and(|v| (v - 4.0).abs() < 1e-6)
-                    {
-                        return true;
-                    }
+                    return binding == "sheet_style"
+                        && arg.and_then(single_ident).as_deref() == Some("sheet_h");
                 }
             }
             if method == "max_height_px" && arg.and_then(single_ident).as_deref() == Some("mh") {
@@ -300,6 +302,7 @@ mod tests {
                 let sheet_style = TypedStyle::new().height_px(sheet_h);
                 let handle_bar_style = TypedStyle::new().height_px(4.0);
                 let title_style = TypedStyle::new().height_px(28.0);
+                let detent_alias = TypedStyle::new().height_px(sheet_h);
             }
         "#;
         let ast = syn::parse_file(sheet_src).expect("parse synthetic bottom_sheet");
@@ -312,8 +315,8 @@ mod tests {
         );
         assert_eq!(
             out.len(),
-            1,
-            "expected BottomSheet title_style height violation, got {out:?}"
+            2,
+            "expected BottomSheet title_style + unbound detent violations, got {out:?}"
         );
 
         let overlay_src = r#"
@@ -343,7 +346,9 @@ mod tests {
         let sep_src = r#"
             fn Separator() {
                 let ok = TypedStyle::new().height_px(1.0);
+                let handle = TypedStyle::new().height_px(4.0);
                 let bad = TypedStyle::new().height_px(12.0);
+                let bad_thin_expr = TypedStyle::new().height_px(lh - 4.0);
             }
         "#;
         let ast = syn::parse_file(sep_src).expect("parse synthetic layout");
@@ -354,6 +359,21 @@ mod tests {
             &ast,
             &mut out,
         );
-        assert_eq!(out.len(), 1, "expected non-1px Separator violation, got {out:?}");
+        assert_eq!(out.len(), 2, "expected 12px + non-literal Separator violations, got {out:?}");
+
+        // Audited geometry is scoped to its function: the same file's text boxes still count.
+        let dock_src = r#"
+            fn render_split() { let sb = TypedStyle::new().height_px(ds); }
+            fn render_tab_strip() { let tab = TypedStyle::new().height_px(28.0); }
+        "#;
+        let ast = syn::parse_file(dock_src).expect("parse synthetic dock");
+        let mut out = Vec::new();
+        scan_dynamic_type_fixed_height(
+            "packages/framework/ui/src/components/layout/dock/view.rs",
+            dock_src,
+            &ast,
+            &mut out,
+        );
+        assert_eq!(out.len(), 1, "expected the tab strip violation only, got {out:?}");
     }
 }

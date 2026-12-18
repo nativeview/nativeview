@@ -139,7 +139,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     );
 
     for path in [
-        "packages/backends/skia/src/lib.rs",
+        "packages/backends/skia/src/retained/trait_impl.rs",
         "packages/backends/headless/src/commit.rs",
         "packages/core/runtime/src/state.rs",
         "packages/core/runtime/src/surface.rs",

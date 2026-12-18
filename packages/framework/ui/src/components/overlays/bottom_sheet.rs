@@ -286,17 +286,17 @@ pub fn BottomSheet(
             let theme = use_theme();
             let sheet_h = state.with(|s| s.sheet_height_px());
             let safe = use_safe_area_insets().masked(safe_area_copy.get());
-            let mut sb = TypedStyle::new()
+            let mut sheet_style = TypedStyle::new()
                 .height_px(sheet_h)
                 .z_index(Layer::Modal.z() + 1);
             if safe != SafeAreaInsets::ZERO {
-                sb = sb.padding_insets(EdgeInsets::all(theme.spacing.lg));
+                sheet_style = sheet_style.padding_insets(EdgeInsets::all(theme.spacing.lg));
             }
-            sb = sb.merge_opt(nv_style_copy.get().as_ref());
+            sheet_style = sheet_style.merge_opt(nv_style_copy.get().as_ref());
             if safe != SafeAreaInsets::ZERO {
-                sb = sb.add_padding_insets(safe.to_edge_insets());
+                sheet_style = sheet_style.add_padding_insets(safe.to_edge_insets());
             }
-            sb
+            sheet_style
         };
 
         Node::new()

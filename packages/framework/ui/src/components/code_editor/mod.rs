@@ -285,14 +285,15 @@ pub fn CodeEditor(
                         .style(move || {
                             let theme = use_theme();
                             let col = active_col.get().unwrap_or(0);
-                            let lh = effective_line_height.get() as f32;
                             let adv = mono_char_advance_px(theme.typography.code.size);
+                            // The caret spans its line row (inset 2px each side), so it follows
+                            // the scaled line height.
                             TypedStyle::new()
                                 .position_absolute()
                                 .inset_left_px((col as f32) * adv)
                                 .inset_top_px(2.0)
+                                .inset_bottom_px(2.0)
                                 .width_px(2.0)
-                                .height_px((lh - 4.0).max(12.0))
                                 .surface(TypedSurfaceStyle {
                                     background: theme.status.accent.text,
                                     ..TypedSurfaceStyle::default()

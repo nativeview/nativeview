@@ -417,7 +417,7 @@ fn render_attachment_row(
                 .padding_xy(theme.spacing.md, theme.spacing.sm)
                 .surface(TypedSurfaceStyle {
                     background: theme.surface.raised,
-                    border_width: if selected { 2.0 } else { 1.0 },
+                    border_width: 1.0,
                     border_color: if selected {
                         theme.border.focus
                     } else {
@@ -427,6 +427,9 @@ fn render_attachment_row(
                     opacity: 1.0,
                     box_shadow: None,
                 })
+                // The selected row's second pixel is a layout-neutral outline, so selecting a row
+                // never shifts its content.
+                .outline(if selected { 1.0 } else { 0.0 }, theme.border.focus)
         })
         .child((body_view, remove_view))
 }

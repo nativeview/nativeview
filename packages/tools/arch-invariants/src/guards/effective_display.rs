@@ -12,10 +12,15 @@ use crate::close_request_guard::{
 use crate::source_files::{line_in_ranges, rust_cfg_test_ranges};
 use crate::{RepoIndex, Violation};
 
-/// Explicit CSS/style-emitter backend files that serialize base `Layout::DISPLAY` CSS rules rather
-/// than hiding/showing native host views. Every other Rust and native backend under
-/// `packages/backends/*` (including `skia-desktop`) is scanned.
-pub const CSS_EMITTER_EXEMPT_FILES: &[&str] = &["packages/backends/web/src/css/patch.rs"];
+/// CSS emitters (a file, or a directory ending in `/`) that serialize the base `Layout::DISPLAY`
+/// into CSS, where the browser's own cascade (`@media`, `@container`, state rules) resolves the
+/// effective display, rather than hiding/showing native host views. Every other Rust and native
+/// backend under `packages/backends/*` (including `skia-desktop`) is scanned.
+pub const CSS_EMITTER_EXEMPT_FILES: &[&str] = &["packages/backends/web/src/css/patch/"];
+
+fn is_css_emitter(rel: &str) -> bool {
+    CSS_EMITTER_EXEMPT_FILES.iter().any(|&p| rel == p || (p.ends_with('/') && rel.starts_with(p)))
+}
 
 /// Every spelling of the raw `nv.layout.display` column in the host languages (Rust:
 /// `Layout::DISPLAY`, the column's typed id).
@@ -74,7 +79,7 @@ fn is_effective_display_tree(rel: &str) -> bool {
         || rel.starts_with("packages/backends/")
         || rel.starts_with("packages/packs/"))
         && HOST_SOURCE_EXTS.iter().any(|e| rel.ends_with(e))
-        && !CSS_EMITTER_EXEMPT_FILES.contains(&rel)
+        && !is_css_emitter(rel)
 }
 
 /// Pure scanner over `files` using path-only test filtering, for unit and mutation tests covering
@@ -109,6 +114,11 @@ pub fn check_host_raw_display_reads(idx: &RepoIndex) -> Vec<Violation> {
         }
     }
     assert!(scanned > 100, "host sources missing: {scanned}");
+    for &p in CSS_EMITTER_EXEMPT_FILES {
+        if !idx.tracked.iter().any(|r| r == p || (p.ends_with('/') && r.starts_with(p))) {
+            out.push(Violation::new(p, 0, "", "stale CSS_EMITTER_EXEMPT_FILES entry: the path is gone"));
+        }
+    }
     out
 }
 
@@ -158,7 +168,11 @@ mod tests {
                 "bool hidden = t.layout.at(i).bits(NV_TABLE_LAYOUT_DISPLAY) == 0;\n",
             ),
             (
-                "packages/backends/web/src/css/patch.rs",
+                "packages/backends/web/src/css/patch/layout.rs",
+                "if prop_written(lm, Layout::DISPLAY) {}\n",
+            ),
+            (
+                "packages/backends/web/src/css/rules.rs",
                 "if prop_written(lm, Layout::DISPLAY) {}\n",
             ),
             (
@@ -179,10 +193,11 @@ mod tests {
             [
                 "packages/backends/skia-desktop/src/window.rs",
                 "packages/backends/apple/NativeViewAppleHost.mm",
+                "packages/backends/web/src/css/rules.rs",
                 "packages/backends/skia/src/hit_test.rs",
                 "packages/packs/standard-swift/Sources/NativeViewStandardSwift/BadPack.swift",
             ],
-            "Rust, native backends (including hit_test.rs), and packs must be scanned while patch.rs and #[cfg(test)] are exempt: {v:?}"
+            "Rust, native backends (including hit_test.rs), packs and web files outside css/patch/ must be scanned while css/patch/ and #[cfg(test)] are exempt: {v:?}"
         );
     }
 }

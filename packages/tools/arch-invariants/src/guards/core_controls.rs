@@ -19,7 +19,14 @@
 use crate::{RepoIndex, Violation};
 
 const COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
-const FORM_SYNC_FILE: &str = "packages/framework/ui/src/components/inputs/form_view.rs";
+/// The draft-safe sync (`use_form_value`, restored-draft claiming).
+const FORM_SYNC_FILE: &str = "packages/framework/ui/src/components/inputs/form_bindings.rs";
+/// The form's own field components (`FormField`), whose value is read from the controller, so their
+/// writes are the controller's state rather than a control clobbering a restored draft.
+const FORM_FIELD_FILE: &str = "packages/framework/ui/src/components/inputs/form_view.rs";
+/// The ways a component reaches a `FormController`; a file naming none of them cannot write one
+/// (`CodeEditorHandle::set_text` replaces an editor buffer, not a form field).
+const FORM_ACCESS: &[&str] = &["FormController", "use_form_context", "FormSubmitContext"];
 const SKIA_A11Y_FILE: &str = "packages/backends/skia-desktop/src/a11y.rs";
 
 /// Component files whose focusable `#[component]`s must consume `TooltipTriggerContext`.
@@ -184,6 +191,27 @@ pub fn check_slider_no_text_input(idx: &RepoIndex) -> Vec<Violation> {
     out
 }
 
+/// `FieldText::described_by(own, tip)` merges through `merge_aria_describedby`; it counts as the
+/// merge only when the call forwards the tooltip context (`described_by(own, None)` drops it).
+fn forwards_tip_to_described_by(src: &str) -> bool {
+    code_lines(src).any(|(_, l)| {
+        l.split(".described_by(").skip(1).any(|rest| {
+            // The last top-level argument, up to the call's closing parenthesis.
+            let (mut depth, mut last_arg) = (0usize, 0usize);
+            for (i, c) in rest.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' if depth == 0 => return rest[last_arg..i].contains("tip"),
+                    ')' => depth -= 1,
+                    ',' if depth == 0 => last_arg = i + 1,
+                    _ => {}
+                }
+            }
+            false
+        })
+    })
+}
+
 /// Scans one tooltip-consuming component source.
 pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec<Violation>) {
     let consumes = contains_code(src, "use_tooltip_trigger()");
@@ -198,11 +226,15 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
         }
         return;
     }
+    if !contains_any_code(src, &["merge_aria_describedby(", "merge_aria_ids("]) && !forwards_tip_to_described_by(src) {
+        out.push(Violation::new(
+            rel,
+            1,
+            "",
+            "tooltip consumer must merge the tooltip id into its own aria-describedby ([INV:tooltip-focusable-describedby])",
+        ));
+    }
     let needs: &[(&[&str], &str)] = &[
-        (
-            &["merge_aria_describedby(", "merge_aria_ids("],
-            "merge the tooltip id into its own aria-describedby",
-        ),
         (
             &[
                 "notify_focus(",
@@ -310,7 +342,7 @@ pub fn check_tooltip_focusable_describedby(idx: &RepoIndex) -> Vec<Violation> {
 
 /// Scans one component source for direct `FormController` writes.
 pub fn scan_form_draft_writes(rel: &str, src: &str, out: &mut Vec<Violation>) {
-    if rel == FORM_SYNC_FILE {
+    if rel == FORM_SYNC_FILE || rel == FORM_FIELD_FILE || !contains_any_code(src, FORM_ACCESS) {
         return;
     }
     for (ln, line) in code_lines(src) {
@@ -332,7 +364,7 @@ pub fn check_controls_form_draft_safe(idx: &RepoIndex) -> Vec<Violation> {
     for (rel, src) in component_sources(idx) {
         scan_form_draft_writes(&rel, &src, &mut out);
     }
-    let sync = idx.read_text(FORM_SYNC_FILE).expect("form_view.rs");
+    let sync = idx.read_text(FORM_SYNC_FILE).expect("form_bindings.rs");
     for needle in DRAFT_SYNC_NEEDLES {
         if !contains_code(&sync, needle) {
             out.push(Violation::new(
@@ -436,6 +468,15 @@ mod tests {
         scan_tooltip_consumer(rel, "let t = use_tooltip_trigger();\n", true, &mut out);
         assert_eq!(out.len(), 3, "{out:?}");
 
+        // The shared `FieldText::described_by` wrapper merges only when handed the context.
+        let focus = "TooltipTriggerContext::notify_focus(t, d);\nTooltipTriggerContext::notify_blur(t);\n";
+        let mut out = Vec::new();
+        scan_tooltip_consumer(rel, &format!("let tip_ctx = use_tooltip_trigger();\n.aria_describedby(field.described_by(None, tip_ctx))\n{focus}"), true, &mut out);
+        scan_tooltip_consumer(rel, &format!("let tip_ctx = use_tooltip_trigger();\nlet d = field.described_by(Some(own_copy), tip_ctx);\n{focus}"), true, &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        scan_tooltip_consumer(rel, &format!("let tip_ctx = use_tooltip_trigger();\n.aria_describedby(field.described_by(Some(d), None))\n{focus}"), true, &mut out);
+        assert_eq!(out.len(), 1, "{out:?}");
+
         let mut out = Vec::new();
         scan_tooltip_consumer(rel, "fn x() {}", true, &mut out);
         assert_eq!(out.len(), 1);
@@ -461,14 +502,18 @@ mod tests {
     #[test]
     fn draft_scan_flags_direct_controller_writes_outside_form_view() {
         let rel = "packages/framework/ui/src/components/radio.rs";
+        let ctx = "let ctrl = use_form_context();\n";
         let mut out = Vec::new();
-        scan_form_draft_writes(rel, "ctrl.write().register_text_field(n, v);\n", &mut out);
-        scan_form_draft_writes(rel, "ctrl.write().set_text(n, v);\n", &mut out);
+        scan_form_draft_writes(rel, &format!("{ctx}ctrl.write().register_text_field(n, v);\n"), &mut out);
+        scan_form_draft_writes(rel, &format!("{ctx}ctrl.write().set_text(n, v);\n"), &mut out);
         assert_eq!(out.len(), 2);
         let mut out = Vec::new();
-        scan_form_draft_writes(FORM_SYNC_FILE, "ctrl.write().set_text(n, v);\n", &mut out);
-        scan_form_draft_writes(rel, "// ctrl.set_text(n, v);\n", &mut out);
-        assert!(out.is_empty());
+        scan_form_draft_writes(FORM_SYNC_FILE, &format!("{ctx}ctrl.write().set_text(n, v);\n"), &mut out);
+        scan_form_draft_writes(FORM_FIELD_FILE, &format!("{ctx}ctrl.with_mut(|fc| fc.set_text(n, v));\n"), &mut out);
+        scan_form_draft_writes(rel, &format!("{ctx}// ctrl.set_text(n, v);\n"), &mut out);
+        // No form controller in reach: an editor buffer's `set_text` is not form state.
+        scan_form_draft_writes(rel, "self.with_state_mut(|s| s.set_text(next));\n", &mut out);
+        assert!(out.is_empty(), "{out:?}");
     }
 
     #[test]
@@ -557,7 +602,7 @@ pub fn LeakyViewControl() -> impl View {
     #[test]
     fn draft_scan_covers_view_macro_signal_update_and_use_form_value() {
         let rel = "packages/framework/ui/src/components/inputs/slider.rs";
-        let bad_view = "form_ctrl.update(|c| { c.register_text_field(n, v); c.set_value(n, v); });\n";
+        let bad_view = "let form_ctrl = use_form_context();\nform_ctrl.update(|c| { c.register_text_field(n, v); c.set_value(n, v); });\n";
         let mut out = Vec::new();
         scan_form_draft_writes(rel, bad_view, &mut out);
         assert_eq!(out.len(), 1, "line with direct FormController write flagged: {out:?}");
