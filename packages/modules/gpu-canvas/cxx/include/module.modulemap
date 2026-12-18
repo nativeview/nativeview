@@ -1,0 +1,4 @@
+module GpuCanvasHybridAbi [system] {
+  header "nv/gpu_canvas/GpuCanvasHybridAbi.generated.h"
+  export *
+}

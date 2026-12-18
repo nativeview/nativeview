@@ -1,16 +1,16 @@
 ---
 title: "Getting Started"
-description: "Install nativeview-gpu-canvas, configure Cargo features, build retained 2D scenes with Camera2D and SpatialGrid2D, and place SDF or system-font labels."
+description: "Install the GPU Surface SDK across all 6 languages, publish CPU or GPU-backed frames via GpuSurfaceClient, and build retained 2D scenes in Rust."
 order: 1
 ---
 
 # Getting Started
 
-## Installation & Feature Flags
+## Installation
 
-Add `nativeview-gpu-canvas` to your `Cargo.toml`, along with the renderer or backend leaf for your target host:
+<LangTabs>
 
-```toml
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 nativeview-gpu-canvas = "0.1"
 
@@ -21,6 +21,96 @@ nativeview-gpu-canvas-wgpu = "0.1"
 # nativeview-gpu-canvas-skia = "0.1"   # Skia desktop / headless
 # nativeview-gpu-canvas-web = "0.1"    # Web DOM / SSR (wasm32)
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/gpu-canvas"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewGpuCanvasApple", package: "gpu-canvas"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/gpu-canvas/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-gpu-canvas-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_gpu_canvas_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+target_link_libraries(my_app PRIVATE nv_host)
+target_include_directories(my_app PRIVATE ${NV_MODULES_DIR}/gpu-canvas/cxx/include)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/gpu-canvas": "^0.1.0",
+    "@nativeview/host": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Publishing Frames with `GpuSurfaceClient`
+
+Query host backing capabilities (`capabilities`), upload either a GPU-resident handle (`publishGpuFrame`) or a CPU pixel buffer (`publishCpuFrame`), and release cached surface textures with `removeSurface`.
+
+<LangTabs>
+
+```rust
+use nativeview_gpu_canvas::{
+    Camera2D, CircleInstance, ColorRgba32, GpuScene2D, PrimitiveId,
+};
+
+let mut scene = GpuScene2D::new(Camera2D::new([1280.0, 720.0]));
+scene.set_clear_color(ColorRgba32::from_hex(0x0F172A, 1.0));
+scene.push_circle(CircleInstance::new(
+    PrimitiveId(1),
+    [0.0, 0.0],
+    24.0,
+    ColorRgba32::from_hex(0x38BDF8, 1.0),
+    ColorRgba32::WHITE,
+    2.0,
+));
+assert_eq!(scene.primitive_count(), 1);
+```
+
+```swift file=../examples/swift/Sources/GpuCanvasSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+## Cargo Feature Flags
 
 | Feature | Default | Enables |
 | :--- | :---: | :--- |
@@ -243,3 +333,5 @@ let mut scene = GpuScene2D::new(Camera2D::new([640.0, 480.0]));
 upload_points(&mut scene, &[[-40.0, 0.0], [40.0, 0.0]]);
 assert_eq!(scene.circles().len(), 2);
 ```
+
+</LangOnly>

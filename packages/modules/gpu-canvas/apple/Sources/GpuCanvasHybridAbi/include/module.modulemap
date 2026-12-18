@@ -1,0 +1,1 @@
+extern module GpuCanvasHybridAbi "../../../../cxx/include/module.modulemap"

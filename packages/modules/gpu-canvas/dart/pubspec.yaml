@@ -1,0 +1,15 @@
+name: nativeview_gpu_canvas_dart
+description: >-
+  Direct-FFI GpuSurface external-texture host leaf for Dart and Flutter.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0
