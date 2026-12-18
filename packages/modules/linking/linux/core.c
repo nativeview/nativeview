@@ -7,6 +7,7 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include <nv/host/monotonic.h>
 #include <nv/linking/linux/core.h>
 #include "../cxx/include/nv/linking/url_validate_c.h"
 
@@ -310,21 +311,15 @@ static int nv_linux_peer_matches_uid(int client_fd) {
 #endif
 }
 
-static int64_t nv_linux_mono_ms(void) {
-  struct timespec ts;
-  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
-  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
-}
-
 static int nv_linux_handle_client(NvLinkingLinuxUrlHook* hook, int client_fd) {
   if (!nv_linux_peer_matches_uid(client_fd)) return 0;
   uint8_t buf[NV_MAX_URL_BYTES + 256u];
   size_t total = 0u;
   int saw_end = 0;
-  int64_t deadline = nv_linux_mono_ms() + 500;
+  int64_t deadline = nv_monotonic_ms() + 500;
 
   while (total < sizeof(buf)) {
-    int64_t rem = deadline - nv_linux_mono_ms();
+    int64_t rem = deadline - nv_monotonic_ms();
     if (rem <= 0) return 0;
     struct pollfd pfds[2];
     pfds[0].fd = client_fd;

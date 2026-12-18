@@ -1,6 +1,7 @@
 #ifndef NV_WEB_AUTH_LINUX_LOOPBACK_IO_H
 #define NV_WEB_AUTH_LINUX_LOOPBACK_IO_H
 
+#include <nv/host/monotonic.h>
 #include <nv/web_auth/loopback_http.h>
 
 #include <errno.h>
@@ -10,12 +11,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
-
-static inline int64_t nv_linux_monotonic_ms(void) {
-  struct timespec ts;
-  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
-  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
-}
 
 static inline void nv_linux_send_all(
     int fd, int wake_fd, const char* data, size_t len, int64_t deadline_ms) {
@@ -32,7 +27,7 @@ static inline void nv_linux_send_all(
     }
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      int64_t rem = deadline_ms - nv_linux_monotonic_ms();
+      int64_t rem = deadline_ms - nv_monotonic_ms();
       if (rem <= 0) break;
       struct pollfd pfds[2];
       pfds[0].fd = wake_fd;
@@ -74,7 +69,7 @@ static inline int nv_linux_read_client_headers(
     int client_fd, int wake_fd, char* req_buf, size_t* out_total, int64_t deadline_ms) {
   size_t total = 0u;
   for (;;) {
-    int64_t rem = deadline_ms - nv_linux_monotonic_ms();
+    int64_t rem = deadline_ms - nv_monotonic_ms();
     if (rem <= 0) {
       *out_total = total;
       return 0;

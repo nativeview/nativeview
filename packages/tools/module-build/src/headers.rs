@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::rerun_if_changed;
 
 /// The `include/` directory of the portable C11 core runtime headers every module OS core may
-/// include: `<nv/host/api.h>`, `<nv/host/xxh64.h>`, `<nv/generated/nv_abi.generated.h>`,
-/// `<nv/generated/nv_wire_c11.generated.h>`, and the headers they include. The compile helpers
+/// include: `<nv/host/api.h>`, `<nv/host/xxh64.h>`, `<nv/host/monotonic.h>`,
+/// `<nv/generated/nv_abi.generated.h>`, `<nv/generated/nv_wire_c11.generated.h>`, and the headers
+/// they include. The compile helpers
 /// already pass it to the compiler (after the module's own include directories); it ships with
 /// this crate, so a module never reaches outside its own crate root for them.
 ///

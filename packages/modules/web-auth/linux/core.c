@@ -211,7 +211,7 @@ static void* loopback_worker(void* arg) {
     }
 #endif
 
-    int64_t deadline_ms = nv_linux_monotonic_ms() + NV_WEB_AUTH_LOOPBACK_CLIENT_TIMEOUT_MS;
+    int64_t deadline_ms = nv_monotonic_ms() + NV_WEB_AUTH_LOOPBACK_CLIENT_TIMEOUT_MS;
     size_t total = 0u;
     int read_rc = nv_linux_read_client_headers(
         client_fd, sess->wake_pipe[0], req_buf, &total, deadline_ms);

@@ -20,6 +20,7 @@ const ROOTS: &[&str] = &[
     "nv/generated/nv_abi.generated.h",
     "nv/generated/nv_wire_c11.generated.h",
     "nv/host/xxh64.h",
+    "nv/host/monotonic.h",
 ];
 
 /// The mirror files of [`ROOTS`] and everything they include, given the `generated` host files.
