@@ -358,5 +358,11 @@ pub fn default_component_registry() -> ComponentRegistry {
 
     reg.register(ComponentSchema::new(crate::primitives::LANG_TABS_TAG).allow_children(true));
 
+    reg.register(
+        ComponentSchema::new(crate::primitives::LANG_ONLY_TAG)
+            .with_prop(PropSchema::required("lang", MdxPropType::String))
+            .allow_children(true),
+    );
+
     reg
 }

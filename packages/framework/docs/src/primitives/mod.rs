@@ -20,7 +20,10 @@ pub mod zoom;
 
 pub use rustdoc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
 pub use demo::{demo_action, demo_choice, demo_toggle, DemoPanel, DemoStat};
-pub use lang::{select_language, LangTabs, LanguageMenu, LANG_TABS_TAG};
+pub use lang::{
+    lang_only_matches, parse_lang_only_list, select_language, LangOnly, LangTabs, LanguageMenu,
+    LANG_ONLY_TAG, LANG_TABS_TAG,
+};
 pub use module::{module_zoom_key, page_module, PageModule};
 pub use platform_showcase::{PlatformShowcase, ShowcaseTab, PLATFORM_SHOWCASE_TAG};
 pub use popover::{Popover, PopoverPlacement};

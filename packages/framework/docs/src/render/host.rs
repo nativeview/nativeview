@@ -16,7 +16,10 @@ use nativeview_view::{AnyView, Prop, View, component};
 use crate::api_view::code_links::{code_link_view, page_scope, resolve_code_links};
 use crate::api_view::popover::{ApiSymbol, api_inline_code_link};
 use crate::api_view::{repo_file_link, repo_file_url};
-use crate::primitives::lang::{lang_group_selection, language_for_label, LangTabs, LANG_TABS_TAG};
+use crate::primitives::lang::{
+    lang_group_selection, language_for_label, parse_lang_only_list, LangOnly, LangTabs,
+    LANG_ONLY_TAG, LANG_TABS_TAG,
+};
 use crate::primitives::platform_showcase::{PlatformShowcase, PLATFORM_SHOWCASE_TAG};
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
@@ -220,6 +223,17 @@ impl MarkdownHost for DocsMarkdownHost {
                     .scope_key(Some(scope_key.to_owned())),
             )),
             LANG_TABS_TAG => Some(AnyView::new(LangTabs::new(comp.children.clone(), scope_key.to_owned()))),
+            LANG_ONLY_TAG => {
+                let languages = prop("lang")
+                    .as_deref()
+                    .and_then(|raw| parse_lang_only_list(raw).ok())
+                    .unwrap_or_default();
+                Some(AnyView::new(LangOnly::new(
+                    languages,
+                    comp.children.clone(),
+                    scope_key.to_owned(),
+                )))
+            }
             _ => None,
         }
     }

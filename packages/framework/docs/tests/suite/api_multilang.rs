@@ -324,4 +324,54 @@ fn api_views_follow_docs_language_and_never_silently_fallback_to_rust() {
         dart_hits.is_empty(),
         "expected no ClipboardClient hits in Dart search: {dart_hits:?}"
     );
+    // Unavailable item page has no ToC headings -> "On this page" title is omitted.
+    assert!(
+        surface.store().find_by_test_id("docs-toc-title").is_none(),
+        "empty On this page heading must be hidden when a page has no ToC entries"
+    );
+}
+
+#[test]
+fn lang_only_hides_blocks_and_toc_headings_for_other_languages() {
+    let mut src = SiteSource::new();
+    src.insert(
+        "guide.mdx",
+        "---\ntitle: Guide\n---\n\n## Shared Section\n\nAlways shown.\n\n<LangOnly lang=\"rust\">\n\n## Feature Flags\n\nRust-only Cargo features.\n\n</LangOnly>\n",
+    );
+    let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+    let handle = DocsStateHandle::new();
+    let config = sample_config(handle.clone());
+    let state = DocsAppState::new(
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/guide"),
+        DocsViewport::new(1440.0, 960.0),
+    );
+    let mut surface = create_docs_surface_with_state(SurfaceId::ROOT, state);
+    let mut backend = WebBackend::new();
+    register_web_html_systems(backend.table_registry_mut());
+
+    // Frame 1 (Rust): both body and ToC include "Feature Flags".
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("commit Rust guide");
+    let rust_html = backend.render_ssr(surface.store()).html;
+    assert!(rust_html.contains("Shared Section"));
+    assert!(rust_html.contains("Feature Flags"));
+    assert!(rust_html.contains("Rust-only Cargo features."));
+    assert!(surface.store().find_by_test_id("docs-toc-feature-flags").is_some());
+
+    // Frame 2 (Swift): Rust-only section disappears from both body and ToC.
+    handle.write_with(|s| s.set_language(DocsLanguage::Swift));
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("commit Swift guide");
+    let swift_html = backend.render_ssr(surface.store()).html;
+    assert!(swift_html.contains("Shared Section"));
+    assert!(!swift_html.contains("Feature Flags"));
+    assert!(!swift_html.contains("Rust-only Cargo features."));
+    assert!(surface.store().find_by_test_id("docs-toc-feature-flags").is_none());
+    assert!(surface.store().find_by_test_id("docs-toc-shared-section").is_some());
 }

@@ -117,6 +117,16 @@ pub fn ApiItemView(
 
     let display_path = item.display_path(&krate.lib_name);
     let item_title = item.display_name();
+    let show_subtitle = display_path != item_title;
+    let subtitle = show_subtitle.then(|| {
+        Text(display_path).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.label.size)
+                .font_family(theme.typography.code.family.css())
+                .color(theme.text.secondary)
+        })
+    });
     let tid = format!("docs-api-item-{}-{}", item.kind.slug(), item.name);
 
     Node::new()
@@ -174,13 +184,7 @@ pub fn ApiItemView(
                         )
                         .child(ApiLanguagePill::new(language)),
                 )
-                .child(Text(display_path).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.label.size)
-                        .font_family(theme.typography.code.family.css())
-                        .color(theme.text.secondary)
-                })),
+                .child(subtitle),
         )
         .child(ApiSignatureView::new(item.signature).language(api_lang))
         .child(item_docs)

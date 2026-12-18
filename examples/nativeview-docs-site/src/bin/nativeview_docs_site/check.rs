@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nativeview_docs::primitives::lang::code_block_language;
-use nativeview_docs::{LANG_TABS_TAG, MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry};
+use nativeview_docs::{
+    LANG_ONLY_TAG, LANG_TABS_TAG, MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry,
+    default_component_registry, parse_lang_only_list,
+};
 use nativeview_mdx::{
     Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity, DirectiveBlock,
     DocsDiagnostic, Inline, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, PropValue, SiteSource,
@@ -220,6 +223,9 @@ fn walk_blocks_for_demos(
                 if comp.name == LANG_TABS_TAG {
                     check_lang_tabs(comp, file, out);
                 }
+                if comp.name == LANG_ONLY_TAG {
+                    check_lang_only(comp, file, out);
+                }
                 walk_blocks_for_demos(&comp.children, file, playgrounds, seen_ids, out);
             }
             Block::Heading { content, .. } | Block::Paragraph { content, .. } => {
@@ -294,6 +300,22 @@ fn check_demo_id(
                 "Unknown LiveDemo id '{id}' (registered demos: {})",
                 playgrounds.ids().join(", ")
             ),
+        });
+    }
+}
+
+/// Validates `<LangOnly lang="...">` names only known SDK language tokens.
+fn check_lang_only(comp: &nativeview_mdx::ComponentNode, file: &str, out: &mut Vec<DocsDiagnostic>) {
+    let raw = match comp.prop("lang") {
+        Some(PropValue::String(s)) => s.as_str(),
+        _ => "",
+    };
+    if let Err(message) = parse_lang_only_list(raw) {
+        out.push(DocsDiagnostic {
+            file: file.to_owned(),
+            line: comp.pos.line,
+            column: comp.pos.column,
+            message,
         });
     }
 }

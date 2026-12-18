@@ -4,7 +4,7 @@
 
 use std::num::NonZeroU16;
 
-use nativeview_mdx::TocHeading;
+use nativeview_mdx::{Block, DirectiveBlock, TocHeading};
 use nativeview_motion::projection::LayoutGroup;
 use nativeview_reactive::{untrack, Signal};
 use nativeview_style::TypedStyle;
@@ -25,22 +25,78 @@ use crate::state::{DocsLanguage, DocsState, navigate_to_target, use_docs_state};
 use crate::tokens::{eyebrow, sliding_indicator, surface, TOC_ACTIVE_LAYOUT_ID, TOC_MIN_PX, TOC_WIDTH};
 
 fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
+    let language = state.language();
     if let Some(cr) = state.active_content_route()
         && crate::state::is_api_content_route(&cr)
     {
         let api_index = state.api_index();
-        return crate::state::api_toc_headings(&api_index, &cr, state.language().to_api());
+        return crate::state::api_toc_headings(&api_index, &cr, language.to_api());
     }
     state
         .current_page()
         .map(|page| {
-            page.toc
-                .iter()
-                .filter(|h| h.level == 2 || h.level == 3)
-                .cloned()
-                .collect::<Vec<_>>()
+            let mut headings = Vec::new();
+            collect_visible_toc_headings(&page.blocks, language, &mut headings);
+            headings
         })
         .unwrap_or_default()
+}
+
+fn collect_visible_toc_headings(
+    blocks: &[Block],
+    language: DocsLanguage,
+    out: &mut Vec<TocHeading>,
+) {
+    for block in blocks {
+        match block {
+            Block::Heading {
+                level: level @ (2 | 3),
+                id,
+                text,
+                line,
+                ..
+            } => out.push(TocHeading {
+                level: *level,
+                id: id.clone(),
+                text: text.clone(),
+                line: *line,
+            }),
+            Block::Component(comp) => {
+                if comp.name == crate::primitives::LANG_ONLY_TAG
+                    && !crate::primitives::lang_only_matches(comp, language)
+                {
+                    continue;
+                }
+                collect_visible_toc_headings(&comp.children, language, out);
+            }
+            Block::Blockquote { blocks, .. } => {
+                collect_visible_toc_headings(blocks, language, out);
+            }
+            Block::Directive(dir) => match dir {
+                DirectiveBlock::Callout { blocks, .. }
+                | DirectiveBlock::Demo { blocks, .. }
+                | DirectiveBlock::Custom { blocks, .. } => {
+                    collect_visible_toc_headings(blocks, language, out);
+                }
+                DirectiveBlock::Tabs { items, .. } => {
+                    for it in items {
+                        collect_visible_toc_headings(&it.blocks, language, out);
+                    }
+                }
+                DirectiveBlock::Steps { items, .. } => {
+                    for it in items {
+                        collect_visible_toc_headings(&it.blocks, language, out);
+                    }
+                }
+                DirectiveBlock::Cards { items, .. } => {
+                    for it in items {
+                        collect_visible_toc_headings(&it.blocks, language, out);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
 }
 
 /// One heading link sitting on the track; `close` collapses the mobile disclosure on press.
@@ -162,9 +218,19 @@ fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
 }
 
 /// Right-rail table of contents showing H2 and H3 headings from the active compiled page (the
-/// shell omits it on pages with a live stage, which takes the rail).
+/// shell omits it on pages with a live stage, which takes the rail). Hides the "On this page"
+/// heading when the active page/language has no headings.
 #[component]
 pub fn DocsToc() -> impl View {
+    let state = use_docs_state();
+    let has_headings = move || {
+        let _ = (
+            state.active_route(),
+            state.signals.api_index_rev().get(),
+            state.language(),
+        );
+        !page_toc_headings(state).is_empty()
+    };
     Node::new()
         .test_id("docs-toc")
         .show_on(MediaQuery::min_width(TOC_MIN_PX))
@@ -182,14 +248,38 @@ pub fn DocsToc() -> impl View {
                 .gap(12.0)
                 .bg(surface::sidebar(&theme))
         })
-        .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
-        .child(
+        .child(Show::new(has_headings, || {
             Node::new()
-                .test_id("docs-toc-scroll")
-                .with(scroll_y())
-                .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_height_px(0.0).width_pct(100.0).flex_col().padding_bottom(24.0))
-                .child(TocList::new(false, None)),
-        )
+                .style(
+                    TypedStyle::new()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .min_height_px(0.0)
+                        .width_pct(100.0)
+                        .flex_col()
+                        .gap(12.0),
+                )
+                .child(
+                    Text("On this page")
+                        .test_id("docs-toc-title")
+                        .style(move || eyebrow(&use_theme())),
+                )
+                .child(
+                    Node::new()
+                        .test_id("docs-toc-scroll")
+                        .with(scroll_y())
+                        .style(
+                            TypedStyle::new()
+                                .flex_grow(1.0)
+                                .flex_shrink(1.0)
+                                .min_height_px(0.0)
+                                .width_pct(100.0)
+                                .flex_col()
+                                .padding_bottom(24.0),
+                        )
+                        .child(TocList::new(false, None)),
+                )
+        }))
 }
 
 /// Collapsible mobile/tablet "On this page" disclosure (`< 1200pt`) built on

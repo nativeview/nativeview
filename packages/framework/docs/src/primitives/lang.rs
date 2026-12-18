@@ -8,16 +8,70 @@
 use std::borrow::Cow;
 
 use nativeview_markdown::directives::TabsDirectiveView;
-use nativeview_mdx::{Block, CodeBlock, TabItem};
+use nativeview_markdown::BlocksView;
+use nativeview_mdx::{Block, CodeBlock, ComponentNode, PropValue, TabItem};
 use nativeview_reactive::Callback;
 use nativeview_style::{tw, TypedStyle};
 use nativeview_ui::{ListOption, Select, SelectSlots};
-use nativeview_view::{component, View};
+use nativeview_view::{component, Show, View};
 
 use crate::state::{navigate_to, use_docs_state, DocsLanguage, DocsState};
 
 /// MDX tag of [`LangTabs`].
 pub const LANG_TABS_TAG: &str = "LangTabs";
+
+/// MDX tag of [`LangOnly`]: renders its markdown children only when the active [`DocsLanguage`]
+/// matches one of the comma-separated tokens in its `lang` prop (e.g. `lang="rust"`).
+pub const LANG_ONLY_TAG: &str = "LangOnly";
+
+/// Parses the comma-separated `lang` attribute of `<LangOnly lang="rust,cpp">`.
+pub fn parse_lang_only_list(raw: &str) -> Result<Vec<DocsLanguage>, String> {
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let Some(lang) = DocsLanguage::parse(token) else {
+            return Err(format!(
+                "unknown SDK language `{token}` in <{LANG_ONLY_TAG} lang=...> (expected rust, swift, kotlin, dart, cpp, or typescript)"
+            ));
+        };
+        if !out.contains(&lang) {
+            out.push(lang);
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("<{LANG_ONLY_TAG}> requires a non-empty `lang` attribute"));
+    }
+    Ok(out)
+}
+
+/// Returns `true` when `comp` (`<LangOnly>`) is visible for `active`.
+#[must_use]
+pub fn lang_only_matches(comp: &ComponentNode, active: DocsLanguage) -> bool {
+    let Some(PropValue::String(raw)) = comp.prop("lang") else {
+        return false;
+    };
+    parse_lang_only_list(raw).is_ok_and(|langs| langs.contains(&active))
+}
+
+/// Renders its markdown `children` only when the site's [`DocsLanguage`] is in `languages`.
+#[component]
+pub fn LangOnly(
+    /// SDK languages for which `children` should be shown.
+    languages: Vec<DocsLanguage>,
+    /// Markdown blocks inside `<LangOnly>`.
+    children: Vec<Block>,
+    /// Scope key for nested code blocks and headings.
+    scope_key: String,
+) -> impl View {
+    let state = use_docs_state();
+    Show::new(
+        move || languages.contains(&state.language()),
+        move || BlocksView::new(children.clone(), scope_key.clone()),
+    )
+}
 
 /// Group-key prefix of `<LangTabs>` groups.
 const LANG_GROUP_PREFIX: &str = "nv-lang:";
