@@ -6,7 +6,7 @@ use wasmparser::{ElementItems, ExternalKind, Operator, RefType};
 
 use super::ops::{FuncSummary, scan_function_body};
 use super::parse::ParsedModule;
-use super::reloc::{self, TableSlotAnalysis};
+use super::table_slots::{self, TableSlotAnalysis};
 use super::{SPLIT_SYMBOL_PREFIX, SPLIT_TABLE_EXPORT, SplitError};
 
 /// How the shared indirect function table (`__indirect_function_table`) is provisioned in Primary.
@@ -116,7 +116,7 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
     // 1b. Analyze indirect-table (`elem[0]`) slot reachability when relocation metadata is present.
     let slot_analysis = match indirect_table {
         IndirectTablePlan::GrowExisting { .. } => {
-            reloc::analyze_table_slots(module, dispatch_table_idx)?
+            table_slots::analyze_table_slots(module, dispatch_table_idx)?
         }
         IndirectTablePlan::CreateNew { .. } => None,
     };

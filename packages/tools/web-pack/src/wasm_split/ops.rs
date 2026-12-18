@@ -1,4 +1,4 @@
-//! Instruction and constant-expression scanning helpers shared by `graph.rs`, `reloc.rs`, and
+//! Instruction and constant-expression scanning helpers shared by `graph.rs`, `table_slots.rs`, and
 //! `emit.rs`.
 
 use wasmparser::{ConstExpr, FunctionBody, MemArg, Operator};
