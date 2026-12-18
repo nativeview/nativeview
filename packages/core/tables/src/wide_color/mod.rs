@@ -1,13 +1,11 @@
 //! Wide-gamut & HDR color primitives ([`ColorSpace`], [`WideColor`], [`f32_to_f16`],
 //! [`f16_to_f32`]) implementing CSS Color 4 chromaticity conversions (`sRGB`, `Display P3`,
 //! `Rec.2020`, `Linear sRGB`, `Linear Display P3`), OKLab/OKLCH perceptual sRGB gamut mapping,
-//! extended dynamic range (EDR) HDR headroom scaling & C¹ smooth-shoulder tone mapping, CSS
-//! Color 4 serialization, and exact IEEE 754 binary16 (`RGBA16F`) packing with zero heap
-//! allocations.
+//! extended dynamic range (EDR) HDR headroom scaling & C¹ smooth-shoulder tone mapping, and exact
+//! IEEE 754 binary16 (`RGBA16F`) packing with zero heap allocations. CSS serialization lives in
+//! `nativeview-backend-web`.
 
 mod f16;
-
-use core::fmt;
 
 use nativeview_abi::ColorRgba;
 
@@ -461,37 +459,6 @@ impl WideColor {
             space,
         )
     }
-
-    /// Writes a sanitized CSS Color 4 `color(<space> r g b / a)` literal into `out` with zero
-    /// intermediate allocations.
-    pub fn write_css(self, out: &mut impl fmt::Write) -> fmt::Result {
-        let s = self.sanitized();
-        let mut buf = [0u8; 24];
-        out.write_str("color(")?;
-        out.write_str(s.space.css_name())?;
-        for c in [s.r, s.g, s.b] {
-            out.write_char(' ')?;
-            out.write_str(nativeview_abi::num::format_f64_fixed(&mut buf, f64::from(c), 5))?;
-        }
-        if (s.a - 1.0).abs() >= 1e-4 {
-            out.write_str(" / ")?;
-            out.write_str(nativeview_abi::num::format_f64_fixed(&mut buf, f64::from(s.a), 4))?;
-        }
-        out.write_char(')')
-    }
-
-    /// Formats a sanitized CSS Color 4 `color(<space> r g b / a)` string.
-    pub fn to_css_string(self) -> String {
-        let mut out = String::with_capacity(48);
-        let _ = self.write_css(&mut out);
-        out
-    }
-}
-
-impl fmt::Display for WideColor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write_css(f)
-    }
 }
 
 #[cfg(test)]
@@ -519,7 +486,6 @@ mod tests {
         assert!(lin_srgb.r > 1.0 && lin_srgb.g < 0.0);
         let mapped = p3_red.to_srgb_gamut_mapped();
         assert!(mapped.r >= 230 && mapped.g < 80 && mapped.b < 80 && mapped.a == 255);
-        assert!(p3_red.to_css_string().starts_with("color(display-p3 1.00000"));
 
         let rec_green = WideColor::rec2020(0.0, 1.0, 0.0, 1.0).to_srgb_gamut_mapped();
         assert!(rec_green.g >= 200 && rec_green.a == 255);
@@ -528,14 +494,13 @@ mod tests {
         let hdr_white = WideColor::hdr_linear_srgb(3.0, 3.0, 3.0, 0.5).to_srgb_gamut_mapped();
         assert_eq!(hdr_white, ColorRgba::rgba(255, 255, 255, 128));
 
-        // Direct struct mutation with NaN/Inf is sanitized by to_space & to_css_string.
+        // Direct struct mutation with NaN/Inf is sanitized by to_space.
         let mut dirty = WideColor::display_p3(1.0, 0.5, 0.2);
         dirty.r = f32::NAN;
         dirty.a = f32::INFINITY;
         let same = dirty.to_space(ColorSpace::DisplayP3);
         assert_eq!(same.r, 0.0);
         assert_eq!(same.a, 0.0);
-        assert!(!dirty.to_css_string().contains("NaN") && !dirty.to_css_string().contains("inf"));
     }
 
     #[test]

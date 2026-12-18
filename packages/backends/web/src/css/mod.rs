@@ -36,7 +36,10 @@ pub use box_shape::{
     write_css_border_shape, write_css_clip_shape, write_path_data, write_path_data_view,
 };
 pub use paint::{write_compositor_css, write_interaction_css, write_transform_css};
-pub use text::{write_font_style_css, write_text_decoration_css, write_user_select_css};
+pub use text::{
+    write_font_settings, write_font_style_css, write_text_decoration_css, write_user_select_css,
+    FontSettingCss,
+};
 
 pub use values::{
     write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,

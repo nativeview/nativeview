@@ -1,7 +1,7 @@
 //! CSS/HTML serialization of core value types. Core crates stay format-free; every keyword,
 //! track list, color, gradient, shadow, and transform string is produced here.
 
-use nativeview_abi::num::{finite_or_zero, write_f32, write_i64, write_u64};
+use nativeview_abi::num::{finite_or_zero, format_f64_fixed, write_f32, write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::{
@@ -13,6 +13,7 @@ use nativeview_tables::tables::{
     BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, UserSelect,
 };
 use nativeview_tables::transform::Transform2D;
+use nativeview_tables::wide_color::WideColor;
 
 /// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
 /// `dir`).
@@ -280,14 +281,31 @@ where
     out.push(')');
 }
 
+/// Sanitized CSS Color 4 `color(<space> r g b / a)` literal (alpha omitted when opaque).
+impl WriteCss for WideColor {
+    fn write_css(&self, out: &mut String) {
+        let s = self.sanitized();
+        let mut buf = [0u8; 24];
+        out.push_str("color(");
+        out.push_str(s.space.css_name());
+        for c in [s.r, s.g, s.b] {
+            out.push(' ');
+            out.push_str(format_f64_fixed(&mut buf, f64::from(c), 5));
+        }
+        if (s.a - 1.0).abs() >= 1e-4 {
+            out.push_str(" / ");
+            out.push_str(format_f64_fixed(&mut buf, f64::from(s.a), 4));
+        }
+        out.push(')');
+    }
+}
+
 /// Gradient (or solid color) CSS value of a background fill.
 impl WriteCss for BackgroundFill {
     fn write_css(&self, out: &mut String) {
         match self {
             Self::Solid(c) => c.write_css(out),
-            Self::WideSolid(c) => {
-                let _ = c.write_css(out);
-            }
+            Self::WideSolid(c) => c.write_css(out),
             Self::Linear(lg) => write_linear(lg.angle_deg, lg.stops.iter().copied(), out),
             Self::Radial(rg) => write_radial(
                 (rg.center_x, rg.center_y),
@@ -303,9 +321,7 @@ impl WriteCss for BackgroundFillView<'_> {
     fn write_css(&self, out: &mut String) {
         match *self {
             Self::Solid(c) => c.write_css(out),
-            Self::WideSolid(c) => {
-                let _ = c.write_css(out);
-            }
+            Self::WideSolid(c) => c.write_css(out),
             Self::Linear { angle_deg, stops } => write_linear(angle_deg, stops.iter(), out),
             Self::Radial { center_x, center_y, radius, stops } => {
                 write_radial((center_x, center_y), radius, stops.iter(), out);

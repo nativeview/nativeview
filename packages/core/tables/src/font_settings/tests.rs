@@ -30,19 +30,12 @@ fn variations_canonicalize_validate_escape_and_reject_malformed_words() {
     assert_eq!(vars.as_slice().len(), 2);
     assert_eq!(vars.as_slice()[0].tag, FontTag::OPSZ);
     assert_eq!(vars.get(FontTag::WGHT), Some(650.0));
-    assert_eq!(vars.to_css_string(), "\"opsz\" 24, \"wght\" 650");
 
     let w = words(&vars);
     assert!(FontVariations::validate(&w));
     let view = FontVariationsView::from_words(&w);
     assert_eq!(view.len(), 2);
     assert_eq!(view.get(1).unwrap().value, 650.0);
-    assert_eq!(view.to_css_string(), "\"opsz\" 24, \"wght\" 650");
-
-    // CSS escaping for `"` and `\` prevents CSS/HTML attribute breakout.
-    let tricky = FontTag::new(*b"a\"\\z").unwrap();
-    let tricky_vars = FontVariations::new([FontVariationAxis::new(tricky, 1.0).unwrap()]);
-    assert_eq!(tricky_vars.to_css_string(), "\"a\\\"\\\\z\" 1");
 
     // `-0.0` canonicalizes to `+0.0` bits so wire deduplication matches PartialEq.
     let neg = FontVariations::new([FontVariationAxis::new(FontTag::SLNT, -0.0).unwrap()]);
@@ -87,7 +80,6 @@ fn features_share_the_wire_format_and_keep_integer_values() {
     let tags: Vec<_> = feats.as_slice().iter().map(|f| f.tag.as_str().to_owned()).collect();
     assert_eq!(tags, ["cv11", "liga", "ss01", "tnum"]);
     assert_eq!(feats.get(FontTag::TNUM), Some(1));
-    assert_eq!(feats.to_css_string(), "\"cv11\" 3, \"liga\" 0, \"ss01\" 1, \"tnum\" 1");
 
     // Feature values travel as exact `f32` integers, the same words an axis list would use.
     let w = words(&feats);
@@ -113,7 +105,6 @@ fn features_share_the_wire_format_and_keep_integer_values() {
     let edited = feats.with(FontFeature::on(FontTag::ZERO)).without(|t| t == FontTag::LIGA);
     assert_eq!(edited.get(FontTag::ZERO), Some(1));
     assert_eq!(edited.get(FontTag::LIGA), None);
-    assert_eq!(FontFeatures::default().to_css_string(), "normal");
 }
 
 #[test]

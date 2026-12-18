@@ -124,7 +124,7 @@ pub use container::{
     ContainerRulesIter, ContainerRulesView,
 };
 pub use font_settings::{
-    write_settings_css, Axes, Features, FontFeature, FontFeatures, FontFeaturesView, FontNumeric,
+    Axes, Features, FontFeature, FontFeatures, FontFeaturesView, FontNumeric,
     FontSetting, FontSettingKind, FontSettings, FontSettingsView, FontTag, FontVariationAxis,
     FontVariations, FontVariationsView, MAX_FONT_FEATURE_VALUE, MAX_FONT_SETTINGS,
 };

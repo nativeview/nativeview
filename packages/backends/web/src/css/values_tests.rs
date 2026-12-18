@@ -189,7 +189,7 @@ fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     let child_row = ResolvedRow::<Typography>::resolve(&store, child, &n_row);
     let child_fv = child_row.get().font_variations();
     assert_eq!(
-        store.resource::<FontVariations>(child_fv).unwrap().to_css_string(),
+        css(&store.resource::<FontVariations>(child_fv).unwrap()),
         "\"opsz\" 24, \"wght\" 650"
     );
 
@@ -256,4 +256,49 @@ fn ssr_emits_font_feature_settings_and_script_vertical_align_matching_core() {
         assert!(css.contains(expected), "missing `{expected}` in {css}");
     }
     assert_eq!(VerticalAlign::SUPER_SHIFT_EM / VerticalAlign::SCRIPT_FONT_SCALE, 0.5);
+}
+
+#[test]
+fn font_settings_format_canonical_escaped_and_normal() {
+    use nativeview_tables::font_settings::{
+        FontFeature, FontFeatures, FontTag, FontVariationAxis, FontVariations, FontVariationsView,
+    };
+    let vars = FontVariations::new([
+        FontVariationAxis::new(FontTag::OPSZ, 24.0).unwrap(),
+        FontVariationAxis::new(FontTag::WGHT, 400.0).unwrap(),
+        FontVariationAxis::new(FontTag::WGHT, 650.0).unwrap(),
+    ]);
+    assert_eq!(css(&vars), "\"opsz\" 24, \"wght\" 650");
+    let mut words = Vec::new();
+    assert!(nativeview_store::FlatResource::write_words(&vars, &mut words));
+    assert_eq!(css(&FontVariationsView::from_words(&words)), "\"opsz\" 24, \"wght\" 650");
+
+    // `"` and `\` inside a tag are escaped, so a tag cannot break out of the CSS string.
+    let tricky = FontTag::new(*b"a\"\\z").unwrap();
+    let tricky_vars = FontVariations::new([FontVariationAxis::new(tricky, 1.0).unwrap()]);
+    assert_eq!(css(&tricky_vars), "\"a\\\"\\\\z\" 1");
+
+    let feats = FontFeatures::new([
+        FontFeature::on(FontTag::TNUM),
+        FontFeature::new(FontTag::stylistic_set(1).unwrap(), 1).unwrap(),
+        FontFeature::off(FontTag::LIGA),
+        FontFeature::new(FontTag::character_variant(11).unwrap(), 3).unwrap(),
+    ]);
+    assert_eq!(css(&feats), "\"cv11\" 3, \"liga\" 0, \"ss01\" 1, \"tnum\" 1");
+    assert_eq!(css(&FontFeatures::default()), "normal");
+}
+
+#[test]
+fn wide_colors_format_css_color_4_and_sanitize_non_finite_channels() {
+    use nativeview_tables::wide_color::WideColor;
+    assert!(css(&WideColor::display_p3(1.0, 0.0, 0.0)).starts_with("color(display-p3 1.00000"));
+    assert_eq!(
+        css(&WideColor::hdr_linear_srgb(2.0, 1.0, 0.5, 0.5)),
+        "color(srgb-linear 2.00000 1.00000 0.50000 / 0.5000)"
+    );
+    let mut dirty = WideColor::display_p3(1.0, 0.5, 0.2);
+    dirty.r = f32::NAN;
+    dirty.a = f32::INFINITY;
+    let out = css(&dirty);
+    assert!(!out.contains("NaN") && !out.contains("inf"), "{out}");
 }

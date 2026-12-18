@@ -5,12 +5,14 @@
 
 use core::num::NonZeroU16;
 
-use nativeview_abi::num::write_u64;
+use nativeview_abi::num::{format_f64, write_u64};
 use nativeview_store::{NodeStore, ResourceId};
-use nativeview_tables::font_settings::{FontSettingKind, FontSettings};
+use nativeview_tables::font_settings::{
+    Axes, Features, FontSetting, FontSettingKind, FontSettings, FontSettingsView,
+};
 use nativeview_tables::tables::{FontStyle, TextDecoration, TextOverflow, UserSelect, VerticalAlign};
 
-use super::Keyword;
+use super::{Keyword, WriteCss};
 
 /// Emits CSS `font-style` declaration for `style`.
 #[inline]
@@ -185,9 +187,70 @@ pub(crate) fn is_safe_font_family(raw: &str) -> bool {
     true
 }
 
+/// CSS spelling of one OpenType setting value kind (the token after the quoted tag).
+pub trait FontSettingCss: FontSettingKind {
+    /// Appends the CSS value of `value`.
+    fn write_value(value: Self::Value, out: &mut String);
+}
+
+impl FontSettingCss for Axes {
+    fn write_value(value: f32, out: &mut String) {
+        let mut buf = [0u8; 24];
+        out.push_str(format_f64(&mut buf, f64::from(value)));
+    }
+}
+
+impl FontSettingCss for Features {
+    fn write_value(value: u32, out: &mut String) {
+        write_u64(out, u64::from(value));
+    }
+}
+
+/// Writes settings as a CSS `font-variation-settings` / `font-feature-settings` value (`normal`
+/// when empty), escaping `\` and `"` inside quoted tags per CSS Syntax Level 3. Non-canonical
+/// values are skipped.
+pub fn write_font_settings<K: FontSettingCss>(
+    settings: impl IntoIterator<Item = FontSetting<K::Value>>,
+    out: &mut String,
+) {
+    let mut wrote = false;
+    for s in settings {
+        let Some(value) = K::canonical(s.value) else { continue };
+        if wrote {
+            out.push_str(", ");
+        }
+        wrote = true;
+        out.push('"');
+        for &b in &s.tag.bytes() {
+            match b {
+                b'\\' => out.push_str("\\\\"),
+                b'"' => out.push_str("\\\""),
+                _ => out.push(b as char),
+            }
+        }
+        out.push_str("\" ");
+        K::write_value(value, out);
+    }
+    if !wrote {
+        out.push_str("normal");
+    }
+}
+
+impl<K: FontSettingCss> WriteCss for FontSettings<K> {
+    fn write_css(&self, out: &mut String) {
+        write_font_settings::<K>(self.as_slice().iter().copied(), out);
+    }
+}
+
+impl<K: FontSettingCss> WriteCss for FontSettingsView<'_, K> {
+    fn write_css(&self, out: &mut String) {
+        write_font_settings::<K>(self.iter(), out);
+    }
+}
+
 /// Emits `prop:<settings>;` for the OpenType settings resource `id` (`normal` when `id` is none or
 /// unknown): `font-variation-settings` for axes, `font-feature-settings` for features.
-pub(crate) fn write_font_settings_css<K: FontSettingKind>(
+pub(crate) fn write_font_settings_css<K: FontSettingCss>(
     prop: &str,
     id: ResourceId,
     store: Option<&NodeStore>,
@@ -196,9 +259,7 @@ pub(crate) fn write_font_settings_css<K: FontSettingKind>(
     out.push_str(prop);
     out.push(':');
     match store.filter(|_| !id.is_none()).and_then(|s| s.resource::<FontSettings<K>>(id)) {
-        Some(view) => {
-            let _ = view.write_css(out);
-        }
+        Some(view) => view.write_css(out),
         None => out.push_str("normal"),
     }
     out.push(';');

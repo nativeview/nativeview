@@ -167,8 +167,6 @@ pub trait FontSettingKind: 'static {
     fn to_word(value: Self::Value) -> u32;
     /// Decodes and validates a wire word (`None` when malformed or non-canonical).
     fn from_word(word: u32) -> Option<Self::Value>;
-    /// Writes the CSS value that follows the quoted tag.
-    fn write_css_value(value: Self::Value, out: &mut impl fmt::Write) -> fmt::Result;
 }
 
 /// Variable-font axis coordinates (`f32`, finite, `-0.0` canonicalized to `0.0`).
@@ -198,11 +196,6 @@ impl FontSettingKind for Axes {
         let v = f32::from_bits(word);
         (v.is_finite() && !(v == 0.0 && v.is_sign_negative())).then_some(v)
     }
-
-    fn write_css_value(value: f32, out: &mut impl fmt::Write) -> fmt::Result {
-        let mut buf = [0u8; 24];
-        out.write_str(nativeview_abi::num::format_f64(&mut buf, f64::from(value)))
-    }
 }
 
 impl FontSettingKind for Features {
@@ -228,10 +221,6 @@ impl FontSettingKind for Features {
             && v <= MAX_FONT_FEATURE_VALUE as f32
             && v.fract() == 0.0;
         ok.then_some(v as u32)
-    }
-
-    fn write_css_value(value: u32, out: &mut impl fmt::Write) -> fmt::Result {
-        write!(out, "{value}")
     }
 }
 
@@ -445,48 +434,6 @@ impl<K: FontSettingKind> FontSettings<K> {
     pub fn without(&self, drop: impl Fn(FontTag) -> bool) -> Self {
         Self::new(self.0.iter().copied().filter(|s| !drop(s.tag)))
     }
-
-    /// Writes the CSS value (`"normal"` when empty) into `out` with zero intermediate allocations.
-    pub fn write_css(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        write_settings_css::<K>(self.0.iter().copied(), out)
-    }
-
-    /// The CSS value (`"normal"` when empty).
-    pub fn to_css_string(&self) -> String {
-        let mut out = String::new();
-        let _ = self.write_css(&mut out);
-        out
-    }
-}
-
-/// Writes settings as a CSS `font-variation-settings` / `font-feature-settings` value (`"normal"`
-/// when empty), escaping `\` and `"` inside quoted tags per CSS Syntax Level 3.
-pub fn write_settings_css<K: FontSettingKind>(
-    settings: impl IntoIterator<Item = FontSetting<K::Value>>,
-    out: &mut impl fmt::Write,
-) -> fmt::Result {
-    let mut wrote = false;
-    for s in settings {
-        let Some(value) = K::canonical(s.value) else { continue };
-        if wrote {
-            out.write_str(", ")?;
-        }
-        wrote = true;
-        out.write_char('"')?;
-        for &b in &s.tag.bytes() {
-            match b {
-                b'\\' => out.write_str("\\\\")?,
-                b'"' => out.write_str("\\\"")?,
-                _ => out.write_char(b as char)?,
-            }
-        }
-        out.write_str("\" ")?;
-        K::write_css_value(value, out)?;
-    }
-    if !wrote {
-        out.write_str("normal")?;
-    }
-    Ok(())
 }
 
 /// Zero-copy view over flat [`FontSettings`] words (`[count, (tag_be_u32, value_bits)*]`).
@@ -559,18 +506,6 @@ impl<'a, K: FontSettingKind> FontSettingsView<'a, K> {
     #[inline]
     pub fn iter(self) -> impl Iterator<Item = FontSetting<K::Value>> + 'a {
         (0..self.len()).filter_map(move |i| self.get(i))
-    }
-
-    /// Writes this view as a CSS value into `out` with zero allocations.
-    pub fn write_css(self, out: &mut impl fmt::Write) -> fmt::Result {
-        write_settings_css::<K>(self.iter(), out)
-    }
-
-    /// The CSS value (`"normal"` when empty).
-    pub fn to_css_string(self) -> String {
-        let mut out = String::new();
-        let _ = self.write_css(&mut out);
-        out
     }
 }
 

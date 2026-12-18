@@ -70,7 +70,10 @@ fn features_and_alignment_round_trip_through_the_store_and_clear_when_dropped() 
     assert!(t.is_font_features_explicit());
     let id = t.font_features();
     let view = store.resource::<FontFeatures>(id).expect("interned features");
-    assert_eq!(view.to_css_string(), "\"ss02\" 1, \"tnum\" 1");
+    assert_eq!(
+        view.iter().collect::<Vec<_>>(),
+        [FontFeature::on(FontTag::stylistic_set(2).unwrap()), FontFeature::on(FontTag::TNUM)]
+    );
 
     // `normal-nums` alone is an explicit empty list: it stops inheritance with no resource.
     let next = resolve(tw!("normal-nums"));
