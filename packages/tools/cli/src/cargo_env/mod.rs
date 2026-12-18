@@ -70,6 +70,8 @@ pub struct CargoPackageInfo {
     pub path_deps: Vec<PathBuf>,
     /// Optional `[package.metadata.nativeview].host_module` (or optional component-plugin) token.
     pub host_module: Option<String>,
+    /// Optional `[package.metadata.nativeview].spec` relative path (e.g. `"src/spec.rs"`).
+    pub spec_rel: Option<String>,
 }
 
 impl CargoPackageInfo {
@@ -244,6 +246,12 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
                 .collect();
             let host_module = extract_host_module(pkg, &manifest_path);
+            let spec_rel = pkg
+                .pointer("/metadata/nativeview/spec")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
 
             let mut cdylib_name = None;
             let mut has_rlib = false;
@@ -274,6 +282,7 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 features,
                 path_deps,
                 host_module,
+                spec_rel,
             });
         }
     }

@@ -208,8 +208,8 @@ stage_camera_flutter_darwin() {
 }
 
 if [ "$SKIP_CODEGEN" != "true" ]; then
-  echo "Materializing generated Dart bindings via cargo xtask codegen abi..."
-  (cd "$REPO_ROOT" && cargo xtask codegen abi)
+  echo "Materializing generated Dart bindings via cargo xtask codegen abi + specs..."
+  (cd "$REPO_ROOT" && cargo xtask codegen abi && cargo xtask codegen specs)
 fi
 
 stage_camera_flutter_darwin

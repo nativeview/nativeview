@@ -163,8 +163,8 @@ trap cleanup EXIT
 
 if [ "${SKIP_CODEGEN}" -eq 0 ]; then
   command -v cargo >/dev/null 2>&1 || die "cargo is required unless --skip-codegen is specified"
-  printf 'Running cargo xtask codegen abi in %s...\n' "${REPO_ROOT}" >&2
-  (cd "${REPO_ROOT}" && cargo xtask codegen abi)
+  printf 'Running cargo xtask codegen abi + specs in %s...\n' "${REPO_ROOT}" >&2
+  (cd "${REPO_ROOT}" && cargo xtask codegen abi && cargo xtask codegen specs)
 fi
 
 if [ -n "${ABI_VERSION}" ] && [[ ! "${ABI_VERSION}" =~ ^[0-9]+$ ]]; then

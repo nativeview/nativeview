@@ -119,16 +119,21 @@ fn file_sets_follow_the_leaves_and_spec() {
     let pkg = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Package.swift").expect("pkg").content;
     assert!(pkg.contains("NativeViewProbeCapAppleCore") && !pkg.contains("unsafeFlags"));
     let manifest = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Cargo.toml").expect("manifest").content;
-    assert!(manifest.contains("[package.metadata.nativeview]\nswift_target = \"NativeViewProbeCapApple\""));
+    assert!(manifest.contains("[package.metadata.nativeview]\nspec = \"src/spec.rs\"\nswift_target = \"NativeViewProbeCapApple\""));
     assert!(manifest.contains("nativeview-hybrid-macros = { workspace = true }"));
+    assert!(manifest.contains("nativeview-codegen = { workspace = true }"));
     assert!(manifest.contains("nativeview-module-build = { workspace = true }"));
-    assert!(!manifest.contains("nativeview-codegen"));
+    let build_rs = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/build.rs").expect("build.rs").content;
+    assert!(build_rs.contains("nativeview_codegen::build::emit_spec_bindings();"));
 
     let spec_only = plan("probe-cap", &[], true).expect("plan");
     assert_eq!(spec_only.crate_names(), ["nativeview-probe-cap"]);
     let spec_only_files = rels(&spec_only);
     assert!(spec_only_files.contains(&"packages/modules/probe-cap/src/spec.rs"));
-    assert!(!spec_only_files.iter().any(|f| f.contains("/web/") || f.contains("/apple/") || f.ends_with("build.rs")));
+    assert!(spec_only_files.contains(&"packages/modules/probe-cap/build.rs"));
+    let spec_only_build = &spec_only.files.iter().find(|f| f.rel == "packages/modules/probe-cap/build.rs").expect("spec-only build.rs").content;
+    assert!(spec_only_build.contains("nativeview_codegen::build::emit_spec_bindings();"));
+    assert!(!spec_only_files.iter().any(|f| f.contains("/web/") || f.contains("/apple/")));
 }
 
 #[test]

@@ -133,6 +133,8 @@ suite_abi_codegen_parity() {
   cargo build --locked -p nativeview-xtask
   "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen abi
   "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen abi --check
+  "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen specs
+  "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen specs --check
 }
 
 suite_rust_abi_release() {

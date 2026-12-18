@@ -21,8 +21,9 @@ warn() { printf '[capture] WARN: %s\n' "$*" >&2; }
 
 ensure_abi_codegen() {
   if [ ! -f "$ROOT/packages/core/host-cxx/include/nv/generated/nv_abi.generated.h" ]; then
-    log "Generating NV ABI & policy bindings (cargo xtask codegen abi)..."
+    log "Generating NV ABI, policy, and per-crate spec bindings..."
     nv_cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null
+    nv_cargo run --locked -q -p nativeview-xtask -- codegen specs >/dev/null
   fi
 }
 

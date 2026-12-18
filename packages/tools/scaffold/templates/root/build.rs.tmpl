@@ -1,6 +1,10 @@
-//! Compiles the canonical OS-native capability core(s) for `nativeview-{{cap}}`.
+//! Emits multi-language SDK bindings from `src/spec.rs` and compiles OS-native cores when enabled.
 
 fn main() {
+{{#direct}}
+    nativeview_codegen::build::emit_spec_bindings();
+{{/direct}}
+{{#os_native}}
     if !nativeview_module_build::native_feature_enabled() {
         return;
     }
@@ -39,4 +43,5 @@ fn main() {
         lib_name: "nv_{{snake}}_linux_core",
     });
 {{/cxx}}
+{{/os_native}}
 }

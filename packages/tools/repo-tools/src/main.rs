@@ -55,6 +55,13 @@ enum Cmd {
         #[arg(required = true)]
         files: Vec<String>,
     },
+    /// Enumerate workspace spec crates (or all SDK module crates with `--all-sdk`) from Cargo
+    /// metadata as `<pkg_name>\t<crate_rel>\t<slug>\t<is_spec: 1|0>`.
+    SpecCrates {
+        /// Include non-spec SDK modules (e.g. table/policy modules with Dart/TS parity tests).
+        #[arg(long, default_value_t = false)]
+        all_sdk: bool,
+    },
     /// Exit 0 when an exclusive non-blocking flock(2) on the inherited descriptor FD succeeds.
     LockFd { fd: i32 },
 }
@@ -413,6 +420,19 @@ fn run(cmd: Cmd) -> Res<()> {
             shell_manifest,
         }),
         Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
+        Cmd::SpecCrates { all_sdk } => {
+            let root = nativeview_repo_tools::util::repo_root()?;
+            for entry in dev::spec_crates::list_workspace_crates(&root, all_sdk)? {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    entry.package_name,
+                    entry.crate_rel,
+                    entry.slug,
+                    if entry.is_spec { 1 } else { 0 }
+                );
+            }
+            Ok(())
+        }
         Cmd::LockFd { fd } => check(dev::lock_fd(fd)),
         Cmd::Affected { base, files } => {
             print!("{}", dev::affected::report(&nativeview_repo_tools::util::repo_root()?, &files, base.as_deref())?);

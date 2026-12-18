@@ -18,14 +18,19 @@
     {
       "match": [
         "packages/modules/*/src/spec.rs",
+        "packages/modules/*/src/schema/**",
+        "packages/modules/*/build.rs",
+        "packages/framework/*/src/spec.rs",
         "packages/modules/*/{cxx,apple,android,dart,js,ts,web}/**",
-        "packages/modules/*/examples/**"
+        "packages/modules/*/examples/**",
+        "packages/framework/*/{cxx,apple,android,dart,js,ts,web}/**",
+        "packages/framework/*/examples/**"
       ],
       "run": ["scripts/module-sdk-tests.sh --files {files}"]
     },
     {
-      "match": ["packages/core/abi/**", "packages/core/codegen/**", "packages/modules/*/src/spec.rs", "packages/tools/xtask/**", "packages/core/tables/**"],
-      "run": ["cargo xtask codegen abi", "cargo xtask codegen abi --check", "scripts/check-all.sh --only host-cxx,host-ts"]
+      "match": ["packages/core/abi/**", "packages/core/codegen/**", "packages/modules/*/src/spec.rs", "packages/framework/*/src/spec.rs", "packages/tools/xtask/**", "packages/core/tables/**"],
+      "run": ["cargo xtask codegen abi", "cargo xtask codegen abi --check", "cargo xtask codegen specs", "cargo xtask codegen specs --check", "scripts/check-all.sh --only host-cxx,host-ts"]
     },
     { "match": ["packages/core/abi/**"], "run": ["scripts/check-all.sh --only abi"] },
     {
@@ -99,5 +104,5 @@
   },
   "full": ["./scripts/check-all.sh"],
   "fullTimeoutMinutes": 240,
-  "verifier": { "setup": "scripts/worktree-setup.sh", "prepare": "cargo xtask codegen abi" }
+  "verifier": { "setup": "scripts/worktree-setup.sh", "prepare": "cargo xtask codegen abi && cargo xtask codegen specs" }
 }

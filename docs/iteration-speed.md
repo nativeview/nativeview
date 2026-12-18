@@ -169,7 +169,7 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 | `Cargo.lock`, any `Cargo.toml` | + `scripts/cargo-affected.sh … -- check` and `-- clippy` over the same selection. `nv-repo affected` compares the Cargo files with the merge base (`--base` / `$LAND_BASE`): changed lock packages and what reaches them; a member manifest changed only in `dev-dependencies` / test targets selects that member alone; a root `[patch]` / `[profile]` / `workspace.lints` / `workspace.package` change, or no known base (the verifier), selects every package |
 | `packages/core/**` Rust | + `cargo check --workspace --all-targets` (dependents still compile) |
 | any source tree (`packages`, `hosts`, `examples`, `cxx`, `lints`, `scripts`, …) | arch invariants via nextest (minus the scaffold roundtrip) |
-| `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
+| `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, `cargo xtask codegen specs` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
 | scaffold / arch-invariants / codegen | `check-all.sh --only scaffold` |
 | lint rules / any lintable source | `ast-grep test` + `scan` / `ast-grep scan {files}` |
 | `packages/core/host-*`, codegen templates | that host runtime (`--only host-ts`, …) |
@@ -193,10 +193,17 @@ A suite gaining an input outside its globs needs a rule update; `packages/tools/
 ## Canonical Build, Test & Benchmark Commands
 
 ```bash
-# Rust workspace tests, Clippy gate, ABI drift check, and benchmarks
+# Rust workspace tests, Clippy gate, core ABI & per-crate spec binding drift checks, and benchmarks
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run --locked -p nativeview-xtask -- codegen abi --check
+cargo run --locked -p nativeview-xtask -- codegen specs --check
+
+# Per-crate spec binding regeneration (runs `nativeview_codegen::build::emit_spec_bindings()` in build.rs;
+# emits Swift/Kotlin/Dart/C++/TS bindings into present leaves and `<target>/nv-docs-api/generated/<crate>.json`;
+# set `NV_CODEGEN_CHECK=1` to fail a build on binding drift in CI):
+cargo build --locked -p nativeview-clipboard
+scripts/module-sdk-tests.sh clipboard system-env
 
 # New capability module: render, then the roundtrip guard (structural ~3 s; ignored full ~1.5 min warm)
 cargo run -p nativeview-xtask -- new module ambient-light --summary "Ambient light readings" --leaves web,skia,apple,android,cxx,dart --spec direct

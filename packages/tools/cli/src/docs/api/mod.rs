@@ -150,7 +150,7 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
         pkg_meta.insert(pkg.name.clone(), (pkg.version.clone(), published));
     }
 
-    let codegen_inputs: Vec<(&str, &str, bool, &Path)> = selected
+    let codegen_inputs: Vec<(&str, &str, bool, &Path, Option<&str>)> = selected
         .iter()
         .map(|pkg| {
             let published = pkg_meta.get(&pkg.name).map(|(_, p)| *p).unwrap_or(true);
@@ -159,11 +159,17 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
                 pkg.version.as_str(),
                 published,
                 pkg.manifest_path.as_path(),
+                pkg.spec_rel.as_deref(),
             )
         })
         .collect();
+    let gen_dir = opts
+        .generated_dir
+        .clone()
+        .unwrap_or_else(|| generated::default_generated_api_dir(&meta.target_directory));
     let codegen_summary = generated::extract_codegen_apis_for_packages(
         &meta.workspace_root,
+        Some(&gen_dir),
         &codegen_inputs,
         &mut index,
     )?;
@@ -174,20 +180,18 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
         );
     }
 
-    let gen_dir = opts
-        .generated_dir
-        .clone()
-        .unwrap_or_else(|| generated::default_generated_api_dir(&meta.target_directory));
-    let gen_summary =
-        generated::load_generated_dir(&gen_dir, opts.generated_dir.is_some(), &pkg_meta, &mut index)?;
-    if gen_summary.files > 0 {
-        println!(
-            "  + generated APIs from {}: {} file(s), {} crate-language(s), {} item(s)",
-            gen_dir.display(),
-            gen_summary.files,
-            gen_summary.crates,
-            gen_summary.items,
-        );
+    if opts.generated_dir.is_some() {
+        let gen_summary =
+            generated::load_generated_dir(&gen_dir, true, &pkg_meta, &mut index)?;
+        if gen_summary.files > 0 {
+            println!(
+                "  + generated APIs from {}: {} file(s), {} crate-language(s), {} item(s)",
+                gen_dir.display(),
+                gen_summary.files,
+                gen_summary.crates,
+                gen_summary.items,
+            );
+        }
     }
 
     let total_members: usize = index.items.iter().map(|i| i.members.len()).sum();
@@ -221,6 +225,7 @@ struct SelectedPkg {
     name: String,
     version: String,
     manifest_path: PathBuf,
+    spec_rel: Option<String>,
 }
 
 fn select_packages(
@@ -251,6 +256,7 @@ fn select_packages(
                 name: pkg.name.clone(),
                 version: pkg.version.clone(),
                 manifest_path: pkg.manifest_path.clone(),
+                spec_rel: pkg.spec_rel.clone(),
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -270,6 +276,7 @@ fn select_packages(
                 name: pkg.name.clone(),
                 version: pkg.version.clone(),
                 manifest_path: pkg.manifest_path.clone(),
+                spec_rel: pkg.spec_rel.clone(),
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -286,6 +293,7 @@ fn select_packages(
                 name: pkg.name.clone(),
                 version: pkg.version.clone(),
                 manifest_path: pkg.manifest_path.clone(),
+                spec_rel: pkg.spec_rel.clone(),
             });
         }
     }
@@ -303,7 +311,7 @@ fn select_packages(
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-        if !is_primary_module_manifest(&rel) {
+        if !is_primary_module_manifest(&rel) && pkg.spec_rel.is_none() {
             continue;
         }
         if seen.insert(pkg.name.clone()) {
@@ -311,6 +319,7 @@ fn select_packages(
                 name: pkg.name.clone(),
                 version: pkg.version.clone(),
                 manifest_path: pkg.manifest_path.clone(),
+                spec_rel: pkg.spec_rel.clone(),
             });
         }
     }

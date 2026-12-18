@@ -100,7 +100,7 @@ APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 
 if [[ "$SKIP_CODEGEN" != "1" ]]; then
   echo "==> [1/4] Generating NV ABI / Swift bindings..."
-  (cd "$REPO_ROOT" && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null)
+  (cd "$REPO_ROOT" && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null && RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-xtask -- codegen specs >/dev/null)
 else
   echo "==> [1/4] Skipping NV ABI codegen (NV_SKIP_CODEGEN=1)..."
 fi

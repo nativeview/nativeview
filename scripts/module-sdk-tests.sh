@@ -37,7 +37,7 @@ caps_ts=""
 add_lang_cap() {
   local lang="$1" cap="$2" cur=""
   [ -n "$cap" ] || return 0
-  [ -d "$REPO_ROOT/packages/modules/$cap" ] || return 0
+  _msdk_cap_dir "$cap" >/dev/null 2>&1 || return 0
   if [ "$filter_lang" != "all" ] && [ "$filter_lang" != "$lang" ]; then
     return 0
   fi
@@ -80,36 +80,38 @@ case "$1" in
   --files)
     shift
     [ "$#" -gt 0 ] || usage
+    _msdk_load_metadata
     for raw in "$@"; do
       rel="${raw#"$REPO_ROOT"/}"
       rel="${rel#./}"
-      case "$rel" in
-        packages/modules/*/*)
-          rest="${rel#packages/modules/}"
-          cap="${rest%%/*}"
-          sub="${rest#"$cap"/}"
-          case "$sub" in
-            src/spec.rs)
-              add_all_langs_cap "$cap"
-              ;;
-            cxx/*|CMakeLists.txt|examples/cpp/*)
-              add_lang_cap cxx "$cap"
-              ;;
-            apple/*|Package.swift|examples/swift/*)
-              add_lang_cap swift "$cap"
-              ;;
-            android/*|examples/kotlin/*)
-              add_lang_cap java "$cap"
-              ;;
-            dart/*|examples/dart/*)
-              add_lang_cap dart "$cap"
-              ;;
-            js/*|ts/*|web/*|examples/typescript/*)
-              add_lang_cap ts "$cap"
-              ;;
-          esac
-          ;;
-      esac
+      while IFS="$(printf '\t')" read -r _pkg crate_rel cap _is_spec; do
+        case "$rel" in
+          "$crate_rel"/*)
+            sub="${rel#"$crate_rel"/}"
+            case "$sub" in
+              src/spec.rs|src/schema/*|build.rs|Cargo.toml)
+                add_all_langs_cap "$cap"
+                ;;
+              cxx/*|CMakeLists.txt|examples/cpp/*)
+                add_lang_cap cxx "$cap"
+                ;;
+              apple/*|Package.swift|examples/swift/*)
+                add_lang_cap swift "$cap"
+                ;;
+              android/*|examples/kotlin/*)
+                add_lang_cap java "$cap"
+                ;;
+              dart/*|examples/dart/*)
+                add_lang_cap dart "$cap"
+                ;;
+              js/*|ts/*|web/*|examples/typescript/*)
+                add_lang_cap ts "$cap"
+                ;;
+            esac
+            break
+            ;;
+        esac
+      done <<< "$_MSDK_META_ROWS"
     done
     ;;
   -*)
@@ -117,8 +119,8 @@ case "$1" in
     ;;
   *)
     for cap in "$@"; do
-      if [ ! -d "$REPO_ROOT/packages/modules/$cap" ]; then
-        echo "error: unknown module '$cap'" >&2
+      if ! _msdk_cap_dir "$cap" >/dev/null 2>&1; then
+        echo "error: unknown SDK crate '$cap'" >&2
         exit 2
       fi
       add_all_langs_cap "$cap"

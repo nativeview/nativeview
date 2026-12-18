@@ -42,14 +42,16 @@ host_runtime_has_tools() {
   ! host_runtime_missing_tool "$1" >/dev/null
 }
 
-# Every suite tests against generated ABI / table / XXH64 vector files (`nv codegen abi`); they
-# are gitignored, so generate them first. `scripts/check-all.sh` runs its ABI codegen suite instead.
+# Every suite tests against generated core ABI files (`nv codegen abi`) and per-crate spec
+# bindings (emitted by each spec crate's `build.rs` when built via Cargo); they are gitignored,
+# so generate both first.
 host_runtime_generate() {
   if ! command -v cargo >/dev/null 2>&1; then
-    echo "error: cargo is needed to generate the host ABI files (nv codegen abi)" >&2
+    echo "error: cargo is needed to generate the host ABI and spec binding files" >&2
     return 1
   fi
   (cd "$HOST_RT_ROOT" && cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null)
+  _msdk_ensure_spec_bindings
 }
 
 # Java sources under `$1`, NUL-separated (safe for paths with spaces or newlines).

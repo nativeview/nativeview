@@ -290,6 +290,7 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
             features: Vec::new(),
             path_deps: Vec::new(),
             host_module: None,
+            spec_rel: None,
         }],
         resolve_deps: std::collections::HashMap::new(),
     };

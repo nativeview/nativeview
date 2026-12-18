@@ -20,9 +20,11 @@ native = []
 {{/os_native}}
 {{#has_nv_metadata}}
 
-# `nv codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
+# Per-crate `build.rs` (`nativeview_codegen::build::emit_spec_bindings()`) and `nv codegen abi`
+# read spec, table, and catalog metadata from `[package.metadata.nativeview]`.
 [package.metadata.nativeview]
 {{#direct}}
+spec = "src/spec.rs"
 swift_target = "NativeView{{pascal}}Apple"
 {{/direct}}
 {{#table}}
@@ -43,11 +45,16 @@ nativeview-hybrid-macros = { workspace = true }
 {{#table}}
 nativeview-store = { workspace = true }
 {{/table}}
-{{#os_native}}
+{{#has_build_rs}}
 
 [build-dependencies]
+{{#direct}}
+nativeview-codegen = { workspace = true }
+{{/direct}}
+{{#os_native}}
 nativeview-module-build = { workspace = true }
 {{/os_native}}
+{{/has_build_rs}}
 
 [dev-dependencies]
 {{#os_native}}

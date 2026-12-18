@@ -22,8 +22,9 @@ use nativeview_xtask::policy_registry::POLICIES;
 use nativeview_arch_invariants::scene_facts_guard;
 use nativeview_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, ModuleRequest, SceneFactRequest};
 
-/// The three shapes: a table module rendered by Rust leaves, a Direct-FFI module with every leaf,
-/// and a spec-only Direct-FFI module (`direct_spec = true, leaves = []`, `src/spec.rs` with no `build.rs`).
+/// The four shapes: a table module rendered by Rust leaves, a component module, a Direct-FFI
+/// module with every leaf, and a spec-only Direct-FFI module (`direct_spec = true, leaves = []`,
+/// `src/spec.rs` + per-crate `build.rs` calling `emit_spec_bindings()`).
 fn probe_plans() -> Vec<ModulePlan> {
     let requests = [
         ModuleRequest::new("scaffold-probe-table", "Scaffold probe of a table module", vec![Leaf::Web, Leaf::Skia, Leaf::Tui], false),

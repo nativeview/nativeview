@@ -109,6 +109,6 @@ fn new_module(
     let packages: Vec<String> = plan.crate_names().iter().map(|c| format!("-p {c}")).collect();
     println!("\nnext: cargo test {}", packages.join(" "));
     if request.direct_spec {
-        println!("      cargo xtask codegen abi   # host bindings of packages/modules/{}/src/spec.rs", plan.name.kebab);
+        println!("      cargo build -p nativeview-{}   # generates Swift/Kotlin/Dart/C++/TS bindings via build.rs", plan.name.kebab);
     }
 }

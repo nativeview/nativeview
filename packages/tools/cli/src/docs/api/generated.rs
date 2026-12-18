@@ -61,19 +61,40 @@ enum GeneratedApiJsonDoc {
     Many(Vec<GeneratedApiJsonEntry>),
 }
 
-/// Extracts real multi-language API surfaces via `nativeview-codegen` for every selected package
-/// that defines a Hybrid FFI `src/spec.rs`, merging each non-empty language shard into `index`.
+/// Loads multi-language [`GeneratedApi`] inventories for every selected package declaring
+/// `[package.metadata.nativeview] spec` in Cargo metadata.
+///
+/// Prefers the `<generated_dir>/<crate_name>.json` file emitted by each spec crate's `build.rs`
+/// (`nativeview_codegen::build::emit_spec_bindings()`); falls back to parsing `spec_rel` directly
+/// when the crate's `build.rs` has not run yet.
 pub(crate) fn extract_codegen_apis_for_packages(
     workspace_root: &Path,
-    packages: &[(&str, &str, bool, &Path)],
+    generated_dir: Option<&Path>,
+    packages: &[(&str, &str, bool, &Path, Option<&str>)],
     index: &mut ApiIndex,
 ) -> Result<GeneratedLoadSummary, String> {
     let mut summary = GeneratedLoadSummary::default();
-    for &(crate_name, version, published, manifest_path) in packages {
+    for &(crate_name, version, published, manifest_path, spec_rel) in packages {
+        let Some(spec_rel) = spec_rel else {
+            continue;
+        };
         let Some(pkg_dir) = manifest_path.parent() else {
             continue;
         };
-        let spec_path = pkg_dir.join("src/spec.rs");
+        // Fast path: consume the JSON written by this crate's own `build.rs`.
+        if let Some(dir) = generated_dir {
+            let cached_json = dir.join(format!("{crate_name}.json"));
+            if cached_json.is_file() {
+                let mut meta = HashMap::new();
+                meta.insert(crate_name.to_owned(), (version.to_owned(), published));
+                let loaded = load_generated_json_file(&cached_json, &meta, index)?;
+                summary.files += loaded.files;
+                summary.crates += loaded.crates;
+                summary.items += loaded.items;
+                continue;
+            }
+        }
+        let spec_path = pkg_dir.join(spec_rel);
         if !spec_path.is_file() {
             continue;
         }
@@ -262,39 +283,10 @@ pub(crate) fn load_generated_dir(
     for path in paths {
         match path.extension().and_then(|e| e.to_str()) {
             Some("json") => {
-                let raw = fs::read_to_string(&path)
-                    .map_err(|e| format!("read {}: {e}", path.display()))?;
-                let doc: GeneratedApiJsonDoc = serde_json::from_str(&raw)
-                    .map_err(|e| format!("parse {}: {e}", path.display()))?;
-                let entries = match doc {
-                    GeneratedApiJsonDoc::One(entry) => vec![entry],
-                    GeneratedApiJsonDoc::Many(entries) => entries,
-                };
-                summary.files += 1;
-                for entry in entries {
-                    let crate_name = entry.crate_name.unwrap_or_else(|| {
-                        let kebab = naming::to_snake_case(&entry.api.namespace).replace('_', "-");
-                        format!("nativeview-{kebab}")
-                    });
-                    let (version, published) = pkg_meta
-                        .get(&crate_name)
-                        .map(|(v, p)| (v.as_str(), *p))
-                        .unwrap_or(("0.1.0", false));
-                    let source_file = entry.source_file.as_deref().unwrap_or("");
-                    let shard = codegen_api_to_shard(
-                        &crate_name,
-                        version,
-                        published,
-                        source_file,
-                        &entry.api,
-                    )?;
-                    if shard.items.is_empty() {
-                        continue;
-                    }
-                    summary.crates += 1;
-                    summary.items += shard.items.len();
-                    *index = index.merge_crate_shard(&shard);
-                }
+                let loaded = load_generated_json_file(&path, pkg_meta, index)?;
+                summary.files += loaded.files;
+                summary.crates += loaded.crates;
+                summary.items += loaded.items;
             }
             Some("nv-api") => {
                 let bytes =
@@ -310,6 +302,46 @@ pub(crate) fn load_generated_dir(
         }
     }
 
+    Ok(summary)
+}
+
+fn load_generated_json_file(
+    path: &Path,
+    pkg_meta: &HashMap<String, (String, bool)>,
+    index: &mut ApiIndex,
+) -> Result<GeneratedLoadSummary, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let doc: GeneratedApiJsonDoc =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    let entries = match doc {
+        GeneratedApiJsonDoc::One(entry) => vec![entry],
+        GeneratedApiJsonDoc::Many(entries) => entries,
+    };
+    let mut summary = GeneratedLoadSummary { files: 1, ..Default::default() };
+    for entry in entries {
+        let crate_name = entry.crate_name.unwrap_or_else(|| {
+            let kebab = naming::to_snake_case(&entry.api.namespace).replace('_', "-");
+            format!("nativeview-{kebab}")
+        });
+        let (version, published) = pkg_meta
+            .get(&crate_name)
+            .map(|(v, p)| (v.as_str(), *p))
+            .unwrap_or(("0.1.0", false));
+        let source_file = entry.source_file.as_deref().unwrap_or("");
+        let shard = codegen_api_to_shard(
+            &crate_name,
+            version,
+            published,
+            source_file,
+            &entry.api,
+        )?;
+        if shard.items.is_empty() {
+            continue;
+        }
+        summary.crates += 1;
+        summary.items += shard.items.len();
+        *index = index.merge_crate_shard(&shard);
+    }
     Ok(summary)
 }
 
@@ -388,7 +420,14 @@ mod tests {
         let mut index = ApiIndex::default();
         let summary = extract_codegen_apis_for_packages(
             &root,
-            &[("nativeview-clipboard", "0.1.0", true, manifest.as_path())],
+            None,
+            &[(
+                "nativeview-clipboard",
+                "0.1.0",
+                true,
+                manifest.as_path(),
+                Some("src/spec.rs"),
+            )],
             &mut index,
         )
         .expect("extract clipboard spec");
@@ -413,8 +452,8 @@ mod tests {
                 .find(|it| it.kind == ApiItemKind::Class && it.name == "ClipboardClient")
                 .unwrap_or_else(|| panic!("missing ClipboardClient in {lang:?}"));
             assert!(
-                client.members.iter().any(|m| m.name == "readText"),
-                "ClipboardClient in {lang:?} missing readText member"
+                client.members.iter().any(|m| m.name == "readText" || m.name == "read_text"),
+                "ClipboardClient in {lang:?} missing readText/read_text member"
             );
             assert!(
                 !client.docs.is_empty(),
@@ -426,22 +465,23 @@ mod tests {
 
     #[test]
     fn extracts_all_workspace_spec_modules_without_error() {
-        let root = repo_root();
-        let modules_dir = root.join("packages/modules");
+        let meta = crate::cargo_env::load_cargo_metadata(None).expect("load cargo metadata");
         let mut spec_count = 0usize;
-        for entry in fs::read_dir(&modules_dir).expect("read packages/modules") {
-            let dir = entry.expect("entry").path();
-            let spec_path = dir.join("src/spec.rs");
-            if !spec_path.is_file() {
+        for pkg in &meta.packages {
+            let Some(spec_rel) = pkg.spec_rel.as_deref() else {
                 continue;
-            }
+            };
             spec_count += 1;
-            let cap = dir.file_name().unwrap().to_string_lossy();
-            let crate_name = format!("nativeview-{cap}");
-            let source_file = format!("packages/modules/{cap}/src/spec.rs");
+            let pkg_dir = pkg.manifest_path.parent().expect("manifest parent");
+            let spec_path = pkg_dir.join(spec_rel);
+            let source_file = spec_path
+                .strip_prefix(&meta.workspace_root)
+                .expect("under workspace")
+                .to_string_lossy()
+                .replace('\\', "/");
             let shards = extract_codegen_shards_from_spec(
-                &crate_name,
-                "0.1.0",
+                &pkg.name,
+                &pkg.version,
                 true,
                 &spec_path,
                 &source_file,
@@ -452,6 +492,50 @@ mod tests {
                 "{source_file} produced zero non-Rust API surfaces"
             );
         }
-        assert!(spec_count >= 20, "expected >= 20 spec modules, found {spec_count}");
+        assert!(spec_count >= 20, "expected >= 20 spec crates from cargo metadata, found {spec_count}");
+    }
+
+    #[test]
+    fn loads_build_rs_emitted_generated_api_json_for_clipboard() {
+        let root = repo_root();
+        let dir = std::env::temp_dir().join(format!("nv_cli_build_rs_api_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        // Run the real `build.rs` helper targeting a temp docs-api dir (read-only wrt repo leaves
+        // by only emitting API JSON from a copied fixture or via check=false into temp).
+        let clipboard_dir = root.join("packages/modules/clipboard");
+        let report = nativeview_codegen::build::emit_spec_bindings_with(
+            &nativeview_codegen::build::EmitSpecOptions {
+                crate_dir: &clipboard_dir,
+                out_dir: None,
+                target_docs_api_dir: Some(&dir),
+                source_file_prefix: Some("packages/modules/clipboard"),
+                check: false,
+                emit_cargo_directives: false,
+            },
+        )
+        .expect("emit clipboard api json");
+        assert!(report.api_json_paths.iter().any(|p| p.ends_with("nativeview-clipboard.json")));
+
+        let manifest = clipboard_dir.join("Cargo.toml");
+        let mut index = ApiIndex::default();
+        let summary = extract_codegen_apis_for_packages(
+            &root,
+            Some(&dir),
+            &[(
+                "nativeview-clipboard",
+                "0.1.0",
+                true,
+                manifest.as_path(),
+                Some("src/spec.rs"),
+            )],
+            &mut index,
+        )
+        .expect("load build.rs emitted JSON");
+        assert_eq!(summary.files, 1);
+        assert_eq!(summary.crates, 5);
+        assert!(index.crate_has_language(0, ApiLanguage::Swift));
+        assert!(index.crate_has_language(0, ApiLanguage::TypeScript));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

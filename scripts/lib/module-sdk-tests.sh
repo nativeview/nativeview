@@ -16,6 +16,74 @@
 #           `packages/modules/<cap>/examples/typescript/main.ts` (node + tsc --noEmit)
 
 MODULE_SDK_ROOT="${HOST_RT_ROOT:-${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}}"
+# shellcheck source=scripts/lib/repo-tool.sh
+source "$MODULE_SDK_ROOT/scripts/lib/repo-tool.sh"
+
+_MSDK_META_ROWS=""
+_MSDK_BUILT_SPEC_PKGS=" "
+
+# Loads `<pkg>\t<crate_rel>\t<slug>\t<is_spec>` rows from Cargo metadata (`nv-repo spec-crates --all-sdk`),
+# cached once per shell invocation (zero `packages/modules/*` directory globs).
+_msdk_load_metadata() {
+  if [ -n "$_MSDK_META_ROWS" ]; then
+    return 0
+  fi
+  _MSDK_META_ROWS="$(root="$MODULE_SDK_ROOT" repo_tool spec-crates --all-sdk)" || return 1
+}
+
+_msdk_cap_field() {
+  local want="$1" col="$2" pkg rel slug is_spec
+  _msdk_load_metadata || return 1
+  while IFS="$(printf '\t')" read -r pkg rel slug is_spec; do
+    if [ "$slug" = "$want" ]; then
+      case "$col" in
+        1) printf '%s\n' "$pkg" ;;
+        2) printf '%s\n' "$rel" ;;
+        4) printf '%s\n' "$is_spec" ;;
+      esac
+      return 0
+    fi
+  done <<< "$_MSDK_META_ROWS"
+  return 1
+}
+
+_msdk_cap_pkg() { _msdk_cap_field "$1" 1; }
+_msdk_cap_dir() { _msdk_cap_field "$1" 2; }
+_msdk_cap_is_spec() { [ "$(_msdk_cap_field "$1" 4 2>/dev/null || echo 0)" = "1" ]; }
+
+# Runs `cargo build --locked -p <pkg>...` for each targeted spec crate (or every workspace spec
+# crate when called with no args) so each crate's `build.rs` emits its Swift/Kotlin/Dart/C++/TS
+# bindings before foreign SDK builds run.
+_msdk_ensure_spec_bindings() {
+  if ! command -v cargo >/dev/null 2>&1; then
+    return 0
+  fi
+  _msdk_load_metadata || return 1
+  local pkgs=() pkg rel slug is_spec cap
+  if [ "$#" -gt 0 ]; then
+    for cap in "$@"; do
+      _msdk_cap_is_spec "$cap" || continue
+      pkg="$(_msdk_cap_pkg "$cap")" || continue
+      case "$_MSDK_BUILT_SPEC_PKGS" in
+        *" $pkg "*) continue ;;
+      esac
+      pkgs+=(-p "$pkg")
+      _MSDK_BUILT_SPEC_PKGS="${_MSDK_BUILT_SPEC_PKGS}${pkg} "
+    done
+  else
+    while IFS="$(printf '\t')" read -r pkg rel slug is_spec; do
+      [ "$is_spec" = "1" ] || continue
+      case "$_MSDK_BUILT_SPEC_PKGS" in
+        *" $pkg "*) continue ;;
+      esac
+      pkgs+=(-p "$pkg")
+      _MSDK_BUILT_SPEC_PKGS="${_MSDK_BUILT_SPEC_PKGS}${pkg} "
+    done <<< "$_MSDK_META_ROWS"
+  fi
+  if [ "${#pkgs[@]}" -gt 0 ]; then
+    (cd "$MODULE_SDK_ROOT" && cargo build --locked "${pkgs[@]}") || return 1
+  fi
+}
 
 _msdk_dylib_ext() {
   case "$(uname -s)" in
@@ -42,19 +110,21 @@ _msdk_ensure_runtime_lib() {
   fi
 }
 
-# Lists capability names under `packages/modules/` (filtered by optional args, sorted).
+# Lists SDK capability slugs from Cargo metadata (filtered by optional args, sorted).
 _msdk_caps() {
+  _msdk_load_metadata || return 1
   if [ "$#" -gt 0 ]; then
     local cap
     for cap in "$@"; do
-      [ -d "$MODULE_SDK_ROOT/packages/modules/$cap" ] && printf '%s\n' "$cap"
+      if _msdk_cap_dir "$cap" >/dev/null 2>&1; then
+        printf '%s\n' "$cap"
+      fi
     done | LC_ALL=C sort -u
   else
-    local d
-    for d in "$MODULE_SDK_ROOT"/packages/modules/*; do
-      [ -d "$d" ] || continue
-      printf '%s\n' "${d##*/}"
-    done | LC_ALL=C sort
+    local pkg rel slug is_spec
+    while IFS="$(printf '\t')" read -r pkg rel slug is_spec; do
+      [ -n "$slug" ] && printf '%s\n' "$slug"
+    done <<< "$_MSDK_META_ROWS" | LC_ALL=C sort -u
   fi
 }
 
@@ -87,11 +157,13 @@ _msdk_compile_and_run_cpp() {
       link_flags+=(-fsanitize=address,undefined)
       ;;
   esac
+  local cap_rel
+  cap_rel="$(_msdk_cap_dir "$cap")" || return 1
   mkdir -p "$(dirname "$out_bin")"
   "$cxx" "${flags[@]}" \
     -I"$MODULE_SDK_ROOT/packages/core/host-cxx/include" \
     -I"$MODULE_SDK_ROOT/packages/core/host-cxx/tests/support/include" \
-    -I"$MODULE_SDK_ROOT/packages/modules/$cap/cxx/include" \
+    -I"$MODULE_SDK_ROOT/$cap_rel/cxx/include" \
     -I"$MODULE_SDK_ROOT/cxx/include" \
     "$src" -o "$out_bin" "${link_flags[@]}" || return 1
   "$out_bin" || return 1
@@ -99,7 +171,7 @@ _msdk_compile_and_run_cpp() {
 
 # Discovers and runs every C++ module client test and `examples/cpp/main.cpp`.
 module_sdk_run_cxx() {
-  local cap src bin found=0
+  local cap src bin found=0 cap_rel
   local caps=()
   while IFS= read -r cap; do
     [ -n "$cap" ] && caps+=("$cap")
@@ -107,7 +179,8 @@ module_sdk_run_cxx() {
 
   local test_items=() ex_items=()
   for cap in ${caps[@]+"${caps[@]}"}; do
-    local tdir="$MODULE_SDK_ROOT/packages/modules/$cap/cxx/tests"
+    cap_rel="$(_msdk_cap_dir "$cap")" || continue
+    local tdir="$MODULE_SDK_ROOT/$cap_rel/cxx/tests"
     if [ -d "$tdir" ]; then
       while IFS= read -r src; do
         [ -f "$src" ] || continue
@@ -115,7 +188,7 @@ module_sdk_run_cxx() {
         found=1
       done < <(find "$tdir" -maxdepth 1 -type f \( -name 'client.cpp' -o -name 'client_test.cpp' -o -name 'client_*.cpp' -o -name '*_client_test.cpp' \) | LC_ALL=C sort)
     fi
-    local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/cpp/main.cpp"
+    local ex="$MODULE_SDK_ROOT/$cap_rel/examples/cpp/main.cpp"
     if [ -f "$ex" ]; then
       ex_items+=("$cap:$ex")
       found=1
@@ -123,6 +196,7 @@ module_sdk_run_cxx() {
   done
   [ "$found" -eq 1 ] || return 0
 
+  _msdk_ensure_spec_bindings ${caps[@]+"${caps[@]}"} || return 1
   _msdk_ensure_runtime_lib || return 1
 
   local item stem
@@ -156,9 +230,10 @@ module_sdk_run_swift() {
     [ -n "$cap" ] && caps+=("$cap")
   done < <(_msdk_caps "$@")
 
-  local test_caps=() ex_caps=()
+  local test_caps=() ex_caps=() cap_rel
   for cap in ${caps[@]+"${caps[@]}"}; do
-    local mod="$MODULE_SDK_ROOT/packages/modules/$cap"
+    cap_rel="$(_msdk_cap_dir "$cap")" || continue
+    local mod="$MODULE_SDK_ROOT/$cap_rel"
     if [ -f "$mod/Package.swift" ] && [ -d "$mod/apple/Tests" ]; then
       if find "$mod/apple/Tests" -maxdepth 2 -type f \( -name 'Client.swift' -o -name '*Client*.swift' \) | grep -q .; then
         test_caps+=("$cap")
@@ -172,20 +247,23 @@ module_sdk_run_swift() {
   done
   [ "$found" -eq 1 ] || return 0
 
+  _msdk_ensure_spec_bindings ${caps[@]+"${caps[@]}"} || return 1
   _msdk_ensure_runtime_lib || return 1
 
   for cap in ${test_caps[@]+"${test_caps[@]}"}; do
+    cap_rel="$(_msdk_cap_dir "$cap")" || return 1
     echo "[module-sdk:swift] test $cap"
     swift test \
-      --package-path "$MODULE_SDK_ROOT/packages/modules/$cap" \
+      --package-path "$MODULE_SDK_ROOT/$cap_rel" \
       --scratch-path "$BUILD_ROOT/module-swift/$cap" \
       -Xswiftc -warnings-as-errors || return 1
   done
 
   for cap in ${ex_caps[@]+"${ex_caps[@]}"}; do
+    cap_rel="$(_msdk_cap_dir "$cap")" || return 1
     echo "[module-sdk:swift] example $cap"
     swift run \
-      --package-path "$MODULE_SDK_ROOT/packages/modules/$cap/examples/swift" \
+      --package-path "$MODULE_SDK_ROOT/$cap_rel/examples/swift" \
       --scratch-path "$BUILD_ROOT/module-swift-ex/$cap" \
       -Xswiftc -warnings-as-errors || return 1
   done
@@ -245,9 +323,10 @@ module_sdk_run_java() {
     [ -n "$cap" ] && caps+=("$cap")
   done < <(_msdk_caps "$@")
 
-  local test_caps=() ex_caps=()
+  local test_caps=() ex_caps=() cap_rel
   for cap in ${caps[@]+"${caps[@]}"}; do
-    local mod="$MODULE_SDK_ROOT/packages/modules/$cap"
+    cap_rel="$(_msdk_cap_dir "$cap")" || continue
+    local mod="$MODULE_SDK_ROOT/$cap_rel"
     if [ -d "$mod/android/src/test/kotlin" ]; then
       if find "$mod/android/src/test/kotlin" -type f -name '*ClientTest.kt' | grep -q .; then
         test_caps+=("$cap")
@@ -260,6 +339,8 @@ module_sdk_run_java() {
     fi
   done
   [ "$found" -eq 1 ] || return 0
+
+  _msdk_ensure_spec_bindings ${caps[@]+"${caps[@]}"} || return 1
 
   # 1. Standalone desktop JVM Kotlin examples (`kotlinc` + `java`).
   if [ "${#ex_caps[@]}" -gt 0 ]; then
@@ -282,8 +363,9 @@ module_sdk_run_java() {
       local coroutines_jar
       coroutines_jar="$(_msdk_find_coroutines_jar)" || return 1
       for cap in "${ex_caps[@]}"; do
-        local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/kotlin/Main.kt"
-        local kt_dir="$MODULE_SDK_ROOT/packages/modules/$cap/android/src/main/kotlin/io/github/nativeview/hybrid"
+        cap_rel="$(_msdk_cap_dir "$cap")" || return 1
+        local ex="$MODULE_SDK_ROOT/$cap_rel/examples/kotlin/Main.kt"
+        local kt_dir="$MODULE_SDK_ROOT/$cap_rel/android/src/main/kotlin/io/github/nativeview/hybrid"
         local kt_srcs=("$ex")
         local f
         for f in "$kt_dir"/*.generated.kt; do
@@ -326,13 +408,14 @@ _msdk_dart_sibling_deps() {
   sed -nE 's/^[[:space:]]*(nativeview_[A-Za-z0-9_]+_dart):.*/\1/p' "$1"
 }
 
-# Copies a Dart module directory into `$work/packages/modules/$cap/dart` (once).
+# Copies a Dart module directory into `$work/<crate_rel>/dart` (once).
 _msdk_dart_stage_mod() {
-  local work="$1" cap="$2"
-  local dst="$work/packages/modules/$cap/dart"
+  local work="$1" cap="$2" cap_rel
+  cap_rel="$(_msdk_cap_dir "$cap")" || return 1
+  local dst="$work/$cap_rel/dart"
   [ -f "$dst/pubspec.yaml" ] && return 0
   mkdir -p "$dst"
-  (cd "$MODULE_SDK_ROOT/packages/modules/$cap/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
+  (cd "$MODULE_SDK_ROOT/$cap_rel/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
     | (cd "$dst" && tar xf -)
 }
 
@@ -343,7 +426,7 @@ _msdk_dart_stage_mod() {
 module_sdk_run_dart() {
   local work="$1"
   shift
-  local cap found=0
+  local cap found=0 cap_rel
   local caps=()
   while IFS= read -r cap; do
     [ -n "$cap" ] && caps+=("$cap")
@@ -351,7 +434,8 @@ module_sdk_run_dart() {
 
   local parity_caps=() client_caps=() ex_caps=()
   for cap in ${caps[@]+"${caps[@]}"}; do
-    local ddir="$MODULE_SDK_ROOT/packages/modules/$cap/dart"
+    cap_rel="$(_msdk_cap_dir "$cap")" || continue
+    local ddir="$MODULE_SDK_ROOT/$cap_rel/dart"
     if [ -f "$ddir/test/web_parity_entry.dart" ]; then
       parity_caps+=("$cap")
       found=1
@@ -360,12 +444,14 @@ module_sdk_run_dart() {
       client_caps+=("$cap")
       found=1
     fi
-    if [ -f "$MODULE_SDK_ROOT/packages/modules/$cap/examples/dart/main.dart" ]; then
+    if [ -f "$MODULE_SDK_ROOT/$cap_rel/examples/dart/main.dart" ]; then
       ex_caps+=("$cap")
       found=1
     fi
   done
   [ "$found" -eq 1 ] || return 0
+
+  _msdk_ensure_spec_bindings ${caps[@]+"${caps[@]}"} || return 1
 
   # Ensure host-dart is staged in `$work`.
   local host="$work/packages/core/host-dart"
@@ -421,7 +507,8 @@ EOF
         *" $cap "*) continue ;;
       esac
       seen="$seen$cap "
-      if [ -f "$MODULE_SDK_ROOT/packages/modules/$cap/dart/pubspec.yaml" ]; then
+      cap_rel="$(_msdk_cap_dir "$cap")" || continue
+      if [ -f "$MODULE_SDK_ROOT/$cap_rel/dart/pubspec.yaml" ]; then
         _msdk_dart_stage_mod "$work" "$cap"
         ws_caps+=("$cap")
       fi
@@ -435,13 +522,15 @@ EOF
       echo "workspace:"
       echo "  - packages/core/host-dart"
       for cap in ${ws_caps[@]+"${ws_caps[@]}"}; do
-        echo "  - packages/modules/$cap/dart"
+        cap_rel="$(_msdk_cap_dir "$cap")" || continue
+        echo "  - $cap_rel/dart"
       done
     } >"$ws_yaml"
     (cd "$work" && (dart pub get --offline || dart pub get) >/dev/null) || return 1
 
     for cap in ${client_caps[@]+"${client_caps[@]}"}; do
-      local mod_dir="$work/packages/modules/$cap/dart"
+      cap_rel="$(_msdk_cap_dir "$cap")" || return 1
+      local mod_dir="$work/$cap_rel/dart"
       echo "[module-sdk:dart] client test $cap"
       (
         cd "$mod_dir" &&
@@ -451,7 +540,8 @@ EOF
     done
 
     for cap in ${ex_caps[@]+"${ex_caps[@]}"}; do
-      local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/dart/main.dart"
+      cap_rel="$(_msdk_cap_dir "$cap")" || return 1
+      local ex="$MODULE_SDK_ROOT/$cap_rel/examples/dart/main.dart"
       echo "[module-sdk:dart] example $cap"
       dart run --enable-asserts --packages="$work/.dart_tool/package_config.json" "$ex" || return 1
     done
@@ -462,19 +552,39 @@ EOF
 # TypeScript example (`examples/typescript/main.ts`), including `tsc --noEmit`.
 module_sdk_run_ts() {
   local host_ts="$MODULE_SDK_ROOT/packages/core/host-ts"
-  local cap found=0
+  local cap found=0 cap_rel
   local caps=()
   while IFS= read -r cap; do
     [ -n "$cap" ] && caps+=("$cap")
   done < <(_msdk_caps "$@")
 
+  local ts_caps=()
   for cap in ${caps[@]+"${caps[@]}"}; do
-    local mod_dir=""
+    cap_rel="$(_msdk_cap_dir "$cap")" || continue
+    local has_ts=0
     for sub in js ts; do
-      local cand="$MODULE_SDK_ROOT/packages/modules/$cap/$sub"
+      local cand="$MODULE_SDK_ROOT/$cap_rel/$sub"
       if [ -d "$cand/test" ] && find "$cand/test" -maxdepth 1 -type f -name '*.test.ts' | grep -q .; then
-        mod_dir="$cand"
-        found=1
+        has_ts=1
+      fi
+    done
+    if [ -f "$MODULE_SDK_ROOT/$cap_rel/examples/typescript/main.ts" ]; then
+      has_ts=1
+    fi
+    if [ "$has_ts" -eq 1 ]; then
+      ts_caps+=("$cap")
+      found=1
+    fi
+  done
+  [ "$found" -eq 1 ] || return 0
+
+  _msdk_ensure_spec_bindings ${ts_caps[@]+"${ts_caps[@]}"} || return 1
+
+  for cap in ${ts_caps[@]+"${ts_caps[@]}"}; do
+    cap_rel="$(_msdk_cap_dir "$cap")" || continue
+    for sub in js ts; do
+      local cand="$MODULE_SDK_ROOT/$cap_rel/$sub"
+      if [ -d "$cand/test" ] && find "$cand/test" -maxdepth 1 -type f -name '*.test.ts' | grep -q .; then
         echo "[module-sdk:ts] test $cap ($sub)"
         node --import "$host_ts/test/resolve_source.mjs" --test "$cand"/test/*.test.ts || return 1
         if [ -f "$cand/tsconfig.json" ]; then
@@ -483,9 +593,8 @@ module_sdk_run_ts() {
       fi
     done
 
-    local ex="$MODULE_SDK_ROOT/packages/modules/$cap/examples/typescript/main.ts"
+    local ex="$MODULE_SDK_ROOT/$cap_rel/examples/typescript/main.ts"
     if [ -f "$ex" ]; then
-      found=1
       echo "[module-sdk:ts] example $cap"
       node --import "$host_ts/test/resolve_source.mjs" "$ex" || return 1
       # Typecheck the standalone example against the module's tsconfig + host-ts sources.

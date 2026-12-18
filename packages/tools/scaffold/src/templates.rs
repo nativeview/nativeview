@@ -16,6 +16,9 @@ enum Part {
     /// The C module map of the generated C ABI header and root `CMakeLists.txt`, shared by the
     /// `apple` and `cxx` OS leaves.
     OsNative,
+    /// `build.rs` — emitted whenever the crate ships a Direct-FFI spec (`emit_spec_bindings()`)
+    /// or compiles an OS-native core.
+    BuildRs,
     /// One host-language leaf.
     Host(Leaf),
 }
@@ -48,7 +51,7 @@ const TEMPLATES: &[Template] = templates! {
     Part::RustLeaf => "{{module}}/{{leaf}}/src/lib.rs": "rust-leaf/lib.rs.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/tests/registration.rs": "rust-leaf/tests.rs.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/benches/system_lookup.rs": "rust-leaf/bench.rs.tmpl",
-    Part::OsNative => "{{module}}/build.rs": "root/build.rs.tmpl",
+    Part::BuildRs => "{{module}}/build.rs": "root/build.rs.tmpl",
     Part::OsNative => "{{module}}/CMakeLists.txt": "root/CMakeLists.txt.tmpl",
     Part::OsNative => "{{module}}/cxx/include/module.modulemap": "cxx/module.modulemap.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/Package.swift": "apple/Package.swift.tmpl",
@@ -165,11 +168,13 @@ pub fn render_module(
         ("version", version),
     ];
     let os_native = has(Leaf::Apple) || has(Leaf::Cxx);
+    let has_build_rs = req.direct_spec || os_native;
     let base_flags = [
         ("table", req.has_table()),
         ("direct", req.direct_spec),
         ("component", req.component),
         ("has_nv_metadata", req.direct_spec || req.has_table()),
+        ("has_build_rs", has_build_rs),
         ("web", has(Leaf::Web)),
         ("skia", has(Leaf::Skia)),
         ("tui", has(Leaf::Tui)),
@@ -185,6 +190,7 @@ pub fn render_module(
             Part::DirectSpec => if req.direct_spec { vec![None] } else { vec![] },
             Part::RustLeaf => req.leaves.iter().copied().filter(|l| l.is_rust()).map(Some).collect(),
             Part::OsNative => if os_native { vec![None] } else { vec![] },
+            Part::BuildRs => if has_build_rs { vec![None] } else { vec![] },
             Part::Host(leaf) => if has(leaf) { vec![None] } else { vec![] },
         };
         for leaf in instances {

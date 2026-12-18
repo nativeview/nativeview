@@ -4,6 +4,7 @@
 pub mod affected;
 #[cfg(unix)]
 pub mod seed;
+pub mod spec_crates;
 pub mod wasip2_e2e;
 #[cfg(feature = "web-pack")]
 pub mod wasm_pack;

@@ -207,6 +207,7 @@ mod tests {
             features: features.iter().map(|s| (*s).to_owned()).collect(),
             path_deps: Vec::new(),
             host_module: None,
+            spec_rel: None,
         }
     }
 

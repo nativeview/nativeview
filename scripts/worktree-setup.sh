@@ -44,10 +44,11 @@ fi
 # took ~2-3 min and dirtied `nativeview-abi`'s fingerprint before `seed sync`).
 target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 xtask_bin="$target_dir/debug/nativeview-xtask"
-if seed xtask-fresh && "$xtask_bin" codegen abi; then
+if seed xtask-fresh && "$xtask_bin" codegen abi && "$xtask_bin" codegen specs; then
   :
 else
   nv_cargo run --locked -p nativeview-xtask -- codegen abi
+  nv_cargo run --locked -p nativeview-xtask -- codegen specs
 fi
 seed sync
 
