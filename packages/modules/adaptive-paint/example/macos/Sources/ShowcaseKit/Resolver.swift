@@ -79,7 +79,7 @@ public struct ResolvedColor: Equatable, Sendable {
     }
 
     public var swiftUIColor: Color {
-        AdaptivePaintResolver.swiftUIColor(for: rgba)
+        rgba.swiftUIColor
     }
 }
 
@@ -340,15 +340,6 @@ public enum AdaptivePaintResolver {
         return String(format: "#%02X%02X%02X%02X", rgba.r, rgba.g, rgba.b, rgba.a)
     }
 
-    public static func swiftUIColor(for rgba: Rgba) -> Color {
-        Color(
-            .sRGB,
-            red: Double(rgba.r) / 255.0,
-            green: Double(rgba.g) / 255.0,
-            blue: Double(rgba.b) / 255.0,
-            opacity: Double(rgba.a) / 255.0
-        )
-    }
 
     public static func rgbDistance(_ lhs: Rgba, _ rhs: Rgba) -> Int {
         abs(Int(lhs.r) - Int(rhs.r))

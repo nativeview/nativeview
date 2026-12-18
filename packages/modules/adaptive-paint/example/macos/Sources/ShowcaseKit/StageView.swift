@@ -158,14 +158,14 @@ public struct StageView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 4) {
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(AdaptivePaintResolver.swiftUIColor(for: entry.light))
+                                    .fill(entry.light.swiftUIColor)
                                     .frame(height: 22)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 4)
                                             .stroke(Color.primary.opacity(0.18), lineWidth: 0.75)
                                     )
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(AdaptivePaintResolver.swiftUIColor(for: entry.dark))
+                                    .fill(entry.dark.swiftUIColor)
                                     .frame(height: 22)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 4)

@@ -52,7 +52,7 @@ public struct NvColorPickerDisplayView: View {
         #else
         let c = model.normalizedValue
         RoundedRectangle(cornerRadius: CGFloat(NvColorPickerPolicy.colorPickerCornerRadiusPx))
-            .fill(Color(.sRGB, red: Double(c.r) / 255.0, green: Double(c.g) / 255.0, blue: Double(c.b) / 255.0, opacity: Double(c.a) / 255.0))
+            .fill(c.swiftUIColor)
             .opacity(model.disabled ? NvColorPickerModel.disabledAlpha : 1.0)
         #endif
     }

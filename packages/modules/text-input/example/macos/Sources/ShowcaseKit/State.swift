@@ -165,10 +165,6 @@ public struct TextInputShowcaseConfig: Equatable, Sendable {
     }
 }
 
-public func packShowcaseRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-}
-
 /// Builds canonical sorted non-overlapping `NvTextInputSpan`s for showcase keywords in `text`.
 public func buildShowcaseSpans(for text: String) -> [NvTextInputSpan] {
     var raw: [NvTextInputSpan] = []
@@ -194,21 +190,21 @@ public func buildShowcaseSpans(for text: String) -> [NvTextInputSpan] {
         ))
     }
 
-    addToken("deploy", color: packShowcaseRgba(14, 116, 144), weight: 700)
+    addToken("deploy", color: Rgba.pack(14, 116, 144), weight: 700)
     addToken(
         "nv.text_input",
-        color: packShowcaseRgba(250, 204, 21),
-        bg: packShowcaseRgba(30, 41, 59),
+        color: Rgba.pack(250, 204, 21),
+        bg: Rgba.pack(30, 41, 59),
         flags: [.monospace]
     )
     addToken(
         "@urgent",
-        color: packShowcaseRgba(225, 29, 72),
+        color: Rgba.pack(225, 29, 72),
         flags: [.italic, .underline]
     )
     addToken(
         "old_api",
-        color: packShowcaseRgba(100, 116, 139),
+        color: Rgba.pack(100, 116, 139),
         flags: [.strikethrough]
     )
 
@@ -219,8 +215,8 @@ public func buildShowcaseSpans(for text: String) -> [NvTextInputSpan] {
             raw.append(NvTextInputSpan(
                 startByte: 0,
                 endByte: UInt32(end),
-                colorRgba: packShowcaseRgba(14, 116, 144),
-                backgroundRgba: packShowcaseRgba(224, 242, 254),
+                colorRgba: Rgba.pack(14, 116, 144),
+                backgroundRgba: Rgba.pack(224, 242, 254),
                 fontWeight: 700,
                 flags: [.underline]
             ))

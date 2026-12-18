@@ -22,6 +22,7 @@ let package = Package(
                 .product(name: "NativeViewTextInputApple", package: "text-input"),
                 .product(name: "NativeViewSwiftUI", package: "swiftui"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "Sources/ShowcaseKit"
@@ -39,6 +40,7 @@ let package = Package(
                 .product(name: "NativeViewTextInputApple", package: "text-input"),
                 .product(name: "NativeViewSwiftUI", package: "swiftui"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
             ],

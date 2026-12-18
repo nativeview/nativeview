@@ -3,6 +3,7 @@ import Foundation
 import NativeViewDateTextApple
 import NativeViewDateTextSwiftUI
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSwiftUI
 @testable import ShowcaseKit
 import SwiftUI
@@ -290,10 +291,10 @@ final class RenderVerificationTests: XCTestCase {
             fixedNowEpochS: refEpoch,
             cornerRadius: 0
         )
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
 
         try bridge.controller.session.withScene { borrowed in
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
             let initialFrame = borrowed.frameId
             weak var intermediateSnapshot: AnyObject?
             for (idx, mode) in orderedDateTextModes.enumerated() {
@@ -302,7 +303,7 @@ final class RenderVerificationTests: XCTestCase {
                     stageSize: CGSize(width: 440, height: 112)
                 )
                 if idx == 0 {
-                    intermediateSnapshot = bridge.state.publishedSnapshotForTesting
+                    intermediateSnapshot = bridge.state.publishedScene
                     XCTAssertNotNil(intermediateSnapshot)
                 }
             }
@@ -315,7 +316,7 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(decoded.mode, .boundedCountdown)
             XCTAssertEqual(decoded.targetEpochS, refEpoch + 150)
         }
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
 
         let viewRenderer = ImageRenderer(
             content: DateTextShowcaseView(

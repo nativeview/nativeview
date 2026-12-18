@@ -1,4 +1,5 @@
 import NativeViewDesktopMenuApple
+import NativeViewShowcase
 import SwiftUI
 
 public struct DesktopMenuShowcaseView: View {
@@ -53,13 +54,13 @@ public struct DesktopMenuShowcaseView: View {
         GroupBox("Capabilities (NvDesktopMenuAppleHost)") {
             let caps = controller.capabilities
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 8)], alignment: .leading, spacing: 8) {
-                capabilityPill("App Menu Bar", caps.hasAppMenuBar)
-                capabilityPill("Window Menu Bar", caps.hasWindowMenuBar)
-                capabilityPill("Native Context Menu", caps.hasNativeContextMenu)
-                capabilityPill("System Tray", caps.hasSystemTray)
-                capabilityPill("Tray Title", caps.hasTrayTitle)
-                capabilityPill("Tray Anchor Rect", caps.hasTrayAnchorRect)
-                capabilityPill("Tray Split Clicks", caps.hasTraySplitClicks)
+                CapabilityPill("App Menu Bar", caps.hasAppMenuBar)
+                CapabilityPill("Window Menu Bar", caps.hasWindowMenuBar)
+                CapabilityPill("Native Context Menu", caps.hasNativeContextMenu)
+                CapabilityPill("System Tray", caps.hasSystemTray)
+                CapabilityPill("Tray Title", caps.hasTrayTitle)
+                CapabilityPill("Tray Anchor Rect", caps.hasTrayAnchorRect)
+                CapabilityPill("Tray Split Clicks", caps.hasTraySplitClicks)
             }
             .padding(.top, 4)
         }
@@ -193,19 +194,6 @@ public struct DesktopMenuShowcaseView: View {
                 }
             }
         }
-    }
-
-    private func capabilityPill(_ title: String, _ supported: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(supported ? Color.green : Color.secondary.opacity(0.4))
-                .frame(width: 8, height: 8)
-            Text(title)
-                .font(.caption)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func zoomButton(_ title: String, id: UInt32) -> some View {

@@ -28,7 +28,7 @@ public extension NvLeafMeasureInput {
         var slab: [UInt8] = []
         for (field, text) in strings {
             let bytes = Array(text.utf8)
-            NvSwiftUISceneDouble.putStr(&row, field, (UInt32(slab.count), UInt32(bytes.count)))
+            NvSwiftUISceneDouble.putStr(&row, field, StrSpan(offset: UInt32(slab.count), len: UInt32(bytes.count)))
             slab += bytes
         }
         for (field, value) in bits { NvSwiftUISceneDouble.put(&row, field, value) }

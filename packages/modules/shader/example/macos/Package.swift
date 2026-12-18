@@ -13,15 +13,18 @@ let package = Package(
         .package(path: "../../../../backends/swiftui"),
         .package(path: "../../../../core/host-swift"),
         .package(path: "../../../../tools/test-support/swift"),
+        .package(path: "../../../../tools/showcase-kit/apple-ui"),
     ],
     targets: [
         .target(
             name: "ShowcaseKit",
             dependencies: [
+                .product(name: "NativeViewShowcase", package: "apple-ui"),
                 .product(name: "NativeViewShaderSwiftUI", package: "shader"),
                 .product(name: "NativeViewShaderApple", package: "shader"),
                 .product(name: "NativeViewSwiftUI", package: "swiftui"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "Sources/ShowcaseKit"
@@ -40,6 +43,7 @@ let package = Package(
                 .product(name: "NativeViewSwiftUI", package: "swiftui"),
                 .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "Tests/ShowcaseKitTests"

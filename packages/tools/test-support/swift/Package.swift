@@ -19,6 +19,7 @@ let package = Package(
                 .product(name: "NativeViewSwiftUI", package: "swiftui"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "Sources/NativeViewSwiftUITestSupport"
         ),

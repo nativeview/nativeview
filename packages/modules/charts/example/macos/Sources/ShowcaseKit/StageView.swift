@@ -1,6 +1,7 @@
 import AppKit
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
+import NativeViewShowcase
 import NativeViewSwiftUI
 import SwiftUI
 
@@ -61,22 +62,12 @@ public struct ChartsShowcaseView: View {
 
     private var statusPills: some View {
         HStack(spacing: 6) {
-            statusPill(config.kind.showcaseLabel, tint: .accentColor)
-            statusPill(config.yScale.showcaseLabel, tint: .green)
-            statusPill(config.palette.label, tint: .indigo)
-            statusPill("\(bridge.metrics.pointCount) pts", tint: .orange)
-            statusPill("rev #\(config.revision)", tint: .purple)
+            StatusPill(config.kind.showcaseLabel, tint: .accentColor)
+            StatusPill(config.yScale.showcaseLabel, tint: .green)
+            StatusPill(config.palette.label, tint: .indigo)
+            StatusPill("\(bridge.metrics.pointCount) pts", tint: .orange)
+            StatusPill("rev #\(config.revision)", tint: .purple)
         }
-    }
-
-    private func statusPill(_ label: String, tint: Color) -> some View {
-        Text(label)
-            .font(.caption.weight(.medium).monospacedDigit())
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 
     @ViewBuilder

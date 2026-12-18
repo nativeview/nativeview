@@ -52,9 +52,6 @@ public struct NvSliderDisplayView: View {
         interaction.lastInteractedValue = nil
     }
 
-    private static func srgbColor(_ c: Rgba) -> Color {
-        Color(.sRGB, red: Double(c.r) / 255.0, green: Double(c.g) / 255.0, blue: Double(c.b) / 255.0, opacity: Double(c.a) / 255.0)
-    }
 
     public var body: some View {
         let (lo, hi) = model.normalizedBounds
@@ -62,8 +59,8 @@ public struct NvSliderDisplayView: View {
         let range = Double(lo)...safeHi
         let tint: Color? = tintOverride ?? (
             model.disabled
-                ? Self.srgbColor(NvSliderModel.defaultDisabledColor)
-                : model.tint.map(Self.srgbColor)
+                ? NvSliderModel.defaultDisabledColor.swiftUIColor
+                : model.tint.map(\.swiftUIColor)
         )
         #if !os(tvOS)
         let slider = Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)

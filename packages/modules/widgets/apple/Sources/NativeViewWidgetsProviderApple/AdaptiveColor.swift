@@ -31,7 +31,6 @@ public struct NvAdaptiveColor: Hashable, Sendable {
 #if canImport(SwiftUI)
 public extension NvAdaptiveColor {
     /// Converts an `Rgba` byte quartet into a concrete SwiftUI `Color` in sRGB.
-    static func srgbColor(_ rgba: Rgba) -> Color { rgba.swiftUIColor }
 }
 
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
@@ -211,9 +210,9 @@ public enum NvWidgetColor: Hashable, Sendable {
         case .system(let role):
             return Self.systemColor(role) ?? .clear
         case .adaptive(let pair):
-            return NvAdaptiveColor.srgbColor(pair.rgba(isDark: colorScheme == .dark))
+            return pair.rgba(isDark: colorScheme == .dark).swiftUIColor
         case .fixed(let rgba):
-            return NvAdaptiveColor.srgbColor(rgba)
+            return rgba.swiftUIColor
         }
     }
     #endif

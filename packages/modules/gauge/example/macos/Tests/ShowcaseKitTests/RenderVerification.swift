@@ -3,6 +3,7 @@ import Foundation
 import NativeViewGaugeApple
 import NativeViewGaugeSwiftUI
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSwiftUI
 @testable import ShowcaseKit
 import SwiftUI
@@ -315,10 +316,10 @@ final class RenderVerificationTests: XCTestCase {
     @MainActor
     func testOverlappingBorrowsRetainSnapshotSafelyAndShowcaseViewRenders() throws {
         let bridge = try GaugeShowcaseSceneBridge(stageSize: CGSize(width: 320, height: 160), cornerRadius: 0)
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
 
         try bridge.controller.session.withScene { borrowed in
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
             let initialFrame = borrowed.frameId
             weak var intermediateSnapshot: AnyObject?
             for (idx, style) in orderedGaugeStyles.enumerated() {
@@ -327,7 +328,7 @@ final class RenderVerificationTests: XCTestCase {
                     stageSize: CGSize(width: 400, height: 200)
                 )
                 if idx == 0 {
-                    intermediateSnapshot = bridge.state.publishedSnapshotForTesting
+                    intermediateSnapshot = bridge.state.publishedScene
                     XCTAssertNotNil(intermediateSnapshot)
                 }
             }
@@ -340,7 +341,7 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(decoded.style, .circular)
             XCTAssertEqual(decoded.value, 50.0, accuracy: 1e-4)
         }
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
 
         let viewRenderer = ImageRenderer(
             content: GaugeShowcaseView(initialConfig: GaugeShowcaseConfig(style: .circular, step: .p75, range: .thermal, tint: .emerald))

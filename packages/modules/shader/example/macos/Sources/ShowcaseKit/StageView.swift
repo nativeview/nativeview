@@ -1,5 +1,6 @@
 import NativeViewShaderApple
 import NativeViewShaderSwiftUI
+import NativeViewShowcase
 import NativeViewSwiftUI
 import SwiftUI
 
@@ -77,25 +78,14 @@ public struct ShaderShowcaseView: View {
 
     private var statusPills: some View {
         HStack(spacing: 6) {
-            statusPill(config.mode.label, tint: .accentColor)
-            statusPill(config.palette.label, tint: .indigo)
-            statusPill(String(format: "t=%.2fs", config.sanitizedTimeS), tint: .cyan)
-            statusPill(
+            StatusPill(config.mode.label, tint: .accentColor)
+            StatusPill(config.palette.label, tint: .indigo)
+            StatusPill(String(format: "t=%.2fs", config.sanitizedTimeS), tint: .cyan)
+            StatusPill(
                 bridge.isMetalAvailable ? "Metal GPU" : "CPU Fallback",
                 tint: bridge.isMetalAvailable ? .green : .orange
             )
         }
-    }
-
-    private func statusPill(_ label: String, tint: Color) -> some View {
-        Text(label)
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 
     private var liveStage: some View {

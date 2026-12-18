@@ -2,13 +2,20 @@ import AppKit
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSwiftUI
 import NativeViewSwiftUITestSupport
 import NativeViewTextInputApple
 import NativeViewTextInputSwiftUI
-@testable import ShowcaseKit
 import SwiftUI
 import XCTest
+@testable import ShowcaseKit
+
+/// The calling thread's borrowed spans payload, or `nil` outside a borrow.
+private func borrowedSpans(_ state: TextInputSceneState) -> (ptr: UnsafePointer<UInt8>, len: Int)? {
+    guard case let .found(_, slice) = state.resource(kShowcaseSpansResourceId), let ptr = slice.ptr else { return nil }
+    return (ptr, Int(slice.len))
+}
 
 final class ShowcaseVerificationTests: XCTestCase {
     @MainActor
@@ -24,7 +31,7 @@ final class ShowcaseVerificationTests: XCTestCase {
     func testPresetsHintsPasswordSuppressionFallbackPixelsAndControlledEvents() async throws {
         var config = TextInputShowcaseConfig(preset: .plainText)
         let bridge = try TextInputSceneBridge(config: config, stageSize: CGSize(width: 480, height: 120))
-        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.sceneState.activeBorrowCount, 0)
 
         // 1. Plain Text preset decodes descriptor + a11y + dispatches Change/Submit through NvRuntimeApi.
         let plainInputs = bridge.controller.store.textInputs()
@@ -122,7 +129,7 @@ final class ShowcaseVerificationTests: XCTestCase {
         let cleared = try XCTUnwrap(bridge.controller.store.textInputs().first)
         XCTAssertEqual(cleared.props.value, "")
         XCTAssertEqual(cleared.props.valueGen, prevGen &+ 1)
-        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.sceneState.activeBorrowCount, 0)
     }
 
     @MainActor
@@ -200,19 +207,19 @@ final class ShowcaseVerificationTests: XCTestCase {
             "old_api span must attach single strikethroughStyle"
         )
 
-        // 5. lookupResource must return nil outside a borrow, and resolve from the caller thread's
+        // 5. the spans resource must return nil outside a borrow, and resolve from the caller thread's
         //    pinned borrowed snapshot during an active scene_acquire/scene_release borrow even
         //    after publishedSnapshot is replaced mid-borrow (prevents UAF on spans buffer).
         let state = bridge.sceneState
-        XCTAssertEqual(state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(state.activeBorrowCount, 0)
         XCTAssertNil(
-            state.lookupResource(kShowcaseSpansResourceId),
-            "lookupResource must return nil outside an active scene_acquire borrow"
+            borrowedSpans(state),
+            "the spans resource must return nil outside an active scene_acquire borrow"
         )
 
         _ = state.acquireScene()
-        XCTAssertEqual(state.activeBorrowCountForTesting, 1)
-        let pinnedBefore = try XCTUnwrap(state.lookupResource(kShowcaseSpansResourceId))
+        XCTAssertEqual(state.activeBorrowCount, 1)
+        let pinnedBefore = try XCTUnwrap(borrowedSpans(state))
         let pinnedBytesBefore = Data(bytes: pinnedBefore.ptr, count: pinnedBefore.len)
 
         // Replace publishedSnapshot with spans disabled while borrow is still active.
@@ -221,18 +228,18 @@ final class ShowcaseVerificationTests: XCTestCase {
         _ = state.rebuild(config: noSpansConfig, stageSize: CGSize(width: 480, height: 48))
 
         let pinnedDuring = try XCTUnwrap(
-            state.lookupResource(kShowcaseSpansResourceId),
-            "lookupResource must read from the active borrowed snapshot while pinned"
+            borrowedSpans(state),
+            "the spans resource must read from the active borrowed snapshot while pinned"
         )
         XCTAssertEqual(pinnedDuring.ptr, pinnedBefore.ptr)
         XCTAssertEqual(pinnedDuring.len, pinnedBefore.len)
         XCTAssertEqual(Data(bytes: pinnedDuring.ptr, count: pinnedDuring.len), pinnedBytesBefore)
 
         XCTAssertEqual(state.releaseScene(), 0)
-        XCTAssertEqual(state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(state.activeBorrowCount, 0)
         XCTAssertNil(
-            state.lookupResource(kShowcaseSpansResourceId),
-            "after releasing borrow, lookupResource must return nil outside a borrow"
+            borrowedSpans(state),
+            "after releasing borrow, the spans resource must return nil outside a borrow"
         )
 
         // Confirm lookupResource still returns nil outside a borrow even when publishedSnapshot has spans,
@@ -241,17 +248,17 @@ final class ShowcaseVerificationTests: XCTestCase {
         reenabledConfig.enableSpans = true
         _ = state.rebuild(config: reenabledConfig, stageSize: CGSize(width: 480, height: 48))
         XCTAssertNil(
-            state.lookupResource(kShowcaseSpansResourceId),
-            "lookupResource must return nil outside a borrow even when publishedSnapshot has spans"
+            borrowedSpans(state),
+            "the spans resource must return nil outside a borrow even when publishedSnapshot has spans"
         )
         _ = state.acquireScene()
         let reacquired = try XCTUnwrap(
-            state.lookupResource(kShowcaseSpansResourceId),
-            "lookupResource must return valid spans inside an active scene_acquire borrow"
+            borrowedSpans(state),
+            "the spans resource must return valid spans inside an active scene_acquire borrow"
         )
         XCTAssertGreaterThan(reacquired.len, 0)
         XCTAssertEqual(state.releaseScene(), 0)
-        XCTAssertEqual(state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(state.activeBorrowCount, 0)
 
         // 6. Toggling checkboxes never reverts live user edits, and toggling Secure off preserves
         //    non-password inputKind (.email) while restoring .text from .password.
@@ -302,6 +309,6 @@ final class ShowcaseVerificationTests: XCTestCase {
             "toggling Secure off when inputKind is .password must restore .text"
         )
         XCTAssertEqual(bridge.controller.store.textInputs().first?.props.value, "custom-user@nativeview.dev")
-        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.sceneState.activeBorrowCount, 0)
     }
 }

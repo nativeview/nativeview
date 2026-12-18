@@ -3,6 +3,7 @@ import Foundation
 import NativeViewDateTextApple
 import NativeViewDateTextSwiftUI
 import NativeViewHost
+import NativeViewShowcase
 import NativeViewSwiftUI
 import SwiftUI
 
@@ -77,21 +78,11 @@ public struct DateTextShowcaseView: View {
 
     private var statusPills: some View {
         HStack(spacing: 6) {
-            statusPill("Mode: \(config.mode.wireName)", tint: .accentColor)
-            statusPill("ISO: \(config.iso8601Label)", tint: .green)
-            statusPill(config.isTimeVarying ? "Clock: live" : "Clock: static", tint: .indigo)
-            statusPill("Ref: \(config.referencePreview())", tint: .orange)
+            StatusPill("Mode: \(config.mode.wireName)", tint: .accentColor)
+            StatusPill("ISO: \(config.iso8601Label)", tint: .green)
+            StatusPill(config.isTimeVarying ? "Clock: live" : "Clock: static", tint: .indigo)
+            StatusPill("Ref: \(config.referencePreview())", tint: .orange)
         }
-    }
-
-    private func statusPill(_ label: String, tint: Color) -> some View {
-        Text(label)
-            .font(.caption.weight(.medium).monospacedDigit())
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 
     private var stageMetadataText: String {

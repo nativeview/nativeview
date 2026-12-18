@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewShaderApple
 import NativeViewShaderSwiftUI
 import NativeViewSwiftUI
@@ -228,10 +229,10 @@ final class ShowcaseRenderingTests: XCTestCase {
         let initialConfig = ShaderShowcaseConfig(mode: .customPlasma, palette: .oceanic, timeS: 0.25)
         let initialSize = CGSize(width: 96, height: 64)
         bridge.update(config: initialConfig, stageSize: initialSize)
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
         XCTAssertEqual(
-            bridge.rawResourcePayloadStatusForTesting(id: SceneState.uniformsResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: SceneState.uniformsResourceId),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue),
             "resource_payload must reject calls when activeBorrows == 0"
         )
@@ -240,15 +241,15 @@ final class ShowcaseRenderingTests: XCTestCase {
         let expectedSource = CustomShaderSources.encodedPlasmaSource()
 
         try bridge.controller.session.withScene { borrowedScene in
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
             let initialFrameId = borrowedScene.frameId
             let initialRect = try XCTUnwrap(borrowedScene.rect(2))
             XCTAssertEqual(initialRect.width, 96, accuracy: 0.01)
             XCTAssertEqual(initialRect.height, 64, accuracy: 0.01)
 
             // Borrow raw resource pointers before concurrent rebuild/sync cycles run.
-            guard case .found(_, let borrowedUniformSlice) = bridge.state.resourcePayload(id: SceneState.uniformsResourceId),
-                  case .found(_, let borrowedSourceSlice) = bridge.state.resourcePayload(id: SceneState.sourceResourceId)
+            guard case .found(_, let borrowedUniformSlice) = bridge.state.resource(SceneState.uniformsResourceId),
+                  case .found(_, let borrowedSourceSlice) = bridge.state.resource(SceneState.sourceResourceId)
             else {
                 XCTFail("Expected borrowed shader resource payloads")
                 return
@@ -270,8 +271,8 @@ final class ShowcaseRenderingTests: XCTestCase {
                 )
             }
 
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
-            XCTAssertGreaterThanOrEqual(bridge.state.retiredSnapshotCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
+            XCTAssertGreaterThanOrEqual(bridge.state.retiredSceneCount, 1)
 
             // Previously borrowed scene view, rects, facts, and raw resource slices must remain intact.
             XCTAssertEqual(borrowedScene.frameId, initialFrameId)
@@ -298,10 +299,10 @@ final class ShowcaseRenderingTests: XCTestCase {
         }
 
         // Releasing the final borrow drains every retired snapshot.
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
         XCTAssertEqual(
-            bridge.rawResourcePayloadStatusForTesting(id: SceneState.uniformsResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: SceneState.uniformsResourceId),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         )
     }
@@ -367,12 +368,12 @@ final class ShowcaseRenderingTests: XCTestCase {
 
         let bridge = try ShaderShowcaseSceneBridge(initialConfig: cfg1)
         XCTAssertEqual(
-            bridge.rawResourcePayloadNullOutStatusForTesting(id: SceneState.uniformsResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: SceneState.uniformsResourceId, withOut: false),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         )
 
-        let api = ShaderShowcaseSceneBridge.runtimeApiForTesting
-        let handleBits = UInt(max(1, Int(bridge.surfaceId)))
+        let api = SceneRuntime.api.pointee
+        let handleBits = UInt(max(1, Int(bridge.controller.surfaceId)))
         let resId = SceneState.uniformsResourceId
         let aAcquired = DispatchSemaphore(value: 0)
         let bAcquired = DispatchSemaphore(value: 0)
@@ -403,7 +404,7 @@ final class ShowcaseRenderingTests: XCTestCase {
         threadA.start()
 
         aAcquired.wait()
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 1)
 
         bridge.state.rebuild(config: cfg2, stageSize: CGSize(width: 240, height: 140))
 
@@ -436,8 +437,8 @@ final class ShowcaseRenderingTests: XCTestCase {
         XCTAssertEqual(resB.payloadStatus, 0)
         XCTAssertEqual(resB.bytes, bytes2, "Thread B must read its own S2 uniforms after Thread A releases first")
         XCTAssertEqual(resB.releaseStatus, 0)
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
     }
 
     @MainActor

@@ -1,4 +1,5 @@
 import NativeViewAppSceneApple
+import NativeViewShowcase
 import SwiftUI
 
 public struct AppSceneShowcaseView: View {
@@ -56,15 +57,15 @@ public struct AppSceneShowcaseView: View {
             let caps = controller.capabilities
             VStack(alignment: .leading, spacing: 8) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 8)], alignment: .leading, spacing: 8) {
-                    capabilityPill("Multi-Surface", caps.supportsMultiSurface)
-                    capabilityPill("Accessory Mode", caps.supportsAccessoryMode)
-                    capabilityPill("Anchored Flyout", caps.supportsAnchoredFlyout)
-                    capabilityPill("Status Item Anchor", caps.supportsStatusItemAnchor)
-                    capabilityPill("Global Positioning", caps.supportsGlobalPositioning)
-                    capabilityPill("Modal Sheet", caps.supportsSheet)
-                    capabilityPill("Picture-in-Picture", caps.supportsPip)
-                    capabilityPill("Backdrop Material", caps.supportsBackdropMaterial)
-                    capabilityPill("App Badge", caps.supportsAppBadge)
+                    CapabilityPill("Multi-Surface", caps.supportsMultiSurface)
+                    CapabilityPill("Accessory Mode", caps.supportsAccessoryMode)
+                    CapabilityPill("Anchored Flyout", caps.supportsAnchoredFlyout)
+                    CapabilityPill("Status Item Anchor", caps.supportsStatusItemAnchor)
+                    CapabilityPill("Global Positioning", caps.supportsGlobalPositioning)
+                    CapabilityPill("Modal Sheet", caps.supportsSheet)
+                    CapabilityPill("Picture-in-Picture", caps.supportsPip)
+                    CapabilityPill("Backdrop Material", caps.supportsBackdropMaterial)
+                    CapabilityPill("App Badge", caps.supportsAppBadge)
                 }
             }
             .padding(.top, 4)
@@ -296,19 +297,6 @@ public struct AppSceneShowcaseView: View {
                 }
             }
         }
-    }
-
-    private func capabilityPill(_ title: String, _ supported: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(supported ? Color.green : Color.secondary.opacity(0.4))
-                .frame(width: 8, height: 8)
-            Text(title)
-                .font(.caption)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func presenceButton(_ value: AppPresence) -> some View {

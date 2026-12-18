@@ -1,4 +1,5 @@
 import CoreGraphics
+import NativeViewHostAbi
 import NativeViewImageApple
 import NativeViewImageSwiftUI
 import NativeViewSwiftUI
@@ -96,6 +97,6 @@ final class ImageShowcaseMacTests: XCTestCase {
         XCTAssertTrue(roundCorner.0 < 20 && roundCorner.1 < 26 && roundCorner.2 < 42)
 
         // 6. Scene borrow accounting stays balanced at 0 after sync/render.
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
     }
 }

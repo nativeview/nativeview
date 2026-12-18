@@ -4,6 +4,7 @@ import Foundation
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSwiftUI
 @testable import ShowcaseKit
 import SwiftUI
@@ -248,15 +249,15 @@ final class RenderVerificationTests: XCTestCase {
         // Verify overlapping acquire/update keeps borrowed scene & resources pinned until release
         // while immediately releasing intermediate superseded snapshots.
         let bridge = try ChartsShowcaseSceneBridge(stageSize: CGSize(width: 320, height: 180), cornerRadius: 0)
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
         XCTAssertEqual(
-            bridge.rawResourcePayloadStatusForTesting(id: ChartsSceneState.specResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: ChartsSceneState.specResourceId),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         )
 
         let (initialSpecBytes, _) = ChartSpecEncoder.encodeSpec(params: ChartSpecParams(kind: .line, revision: 0))
         try bridge.controller.session.withScene { borrowed in
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
             let frame0 = borrowed.frameId
             weak var intermediateSnapshot: AnyObject?
             for (idx, kind) in orderedChartKinds.enumerated() {
@@ -265,7 +266,7 @@ final class RenderVerificationTests: XCTestCase {
                     stageSize: CGSize(width: 480, height: 220)
                 )
                 if idx == 0 {
-                    intermediateSnapshot = bridge.state.publishedSnapshotForTesting
+                    intermediateSnapshot = bridge.state.publishedScene
                     XCTAssertNotNil(intermediateSnapshot)
                 }
             }
@@ -281,7 +282,7 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(resKind, NvChartsTables.Chart.specResourceKind)
             XCTAssertEqual(resBytes, initialSpecBytes)
         }
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
 
         let viewRenderer = ImageRenderer(
             content: ChartsShowcaseView(initialConfig: ChartsShowcaseConfig(kind: .bar, palette: .ocean))

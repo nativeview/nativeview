@@ -4,6 +4,7 @@ import Foundation
 import NativeViewCanvasApple
 import NativeViewCanvasSwiftUI
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSwiftUI
 @testable import ShowcaseKit
 import SwiftUI
@@ -218,26 +219,27 @@ final class RenderVerificationTests: XCTestCase {
         let (initialBytes, initialMetrics) = CanvasSceneBuilder.encodeCanonicalParity96x96()
         let bridge = try CanvasShowcaseSceneBridge(stageSize: initialSize, cornerRadius: 0)
         bridge.publishRaw(bytes: initialBytes, metrics: initialMetrics, stageSize: initialSize, cornerRadius: 0)
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
         XCTAssertEqual(
-            bridge.rawResourcePayloadStatusForTesting(id: CanvasSceneState.drawListResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: CanvasSceneState.drawListResourceId),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue),
             "resource_payload must reject calls when activeBorrows == 0"
         )
 
         try bridge.controller.session.withScene { borrowedScene in
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
             let initialFrameId = borrowedScene.frameId
             let initialRect = try XCTUnwrap(borrowedScene.rect(2))
             XCTAssertEqual(initialRect.width, 64, accuracy: 0.01)
             XCTAssertEqual(initialRect.height, 48, accuracy: 0.01)
 
-            guard case .found(_, let rawPtr, let rawLen) = bridge.state.resourcePayload(id: CanvasSceneState.drawListResourceId) else {
+            guard case let .found(_, rawSlice) = bridge.state.resource(CanvasSceneState.drawListResourceId) else {
                 XCTFail("Expected borrowed draw_list resource payload")
                 return
             }
-            let payloadPtr = try XCTUnwrap(rawPtr)
+            let rawLen = Int(rawSlice.len)
+            let payloadPtr = try XCTUnwrap(rawSlice.ptr)
 
             for scene in ShowcaseScene.allCases {
                 bridge.update(
@@ -247,8 +249,8 @@ final class RenderVerificationTests: XCTestCase {
                 )
             }
 
-            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
-            XCTAssertGreaterThanOrEqual(bridge.state.retiredSnapshotCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
+            XCTAssertGreaterThanOrEqual(bridge.state.retiredSceneCount, 1)
 
             XCTAssertEqual(borrowedScene.frameId, initialFrameId)
             let postUpdateRect = try XCTUnwrap(borrowedScene.rect(2))
@@ -268,10 +270,10 @@ final class RenderVerificationTests: XCTestCase {
             )
         }
 
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
         XCTAssertEqual(
-            bridge.rawResourcePayloadStatusForTesting(id: CanvasSceneState.drawListResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: CanvasSceneState.drawListResourceId),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         )
     }
@@ -330,12 +332,12 @@ final class RenderVerificationTests: XCTestCase {
         let bridge = try CanvasShowcaseSceneBridge(stageSize: CGSize(width: 96, height: 96), cornerRadius: 0)
         bridge.publishRaw(bytes: bytes1, metrics: metrics1, stageSize: CGSize(width: 96, height: 96), cornerRadius: 0)
         XCTAssertEqual(
-            bridge.rawResourcePayloadNullOutStatusForTesting(id: CanvasSceneState.drawListResourceId),
+            SceneRuntime.resourcePayloadStatus(surfaceId: bridge.controller.surfaceId, id: CanvasSceneState.drawListResourceId, withOut: false),
             Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         )
 
-        let api = CanvasShowcaseSceneBridge.runtimeApiForTesting
-        let handleBits = UInt(max(1, Int(bridge.surfaceId)))
+        let api = SceneRuntime.api.pointee
+        let handleBits = UInt(max(1, Int(bridge.controller.surfaceId)))
         let resId = CanvasSceneState.drawListResourceId
         let aAcquired = DispatchSemaphore(value: 0)
         let bAcquired = DispatchSemaphore(value: 0)
@@ -366,7 +368,7 @@ final class RenderVerificationTests: XCTestCase {
         threadA.start()
 
         aAcquired.wait()
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 1)
 
         _ = bridge.state.rebuild(drawListBytes: bytes2, stageSize: CGSize(width: 240, height: 140), cornerRadius: 4)
 
@@ -399,8 +401,8 @@ final class RenderVerificationTests: XCTestCase {
         XCTAssertEqual(resB.payloadStatus, 0)
         XCTAssertEqual(resB.bytes, bytes2, "Thread B must read its own S2 bytes after Thread A releases first")
         XCTAssertEqual(resB.releaseStatus, 0)
-        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
     }
 
     @MainActor

@@ -1,5 +1,6 @@
 import NativeViewBlurApple
 import NativeViewBlurSwiftUI
+import NativeViewShowcase
 import NativeViewSwiftUI
 import SwiftUI
 
@@ -76,13 +77,13 @@ public struct BlurShowcaseView: View {
 
     private var statusPills: some View {
         HStack(spacing: 6) {
-            statusPill(ShowcaseMaterials.label(for: config.material), tint: .accentColor)
-            statusPill(
+            StatusPill(ShowcaseMaterials.label(for: config.material), tint: .accentColor)
+            StatusPill(
                 String(format: "%d%% (~%.1fpx)", Int((config.sanitizedProps.intensity * 100).rounded()), config.effectiveBlurPx),
                 tint: .green
             )
-            statusPill(config.tint.label, tint: .secondary)
-            statusPill(config.cornerCurve.label, tint: .indigo)
+            StatusPill(config.tint.label, tint: .secondary)
+            StatusPill(config.cornerCurve.label, tint: .indigo)
         }
     }
 
@@ -106,17 +107,6 @@ public struct BlurShowcaseView: View {
                 }
             }
         }
-    }
-
-    private func statusPill(_ label: String, tint: Color) -> some View {
-        Text(label)
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 
     private var liveStage: some View {
@@ -294,9 +284,9 @@ public struct BlurShowcaseView: View {
                 VStack(spacing: 8) {
                     ForEach(rowStarts, id: \.self) { start in
                         HStack(spacing: 8) {
-                            tintButton(for: all[start], expand: true)
+                            swatch(all[start], expand: true)
                             if start + 1 < all.count {
-                                tintButton(for: all[start + 1], expand: true)
+                                swatch(all[start + 1], expand: true)
                             } else {
                                 Color.clear
                                     .frame(maxWidth: .infinity, maxHeight: 0)
@@ -307,40 +297,15 @@ public struct BlurShowcaseView: View {
             } else {
                 HStack(spacing: 8) {
                     ForEach(ShowcaseTint.allCases) { tint in
-                        tintButton(for: tint, expand: false)
+                        swatch(tint, expand: false)
                     }
                 }
             }
         }
     }
 
-    private func tintButton(for tint: ShowcaseTint, expand: Bool) -> some View {
-        let selected = config.tint == tint
-        return Button {
-            config.tint = tint
-        } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(tint.swatchColor)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1))
-                    .frame(width: 12, height: 12)
-                Text(tint.label)
-                    .font(.caption)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: expand ? .infinity : nil, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
-            )
-        }
-        .buttonStyle(.plain)
+    private func swatch(_ tint: ShowcaseTint, expand: Bool) -> some View {
+        SwatchButton(tint.label, color: tint.swatchColor, selected: config.tint == tint, expand: expand) { config.tint = tint }
     }
 
     private func cornerCurveSection(fixedWidth: CGFloat?) -> some View {

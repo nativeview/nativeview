@@ -97,17 +97,6 @@ public func nvWidgetEffectiveAnimationDurationSec(durationMs: UInt16) -> Double 
 }
 
 #if canImport(SwiftUI)
-/// Converts a packed sRGB `Rgba` to a SwiftUI `Color`.
-internal func nvWidgetRgbaColor(_ rgba: Rgba) -> Color {
-    Color(
-        .sRGB,
-        red: Double(rgba.r) / 255.0,
-        green: Double(rgba.g) / 255.0,
-        blue: Double(rgba.b) / 255.0,
-        opacity: Double(rgba.a) / 255.0
-    )
-}
-
 /// Converts a wide-gamut `NvWideColor` to a SwiftUI `Color` (matching `NvSceneRenderer.wideColor`).
 internal func nvWidgetWideColor(_ c: NvWideColor) -> Color? {
     guard c.isVisible else { return nil }
@@ -246,12 +235,12 @@ public func nvWidgetResolveAnimation(
 internal func nvWidgetPrimaryColor(for fill: NvBackgroundFillView) -> Color? {
     switch fill {
     case let .solid(rgba):
-        return rgba.a > 0 ? nvWidgetRgbaColor(rgba) : nil
+        return rgba.a > 0 ? rgba.swiftUIColor : nil
     case let .wideSolid(wc):
         return nvWidgetWideColor(wc)
     case let .linear(_, stops), let .radial(_, _, _, stops):
         guard let first = stops.first, first.color.a > 0 else { return nil }
-        return nvWidgetRgbaColor(first.color)
+        return first.color.swiftUIColor
     }
 }
 
@@ -274,7 +263,7 @@ internal struct NvWidgetBackgroundFillView: View {
                         .opacity(Double(blur.intensity))
                 }
                 if let tint = blur.tint, tint.a > 0 {
-                    nvWidgetRgbaColor(tint)
+                    tint.swiftUIColor
                 }
             }
             fillLayer
@@ -287,7 +276,7 @@ internal struct NvWidgetBackgroundFillView: View {
             switch fill {
             case let .solid(rgba):
                 if rgba.a > 0 {
-                    nvWidgetRgbaColor(rgba)
+                    rgba.swiftUIColor
                 }
             case let .wideSolid(wc):
                 if let color = nvWidgetWideColor(wc) {
@@ -297,7 +286,7 @@ internal struct NvWidgetBackgroundFillView: View {
                 if !stops.isEmpty {
                     let gradStops = stops.map { stop in
                         Gradient.Stop(
-                            color: nvWidgetRgbaColor(stop.color),
+                            color: stop.color.swiftUIColor,
                             location: CGFloat(min(max(stop.offset, 0), 1))
                         )
                     }
@@ -312,7 +301,7 @@ internal struct NvWidgetBackgroundFillView: View {
                 if !stops.isEmpty {
                     let gradStops = stops.map { stop in
                         Gradient.Stop(
-                            color: nvWidgetRgbaColor(stop.color),
+                            color: stop.color.swiftUIColor,
                             location: CGFloat(min(max(stop.offset, 0), 1))
                         )
                     }
@@ -378,7 +367,7 @@ internal struct NvWidgetBoxShadowsModifier: ViewModifier {
         let sigma = s.blurRadius.isFinite ? CGFloat(max(0, s.blurRadius * NvBoxShadowsView.sigmaPerBlur)) : 0
         let dx = s.offsetX.isFinite ? CGFloat(s.offsetX) : 0
         let dy = s.offsetY.isFinite ? CGFloat(s.offsetY) : 0
-        shadowShape(color: nvWidgetRgbaColor(s.color), spread: spread)
+        shadowShape(color: s.color.swiftUIColor, spread: spread)
             .padding(-spread)
             .blur(radius: sigma)
             .offset(x: dx, y: dy)

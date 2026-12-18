@@ -11,11 +11,13 @@ let package = Package(
     dependencies: [
         .package(path: "../../"),
         .package(path: "../../../../core/host-swift"),
+        .package(path: "../../../../tools/showcase-kit/apple-ui"),
     ],
     targets: [
         .target(
             name: "ShowcaseKit",
             dependencies: [
+                .product(name: "NativeViewShowcase", package: "apple-ui"),
                 .product(name: "NativeViewAppSceneApple", package: "app-scene"),
                 .product(name: "AppSceneHybridAbi", package: "app-scene"),
                 .product(name: "CNvAbi", package: "host-swift"),

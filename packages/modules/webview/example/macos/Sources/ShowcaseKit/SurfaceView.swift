@@ -25,18 +25,26 @@ public struct WebViewSurfaceRepresentable {
         self.scrollable = scrollable
         self.cornerRadius = cornerRadius
     }
+
+    @MainActor
+    private func makeView() -> NvWebViewHostView {
+        let hostView = NvWebViewHostView(frame: .zero, registry: registry)
+        sync(hostView)
+        return hostView
+    }
+
+    @MainActor
+    private func sync(_ hostView: NvWebViewHostView) {
+        hostView.apply(sessionId: sessionId, scrollEnabled: scrollable, cornerRadius: cornerRadius)
+    }
 }
 
 #if canImport(AppKit)
 extension WebViewSurfaceRepresentable: NSViewRepresentable {
-    public func makeNSView(context _: Context) -> NvWebViewHostView {
-        let hostView = NvWebViewHostView(frame: .zero, registry: registry)
-        hostView.apply(sessionId: sessionId, scrollEnabled: scrollable, cornerRadius: cornerRadius)
-        return hostView
-    }
+    public func makeNSView(context _: Context) -> NvWebViewHostView { makeView() }
 
     public func updateNSView(_ nsView: NvWebViewHostView, context _: Context) {
-        nsView.apply(sessionId: sessionId, scrollEnabled: scrollable, cornerRadius: cornerRadius)
+        sync(nsView)
     }
 
     public static func dismantleNSView(_ nsView: NvWebViewHostView, coordinator _: ()) {
@@ -45,14 +53,10 @@ extension WebViewSurfaceRepresentable: NSViewRepresentable {
 }
 #elseif canImport(UIKit)
 extension WebViewSurfaceRepresentable: UIViewRepresentable {
-    public func makeUIView(context _: Context) -> NvWebViewHostView {
-        let hostView = NvWebViewHostView(frame: .zero, registry: registry)
-        hostView.apply(sessionId: sessionId, scrollEnabled: scrollable, cornerRadius: cornerRadius)
-        return hostView
-    }
+    public func makeUIView(context _: Context) -> NvWebViewHostView { makeView() }
 
     public func updateUIView(_ uiView: NvWebViewHostView, context _: Context) {
-        uiView.apply(sessionId: sessionId, scrollEnabled: scrollable, cornerRadius: cornerRadius)
+        sync(uiView)
     }
 
     public static func dismantleUIView(_ uiView: NvWebViewHostView, coordinator _: ()) {

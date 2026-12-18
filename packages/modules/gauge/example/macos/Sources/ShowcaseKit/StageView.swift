@@ -1,6 +1,7 @@
 import AppKit
 import NativeViewGaugeApple
 import NativeViewGaugeSwiftUI
+import NativeViewShowcase
 import NativeViewSwiftUI
 import SwiftUI
 
@@ -61,21 +62,11 @@ public struct GaugeShowcaseView: View {
 
     private var statusPills: some View {
         HStack(spacing: 6) {
-            statusPill(config.style.showcaseLabel, tint: .accentColor)
-            statusPill(config.range.formatValue(for: config.step), tint: .green)
-            statusPill(config.range.label, tint: .indigo)
-            statusPill(config.tint.label, tint: .orange)
+            StatusPill(config.style.showcaseLabel, tint: .accentColor)
+            StatusPill(config.range.formatValue(for: config.step), tint: .green)
+            StatusPill(config.range.label, tint: .indigo)
+            StatusPill(config.tint.label, tint: .orange)
         }
-    }
-
-    private func statusPill(_ label: String, tint: Color) -> some View {
-        Text(label)
-            .font(.caption.weight(.medium).monospacedDigit())
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 
     @ViewBuilder
@@ -168,7 +159,7 @@ public struct GaugeShowcaseView: View {
                         .font(.subheadline.weight(.semibold))
                     HStack(spacing: 8) {
                         ForEach(GaugeTintPreset.allCases) { preset in
-                            tintButton(preset)
+                            SwatchButton(preset.label, color: preset.swatchColor, selected: config.tint == preset) { config.tint = preset }
                         }
                     }
                 }
@@ -212,29 +203,4 @@ public struct GaugeShowcaseView: View {
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private func tintButton(_ preset: GaugeTintPreset) -> some View {
-        let selected = config.tint == preset
-        return Button {
-            config.tint = preset
-        } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(preset.swatchColor)
-                    .frame(width: 11, height: 11)
-                Text(preset.label)
-                    .font(.caption)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
-            )
-        }
-        .buttonStyle(.plain)
-    }
 }

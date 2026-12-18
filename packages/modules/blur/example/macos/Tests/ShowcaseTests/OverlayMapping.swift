@@ -4,8 +4,9 @@ import NativeViewBlurApple
 import NativeViewBlurAppleCore
 import NativeViewBlurSwiftUI
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSwiftUI
-import ShowcaseUI
+@testable import ShowcaseUI
 import SwiftUI
 import XCTest
 
@@ -266,11 +267,11 @@ final class OverlayMappingTests: XCTestCase {
         let bridge = try BlurShowcaseSceneBridge(
             initialConfig: BlurShowcaseConfig(material: .ultraThin, intensity: 0.5, tint: .clear)
         )
-        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
 
         try bridge.controller.session.withScene { borrowed in
-            XCTAssertEqual(bridge.activeBorrowCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
             let firstFrameId = borrowed.frameId
             let initialRootRect = try XCTUnwrap(borrowed.rect(1))
             XCTAssertGreaterThan(borrowed.nodeCapacity, 1)
@@ -283,8 +284,8 @@ final class OverlayMappingTests: XCTestCase {
                 )
             }
 
-            XCTAssertEqual(bridge.activeBorrowCountForTesting, 1)
-            XCTAssertGreaterThanOrEqual(bridge.retiredSnapshotCountForTesting, 1)
+            XCTAssertEqual(bridge.state.activeBorrowCount, 1)
+            XCTAssertGreaterThanOrEqual(bridge.state.retiredSceneCount, 1)
 
             // Borrowed slabs from the first snapshot must stay alive and intact until release.
             XCTAssertEqual(borrowed.frameId, firstFrameId)
@@ -293,8 +294,8 @@ final class OverlayMappingTests: XCTestCase {
             XCTAssertEqual(postUpdateRect.height, initialRootRect.height, accuracy: 0.01)
         }
 
-        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCount, 0)
+        XCTAssertEqual(bridge.state.retiredSceneCount, 0)
 
         // Subsequent borrow observes the updated frame after all retired snapshots drained.
         try bridge.controller.session.withScene { latest in

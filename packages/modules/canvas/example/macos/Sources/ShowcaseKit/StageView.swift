@@ -1,6 +1,7 @@
 import AppKit
 import NativeViewCanvasApple
 import NativeViewCanvasSwiftUI
+import NativeViewShowcase
 import NativeViewSwiftUI
 import SwiftUI
 
@@ -73,21 +74,11 @@ public struct CanvasShowcaseView: View {
 
     private var statusPills: some View {
         HStack(spacing: 6) {
-            statusPill(config.scene.label, tint: .accentColor)
-            statusPill("\(bridge.metrics.opCount) ops", tint: .green)
-            statusPill("\(bridge.metrics.byteCount) B", tint: .indigo)
-            statusPill("gen \(bridge.generation)", tint: .orange)
+            StatusPill(config.scene.label, tint: .accentColor)
+            StatusPill("\(bridge.metrics.opCount) ops", tint: .green)
+            StatusPill("\(bridge.metrics.byteCount) B", tint: .indigo)
+            StatusPill("gen \(bridge.generation)", tint: .orange)
         }
-    }
-
-    private func statusPill(_ label: String, tint: Color) -> some View {
-        Text(label)
-            .font(.caption.weight(.medium).monospacedDigit())
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 
     private var liveStage: some View {
