@@ -22,8 +22,9 @@ use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_svg::{Svg, SvgPicture};
 use nativeview_svg_web::SvgWebSystem;
-use nativeview_tables::tables::{Accessibility, DebugId, FlexDirection, FlexWrap, Layout, TextContent, Visual};
-use nativeview_web_element::WebElement;
+use nativeview_tables::CursorKind;
+use nativeview_tables::tables::{Accessibility, DebugId, FlexDirection, FlexWrap, Interaction, Layout, TextContent, Typography, Visual};
+use nativeview_web_element::{WebElement, WebElementAttrs};
 use nativeview_web_element_web::WebElementWebSystem;
 use wasm_bindgen::prelude::*;
 
@@ -62,7 +63,7 @@ pub fn nv_dom_bench_scenarios() -> String {
 /// Mounts a fresh backend into a new `<div>` and prepares the initial mount of `n` rows (commit
 /// it with [`nv_dom_bench_commit`] to time the mount).
 #[wasm_bindgen]
-pub fn nv_dom_bench_setup(n: u32, icons: bool) {
+pub fn nv_dom_bench_setup(n: u32, icons: bool, styled: bool) {
     nv_dom_bench_teardown();
     let host = fixture::append_host().expect("bench host");
     let mut web = WebBackend::mount_into(host.clone());
@@ -89,10 +90,19 @@ pub fn nv_dom_bench_setup(n: u32, icons: bool) {
             tx.set_children(NodeId::ROOT, &rows);
             return;
         }
+        let attrs = WebElementAttrs([("data-kind".to_owned(), "project".to_owned())].into());
         for i in 0..n as usize {
             let row = tx.create();
             tx.edit::<TextContent>(row).text(&format!("row {i}"));
             tx.edit::<Visual>(row).background(BG_A);
+            if styled {
+                tx.edit::<Layout>(row).height(Length::points(32.)).padding_left(Length::points(12.));
+                tx.edit::<Typography>(row).color(Rgba::WHITE).font_size(16.);
+                tx.edit::<Interaction>(row).cursor(CursorKind::Pointer);
+                tx.edit::<WebElement>(row).tag("section").attrs(Some(&attrs));
+                rows.push(row);
+                continue;
+            }
             tx.edit::<Accessibility>(row).label(&format!("label {i}"));
             tx.edit::<DebugId>(row).test_id(&format!("r{i}"));
             if i.is_multiple_of(CONTAINER_EVERY) {

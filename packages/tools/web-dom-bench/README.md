@@ -8,6 +8,7 @@ the CDP plumbing is shared with the web E2E suite in `hosts/web-shell/e2e/cdp.mj
 node packages/tools/web-dom-bench/run.mjs --check   # edge cases + 1 verified frame per scenario (dev profile)
 node packages/tools/web-dom-bench/run.mjs           # 1k / 10k rows, `wasm-bench` profile
 node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.json
+node packages/tools/web-dom-bench/run.mjs --styled --sizes 1000 --cpu 20 --frames 30
 node packages/tools/web-dom-bench/run.mjs --icons --sizes 120 --cpu 20 --frames 30
 ```
 
@@ -15,7 +16,10 @@ node packages/tools/web-dom-bench/run.mjs --icons --sizes 120 --cpu 20 --frames 
   `text-empty-toggle`, `custom-classes` and the initial mount. The custom element scenario swaps
   half of a 256-token list on one row. Every fourth row is a container with a leading text
   node before a child element. Each frame is prepared in Rust untimed; only the commit is timed
-  (median, p95, and commit + forced style/layout); mounts are sampled 7 times after 2 warmups.
+  (median, p95, and commit + forced style/layout); default mounts are sampled 5 times after 2 warmups.
+- `--styled` measures fresh mounts of rows with different text and identical layout, background,
+  typography, cursor and plugin attributes. Both mount-only scenarios report median and p95
+  commit time across `--frames` measured mounts after two warmups.
 - `--icons` measures fresh mounts of one four-path SVG picture at alternating tints.
   `--sizes` sets icon counts and `--frames` sets measured mounts after two warmups.
   `--cpu` sets Chrome's CPU slowdown factor. A separate counted mount records bytes

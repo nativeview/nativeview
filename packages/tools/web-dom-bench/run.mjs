@@ -33,21 +33,23 @@ const CRATE = "nativeview-web-dom-bench";
 const GLUE = "nativeview_web_dom_bench.js";
 
 function parseArgs(argv) {
-  const opts = { check: false, icons: false, cpu: 1, sizes: [1000, 10000], frames: 30, out: "", build: true };
+  const opts = { check: false, icons: false, styled: false, cpu: 1, sizes: [1000, 10000], frames: 30, out: "", build: true };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--check") opts.check = true;
     else if (arg === "--icons") opts.icons = true;
+    else if (arg === "--styled") opts.styled = true;
     else if (arg === "--cpu") opts.cpu = Number(argv[++i]);
     else if (arg === "--no-build") opts.build = false;
     else if (arg === "--sizes") opts.sizes = argv[++i].split(",").map(Number);
     else if (arg === "--frames") opts.frames = Number(argv[++i]);
     else if (arg === "--out") opts.out = argv[++i];
     else {
-      console.log("Usage: run.mjs [--check] [--no-build] [--icons] [--cpu 20] [--sizes 1000,10000] [--frames 30] [--out <json>]");
+      console.log("Usage: run.mjs [--check] [--no-build] [--icons | --styled] [--cpu 20] [--sizes 1000,10000] [--frames 30] [--out <json>]");
       process.exit(arg === "-h" || arg === "--help" ? 0 : 2);
     }
   }
+  if (opts.icons && opts.styled) throw new Error("Choose one mount scenario");
   if (opts.check) {
     opts.sizes = [64];
     opts.frames = 2;
@@ -139,11 +141,11 @@ globalThis.__nvBench = {
   scenarios: bench.nv_dom_bench_scenarios().split(","),
   edgeCases: () => bench.nv_dom_sync_edge_cases(),
   // Mounts \`n\` rows \`samples\` times (the first \`warmup\` untimed) and keeps the last mount.
-  mount(n, samples, warmup, icons) {
+  mount(n, samples, warmup, icons, styled) {
     const times = [];
     let xing = null;
     for (let i = 0; i < samples; i++) {
-      bench.nv_dom_bench_setup(n, icons);
+      bench.nv_dom_bench_setup(n, icons, styled);
       xing = counting ? reset() : null;
       globalThis.__nvXing = xing;
       const t0 = performance.now();
@@ -156,6 +158,7 @@ globalThis.__nvBench = {
     if (xing) xing.top = Object.entries(xing.byImport).sort((a, b) => b[1] - a[1]).slice(0, 8);
     return {
       ms: quantile(times.map((t) => t[0]), 0.5),
+      p95Ms: quantile(times.map((t) => t[0]), 0.95),
       layoutMs: quantile(times.map((t) => t[1]), 0.5),
       xing,
       verify: bench.nv_dom_bench_verify(),
@@ -229,6 +232,8 @@ async function main() {
     await cdp.send("Emulation.clearDeviceMetricsOverride");
     if (opts.check) {
       await loadPage(cdp, base, true);
+      const styled = await evalJs(cdp, "__nvBench.mount(64, 1, 0, false, true)");
+      if (styled.verify !== "OK") throw new Error(styled.verify);
       const icons = await evalJs(cdp, "__nvBench.mount(64, 1, 0, true)");
       if (icons.verify !== "OK" || icons.xing.parses !== 1) {
         throw new Error(`64 SVGs, expected one parse: ${JSON.stringify(icons)}`);
@@ -236,18 +241,19 @@ async function main() {
     }
 
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: opts.cpu });
-    const results = { profile, icons: opts.icons, cpu: opts.cpu, frames: opts.frames, sizes: {} };
+    const mountsOnly = opts.icons || opts.styled;
+    const results = { profile, icons: opts.icons, styled: opts.styled, cpu: opts.cpu, frames: opts.frames, sizes: {} };
     for (const n of opts.sizes) {
       const row = (results.sizes[n] = { mount: {}, scenarios: {} });
       for (const counting of [false, true]) {
         await loadPage(cdp, base, counting);
         const warmup = counting ? 0 : 2;
-        const samples = counting ? 1 : (opts.icons ? opts.frames : 5) + warmup;
-        const mount = await evalJs(cdp, `__nvBench.mount(${n}, ${samples}, ${warmup}, ${opts.icons})`);
+        const samples = counting ? 1 : (mountsOnly ? opts.frames : 5) + warmup;
+        const mount = await evalJs(cdp, `__nvBench.mount(${n}, ${samples}, ${warmup}, ${opts.icons}, ${opts.styled})`);
         if (mount.verify !== "OK") throw new Error(`mount n=${n}: ${mount.verify}`);
         if (counting) row.mount.xing = mount.xing;
-        else Object.assign(row.mount, { ms: mount.ms, layoutMs: mount.layoutMs });
-        if (opts.icons) continue;
+        else Object.assign(row.mount, { ms: mount.ms, p95Ms: mount.p95Ms, layoutMs: mount.layoutMs });
+        if (mountsOnly) continue;
         const names = await evalJs(cdp, "__nvBench.scenarios");
         for (const [id, name] of names.entries()) {
           const frames = counting ? Math.min(opts.frames, 5) : opts.frames;
@@ -258,11 +264,13 @@ async function main() {
           else Object.assign(s, { medianMs: r.medianMs, p95Ms: r.p95Ms, layoutMedianMs: r.layoutMedianMs });
         }
       }
-      console.log(`\nn=${n} ${opts.icons ? "icons" : "rows"} (${profile}, ${opts.frames} frames) mount ${fmt(row.mount.ms)} ms (+layout ${fmt(row.mount.layoutMs)}), ${fmt(row.mount.xing.toJs)} toJs / ${fmt(row.mount.xing.toWasm)} toWasm`);
+      console.log(`\nn=${n} ${opts.icons ? "icons" : opts.styled ? "styled rows" : "rows"} (${profile}, ${opts.frames} frames) mount ${fmt(row.mount.ms)} ms (p95 ${fmt(row.mount.p95Ms)}, +layout ${fmt(row.mount.layoutMs)}), ${fmt(row.mount.xing.toJs)} toJs / ${fmt(row.mount.xing.toWasm)} toWasm`);
       if (opts.icons) {
         console.log(`  ${row.mount.xing.toJsBytes} bytes to JS, ${row.mount.xing.parses} innerHTML setters`);
         continue;
       }
+      console.log(`  mount top calls: ${row.mount.xing.top.map(([k, v]) => `${k}=${v}`).join(" ")}`);
+      if (opts.styled) continue;
       console.log("scenario            commit ms  p95 ms  +layout ms   toJs/frame  toWasm/frame  calls/frame");
       for (const [name, s] of Object.entries(row.scenarios)) {
         console.log(
@@ -270,7 +278,6 @@ async function main() {
             `${fmt(s.xing.toJs).padStart(12)} ${fmt(s.xing.toWasm).padStart(13)} ${fmt(s.xing.calls).padStart(12)}`,
         );
       }
-      console.log(`  mount top calls: ${row.mount.xing.top.map(([k, v]) => `${k}=${v}`).join(" ")}`);
       for (const [name, s] of Object.entries(row.scenarios)) {
         console.log(`  ${name} top calls/frame: ${s.xing.top.map(([k, v]) => `${k}=${fmt(v)}`).join(" ")}`);
       }
