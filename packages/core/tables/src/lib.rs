@@ -83,6 +83,7 @@ pub mod a11y_action;
 pub mod client_hints;
 pub mod document_head;
 pub mod filter;
+pub mod glass;
 pub mod container;
 pub mod font_settings;
 pub mod interaction;

@@ -42,6 +42,7 @@ nativeview-date-text = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
 nativeview-filesystem = { workspace = true }
 nativeview-gauge = { workspace = true }
+nativeview-glass = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
 nativeview-haptics = { workspace = true }
 nativeview-http = { workspace = true }

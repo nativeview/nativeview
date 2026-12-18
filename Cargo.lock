@@ -4306,6 +4306,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-filesystem",
  "nativeview-gauge",
+ "nativeview-glass",
  "nativeview-gpu-canvas",
  "nativeview-haptics",
  "nativeview-host-conformance",
@@ -6203,6 +6204,20 @@ dependencies = [
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-glass"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
