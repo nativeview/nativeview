@@ -1,0 +1,265 @@
+//! Per-node style resolution straight from `NodeStore` word tables: structural, `@media`,
+//! container, state-tier and plugin classes for one node.
+
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
+    Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
+};
+
+use nativeview_tables::tables::list_marker::is_list_marker;
+use nativeview_tables::tables::HitOutset;
+
+use crate::css::layout_ext::{node_needs_composed_hpad, node_uses_stylesheet_compositor};
+use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
+use super::ResolvedNodeStyle;
+use crate::media_css::{compile_node_container_rules_view_opts, compile_node_media_rules_view_opts};
+use crate::state_css::{
+    compile_node_state_rules_view_opts, format_cursor_rule_with, group_class_with,
+};
+use crate::table_system::WebTableRegistry;
+use nativeview_tables::container::ContainerRules;
+use nativeview_tables::media::container_display_allowed;
+
+/// Computes content-addressed classes for `id` directly from `NodeStore` word tables.
+pub fn resolve_store_node_style(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    allow_new: bool,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
+    resolve_store_node_style_with_naming(
+        store,
+        id,
+        systems,
+        allow_new,
+        None,
+        CssClassNaming::default(),
+        has_rule,
+    )
+}
+
+/// Same as [`resolve_store_node_style`], applying `id_scope` to CSS Anchor Positioning names.
+#[inline]
+pub fn resolve_store_node_style_scoped(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    allow_new: bool,
+    id_scope: Option<&str>,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
+    resolve_store_node_style_with_naming(
+        store,
+        id,
+        systems,
+        allow_new,
+        id_scope,
+        CssClassNaming::default(),
+        has_rule,
+    )
+}
+
+/// Same as [`resolve_store_node_style_scoped`], with an explicit [`CssClassNaming`] mode.
+#[inline]
+pub fn resolve_store_node_style_with_naming(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    allow_new: bool,
+    id_scope: Option<&str>,
+    naming: CssClassNaming,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
+    let active = systems.active_mask(store, id);
+    resolve_store_node_style_scoped_with_active(
+        store, id, systems, active, allow_new, id_scope, naming, has_rule,
+    )
+}
+
+/// Same as [`resolve_store_node_style_with_naming`], reusing a precomputed `active` plugin bitmask.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_store_node_style_scoped_with_active(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    active: u128,
+    allow_new: bool,
+    id_scope: Option<&str>,
+    naming: CssClassNaming,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
+    let mut out = ResolvedNodeStyle::with_naming(naming);
+    if id == NodeId::ROOT {
+        out.classes.push_str("nv nv-r");
+    } else {
+        out.classes.push_str("nv");
+        let (inline, paragraph) = crate::css::class_tokens::inline_flags(store, id);
+        if inline {
+            out.classes.push_str(" nv-i");
+        } else if paragraph {
+            out.classes.push_str(" nv-p");
+        }
+        if is_list_marker(store, id) {
+            out.classes.push_str(" nv-mk");
+        }
+    }
+    // Scroll-container marker: snapshot restore, hydration DSD promotion, and `wasm_snapshot`
+    // locate scroll offsets via `.nv-s` in DOM order. `nv-sy` / `nv-sx` name the scrolling
+    // axes so the base layer can keep scroll content at its natural size on those axes.
+    let mut has_sy = false;
+    let mut has_sx = false;
+    if let Some(scroll) = store.try_row::<Scroll>(id) {
+        let axes = scroll.axes();
+        has_sy = matches!(axes, ScrollAxes::Vertical | ScrollAxes::Both);
+        has_sx = matches!(axes, ScrollAxes::Horizontal | ScrollAxes::Both);
+        out.classes.push_str(match axes {
+            ScrollAxes::Vertical => " nv-s nv-sy",
+            ScrollAxes::Horizontal => " nv-s nv-sx",
+            ScrollAxes::Both => " nv-s nv-sy nv-sx",
+            ScrollAxes::None => " nv-s",
+        });
+        if scroll.virtual_total_height().is_some() || scroll.virtual_total_width().is_some() {
+            out.classes.push_str(" nv-sv");
+        }
+        let may_fade = (scroll.fading_edge_length().is_finite()
+            && scroll.fading_edge_length() > 0.0)
+            || store.has::<Responsive>(id)
+            || store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| !i.state_rules().is_none());
+        if may_fade {
+            if has_sy {
+                out.classes.push_str(" nv-fey");
+            }
+            if has_sx {
+                out.classes.push_str(" nv-fex");
+            }
+        }
+    }
+    if let Some(vis) = store.try_row::<nativeview_tables::tables::Visual>(id) {
+        use nativeview_tables::tables::Overflow::{Auto, Scroll};
+        if !has_sy && matches!(vis.overflow_y(), Auto | Scroll) {
+            out.classes.push_str(" nv-sy");
+        }
+        if !has_sx && matches!(vis.overflow_x(), Auto | Scroll) {
+            out.classes.push_str(" nv-sx");
+        }
+    }
+    let mut has_hit_outset = store
+        .try_row::<nativeview_tables::tables::Interaction>(id)
+        .is_some_and(|i| !HitOutset::of(i).is_zero());
+    if has_hit_outset {
+        out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
+    }
+
+    let composed_hpad = node_needs_composed_hpad(store, id);
+    let include_compositor = node_uses_stylesheet_compositor(store, id);
+    out.compositor_in_stylesheet = include_compositor;
+    let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad, systems);
+    let mut decls = String::new();
+    let struct_mask = active & systems.structural_css_mask();
+    write_store_node_css_scoped_opts(
+        store,
+        id,
+        include_compositor,
+        id_scope,
+        composed_hpad,
+        |decls| {
+            if struct_mask != 0 {
+                systems.for_each_in_mask(struct_mask, |sys| {
+                    sys.write_structural_css(store, id, id_scope, decls);
+                });
+            }
+        },
+        &mut decls,
+    );
+    if !decls.is_empty() {
+        let cls = format_content_class_with(naming, "n", "_n", &[decls.as_bytes()]);
+        if allow_new || has_rule(&cls) {
+            out.classes.push(' ');
+            out.classes.push_str(&cls);
+            out.structural_rule = Some((cls, decls));
+        } else {
+            out.inline_fallback = decls;
+        }
+    }
+    crate::css::box_shape::push_border_shape_supports_rule(store, id, naming, allow_new, &has_rule, &mut out);
+
+    if let Some(inter) = store.try_row::<Interaction>(id) {
+        if inter.is_group() {
+            out.classes.push(' ');
+            out.classes.push_str(group_class_with(naming));
+        }
+        if let Some((cls, decl)) = format_cursor_rule_with(inter.cursor(), naming) {
+            out.classes.push(' ');
+            out.classes.push_str(cls);
+            out.cursor_rule = Some((cls, decl));
+        }
+        let sr_res = inter.state_rules();
+        if !sr_res.is_none()
+            && let Some(rules) = store.resource::<StateRules>(sr_res)
+        {
+            let start = out.state_rules.len();
+            compile_node_state_rules_view_opts(
+                rules,
+                Some(store),
+                true,
+                naming,
+                patch_node,
+                &mut out.state_rules,
+            );
+            for compiled in &out.state_rules[start..] {
+                if !has_hit_outset && compiled.decls.contains("--nv-ho") {
+                    has_hit_outset = true;
+                    out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
+                }
+                out.classes.push(' ');
+                out.classes.push_str(&compiled.class_name);
+            }
+        }
+    }
+
+    if let Some(resp) = store.try_row::<Responsive>(id) {
+        let rr_res = resp.rules();
+        let rules_view = if !rr_res.is_none() {
+            store
+                .resource::<ResponsiveRules>(rr_res)
+                .unwrap_or(ResponsiveRulesView::EMPTY)
+        } else {
+            ResponsiveRulesView::EMPTY
+        };
+        let start = out.media_rules.len();
+        compile_node_media_rules_view_opts(
+            resp.show_on(),
+            rules_view,
+            Some(store),
+            naming,
+            patch_node,
+            &mut out.media_rules,
+        );
+        if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
+            compile_node_container_rules_view_opts(
+                container_rules,
+                Some(store),
+                !container_display_allowed(store, id),
+                naming,
+                patch_node,
+                &mut out.media_rules,
+            );
+        }
+        for compiled in &out.media_rules[start..] {
+            if !has_hit_outset && compiled.decls.contains("--nv-ho") {
+                has_hit_outset = true;
+                out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
+            }
+            out.classes.push(' ');
+            out.classes.push_str(&compiled.class_name);
+        }
+    }
+
+    out.resolve_plugins(store, id, id_scope, systems, active, (allow_new, &has_rule));
+    // A rule rejection must never revoke an independently supplied attribute token.
+    systems.append_class_tokens(store, id, active, &mut out.classes);
+    out
+}
