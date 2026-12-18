@@ -67,6 +67,7 @@
 #![warn(missing_docs)]
 
 pub mod abi;
+pub mod build;
 pub mod direct_specs;
 pub mod embedded_templates;
 /// Structured parse, validation, template-drift, and I/O errors returned by codegen APIs.
