@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'src/controller.dart';
 import 'src/screen.dart';
@@ -25,26 +26,13 @@ class VideoShowcaseApp extends StatefulWidget {
   State<VideoShowcaseApp> createState() => _VideoShowcaseAppState();
 }
 
-class _VideoShowcaseAppState extends State<VideoShowcaseApp> {
-  VideoShowcaseController? _ownedController;
-
-  VideoShowcaseController get _effectiveController =>
-      widget.controller ?? (_ownedController ??= VideoShowcaseController());
+class _VideoShowcaseAppState extends State<VideoShowcaseApp>
+    with OwnedControllerState<VideoShowcaseApp, VideoShowcaseController> {
+  @override
+  VideoShowcaseController? get widgetController => widget.controller;
 
   @override
-  void didUpdateWidget(covariant VideoShowcaseApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == null && widget.controller != null) {
-      _ownedController?.dispose();
-      _ownedController = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _ownedController?.dispose();
-    super.dispose();
-  }
+  VideoShowcaseController createController() => VideoShowcaseController();
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +42,7 @@ class _VideoShowcaseAppState extends State<VideoShowcaseApp> {
         colorSchemeSeed: const Color(0xFF0F766E),
         useMaterial3: true,
       ),
-      home: VideoShowcaseScreen(controller: _effectiveController),
+      home: VideoShowcaseScreen(controller: controller),
     );
   }
 }

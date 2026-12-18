@@ -236,10 +236,10 @@ void main() {
     expect(_countCyan(rtlUnmirrored, 320, 160, 160, 304), lessThan(100));
   });
 
-  test('persistent ShowcaseSceneResources preserves NvSvgTablePainter validation cache across repaints and tint/RTL updates',
+  test('persistent InMemorySceneResources preserves NvSvgTablePainter validation cache across repaints and tint/RTL updates',
       () {
     const size = Size(320, 160);
-    final resources = ShowcaseSceneResources();
+    final resources = InMemorySceneResources();
     final svgPainter = NvSvgTablePainter();
     final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[svgPainter]);
 

@@ -3,6 +3,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'stage.dart';
 import 'state.dart';
@@ -90,24 +91,24 @@ final class _SvgShowcaseScreenState extends State<SvgShowcaseScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-scene'),
                             label: _config.scene.label,
                             color: const Color(0xFF38BDF8),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-shapes'),
                             label: '${metrics.shapeCount} shapes',
                             color: const Color(0xFF10B981),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-dir'),
                             label: _config.isRtl ? 'RTL' : 'LTR',
                             color: _config.isRtl
                                 ? const Color(0xFFF59E0B)
                                 : const Color(0xFF6366F1),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-tint'),
                             label: _config.tint.label,
                             color: const Color(0xFF94A3B8),
@@ -259,31 +260,3 @@ final class _SvgShowcaseScreenState extends State<SvgShowcaseScreen> {
   }
 }
 
-final class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({
-    super.key,
-    required this.label,
-    required this.color,
-  });
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(46),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withAlpha(110)),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-      ),
-    );
-  }
-}

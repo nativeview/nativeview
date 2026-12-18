@@ -198,7 +198,7 @@ void main() {
   test('palette switch, Log10 scale, and live data updates alter pixels and honor resource caching',
       () async {
     const stageSize = Size(360, 180);
-    final resources = ShowcaseSceneResources();
+    final resources = InMemorySceneResources();
     final tablePainter = NvChartTablePainter();
     addTearDown(tablePainter.dispose);
 

@@ -18,6 +18,8 @@ dependencies:
     path: ../../../../core/host-dart
   nativeview_media_fit_dart:
     path: ../../../media-fit/dart
+  nativeview_showcase:
+    path: ../../../../tools/showcase-kit/flutter
 
 dev_dependencies:
   flutter_test:

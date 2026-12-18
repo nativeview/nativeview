@@ -5,6 +5,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:nativeview_shader_flutter/nativeview_shader_flutter.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'stage_scene.dart';
 import 'state.dart';
@@ -90,22 +91,22 @@ final class _ShaderShowcaseScreenState extends State<ShaderShowcaseScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-preset'),
                             label: _config.preset.label,
                             color: const Color(0xFF0EA5E9),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-palette'),
                             label: _config.palette.label,
                             color: const Color(0xFF6366F1),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-time'),
                             label: 't=${_config.sanitizedTimeS.toStringAsFixed(2)}s',
                             color: const Color(0xFF06B6D4),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-playback'),
                             label: playbackLabel,
                             color: _config.isRunning
@@ -179,35 +180,6 @@ final class _ShaderShowcaseScreenState extends State<ShaderShowcaseScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-final class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({
-    super.key,
-    required this.label,
-    required this.color,
-  });
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(46),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withAlpha(110)),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
       ),
     );
   }

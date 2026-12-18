@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:nativeview_flutter/web.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'stage.dart';
 import 'state.dart';
@@ -97,22 +98,22 @@ final class _DateTextShowcaseScreenState extends State<DateTextShowcaseScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-mode'),
                             label: 'Mode: ${_config.mode.wireName}',
                             color: const Color(0xFF38BDF8),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-iso'),
                             label: 'ISO: ${row.iso8601Label}',
                             color: const Color(0xFF10B981),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-clock'),
                             label: row.isTimeVarying ? 'Clock: live' : 'Clock: static',
                             color: const Color(0xFF6366F1),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-preview'),
                             label: 'Ref: $previewText',
                             color: const Color(0xFFF59E0B),
@@ -346,31 +347,3 @@ final class _DateTextShowcaseScreenState extends State<DateTextShowcaseScreen> {
   }
 }
 
-final class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({
-    super.key,
-    required this.label,
-    required this.color,
-  });
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(46),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withAlpha(110)),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-      ),
-    );
-  }
-}

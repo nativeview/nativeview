@@ -3,29 +3,35 @@
 /// [NvDateTextTablePainter] inside a Flutter [LeafRenderObjectWidget].
 library;
 
-import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 import 'package:nativeview_flutter/web.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'state.dart';
 
 int _rgba(int r, int g, int b, [int a = 0xFF]) =>
     (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
 
+const _dateTextShape =
+    TableShape(DateTextTable.key, DateTextTable.words, !DateTextTable.dense, DateTextTable.defaults);
+
 /// Constructed scene frame for one rendered `nv.date_text` showcase frame.
-final class DateTextSceneFrame {
+final class DateTextSceneFrame implements SceneStageFrame {
   const DateTextSceneFrame({
     required this.tree,
     required this.textRect,
   });
 
+  @override
   final NvSceneTree tree;
   final Rect textRect;
+
+  @override
+  NvSceneResources? get resources => null;
 }
 
 /// Builds a live [NvSceneTree] carrying `nv.date_text` ([DateTextTable]) and ancestor
@@ -40,7 +46,6 @@ DateTextSceneFrame buildDateTextSceneFrame(
   int? textColorRgba,
   int textAlign = NvTextAlign.center,
 }) {
-  const schema = Key64(0x1234, 0x5678);
   final width = math.max(
     1.0,
     (stageSize.width.isFinite && stageSize.width > 0)
@@ -63,157 +68,34 @@ DateTextSceneFrame buildDateTextSceneFrame(
     math.max(1.0, height - padY * 2.0),
   );
 
-  // Nodes: 0 = null sentinel, 1 = root (Visual + Typography), 2 = DateText node.
-  const cap = 3;
-  final rows = Uint32List(cap * nodeRowWords);
-  final rects = Float32List(cap * layoutRectFloats);
-
-  // Slot 0 = Visual, Slot 1 = Typography, Slot 2 = DateText.
-  rows[1 * nodeRowWords + 0] = (1 << 0) | (1 << 1);
-  rows[1 * nodeRowWords + 4] = 0;
-  rows[1 * nodeRowWords + 5] = 0;
-  rows[1 * nodeRowWords + 6] = 1;
-  rows[1 * nodeRowWords + 7] = ((primarySlotNone & 0xFF) << 8) | (1 << 24);
-  rects.setAll(1 * layoutRectFloats, <double>[0.0, 0.0, width, height]);
-
-  // DateText node (index 2), parent 1, DateText primary slot 2.
-  rows[2 * nodeRowWords + 0] = 1 << 2;
-  rows[2 * nodeRowWords + 4] = 1;
-  rows[2 * nodeRowWords + 5] = 1;
-  rows[2 * nodeRowWords + 6] = 0;
-  rows[2 * nodeRowWords + 7] = ((2 & 0xFF) << 8) | (1 << 24);
-  rects.setAll(
-    2 * layoutRectFloats,
-    <double>[textRect.left, textRect.top, textRect.width, textRect.height],
-  );
-
   final resolved = config.resolveFor(modeOverride);
-  final textBytes = <int>[];
-  (int, int) intern(String text) {
-    if (text.isEmpty) {
-      return (0, 0);
-    }
-    final off = textBytes.length;
-    final encoded = utf8.encode(text);
-    textBytes.addAll(encoded);
-    return (off, encoded.length);
-  }
+  final b = SceneBuilder();
+  final root = b.node(Rect.fromLTWH(0, 0, width, height));
+  b
+    ..bits(visualShape, root, VisualTable.background, _rgba(15, 23, 42))
+    ..f32(visualShape, root, VisualTable.borderRadius, cornerRadius)
+    // Inherited typography the `nv.date_text` node resolves from its parent.
+    ..bits(typographyShape, root, TypographyTable.color, textColorRgba ?? dateTextStageTextColorRgba)
+    ..f32(typographyShape, root, TypographyTable.fontSize, fontSize)
+    ..bits(typographyShape, root, TypographyTable.fontWeight, 700)
+    ..bits(typographyShape, root, TypographyTable.textAlign, textAlign)
+    ..explicit(typographyShape, root, <FieldSpec>[
+      TypographyTable.color,
+      TypographyTable.fontSize,
+      TypographyTable.fontWeight,
+      TypographyTable.textAlign,
+    ]);
 
-  final fallbackSpan = intern(resolved.fallback);
-
-  final rootVisual = Uint32List.fromList(VisualTable.defaults);
-  _writeBits(rootVisual, VisualTable.background, _rgba(15, 23, 42));
-  _writeF32(rootVisual, VisualTable.borderRadius, cornerRadius);
-
-  final visualTable = !VisualTable.dense
-      ? TableReader.sparse(
-          key: VisualTable.key,
-          slot: 0,
-          words: VisualTable.words,
-          rows: ByteData.sublistView(rootVisual),
-          owners: const <int>[1],
-        )
-      : TableReader(
-          key: VisualTable.key,
-          slot: 0,
-          words: VisualTable.words,
-          rowCount: cap,
-          rows: ByteData.sublistView(
-            Uint32List.fromList(<int>[...VisualTable.defaults, ...rootVisual, ...VisualTable.defaults]),
-          ),
-        );
-
-  final rootTypo = Uint32List.fromList(TypographyTable.defaults);
-  _writeBits(rootTypo, TypographyTable.color, textColorRgba ?? dateTextStageTextColorRgba);
-  _writeF32(rootTypo, TypographyTable.fontSize, fontSize);
-  _writeBits(rootTypo, TypographyTable.fontWeight, 700);
-  _writeBits(rootTypo, TypographyTable.textAlign, textAlign);
-  rootTypo[0] = ((1 << TypographyTable.color.explicitBit) |
-          (1 << TypographyTable.fontSize.explicitBit) |
-          (1 << TypographyTable.fontWeight.explicitBit) |
-          (1 << TypographyTable.textAlign.explicitBit)) &
-      0xFFFFFFFF;
-
-  final typoTable = !TypographyTable.dense
-      ? TableReader.sparse(
-          key: TypographyTable.key,
-          slot: 1,
-          words: TypographyTable.words,
-          rows: ByteData.sublistView(rootTypo),
-          owners: const <int>[1],
-        )
-      : TableReader(
-          key: TypographyTable.key,
-          slot: 1,
-          words: TypographyTable.words,
-          rowCount: cap,
-          rows: ByteData.sublistView(
-            Uint32List.fromList(<int>[...TypographyTable.defaults, ...rootTypo, ...TypographyTable.defaults]),
-          ),
-        );
-
-  final dateTextRow = Uint32List.fromList(DateTextTable.defaults);
-  _writeI64(dateTextRow, DateTextTable.startEpochS, resolved.startEpochS);
-  _writeI64(dateTextRow, DateTextTable.targetEpochS, resolved.targetEpochS);
-  _writeBits(dateTextRow, DateTextTable.mode, resolved.mode.wireValue);
-  _writeStr(dateTextRow, DateTextTable.fallback, fallbackSpan.$1, fallbackSpan.$2);
-
-  final dateTextTable = TableReader.sparse(
-    key: DateTextTable.key,
-    slot: 2,
-    words: DateTextTable.words,
-    rows: ByteData.sublistView(dateTextRow),
-    owners: const <int>[2],
-  );
-
-  final tree = NvSceneTree(
-    SceneReader(
-      expectedSchema: schema,
-      schemaHash: schema,
-      frameId: Key64(frameId, 0),
-      sceneEpoch: 1,
-      dirtyResources: Uint32List(0),
-      nodeCapacity: cap,
-      rows: rows,
-      rects: rects,
-      textSlab: Uint8List.fromList(textBytes),
-      childrenSlab: Uint32List.fromList(const <int>[2]),
-      dirtyIndices: Uint32List(0),
-      removedIds: Uint32List(0),
-      tables: <TableReader>[visualTable, typoTable, dateTextTable],
-      scrollOffsets: Uint32List(0),
-      facts: sceneFactEntries(
-        topLayerStates: Uint8List(cap),
-        boxKinds: Uint8List(cap),
-        layoutDirection: Uint8List(cap),
-        closeTarget: 0,
-        topmostModal: 0,
-      ),
-    ),
-  );
+  final dateText = b.node(textRect, parent: root);
+  b
+    ..primary(_dateTextShape, dateText)
+    ..i64(_dateTextShape, dateText, DateTextTable.startEpochS, resolved.startEpochS)
+    ..i64(_dateTextShape, dateText, DateTextTable.targetEpochS, resolved.targetEpochS)
+    ..bits(_dateTextShape, dateText, DateTextTable.mode, resolved.mode.wireValue)
+    ..str(_dateTextShape, dateText, DateTextTable.fallback, resolved.fallback);
+  final tree = b.tree(frameId: Key64(frameId, 0), sceneEpoch: 1);
 
   return DateTextSceneFrame(tree: tree, textRect: textRect);
-}
-
-void _writeBits(Uint32List row, FieldSpec f, int value) {
-  final mask = f.bits >= 32 ? 0xFFFFFFFF : ((1 << f.bits) - 1) << f.shift;
-  row[f.word] = (row[f.word] & ~mask & 0xFFFFFFFF) | ((value << f.shift) & mask);
-}
-
-void _writeF32(Uint32List row, FieldSpec f, double value) {
-  final bits = (ByteData(4)..setFloat32(0, value, Endian.little)).getUint32(0, Endian.little);
-  _writeBits(row, f, bits);
-}
-
-void _writeI64(Uint32List row, FieldSpec f, int value) {
-  final bits = Key64.fromInt(value);
-  row[f.word] = bits.lo;
-  row[f.word + 1] = bits.hi;
-}
-
-void _writeStr(Uint32List row, FieldSpec f, int off, int len) {
-  row[f.word] = off;
-  row[f.word + 1] = len;
 }
 
 /// Live web-safe Flutter stage widget painting `nv.date_text` scenes via [NvScenePainter] +
@@ -242,6 +124,7 @@ final class NvDateTextSceneStage extends LeafRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderDateTextSceneStage(
+        _RenderDateTextSceneStage._createTablePainter(fixedNowEpochS),
         config: config,
         fixedNowEpochS: fixedNowEpochS,
         modeOverride: modeOverride,
@@ -271,8 +154,9 @@ final class NvDateTextSceneStage extends LeafRenderObjectWidget {
   }
 }
 
-final class _RenderDateTextSceneStage extends RenderBox {
-  _RenderDateTextSceneStage({
+final class _RenderDateTextSceneStage extends SceneStageBox<DateTextShowcaseConfig, DateTextSceneFrame> {
+  _RenderDateTextSceneStage(
+    this._tablePainter, {
     required DateTextShowcaseConfig config,
     required int? fixedNowEpochS,
     required DateTextModeOption? modeOverride,
@@ -281,40 +165,25 @@ final class _RenderDateTextSceneStage extends RenderBox {
     required int textAlign,
     required double cornerRadius,
     required this.onFrameBuilt,
-  })  : _config = config,
-        _fixedNowEpochS = fixedNowEpochS,
+  })  : _fixedNowEpochS = fixedNowEpochS,
         _modeOverride = modeOverride,
         _fontSize = fontSize,
         _textColorRgba = textColorRgba,
         _textAlign = textAlign,
-        _cornerRadius = cornerRadius {
-    _tablePainter = _createTablePainter(fixedNowEpochS);
-    _painter = NvScenePainter(tablePainters: <NvTablePainter>[_tablePainter]);
-  }
+        _cornerRadius = cornerRadius,
+        super(config, NvScenePainter(tablePainters: <NvTablePainter>[_tablePainter]));
 
-  DateTextShowcaseConfig _config;
   int? _fixedNowEpochS;
   DateTextModeOption? _modeOverride;
   double _fontSize;
   int? _textColorRgba;
   int _textAlign;
   double _cornerRadius;
+  NvDateTextTablePainter _tablePainter;
   void Function(int generation)? onFrameBuilt;
 
-  int _generation = 0;
-  int _lastReportedGen = 0;
-  bool _disposed = false;
-
-  late NvDateTextTablePainter _tablePainter;
-  late NvScenePainter _painter;
-
-  DateTextSceneFrame? _cachedFrame;
-  Size? _cachedSize;
-
   static NvDateTextTablePainter _createTablePainter(int? fixedNowEpochS) =>
-      fixedNowEpochS != null
-          ? NvDateTextTablePainter.fixedNow(fixedNowEpochS)
-          : NvDateTextTablePainter();
+      fixedNowEpochS != null ? NvDateTextTablePainter.fixedNow(fixedNowEpochS) : NvDateTextTablePainter();
 
   void _bindRepaint(bool listen) {
     final repaint = _tablePainter.repaint;
@@ -349,94 +218,55 @@ final class _RenderDateTextSceneStage extends RenderBox {
     required int textAlign,
     required double cornerRadius,
   }) {
-    var dirty = false;
     if (_fixedNowEpochS != fixedNowEpochS) {
       if (attached) {
         _bindRepaint(false);
       }
-      _painter.dispose();
       _fixedNowEpochS = fixedNowEpochS;
       _tablePainter = _createTablePainter(fixedNowEpochS);
-      _painter = NvScenePainter(tablePainters: <NvTablePainter>[_tablePainter]);
+      scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[_tablePainter]);
       if (attached) {
         _bindRepaint(true);
       }
-      dirty = true;
     }
-    if (_config != config ||
-        _modeOverride != modeOverride ||
+    this.config = config;
+    if (_modeOverride != modeOverride ||
         _fontSize != fontSize ||
         _textColorRgba != textColorRgba ||
         _textAlign != textAlign ||
         _cornerRadius != cornerRadius) {
-      _config = config;
       _modeOverride = modeOverride;
       _fontSize = fontSize;
       _textColorRgba = textColorRgba;
       _textAlign = textAlign;
       _cornerRadius = cornerRadius;
-      _cachedFrame = null;
-      dirty = true;
-    }
-    if (dirty) {
-      markNeedsPaint();
+      invalidateFrame();
     }
   }
 
   @override
-  void performLayout() {
-    final nextSize = constraints.constrain(DateTextShowcaseConfig.defaultStageSize);
-    if (nextSize != _cachedSize) {
-      _cachedFrame = null;
-    }
-    size = nextSize;
-  }
-
-  DateTextSceneFrame _ensureFrame(Size stageSize) {
-    final existing = _cachedFrame;
-    if (existing != null && _cachedSize == stageSize) {
-      return existing;
-    }
-    _generation++;
-    final built = buildDateTextSceneFrame(
-      _config,
-      stageSize,
-      frameId: _generation,
-      cornerRadius: _cornerRadius,
-      modeOverride: _modeOverride,
-      fontSize: _fontSize,
-      textColorRgba: _textColorRgba,
-      textAlign: _textAlign,
-    );
-    _cachedFrame = built;
-    _cachedSize = stageSize;
-    return built;
-  }
+  Size get preferredSize => DateTextShowcaseConfig.defaultStageSize;
 
   @override
-  void paint(PaintingContext context, Offset offset) {
-    if (size.isEmpty) {
-      return;
-    }
-    final frame = _ensureFrame(size);
-    _painter.paint(context.canvas, frame.tree, offset);
-    if (onFrameBuilt != null && _lastReportedGen != _generation) {
-      _lastReportedGen = _generation;
-      final g = _generation;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_disposed || !attached) {
-          return;
-        }
-        onFrameBuilt?.call(g);
-      });
-    }
+  DateTextSceneFrame buildFrame(Size size, int generation) => buildDateTextSceneFrame(
+        config,
+        size,
+        frameId: generation,
+        cornerRadius: _cornerRadius,
+        modeOverride: _modeOverride,
+        fontSize: _fontSize,
+        textColorRgba: _textColorRgba,
+        textAlign: _textAlign,
+      );
+
+  @override
+  void didPaintNewFrame(DateTextSceneFrame frame) {
+    if (onFrameBuilt != null) afterFrame((g) => onFrameBuilt?.call(g));
   }
 
   @override
   void dispose() {
-    _disposed = true;
     _bindRepaint(false);
-    _painter.dispose();
     super.dispose();
   }
 }

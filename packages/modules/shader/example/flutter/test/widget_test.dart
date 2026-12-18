@@ -199,7 +199,7 @@ void main() {
     final scenePainter = NvScenePainter(
       tablePainters: <NvTablePainter>[shaderPainter],
     );
-    final resources = InMemoryShaderResources();
+    final resources = InMemorySceneResources();
     var frameId = 1;
 
     try {
@@ -213,7 +213,7 @@ void main() {
         final uniformBytes = config.encodeUniformBytes();
         final uniformsView = NvShaderUniformsView.tryDecode(uniformBytes);
         expect(uniformsView, isNotNull);
-        resources.setResource(
+        resources.setPayload(
           showcaseUniformsResourceId,
           ShaderTable.uniformsResourceKind,
           uniformBytes,
@@ -261,7 +261,7 @@ void main() {
         clipToBounds: false,
       );
       final sunsetBytes = sunset.encodeUniformBytes();
-      resources.setResource(
+      resources.setPayload(
         showcaseUniformsResourceId,
         ShaderTable.uniformsResourceKind,
         sunsetBytes,

@@ -18,6 +18,8 @@ dependencies:
     path: ../../../../backends/flutter
   nativeview_host:
     path: ../../../../core/host-dart
+  nativeview_showcase:
+    path: ../../../../tools/showcase-kit/flutter
 
 dev_dependencies:
   flutter_test:

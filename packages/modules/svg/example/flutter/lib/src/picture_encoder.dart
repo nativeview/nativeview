@@ -5,6 +5,7 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:nativeview_host/nativeview_host.dart' show f32ToBits;
 import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 
 import 'state.dart';
@@ -30,7 +31,6 @@ final class SvgPictureEncoder {
   }
 
   final List<int> _words = <int>[];
-  final ByteData _scratch = ByteData(4);
   int _opCount = 0;
   int _shapeCount = 0;
   bool _hasCurrentColor = false;
@@ -39,10 +39,7 @@ final class SvgPictureEncoder {
     _words.add(v & 0xFFFFFFFF);
   }
 
-  void _f32(double v) {
-    _scratch.setFloat32(0, v, Endian.little);
-    _words.add(_scratch.getUint32(0, Endian.little));
-  }
+  void _f32(double v) => _words.add(f32ToBits(v));
 
   void moveTo(double x, double y) {
     _u32(NvSvgPicture.opMoveTo);

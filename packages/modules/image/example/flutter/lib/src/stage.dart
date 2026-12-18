@@ -3,7 +3,6 @@
 /// [NvImageTablePainter] + [NvSceneImageCache] inside a Flutter [LeafRenderObjectWidget].
 library;
 
-import 'dart:convert' show utf8;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -39,6 +38,8 @@ final class InMemoryImageResources implements NvSceneResources {
   }
 }
 
+const _imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
+
 /// Constructed scene frame for one rendered `nv.image` showcase viewport.
 final class ImageSceneFrame {
   const ImageSceneFrame({
@@ -58,7 +59,6 @@ ImageSceneFrame buildImageSceneFrame(
   FitOption? fitOverride,
   double? cornerRadiusOverride,
 }) {
-  const schema = Key64(0x1234, 0x5678);
   final width = math.max(
     1.0,
     (stageSize.width.isFinite && stageSize.width > 0) ? stageSize.width : 180.0,
@@ -71,118 +71,24 @@ ImageSceneFrame buildImageSceneFrame(
   final radius = cornerRadiusOverride ?? config.cornerRadius;
   final fit = fitOverride ?? config.fit;
 
-  // Nodes: 0 = null sentinel, 1 = root backdrop, 2 = nv.image node.
-  const cap = 3;
-  final rows = Uint32List(cap * nodeRowWords);
-  final rects = Float32List(cap * layoutRectFloats);
-
-  // Slot 0 = Visual, Slot 1 = Image.
-  rows[1 * nodeRowWords + 0] = 1 << 0;
-  rows[1 * nodeRowWords + 4] = 0;
-  rows[1 * nodeRowWords + 5] = 0;
-  rows[1 * nodeRowWords + 6] = 1;
-  rows[1 * nodeRowWords + 7] = ((primarySlotNone & 0xFF) << 8) | (1 << 24);
-  rects.setAll(1 * layoutRectFloats, <double>[0.0, 0.0, width, height]);
-
-  rows[2 * nodeRowWords + 0] = (1 << 0) | (1 << 1);
-  rows[2 * nodeRowWords + 4] = 1;
-  rows[2 * nodeRowWords + 5] = 1;
-  rows[2 * nodeRowWords + 6] = 0;
-  rows[2 * nodeRowWords + 7] = ((1 & 0xFF) << 8) | (1 << 24);
-  rects.setAll(
-    2 * layoutRectFloats,
-    <double>[imageRect.left, imageRect.top, imageRect.width, imageRect.height],
-  );
-
-  final altBytes = utf8.encode(config.altText);
-
-  final rootVisual = Uint32List.fromList(VisualTable.defaults);
-  _writeBits(rootVisual, VisualTable.background, stageBackdropRgba);
-
-  final imgVisual = Uint32List.fromList(VisualTable.defaults);
-  _writeF32(imgVisual, VisualTable.borderRadius, radius);
-
-  final visualTable = !VisualTable.dense
-      ? TableReader.sparse(
-          key: VisualTable.key,
-          slot: 0,
-          words: VisualTable.words,
-          rows: ByteData.sublistView(
-            Uint32List.fromList(<int>[...rootVisual, ...imgVisual]),
-          ),
-          owners: const <int>[1, 2],
-        )
-      : TableReader(
-          key: VisualTable.key,
-          slot: 0,
-          words: VisualTable.words,
-          rowCount: cap,
-          rows: ByteData.sublistView(
-            Uint32List.fromList(<int>[...VisualTable.defaults, ...rootVisual, ...imgVisual]),
-          ),
-        );
-
-  final imageRow = Uint32List.fromList(ImageTable.defaults);
-  _writeBits(imageRow, ImageTable.src, InMemoryImageResources.resourceIdFor(config.preset));
-  _writeStr(imageRow, ImageTable.alt, 0, altBytes.length);
-  _writeBits(imageRow, ImageTable.fit, fit.value);
-  _writeBits(imageRow, ImageTable.sampling, config.sampling.value);
+  final b = SceneBuilder();
+  final root = b.node(Rect.fromLTWH(0, 0, width, height));
+  b.bits(visualShape, root, VisualTable.background, stageBackdropRgba);
+  final image = b.node(imageRect, parent: root);
+  b
+    ..f32(visualShape, image, VisualTable.borderRadius, radius)
+    ..primary(_imageShape, image)
+    ..bits(_imageShape, image, ImageTable.src, InMemoryImageResources.resourceIdFor(config.preset))
+    ..str(_imageShape, image, ImageTable.alt, config.altText)
+    ..bits(_imageShape, image, ImageTable.fit, fit.value)
+    ..bits(_imageShape, image, ImageTable.sampling, config.sampling.value);
   final tintRgba = config.tint.rgba;
   if (tintRgba != null) {
-    _writeBits(imageRow, ImageTable.tint, 1);
-    imageRow[ImageTable.tint.valWord] = tintRgba;
+    b.optBits(_imageShape, image, ImageTable.tint, tintRgba);
   }
-
-  final imageTable = TableReader.sparse(
-    key: ImageTable.key,
-    slot: 1,
-    words: ImageTable.words,
-    rows: ByteData.sublistView(imageRow),
-    owners: const <int>[2],
-  );
-
-  final tree = NvSceneTree(
-    SceneReader(
-      expectedSchema: schema,
-      schemaHash: schema,
-      frameId: Key64(frameId, 0),
-      sceneEpoch: 1,
-      dirtyResources: Uint32List(0),
-      nodeCapacity: cap,
-      rows: rows,
-      rects: rects,
-      textSlab: Uint8List.fromList(altBytes),
-      childrenSlab: Uint32List.fromList(const <int>[2]),
-      dirtyIndices: Uint32List(0),
-      removedIds: Uint32List(0),
-      tables: <TableReader>[visualTable, imageTable],
-      scrollOffsets: Uint32List(0),
-      facts: sceneFactEntries(
-        topLayerStates: Uint8List(cap),
-        boxKinds: Uint8List(cap),
-        layoutDirection: Uint8List(cap),
-        closeTarget: 0,
-        topmostModal: 0,
-      ),
-    ),
-  );
+  final tree = b.tree(frameId: Key64(frameId, 0), sceneEpoch: 1);
 
   return ImageSceneFrame(tree: tree, imageRect: imageRect);
-}
-
-void _writeBits(Uint32List row, FieldSpec f, int value) {
-  final mask = f.bits >= 32 ? 0xFFFFFFFF : ((1 << f.bits) - 1) << f.shift;
-  row[f.word] = (row[f.word] & ~mask & 0xFFFFFFFF) | ((value << f.shift) & mask);
-}
-
-void _writeF32(Uint32List row, FieldSpec f, double value) {
-  final bits = (ByteData(4)..setFloat32(0, value, Endian.little)).getUint32(0, Endian.little);
-  _writeBits(row, f, bits);
-}
-
-void _writeStr(Uint32List row, FieldSpec f, int off, int len) {
-  row[f.word] = off;
-  row[f.word + 1] = len;
 }
 
 /// Live web-safe Flutter stage widget painting `nv.image` scenes via [NvScenePainter] +

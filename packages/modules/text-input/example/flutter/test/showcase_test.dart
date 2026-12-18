@@ -10,15 +10,8 @@ import 'package:nativeview_text_input_showcase/src/controller.dart';
 import 'package:nativeview_text_input_showcase/src/state.dart';
 
 Future<Uint8List> _rasterizeTablePainter(TextInputShowcaseState state, int width, int height) async {
-  final resources = InMemorySpansResources();
-  var spansResId = 0;
-  if (state.enableSpans) {
-    final spans = buildShowcaseSpans(state.value);
-    if (spans.isNotEmpty) {
-      resources.setSpansBytes(encodeTextInputSpans(spans));
-      spansResId = kShowcaseSpansResId;
-    }
-  }
+  final resources = InMemorySceneResources();
+  final spansResId = publishShowcaseSpans(state, resources);
   final scene = buildTextInputScene(
     state,
     Size(width.toDouble(), height.toDouble()),

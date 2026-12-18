@@ -1,0 +1,24 @@
+name: nativeview_showcase
+description: >-
+  Shared scaffolding for the NativeView module Flutter showcase apps: status badges, the
+  cached scene stage render box, and caller-or-owned controller state.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter:
+    path: ../../../backends/flutter
+  nativeview_host:
+    path: ../../../core/host-dart
+
+dependency_overrides:
+  nativeview_flutter:
+    path: ../../../backends/flutter
+  nativeview_host:
+    path: ../../../core/host-dart

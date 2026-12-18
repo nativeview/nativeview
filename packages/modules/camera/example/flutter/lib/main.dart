@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'src/controller.dart';
 import 'src/screen.dart';
@@ -24,26 +25,13 @@ class CameraShowcaseApp extends StatefulWidget {
   State<CameraShowcaseApp> createState() => _CameraShowcaseAppState();
 }
 
-class _CameraShowcaseAppState extends State<CameraShowcaseApp> {
-  CameraShowcaseController? _ownedController;
-
-  CameraShowcaseController get _effectiveController =>
-      widget.controller ?? (_ownedController ??= CameraShowcaseController());
+class _CameraShowcaseAppState extends State<CameraShowcaseApp>
+    with OwnedControllerState<CameraShowcaseApp, CameraShowcaseController> {
+  @override
+  CameraShowcaseController? get widgetController => widget.controller;
 
   @override
-  void didUpdateWidget(covariant CameraShowcaseApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == null && widget.controller != null) {
-      _ownedController?.dispose();
-      _ownedController = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _ownedController?.dispose();
-    super.dispose();
-  }
+  CameraShowcaseController createController() => CameraShowcaseController();
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +41,7 @@ class _CameraShowcaseAppState extends State<CameraShowcaseApp> {
         colorSchemeSeed: const Color(0xFF0284C7),
         useMaterial3: true,
       ),
-      home: CameraShowcaseScreen(controller: _effectiveController),
+      home: CameraShowcaseScreen(controller: controller),
     );
   }
 }

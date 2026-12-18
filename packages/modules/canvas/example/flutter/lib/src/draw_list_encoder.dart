@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
+import 'package:nativeview_host/nativeview_host.dart' show f32ToBits;
 
 import 'state.dart';
 
@@ -17,17 +18,13 @@ final class DrawListEncoder {
   }
 
   final List<int> _words = <int>[];
-  final ByteData _scratch = ByteData(4);
   int _opCount = 0;
 
   void _u32(int v) {
     _words.add(v & 0xFFFFFFFF);
   }
 
-  void _f32(double v) {
-    _scratch.setFloat32(0, v, Endian.little);
-    _words.add(_scratch.getUint32(0, Endian.little));
-  }
+  void _f32(double v) => _words.add(f32ToBits(v));
 
   void clear(int rgba) {
     _u32(NvDrawOpcode.clear);

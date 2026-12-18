@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
+import 'package:nativeview_showcase/nativeview_showcase.dart';
 
 import 'stage.dart';
 import 'state.dart';
@@ -88,27 +89,27 @@ final class _ChartsShowcaseScreenState extends State<ChartsShowcaseScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-kind'),
                             label: _config.kind.label,
                             color: const Color(0xFF38BDF8),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-scale'),
                             label: _config.yScale.label,
                             color: const Color(0xFF10B981),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-palette'),
                             label: _config.palette.label,
                             color: const Color(0xFF6366F1),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-points'),
                             label: '${_metrics.pointCount} pts',
                             color: const Color(0xFFF59E0B),
                           ),
-                          _StatusBadge(
+                          StatusBadge(
                             key: const ValueKey<String>('badge-rev'),
                             label: 'rev #${_config.revision}',
                             color: const Color(0xFFA78BFA),
@@ -260,31 +261,3 @@ final class _ChartsShowcaseScreenState extends State<ChartsShowcaseScreen> {
   }
 }
 
-final class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({
-    super.key,
-    required this.label,
-    required this.color,
-  });
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(46),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withAlpha(110)),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-      ),
-    );
-  }
-}
