@@ -66,6 +66,17 @@ namespace nv::host::apple {
   return out;
 }
 
+/// The shared Gregorian calendar fixed to UTC (wire dates and times carry no time zone).
+[[nodiscard]] inline NSCalendar* _Nonnull utc_gregorian_calendar() {
+  static NSCalendar* cal = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+  });
+  return cal;
+}
+
 /// Runs `fn()` on the main thread and returns its result: inline when already there, otherwise
 /// through `dispatch_sync` on the main queue, rethrowing any exception `fn` raised on the caller.
 template <typename Fn>

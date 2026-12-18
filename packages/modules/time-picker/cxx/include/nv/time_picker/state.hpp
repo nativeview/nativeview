@@ -78,18 +78,11 @@ inline constexpr uint32_t kTimePayloadNone = std::numeric_limits<uint32_t>::max(
   return host::Rgba{static_cast<uint32_t>(NV_TIME_PICKER_TINT_RGBA[dark ? 1u : 0u])};
 }
 
-/// Resolves effective dark color scheme by walking `Visual::color_scheme` ancestors.
-[[nodiscard]] inline bool resolve_effective_is_dark(const host::SceneReader& scene, const host::SceneTables& tables,
-                                                    uint32_t node_index, bool default_dark = false) noexcept {
-  return host::resolve_effective_is_dark(scene, tables.visual, node_index, default_dark);
-}
-
 /// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `TimePickerMeasureHook`.
 [[nodiscard]] inline bool measure_time_picker_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
                                                    float default_w = policy_default_width_px(),
                                                    float default_h = policy_default_height_px(),
                                                    float min_w = policy_min_width_px()) noexcept {
-  if (host::leaf_has_visual_children(input)) return false;
   return host::leaf_measure_clamped_box(input, default_w, default_h, min_w, out_w, out_h);
 }
 

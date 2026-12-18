@@ -254,7 +254,7 @@ void test_geometry_and_scene_resolution() {
   StepperResolvedState s3;
   assert(resolve_stepper_state(*reader, tables, *tbl, 3u, s3));
   assert(s3.core_disabled && s3.effective_disabled());
-  assert(s3.style.is_dark && resolve_effective_is_dark(*reader, tables, 3u));
+  assert(s3.style.is_dark && nv::host::resolve_effective_is_dark(*reader, tables.visual, 3u));
   assert(s3.min == 1.0f && s3.max == 10.0f && s3.value == 10.0f && s3.step == 0.5f && s3.wraps);
   assert(s3.label == "Copies" && s3.tint.has_value() && s3.tint->packed == custom_tint.packed);
   assert(!s3.decrement_enabled() && !s3.increment_enabled());

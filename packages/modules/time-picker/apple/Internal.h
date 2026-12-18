@@ -2,6 +2,9 @@
 
 #import <Foundation/Foundation.h>
 
+#include <nv/host/platform/apple_objc.hpp>
+#include <nv/time_picker/state.hpp>
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -9,59 +12,6 @@
 #include <utility>
 
 namespace nv::time_picker::apple {
-
-inline constexpr int32_t kTimeNone = -1;
-inline constexpr int32_t kMaxTimeSeconds = 86399;
-inline constexpr uint32_t kDefaultStepSeconds = 60u;
-inline constexpr uint32_t kTimePayloadNone = std::numeric_limits<uint32_t>::max();
-
-struct WallTime {
-  uint8_t hour = 0u;
-  uint8_t minute = 0u;
-  uint8_t second = 0u;
-};
-
-[[nodiscard]] constexpr uint32_t normalize_step_seconds(uint32_t step_seconds) noexcept {
-  return step_seconds == 0u ? kDefaultStepSeconds : step_seconds;
-}
-
-[[nodiscard]] constexpr bool shows_seconds(uint32_t step_seconds) noexcept {
-  return (normalize_step_seconds(step_seconds) % 60u) != 0u;
-}
-
-[[nodiscard]] constexpr std::optional<int32_t> pack_time(uint8_t hour, uint8_t minute, uint8_t second) noexcept {
-  if (hour >= 24u || minute >= 60u || second >= 60u) return std::nullopt;
-  return static_cast<int32_t>(hour) * 3600 + static_cast<int32_t>(minute) * 60 + static_cast<int32_t>(second);
-}
-
-[[nodiscard]] constexpr std::optional<WallTime> unpack_time(int32_t secs) noexcept {
-  if (secs < 0 || secs > kMaxTimeSeconds) return std::nullopt;
-  return WallTime{
-      static_cast<uint8_t>(secs / 3600),
-      static_cast<uint8_t>((secs % 3600) / 60),
-      static_cast<uint8_t>(secs % 60),
-  };
-}
-
-[[nodiscard]] constexpr std::pair<int32_t, int32_t> normalize_time_bounds(int32_t min_v, int32_t max_v) noexcept {
-  const int32_t lo = unpack_time(min_v).has_value() ? min_v : kTimeNone;
-  const int32_t hi = unpack_time(max_v).has_value() ? max_v : kTimeNone;
-  if (lo != kTimeNone && hi != kTimeNone && lo > hi) return {hi, lo};
-  return {lo, hi};
-}
-
-[[nodiscard]] constexpr int32_t clamp_time(int32_t secs, int32_t min_v, int32_t max_v) noexcept {
-  if (!unpack_time(secs).has_value()) return kTimeNone;
-  const auto [lo, hi] = normalize_time_bounds(min_v, max_v);
-  int32_t out = secs;
-  if (lo != kTimeNone && out < lo) out = lo;
-  if (hi != kTimeNone && out > hi) out = hi;
-  return out;
-}
-
-[[nodiscard]] constexpr uint32_t encode_time_payload(int32_t secs) noexcept {
-  return unpack_time(secs).has_value() ? static_cast<uint32_t>(secs) : kTimePayloadNone;
-}
 
 /// Maps `step_seconds` to a valid UIKit `UIDatePicker.minuteInterval` in `1..=30` dividing `60`.
 /// Returns `1` whenever `shows_seconds(step_seconds)` is true so non-minute steps never make
@@ -83,16 +33,6 @@ struct WallTime {
   return static_cast<NSInteger>(best);
 }
 
-inline NSCalendar *_Nonnull utc_gregorian_calendar() {
-  static NSCalendar *cal = nil;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
-  });
-  return cal;
-}
-
 inline NSLocale *_Nonnull locale_for_clock(bool use_24h) {
   static NSLocale *loc24 = nil;
   static NSLocale *loc12 = nil;
@@ -107,7 +47,7 @@ inline NSLocale *_Nonnull locale_for_clock(bool use_24h) {
 inline NSDate *_Nullable nsdate_from_seconds(int32_t secs) {
   const auto wt = unpack_time(secs);
   if (!wt) return nil;
-  NSCalendar *cal = utc_gregorian_calendar();
+  NSCalendar *cal = nv::host::apple::utc_gregorian_calendar();
   NSDateComponents *dc = [[NSDateComponents alloc] init];
   dc.calendar = cal;
   dc.timeZone = cal.timeZone;
@@ -123,7 +63,7 @@ inline NSDate *_Nullable nsdate_from_seconds(int32_t secs) {
 
 inline int32_t seconds_from_nsdate(NSDate *_Nullable date) noexcept {
   if (date == nil) return kTimeNone;
-  NSCalendar *cal = utc_gregorian_calendar();
+  NSCalendar *cal = nv::host::apple::utc_gregorian_calendar();
   NSDateComponents *dc =
       [cal components:(NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond) fromDate:date];
   if (dc.hour < 0 || dc.hour >= 24 || dc.minute < 0 || dc.minute >= 60 || dc.second < 0 || dc.second >= 60) {

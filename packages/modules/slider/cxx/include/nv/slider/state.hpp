@@ -14,6 +14,7 @@
 #include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
+#include <nv/value_range.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -101,10 +102,7 @@ inline constexpr int kSliderIntRange = 10000;
 
 /// Normalizes `(min, max)` into a finite ordered pair `(lo, hi)` matching `nativeview_slider::normalize_slider_bounds`.
 [[nodiscard]] inline std::pair<float, float> normalize_slider_bounds(float min, float max) noexcept {
-  if (!std::isfinite(min) || !std::isfinite(max)) return {0.0f, 0.0f};
-  const float lo = std::min(min, max);
-  const float hi = std::max(min, max);
-  return {lo == 0.0f ? 0.0f : lo, hi == 0.0f ? 0.0f : hi};
+  return host::normalize_f32_bounds(min, max);
 }
 
 /// Clamps `value` into `[min, max]` and snaps to the `step` grid anchored at `min` (`max` is always reachable).

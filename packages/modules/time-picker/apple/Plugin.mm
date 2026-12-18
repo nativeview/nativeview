@@ -141,9 +141,9 @@ inline CGSize ios_compact_picker_fit_size(UIDatePicker *_Nonnull picker) {
     _host = host;
     _nodeId = nodeId;
     _interactive = YES;
-    _controlledSeconds = nv::time_picker::apple::kTimeNone;
-    _minSeconds = nv::time_picker::apple::kTimeNone;
-    _maxSeconds = nv::time_picker::apple::kTimeNone;
+    _controlledSeconds = nv::time_picker::kTimeNone;
+    _minSeconds = nv::time_picker::kTimeNone;
+    _maxSeconds = nv::time_picker::kTimeNone;
   }
   return self;
 }
@@ -157,7 +157,7 @@ inline CGSize ios_compact_picker_fit_size(UIDatePicker *_Nonnull picker) {
 
 - (void)_dispatchSeconds:(int32_t)secs {
   if (self.host == nil || self.nodeId == 0u || !self.interactive) return;
-  const uint32_t word = nv::time_picker::apple::encode_time_payload(secs);
+  const uint32_t word = nv::time_picker::encode_time_payload(secs);
   [self.host dispatchTableEvent:NV_TIME_PICKER_EVENT_CHANGE
                        forTable:NV_TABLE_TIME_PICKER_KEY
                          nodeId:self.nodeId
@@ -174,8 +174,8 @@ inline CGSize ios_compact_picker_fit_size(UIDatePicker *_Nonnull picker) {
   NSDatePicker *picker = [sender isKindOfClass:[NSDatePicker class]] ? (NSDatePicker *)sender : nil;
   if (picker == nil) return;
   const int32_t raw = nv::time_picker::apple::seconds_from_nsdate(picker.dateValue);
-  const int32_t clamped = nv::time_picker::apple::clamp_time(raw, strongSelf.minSeconds, strongSelf.maxSeconds);
-  if (strongSelf.interactive && clamped != nv::time_picker::apple::kTimeNone &&
+  const int32_t clamped = nv::time_picker::clamp_time(raw, strongSelf.minSeconds, strongSelf.maxSeconds);
+  if (strongSelf.interactive && clamped != nv::time_picker::kTimeNone &&
       clamped != strongSelf.controlledSeconds) {
     [strongSelf _dispatchSeconds:clamped];
   }
@@ -195,8 +195,8 @@ inline CGSize ios_compact_picker_fit_size(UIDatePicker *_Nonnull picker) {
   __strong NvAppleTimePickerTarget *strongSelf = self;
   if (strongSelf.syncing || sender == nil) return;
   const int32_t raw = nv::time_picker::apple::seconds_from_nsdate(sender.date);
-  const int32_t clamped = nv::time_picker::apple::clamp_time(raw, strongSelf.minSeconds, strongSelf.maxSeconds);
-  if (strongSelf.interactive && clamped != nv::time_picker::apple::kTimeNone &&
+  const int32_t clamped = nv::time_picker::clamp_time(raw, strongSelf.minSeconds, strongSelf.maxSeconds);
+  if (strongSelf.interactive && clamped != nv::time_picker::kTimeNone &&
       clamped != strongSelf.controlledSeconds) {
     [strongSelf _dispatchSeconds:clamped];
   }
@@ -317,7 +317,7 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
         probe.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
         probe.datePickerElements =
             with_secs ? NSDatePickerElementFlagHourMinuteSecond : NSDatePickerElementFlagHourMinute;
-        probe.calendar = utc_gregorian_calendar();
+        probe.calendar = nv::host::apple::utc_gregorian_calendar();
         probe.timeZone = probe.calendar.timeZone;
         probe.locale = locale_for_clock(use_24h);
         probe.dateValue = nsdate_from_seconds(45296);  // 12:34:56
@@ -352,7 +352,7 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
           UIDatePicker *probe = [[UIDatePicker alloc] initWithFrame:CGRectZero];
           probe.datePickerMode = UIDatePickerModeTime;
           if (@available(iOS 14.0, *)) probe.preferredDatePickerStyle = UIDatePickerStyleCompact;
-          probe.calendar = utc_gregorian_calendar();
+          probe.calendar = nv::host::apple::utc_gregorian_calendar();
           probe.timeZone = probe.calendar.timeZone;
           probe.locale = locale_for_clock(use_24h);
           probe.date = nsdate_from_seconds(45296);  // 12:34:56 (two-digit hour upper bound)
@@ -406,7 +406,7 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       return container;
     }
 
-    NSCalendar *utcCal = utc_gregorian_calendar();
+    NSCalendar *utcCal = nv::host::apple::utc_gregorian_calendar();
 #if TARGET_OS_OSX
     NvMacTimePicker *picker = [[NvMacTimePicker alloc] initWithFrame:NSZeroRect];
     picker.nvNodeId = ctx.node_id;

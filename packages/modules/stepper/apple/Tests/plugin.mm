@@ -15,7 +15,7 @@
 
 #import <nv/macos_shell/testing/harness.hpp>
 #import <nv/stepper/apple/plugin.h>
-#import "../Internal.h"
+#include <nv/stepper/state.hpp>
 
 #include <nv/stepper/nv_stepper_tables.generated.h>
 
@@ -65,7 +65,7 @@ RCTNvMacComponentView *make_stepper_view() {
 }
 
 void test_grid_aligned_step_math_regressions() {
-  using nv::stepper::apple::step_stepper_value;
+  using nv::stepper::step_stepper_value;
 
   // 0.0..=1.0, step=0.1, wraps=true: 10 steps up hits exact 1.0, next step wraps to 0.0.
   float v = 0.0f;

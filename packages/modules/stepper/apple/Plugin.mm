@@ -1,7 +1,6 @@
 #import <nv/stepper/apple/plugin.h>
 
 #if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
-#import "Internal.h"
 
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
@@ -11,6 +10,7 @@
 #include <nv/paint_helpers.hpp>
 #include <nv/stepper/nv_stepper_policy.generated.h>
 #include <nv/stepper/nv_stepper_tables.generated.h>
+#include <nv/stepper/state.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -144,7 +144,7 @@
 
 - (void)_dispatchEvent:(uint32_t)eventId value:(float)value {
   if (self.host == nil || self.nodeId == 0u || !self.interactive) return;
-  const uint32_t bits = nv::stepper::apple::encode_stepper_value(value);
+  const uint32_t bits = nv::stepper::encode_stepper_value(value);
   [self.host dispatchTableEvent:eventId
                        forTable:NV_TABLE_STEPPER_KEY
                          nodeId:self.nodeId
@@ -166,7 +166,7 @@
   strongSelf.syncing = NO;
   const int32_t delta = raw > 0.5 ? 1 : (raw < -0.5 ? -1 : 0);
   if (delta == 0) return;
-  const auto next = nv::stepper::apple::step_stepper_value(
+  const auto next = nv::stepper::step_stepper_value(
       strongSelf.controlledValue, strongSelf.minVal, strongSelf.maxVal, strongSelf.stepVal,
       strongSelf.wrapsVal ? true : false, delta);
   if (next.has_value()) {
@@ -185,7 +185,7 @@
   strongSelf.syncing = NO;
   const int32_t delta = raw > 0.5 ? 1 : (raw < -0.5 ? -1 : 0);
   if (delta == 0) return;
-  const auto next = nv::stepper::apple::step_stepper_value(
+  const auto next = nv::stepper::step_stepper_value(
       strongSelf.controlledValue, strongSelf.minVal, strongSelf.maxVal, strongSelf.stepVal,
       strongSelf.wrapsVal ? true : false, delta);
   if (next.has_value()) {

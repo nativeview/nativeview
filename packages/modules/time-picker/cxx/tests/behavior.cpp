@@ -261,7 +261,7 @@ void test_geometry_and_scene_resolution() {
   TimePickerResolvedState s3;
   assert(resolve_time_picker_state(*reader, tables, *tbl, 3u, s3));
   assert(s3.core_disabled && s3.effective_disabled());
-  assert(s3.style.is_dark && resolve_effective_is_dark(*reader, tables, 3u));
+  assert(s3.style.is_dark && nv::host::resolve_effective_is_dark(*reader, tables.visual, 3u));
   assert(s3.min == 32400 && s3.max == 61200 && s3.value == 32400 && s3.include_seconds() && s3.use_24h);
   char disp_buf[11]{};
   assert(s3.display_text(disp_buf).first == "09:00:00" && !s3.display_text(disp_buf).second);

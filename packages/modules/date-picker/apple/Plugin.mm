@@ -9,6 +9,7 @@
 #include <nv/date_picker/state.hpp>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/leaf_measure.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 #include <nv/paint_helpers.hpp>
 
 #include <algorithm>
@@ -23,20 +24,10 @@ namespace nv::date_picker::apple {
 
 namespace {
 
-NSCalendar *utc_gregorian_calendar() {
-  static NSCalendar *cal = nil;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
-  });
-  return cal;
-}
-
 NSDate *_Nullable nsdate_from_packed(int32_t packed, NSInteger hour, NSInteger minute, NSInteger second) {
   const auto civil = nv::date_picker::unpack_date(packed);
   if (!civil) return nil;
-  NSCalendar *cal = utc_gregorian_calendar();
+  NSCalendar *cal = nv::host::apple::utc_gregorian_calendar();
   NSDateComponents *dc = [[NSDateComponents alloc] init];
   dc.calendar = cal;
   dc.timeZone = cal.timeZone;
@@ -52,7 +43,7 @@ NSDate *_Nullable nsdate_from_packed(int32_t packed, NSInteger hour, NSInteger m
 
 int32_t packed_from_nsdate(NSDate *_Nullable date) noexcept {
   if (date == nil) return nv::date_picker::kDateNone;
-  NSCalendar *cal = utc_gregorian_calendar();
+  NSCalendar *cal = nv::host::apple::utc_gregorian_calendar();
   NSDateComponents *dc =
       [cal components:(NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay)
              fromDate:date];
@@ -387,7 +378,7 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
       return container;
     }
 
-    NSCalendar *utcCal = utc_gregorian_calendar();
+    NSCalendar *utcCal = nv::host::apple::utc_gregorian_calendar();
 #if TARGET_OS_OSX
     NvMacDatePicker *picker = [[NvMacDatePicker alloc] initWithFrame:NSZeroRect];
     picker.nvNodeId = ctx.node_id;
