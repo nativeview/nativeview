@@ -9,11 +9,10 @@ use nativeview_primitives::{
     PointerSample, PresentationCaps, PresentationMode, PresentationPolicy, Rect, RovingFocus,
     TypeaheadBuffer,
 };
-use nativeview_test_support::{measure_allocs, CountingAlloc};
+use nativeview_test_support::measure_allocs;
 use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text};
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn presentation_policy_resolve_is_zero_alloc() {

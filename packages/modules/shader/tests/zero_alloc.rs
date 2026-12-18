@@ -7,10 +7,9 @@ use nativeview_shader::{
     UniformNameHash, eval_preset_rgba, pack_preset_wgsl_uniforms, render_preset_rgba_buffer,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
-use nativeview_test_support::{CountingAlloc, measure_allocs};
+use nativeview_test_support::measure_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn uniform_view_iteration_and_lookup_zero_alloc() {

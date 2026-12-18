@@ -12,10 +12,9 @@ use nativeview_share::{
     box_share_host_ops, validate_share_payload, validate_share_url, DirectShareClient, MemoryShare,
     ShareBackend, SharePayload, ShareService,
 };
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn validation_and_can_share_hot_paths_are_zero_alloc() {

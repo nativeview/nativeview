@@ -14,10 +14,9 @@ use nativeview_splash::{
     MemorySplash, SplashBackend, SplashExit, SplashExitKind, SplashMetrics, SplashService,
     SplashState,
 };
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn validation_state_and_metrics_hot_paths_are_zero_alloc() {

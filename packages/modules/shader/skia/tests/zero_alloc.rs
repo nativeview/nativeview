@@ -11,10 +11,9 @@ use nativeview_shader::{
 use nativeview_shader_skia::{MAX_PACKED_UNIFORM_BYTES, ShaderEffectCache, ShaderSkiaSystem};
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, ValidatedWords};
 use nativeview_tables::tables::{CornerCurve, Visual};
-use nativeview_test_support::{CountingAlloc, measure_allocs};
+use nativeview_test_support::measure_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn skia_cache_hit_and_uniform_pack_zero_alloc() {

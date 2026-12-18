@@ -4,10 +4,9 @@ use nativeview_abi::ColorRgba;
 use nativeview_shader::ShaderUniforms;
 use nativeview_shader_compiler::{CompileOptions, TargetMask, compile_wgsl};
 use nativeview_store::{FlatResource, ValidatedWords};
-use nativeview_test_support::{CountingAlloc, measure_allocs};
+use nativeview_test_support::measure_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn pack_std140_zero_alloc() {
