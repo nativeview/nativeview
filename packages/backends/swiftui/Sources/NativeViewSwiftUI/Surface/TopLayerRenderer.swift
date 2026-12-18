@@ -62,6 +62,27 @@ extension NvSceneRenderer {
         )
     }
 
+    /// Paints the subtree rooted at `id` at its surface position (used by iOS 18+ zoom destinations).
+    public static func drawSubtree(
+        _ id: NodeId,
+        store: NvSceneStore,
+        into context: inout GraphicsContext,
+        skipOverlayIds: Set<NodeId> = [],
+        skipTextIds: Set<NodeId> = [],
+        displayScale: CGFloat = 1,
+        asyncAllowed: Bool = false
+    ) {
+        let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
+        _ = store.withTables { tables in
+            guard let idx = tables.scene.index(of: id) else { return }
+            drawNode(
+                tables, idx, store: store, inheritedVisible: true,
+                skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                displayScale: scale, asyncAllowed: asyncAllowed, into: &context
+            )
+        }
+    }
+
     /// The item's `backdrop_color` (straight alpha) as a SwiftUI color.
     static func scrimColor(_ c: ScrimColor) -> Color {
         Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)

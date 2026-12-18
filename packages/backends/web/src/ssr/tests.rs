@@ -202,7 +202,7 @@ fn ssg_and_streaming_document_options_share_favicon_helper_and_escaping() {
 #[test]
 fn ssr_emits_css_safe_document_unique_view_transition_names_and_skips_hidden() {
     use nativeview_tables::tables::{
-        Display, Layout, SharedTransition, SharedTransitionMode, SharedTransitionRole,
+        Display, Layout, SharedTransition, HeroTransitionMode, SharedTransitionRole,
     };
     let mut store = NodeStore::new();
     let mut changes = nativeview_store::ChangeSet::default();
@@ -224,7 +224,7 @@ fn ssr_emits_css_safe_document_unique_view_transition_names_and_skips_hidden() {
         tx.edit::<SharedTransition>(unsafe_tag).tag("photo/42 Hero!");
         tx.edit::<SharedTransition>(opt_out)
             .tag("no-vt")
-            .mode(SharedTransitionMode::CrossPlatform);
+            .mode(HeroTransitionMode::CrossPlatform);
         tx.edit::<SharedTransition>(zoom_dest)
             .tag("dest-only")
             .role(SharedTransitionRole::ZoomDestination);

@@ -57,7 +57,7 @@ pub use scroll::{
     compute_fading_edge_extents, fading_edge_mask_stops,
 };
 pub use shared_transition::{
-    SharedTransition, SharedTransitionMode, SharedTransitionMut, SharedTransitionRef,
+    HeroTransitionMode, SharedTransition, SharedTransitionMut, SharedTransitionRef,
     SharedTransitionRole, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
     derive_view_transition_name,
 };

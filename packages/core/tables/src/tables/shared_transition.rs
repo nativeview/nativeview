@@ -11,7 +11,7 @@ use nativeview_store::{NvTable, Str, WordEnum};
 /// Shared-element transition presentation mode (`nv.shared_transition.mode`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
-pub enum SharedTransitionMode {
+pub enum HeroTransitionMode {
     /// Use platform-native shared-element / zoom transitions when supported by the host
     /// (Web CSS View Transitions, iOS 18+ UIKit/SwiftUI zoom, Android Views/Compose shared-element
     /// + predictive back), falling back automatically to the cross-platform spring solver elsewhere.
@@ -47,7 +47,7 @@ pub struct SharedTransition {
     pub tag: Str,
     /// Native-by-default vs cross-platform opt-out transition presentation mode.
     #[effect(paint)]
-    pub mode: SharedTransitionMode,
+    pub mode: HeroTransitionMode,
     /// Whether this node is an individual shared element or a zoom-presented destination container.
     #[effect(paint)]
     pub role: SharedTransitionRole,

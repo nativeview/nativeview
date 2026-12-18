@@ -114,6 +114,7 @@ struct NvAppleAdapter {
   nv::apple::PreallocPoolHost prealloc;
   nv::apple::CompositorAnimApplier animations;
   nv::apple::ScrollCullPlanner cull;
+  nv::apple::ZoomTransitionHost *zoom = nullptr;
   uint32_t focused_node_id = 0u;
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
@@ -553,7 +554,9 @@ struct NvAppleAdapter {
     NvPlatformView *container = parent != nullptr ? container_of(*parent) : (top_layer.content ?: [views nvHostRootView]);
     std::vector<const AppleView *> sorted;
     sorted.reserve(kids.size());
-    for (const AppleView *k : kids) if (k != nullptr && !k->culled && k->view != nil) sorted.push_back(k);
+    for (const AppleView *k : kids) {
+      if (k != nullptr && !k->culled && k->view != nil && (zoom == nullptr || !zoom->is_presenting(k->node_id))) sorted.push_back(k);
+    }
     std::stable_sort(sorted.begin(), sorted.end(), [](const AppleView *a, const AppleView *b) { return a->z_index < b->z_index; });
     keep.clear();
     for (const AppleView *k : sorted) keep.insert((__bridge const void *)k->view);
@@ -593,7 +596,8 @@ struct NvAppleAdapter {
   }
 
   void place(AppleView &h, const NodeGeometry &g) {
-    const CGRect local = cg_rect(g.local);
+    CGRect local = cg_rect(g.local);
+    if (zoom != nullptr && zoom->is_presenting(h.node_id)) local.origin = CGPointZero;
     const bool moved = nv::apple::set_view_frame(h.view, local);
     nv::apple::set_view_transform(h.view, g.transform);
     if (moved) {

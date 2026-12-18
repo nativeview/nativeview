@@ -162,7 +162,7 @@ pub use tables::{
     Alignment, ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
-    OverscrollBehavior, SharedTransition, SharedTransitionMode, SharedTransitionRole,
+    HeroTransitionMode, OverscrollBehavior, SharedTransition, SharedTransitionRole,
     ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX, derive_view_transition_name,
     HitOutset, PointerCaptureMode, PointerEvents, Side, TextAlign, TouchAction, UserSelect,
     compute_fading_edge_extents, fading_edge_mask_stops, is_translucent_opacity,

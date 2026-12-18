@@ -75,6 +75,28 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 #endif
       [_reconciler setNativePopoverCallbacks:std::move(cb)];
     }
+    {
+      nv::apple::ZoomTransitionCallbacks zcb;
+      zcb.resolve_view = [weakSelf](uint32_t nodeId) -> NvPlatformView * {
+        NvAppleComponentHost *h = weakSelf;
+        return h != nil ? [h->_reconciler nativeViewForNodeId:nodeId] : nil;
+      };
+      zcb.on_os_dismiss = [weakSelf](uint32_t destNodeId) {
+        NvAppleComponentHost *h = weakSelf;
+        if (h != nil) [h _handleZoomTransitionOsDismissForNodeId:destNodeId];
+      };
+#if !TARGET_OS_OSX
+      zcb.make_press_recognizer = [weakSelf](float ox, float oy) -> UIGestureRecognizer * {
+        NvAppleComponentHost *h = weakSelf;
+        return h != nil ? [h _makeTopLayerPressRecognizerWithOffset:CGPointMake(ox, oy)] : nil;
+      };
+      zcb.update_press_recognizer_offset = [weakSelf](UIGestureRecognizer *rec, float ox, float oy) {
+        NvAppleComponentHost *h = weakSelf;
+        if (h != nil) [h _updateTopLayerPressRecognizer:rec offset:CGPointMake(ox, oy)];
+      };
+#endif
+      [_reconciler setZoomTransitionCallbacks:std::move(zcb)];
+    }
     (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                           &nv::apple::native_paragraph_hit_test, nullptr);
     (void)_session.set_compositor_anim_caps(NV_COMP_ANIM_CAP_ALL);
@@ -472,6 +494,11 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 #endif
   std::vector<uint64_t> keys = [_reconciler registeredTableKeys];
   keys.push_back(NV_HOST_CAP_NATIVE_OVERLAY);
+#if !TARGET_OS_OSX && !TARGET_OS_TV
+  if (@available(iOS 18.0, *)) {
+    keys.push_back(NV_HOST_CAP_NATIVE_ZOOM_TRANSITION);
+  }
+#endif
   (void)nv::host::push_host_environment(_session, toolkit, keys);
 }
 

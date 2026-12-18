@@ -1,9 +1,10 @@
 //! Permanent `[INV:core-tables-minimal-box-set]` mechanical lock (Slice M6-4b).
 //!
 //! Locks `nativeview_tables::tables::CORE_TABLE_DESCS` and all production `#[derive(NvTable)]` /
-//! `#[nv_table(name = ...)]` items under `packages/core/` to the exact 14 universal per-node core
-//! box, style, typography, interaction, drag-drop, accessibility, scroll, and overlay tables. Any
-//! optional capability or component table must live in its own crate under `packages/modules/*`.
+//! `#[nv_table(name = ...)]` items under `packages/core/` to the exact 15 universal per-node core
+//! box, style, typography, interaction, drag-drop, accessibility, scroll, overlay, and
+//! shared-transition tables. Any optional capability or component table must live in its own crate
+//! under `packages/modules/*`.
 
 use std::collections::BTreeSet;
 
@@ -20,7 +21,7 @@ pub const INTERACTION_LOCKED_WORDS: usize = 5;
 /// Locked byte size for `nativeview_tables::interaction::InteractionState` (`u32`).
 pub const INTERACTION_STATE_LOCKED_BYTES: usize = 4;
 
-/// Exact locked set of 14 universal core table names in `nativeview_tables::tables::CORE_TABLE_DESCS`.
+/// Exact locked set of 15 universal core table names in `nativeview_tables::tables::CORE_TABLE_DESCS`.
 pub const CORE_BOX_TABLE_NAMES: &[&str] = &[
     "nv.layout",
     "nv.grid",
@@ -36,6 +37,7 @@ pub const CORE_BOX_TABLE_NAMES: &[&str] = &[
     "nv.debug_id",
     "nv.scroll",
     "nv.overlay",
+    "nv.shared_transition",
 ];
 
 /// One production `#[derive(NvTable)]` / `#[nv_table(...)]` item discovered in a Rust AST.
@@ -377,8 +379,8 @@ mod tests {
     }
 
     #[test]
-    fn live_core_table_descs_matches_exact_14_universal_tables() {
-        assert_eq!(CORE_BOX_TABLE_NAMES.len(), 14);
+    fn live_core_table_descs_matches_exact_15_universal_tables() {
+        assert_eq!(CORE_BOX_TABLE_NAMES.len(), 15);
         let live: Vec<&str> = nativeview_tables::tables::CORE_TABLE_DESCS
             .iter()
             .map(|d| d.name)
@@ -386,7 +388,7 @@ mod tests {
         let violations = validate_core_table_names(&live);
         assert!(
             violations.is_empty(),
-            "live CORE_TABLE_DESCS drifted from exact 14 universal tables: {violations:#?}"
+            "live CORE_TABLE_DESCS drifted from exact 15 universal tables: {violations:#?}"
         );
     }
 

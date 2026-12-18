@@ -11,7 +11,7 @@ use nativeview_reactive::{
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    SharedTransition, SharedTransitionMode, SharedTransitionRole,
+    SharedTransition, HeroTransitionMode, SharedTransitionRole,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
@@ -77,13 +77,13 @@ impl ZoomSlotContext {
 /// Static modifier attaching a `SharedTransition` row on mount.
 pub(crate) struct StaticSharedTransition {
     pub(crate) tag: HeroTag,
-    pub(crate) mode: SharedTransitionMode,
+    pub(crate) mode: HeroTransitionMode,
     pub(crate) role: SharedTransitionRole,
 }
 
 impl Modifier for StaticSharedTransition {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        if self.mode == SharedTransitionMode::Native && !self.tag.is_empty() {
+        if self.mode == HeroTransitionMode::Native && !self.tag.is_empty() {
             cx.tx
                 .edit::<SharedTransition>(node)
                 .tag(self.tag.as_ref())
@@ -98,12 +98,12 @@ pub(crate) struct ReactiveSharedTransition<F>(pub(crate) F);
 
 impl<F> Modifier for ReactiveSharedTransition<F>
 where
-    F: Fn() -> Option<(HeroTag, SharedTransitionMode, SharedTransitionRole)> + 'static,
+    F: Fn() -> Option<(HeroTag, HeroTransitionMode, SharedTransitionRole)> + 'static,
 {
     fn apply(self, _cx: &mut MountCx<'_>, node: NodeId) {
         let scope = current_scope_id();
         let compute = self.0;
-        let mut prev: Option<(HeroTag, SharedTransitionMode, SharedTransitionRole)> = None;
+        let mut prev: Option<(HeroTag, HeroTransitionMode, SharedTransitionRole)> = None;
         create_effect_with_payload_in_scope(scope, move |payload| {
             let next = compute();
             if next == prev {
@@ -140,7 +140,7 @@ where
 /// opted out via [`Hero::cross_platform`]).
 pub struct Hero {
     tag: HeroTag,
-    mode: SharedTransitionMode,
+    mode: HeroTransitionMode,
     role: SharedTransitionRole,
     spring: Option<SpringSpec>,
     border_radius: Option<f32>,
@@ -152,11 +152,11 @@ pub struct Hero {
 impl Hero {
     /// Wraps `child` as a shared element identified by `tag`.
     ///
-    /// Uses [`SharedTransitionMode::Native`] by default on all platforms.
+    /// Uses [`HeroTransitionMode::Native`] by default on all platforms.
     pub fn new<V: View + 'static>(tag: impl Into<HeroTag>, child: V) -> Self {
         Self {
             tag: tag.into(),
-            mode: SharedTransitionMode::Native,
+            mode: HeroTransitionMode::Native,
             role: SharedTransitionRole::Element,
             spring: None,
             border_radius: None,
@@ -172,7 +172,7 @@ impl Hero {
     pub fn zoom_destination<V: View + 'static>(tag: impl Into<HeroTag>, child: V) -> Self {
         Self {
             tag: tag.into(),
-            mode: SharedTransitionMode::Native,
+            mode: HeroTransitionMode::Native,
             role: SharedTransitionRole::ZoomDestination,
             spring: None,
             border_radius: None,
@@ -182,10 +182,10 @@ impl Hero {
         }
     }
 
-    /// Configures whether this hero uses platform-native transitions ([`SharedTransitionMode::Native`],
-    /// default) or forces the engine's cross-platform spring flight ([`SharedTransitionMode::CrossPlatform`]).
+    /// Configures whether this hero uses platform-native transitions ([`HeroTransitionMode::Native`],
+    /// default) or forces the engine's cross-platform spring flight ([`HeroTransitionMode::CrossPlatform`]).
     #[inline]
-    pub fn transition_mode(mut self, mode: SharedTransitionMode) -> Self {
+    pub fn transition_mode(mut self, mode: HeroTransitionMode) -> Self {
         self.mode = mode;
         self
     }
@@ -194,7 +194,7 @@ impl Hero {
     /// cross-platform spring [`crate::HeroStore`] flight everywhere.
     #[inline]
     pub fn cross_platform(mut self) -> Self {
-        self.mode = SharedTransitionMode::CrossPlatform;
+        self.mode = HeroTransitionMode::CrossPlatform;
         self
     }
 
@@ -262,7 +262,7 @@ impl View for Hero {
         let mount_rev = Signal::new_in_scope(scope, 0u64);
 
         let had_prior_source = registry.has_source_for(tag.as_ref());
-        let native_zoom_active = mode == SharedTransitionMode::Native && host_supports_native_zoom();
+        let native_zoom_active = mode == HeroTransitionMode::Native && host_supports_native_zoom();
         if native_zoom_active && role == SharedTransitionRole::Element && had_prior_source
             && let Some(slot_zoom) = try_use_context::<ZoomSlotContext>()
         {
@@ -283,7 +283,7 @@ impl View for Hero {
             let _ = mount_rev.get();
             // When the host owns native zoom presentation for this hero, skip competing
             // client-side FLIP transforms so the OS zoom transition animates cleanly.
-            let suppress_flip = mode == SharedTransitionMode::Native && host_supports_native_zoom();
+            let suppress_flip = mode == HeroTransitionMode::Native && host_supports_native_zoom();
             if !suppress_flip
                 && let Some((flip, animates_radius)) =
                     registry.sample_style_overlay_for_mount(style_tag.as_ref(), mount_id)
@@ -306,7 +306,7 @@ impl View for Hero {
 
         let st_tag = tag.clone();
         let shared_transition_mod = ReactiveSharedTransition(move || {
-            if mode == SharedTransitionMode::CrossPlatform {
+            if mode == HeroTransitionMode::CrossPlatform {
                 return None;
             }
             if role == SharedTransitionRole::ZoomDestination {

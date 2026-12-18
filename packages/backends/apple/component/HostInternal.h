@@ -191,6 +191,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
 /// Emits a non-bubbling `"close"` custom event to `nodeId` when an OS popover dismisses.
 - (void)_handleNativePopoverOsLightDismissForNodeId:(uint32_t)nodeId;
+/// Forwards the generated close-back key when an iOS 18+ zoom transition is interactively dismissed.
+- (void)_handleZoomTransitionOsDismissForNodeId:(uint32_t)nodeId;
 @end
 
 /// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.

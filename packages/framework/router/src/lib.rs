@@ -118,7 +118,7 @@ pub use gesture::{
 };
 pub use hero::{
     derive_view_transition_name, FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
-    SharedTransitionMode, SharedTransitionRole, SpringSpec,
+    HeroTransitionMode, SharedTransitionRole, SpringSpec,
 };
 pub use drain::{
     drain_notification_routes, drain_pending_urls, match_notification_event,
@@ -173,7 +173,7 @@ pub mod prelude {
     };
     pub use crate::hero::{
         derive_view_transition_name, FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
-        SharedTransitionMode, SharedTransitionRole, SpringSpec,
+        HeroTransitionMode, SharedTransitionRole, SpringSpec,
     };
     pub use crate::drain::{
         drain_notification_routes, drain_pending_urls, match_notification_event,

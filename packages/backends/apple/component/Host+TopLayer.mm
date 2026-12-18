@@ -220,6 +220,18 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   }
 }
 
+- (void)_handleZoomTransitionOsDismissForNodeId:(uint32_t)nodeId {
+  if (_tornDown || nodeId == 0u) return;
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
+      [host _handleZoomTransitionOsDismissForNodeId:nodeId];
+    }];
+    return;
+  }
+  static NSString *const goBack = nv::host::apple::nsstring_from_utf8_or_empty(nv::host::CLOSE_KEY_GO_BACK);
+  (void)[self forwardCloseKeyPress:goBack];
+}
+
 - (BOOL)forwardKey:(NSString *)key
               code:(nullable NSString *)code
            keyCode:(uint32_t)keyCode

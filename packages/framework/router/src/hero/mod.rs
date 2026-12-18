@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 pub use nativeview_physics::{FlipTransform, FlipFlight4D, HeroRect, SpringSpec};
 pub use nativeview_tables::tables::{
-    derive_view_transition_name, SharedTransitionMode, SharedTransitionRole,
+    derive_view_transition_name, HeroTransitionMode, SharedTransitionRole,
 };
 
 use entry::{

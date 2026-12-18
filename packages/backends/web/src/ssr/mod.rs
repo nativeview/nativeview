@@ -11,7 +11,7 @@ use core::fmt::Write as _;
 
 use nativeview_tables::document_head::DOCUMENT_HEAD_META;
 use nativeview_tables::tables::{
-    is_node_display_none, SharedTransition, SharedTransitionMode, SharedTransitionRole,
+    is_node_display_none, SharedTransition, HeroTransitionMode, SharedTransitionRole,
     TextContent, ViewTransitionNameScope,
 };
 use nativeview_store::{NodeId, NodeStore};
@@ -327,7 +327,7 @@ pub(crate) fn write_shared_transition_vt_css(
         return;
     }
     if let Some(st) = store.try_row::<SharedTransition>(id)
-        && st.mode() == SharedTransitionMode::Native
+        && st.mode() == HeroTransitionMode::Native
         && st.role() == SharedTransitionRole::Element
         && let Some(name) = vt_names.allocate(st.tag())
     {

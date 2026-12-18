@@ -175,9 +175,12 @@ public final class NvSurfaceController: ObservableObject {
         pushHostEnvironment()
     }
 
-    /// Reports toolkit, realized tables and OS popover presenter (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`).
+    /// Reports toolkit, realized tables, OS popover presenter, and iOS 18+ zoom transition support
+    /// (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`).
     public func pushHostEnvironment() {
-        let presenter = NvNativePopoverSupport.isAvailable ? [Key64(nvHostCapNativeOverlay)] : []
+        var presenter: [Key64] = []
+        if NvNativePopoverSupport.isAvailable { presenter.append(Key64(nvHostCapNativeOverlay)) }
+        if NvZoomTransitionSupport.isAvailable { presenter.append(Key64(nvHostCapNativeZoomTransition)) }
         let payload = NvHostEnvironment.encode(toolkit: nvHostToolkitSwiftui, tableKeys: store.components.realizedTableKeys + presenter)
         pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowHostEnvironment, payload: Data(payload))
     }

@@ -68,13 +68,13 @@ public enum NvSceneRenderer {
     /// leaves, and inherited typography via `NvTypographyEngine`) directly from the borrowed tables.
     public static func draw(
         store: NvSceneStore, into context: inout GraphicsContext, skipOverlayIds: Set<NodeId> = [],
-        skipTextIds: Set<NodeId> = [], displayScale: CGFloat = 1, asyncAllowed: Bool = false
+        skipTextIds: Set<NodeId> = [], skipNodeIds: Set<NodeId> = [], displayScale: CGFloat = 1, asyncAllowed: Bool = false
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
             if let root = tables.scene.index(of: .root) {
                 drawNode(tables, root, store: store, inheritedVisible: true, skipOverlayIds: skipOverlayIds,
-                         skipTextIds: skipTextIds, displayScale: scale, asyncAllowed: asyncAllowed, into: &context)
+                         skipTextIds: skipTextIds, skipNodeIds: skipNodeIds, displayScale: scale, asyncAllowed: asyncAllowed, into: &context)
             }
         }
     }
@@ -153,13 +153,14 @@ public enum NvSceneRenderer {
         inheritedVisible: Bool,
         skipOverlayIds: Set<NodeId>,
         skipTextIds: Set<NodeId>,
+        skipNodeIds: Set<NodeId> = [],
         displayScale: CGFloat,
         asyncAllowed: Bool,
         into context: inout GraphicsContext
     ) {
         guard !t.isDisplayNone(i) else { return }
         let opacity = t.opacity(i)
-        guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
+        guard opacity > 0, let id = t.scene.nodeId(at: i), !skipNodeIds.contains(id) else { return }
         let visible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         var ctx = context
         if opacity < 1 { ctx.opacity *= opacity }

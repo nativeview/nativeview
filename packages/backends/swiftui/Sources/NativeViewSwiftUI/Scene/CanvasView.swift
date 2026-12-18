@@ -34,6 +34,7 @@ public struct NvSceneCanvasView: View {
     public let backgroundColor: Color?
 
     @Environment(\.displayScale) private var displayScale
+    @Namespace private var zoomNamespace
 
     public init(controller: NvSurfaceController, backgroundColor: Color? = nil) {
         self.controller = controller; self.store = controller.store; self.backgroundColor = backgroundColor
@@ -45,7 +46,8 @@ public struct NvSceneCanvasView: View {
             includeSelectableText: NvSelectableTextSupport.usesNativeOverlays
         )
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(skipOverlayIds: layered.backgroundSkip.overlays, skipTextIds: layered.backgroundSkip.texts, hasTimeVarying: layered.hasTimeVaryingComponents)
+            interactiveCanvas(skipOverlayIds: layered.backgroundSkip.overlays, skipTextIds: layered.backgroundSkip.texts, skipNodeIds: layered.zoomDestinationIds, hasTimeVarying: layered.hasTimeVaryingComponents)
+            if !layered.zoomSources.isEmpty { NvZoomSourceLayer(sources: layered.zoomSources, namespace: zoomNamespace) }
             if !layered.hasModalOverlay {
                 NvSceneAccessibilityLayer(controller: controller, elements: layered.backgroundAccessibilityLayer)
                 if !layered.backgroundSelectableTexts.isEmpty { NvSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts) }
@@ -77,6 +79,7 @@ public struct NvSceneCanvasView: View {
         .nvCloseRequestKey { controller.forwardCloseKey(CloseRequestKey.escape, down: $0, repeat: $1) }
         .nvTabFocusKey { controller.handleTabKey(reverse: $0) }
         .preferredColorScheme(store.preferredColorScheme)
+        .nvZoomDestination(controller: controller, destination: layered.zoomDestination, namespace: zoomNamespace)
         .accessibilityElement(children: .contain)
     }
 
@@ -112,7 +115,7 @@ public struct NvSceneCanvasView: View {
 
     @ViewBuilder
     private func interactiveCanvas(
-        skipOverlayIds: Set<NodeId>, skipTextIds: Set<NodeId>, hasTimeVarying: Bool
+        skipOverlayIds: Set<NodeId>, skipTextIds: Set<NodeId>, skipNodeIds: Set<NodeId>, hasTimeVarying: Bool
     ) -> some View {
         let rev = (store.componentRevision, store.paintRevision), scale = displayScale
         optionallyTicked(hasTimeVarying) { tick in
@@ -121,7 +124,7 @@ public struct NvSceneCanvasView: View {
                 if let backgroundColor { context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor)) }
                 NvSceneRenderer.draw(
                     store: store, into: &context, skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
-                    displayScale: scale, asyncAllowed: true
+                    skipNodeIds: skipNodeIds, displayScale: scale, asyncAllowed: true
                 )
             }.accessibilityHidden(true).contentShape(Rectangle())
             #if os(tvOS)

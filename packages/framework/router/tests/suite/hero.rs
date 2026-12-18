@@ -533,7 +533,7 @@ fn hero_emits_shared_transition_by_default_and_coordinates_native_zoom_and_clien
     use nativeview_interop::traits::{
         provide_root_trait_store, ReactiveTraitStore, RealizedTables, TraitStore,
     };
-    use nativeview_tables::tables::{SharedTransition, SharedTransitionMode, SharedTransitionRole};
+    use nativeview_tables::tables::{SharedTransition, HeroTransitionMode, SharedTransitionRole};
 
     // 1. Standalone Hero attaches SharedTransition by default; cross_platform() opts out.
     let mut standalone = ReactiveSurface::new(SurfaceId::new(1, 0), || {
@@ -546,7 +546,7 @@ fn hero_emits_shared_transition_by_default_and_coordinates_native_zoom_and_clien
     let def_id = find_by_test_id(standalone.store(), "h-default").unwrap();
     let st_def = standalone.store().try_row::<SharedTransition>(def_id).expect("default SharedTransition");
     assert_eq!(st_def.tag(), "cover/42");
-    assert_eq!(st_def.mode(), SharedTransitionMode::Native);
+    assert_eq!(st_def.mode(), HeroTransitionMode::Native);
     assert_eq!(st_def.role(), SharedTransitionRole::Element);
     let optout_id = find_by_test_id(standalone.store(), "h-optout").unwrap();
     assert!(standalone.store().try_row::<SharedTransition>(optout_id).is_none());

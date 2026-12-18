@@ -90,8 +90,10 @@ final class NvHostEnvironmentTests: XCTestCase {
         let registry = NvSwiftUIComponentRegistry([KeyedPaint(svg)], overlays: [KeyedOverlay(select)])
         let controller = try NvSurfaceController(
             surfaceId: 21, getInterface: noApp, runtimeApi: MockRuntime.api, textMeasurer: nil, components: registry)
-        // The OS popover presenter (`NSPopover` / `UIPopoverPresentationController`) follows the tables.
-        let presenter: [UInt64] = NvNativePopoverSupport.isAvailable ? [nvHostCapNativeOverlay] : []
+        // The OS popover presenter (`NSPopover` / `UIPopoverPresentationController`) and iOS 18+ zoom transition follow the tables.
+        var presenter: [UInt64] = []
+        if NvNativePopoverSupport.isAvailable { presenter.append(nvHostCapNativeOverlay) }
+        if NvZoomTransitionSupport.isAvailable { presenter.append(nvHostCapNativeZoomTransition) }
         let start = reports()
         XCTAssertEqual(start.count, 1, "one report at session start, before the app attaches")
         XCTAssertEqual(start.first?.0, nvHostToolkitSwiftui)

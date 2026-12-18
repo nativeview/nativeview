@@ -6,7 +6,7 @@ use std::rc::Rc;
 use nativeview_reactive::on_cleanup;
 use nativeview_reactive::{current_scope_id, try_use_context, Memo, ScopeId};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, SharedTransitionMode, SharedTransitionRole};
+use nativeview_tables::tables::{AriaRole, HeroTransitionMode, SharedTransitionRole};
 use nativeview_view::{AnyView, AriaProps, ChildTarget, Match, MountCx, Node, View};
 
 #[cfg(feature = "devtools")]
@@ -109,7 +109,7 @@ pub(crate) fn make_modal_context<R: Routable>(
                             zoom_slot.tag().map(|tag| {
                                 (
                                     tag,
-                                    SharedTransitionMode::Native,
+                                    HeroTransitionMode::Native,
                                     SharedTransitionRole::ZoomDestination,
                                 )
                             })
@@ -201,7 +201,7 @@ impl ModalHost {
                                     zoom_slot.tag().map(|tag| {
                                         (
                                             tag,
-                                            SharedTransitionMode::Native,
+                                            HeroTransitionMode::Native,
                                             SharedTransitionRole::ZoomDestination,
                                         )
                                     })

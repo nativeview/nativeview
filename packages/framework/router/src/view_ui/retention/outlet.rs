@@ -10,7 +10,7 @@ use nativeview_reactive::{
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    Display, SharedTransitionMode, SharedTransitionRole, Visibility,
+    Display, HeroTransitionMode, SharedTransitionRole, Visibility,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
@@ -427,7 +427,7 @@ impl<R: Routable> StackSlots<R> {
                         .map(|tag| {
                             (
                                 tag,
-                                SharedTransitionMode::Native,
+                                HeroTransitionMode::Native,
                                 SharedTransitionRole::ZoomDestination,
                             )
                         })

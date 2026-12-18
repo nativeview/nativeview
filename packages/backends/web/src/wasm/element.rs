@@ -349,7 +349,7 @@ impl WebBackend {
     ) -> Vec<NodeId> {
         use nativeview_store::NvTable;
         use nativeview_tables::tables::{
-            is_node_display_none, Layout, Overlay, SharedTransition, SharedTransitionMode,
+            is_node_display_none, Layout, Overlay, SharedTransition, HeroTransitionMode,
             SharedTransitionRole, ViewTransitionNameScope,
         };
         let has_rows = store
@@ -377,7 +377,7 @@ impl WebBackend {
                 let hidden = anc_hidden || is_node_display_none(store, id);
                 if !hidden
                     && let Some(st) = store.try_row::<SharedTransition>(id)
-                    && st.mode() == SharedTransitionMode::Native
+                    && st.mode() == HeroTransitionMode::Native
                     && st.role() == SharedTransitionRole::Element
                     && let Some(name) = scope.allocate(st.tag())
                 {

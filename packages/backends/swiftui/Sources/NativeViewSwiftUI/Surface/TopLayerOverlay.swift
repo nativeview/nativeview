@@ -35,6 +35,11 @@ public struct NvLayeredSceneOverlays: Equatable, Sendable {
     /// `NvNativePopoverSupport.isAvailable`): the top-layer canvas skips them.
     public let nativePopovers: [NvNativePopoverItem]
     public let nativePopoverIds: Set<NodeId>
+    /// Visible source `SharedTransition` anchors for iOS 18+ `.matchedTransitionSource(id:in:)`.
+    public let zoomSources: [NvZoomSourceItem]
+    /// Active iOS 18+ `.navigationTransition(.zoom)` destination subtree, if matched to a source.
+    public let zoomDestination: NvZoomDestinationItem?
+    public let zoomDestinationIds: Set<NodeId>
 
     public struct Skip: Equatable, Sendable {
         public let overlays: Set<NodeId>
@@ -61,13 +66,14 @@ public struct NvLayeredSceneOverlays: Equatable, Sendable {
     }
 
     public static let empty = NvLayeredSceneOverlays(
-        background: ([], [], []), topLayer: ([], [], []), nativePopovers: [], overlayCount: 0, hasModalOverlay: false,
-        capturesHits: false, hasTimeVaryingComponents: false)
+        background: ([], [], []), topLayer: ([], [], []), nativePopovers: [], zoomSources: [], zoomDestination: nil,
+        overlayCount: 0, hasModalOverlay: false, capturesHits: false, hasTimeVaryingComponents: false)
 
     init(
         background: ([NvAnyOverlayDescriptor], [NvSelectableTextDescriptor], [NvSceneAccessibilityElement]),
         topLayer: ([NvAnyOverlayDescriptor], [NvSelectableTextDescriptor], [NvSceneAccessibilityElement]),
-        nativePopovers: [NvNativePopoverItem] = [], overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool, hasTimeVaryingComponents: Bool = false
+        nativePopovers: [NvNativePopoverItem] = [], zoomSources: [NvZoomSourceItem] = [], zoomDestination: NvZoomDestinationItem? = nil,
+        overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool, hasTimeVaryingComponents: Bool = false
     ) {
         let bgSkip = Skip(background.0, background.1), topSkip = Skip(topLayer.0, topLayer.1)
         (backgroundOverlays, backgroundSelectableTexts, backgroundAccessibility) = background
@@ -77,6 +83,9 @@ public struct NvLayeredSceneOverlays: Equatable, Sendable {
         (backgroundSkip, topLayerSkip) = (bgSkip, topSkip)
         self.nativePopovers = nativePopovers
         nativePopoverIds = Set(nativePopovers.map(\.id))
+        self.zoomSources = zoomSources
+        self.zoomDestination = zoomDestination
+        zoomDestinationIds = zoomDestination.map { [$0.id] } ?? []
         (self.overlayCount, self.hasModalOverlay, self.capturesHits, self.hasTimeVaryingComponents) =
             (overlayCount, hasModalOverlay, capturesHits, hasTimeVaryingComponents)
     }
@@ -162,9 +171,12 @@ public extension NvSceneStore {
                 overlays: &top.0, selectable: &top.1, accessibility: &top.2)
         }
         let hasTimeVarying = tables.boundComponents?.hasTimeVaryingNodes(in: tables) ?? false
+        let zoom = extractZoomTransitions(tables, includeOverlays: includeOverlays, includeSelectableText: includeSelectableText)
         return NvLayeredSceneOverlays(
-            background: background, topLayer: top, nativePopovers: popovers, overlayCount: policy.overlays.count,
-            hasModalOverlay: hasModal, capturesHits: capturesHits, hasTimeVaryingComponents: hasTimeVarying)
+            background: background, topLayer: top, nativePopovers: popovers,
+            zoomSources: zoom.sources, zoomDestination: zoom.destination,
+            overlayCount: policy.overlays.count, hasModalOverlay: hasModal,
+            capturesHits: capturesHits, hasTimeVaryingComponents: hasTimeVarying)
     }
 
     /// Visual box of `anchor` in surface coordinates: its layout box moved by the scroll offsets of

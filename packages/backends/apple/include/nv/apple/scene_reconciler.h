@@ -2,6 +2,7 @@
 
 #import <nv/apple/table_plugin.h>
 #import <nv/apple/top_layer.h>
+#import <nv/apple/zoom_transition.h>
 
 #ifdef __cplusplus
 #include <nv/host/top_layer_policy.hpp>
@@ -123,6 +124,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nv::host::TopLayerPolicy)topLayer;
 /// Installs host callbacks for native OS popover portals.
 - (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks;
+/// Installs host callbacks for iOS 18+ UIKit native zoom transitions.
+- (void)setZoomTransitionCallbacks:(nv::apple::ZoomTransitionCallbacks)callbacks;
 #if TARGET_OS_OSX
 - (std::optional<nv::apple::NativePopoverHit>)findNativePopoverForWindow:(nullable NSWindow *)window;
 - (BOOL)isNativePopoverWindow:(nullable NSWindow *)window;
