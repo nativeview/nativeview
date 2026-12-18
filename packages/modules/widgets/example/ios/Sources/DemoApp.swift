@@ -23,15 +23,17 @@ struct NvWidgetsDemoApp: App {
     }
 }
 
-/// Coordinates ActivityKit Live Activity lifecycle and synchronizes active Live Activities in place
-/// whenever a Lock Screen or Dynamic Island `NvLiveActivityActionIntent` mutates Rust state.
+/// Coordinates ActivityKit Live Activity lifecycle and WidgetKit reloads through `WidgetsHostClient`,
+/// and synchronizes active Live Activities in place whenever a Lock Screen or Dynamic Island
+/// `NvLiveActivityActionIntent` mutates Rust state.
 private enum DemoLiveActivitySync {
-    #if canImport(ActivityKit) && os(iOS)
-    static let liveBridge: any NvLiveActivityBridge = ActivityKitLiveActivityBridge()
-    #else
-    static let liveBridge: any NvLiveActivityBridge = UnsupportedLiveActivityBridge()
-    #endif
-    static let eventEmitter = NvWidgetsEventEmitter()
+    static let host = AppleWidgetsHost(
+        config: NvWidgetsHostConfig(
+            appGroupIdentifier: DemoWidgetBootstrap.appGroupId,
+            subdirectory: "nv-widgets-demo"
+        )
+    )
+    static let client = WidgetsHostClient(provider: host)
 
     static func installActionHook() {
         DemoWidgetBootstrap.setOnActionDispatched {
@@ -60,8 +62,11 @@ private enum DemoLiveActivitySync {
         return first.stateBytes
     }
 
+    static func reloadAllTimelines() {
+        try? client.reloadTimelines(nil)
+    }
+
     static func start(rev: UInt64, stateBytes: [UInt8]) throws -> String {
-        let stateB64 = try NvLiveActivityPayload.encodeStateB64(stateBytes)
         let req = LiveActivityStartRequest(
             kind: DemoWidgetBootstrap.kindCelestial,
             instanceId: "celestial-main",
@@ -71,12 +76,11 @@ private enum DemoLiveActivitySync {
             relevanceScore: 90.0,
             summary: nil
         )
-        return try liveBridge.start(req: req, stateB64: stateB64, emitter: eventEmitter)
+        return try client.startLiveActivity(req)
     }
 
     static func updateAsync(activityId: String, rev: UInt64, stateBytes: [UInt8]) async throws {
         try await Task.detached(priority: .userInitiated) {
-            let stateB64 = try NvLiveActivityPayload.encodeStateB64(stateBytes)
             let req = LiveActivityUpdateRequest(
                 activityId: activityId,
                 rev: rev,
@@ -85,13 +89,12 @@ private enum DemoLiveActivitySync {
                 relevanceScore: 90.0,
                 summary: nil
             )
-            try liveBridge.update(req: req, stateB64: stateB64)
+            try client.updateLiveActivity(req)
         }.value
     }
 
     static func endAsync(activityId: String, finalRev: UInt64, stateBytes: [UInt8]) async throws {
         try await Task.detached(priority: .userInitiated) {
-            let finalStateB64 = try NvLiveActivityPayload.encodeStateB64(stateBytes)
             let req = LiveActivityEndRequest(
                 activityId: activityId,
                 finalRev: finalRev,
@@ -100,7 +103,7 @@ private enum DemoLiveActivitySync {
                 dismissAfterEpochS: nil,
                 summary: nil
             )
-            try liveBridge.end(req: req, finalStateB64: finalStateB64)
+            try client.endLiveActivity(req)
         }.value
     }
 
@@ -230,9 +233,7 @@ private struct DemoWidgetsGalleryView: View {
             Spacer()
             Button("Refresh") {
                 revision += 1
-                #if canImport(WidgetKit)
-                WidgetCenter.shared.reloadAllTimelines()
-                #endif
+                DemoLiveActivitySync.reloadAllTimelines()
             }
             .buttonStyle(.borderedProminent)
         }

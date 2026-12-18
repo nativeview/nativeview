@@ -10,14 +10,9 @@
 #   2. As soon as an allowlisted module satisfies `[INV:langtabs-complete]`, remove
 #      its slug from this list (stale entries fail the check).
 #   3. Keep entries sorted alphabetically with no duplicates.
-ai
-app-scene
 camera
-desktop-menu
-gpu-canvas
 http
 notifications
 storage
 system-env
 web-auth
-widgets

@@ -2,6 +2,7 @@ import java.util.zip.ZipFile
 
 plugins {
     id("com.android.library")
+    id("org.jetbrains.kotlin.android")
 }
 
 group = "io.github.nativeview"
@@ -48,6 +49,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
+    kotlinOptions {
+        jvmTarget = "11"
+    }
+
     buildFeatures {
         buildConfig = false
     }
@@ -68,7 +73,7 @@ android {
 }
 
 dependencies {
-    implementation("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-host-java")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("io.github.nativeview:nativeview-adaptive-paint-android")
     implementation("io.github.nativeview:nativeview-media-fit-android")

@@ -21,11 +21,8 @@ const MIN_EXPECTED_SPEC_MODULES: usize = 15;
 /// `Vec<`, `Result<`). Remove a slug as soon as its spec docs are made language-neutral (stale
 /// entries fail the guard). New modules must be language-neutral on day one.
 const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[
-    "app-scene",
-    "desktop-menu",
     "notifications",
     "storage",
-    "widgets",
 ];
 
 const RUST_ONLY_DOC_TOKENS: &[&str] = &["Ok(", "Err(", "Some(", "&str", "Vec<", "Result<"];

@@ -132,7 +132,7 @@ pub mod ffi {
         pub segments: Vec<LiveActivitySegment>,
         /// Optional milestone points along the progress track (Android 16+ `ProgressStyle.Point`).
         pub points: Vec<LiveActivityPoint>,
-        /// Optional override for `ProgressStyle.setStyledByProgress` (`None` preserves OS default `true`).
+        /// Optional override for `ProgressStyle.setStyledByProgress` (omit to preserve OS default `true`).
         pub styled_by_progress: Option<bool>,
         /// Optional tracker icon URI (`res://drawable/<name>`, `file://...`, or `android.resource://...`).
         pub tracker_icon_uri: Option<String>,
@@ -208,7 +208,7 @@ pub mod ffi {
         impl = "host"
     )]
     pub trait WidgetsHostSpec {
-        /// Requests the OS to reload timelines for one widget `kind`, or all kinds when `None`.
+        /// Requests the OS to reload timelines for one widget `kind`, or all kinds when omitted.
         fn reload_timelines(&self, kind: Option<String>) -> Result<(), NvModStatus>;
         /// Enumerates currently pinned/configured widget instances on this device.
         fn active_widgets(&self) -> Result<Vec<ActiveWidgetInfo>, NvModStatus>;

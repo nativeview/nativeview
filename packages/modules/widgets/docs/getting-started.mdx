@@ -1,0 +1,164 @@
+---
+title: "Getting Started"
+description: "Install the WidgetsHost SDK across all 6 languages, reload OS widget timelines, inspect pinned widgets, and manage Live Activities."
+order: 1
+---
+
+# Getting Started
+
+This guide covers installing the Widgets SDK and using `WidgetsHostClient` to query the shared container directory, reload OS widget timelines, enumerate pinned widgets, and manage Live Activities.
+
+## Installation
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-widgets = { workspace = true }
+nativeview-codec = { workspace = true }
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/widgets"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewWidgetsHostApple", package: "widgets"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/widgets/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-widgets-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_widgets_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+target_link_libraries(my_app PRIVATE nv_host)
+target_include_directories(my_app PRIVATE ${NV_MODULES_DIR}/widgets/cxx/include)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/widgets": "^0.1.0",
+    "@nativeview/host": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quickstart: Reload Timelines and Query Pinned Widgets
+
+Create a `WidgetsHostClient`, resolve the shared container directory, trigger a timeline reload for a widget kind (or omit `kind` to reload all kinds), and inspect active pinned widgets.
+
+<LangTabs>
+
+```rust
+use nativeview_codec::NvCodec;
+use nativeview_widgets::{
+    widget_action, WidgetActionBinding, WidgetActionRequest, WidgetActionRouter, WidgetDomain,
+    WidgetOutboxStore,
+};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
+struct CounterDomain {
+    count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+enum CounterOp {
+    Add(u32),
+}
+
+impl WidgetDomain for CounterDomain {
+    type Op = CounterOp;
+    fn apply(&mut self, op: &Self::Op) {
+        match op {
+            CounterOp::Add(delta) => self.count = self.count.saturating_add(*delta),
+        }
+    }
+}
+
+#[widget_action(name = "docs.v1.counter_add", reload = "counter")]
+fn add_count(delta: u32) -> CounterOp {
+    CounterOp::Add(delta)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("nv-widgets-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let router = WidgetActionRouter::builder()
+        .action::<CounterDomain>(add_count::descriptor())
+        .build()?;
+
+    let call = add_count(3);
+    let spec = call.spec();
+    let req = WidgetActionRequest {
+        action_id: spec.action_id,
+        schema_hash: spec.schema_hash,
+        payload: call.payload_bytes().to_vec(),
+        toggle_value: None,
+        now_ns: 1_700_000_000_000_000_000,
+    };
+    router.dispatch(&dir, &req)?;
+
+    let folded = WidgetOutboxStore::new(&dir).fold_state::<CounterDomain>(req.now_ns)?;
+    assert_eq!(folded.domain.count, 3);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+```swift file=../examples/swift/Sources/WidgetsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+## Calling `WidgetsHost` from `view!`
+
+Inside a `view!` component running under a Native View Engine host, borrow `DirectWidgetsHostClient` from `use_direct_host()`:
+
+```rust,ignore
+use nativeview_app::use_direct_host;
+use nativeview_widgets::{DirectWidgetsHostClient, WidgetsHostBackend as _};
+
+let host = use_direct_host();
+if let Some(widgets) = host.client::<DirectWidgetsHostClient>() {
+    let _ = widgets.reload_timelines(Some("todos".into()));
+}
+```
+
+See [Live Activities & Host Control](live-activities) for `start_live_activity`, `update_live_activity`, `end_live_activity`, and APNs push token events.
+
+</LangOnly>

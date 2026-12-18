@@ -1,4 +1,5 @@
 index = "Overview"
+getting-started = "Getting Started"
 domain-and-outbox = "Domain State & Outbox"
 actions-and-rpc = "Interactive Actions & RPC"
 producers-and-timelines = "Producers, Timelines & Budgets"
