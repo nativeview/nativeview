@@ -128,6 +128,81 @@ NV_C11_CONSTEXPR_INLINE bool nv_c11_utf8_valid(const uint8_t* p, size_t len) {
   return true;
 }
 
+/* Single-source strict RFC 3629 UTF-8 code-point decoder: rejects overlongs, UTF-16 surrogates,
+ * and code points above U+10FFFF. Advances `*io_pos` and writes `*out_cp` on success. */
+NV_C11_CONSTEXPR_INLINE bool nv_c11_utf8_decode_next(
+    const uint8_t* ptr,
+    size_t len,
+    size_t* io_pos,
+    uint32_t* out_cp) {
+  if (!ptr || !io_pos || !out_cp) return false;
+  const size_t i = *io_pos;
+  if (i >= len) return false;
+  const uint8_t b0 = ptr[i];
+  if (b0 < 0x80u) {
+    *out_cp = (uint32_t)b0;
+    *io_pos = i + 1u;
+    return true;
+  }
+  if ((b0 & 0xE0u) == 0xC0u) {
+    if (i + 1u >= len) return false;
+    const uint8_t b1 = ptr[i + 1u];
+    if ((b1 & 0xC0u) != 0x80u) return false;
+    const uint32_t cp = (((uint32_t)(b0 & 0x1Fu)) << 6) | (uint32_t)(b1 & 0x3Fu);
+    if (cp < 0x80u) return false;
+    *out_cp = cp;
+    *io_pos = i + 2u;
+    return true;
+  }
+  if ((b0 & 0xF0u) == 0xE0u) {
+    if (i + 2u >= len) return false;
+    const uint8_t b1 = ptr[i + 1u];
+    const uint8_t b2 = ptr[i + 2u];
+    if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return false;
+    const uint32_t cp = (((uint32_t)(b0 & 0x0Fu)) << 12) | (((uint32_t)(b1 & 0x3Fu)) << 6) |
+                        (uint32_t)(b2 & 0x3Fu);
+    if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
+    *out_cp = cp;
+    *io_pos = i + 3u;
+    return true;
+  }
+  if ((b0 & 0xF8u) == 0xF0u) {
+    if (i + 3u >= len) return false;
+    const uint8_t b1 = ptr[i + 1u];
+    const uint8_t b2 = ptr[i + 2u];
+    const uint8_t b3 = ptr[i + 3u];
+    if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return false;
+    const uint32_t cp = (((uint32_t)(b0 & 0x07u)) << 18) | (((uint32_t)(b1 & 0x3Fu)) << 12) |
+                        (((uint32_t)(b2 & 0x3Fu)) << 6) | (uint32_t)(b3 & 0x3Fu);
+    if (cp < 0x10000u || cp > 0x10FFFFu) return false;
+    *out_cp = cp;
+    *io_pos = i + 4u;
+    return true;
+  }
+  return false;
+}
+
+/* C1 controls (U+0080..=U+009F), bidi marks/isolates/overrides, and line/paragraph separators. */
+NV_C11_CONSTEXPR_INLINE bool nv_c11_is_unicode_disallowed_control_or_bidi(uint32_t cp) {
+  return (cp >= 0x0080u && cp <= 0x009Fu) || cp == 0x061Cu ||
+         (cp >= 0x200Eu && cp <= 0x200Fu) || (cp >= 0x2028u && cp <= 0x202Eu) ||
+         (cp >= 0x2066u && cp <= 0x2069u);
+}
+
+/* Matches Unicode `White_Space` (identical to Rust `char::is_whitespace`). */
+NV_C11_CONSTEXPR_INLINE bool nv_c11_is_unicode_whitespace(uint32_t cp) {
+  return (cp >= 0x0009u && cp <= 0x000Du) || cp == 0x0020u || cp == 0x0085u || cp == 0x00A0u ||
+         cp == 0x1680u || (cp >= 0x2000u && cp <= 0x200Au) || cp == 0x2028u || cp == 0x2029u ||
+         cp == 0x202Fu || cp == 0x205Fu || cp == 0x3000u;
+}
+
+/* Returns true when `c` is an ASCII hexadecimal digit (`0-9`, `a-f`, `A-F`). */
+NV_C11_CONSTEXPR_INLINE bool nv_c11_is_ascii_hex(uint8_t c) {
+  return (c >= (uint8_t)'0' && c <= (uint8_t)'9') ||
+         (c >= (uint8_t)'a' && c <= (uint8_t)'f') ||
+         (c >= (uint8_t)'A' && c <= (uint8_t)'F');
+}
+
 static inline uint32_t nv_c11_canonical_f32_bits_from_u32(uint32_t bits) {
   if ((bits & UINT32_C(0x7F800000)) == UINT32_C(0x7F800000) &&
       (bits & UINT32_C(0x007FFFFF)) != 0u) {

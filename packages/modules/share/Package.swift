@@ -20,9 +20,13 @@ let package = Package(
         ),
         .target(
             name: "NativeViewShareAppleCore",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/NativeViewShareAppleCore",
             cSettings: [
                 .headerSearchPath("../../../cxx/include"),
+                .unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"]),
             ],
             linkerSettings: [
                 .linkedFramework("Foundation"),

@@ -6,17 +6,13 @@
 
 #include <string.h>
 
-static int is_hex(uint8_t c) {
-  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-}
-
 /* Exactly `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`: never a ProgID, which `CLSIDFromString`
  * would resolve through (user-writable) `HKCU\Software\Classes`. */
 static int is_braced_guid(NvNotificationsWinStr s) {
   if (s.ptr == NULL || s.len != 38u || s.ptr[0] != '{' || s.ptr[37] != '}') return 0;
   for (size_t i = 1u; i < 37u; ++i) {
     const int dash = i == 9u || i == 14u || i == 19u || i == 24u;
-    if (dash ? s.ptr[i] != '-' : !is_hex(s.ptr[i])) return 0;
+    if (dash ? s.ptr[i] != '-' : !nv_c11_is_ascii_hex(s.ptr[i])) return 0;
   }
   return 1;
 }

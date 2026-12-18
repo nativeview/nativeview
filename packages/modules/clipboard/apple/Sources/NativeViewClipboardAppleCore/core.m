@@ -22,6 +22,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__has_include) && __has_include(<nv/generated/nv_wire_c11.generated.h>)
+#include <nv/generated/nv_wire_c11.generated.h>
+#elif defined(__OBJC__)
+@import CNvAbi;
+#else
+#include <nv/generated/nv_wire_c11.generated.h>
+#endif
+
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
 
 static NSString * _Nullable nsstring_from_utf8_no_nul(
@@ -285,16 +293,14 @@ static int is_valid_png_bytes(const uint8_t * _Nullable bytes, size_t len) {
          memcmp(bytes, NV_CLIPBOARD_PNG_SIGNATURE, (size_t)NV_CLIPBOARD_PNG_SIGNATURE_COUNT) == 0;
 }
 
-static int is_hex_digit(uint8_t c) {
-  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-}
-
 static int is_strict_file_uri_bytes(const uint8_t *s, size_t len) {
   for (size_t i = 0u; i < len; ++i) {
     const uint8_t c = s[i];
     if (c <= 0x20u || c >= 0x7Fu) return 0;
     if (c == '%') {
-      if (i + 2u >= len || !is_hex_digit(s[i + 1u]) || !is_hex_digit(s[i + 2u])) return 0;
+      if (i + 2u >= len || !nv_c11_is_ascii_hex(s[i + 1u]) || !nv_c11_is_ascii_hex(s[i + 2u])) {
+        return 0;
+      }
       if (s[i + 1u] == '0' && s[i + 2u] == '0') return 0;
       i += 2u;
     }

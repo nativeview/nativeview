@@ -20,6 +20,9 @@ let package = Package(
         ),
         .target(
             name: "NativeViewClipboardAppleCore",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/NativeViewClipboardAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),

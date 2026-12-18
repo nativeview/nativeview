@@ -1,5 +1,6 @@
 #import <nv/share/apple/core.h>
 #import <nv/share/validation.h>
+#import <nv/host/platform/apple_foundation.h>
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
@@ -18,11 +19,6 @@
 #if !__has_feature(objc_arc)
 #error "NativeViewShareAppleCore/core.m requires ARC (-fobjc-arc)"
 #endif
-
-static NSString *nvShareCopyUtf8(const uint8_t *bytes, size_t len) {
-    if (bytes == NULL || len == 0u) return nil;
-    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
-}
 
 static void nvShareRunOnMain(void (^work)(void)) {
     if ([NSThread isMainThread]) {
@@ -546,12 +542,12 @@ void nv_share_apple_share(
             return;
         }
 
-        NSString *text = nvShareCopyUtf8(payload->text, payload->text_len);
-        NSString *urlStr = nvShareCopyUtf8(payload->url, payload->url_len);
-        NSString *subject = nvShareCopyUtf8(payload->subject, payload->subject_len);
+        NSString *text = nv_objc_nsstring_from_utf8(payload->text, payload->text_len);
+        NSString *urlStr = nv_objc_nsstring_from_utf8(payload->url, payload->url_len);
+        NSString *subject = nv_objc_nsstring_from_utf8(payload->subject, payload->subject_len);
         NSMutableArray<NSString *> *filePaths = [NSMutableArray arrayWithCapacity:payload->file_count];
         for (size_t i = 0u; i < payload->file_count; ++i) {
-            NSString *fp = nvShareCopyUtf8(payload->file_ptrs[i], payload->file_lens[i]);
+            NSString *fp = nv_objc_nsstring_from_utf8(payload->file_ptrs[i], payload->file_lens[i]);
             if (fp != nil && fp.length > 0u) {
                 [filePaths addObject:fp];
             }

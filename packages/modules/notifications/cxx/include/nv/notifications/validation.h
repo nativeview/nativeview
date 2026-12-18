@@ -12,60 +12,25 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(__has_include) && __has_include(<nv/generated/nv_wire_c11.generated.h>)
+#include <nv/generated/nv_wire_c11.generated.h>
+#elif defined(__OBJC__)
+@import CNvAbi;
+#else
+#include <nv/generated/nv_wire_c11.generated.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Strict RFC 3629 UTF-8 decoder: rejects overlongs, UTF-16 surrogates, and > U+10FFFF. */
+/* Strict RFC 3629 UTF-8 decoder: delegates to shared `nv_c11_utf8_decode_next`. */
 static inline int nv_notif_decode_utf8_next(
     const uint8_t* ptr,
     size_t len,
     size_t* io_pos,
     uint32_t* out_cp) {
-  size_t i = *io_pos;
-  if (i >= len) return 0;
-  uint8_t b0 = ptr[i];
-  if (b0 < 0x80u) {
-    *out_cp = (uint32_t)b0;
-    *io_pos = i + 1u;
-    return 1;
-  }
-  if ((b0 & 0xE0u) == 0xC0u) {
-    if (i + 1u >= len) return 0;
-    uint8_t b1 = ptr[i + 1u];
-    if ((b1 & 0xC0u) != 0x80u) return 0;
-    uint32_t cp = (((uint32_t)(b0 & 0x1Fu)) << 6) | (uint32_t)(b1 & 0x3Fu);
-    if (cp < 0x80u) return 0;
-    *out_cp = cp;
-    *io_pos = i + 2u;
-    return 1;
-  }
-  if ((b0 & 0xF0u) == 0xE0u) {
-    if (i + 2u >= len) return 0;
-    uint8_t b1 = ptr[i + 1u];
-    uint8_t b2 = ptr[i + 2u];
-    if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return 0;
-    uint32_t cp = (((uint32_t)(b0 & 0x0Fu)) << 12) | (((uint32_t)(b1 & 0x3Fu)) << 6) |
-                  (uint32_t)(b2 & 0x3Fu);
-    if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return 0;
-    *out_cp = cp;
-    *io_pos = i + 3u;
-    return 1;
-  }
-  if ((b0 & 0xF8u) == 0xF0u) {
-    if (i + 3u >= len) return 0;
-    uint8_t b1 = ptr[i + 1u];
-    uint8_t b2 = ptr[i + 2u];
-    uint8_t b3 = ptr[i + 3u];
-    if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return 0;
-    uint32_t cp = (((uint32_t)(b0 & 0x07u)) << 18) | (((uint32_t)(b1 & 0x3Fu)) << 12) |
-                  (((uint32_t)(b2 & 0x3Fu)) << 6) | (uint32_t)(b3 & 0x3Fu);
-    if (cp < 0x10000u || cp > 0x10FFFFu) return 0;
-    *out_cp = cp;
-    *io_pos = i + 4u;
-    return 1;
-  }
-  return 0;
+  return nv_c11_utf8_decode_next(ptr, len, io_pos, out_cp) ? 1 : 0;
 }
 
 static inline int nv_notif_is_ascii_control(uint8_t b) {
@@ -81,11 +46,7 @@ static inline int nv_notif_is_unicode_control(uint32_t cp) {
 }
 
 static inline int nv_notif_is_unicode_disallowed_control_or_bidi(uint32_t cp) {
-  return ((cp >= 0x0080u && cp <= 0x009Fu) || cp == 0x061Cu ||
-          (cp >= 0x200Eu && cp <= 0x200Fu) || (cp >= 0x2028u && cp <= 0x202Eu) ||
-          (cp >= 0x2066u && cp <= 0x2069u))
-             ? 1
-             : 0;
+  return nv_c11_is_unicode_disallowed_control_or_bidi(cp) ? 1 : 0;
 }
 
 static inline int nv_notif_is_zero_width_or_invisible(uint32_t cp) {
@@ -97,11 +58,7 @@ static inline int nv_notif_is_zero_width_or_invisible(uint32_t cp) {
 
 /* Matches Unicode `White_Space` (identical to Rust `char::is_whitespace`). */
 static inline int nv_notif_is_unicode_whitespace(uint32_t cp) {
-  return ((cp >= 0x0009u && cp <= 0x000Du) || cp == 0x0020u || cp == 0x0085u || cp == 0x00A0u ||
-          cp == 0x1680u || (cp >= 0x2000u && cp <= 0x200Au) || cp == 0x2028u || cp == 0x2029u ||
-          cp == 0x202Fu || cp == 0x205Fu || cp == 0x3000u)
-             ? 1
-             : 0;
+  return nv_c11_is_unicode_whitespace(cp) ? 1 : 0;
 }
 
 static inline int nv_notif_validate_identifier(

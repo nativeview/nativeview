@@ -12,60 +12,25 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(__has_include) && __has_include(<nv/generated/nv_wire_c11.generated.h>)
+#include <nv/generated/nv_wire_c11.generated.h>
+#elif defined(__OBJC__)
+@import CNvAbi;
+#else
+#include <nv/generated/nv_wire_c11.generated.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Strict RFC 3629 UTF-8 decoder: rejects overlongs, UTF-16 surrogates, and > U+10FFFF. */
+/* Strict RFC 3629 UTF-8 decoder: delegates to shared `nv_c11_utf8_decode_next`. */
 static inline int nv_web_auth_decode_utf8_next(
     const uint8_t* ptr,
     size_t len,
     size_t* io_pos,
     uint32_t* out_cp) {
-  size_t i = *io_pos;
-  if (i >= len) return 0;
-  uint8_t b0 = ptr[i];
-  if (b0 < 0x80u) {
-    *out_cp = (uint32_t)b0;
-    *io_pos = i + 1u;
-    return 1;
-  }
-  if ((b0 & 0xE0u) == 0xC0u) {
-    if (i + 1u >= len) return 0;
-    uint8_t b1 = ptr[i + 1u];
-    if ((b1 & 0xC0u) != 0x80u) return 0;
-    uint32_t cp = (((uint32_t)(b0 & 0x1Fu)) << 6) | (uint32_t)(b1 & 0x3Fu);
-    if (cp < 0x80u) return 0;
-    *out_cp = cp;
-    *io_pos = i + 2u;
-    return 1;
-  }
-  if ((b0 & 0xF0u) == 0xE0u) {
-    if (i + 2u >= len) return 0;
-    uint8_t b1 = ptr[i + 1u];
-    uint8_t b2 = ptr[i + 2u];
-    if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return 0;
-    uint32_t cp = (((uint32_t)(b0 & 0x0Fu)) << 12) | (((uint32_t)(b1 & 0x3Fu)) << 6) |
-                  (uint32_t)(b2 & 0x3Fu);
-    if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return 0;
-    *out_cp = cp;
-    *io_pos = i + 3u;
-    return 1;
-  }
-  if ((b0 & 0xF8u) == 0xF0u) {
-    if (i + 3u >= len) return 0;
-    uint8_t b1 = ptr[i + 1u];
-    uint8_t b2 = ptr[i + 2u];
-    uint8_t b3 = ptr[i + 3u];
-    if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return 0;
-    uint32_t cp = (((uint32_t)(b0 & 0x07u)) << 18) | (((uint32_t)(b1 & 0x3Fu)) << 12) |
-                  (((uint32_t)(b2 & 0x3Fu)) << 6) | (uint32_t)(b3 & 0x3Fu);
-    if (cp < 0x10000u || cp > 0x10FFFFu) return 0;
-    *out_cp = cp;
-    *io_pos = i + 4u;
-    return 1;
-  }
-  return 0;
+  return nv_c11_utf8_decode_next(ptr, len, io_pos, out_cp) ? 1 : 0;
 }
 
 static inline uint8_t nv_web_auth_ascii_lower(uint8_t b) {

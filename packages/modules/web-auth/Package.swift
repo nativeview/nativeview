@@ -20,6 +20,9 @@ let package = Package(
         ),
         .target(
             name: "NativeViewWebAuthAppleCore",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/NativeViewWebAuthAppleCore",
             cSettings: [
                 .headerSearchPath("../../../cxx/include"),

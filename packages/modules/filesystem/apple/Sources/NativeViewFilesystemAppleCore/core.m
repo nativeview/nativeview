@@ -1,8 +1,8 @@
 #import "internal.h"
+#import <nv/host/platform/apple_foundation.h>
 
 NSString* nv_fs_nsstring_utf8(const char* ptr, size_t len) {
-  if (ptr == NULL || len == 0u) return nil;
-  return [[NSString alloc] initWithBytes:ptr length:len encoding:NSUTF8StringEncoding];
+  return nv_objc_nsstring_from_utf8(ptr, len);
 }
 
 static void nv_emit_nsstring_path(

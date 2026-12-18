@@ -21,6 +21,9 @@ let package = Package(
         .target(
             name: "NativeViewFilesystemAppleCore",
             path: "apple/Sources/NativeViewFilesystemAppleCore",
+            cSettings: [
+                .unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"]),
+            ],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("UniformTypeIdentifiers"),

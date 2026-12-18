@@ -25,6 +25,9 @@ let package = Package(
         ),
         .target(
             name: "NativeViewNotificationsAppleCore",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/NativeViewNotificationsAppleCore",
             cSettings: [
                 .headerSearchPath("../../../cxx/include"),
