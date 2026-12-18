@@ -143,11 +143,11 @@ pub const PRIMITIVES_NO_DEFAULT_BANNED_DEPS: &[&str] = &[
 ];
 
 /// Every optional widget/module crate banned from `nativeview-markdown` default features on `wasm32`.
-/// (`base64` is omitted because `nativeview-markdown` enables `nativeview-ui/image` for `data:` URIs.)
+/// (`base64` is omitted because `nativeview-markdown` enables `nativeview-ui/image` for `data:` URIs,
+/// and `nativeview-checkbox` because GFM task items render as the real `Checkbox` control.)
 pub const MARKDOWN_DEFAULT_BANNED_DEPS: &[&str] = &[
     "nativeview-adaptive-paint",
     "nativeview-charts",
-    "nativeview-checkbox",
     "nativeview-color-picker",
     "nativeview-context-menu",
     "nativeview-date-picker",
