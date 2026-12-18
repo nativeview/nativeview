@@ -67,20 +67,30 @@ private class InMemoryClipboardHost : HybridClipboardHost {
 }
 
 fun main() {
+    val host = InMemoryClipboardHost()
+
     // #region quickstart
-    // On Android, pass `AndroidClipboardHost(context)` (in-process, zero FFI hop)
-    // or `JniNvTransport(runtimeHandle)` to call a service registered in another language.
-    val clipboard = ClipboardClient(InMemoryClipboardHost())
+    val clipboard = ClipboardClient(host)
 
-    clipboard.writeText("Hello from Kotlin ClipboardClient")
-    check(clipboard.hasText())
-    check(clipboard.readText() == "Hello from Kotlin ClipboardClient")
+    clipboard.writeText("Hello from Kotlin")
+    val hasText = clipboard.hasText()
+    val text = clipboard.readText()
 
-    // Result-returning API avoids exceptions when handling expected clipboard errors.
-    val rich = RichClipboardPayload(plainText = "Native View", html = "<b>Native View</b>", rtf = null)
-    check(clipboard.writeRichResult(rich).isSuccess)
-    check(clipboard.hasFormat(ClipboardFormat.Html))
-    check(clipboard.readRich() == rich)
+    val rich = RichClipboardPayload(
+        plainText = "Native View",
+        html = "<strong>Native View</strong>",
+        rtf = null,
+    )
+    val writeResult = clipboard.writeRichResult(rich)
+    val hasHtml = clipboard.hasFormat(ClipboardFormat.Html)
+    val readRich = clipboard.readRich()
+    // #endregion quickstart
+
+    check(hasText)
+    check(text == "Hello from Kotlin")
+    check(writeResult.isSuccess)
+    check(hasHtml)
+    check(readRich == rich)
 
     // Suspend API (works with standard Kotlin coroutines and zero external runtime deps).
     var asyncText: String? = null
@@ -94,6 +104,5 @@ fun main() {
     check(asyncText == "Hello suspend from Kotlin")
 
     clipboard.clear()
-    // #endregion quickstart
     println("Kotlin ClipboardClient example passed: $asyncText")
 }

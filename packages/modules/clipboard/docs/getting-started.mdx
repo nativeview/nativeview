@@ -1,41 +1,107 @@
 ---
 title: "Installation & Basics"
-description: "Add nativeview-clipboard to your Cargo.toml, choose spec vs native features, resolve a DirectClipboardClient, and handle sync, async, and error paths."
+description: "Add the Clipboard module to your project, read and write plain and rich text, use async calls, and handle clipboard errors."
 order: 1
 ---
 
 # Installation & Basics
 
+## Adding the Dependency
+
+Add the Clipboard package to your project:
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
+[dependencies]
+nativeview-clipboard = "0.1"
+
+# In a standalone native host binary (macOS, iOS, Windows, Linux):
+[dependencies]
+nativeview-clipboard = { version = "0.1", features = ["native"] }
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/clipboard"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewClipboardApple", package: "clipboard"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/clipboard/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-clipboard-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_clipboard_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/clipboard)
+target_link_libraries(my_app PRIVATE nv_mod_clipboard)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/clipboard": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+For browser (`wasm32`) hosts, depend on `nativeview-clipboard-web` and call `web_clipboard_service()` or `web_clipboard_host_ops(web_clipboard())` so the DOM `copy`, `cut`, and `paste` capture listeners attach at startup.
+
+<Callout kind="info" title="Hot-reloadable app libraries">
+Keep `native` disabled in dynamically loaded app `cdylib`s. Only the host process should link AppKit/UIKit, Win32, or Wayland/X11 libraries; app code talks to the host through `DirectClipboardClient`.
+</Callout>
+
+</LangOnly>
+
 ## Quick Start
 
-Read and write plain text, async clipboard entries, and rich HTML payloads using the generated `ClipboardClient` (or `ClipboardBackend` in Rust). Switch the language picker in the top navigation bar to view the matching SDK snippet; each non-Rust snippet is included directly from its compiled example under `packages/modules/clipboard/examples/`.
+Create a clipboard client to read and write plain text, async entries, and rich HTML payloads:
 
 <LangTabs>
 
 ```rust
 use nativeview_clipboard::{
-    ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
+    ClipboardBackend, ClipboardFormat, MemoryClipboard,
+    RichClipboardPayload,
 };
 
 let clipboard = MemoryClipboard::new();
 
-clipboard.write_text("Hello from Rust Clipboard").unwrap();
-assert!(clipboard.has_text().unwrap());
-assert_eq!(
-    clipboard.read_text().unwrap().as_deref(),
-    Some("Hello from Rust Clipboard")
-);
+clipboard.write_text("Hello from Rust")?;
+let has_text = clipboard.has_text()?;
+let text = clipboard.read_text()?;
 
 let rich = RichClipboardPayload {
     plain_text: Some("Native View".to_owned()),
     html: Some("<strong>Native View</strong>".to_owned()),
     rtf: None,
 };
-clipboard.write_rich(&rich).unwrap();
-assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
-assert_eq!(clipboard.read_rich().unwrap(), Some(rich));
-
-clipboard.clear().unwrap();
+clipboard.write_rich(&rich)?;
+let has_html = clipboard.has_format(ClipboardFormat::Html)?;
+let read_rich = clipboard.read_rich()?;
 ```
 
 ```swift file=../examples/swift/Sources/ClipboardSwiftExample/main.swift region=quickstart
@@ -55,25 +121,7 @@ clipboard.clear().unwrap();
 
 </LangTabs>
 
-## Adding the Dependency
-
-Add `nativeview-clipboard` to your crate's `Cargo.toml`. Leave the default `spec` feature active in application libraries and hot-reloaded `cdylib` crates; enable `native` only in the host executable that links OS frameworks.
-
-```toml
-# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
-[dependencies]
-nativeview-clipboard = "0.1"
-
-# In a standalone native host binary (macOS, iOS, Windows, Linux):
-[dependencies]
-nativeview-clipboard = { version = "0.1", features = ["native"] }
-```
-
-For browser (`wasm32`) hosts, depend on `nativeview-clipboard-web` and call `web_clipboard_service()` or `web_clipboard_host_ops(web_clipboard())` so the DOM `copy`, `cut`, and `paste` capture listeners attach at startup.
-
-<Callout kind="info" title="Hot-reloadable app libraries">
-Keep `native` disabled in dynamically loaded app `cdylib`s. Only the host process should link AppKit/UIKit, Win32, or Wayland/X11 libraries; app code talks to the host through `DirectClipboardClient`.
-</Callout>
+<LangOnly lang="rust">
 
 ## Feature Flags
 
@@ -184,9 +232,13 @@ assert_eq!(
 
 On synchronous native backends (`MemoryClipboard`, `NativeClipboard` on Apple/Windows/Linux), `*_async` methods invoke the callback inline without spawning a thread. On Web, Android, GTK4, and Qt 6, they complete when the platform's async operation finishes.
 
-## Handling Errors (`NvModStatus`)
+</LangOnly>
 
-Every `ClipboardBackend` and `ClipboardAsyncBackend` method reports failures as `nativeview_abi::NvModStatus`. Match the variants your UI should react to:
+## Error Codes
+
+Clipboard operations report failures with a shared status code across all platforms:
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -214,11 +266,13 @@ assert_eq!(
 );
 ```
 
-| `NvModStatus` | Common Causes |
+</LangOnly>
+
+| Status | Common Causes |
 | :--- | :--- |
 | `InvalidArg` | Embedded `\0` byte in text or file paths, empty `RichClipboardPayload`, invalid PNG signature or PNG `> 64 MiB`, empty or `> 4,096` file list, or remote/malformed `file://` URI on Apple. |
 | `PermissionDenied` | Browser rejected `navigator.clipboard` (missing permission, insecure context, or no user gesture); Android denied clipboard access while the app lacks focus or URI permission. |
-| `Unsupported` | No active display server on headless Linux; `write_files` on Web; PNG/file write on Android without a `FileProvider`; sync remote PNG/file read on GTK4 (use `*_async`). |
+| `Unsupported` | No active display server on headless Linux; `write_files` on Web; PNG/file write on Android without a `FileProvider`; sync remote PNG/file read on GTK4 (use async reads). |
 | `Codec` | Remote peer returned non-UTF-8 text, corrupted `CF_HTML` offsets, non-PNG bytes labeled `image/png`, or invalid percent-escapes in `text/uri-list`. |
 | `IoError` | Win32 `OpenClipboard` contention timeout, Wayland/X11 2-second I/O timeout, or Android staging file write error. |
 | `Cancelled` | In-flight async clipboard request was cancelled before completion. |

@@ -77,19 +77,25 @@ class ExampleClipboardHost final : public nv::hybrid::HybridClipboardHost {
 }  // namespace
 
 int main() {
-  // #region quickstart
   auto host = std::make_shared<ExampleClipboardHost>();
+
+  // #region quickstart
   nv::hybrid::ClipboardClient clipboard(host);
 
-  assert(clipboard.writeText("Hello from C++ ClipboardClient").has_value());
+  auto wrote = clipboard.writeText("Hello from C++");
   auto text = clipboard.readText();
-  assert(text.has_value() && text.value() == "Hello from C++ ClipboardClient");
 
   nv::hybrid::RichClipboardPayload rich{};
   rich.plainText = "Native View";
   rich.html = "<strong>Native View</strong>";
-  assert(clipboard.writeRich(rich).has_value());
-  assert(clipboard.hasFormat(nv::hybrid::ClipboardFormat::Html).value() == true);
+  auto wrote_rich = clipboard.writeRich(rich);
+  auto has_html = clipboard.hasFormat(nv::hybrid::ClipboardFormat::Html);
+  // #endregion quickstart
+
+  assert(wrote.has_value());
+  assert(text.has_value() && text.value() == "Hello from C++");
+  assert(wrote_rich.has_value());
+  assert(has_html.value() == true);
 
   std::optional<std::string> async_text;
   (void)clipboard.readTextAsync([&](auto res) {
@@ -99,7 +105,6 @@ int main() {
   assert(async_text == "Native View");
 
   assert(clipboard.clear().has_value());
-  // #endregion quickstart
   std::cout << "C++ ClipboardClient example passed: " << *async_text << "\n";
   return 0;
 }

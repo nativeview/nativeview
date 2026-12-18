@@ -7,21 +7,19 @@ import NativeViewHost
 @main
 struct ClipboardSwiftExample {
     static func main() async throws {
-        // #region quickstart
         // Use a dedicated pasteboard name here so the example never overwrites the user's clipboard;
         // omit `pasteboardName` (or pass `nil`) to target the system general pasteboard.
         let pbName = "io.github.nativeview.example.clipboard.\(ProcessInfo.processInfo.processIdentifier)"
         let host = AppleClipboardHost(pasteboardName: pbName)
+
+        // #region quickstart
         let clipboard = ClipboardClient(inProcess: host)
 
-        try clipboard.clear()
-        try clipboard.writeText(text: "Hello from Swift ClipboardClient")
+        try clipboard.writeText(text: "Hello from Swift")
         let text = try clipboard.readText()
-        precondition(text == "Hello from Swift ClipboardClient", "expected round-tripped text")
 
-        try await clipboard.writeTextAsync(text: "Hello async from Swift")
+        try await clipboard.writeTextAsync(text: "Hello async")
         let asyncText = try await clipboard.readTextAsync()
-        precondition(asyncText == "Hello async from Swift", "expected async text")
 
         let rich = RichClipboardPayload(
             plainText: "Native View",
@@ -30,12 +28,14 @@ struct ClipboardSwiftExample {
         )
         try clipboard.writeRich(payload: rich)
         let hasHtml = try clipboard.hasFormat(format: .html)
-        precondition(hasHtml)
         let readRich = try clipboard.readRich()
-        precondition(readRich == rich, "expected rich payload")
-
-        try clipboard.clear()
         // #endregion quickstart
+
+        precondition(text == "Hello from Swift", "expected round-tripped text")
+        precondition(asyncText == "Hello async", "expected async text")
+        precondition(hasHtml)
+        precondition(readRich == rich, "expected rich payload")
+        try clipboard.clear()
         print("Swift ClipboardClient example passed: \(asyncText ?? "")")
     }
 }
