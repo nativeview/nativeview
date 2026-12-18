@@ -8,6 +8,8 @@ publish = false
 
 [features]
 default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build storage`).
+cdylib = []
 # Opt-in runtime NativeView DevTools plugin (`storage_devtools_plugin`, zero release bloat when off).
 devtools = [
     "dep:nativeview-engine",
@@ -29,6 +31,9 @@ nativeview-reactive = { workspace = true, optional = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -61,17 +61,17 @@ pub fn configure_rust_module_cdylib(lib_stem: &str) {
                 .ok()
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| format!("@rpath/lib{lib_stem}.dylib"));
-            println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,{install_name}");
+            println!("cargo:rustc-link-arg=-Wl,-install_name,{install_name}");
             if target_os == "macos" {
-                println!("cargo:rustc-cdylib-link-arg=-Wl,-rpath,@loader_path");
+                println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
             }
         }
         "android" => {
-            println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,lib{lib_stem}.so");
+            println!("cargo:rustc-link-arg=-Wl,-soname,lib{lib_stem}.so");
         }
         "linux" | "freebsd" => {
-            println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,lib{lib_stem}.so");
-            println!("cargo:rustc-cdylib-link-arg=-Wl,-rpath,$ORIGIN");
+            println!("cargo:rustc-link-arg=-Wl,-soname,lib{lib_stem}.so");
+            println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
         }
         _ => {}
     }

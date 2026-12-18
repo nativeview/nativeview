@@ -660,6 +660,9 @@ macro_rules! export_rust_module_runtime {
             #[unsafe(link_section = ".CRT$XCU")]
             static __NV_MODULE_CTOR: extern "C" fn() = __nv_module_on_load;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        #[allow(unused_imports)]
+        pub use __nv_rust_module_runtime_exports::{$register_fn, $reregister_fn, $unregister_fn};
     };
 }
 

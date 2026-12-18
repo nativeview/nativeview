@@ -49,6 +49,7 @@
 #![warn(missing_docs)]
 
 /// Direct-FFI specification (`HttpSpec`, `HttpMethod`, `HttpHeader`, `HttpRequest`, `HttpResponse`).
+#[macro_use]
 pub mod spec;
 
 /// Unified SSRF-hardened synchronous HTTP/1.1 + `rustls` client (non-`wasm32`).
@@ -59,9 +60,11 @@ pub mod client;
 pub mod devtools;
 /// Off-UI Direct-FFI worker-pool engine, [`HttpAsyncBackend`], and wire dispatcher.
 pub mod direct;
-/// Runtime-router Direct-FFI wire bridge registration (`0x0023`, non-`wasm32`).
+/// Runtime-router Direct-FFI wire bridge registration (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_service;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 /// Typed [`HttpError`] and Direct-FFI [`NvModStatus`](nativeview_abi::NvModStatus) mapping.
 pub mod error;
 /// Single-source [`HTTP_POLICY`](policy::HTTP_POLICY) limits shared across native and Web leaves.
@@ -94,8 +97,9 @@ pub use devtools::{
 pub use direct::{DirectHttpEngine, HttpAsyncBackend, HttpDoneFn, dispatch_http_wire_async};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_service::{
-    HttpRuntimeServiceHandle, HttpRuntimeServiceOps, register_http_direct_service,
-    unregister_http_direct_service, wire_to_direct_http_service,
+    http_runtime_service_with_config, http_runtime_service_with_engine, http_service_config,
+    register_http_direct_service, unregister_http_direct_service, wire_to_direct_http_service,
+    HttpRuntimeServiceHandle, HttpRuntimeServiceOps,
 };
 pub use error::{HttpError, http_error_to_status};
 pub use policy::{

@@ -208,7 +208,8 @@ pub fn nativeview_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStre
         }
     };
 
-    let (outer_attrs, inner_attrs) = format_module_attrs(&item_mod.attrs);
+    let (mut outer_attrs, inner_attrs) = format_module_attrs(&item_mod.attrs);
+    outer_attrs.push_str("#[macro_use]\n");
     let vis = format_visibility(&item_mod.vis);
     let ident = item_mod.ident.to_string();
     let mut deps = String::new();

@@ -31,6 +31,7 @@
 //! See the [Storage module guides](https://nativeview.org/docs/modules/storage) for setup,
 //! cross-platform backend selection, atomic batches, prefix scans, compaction, and host bindings.
 
+#[macro_use]
 pub mod spec;
 
 pub mod backend;
@@ -40,6 +41,8 @@ pub mod direct;
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_service;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 mod wal;
 
 use core::fmt;
@@ -56,7 +59,7 @@ pub use direct::{storage_error_to_status, DirectStorageEngine};
 pub use engine::{KvStore, KvStoreManager};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_service::{
-    register_storage_direct_service, unregister_storage_direct_service,
+    register_storage_direct_service, storage_runtime_service, unregister_storage_direct_service,
     wire_to_direct_storage_service, StorageRuntimeServiceHandle, StorageRuntimeServiceOps,
 };
 pub use spec::{

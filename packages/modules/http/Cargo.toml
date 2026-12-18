@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "http", "ssrf", "gui", "cross-platform"]
 categories = ["network-programming", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "build.rs", "README.md", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build http`).
+cdylib = []
 # Opt-in synchronous rustls TLS support for `https://` requests (non-`wasm32`).
 https = ["dep:rustls", "dep:rustls-native-certs", "dep:core-foundation", "dep:security-framework"]
 # Opt-in `nativeview_rpc::Transport` adapter over any `HttpAsyncBackend` (e.g. `DirectHttpEngine` or `WireHttpClient`).
@@ -57,6 +59,9 @@ security-framework = { version = "3.7.0", default-features = false, optional = t
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-store = { workspace = true }
