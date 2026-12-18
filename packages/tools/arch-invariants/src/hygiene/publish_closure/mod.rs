@@ -18,9 +18,12 @@ use std::path::{Component, Path};
 use guppy::graph::{BuildTargetId, PackageGraph, PackageMetadata};
 use syn::visit::{self, Visit};
 
+mod readme;
+
 use crate::ast_layout::file_contains_ident;
 use crate::dag::{self, TARGET_TRIPLES_ALL};
 use crate::{RepoIndex, Violation};
+use readme::check_readme_image_urls;
 
 const CLI_BANNED_CRATES: &[&str] = &["skia-safe"];
 
@@ -185,28 +188,6 @@ fn check_crates_io_metadata(
             pkg.name(),
             "Publishable crate is missing `[package.metadata.docs.rs]` configuration",
         ));
-    }
-}
-
-fn check_readme_image_urls(readme_path: &str, text: &str, violations: &mut Vec<Violation>) {
-    for (idx, line) in text.lines().enumerate() {
-        let mut rest = line;
-        while let Some(pos) = rest.find("![") {
-            let after = &rest[pos + 2..];
-            let Some(mid) = after.find("](") else { break };
-            let url_part = &after[mid + 2..];
-            let Some(end) = url_part.find(')') else { break };
-            let url = url_part[..end].trim();
-            if !url.is_empty() && !url.starts_with("https://") {
-                violations.push(Violation::new(
-                    readme_path,
-                    idx + 1,
-                    line,
-                    format!("Publishable crate README image `{url}` must use an absolute `https://` URL for crates.io"),
-                ));
-            }
-            rest = &url_part[end + 1..];
-        }
     }
 }
 
@@ -615,17 +596,5 @@ mod outside;
         assert!(ok.is_empty(), "expected in-crate relative include to pass, got {ok:?}");
         let escaped = scan_rust_escapes_memoized("packages/demo/src/lib.rs", "lib.rs", src);
         assert_eq!(escaped.len(), 1, "memo must not collide across distinct rel_in_crate values");
-    }
-
-    #[test]
-    fn rejects_relative_readme_images_and_allows_https() {
-        let mut v = Vec::new();
-        check_readme_image_urls(
-            "packages/demo/README.md",
-            "![ok](https://nativeview.org/assets/docs/hero.svg)\n![bad](./local.png)",
-            &mut v,
-        );
-        assert_eq!(v.len(), 1);
-        assert_eq!(v[0].line, 2);
     }
 }
