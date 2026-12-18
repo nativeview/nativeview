@@ -342,6 +342,13 @@ void test_owned_events_reuse_allocates_nothing() {
   CHECK(owned.size() == 1u + 99u % 3u && event_custom_name(owned.events()[0], owned.batch()) == "evt");
 }
 
+/// The runtime's own root `Layout` event: on its first tick with a valid viewport, `libnv_runtime`
+/// tells every attached app the viewport (its root trait store reads `ContainerSize` from it).
+/// The spy apps below record only the events their test dispatches.
+constexpr bool is_runtime_viewport_event(const NvEvent& ev) noexcept {
+  return is_layout_event(ev, NV_LAYOUT_EVENT_LAYOUT);
+}
+
 /// A C ABI app that emits one custom event (name + `NvBinValue` payload) per dispatched event
 /// without allocating, so `pump`'s own allocations are what the counter sees.
 class Emitter {
@@ -363,6 +370,7 @@ class Emitter {
   static uint32_t dispatch_events(NvAppHandle h, NvEventBatch batch) {
     auto* self = static_cast<Emitter*>(h);
     for (uint32_t i = 0u; batch.events != nullptr && i < batch.event_count && self->len_ < self->pending_.size(); ++i) {
+      if (is_runtime_viewport_event(batch.events[i])) continue;
       ++self->count_;
       static constexpr char kName[] = "rich";
       uint8_t* dst = self->arena_.data() + self->arena_len_;
@@ -506,6 +514,7 @@ void test_host_session_dispatch_custom_flags() {
     static NvBufferSlice render(NvAppHandle, uint64_t) { return NvBufferSlice{nullptr, 0u}; }
     static uint32_t dispatch_events(NvAppHandle, NvEventBatch batch) {
       for (const NvEvent& ev : batch_events(batch)) {
+        if (is_runtime_viewport_event(ev)) continue;
         const std::span<const uint8_t> d = event_custom_data(ev, batch);
         log().push_back({std::string(event_custom_name(ev, batch)), ev.flags, event_bubbles(ev),
                          std::vector<uint8_t>(d.begin(), d.end())});
@@ -728,6 +737,7 @@ void test_table_event_and_table_event_text_roundtrip() {
     static NvBufferSlice render(NvAppHandle, uint64_t) { return {nullptr, 0u}; }
     static uint32_t disp(NvAppHandle, NvEventBatch b) {
       for (const NvEvent& e : batch_events(b)) {
+        if (is_runtime_viewport_event(e)) continue;
         const auto raw = event_bytes(e, b);
         log().push_back({e.table, e.event, e.flags, {e.payload[0], e.payload[1], e.payload[2], e.payload[3], e.payload[4], e.payload[5]}, {raw.begin(), raw.end()}, std::string(event_text(e, b))});
       }
