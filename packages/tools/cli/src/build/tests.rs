@@ -149,7 +149,6 @@ fn all_six_tier3_targets_match_swiftui_kit_specs_and_cargo_invocations() {
         assert_eq!(
             step.args,
             vec![
-                "+nightly",
                 "rustc",
                 "-Z",
                 "build-std=std,panic_abort",

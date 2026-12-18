@@ -178,12 +178,7 @@ fn test_affected(args: &[&str], fail: &[(&str, u8)]) -> Run {
 fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
     // The scripts pass the pinned toolchain (`rust-toolchain.toml`) to Forge as `+<channel>`.
-    let pinned: toml::Table = std::fs::read_to_string(repo_root().join("rust-toolchain.toml"))
-        .expect("rust-toolchain.toml")
-        .parse()
-        .expect("rust-toolchain.toml parses");
-    let channel = pinned["toolchain"]["channel"].as_str().expect("toolchain.channel");
-    let forge = format!("forge +{channel}");
+    let forge = format!("forge +{}", common::pinned_channel());
     let bin = tmp();
     let fails: String = fail.iter().map(|(p, code)| format!("case \"$*\" in {p}) exit {code};; esac\n")).collect();
     put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n{fails}"));
@@ -221,12 +216,7 @@ fn cargo_affected_runs_one_subcommand_over_the_affected_packages() {
 #[test]
 fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
     // The scripts pass the pinned toolchain (`rust-toolchain.toml`) to Forge as `+<channel>`.
-    let pinned: toml::Table = std::fs::read_to_string(repo_root().join("rust-toolchain.toml"))
-        .expect("rust-toolchain.toml")
-        .parse()
-        .expect("rust-toolchain.toml parses");
-    let channel = pinned["toolchain"]["channel"].as_str().expect("toolchain.channel");
-    let forge = format!("forge +{channel}");
+    let forge = format!("forge +{}", common::pinned_channel());
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
     let run_with = |forge_help: &str, envs: &[(&str, &str)]| {
         let bin = tmp();

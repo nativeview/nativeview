@@ -398,7 +398,10 @@ mod tests {
         assert!(cargo.contains("web = [\"nativeview/web\""));
         assert!(tmp.join("nativeview.toml").is_file());
         let toolchain = fs::read_to_string(tmp.join("rust-toolchain.toml")).unwrap();
-        assert!(toolchain.contains("channel = \"1.100.1\""), "{toolchain}");
+        assert!(
+            toolchain.contains(&format!("channel = \"{}\"", crate::cache::PINNED_RUST_CHANNEL)),
+            "{toolchain}"
+        );
         assert!(
             toolchain.contains("targets = [\"wasm32-unknown-unknown\"]"),
             "{toolchain}"

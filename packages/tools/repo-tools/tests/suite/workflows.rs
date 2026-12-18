@@ -5,19 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::common::repo_root;
+use crate::common::{repo_root, SETUP_RUST};
 
-fn pinned_rust_channel(root: &Path) -> String {
-    let raw = fs::read_to_string(root.join("rust-toolchain.toml")).expect("read rust-toolchain.toml");
-    let doc: toml::Value = toml::from_str(&raw).expect("parse rust-toolchain.toml");
-    doc.get("toolchain")
-        .and_then(|t| t.get("channel"))
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .expect("rust-toolchain.toml [toolchain].channel")
-        .to_owned()
-}
+/// [`SETUP_RUST`]'s definition: the only file that may install Rust directly.
+const SETUP_RUST_ACTION_FILE: &str = ".github/actions/setup-rust/action.yml";
 
 fn github_yaml_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -50,90 +41,54 @@ fn github_yaml_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn is_numeric_rust_version(spec: &str) -> bool {
-    let Some(rest) = spec.strip_prefix("1.") else {
-        return false;
-    };
-    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-}
-
-fn validate_rust_toolchain_steps(
-    rel_path: &str,
-    doc: &Value,
-    pinned_channel: &str,
-) -> Vec<String> {
-    let mut errors = Vec::new();
-    let mut step_groups: Vec<(String, &[Value])> = Vec::new();
-
+/// Every step list in a workflow (`jobs.*.steps`) or composite action (`runs.steps`).
+fn step_groups(doc: &Value) -> Vec<(String, &[Value])> {
+    let mut groups: Vec<(String, &[Value])> = Vec::new();
     if let Some(jobs) = doc.get("jobs").and_then(Value::as_object) {
         for (job_name, job) in jobs {
             if let Some(steps) = job.get("steps").and_then(Value::as_array) {
-                step_groups.push((format!("job `{job_name}`"), steps.as_slice()));
+                groups.push((format!("job `{job_name}`"), steps.as_slice()));
             }
         }
     }
-    if let Some(steps) = doc
-        .get("runs")
-        .and_then(|r| r.get("steps"))
-        .and_then(Value::as_array)
-    {
-        step_groups.push(("composite action".to_owned(), steps.as_slice()));
+    if let Some(steps) = doc.get("runs").and_then(|r| r.get("steps")).and_then(Value::as_array) {
+        groups.push(("composite action".to_owned(), steps.as_slice()));
     }
+    groups
+}
 
-    for (scope, steps) in step_groups {
+/// Steps that install Rust without going through [`SETUP_RUST`]. Only the action itself
+/// may call `dtolnay/rust-toolchain`.
+fn validate_rust_toolchain_steps(rel_path: &str, doc: &Value) -> Vec<String> {
+    if rel_path == SETUP_RUST_ACTION_FILE {
+        return Vec::new();
+    }
+    let mut errors = Vec::new();
+    for (scope, steps) in step_groups(doc) {
         for (idx, step) in steps.iter().enumerate() {
-            let Some(uses) = step.get("uses").and_then(Value::as_str) else {
+            let Some(uses) = step.get("uses").and_then(Value::as_str).map(str::trim) else {
                 continue;
             };
-            let Some(git_ref) = uses.trim().strip_prefix("dtolnay/rust-toolchain@") else {
+            if !uses.starts_with("dtolnay/rust-toolchain@") {
                 continue;
-            };
-            let step_label = step
+            }
+            let label = step
                 .get("name")
                 .and_then(Value::as_str)
                 .map_or_else(|| format!("step #{}", idx + 1), |n| format!("step `{n}`"));
-            let input_toolchain = step
-                .get("with")
-                .and_then(|w| w.get("toolchain"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-
-            if matches!(git_ref, "master" | "main") && input_toolchain.is_none() {
-                errors.push(format!(
-                    "{rel_path} ({scope}, {step_label}): `{uses}` requires an explicit \
-                     `with.toolchain` input (or pin `dtolnay/rust-toolchain@{pinned_channel}`); \
-                     without it, dtolnay/rust-toolchain exits immediately with \
-                     `'toolchain' is a required input`"
-                ));
-                continue;
-            }
-
-            if is_numeric_rust_version(git_ref) && git_ref != pinned_channel {
-                errors.push(format!(
-                    "{rel_path} ({scope}, {step_label}): `{uses}` drifts from \
-                     rust-toolchain.toml channel `{pinned_channel}`"
-                ));
-            }
-            if let Some(tc) = input_toolchain
-                && is_numeric_rust_version(tc)
-                && tc != pinned_channel
-            {
-                errors.push(format!(
-                    "{rel_path} ({scope}, {step_label}): `with.toolchain: {tc}` drifts from \
-                     rust-toolchain.toml channel `{pinned_channel}`"
-                ));
-            }
+            errors.push(format!(
+                "{rel_path} ({scope}, {label}): `{uses}` installs Rust directly; use \
+                 `uses: {SETUP_RUST}` (extra targets/components via `with:`) so the \
+                 channel comes from rust-toolchain.toml"
+            ));
         }
     }
-
     errors
 }
 
 #[test]
-fn github_workflows_configure_dtolnay_rust_toolchain_validly() {
+fn github_workflows_install_rust_only_through_the_setup_rust_action() {
     let root = repo_root();
-    let pinned = pinned_rust_channel(&root);
     let files = github_yaml_files(&root);
     assert!(!files.is_empty(), "expected at least one workflow under .github/workflows");
 
@@ -147,7 +102,7 @@ fn github_workflows_configure_dtolnay_rust_toolchain_validly() {
         let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {rel}: {e}"));
         let doc: Value =
             serde_yaml_ng::from_str(&raw).unwrap_or_else(|e| panic!("parse {rel}: {e}"));
-        errors.extend(validate_rust_toolchain_steps(&rel, &doc, &pinned));
+        errors.extend(validate_rust_toolchain_steps(&rel, &doc));
     }
 
     assert!(
@@ -158,8 +113,29 @@ fn github_workflows_configure_dtolnay_rust_toolchain_validly() {
 }
 
 #[test]
-fn rust_toolchain_validator_catches_master_without_input_and_version_drift() {
-    let bad_master: Value = serde_yaml_ng::from_str(
+fn setup_rust_action_installs_the_rust_toolchain_toml_channel() {
+    let root = repo_root();
+    let raw = fs::read_to_string(root.join(SETUP_RUST_ACTION_FILE)).expect("read setup-rust action");
+    let doc: Value = serde_yaml_ng::from_str(&raw).expect("parse setup-rust action");
+    let steps = doc["runs"]["steps"].as_array().expect("composite steps");
+    let pin = steps.iter().find(|s| s["id"] == "pin").expect("`pin` step");
+    assert!(
+        pin["run"].as_str().is_some_and(|r| r.contains("rust-toolchain.toml")),
+        "the `pin` step must read the channel from rust-toolchain.toml"
+    );
+    let install = steps
+        .iter()
+        .find(|s| s["uses"].as_str().is_some_and(|u| u.starts_with("dtolnay/rust-toolchain@")))
+        .expect("dtolnay/rust-toolchain step");
+    assert_eq!(install["with"]["toolchain"], "${{ steps.pin.outputs.channel }}");
+    for input in ["targets", "components"] {
+        assert_eq!(install["with"][input], format!("${{{{ inputs.{input} }}}}"));
+    }
+}
+
+#[test]
+fn rust_toolchain_validator_rejects_direct_dtolnay_steps_outside_the_action() {
+    let direct: Value = serde_yaml_ng::from_str(
         r#"
 jobs:
   build:
@@ -167,42 +143,28 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: nightly-2026-12-17
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
+        with:
           targets: wasm32-unknown-unknown
 "#,
     )
     .expect("yaml");
-    let errs = validate_rust_toolchain_steps("docs.yml", &bad_master, "1.98.1");
-    assert_eq!(errs.len(), 1, "expected missing toolchain error: {errs:?}");
-    assert!(errs[0].contains("requires an explicit `with.toolchain` input"));
+    let errs = validate_rust_toolchain_steps(".github/workflows/ci.yml", &direct);
+    assert_eq!(errs.len(), 2, "expected one error per direct step: {errs:?}");
+    assert!(errs[0].contains("step `Setup Rust`") && errs[1].contains("step #2"), "{errs:?}");
 
-    let bad_drift: Value = serde_yaml_ng::from_str(
+    let composite: Value = serde_yaml_ng::from_str(
         r#"
-jobs:
-  build:
-    steps:
-      - uses: dtolnay/rust-toolchain@1.97.0
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.97.0"
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@master
 "#,
     )
     .expect("yaml");
-    let errs = validate_rust_toolchain_steps("ci.yml", &bad_drift, "1.98.1");
-    assert_eq!(errs.len(), 2, "expected two drift errors: {errs:?}");
-
-    let valid: Value = serde_yaml_ng::from_str(
-        r#"
-jobs:
-  build:
-    steps:
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.98.1"
-"#,
-    )
-    .expect("yaml");
-    let errs = validate_rust_toolchain_steps("ok.yml", &valid, "1.98.1");
-    assert!(errs.is_empty(), "expected no errors: {errs:?}");
+    let errs = validate_rust_toolchain_steps(".github/actions/other/action.yml", &composite);
+    assert_eq!(errs.len(), 1, "another composite action must not install Rust: {errs:?}");
+    assert!(validate_rust_toolchain_steps(SETUP_RUST_ACTION_FILE, &composite).is_empty());
 }

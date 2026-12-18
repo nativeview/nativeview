@@ -76,6 +76,12 @@ pub fn get(root: &Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).expect(rel)
 }
 
+/// The `[toolchain].channel` that `rust-toolchain.toml` pins.
+pub fn pinned_channel() -> String {
+    let doc: toml::Value = toml::from_str(&get(&repo_root(), "rust-toolchain.toml")).expect("rust-toolchain.toml parses");
+    doc["toolchain"]["channel"].as_str().expect("[toolchain].channel").to_owned()
+}
+
 /// Every file under `root` (relative POSIX path -> content), sorted.
 pub fn snapshot(root: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
