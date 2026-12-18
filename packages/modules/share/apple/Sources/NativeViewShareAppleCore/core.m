@@ -7,13 +7,7 @@
 #import <stdlib.h>
 #import <string.h>
 
-#ifdef NV_SHARE_APPLE_RUST_BUILD
-/* Keep Objective-C runtime class names distinct in Cargo-compiled builds (`[INV:os-module-single-source]`). */
-#define NvMacShareSession NvMacRustShareSession
-#define NvIosShareItemSource NvIosRustShareItemSource
-#define NvIosShareSession NvIosRustShareSession
-#define NvShareAppleState NvShareAppleRustState
-#endif
+#import "internal_rust_syms.h"
 
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>

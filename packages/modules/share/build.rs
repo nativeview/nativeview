@@ -16,7 +16,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     const POLICY_H: &str = "cxx/include/nv/share/nv_share_policy.generated.h";
     const VALIDATION_H: &str = "cxx/include/nv/share/validation.h";
-    rerun_if_changed(&[POLICY_H, VALIDATION_H, "windows/winrt_abi.h", "linux/portal.h"]);
+    rerun_if_changed(&[
+        POLICY_H,
+        VALIDATION_H,
+        "apple/Sources/NativeViewShareAppleCore/internal_rust_syms.h",
+        "windows/winrt_abi.h",
+        "linux/portal.h",
+    ]);
 
     // On a fresh clone/worktree before `nv codegen abi` has run, provide a bootstrap policy header
     // in `OUT_DIR` so `nativeview-share --features native` still compiles cleanly.
