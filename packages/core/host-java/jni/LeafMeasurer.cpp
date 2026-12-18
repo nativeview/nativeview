@@ -15,7 +15,15 @@ using nv::android::with_env;
 
 namespace nv::android {
 
+void JavaLeafMeasurer::release_buffers(JNIEnv* env) noexcept {
+  slab_buf.release(env);
+  if (row_arr_cache != nullptr && env != nullptr) env->DeleteGlobalRef(row_arr_cache);
+  row_arr_cache = nullptr;
+  row_arr_cap = 0;
+}
+
 void JavaLeafMeasurer::release(JNIEnv* env) noexcept {
+  release_buffers(env);
   if (target != nullptr && env != nullptr) env->DeleteGlobalRef(target);
   target = nullptr;
   measure_method = nullptr;
@@ -47,15 +55,29 @@ uint32_t on_leaf_measure(void* ctx, const NvLeafMeasureInput* input, float* out_
         input->row_word_count <= static_cast<uint32_t>(std::numeric_limits<jsize>::max())) {
       static_assert(sizeof(jint) == sizeof(uint32_t), "jint must match uint32_t");
       const auto count = static_cast<jsize>(input->row_word_count);
-      row_arr = env->NewIntArray(count);
+      if (entry->row_arr_cache == nullptr || entry->row_arr_cap != count) {
+        if (entry->row_arr_cache != nullptr) {
+          env->DeleteGlobalRef(entry->row_arr_cache);
+          entry->row_arr_cache = nullptr;
+          entry->row_arr_cap = 0;
+        }
+        jintArray local = env->NewIntArray(count);
+        if (local != nullptr && !env->ExceptionCheck()) {
+          entry->row_arr_cache = static_cast<jintArray>(env->NewGlobalRef(local));
+          env->DeleteLocalRef(local);
+          if (entry->row_arr_cache != nullptr && !env->ExceptionCheck()) {
+            entry->row_arr_cap = count;
+          }
+        }
+      }
+      row_arr = entry->row_arr_cache;
       if (row_arr != nullptr && !env->ExceptionCheck()) {
         env->SetIntArrayRegion(row_arr, 0, count, reinterpret_cast<const jint*>(input->row_words));
       }
     }
     jobject slab_buf = nullptr;
-    if (!env->ExceptionCheck() && input->text_slab.ptr != nullptr && input->text_slab.len > 0u) {
-      slab_buf = env->NewDirectByteBuffer(const_cast<uint8_t*>(input->text_slab.ptr),
-                                          static_cast<jlong>(input->text_slab.len));
+    if (!env->ExceptionCheck()) {
+      (void)entry->slab_buf.sync(env, input->text_slab.ptr, input->text_slab.len, &slab_buf);
     }
     const float nan_out[2] = {NAN, NAN};
     if (!env->ExceptionCheck()) env->SetFloatArrayRegion(s->leaf_measure_out, 0, 2, nan_out);

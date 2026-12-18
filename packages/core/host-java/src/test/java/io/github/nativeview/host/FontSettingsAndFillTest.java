@@ -1,9 +1,11 @@
 package io.github.nativeview.host;
 
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 /** Unit tests for {@link FontSettings}, {@link BackgroundFill}, and inherited {@code fontVariations}. */
 final class FontSettingsAndFillTest {
@@ -12,6 +14,7 @@ final class FontSettingsAndFillTest {
     static void run(Check c) {
         testFontVariations(c);
         testFontFeaturesAndParagraphRuns(c);
+        testParagraphViewDirectBuffersAndZeroAlloc(c);
         testBackgroundFill(c);
         testInheritedFontVariations(c);
     }
@@ -43,6 +46,105 @@ final class FontSettingsAndFillTest {
         c.that(a.features(1).equals("'tnum' 1") && a.variations(1) == null, "per-run settings accessors");
         c.that(a.baselineShift(1) == 12f && a.baselineShift(0) == 0f, "per-run baseline shift");
         c.that(ParagraphRuns.single("x", 16f, 400).size() == 1, "single-run paragraph");
+    }
+
+    private static void testParagraphViewDirectBuffersAndZeroAlloc(Check c) {
+        // Multi-run paragraph with UTF-8 BMP + astral emoji (4-byte UTF-8 = 2 UTF-16 code units),
+        // font families, font variations, font features, hidden run, and baseline shift.
+        final byte[] run0Bytes = "Hi \ud83d\ude80 ".getBytes(StandardCharsets.UTF_8); // 8 UTF-8 bytes, 6 UTF-16 units
+        final byte[] run1Bytes = "£32".getBytes(StandardCharsets.UTF_8); // 4 UTF-8 bytes, 3 UTF-16 units
+        final byte[] fullTextBytes = new byte[run0Bytes.length + run1Bytes.length];
+        System.arraycopy(run0Bytes, 0, fullTextBytes, 0, run0Bytes.length);
+        System.arraycopy(run1Bytes, 0, fullTextBytes, run0Bytes.length, run1Bytes.length);
+
+        final byte[] famSlabBytes = "monospace\u0000serif".getBytes(StandardCharsets.UTF_8);
+        final ByteBuffer textBuf = ByteBuffer.allocateDirect(fullTextBytes.length);
+        textBuf.put(fullTextBytes).flip();
+        final ByteBuffer famBuf = ByteBuffer.allocateDirect(famSlabBytes.length);
+        famBuf.put(famSlabBytes).flip();
+
+        final ByteBuffer settingsBuf = ByteBuffer.allocateDirect(2 * NvRuntimeAbi.SIZEOF_FONT_SETTING)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        settingsBuf.putInt(0, FontSettings.TAG_WGHT);
+        settingsBuf.putFloat(4, 650f);
+        settingsBuf.putInt(NvRuntimeAbi.SIZEOF_FONT_SETTING, FontSettings.tag("tnum"));
+        settingsBuf.putFloat(NvRuntimeAbi.SIZEOF_FONT_SETTING + 4, 1f);
+
+        final ByteBuffer runsBuf = ByteBuffer.allocateDirect(2 * NvRuntimeAbi.SIZEOF_TEXT_RUN)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        // Run 0: visible, node 10, monospace, wght=650
+        runsBuf.putInt(NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, 0);
+        runsBuf.putInt(NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, run0Bytes.length);
+        runsBuf.putInt(NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, 10);
+        runsBuf.putFloat(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, 18f);
+        runsBuf.putInt(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF, 0);
+        runsBuf.putInt(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN, 9);
+        runsBuf.putShort(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, (short) 600);
+        runsBuf.put(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_STYLE, (byte) NvTables.Values.FontStyle.ITALIC);
+        runsBuf.putShort(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VAR_OFF, (short) 0);
+        runsBuf.putShort(NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VAR_LEN, (short) 1);
+        // Run 1: hidden, node 11, serif, tnum=1, baselineShift=4f
+        final int r1 = NvRuntimeAbi.SIZEOF_TEXT_RUN;
+        runsBuf.putInt(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, run0Bytes.length);
+        runsBuf.putInt(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, run1Bytes.length);
+        runsBuf.putInt(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, 11);
+        runsBuf.putFloat(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, 24f);
+        runsBuf.putInt(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF, 10);
+        runsBuf.putInt(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN, 5);
+        runsBuf.putShort(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, (short) 700);
+        runsBuf.put(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS, (byte) NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN);
+        runsBuf.putShort(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEAT_OFF, (short) 1);
+        runsBuf.putShort(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEAT_LEN, (short) 1);
+        runsBuf.putFloat(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT, 4f);
+
+        final ParagraphView v = new ParagraphView();
+        v.attach(textBuf, 0, fullTextBytes.length, runsBuf, 2, famBuf, famSlabBytes.length,
+                settingsBuf, 2, NvTables.Values.TextAlign.CENTER, NvRuntimeAbi.BASE_DIR_LTR, 3, 0, 0, 0);
+        c.eq(v.runCount(), 2, "ParagraphView runCount");
+        c.eq(v.utf16Length(), 9, "ParagraphView UTF-16 length counts surrogate pair as 2");
+        c.eq(v.runUtf16Length(0), 6, "run 0 UTF-16 length");
+        c.eq(v.runUtf16Length(1), 3, "run 1 UTF-16 length");
+        c.eq(v.hitTestNodeIdAtUtf16Offset(4), 10, "hit test on emoji surrogate maps to run 0");
+        c.eq(v.hitTestNodeIdAtUtf16Offset(6), 0, "hit test on HIDDEN run 1 returns 0");
+        c.eq(v.runFontFamily(0), "monospace", "run 0 font family");
+        c.eq(v.runFontFamily(1), "serif", "run 1 font family");
+        c.eq(v.runVariationsCss(0), "\"wght\" 650", "run 0 direct-buffer variations CSS");
+        c.eq(v.runFeaturesCss(1), "\"tnum\" 1", "run 1 direct-buffer features CSS");
+        c.that(v.runBaselineShift(1) == 4f, "run 1 baseline shift");
+        final ParagraphRuns materialized = v.toParagraphRuns();
+        c.eq(materialized.text, "Hi \ud83d\ude80 £32", "toParagraphRuns text parity");
+        c.eq(materialized.starts[1], 6, "toParagraphRuns UTF-16 start parity");
+        c.eq(materialized.ends[1], 9, "toParagraphRuns UTF-16 end parity");
+
+        final ParagraphView.Snapshot snap = v.snapshot();
+        c.that(v.layoutEquals(snap) && v.layoutHash() == snap.hashCode(), "Snapshot matches live ParagraphView");
+        // Changing nodeId / runFlags MUST NOT change layoutHash or break layoutEquals!
+        runsBuf.putInt(NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, 999);
+        c.that(v.layoutEquals(snap) && v.layoutHash() == snap.hashCode(), "nodeId does not affect layout key");
+        // Changing baselineShift MUST invalidate layoutEquals!
+        runsBuf.putFloat(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT, 8f);
+        c.that(!v.layoutEquals(snap), "baselineShift invalidates layout key");
+        runsBuf.putFloat(r1 + NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT, 4f);
+
+        if (Alloc.supported()) {
+            final int[] sink = new int[1];
+            final Runnable body = () -> {
+                for (int i = 0; i < 64; i++) {
+                    v.attach(textBuf, 0, fullTextBytes.length, runsBuf, 2, famBuf, famSlabBytes.length,
+                            settingsBuf, 2, NvTables.Values.TextAlign.CENTER, NvRuntimeAbi.BASE_DIR_LTR, 3, 0, 0, 0);
+                    sink[0] += v.layoutHash()
+                            + (v.layoutEquals(snap) ? 1 : 0)
+                            + v.hitTestNodeIdAtUtf16Offset(4)
+                            + v.runFontWeight(0)
+                            + Float.floatToRawIntBits(v.runFontSize(1));
+                    v.detach();
+                }
+            };
+            for (int w = 0; w < 256; w++) body.run();
+            c.eq(Alloc.bytes(body), 0, "steady-state ParagraphView attach + O(1) reads + hash + snapshot match + hitTest + detach allocate 0 bytes");
+        }
+        v.detach();
+        c.eq(v.runCount(), 0, "detach clears ParagraphView");
     }
 
     private static void testFontVariations(Check c) {

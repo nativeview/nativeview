@@ -538,6 +538,83 @@ public final class SceneJniTest {
         c.that(seenDir[0] >= 0, "JNI measureParagraph passes baseDirection (" + seenDir[0] + ")");
         c.eq(seenFamiliesLen[0], 1, "JNI measureParagraph marshals fontFamilies array");
 
+        // Zero-copy ParagraphView JNI contract under -Xcheck:jni: direct buffers preserve fields,
+        // detach cleanly after callback return, and steady-state measureParagraphView allocates 0 JVM bytes.
+        final int[] viewAlign = {-1};
+        final int[] viewDir = {-1};
+        final int[] viewRuns = {-1};
+        final float[] viewFontSize = {0f};
+        final int[] viewFontWeight = {0};
+        final io.github.nativeview.host.ParagraphView[] escapedRef = {null};
+        final int[] viewCalls = {0};
+        final int[] viewSink = {0};
+        c.eq(NativeRuntime.setTextMeasurer(h, new NativeRuntime.TextMeasurer() {
+            @Override
+            public void measure(String text, float fontSize, int fontWeight, float maxWidth, float[] out) {
+                out[0] = 40f;
+                out[1] = 20f;
+            }
+
+            @Override
+            public void measureParagraphView(io.github.nativeview.host.ParagraphView p, float maxWidth, float[] out) {
+                viewCalls[0]++;
+                escapedRef[0] = p;
+                if (p.textEqualsAscii("Hello NV")) {
+                    viewAlign[0] = p.textAlign();
+                    viewDir[0] = p.baseDirection();
+                    viewRuns[0] = p.runCount();
+                    viewFontSize[0] = p.runFontSize(0);
+                    viewFontWeight[0] = p.runFontWeight(0);
+                }
+                viewSink[0] += p.layoutHash() + p.runCount() + p.textAlign();
+                out[0] = 80f;
+                out[1] = 20f;
+            }
+        }), 0, "install direct-buffer ParagraphView measurer");
+        c.eq(NativeRuntime.tick(h, 0f, null), 0, "relayout with ParagraphView measurer");
+        c.eq(viewAlign[0], NvTables.Values.TextAlign.CENTER, "JNI measureParagraphView preserves textAlign");
+        c.that(viewDir[0] >= 0, "JNI measureParagraphView preserves baseDirection");
+        c.eq(viewRuns[0], 1, "JNI measureParagraphView preserves runCount");
+        c.that(viewFontSize[0] == 24f && viewFontWeight[0] == 700, "JNI measureParagraphView preserves fontSize/weight");
+        c.that(escapedRef[0] != null && escapedRef[0].runCount() == 0 && escapedRef[0].isEmpty(),
+                "JNI detaches ParagraphView immediately after callback return");
+
+        // Steady-state JNI allocation guard: mutating "Hello NV" in a copy of showcase_1.nv02 forces
+        // real JNI on_measure callbacks every frame while keeping stable text_slab & single-run stack pointers.
+        final ByteBuffer mutFrame = fx.frame("showcase_1.nv02");
+        int helloOff = -1;
+        for (int p = 0; p <= mutFrame.limit() - 8; p++) {
+            if (mutFrame.get(p) == 'H' && mutFrame.get(p + 1) == 'e' && mutFrame.get(p + 2) == 'l'
+                    && mutFrame.get(p + 3) == 'l' && mutFrame.get(p + 4) == 'o' && mutFrame.get(p + 5) == ' '
+                    && mutFrame.get(p + 6) == 'N' && mutFrame.get(p + 7) == 'V') {
+                helloOff = p;
+                break;
+            }
+        }
+        c.that(helloOff >= 0, "located Hello NV in fixture for JNI zero-alloc guard");
+        if (helloOff >= 0) {
+            for (int i = 0; i < 64; i++) {
+                mutFrame.put(helloOff + 5, (byte) ('A' + (i / 26) % 26));
+                mutFrame.put(helloOff + 6, (byte) ('a' + (i % 26)));
+                NativeRuntime.submitFrame(h, mutFrame, mutFrame.limit());
+            }
+            final com.sun.management.ThreadMXBean bean =
+                    (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+            final long tid = Thread.currentThread().getId();
+            viewCalls[0] = 0;
+            final long b0 = bean.getThreadAllocatedBytes(tid);
+            for (int i = 64; i < 192; i++) {
+                mutFrame.put(helloOff + 5, (byte) ('A' + (i / 26) % 26));
+                mutFrame.put(helloOff + 6, (byte) ('a' + (i % 26)));
+                NativeRuntime.submitFrame(h, mutFrame, mutFrame.limit());
+            }
+            final long allocated = bean.getThreadAllocatedBytes(tid) - b0;
+            c.that(viewCalls[0] >= 100, "steady-state JNI guard exercised >=100 real on_measure calls: " + viewCalls[0]);
+            c.eq(allocated, 0L, "steady-state JNI measureParagraphView must allocate 0 JVM bytes across " + viewCalls[0] + " calls");
+        }
+        // Restore showcase_1.nv02 for subsequent assertions in layoutAndMeasure.
+        c.eq(NativeRuntime.submitFrame(h, f1, f1.remaining()), 0, "restore showcase_1");
+
         c.eq(NativeRuntime.setTextMeasurer(h, null), 0, "remove measurer");
         c.eq(NativeRuntime.tick(h, 0f, null), 0, "relayout without the measurer");
         s = scene.acquire();

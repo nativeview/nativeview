@@ -39,15 +39,29 @@ struct JavaCallback {
   void release(JNIEnv* env) noexcept;
 };
 
-/// A Java `NativeRuntime.TextMeasurer` held as a `GlobalRef` with resolved paragraph measure & hit-test methods.
+/// A Java `NativeRuntime.TextMeasurer` held as a `GlobalRef` with resolved zero-copy
+/// `ParagraphView` measure & hit-test methods and cached `DirectByteBuffer` views.
 struct JavaMeasurer {
   jobject target = nullptr;
-  jmethodID measure_paragraph_method = nullptr;
-  jmethodID hit_test_paragraph_method = nullptr;
-  /// `io.github.nativeview.host.ParagraphRuns` (a `GlobalRef`: measure callbacks may run on a
-  /// native thread whose `FindClass` cannot see app classes) and its constructor.
-  jclass runs_class = nullptr;
-  jmethodID runs_ctor = nullptr;
+  jmethodID measure_view_method = nullptr;
+  jmethodID hit_test_view_method = nullptr;
+  /// Reusable `io.github.nativeview.host.ParagraphView` (`GlobalRef`) bound synchronously for each
+  /// measure / hit-test callback and unconditionally detached before returning to native code.
+  jobject view_obj = nullptr;
+  jmethodID view_attach = nullptr;
+  jmethodID view_detach = nullptr;
+  nv::host::jni::CachedDirectBuffer text_buf;
+  nv::host::jni::CachedDirectBuffer runs_buf;
+  nv::host::jni::CachedDirectBuffer families_buf;
+  nv::host::jni::CachedDirectBuffer settings_buf;
+
+  JavaMeasurer() noexcept = default;
+  JavaMeasurer(const JavaMeasurer&) = delete;
+  JavaMeasurer& operator=(const JavaMeasurer&) = delete;
+  JavaMeasurer(JavaMeasurer&&) = delete;
+  JavaMeasurer& operator=(JavaMeasurer&&) = delete;
+
+  void release_buffers(JNIEnv* env) noexcept;
   void release(JNIEnv* env) noexcept;
 };
 
@@ -85,12 +99,17 @@ struct JavaHostEventListener {
 
 struct AndroidSurface;
 
-/// A per-table Java `NativeRuntime.LeafMeasurer` held as a `GlobalRef` with resolved method.
+/// A per-table Java `NativeRuntime.LeafMeasurer` held as a `GlobalRef` with resolved method
+/// and cached direct/row buffers to avoid per-measure JNI allocations.
 struct JavaLeafMeasurer {
   AndroidSurface* surface = nullptr;
   uint64_t table_key = 0u;
   jobject target = nullptr;
   jmethodID measure_method = nullptr;
+  nv::host::jni::CachedDirectBuffer slab_buf;
+  jintArray row_arr_cache = nullptr;
+  jsize row_arr_cap = 0;
+  void release_buffers(JNIEnv* env) noexcept;
   void release(JNIEnv* env) noexcept;
 };
 

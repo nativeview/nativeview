@@ -940,5 +940,54 @@ class NvSceneRendererTest : RendererTestBase() {
         assertEquals("distinct fontFeatures misses paragraph cache", 3, measurer.paragraphCacheMisses.get())
         measurer.measureParagraph(para("\"wght\" 300", "\"tnum\" 1", 4f), 120f, paraOut)
         assertEquals("distinct baseline shifts miss paragraph cache", 4, measurer.paragraphCacheMisses.get())
+
+        // 6. Zero-copy direct-buffer ParagraphView matches ParagraphRuns and hits the cache cleanly.
+        val view = io.github.nativeview.host.ParagraphView()
+        val textBytes = "Hello world".toByteArray(Charsets.UTF_8)
+        val textBuf = ByteBuffer.allocateDirect(textBytes.size).apply { put(textBytes); flip() }
+        fun attachView(wght: Float, tnum: Boolean, shift: Float) {
+            val settingCount = if (tnum) 2 else 1
+            val settingsBuf = ByteBuffer.allocateDirect(settingCount * io.github.nativeview.host.generated.NvRuntimeAbi.SIZEOF_FONT_SETTING)
+                .order(ByteOrder.LITTLE_ENDIAN)
+            settingsBuf.putInt(0, ('w'.code shl 24) or ('g'.code shl 16) or ('h'.code shl 8) or 't'.code)
+            settingsBuf.putFloat(4, wght)
+            if (tnum) {
+                val o = io.github.nativeview.host.generated.NvRuntimeAbi.SIZEOF_FONT_SETTING
+                settingsBuf.putInt(o, ('t'.code shl 24) or ('n'.code shl 16) or ('u'.code shl 8) or 'm'.code)
+                settingsBuf.putFloat(o + 4, 1f)
+            }
+            val runsBuf = ByteBuffer.allocateDirect(io.github.nativeview.host.generated.NvRuntimeAbi.SIZEOF_TEXT_RUN)
+                .order(ByteOrder.LITTLE_ENDIAN)
+            runsBuf.putInt(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, 0)
+            runsBuf.putInt(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, textBytes.size)
+            runsBuf.putInt(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, 42)
+            runsBuf.putFloat(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, 16f)
+            runsBuf.putShort(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, 400)
+            runsBuf.putShort(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VAR_OFF, 0)
+            runsBuf.putShort(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VAR_LEN, 1)
+            runsBuf.putShort(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEAT_OFF, 1)
+            runsBuf.putShort(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEAT_LEN, if (tnum) 1 else 0)
+            runsBuf.putFloat(io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT, shift)
+            view.attach(textBuf, 0, textBytes.size, runsBuf, 1, null, 0, settingsBuf, settingCount, 0, 0, 0, 0, 0, 0)
+        }
+        val viewOut = FloatArray(2)
+        attachView(700f, false, 0f)
+        measurer.measureParagraphView(view, 120f, viewOut)
+        val missesAfterFirst = measurer.paragraphCacheMisses.get()
+        assertEquals(5, missesAfterFirst)
+        assertTrue("ParagraphView measured positive dimensions", viewOut[0] > 0f && viewOut[1] > 0f)
+        val hitsBefore = measurer.paragraphCacheHits.get()
+        assertEquals(42, measurer.hitTestParagraphView(view, 120f, 4f, 4f))
+        assertEquals("hitTestParagraphView reuses cached StaticLayout with zero misses", hitsBefore + 1, measurer.paragraphCacheHits.get())
+        assertEquals(missesAfterFirst, measurer.paragraphCacheMisses.get())
+        val viewOut2 = FloatArray(2)
+        measurer.measureParagraphView(view, 120f, viewOut2)
+        assertEquals("repeat measureParagraphView hits cache", hitsBefore + 2, measurer.paragraphCacheHits.get())
+        assertEquals(viewOut[0], viewOut2[0], 0f)
+        assertEquals(viewOut[1], viewOut2[1], 0f)
+        attachView(300f, true, 4f)
+        measurer.measureParagraphView(view, 120f, viewOut2)
+        assertEquals("distinct direct-buffer settings miss paragraph cache", missesAfterFirst + 1, measurer.paragraphCacheMisses.get())
+        view.detach()
     }
 }

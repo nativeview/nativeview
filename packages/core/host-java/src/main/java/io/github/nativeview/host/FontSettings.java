@@ -1,5 +1,6 @@
 package io.github.nativeview.host;
 
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.nio.ByteBuffer;
@@ -254,6 +255,40 @@ public final class FontSettings {
     public String toAndroidSettings() {
         if (tags.length == 0) return null;
         return formatAxes('\'');
+    }
+
+    /**
+     * Formats {@code len} {@code NvFontSetting} entries starting at {@code off} in a little-endian
+     * direct buffer as CSS {@code font-variation-settings} / {@code font-feature-settings}
+     * ({@code "wght" 700}), matching C++ {@code format_font_settings_css}, or returns {@code null}
+     * when empty / no valid finite entries exist.
+     */
+    public static String formatDirectBufferCss(
+            ByteBuffer settingsBuf, int settingsBase, int settingCount, int off, int len) {
+        if (settingsBuf == null || len <= 0 || off < 0 || off > settingCount || len > settingCount - off) {
+            return null;
+        }
+        StringBuilder sb = null;
+        for (int i = 0; i < len; i++) {
+            final int at = settingsBase + (off + i) * NvRuntimeAbi.SIZEOF_FONT_SETTING;
+            final int tag = settingsBuf.getInt(at + NvRuntimeAbi.FONT_SETTING_OFFSET_TAG);
+            final float val = settingsBuf.getFloat(at + NvRuntimeAbi.FONT_SETTING_OFFSET_VALUE);
+            if (!isValidTag(tag) || !Float.isFinite(val)) continue;
+            if (sb == null) {
+                sb = new StringBuilder(len * 14);
+            } else {
+                sb.append(", ");
+            }
+            sb.append('"');
+            for (int shift = 24; shift >= 0; shift -= 8) {
+                final char ch = (char) ((tag >>> shift) & 0xFF);
+                if (ch == '\\' || ch == '"') sb.append('\\');
+                sb.append(ch);
+            }
+            sb.append("\" ");
+            appendNumber(sb, val);
+        }
+        return sb == null ? null : sb.toString();
     }
 
     private String formatAxes(char quote) {

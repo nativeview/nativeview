@@ -24,6 +24,7 @@ import android.widget.TextView;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphRuns;
 import io.github.nativeview.host.ParagraphSlabs;
+import io.github.nativeview.host.ParagraphView;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.TextStyle;
@@ -386,6 +387,27 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             if (letterSpacingEm != 0f) tp.setLetterSpacing(letterSpacingEm);
             tp.baselineShift += baselineShiftPx;
         }
+    }
+
+    /** {@code v}'s direct-buffer runs as one {@link SpannableStringBuilder} (zero parallel-array marshaling). */
+    static SpannableStringBuilder buildMeasureSpannable(ParagraphView v, float density, float fontScale) {
+        final SpannableStringBuilder sb = new SpannableStringBuilder();
+        final int n = v.runCount();
+        for (int k = 0; k < n; k++) {
+            final int start = sb.length();
+            final String piece = v.runText(k);
+            if (piece.isEmpty()) continue;
+            sb.append(piece);
+            final int end = sb.length();
+            sb.setSpan(
+                    new RunMetricSpan(
+                            v.runFontSize(k), v.runFontWeight(k),
+                            v.runFontStyle(k) != NvTables.Values.FontStyle.NORMAL,
+                            v.runFontFamily(k), v.runVariationsCss(k), v.runFeaturesCss(k),
+                            v.runLetterSpacing(k), v.runBaselineShift(k), density, fontScale),
+                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
     }
 
     /** {@code p}'s text with one {@link RunMetricSpan} per run (what measurement shapes). */

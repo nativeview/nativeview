@@ -29,6 +29,10 @@ void release_scene(AndroidSurface& s) noexcept { s.scene.reset(); }
 void release_buffers(AndroidSurface& s, JNIEnv* env) noexcept {
   release_scene(s);
   s.frame_packer.release(env);
+  s.measurer.release_buffers(env);
+  for (auto& kv : s.leaf_measurers) {
+    kv.second->release_buffers(env);
+  }
 }
 
 jint status_of(AndroidSurface& s, NvRuntimeStatus status) {

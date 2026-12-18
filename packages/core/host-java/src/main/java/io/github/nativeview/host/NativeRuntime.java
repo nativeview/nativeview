@@ -70,6 +70,25 @@ public final class NativeRuntime {
         default int hitTestParagraph(ParagraphRuns p, float boxWidth, float x, float y) {
             return 0;
         }
+
+        /**
+         * Zero-copy direct-buffer paragraph measurement entry point invoked by JNI.
+         *
+         * <p>{@code p} is detached immediately on return; implementations caching layouts must take
+         * {@link ParagraphView#snapshot()}. Defaults to {@link #measureParagraph} for compatibility
+         * with simple/test measurers.
+         */
+        default void measureParagraphView(ParagraphView p, float maxWidth, float[] out) {
+            measureParagraph(p.toParagraphRuns(), maxWidth, out);
+        }
+
+        /**
+         * Zero-copy direct-buffer paragraph hit-test entry point invoked by JNI.
+         * Defaults to {@link #hitTestParagraph} for compatibility with simple/test measurers.
+         */
+        default int hitTestParagraphView(ParagraphView p, float boxWidth, float x, float y) {
+            return hitTestParagraph(p.toParagraphRuns(), boxWidth, x, y);
+        }
     }
 
     /**
