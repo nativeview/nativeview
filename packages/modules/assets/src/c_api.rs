@@ -54,20 +54,24 @@ fn build_source(root: Option<PathBuf>, cache_dir: Option<PathBuf>) -> Option<NvH
 }
 
 fn error_to_status(err: &AssetError, size_out: *mut u64) -> i32 {
+    use crate::status::{
+        NV_ASSET_INVALID_ENCODING, NV_ASSET_INVALID_URI, NV_ASSET_IO, NV_ASSET_NOT_FOUND,
+        NV_ASSET_NOT_REGULAR_FILE, NV_ASSET_PATH_TRAVERSAL, NV_ASSET_TOO_LARGE,
+    };
     match *err {
-        AssetError::InvalidUri(_) => 2,      // NV_ASSET_INVALID_URI
-        AssetError::InvalidEncoding => 3,    // NV_ASSET_INVALID_ENCODING
-        AssetError::PathTraversal => 4,      // NV_ASSET_PATH_TRAVERSAL
-        AssetError::NotFound => 5,           // NV_ASSET_NOT_FOUND
-        AssetError::NotRegularFile => 6,     // NV_ASSET_NOT_REGULAR_FILE
+        AssetError::InvalidUri(_) => NV_ASSET_INVALID_URI,
+        AssetError::InvalidEncoding => NV_ASSET_INVALID_ENCODING,
+        AssetError::PathTraversal => NV_ASSET_PATH_TRAVERSAL,
+        AssetError::NotFound => NV_ASSET_NOT_FOUND,
+        AssetError::NotRegularFile => NV_ASSET_NOT_REGULAR_FILE,
         AssetError::TooLarge { size, .. } => {
             if !size_out.is_null() {
                 // SAFETY: caller provided a valid writable pointer (or NULL).
                 unsafe { *size_out = size as u64 };
             }
-            7 // NV_ASSET_TOO_LARGE
+            NV_ASSET_TOO_LARGE
         }
-        AssetError::Io(_) | AssetError::Unsupported => 8, // NV_ASSET_IO
+        AssetError::Io(_) | AssetError::Unsupported => NV_ASSET_IO,
     }
 }
 

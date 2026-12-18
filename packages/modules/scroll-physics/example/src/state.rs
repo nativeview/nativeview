@@ -160,12 +160,13 @@ impl SnapPreset {
 
     #[must_use]
     pub const fn table_snap_mode(self) -> ScrollSnapMode {
-        match self {
-            Self::Free => ScrollSnapMode::None,
-            Self::Page => ScrollSnapMode::Page,
-            Self::FixedExtent => ScrollSnapMode::FixedExtent,
-            Self::Detent => ScrollSnapMode::Inherit,
-        }
+        const MAP: [ScrollSnapMode; 4] = [
+            ScrollSnapMode::None,
+            ScrollSnapMode::Page,
+            ScrollSnapMode::FixedExtent,
+            ScrollSnapMode::Inherit,
+        ];
+        MAP[self as usize]
     }
 
     #[must_use]

@@ -6,8 +6,6 @@
 
 use std::any::TypeId;
 
-use nativeview_tables::ColorSpace;
-
 use super::types::f32_changed;
 use super::{TraitKey, TraitOverrides, TraitStore};
 
@@ -29,16 +27,6 @@ impl DisplayColorGamut {
     #[inline]
     pub const fn supports_wide_color(self) -> bool {
         !matches!(self, Self::Srgb)
-    }
-
-    /// Maps this gamut to its matching [`ColorSpace`].
-    #[inline]
-    pub const fn to_color_space(self) -> ColorSpace {
-        match self {
-            Self::Srgb => ColorSpace::Srgb,
-            Self::DisplayP3 => ColorSpace::DisplayP3,
-            Self::Rec2020 => ColorSpace::Rec2020,
-        }
     }
 }
 
@@ -251,7 +239,7 @@ mod tests {
             .with::<DisplayCapabilities>(DisplayCapabilities::PROMOTION_XDR);
         let env = store.environment().with_overrides(&overrides);
         assert!(env.get::<DisplayColorGamut>().supports_wide_color());
-        assert_eq!(env.get::<DisplayColorGamut>().to_color_space(), ColorSpace::DisplayP3);
+        assert_eq!(env.get::<DisplayColorGamut>(), DisplayColorGamut::DisplayP3);
         assert_eq!(env.get::<DisplayHdrHeadroom>(), 2.5);
         assert_eq!(env.get::<DisplayRefreshRate>(), 120.0);
         assert!(env.get::<DisplayCapabilities>().is_hdr());
@@ -302,9 +290,7 @@ mod tests {
 
         // 2. Rec2020 gamut, sanitized(), is_hdr boundary, supports_high_refresh boundary.
         assert!(DisplayColorGamut::Rec2020.supports_wide_color());
-        assert_eq!(DisplayColorGamut::Rec2020.to_color_space(), ColorSpace::Rec2020);
         assert!(!DisplayColorGamut::Srgb.supports_wide_color());
-        assert_eq!(DisplayColorGamut::Srgb.to_color_space(), ColorSpace::Srgb);
 
         let clean = nan_caps.sanitized();
         assert_eq!(clean.hdr_headroom, 1.0);

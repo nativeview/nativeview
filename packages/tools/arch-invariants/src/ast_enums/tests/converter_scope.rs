@@ -99,6 +99,28 @@ fn view_to_owned_payload_tag_and_derived_forwarders_are_not_converters() {
                 }
             }
         }
+        pub enum CanvasOp { Clear, Fill, Stroke }
+        pub enum CanvasOpRef<'a> { Clear, Fill, Stroke(&'a [u8]) }
+        impl CanvasOpRef<'_> {
+            pub fn to_owned(self) -> CanvasOp {
+                match self {
+                    Self::Clear => CanvasOp::Clear,
+                    Self::Fill => CanvasOp::Fill,
+                    Self::Stroke(_) => CanvasOp::Stroke,
+                }
+            }
+        }
+        pub enum RpcCode { Ok, Invalid, NotFound, Internal }
+        impl RpcCode {
+            pub fn from_http_status(code: u16) -> Self {
+                match code {
+                    200 => Self::Ok,
+                    400 => Self::Invalid,
+                    404 => Self::NotFound,
+                    _ => Self::Internal,
+                }
+            }
+        }
         pub enum Filter { Blur(f32), Contrast(f32), Grayscale(f32) }
         pub enum FilterKind { Blur, Contrast, Grayscale }
         impl Filter {

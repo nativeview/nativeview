@@ -18,26 +18,7 @@ use crate::render::focusable_mod;
 use crate::tokens::card_radius;
 
 /// Where the panel opens relative to its trigger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PopoverPlacement {
-    /// Below the trigger, right edges aligned (navbar controls at the end of a row).
-    #[default]
-    BelowEnd,
-    /// Below the trigger, left edges aligned.
-    BelowStart,
-    /// Above the trigger, right edges aligned (footer controls).
-    AboveEnd,
-}
-
-impl PopoverPlacement {
-    const fn overlay(self) -> OverlayPlacement {
-        match self {
-            Self::BelowEnd => OverlayPlacement::BottomEnd,
-            Self::BelowStart => OverlayPlacement::BottomStart,
-            Self::AboveEnd => OverlayPlacement::TopEnd,
-        }
-    }
-}
+pub use nativeview_tables::tables::OverlayPlacement as PopoverPlacement;
 
 /// Gap between the trigger and the panel, and the panel's minimum distance to the viewport edge.
 const GAP_PX: f32 = 8.0;
@@ -56,14 +37,14 @@ pub struct Popover {
 }
 
 impl Popover {
-    /// A closed popover with a 320 px panel opening [`PopoverPlacement::BelowEnd`].
+    /// A closed popover with a 320 px panel opening [`OverlayPlacement::BottomEnd`].
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             trigger_label: None,
             open: LocalSignal::new(false),
-            placement: PopoverPlacement::default(),
+            placement: OverlayPlacement::BottomEnd,
             width: Rc::new(|| 320.0),
             presentation: None,
         }
@@ -140,7 +121,7 @@ impl Popover {
             .with(focusable_mod())
             .on_press(move |_| open.set(!open.get()));
         let panel_id = format!("{id}-panel");
-        let overlay_placement = placement.overlay();
+        let overlay_placement = placement;
         Node::new()
             .test_id(id)
             .style(TypedStyle::new().position_relative().flex_row())

@@ -3,6 +3,15 @@
 
 use nativeview_resources::AssetError;
 
+/// `NvAssetStatus` codes matching `cxx/include/nv/assets/path.h`.
+pub const NV_ASSET_INVALID_URI: i32 = 2;
+pub const NV_ASSET_INVALID_ENCODING: i32 = 3;
+pub const NV_ASSET_PATH_TRAVERSAL: i32 = 4;
+pub const NV_ASSET_NOT_FOUND: i32 = 5;
+pub const NV_ASSET_NOT_REGULAR_FILE: i32 = 6;
+pub const NV_ASSET_TOO_LARGE: i32 = 7;
+pub const NV_ASSET_IO: i32 = 8;
+
 /// `NvAssetStatus` enumerators in code order (`NV_ASSET_<NAME>` = index).
 pub const NV_ASSET_STATUS_NAMES: [&str; 9] = [
     "OK",

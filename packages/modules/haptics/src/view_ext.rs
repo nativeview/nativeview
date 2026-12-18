@@ -275,7 +275,11 @@ impl NodeHapticExt for Node {
 
     #[inline]
     fn haptic_on<M>(self, phase: PressPhase, style: impl IntoProp<PressHaptic, M>) -> Self {
-        self.with(haptic_modifier(phase.to_trigger(), style))
+        let trigger = match phase {
+            PressPhase::Activate => HapticTrigger::PressActivate,
+            PressPhase::Down => HapticTrigger::PressDown,
+        };
+        self.with(haptic_modifier(trigger, style))
     }
 
     #[inline]
@@ -292,7 +296,11 @@ impl NodeHapticExt for LeafNode {
 
     #[inline]
     fn haptic_on<M>(self, phase: PressPhase, style: impl IntoProp<PressHaptic, M>) -> Self {
-        self.with(haptic_modifier(phase.to_trigger(), style))
+        let trigger = match phase {
+            PressPhase::Activate => HapticTrigger::PressActivate,
+            PressPhase::Down => HapticTrigger::PressDown,
+        };
+        self.with(haptic_modifier(trigger, style))
     }
 
     #[inline]

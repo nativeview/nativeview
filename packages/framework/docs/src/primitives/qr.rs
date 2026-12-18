@@ -217,7 +217,7 @@ pub fn DeviceHandoffQr(
     /// Test-id prefix (several may be mounted at once).
     id: String,
     /// Where the QR popover opens relative to its trigger.
-    #[prop(default = PopoverPlacement::AboveEnd)]
+    #[prop(default = PopoverPlacement::TopEnd)]
     placement: PopoverPlacement,
 ) -> impl View {
     let state = use_docs_state();

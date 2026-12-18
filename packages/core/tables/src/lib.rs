@@ -128,6 +128,7 @@ pub use font_settings::{
     FontSetting, FontSettingKind, FontSettings, FontSettingsView, FontTag, FontVariationAxis,
     FontVariations, FontVariationsView, MAX_FONT_FEATURE_VALUE, MAX_FONT_SETTINGS,
 };
+pub use tables::AnimationPreset;
 pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{
     resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,

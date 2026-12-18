@@ -366,12 +366,12 @@ fn check_converter_fn(
         ret_enums.insert(en);
     }
 
-    // Borrowed `*View` enum materializing its owned counterpart (`BoxShapeView::to_owned -> BoxShape`)
-    // is a zero-copy view conversion, not a redundant duplicate enum.
+    // Borrowed `*View` / `*Ref` enum materializing its owned counterpart (`BoxShapeView::to_owned`,
+    // `CanvasOpRef::to_owned`) is a zero-copy view conversion, not a redundant duplicate enum.
     if name == "to_owned"
         && takes_self
         && self_ty
-            .and_then(|st| st.strip_suffix("View"))
+            .and_then(|st| st.strip_suffix("View").or_else(|| st.strip_suffix("Ref")))
             .is_some_and(|owned| ret_enums.contains(owned))
     {
         return;
@@ -401,6 +401,7 @@ fn check_converter_fn(
     let is_redundant_disc = !takes_self
         && !delegates_derived
         && single_disc
+        && !body_has_non_compact_int_match(block)
         && ((self_is_internal_enum && type_mentions_self(ok_ret) && is_self_disc_name)
             || (!ret_enums.is_empty() && is_named_converter)
             || (!ret_enums.is_empty() && body_has_compact_int_match(block, 3)));
@@ -417,6 +418,7 @@ fn check_converter_fn(
         && !ret_enums.is_empty()
         && param_enums != ret_enums
         && !crosses_payload_unit
+        && !delegates_derived
         && total_args == 1
         && ((is_named_converter && !body_is_many_to_one_classification(block, scope, self_ty))
             || body_has_enum_match(block, scope, self_ty, 3));
@@ -476,6 +478,36 @@ fn body_has_compact_int_match(block: &syn::Block, min_arms: usize) -> bool {
     s.found
 }
 
+/// Whether `block` matches sparse external protocol integers (e.g. HTTP status codes 200/404/500)
+/// rather than a compact `0..N` enum discriminant set.
+fn body_has_non_compact_int_match(block: &syn::Block) -> bool {
+    struct Scan {
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Scan {
+        fn visit_expr_match(&mut self, m: &'ast syn::ExprMatch) {
+            let mut vals = Vec::new();
+            for arm in &m.arms {
+                if let Pat::Lit(l) = &arm.pat
+                    && let syn::Lit::Int(i) = &l.lit
+                    && let Ok(v) = i.base10_parse::<i128>()
+                {
+                    vals.push(v);
+                }
+            }
+            if vals.len() >= 3 && !is_compact_discriminant_set(&vals, 3) {
+                self.found = true;
+            }
+            if !self.found {
+                visit::visit_expr_match(self, m);
+            }
+        }
+    }
+    let mut s = Scan { found: false };
+    s.visit_block(block);
+    s.found
+}
+
 fn body_has_enum_match(
     block: &syn::Block,
     scope: &ImportScope,
@@ -494,11 +526,14 @@ fn body_has_enum_match(
             // variant, while an or-pattern arm (`A | B => Group`) classifies many variants into
             // one and a value arm (`A => tw!(..)`) computes data.
             let mut enum_arm_count = 0usize;
+            let mut has_or_arm = false;
             let mut overflowed = false;
             for arm in &m.arms {
                 match extract_arm_patterns_checked(&arm.pat, self.scope, self.self_ty) {
                     PatternExpansion::Ok(pats) => {
-                        if let [p] = pats.as_slice()
+                        if pats.len() > 1 && pats.iter().any(|p| p.is_enum_variant) {
+                            has_or_arm = true;
+                        } else if let [p] = pats.as_slice()
                             && p.is_enum_variant
                             && builds_variant(&arm.body)
                         {
@@ -511,7 +546,7 @@ fn body_has_enum_match(
                     }
                 }
             }
-            if !overflowed && enum_arm_count >= self.min_arms {
+            if !overflowed && !has_or_arm && enum_arm_count >= self.min_arms {
                 self.found = true;
             }
             if !self.found {

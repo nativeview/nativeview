@@ -65,51 +65,51 @@ impl DecimalDigit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RemoteAction {
     /// Cardinal directional focus movement.
-    Move(FocusDirection),
+    Move(FocusDirection) = 0,
     /// Primary confirmation / OK / Enter / A button.
-    Select,
+    Select = 4,
     /// Back / Escape / B button.
-    Back,
+    Back = 5,
     /// Toggle media playback (`MediaPlayPause`).
-    PlayPause,
+    PlayPause = 6,
     /// Start media playback (`MediaPlay`).
-    Play,
+    Play = 7,
     /// Pause media playback (`MediaPause`).
-    Pause,
+    Pause = 8,
     /// Stop media playback (`MediaStop`).
-    Stop,
+    Stop = 9,
     /// Fast-forward playback (`MediaFastForward`).
-    FastForward,
+    FastForward = 10,
     /// Rewind playback (`MediaRewind`).
-    Rewind,
+    Rewind = 11,
     /// Skip to next track or chapter (`MediaTrackNext`).
-    TrackNext,
+    TrackNext = 12,
     /// Return to previous track or chapter (`MediaTrackPrevious`).
-    TrackPrevious,
+    TrackPrevious = 13,
     /// Top-level remote Menu / Start button.
-    Menu,
+    Menu = 14,
     /// Secondary context menu / Tools / View button.
-    ContextMenu,
+    ContextMenu = 15,
     /// Program information button (`Info`).
-    Info,
+    Info = 16,
     /// Electronic program guide button (`Guide` / `Epg`).
-    Guide,
+    Guide = 17,
     /// Increment channel or page (`ChannelUp`).
-    ChannelUp,
+    ChannelUp = 18,
     /// Decrement channel or page (`ChannelDown`).
-    ChannelDown,
+    ChannelDown = 19,
     /// HbbTV / CE-HTML red function key (`ColorF0Red`).
-    ColorRed,
+    ColorRed = 20,
     /// HbbTV / CE-HTML green function key (`ColorF1Green`).
-    ColorGreen,
+    ColorGreen = 21,
     /// HbbTV / CE-HTML yellow function key (`ColorF2Yellow`).
-    ColorYellow,
+    ColorYellow = 22,
     /// HbbTV / CE-HTML blue function key (`ColorF3Blue`).
-    ColorBlue,
+    ColorBlue = 23,
     /// Exit application key (`Exit`).
-    Exit,
+    Exit = 24,
     /// Numeric keypad digit (`0..=9`).
-    Digit(DecimalDigit),
+    Digit(DecimalDigit) = 25,
 }
 
 /// Unit actions in code order `4..25` (after the four moves, before the ten digits).
@@ -180,28 +180,12 @@ impl RemoteAction {
     pub const fn code(self) -> u8 {
         match self {
             Self::Move(dir) => dir as u8,
-            Self::Select => 4,
-            Self::Back => 5,
-            Self::PlayPause => 6,
-            Self::Play => 7,
-            Self::Pause => 8,
-            Self::Stop => 9,
-            Self::FastForward => 10,
-            Self::Rewind => 11,
-            Self::TrackNext => 12,
-            Self::TrackPrevious => 13,
-            Self::Menu => 14,
-            Self::ContextMenu => 15,
-            Self::Info => 16,
-            Self::Guide => 17,
-            Self::ChannelUp => 18,
-            Self::ChannelDown => 19,
-            Self::ColorRed => 20,
-            Self::ColorGreen => 21,
-            Self::ColorYellow => 22,
-            Self::ColorBlue => 23,
-            Self::Exit => 24,
             Self::Digit(d) => FIRST_DIGIT_CODE + d.0,
+            other => {
+                // SAFETY: `Self` is `#[repr(u8)]`, so its tag byte at offset 0 is the explicit
+                // discriminant (`4..=24` for all unit variants).
+                unsafe { *(&other as *const Self).cast::<u8>() }
+            }
         }
     }
 

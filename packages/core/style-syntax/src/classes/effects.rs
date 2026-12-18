@@ -382,24 +382,7 @@ pub enum TransitionPreset {
 }
 
 /// Built-in looping keyframe animation preset (`animate-*`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AnimationPreset {
-    /// `animate-none`
-    None,
-    /// `animate-spin`
-    Spin,
-    /// `animate-pulse`
-    Pulse,
-    /// `animate-bounce`
-    Bounce,
-    /// `animate-ping`
-    Ping,
-}
-
-impl AnimationPreset {
-    /// All [`AnimationPreset`] variants.
-    pub const ALL: &'static [Self] = &[Self::None, Self::Spin, Self::Pulse, Self::Bounce, Self::Ping];
-}
+pub use nativeview_tables::AnimationPreset;
 
 /// Transition easing curve (`ease-*`).
 #[derive(Debug, Clone, PartialEq, Eq)]

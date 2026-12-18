@@ -142,17 +142,6 @@ pub enum PressPhase {
     Down,
 }
 
-impl PressPhase {
-    /// Maps this press lifecycle phase to its corresponding [`HapticTrigger`] slot.
-    #[inline]
-    pub const fn to_trigger(self) -> HapticTrigger {
-        match self {
-            Self::Activate => HapticTrigger::PressActivate,
-            Self::Down => HapticTrigger::PressDown,
-        }
-    }
-}
-
 /// Interaction trigger slot packed into [`Haptic::packed`], matching the CSS Animation Triggers
 /// event-trigger model (`press`, `press-down`, `long-press`, `snap`).
 #[repr(u8)]

@@ -111,11 +111,7 @@ impl DlText {
                 if self.line_spacing > 0.0 {
                     write_cg_float(lp, 5, self.line_spacing, true);
                 }
-                let ml_align = match self.align {
-                    DlTextAlign::Leading => 1,
-                    DlTextAlign::Center => 2,
-                    DlTextAlign::Trailing => 3,
-                };
+                let ml_align = u64::from(self.align.as_u8()) + 1;
                 if ml_align != 1 {
                     lp.write_varint(12, ml_align);
                 }

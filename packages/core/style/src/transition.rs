@@ -45,28 +45,7 @@ pub enum TransitionTarget {
 
 /// Built-in looping keyframe animation preset (Tailwind `animate-*`); keyframes are evaluated by
 /// `nativeview-motion`.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AnimationPreset {
-    /// Explicitly disables keyframe animation (`animate-none`), overriding presets merged from
-    /// earlier style layers.
-    None = 0,
-    /// Full `360deg` rotation per second, linear, infinite (`animate-spin`).
-    Spin = 1,
-    /// Opacity `1 -> 0.5 -> 1` over 2 s with `cubic-bezier(0.4, 0, 0.6, 1)`, infinite
-    /// (`animate-pulse`).
-    Pulse = 2,
-    /// Vertical `translateY(-25%) <-> 0` bounce over 1 s, infinite (`animate-bounce`).
-    Bounce = 3,
-    /// Scale `1 -> 2` while fading opacity `1 -> 0` over 1 s with `cubic-bezier(0, 0, 0.2, 1)`,
-    /// infinite (`animate-ping`).
-    Ping = 4,
-}
-
-impl AnimationPreset {
-    /// All [`AnimationPreset`] variants in discriminant order.
-    pub const ALL: &'static [Self] = &[Self::None, Self::Spin, Self::Pulse, Self::Bounce, Self::Ping];
-}
+pub use nativeview_tables::AnimationPreset;
 
 /// Callback registered by `nativeview-motion` to apply a [`MotionStyleSpec`] onto `NodeStore`.
 pub type MotionApplierFn =
