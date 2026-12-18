@@ -1,8 +1,21 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-motion-web`
 
-Web DOM & SSR adapter for `nativeview-motion`: `MotionWebSystem` compiles each node's `nv.motion`
-row into content-addressed native CSS, and `waapi_value` plays motion values with Web Animations.
-No script runs per frame; the browser animates everything.
+[![crates.io](https://img.shields.io/crates/v/nativeview-motion-web.svg)](https://crates.io/crates/nativeview-motion-web)
+[![docs.rs](https://docs.rs/nativeview-motion-web/badge.svg)](https://docs.rs/nativeview-motion-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
+
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-motion-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/motion/web)
+
+Web DOM & SSR adapter for `nativeview-motion` ([`MotionWebSystem`](https://docs.rs/nativeview-motion-web/latest/nativeview_motion_web/?search=MotionWebSystem)): zero-JS native CSS
+`transition` compilation with springs expressed as CSS `linear()` easings, `@keyframes`
+animations, `@starting-style` mount entry poses, scroll-driven animations, and automatic
+`@media (prefers-reduced-motion:reduce)` handling. [`waapi_value`](https://docs.rs/nativeview-motion-web/latest/nativeview_motion_web/?search=waapi_value) plays
+`nativeview_motion::value` motion values with compiled Web Animations. No script runs per
+frame.
 
 - `Transitions` become a `transition` class. Springs become CSS `linear()` easings sampled from the
   closed-form spring, preceded by a `cubic-bezier` declaration for browsers without `linear()`.
@@ -85,11 +98,6 @@ assert_eq!(plan.tracks[0].iterations, f64::INFINITY);
 assert_eq!(plan.tracks[0].direction, WaapiDirection::Alternate);
 ```
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-motion-web
-# Real headless Chrome (WAAPI playback, interruption, `finish`, zero `requestAnimationFrame`):
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-browser-test-runner.mjs" \
-  cargo test -p nativeview-motion-web --target wasm32-unknown-unknown --test wasm_browser
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -4,20 +4,97 @@
 //! `@media (prefers-reduced-motion:reduce)` handling. [`waapi_value`] plays
 //! `nativeview_motion::value` motion values with compiled Web Animations. No script runs per
 //! frame.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! - `Transitions` become a `transition` class. Springs become CSS `linear()` easings sampled from the
+//!   closed-form spring, preceded by a `cubic-bezier` declaration for browsers without `linear()`.
+//! - `Animations` (`nv.res.animations`) become `@keyframes nv-kf-<hash>` rules plus an `animation`
+//!   class. Each channel group interpolates only between the steps that set it, and missing `0%`/`100%`
+//!   steps use the node's own value, the same way the native engine evaluates them. Transform
+//!   keyframes are always full `translate() scale() rotate()` lists whose unset axes come from the
+//!   node's `Transform`, so `rotate(360deg)` spins instead of collapsing to a matrix. Percent
+//!   translations (`TranslateUnit::Percent`) are emitted as `%`.
+//! - `StartingPose` (`nv.res.starting_pose`) becomes an `@starting-style{.nv-ss-<hash>.nv-ss-<hash>{...}}`
+//!   rule, so a newly inserted node renders the pose first and its `transition` animates it to the
+//!   authored style.
+//! - `@media (prefers-reduced-motion:reduce)` overrides follow each spec: transitions marked
+//!   `reduced_motion_instant` snap; keyframe animations follow `ReducedMotionBehavior` (`InstantEnd`
+//!   removes the animation unless it is finite and fills forwards, which then jumps to its final pose;
+//!   `Pause` sets `animation-play-state:paused`; `FadeOnly` switches to an opacity-only `@keyframes`;
+//!   `Keep` plays unchanged).
+//!
+//! Keyframe animations and scroll-driven animations both use the CSS `animation-*` properties. On a
+//! node that has both, the rule registered last wins and the other one does not play; put them on
+//! separate nodes (for example a wrapper and its child).
+//!
+//! ```rust
+//! use nativeview_motion::{EasingCurve, SpringSpec, TransitionProperty, TransitionSpec};
+//!
+//! let mut css = String::new();
+//! nativeview_motion_web::write_transition_entry(
+//!     &TransitionSpec::new(TransitionProperty::Opacity, 150).easing(EasingCurve::EaseOut),
+//!     &mut css,
+//! );
+//! assert_eq!(css, "opacity 150ms ease-out");
+//!
+//! css.clear();
+//! nativeview_motion_web::write_easing_css(EasingCurve::Spring(SpringSpec::bouncy()), &mut css);
+//! assert!(css.starts_with("linear(0,") && css.ends_with(",1)"));
+//!
+//! let pose = nativeview_motion::MotionPose::new().opacity(0.0);
+//! assert_eq!(nativeview_motion_web::starting_style_decls(&pose).as_deref(), Some("opacity:0;"));
+//! ```
+//!
+//! ## Motion values (`waapi_value`)
+//!
+//! `nativeview_motion::value` motion values play through Web Animations, with no WASM frame loop.
+//!
+//! - `compile_waapi_track(&active, &chain)` turns a started animation into `WaapiKeyframePlan` tracks.
+//!   Spring and decay stop times come from `sample_spring_waapi_stops` / `sample_decay_waapi_stops`,
+//!   and every keyframe value is the same closed-form state native hosts step. A top-level
+//!   `with_repeat` becomes a track with WAAPI `iterations` (and `direction: "alternate"` for
+//!   `reverse`; a reversed `use_velocity` binding plays explicit forward + backward cycles so its sign
+//!   flips); `with_delay`, `with_sequence`, and `with_clamp` fold into the keyframes. Derived
+//!   `interpolate` / `interpolate_color` / velocity bindings map every keyframe (`ValueChain`). A
+//!   linear `with_timing` gets keyframes exactly where it crosses a clamp bound or an `interpolate`
+//!   breakpoint, so the browser's linear interpolation reproduces the mapped curve.
+//! - `interrupt_at(&active, current_time_ms / 1000.0)` returns the exact `(value, velocity)` a
+//!   running animation shows, so a replacement animation starts from it with its velocity.
+//! - On `wasm32`, `install_motion_value_driver(values, root)` plays an arena in the page; install one
+//!   arena per surface with that surface's root element. Elements are matched by `data-nv-id`.
+//!   Animations launch with `Element.animate(...)`, resting values are held by zero-duration
+//!   `fill: forwards` animations (the backend's inline styles stay untouched), and transform channels
+//!   animate the registered `--nv-mv-*` custom properties. Only the bound groups are composed
+//!   (`translate` for x/y, `scale` for scale x/y, `rotate`), on top of the node's `transform`; an
+//!   unbound group keeps its stylesheet value. Completion callbacks run from the last track's
+//!   `finish` event.
+//!
+//! ```rust
+//! use nativeview_motion::value::{with_repeat, with_spring, with_timing, Repeat};
+//! use nativeview_motion::{EasingCurve, MotionPreference, SpringSpec};
+//! use nativeview_motion_web::waapi_value::{
+//!     compile_waapi_track, interrupt_at, ValueChain, WaapiDirection, WaapiValue,
+//! };
+//!
+//! let spring = with_spring(120.0, SpringSpec::bouncy()).start(0.0, 0.0, MotionPreference::Full);
+//! let plan = compile_waapi_track(&spring, &ValueChain::default());
+//! assert_eq!(plan.end, Some(WaapiValue::Scalar(120.0)));
+//! assert_eq!(interrupt_at(&spring, 0.1), spring.eval_at(0.1));
+//!
+//! let pulse = with_repeat(with_timing(1.0, 400, EasingCurve::EaseInOut), Repeat::Infinite, true);
+//! let plan = compile_waapi_track(&pulse.start(0.0, 0.0, MotionPreference::Full), &ValueChain::default());
+//! assert_eq!(plan.tracks[0].iterations, f64::INFINITY);
+//! assert_eq!(plan.tracks[0].direction, WaapiDirection::Alternate);
+//! ```
 
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::num::{write_f32, write_u64};
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
-use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_backend_web::overlay_anchor::write_adjacent_anchor_inset_css;
 use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_motion::{
-    read_presence_motion, resolve_transition_for, Animations, EasingCurve, KeyframeChannel, Motion, ScrollAnimations,
-    SpringSpec, StartingPose, StepPosition, TransitionProperty, TransitionSpec, Transitions,
+    read_presence_motion, resolve_transition_for, Animations, KeyframeChannel, Motion, ScrollAnimations,
+    StartingPose, TransitionProperty, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Overlay, Responsive, Transform};
@@ -27,6 +104,7 @@ mod keyframes;
 pub mod presence;
 pub mod projection;
 mod scroll_anim;
+mod transition;
 pub mod waapi_value;
 #[cfg(target_arch = "wasm32")]
 mod waapi_dom;
@@ -44,291 +122,14 @@ pub use scroll_anim::{
     compile_scroll_animations_with_naming, timeline_eq, CompiledScrollAnimationRule,
 };
 use scroll_anim::{canonical_f32_bits, has_transform_track};
+pub use transition::{
+    compile_transitions, compile_transitions_with_naming, properties_css, property_css, write_easing_css,
+    write_transition_entry, CompiledTransitionRule,
+};
+pub(crate) use transition::{compile_transition_decls, legacy_fallback, CachedTransition, REDUCED_MOTION_COND};
 
-/// `linear()` segments per damped spring oscillation (keeps the painted curve within ~1-2 % of
-/// the native one, measured in `spring_linear_easing_tracks_the_native_curve_*`).
-const SEGMENTS_PER_OSCILLATION: f32 = 20.0;
-/// Segment bounds of a spring `linear()` easing (≤ 129 stops at 3 decimals, ~800 bytes).
-const MIN_SPRING_SEGMENTS: u16 = 24;
-const MAX_SPRING_SEGMENTS: u16 = 128;
-/// `cubic-bezier` stand-ins for engines without CSS `linear()` (Safari < 17.2): a back-out
-/// curve for springs that overshoot, a quint ease-out otherwise.
-const OVERSHOOT_FALLBACK: EasingCurve = EasingCurve::CubicBezier(0.34, 1.56, 0.64, 1.0);
-const SETTLE_FALLBACK: EasingCurve = EasingCurve::CubicBezier(0.22, 1.0, 0.36, 1.0);
 /// Memoized rule count before the content-keyed cache is reset.
 const MAX_CACHED_RULES: usize = 512;
-pub(crate) const REDUCED_MOTION_COND: &str = "(prefers-reduced-motion:reduce)";
-const REDUCED_MOTION_ALL_INSTANT_DECLS: &str =
-    "transition-duration:0ms!important;transition-delay:0ms!important;";
-
-/// Canonical CSS property identifier of `prop` (the first of [`properties_css`]).
-pub const fn property_css(prop: TransitionProperty) -> &'static str {
-    properties_css(prop)[0]
-}
-
-/// Writes the CSS timing function of `curve`: keywords, `cubic-bezier(...)`, or for springs a
-/// `linear(...)` easing sampled from the same closed-form response native backends evaluate.
-pub fn write_easing_css(curve: EasingCurve, out: &mut String) {
-    match curve.sanitized() {
-        EasingCurve::Linear => out.push_str("linear"),
-        EasingCurve::Ease => out.push_str("ease"),
-        EasingCurve::EaseIn => out.push_str("ease-in"),
-        EasingCurve::EaseOut => out.push_str("ease-out"),
-        EasingCurve::EaseInOut => out.push_str("ease-in-out"),
-        EasingCurve::CubicBezier(x1, y1, x2, y2) => {
-            out.push_str("cubic-bezier(");
-            for (i, v) in [x1, y1, x2, y2].into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_f32(out, v);
-            }
-            out.push(')');
-        }
-        EasingCurve::Step { count, position } => {
-            out.push_str("steps(");
-            write_u64(out, u64::from(count));
-            out.push(',');
-            out.push_str(match position {
-                StepPosition::JumpStart => "jump-start",
-                StepPosition::JumpEnd => "jump-end",
-                StepPosition::JumpNone => "jump-none",
-                StepPosition::JumpBoth => "jump-both",
-            });
-            out.push(')');
-        }
-        spring @ EasingCurve::Spring(spec) => {
-            let segments = spring_segments(&spec);
-            out.push_str("linear(");
-            for i in 0..=segments {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_f32(out, spring.sample(f32::from(i) / f32::from(segments)));
-            }
-            out.push(')');
-        }
-    }
-}
-
-/// `linear()` segments for `spec`: [`SEGMENTS_PER_OSCILLATION`] per damped oscillation over the
-/// settle duration, clamped to `[MIN_SPRING_SEGMENTS, MAX_SPRING_SEGMENTS]`.
-fn spring_segments(spec: &SpringSpec) -> u16 {
-    let zeta = spec.damping_ratio();
-    let damped = spec.angular_frequency() * (1.0 - zeta * zeta).max(0.0).sqrt();
-    let oscillations = damped * spec.settle_duration_s() / std::f32::consts::TAU;
-    let segments = (oscillations * SEGMENTS_PER_OSCILLATION).ceil();
-    segments.clamp(f32::from(MIN_SPRING_SEGMENTS), f32::from(MAX_SPRING_SEGMENTS)) as u16
-}
-
-/// `cubic-bezier` stand-in for `curve` where CSS `linear()` is unsupported (`None` for
-/// non-spring curves, which need no fallback).
-pub(crate) fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
-    let EasingCurve::Spring(spec) = curve else {
-        return None;
-    };
-    Some(if spec.damping_ratio() < 1.0 { OVERSHOOT_FALLBACK } else { SETTLE_FALLBACK })
-}
-
-/// Every CSS property `prop` transitions: [`property_css`], plus `clip-path` for
-/// [`TransitionProperty::CornerShape`], whose `shape()` clip stands in for `corner-shape` in
-/// browsers without it (the clip of every rect has the same command structure, so it
-/// interpolates).
-pub const fn properties_css(prop: TransitionProperty) -> &'static [&'static str] {
-    match prop {
-        TransitionProperty::CornerShape => &["corner-shape", "clip-path"],
-        TransitionProperty::All => &["all"],
-        TransitionProperty::BackgroundColor => &["background-color"],
-        TransitionProperty::Color => &["color"],
-        TransitionProperty::BorderColor => &["border-color"],
-        TransitionProperty::Opacity => &["opacity"],
-        TransitionProperty::BorderRadius => &["border-radius"],
-        TransitionProperty::Transform => &["transform"],
-        TransitionProperty::Width => &["width"],
-        TransitionProperty::Height => &["height"],
-        TransitionProperty::Padding => &["padding"],
-        TransitionProperty::Gap => &["gap"],
-        TransitionProperty::Inset => &["inset"],
-        TransitionProperty::Filter => &["filter"],
-        TransitionProperty::BackdropFilter => &["backdrop-filter", "-webkit-backdrop-filter"],
-    }
-}
-
-/// Writes the `transition` list items of `spec`, one per [`properties_css`] entry (e.g.
-/// `background-color 150ms ease-out 25ms`).
-pub fn write_transition_entry(spec: &TransitionSpec, out: &mut String) {
-    for (idx, property) in properties_css(spec.property).iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        out.push_str(property);
-        out.push(' ');
-        write_u64(out, u64::from(spec.duration_ms.0));
-        out.push_str("ms ");
-        write_easing_css(spec.easing, out);
-        if spec.delay_ms.0 > 0 {
-            out.push(' ');
-            write_u64(out, u64::from(spec.delay_ms.0));
-            out.push_str("ms");
-        }
-    }
-}
-
-/// Writes a `transition:<list>;` declaration; with `legacy`, springs use their `cubic-bezier`
-/// stand-in.
-fn write_transition_list(specs: impl Iterator<Item = TransitionSpec>, legacy: bool, out: &mut String) {
-    out.push_str("transition:");
-    for (idx, mut spec) in specs.enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        if legacy {
-            spec.easing = legacy_fallback(spec.easing).unwrap_or(spec.easing);
-        }
-        write_transition_entry(&spec, out);
-    }
-    out.push(';');
-}
-
-/// Content-addressed `transition` rule (`nv-t-<8hex>`) plus the optional shared
-/// `@media (prefers-reduced-motion:reduce)` override.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompiledTransitionRule {
-    pub class_name: String,
-    pub decls: String,
-    pub reduced_motion_rule: Option<CompiledConditionalRule>,
-}
-
-/// Writes `name:<v0>ms,<v1>ms...!important;` with `ms_of` per spec.
-fn write_ms_list(
-    specs: impl Iterator<Item = TransitionSpec>,
-    name: &str,
-    ms_of: impl Fn(&TransitionSpec) -> u32,
-    out: &mut String,
-) {
-    out.push_str(name);
-    out.push(':');
-    // One value per transitioned CSS property, aligned with `write_transition_entry`.
-    for (idx, spec) in specs.flat_map(|s| properties_css(s.property).iter().map(move |_| s)).enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        write_u64(out, u64::from(ms_of(&spec)));
-        out.push_str("ms");
-    }
-    out.push_str("!important;");
-}
-
-fn compile_transition_decls<I>(specs: I) -> Option<(String, Option<String>)>
-where
-    I: Iterator<Item = TransitionSpec> + Clone,
-{
-    specs.clone().next()?;
-    let mut decls = String::new();
-    // Engines without `linear()` drop the second declaration and keep the `cubic-bezier`
-    // stand-ins of the first.
-    if specs.clone().any(|s| legacy_fallback(s.easing).is_some()) {
-        write_transition_list(specs.clone(), true, &mut decls);
-    }
-    write_transition_list(specs.clone(), false, &mut decls);
-
-    let rm_decls = specs.clone().any(|s| s.reduced_motion_instant).then(|| {
-        if specs.clone().all(|s| s.reduced_motion_instant) {
-            REDUCED_MOTION_ALL_INSTANT_DECLS.to_owned()
-        } else {
-            let snapped = |s: &TransitionSpec, ms: u32| if s.reduced_motion_instant { 0 } else { ms };
-            let mut buf = String::new();
-            write_ms_list(specs.clone(), "transition-duration", |s| snapped(s, s.duration_ms.0), &mut buf);
-            write_ms_list(specs.clone(), "transition-delay", |s| snapped(s, s.delay_ms.0), &mut buf);
-            buf
-        }
-    });
-    Some((decls, rm_decls))
-}
-
-/// Compiles `specs` into a content-addressed `transition` rule under `naming` and, when any spec
-/// snaps under reduced motion, a deduplicated `@media (prefers-reduced-motion:reduce)` override.
-pub fn compile_transitions_with_naming<I>(
-    specs: I,
-    naming: CssClassNaming,
-) -> Option<CompiledTransitionRule>
-where
-    I: Iterator<Item = TransitionSpec> + Clone,
-{
-    let (decls, rm_decls) = compile_transition_decls(specs)?;
-    let reduced_motion_rule = rm_decls.map(|rm| {
-        CompiledConditionalRule::new_with(
-            naming,
-            ConditionalTier::Media,
-            REDUCED_MOTION_COND.to_owned(),
-            rm,
-        )
-    });
-    Some(CompiledTransitionRule {
-        class_name: format_plugin_class(naming, "nv-t-", &[decls.as_bytes()]),
-        decls,
-        reduced_motion_rule,
-    })
-}
-
-/// Compiles `specs` into a content-addressed `transition` rule using [`CssClassNaming::default`].
-pub fn compile_transitions<I>(specs: I) -> Option<CompiledTransitionRule>
-where
-    I: Iterator<Item = TransitionSpec> + Clone,
-{
-    compile_transitions_with_naming(specs, CssClassNaming::default())
-}
-
-#[derive(Debug, Clone)]
-struct CachedTransition {
-    decls: String,
-    classes: [String; 2],
-    rm: Option<(String, [String; 2])>,
-}
-
-impl CachedTransition {
-    fn from_decls(decls: String, rm_decls: Option<String>) -> Self {
-        let classes = [
-            format_plugin_class(CssClassNaming::Readable, "nv-t-", &[decls.as_bytes()]),
-            format_plugin_class(CssClassNaming::Compact, "nv-t-", &[decls.as_bytes()]),
-        ];
-        let rm = rm_decls.map(|rm| {
-            let r = CompiledConditionalRule::new_with(
-                CssClassNaming::Readable,
-                ConditionalTier::Media,
-                REDUCED_MOTION_COND.to_owned(),
-                rm.clone(),
-            );
-            let c = CompiledConditionalRule::new_with(
-                CssClassNaming::Compact,
-                ConditionalTier::Media,
-                REDUCED_MOTION_COND.to_owned(),
-                rm.clone(),
-            );
-            (rm, [r.class_name, c.class_name])
-        });
-        Self { decls, classes, rm }
-    }
-
-    fn to_rule(&self, naming: CssClassNaming) -> CompiledTransitionRule {
-        let idx = match naming {
-            CssClassNaming::Readable => 0,
-            CssClassNaming::Compact => 1,
-        };
-        CompiledTransitionRule {
-            class_name: self.classes[idx].clone(),
-            decls: self.decls.clone(),
-            reduced_motion_rule: self.rm.as_ref().map(|(rm_decls, names)| {
-                CompiledConditionalRule::with_class_name(
-                    ConditionalTier::Media,
-                    names[idx].clone(),
-                    REDUCED_MOTION_COND.to_owned(),
-                    rm_decls.clone(),
-                )
-            }),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ScrollAnimCacheKey {
