@@ -189,6 +189,7 @@ pub fn demo_choice<T: Copy + PartialEq + 'static>(
                     set(*v);
                 }
             }))
+            .nv_style(TypedStyle::new().width_auto())
             .build(),
     )
 }
