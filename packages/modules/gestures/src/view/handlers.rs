@@ -153,12 +153,14 @@ pub(crate) const fn terminal(phase: NvGesturePhase) -> Option<bool> {
     }
 }
 
+const _: () = {
+    assert!(NvGestureTouchPhase::None as usize == 0);
+    assert!(NvGestureTouchPhase::Down as usize == 1);
+    assert!(NvGestureTouchPhase::Move as usize == 2);
+    assert!(NvGestureTouchPhase::Up as usize == 3);
+    assert!(NvGestureTouchPhase::Cancel as usize == 4);
+};
+
 const fn touch_index(phase: NvGestureTouchPhase) -> Option<usize> {
-    match phase {
-        NvGestureTouchPhase::None => None,
-        NvGestureTouchPhase::Down => Some(0),
-        NvGestureTouchPhase::Move => Some(1),
-        NvGestureTouchPhase::Up => Some(2),
-        NvGestureTouchPhase::Cancel => Some(3),
-    }
+    (phase as usize).checked_sub(1)
 }

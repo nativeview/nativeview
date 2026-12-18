@@ -277,12 +277,16 @@ pub const TRANSFORM_STYLE: [(&str, &str); 3] = [
 /// Index into [`TRANSFORM_STYLE`] of a transform channel's CSS property (`None` otherwise).
 #[inline]
 pub const fn transform_group(channel: MotionChannel) -> Option<usize> {
-    match channel {
-        MotionChannel::TranslateX | MotionChannel::TranslateY => Some(0),
-        MotionChannel::ScaleX | MotionChannel::ScaleY => Some(1),
-        MotionChannel::RotateDeg => Some(2),
-        _ => None,
-    }
+    const GROUPS: [Option<usize>; MotionChannel::ALL.len()] = {
+        let mut t = [None; MotionChannel::ALL.len()];
+        t[MotionChannel::TranslateX as usize] = Some(0);
+        t[MotionChannel::TranslateY as usize] = Some(0);
+        t[MotionChannel::ScaleX as usize] = Some(1);
+        t[MotionChannel::ScaleY as usize] = Some(1);
+        t[MotionChannel::RotateDeg as usize] = Some(2);
+        t
+    };
+    GROUPS[channel as usize]
 }
 
 /// Formats `value` for `channel` as a CSS value (`"12.5px"`, `"0.4"`, `"rgba(255,0,0,0.5)"`).

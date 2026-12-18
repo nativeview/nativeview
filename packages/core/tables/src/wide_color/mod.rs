@@ -28,20 +28,6 @@ pub enum ColorSpace {
     LinearDisplayP3 = 4,
 }
 
-impl ColorSpace {
-    /// CSS Color 4 predefined space identifier used inside `color(<space> r g b / a)`.
-    #[inline]
-    pub const fn css_name(self) -> &'static str {
-        match self {
-            Self::Srgb => "srgb",
-            Self::DisplayP3 => "display-p3",
-            Self::Rec2020 => "rec2020",
-            Self::LinearSrgb => "srgb-linear",
-            Self::LinearDisplayP3 => "display-p3-linear",
-        }
-    }
-}
-
 /// Extended-range floating-point RGBA color tagged with its [`ColorSpace`].
 ///
 /// Channel values in SDR are typically `[0.0, 1.0]`, while HDR / EDR highlights may exceed `1.0`

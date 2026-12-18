@@ -34,15 +34,17 @@ use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEn
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Interaction, Typography, Visual};
 
+const _: () = {
+    assert!(ButtonSize::Sm as usize == 0);
+    assert!(ButtonSize::Md as usize == 1);
+    assert!(ButtonSize::Lg as usize == 2);
+};
+
 /// Total columns per horizontal side: 1 column for frame/bracket edge plus inner padding
 /// (`Sm` = frame only, `Md` = frame + 1 space, `Lg` = frame + 2 spaces).
 #[inline]
 const fn side_cols(size: ButtonSize) -> usize {
-    match size {
-        ButtonSize::Sm => 1,
-        ButtonSize::Md => 2,
-        ButtonSize::Lg => 3,
-    }
+    size as usize + 1
 }
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Button`] (`nv.button`) nodes on terminal

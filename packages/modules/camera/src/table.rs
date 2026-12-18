@@ -137,13 +137,8 @@ impl CameraOrientationLock {
     /// Clockwise 90° quarter-turn override (`None` when [`Self::Auto`]).
     #[inline]
     pub const fn quarter_turns(self) -> Option<u8> {
-        match self {
-            Self::Auto => None,
-            Self::Portrait => Some(0),
-            Self::LandscapeLeft => Some(1),
-            Self::LandscapeRight => Some(3),
-            Self::PortraitUpsideDown => Some(2),
-        }
+        const TURNS: [Option<u8>; 5] = [None, Some(0), Some(1), Some(3), Some(2)];
+        TURNS[self as usize]
     }
 
     /// Resolves effective clockwise 90° quarter turns (`0..=3`), falling back to `frame_turns`

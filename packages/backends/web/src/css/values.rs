@@ -13,6 +13,7 @@ use nativeview_tables::tables::{
     BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, TextAlign,
     UserSelect,
 };
+use nativeview_tables::wide_color::ColorSpace;
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::wide_color::WideColor;
 
@@ -61,6 +62,10 @@ css_keywords! {
     TextAlign {
         Start => "start", End => "end", Left => "left", Right => "right", Center => "center",
         Justify => "justify",
+    }
+    ColorSpace {
+        Srgb => "srgb", DisplayP3 => "display-p3", Rec2020 => "rec2020",
+        LinearSrgb => "srgb-linear", LinearDisplayP3 => "display-p3-linear",
     }
 }
 
@@ -292,7 +297,7 @@ impl WriteCss for WideColor {
         let s = self.sanitized();
         let mut buf = [0u8; 24];
         out.push_str("color(");
-        out.push_str(s.space.css_name());
+        out.push_str(s.space.keyword());
         for c in [s.r, s.g, s.b] {
             out.push(' ');
             out.push_str(format_f64_fixed(&mut buf, f64::from(c), 5));

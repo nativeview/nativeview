@@ -308,12 +308,16 @@ fn ordered_providers(
     }
 }
 
+const AVAILABILITY_RANK: [u8; 5] = [0, 2, 1, 3, 4];
+
+const _: () = {
+    assert!(AVAILABILITY_RANK[AiAvailability::Available as usize] == 0);
+    assert!(AVAILABILITY_RANK[AiAvailability::Downloading as usize] == 1);
+    assert!(AVAILABILITY_RANK[AiAvailability::Downloadable as usize] == 2);
+    assert!(AVAILABILITY_RANK[AiAvailability::Unavailable as usize] == 3);
+    assert!(AVAILABILITY_RANK[AiAvailability::Unsupported as usize] == 4);
+};
+
 const fn availability_rank(avail: AiAvailability) -> u8 {
-    match avail {
-        AiAvailability::Available => 0,
-        AiAvailability::Downloading => 1,
-        AiAvailability::Downloadable => 2,
-        AiAvailability::Unavailable => 3,
-        AiAvailability::Unsupported => 4,
-    }
+    AVAILABILITY_RANK[avail as usize]
 }
