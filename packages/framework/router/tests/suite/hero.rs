@@ -526,3 +526,85 @@ fn hero_store_steady_state_lifecycle_is_zero_allocation() {
         "steady-state HeroStore lifecycle allocated {allocs} times"
     );
 }
+
+#[test]
+fn hero_emits_shared_transition_by_default_and_coordinates_native_zoom_and_client_flight() {
+    use nativeview_abi::NV_HOST_CAP_NATIVE_ZOOM_TRANSITION;
+    use nativeview_interop::traits::{
+        provide_root_trait_store, ReactiveTraitStore, RealizedTables, TraitStore,
+    };
+    use nativeview_tables::tables::{SharedTransition, SharedTransitionMode, SharedTransitionRole};
+
+    // 1. Standalone Hero attaches SharedTransition by default; cross_platform() opts out.
+    let mut standalone = ReactiveSurface::new(SurfaceId::new(1, 0), || {
+        Node::new()
+            .child(Hero::new("cover/42", Text("Default")).test_id("h-default"))
+            .child(Hero::new("cover/42", Text("OptOut")).cross_platform().test_id("h-optout"))
+            .child(Hero::zoom_destination("cover/42", Text("Dest")).test_id("h-dest"))
+    });
+    let _ = standalone.reconcile(FrameId(1));
+    let def_id = find_by_test_id(standalone.store(), "h-default").unwrap();
+    let st_def = standalone.store().try_row::<SharedTransition>(def_id).expect("default SharedTransition");
+    assert_eq!(st_def.tag(), "cover/42");
+    assert_eq!(st_def.mode(), SharedTransitionMode::Native);
+    assert_eq!(st_def.role(), SharedTransitionRole::Element);
+    let optout_id = find_by_test_id(standalone.store(), "h-optout").unwrap();
+    assert!(standalone.store().try_row::<SharedTransition>(optout_id).is_none());
+    let dest_id = find_by_test_id(standalone.store(), "h-dest").unwrap();
+    let st_dest = standalone.store().try_row::<SharedTransition>(dest_id).expect("dest SharedTransition");
+    assert_eq!(st_dest.role(), SharedTransitionRole::ZoomDestination);
+
+    // 2. On a host advertising NV_HOST_CAP_NATIVE_ZOOM_TRANSITION, pushing a route with a matching
+    //    Hero automatically claims ZoomDestination on the active slot and suppresses client FLIP.
+    let nav_slot: Rc<RefCell<Option<Navigator<HeroRoute>>>> = Rc::new(RefCell::new(None));
+    let nav_cap = Rc::clone(&nav_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        let mut ts = TraitStore::default();
+        ts.set::<RealizedTables>(RealizedTables::from_keys([NV_HOST_CAP_NATIVE_ZOOM_TRANSITION.0]));
+        provide_root_trait_store(ReactiveTraitStore::new(ts));
+        let nav_c = Rc::clone(&nav_cap);
+        RouterProvider::new(HeroRoute::List, move |route| {
+            *nav_c.borrow_mut() = Some(use_router::<HeroRoute>());
+            match route {
+                HeroRoute::List => Hero::new("photo-1", Text("Thumb")).test_id("z-thumb"),
+                HeroRoute::Detail { .. } => Hero::new("photo-1", Text("Banner")).test_id("z-detail"),
+                HeroRoute::Settings => Hero::new("other", Text("Settings")).test_id("z-other"),
+            }
+        })
+        .retention(nativeview_router::RetentionPolicy::KeepStack { max_alive: 4 })
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let nav = nav_slot.borrow().expect("navigator");
+    let thumb_id = find_by_test_id(surface.store(), "z-thumb").unwrap();
+    send_layout(&mut surface, thumb_id, 10.0, 20.0, 80.0, 80.0);
+    let _ = surface.reconcile(FrameId(2));
+
+    surface.runtime().run(|| nav.push(HeroRoute::Detail { id: 1 })).unwrap();
+    let _ = surface.reconcile(FrameId(3));
+
+    // Active route slot wrapper must carry SharedTransitionRole::ZoomDestination for "photo-1".
+    let zoom_dest_count = surface
+        .store()
+        .table_storage(<SharedTransition as nativeview_store::NvTable>::slot())
+        .map_or(0, |s| {
+            s.owners
+                .iter()
+                .filter(|&&nid| {
+                    surface.store().is_live(nid)
+                        && surface.store().try_row::<SharedTransition>(nid).is_some_and(|st| {
+                            st.tag() == "photo-1" && st.role() == SharedTransitionRole::ZoomDestination
+                        })
+                })
+                .count()
+        });
+    assert_eq!(zoom_dest_count, 1, "active route slot must claim ZoomDestination");
+
+    // Delivering destination layout does not apply competing Transform2D on native-zoom host.
+    let detail_id = find_by_test_id(surface.store(), "z-detail").unwrap();
+    send_layout(&mut surface, detail_id, 0.0, 0.0, 390.0, 300.0);
+    let _ = surface.reconcile(FrameId(4));
+    assert!(
+        surface.store().try_row::<Transform>(detail_id).is_none(),
+        "native zoom host suppresses competing client-side FLIP transform"
+    );
+}

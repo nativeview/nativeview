@@ -24,7 +24,9 @@ use crate::html::{
     push_async_boot_script, push_attr_escaped, push_query_payload_tag, push_style_css_escaped,
     push_stylesheet_links, push_text_escaped, write_style_nonce_attr,
 };
-use crate::ssr::{push_favicon_link_tag, push_hashes_csv, sanitize_favicon_href};
+use crate::ssr::{
+    NV_VIEW_TRANSITION_CSS, push_favicon_link_tag, push_hashes_csv, sanitize_favicon_href,
+};
 use crate::ssr_stream::{SsrDeltaChunk, StreamingShellOutput};
 use crate::WebBackend;
 
@@ -202,6 +204,8 @@ pub struct StreamingDocumentOptions {
     pub body_scripts: Option<String>,
     /// Optional per-request CSP `nonce` stamped onto every emitted `<style>` tag.
     pub style_nonce: Option<String>,
+    /// When `true`, omits cross-document `@view-transition` rules from `<style data-nv-base>`.
+    pub disable_view_transitions: bool,
 }
 
 impl Default for StreamingDocumentOptions {
@@ -218,6 +222,7 @@ impl Default for StreamingDocumentOptions {
             head_extra: None,
             body_scripts: None,
             style_nonce: None,
+            disable_view_transitions: false,
         }
     }
 }
@@ -283,6 +288,9 @@ pub fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut String) {
     out.push_str("<style data-nv-base");
     write_style_nonce_attr(nonce, out);
     out.push('>');
+    if !opts.disable_view_transitions {
+        out.push_str(NV_VIEW_TRANSITION_CSS);
+    }
     push_style_css_escaped(opts.base_css, out);
     out.push_str("</style>\n<style data-nv-ssr");
     write_style_nonce_attr(nonce, out);

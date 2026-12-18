@@ -15,6 +15,7 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("js/replay_page.js", "replay_page.min.js"),
     ("js/replay_island.js", "replay_island.min.js"),
     ("js/snapshot_boot.js", "snapshot_boot.min.js"),
+    ("js/view_transition.js", "view_transition.min.js"),
 ];
 
 fn main() -> Result<(), String> {

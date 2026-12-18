@@ -216,6 +216,11 @@ impl WebBackend {
         if !resolved.compositor_in_stylesheet {
             write_compositor_css(store, id, &mut inline);
         }
+        if let Some(vt_name) = self.view_transition_names.get(&id) {
+            inline.push_str("view-transition-name:");
+            inline.push_str(vt_name);
+            inline.push(';');
+        }
         self.renderer.registry().write_inline_css(store, id, active, &mut inline);
         // Exiting the JS anchor fallback clears its positioning properties BEFORE the style write
         // and invalidates `style` so author values come back. Staying active across a retarget must
@@ -332,6 +337,70 @@ impl WebBackend {
         self.sync_requested_scroll(store, id, el, true);
         self.sync_own_text_node(store, id, el, tag);
         defer_tabindex && store.has::<Interaction>(id)
+    }
+
+    /// Recomputes document-unique `view-transition-name` values across all visible native
+    /// `SharedTransition` nodes in document order (matching SSR), returning live nodes whose
+    /// assigned name changed and must re-sync inline `style`.
+    pub(crate) fn refresh_view_transition_names(
+        &mut self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
+    ) -> Vec<NodeId> {
+        use nativeview_store::NvTable;
+        use nativeview_tables::tables::{
+            is_node_display_none, Layout, Overlay, SharedTransition, SharedTransitionMode,
+            SharedTransitionRole, ViewTransitionNameScope,
+        };
+        let has_rows = store
+            .table_storage(SharedTransition::slot())
+            .is_some_and(|s| !s.owners.is_empty());
+        if !has_rows && self.view_transition_names.is_empty() {
+            return Vec::new();
+        }
+        let dirty = changes.table(SharedTransition::slot()).is_some()
+            || changes.table(Layout::slot()).is_some()
+            || changes.table(Overlay::slot()).is_some()
+            || !changes.children.is_empty()
+            || !changes.removed.is_empty();
+        if !dirty {
+            return Vec::new();
+        }
+        let mut next: nativeview_abi::hash::HashMap<NodeId, String> = Default::default();
+        if has_rows && store.is_live(NodeId::ROOT) {
+            let mut scope = ViewTransitionNameScope::new();
+            let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, false)];
+            while let Some((id, anc_hidden)) = stack.pop() {
+                if !store.is_live(id) {
+                    continue;
+                }
+                let hidden = anc_hidden || is_node_display_none(store, id);
+                if !hidden
+                    && let Some(st) = store.try_row::<SharedTransition>(id)
+                    && st.mode() == SharedTransitionMode::Native
+                    && st.role() == SharedTransitionRole::Element
+                    && let Some(name) = scope.allocate(st.tag())
+                {
+                    next.insert(id, name);
+                }
+                for &cid in store.children(id).iter().rev() {
+                    stack.push((cid, hidden));
+                }
+            }
+        }
+        let mut changed = Vec::new();
+        for (id, prev) in &self.view_transition_names {
+            if next.get(id) != Some(prev) {
+                changed.push(*id);
+            }
+        }
+        for (id, cur) in &next {
+            if self.view_transition_names.get(id) != Some(cur) {
+                changed.push(*id);
+            }
+        }
+        self.view_transition_names = next;
+        changed
     }
 }
 

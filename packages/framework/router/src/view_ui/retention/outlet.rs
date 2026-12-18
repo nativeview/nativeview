@@ -9,7 +9,9 @@ use nativeview_reactive::{
 };
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Visibility};
+use nativeview_tables::tables::{
+    Display, SharedTransitionMode, SharedTransitionRole, Visibility,
+};
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
     with_mount_cx, AnyView, AriaProps, ChildTarget, KeepAlive, MountCx, Node, RegionChild,
@@ -21,6 +23,7 @@ use crate::stack::RouteEntry;
 
 use super::RetentionPolicy;
 use crate::view_ui::back::BackGestureState;
+use crate::view_ui::hero_view::{host_supports_native_zoom, ReactiveSharedTransition, ZoomSlotContext};
 use crate::view_ui::{Navigator, RouteRenderer};
 
 /// Live presentation state of a mounted route slot inside [`RetainedOutlet`].
@@ -32,6 +35,9 @@ enum SlotDisplayMode {
     Suspended,
     /// Previous stack route revealed underneath during an interactive edge-swipe-back gesture.
     SwipeUnderlay,
+    /// Previous stack route kept laid out underneath an active native zoom destination so the host
+    /// can anchor its zoom transition and interactive swipe-to-dismiss to the source element.
+    ZoomUnderlay,
 }
 
 struct MountedSlot<R: Routable> {
@@ -41,6 +47,7 @@ struct MountedSlot<R: Routable> {
     route_scope: ScopeId,
     region: RegionId,
     mode: LocalSignal<SlotDisplayMode>,
+    zoom_slot: ZoomSlotContext,
     ephemeral_underlay: bool,
 }
 
@@ -225,14 +232,50 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             let pressure = st.hidden.track_pressure();
             let swipe_active = edge_swipe_enabled && gesture.active_signal().get();
             let active = nav.current_entry();
-            let swipe_prev = if swipe_active { nav.previous_entry() } else { None };
+            let native_zoom = host_supports_native_zoom();
+            // Subscribe to the active slot's claimed zoom tag (if already mounted) so pushing a
+            // route with a matching Hero reveals its source route underneath as `ZoomUnderlay`.
+            let active_has_zoom = native_zoom
+                && st
+                    .shown
+                    .iter()
+                    .find(|s| is_entry(s, &active))
+                    .is_some_and(|s| s.zoom_slot.tag().is_some());
+            let prev_entry = nav.previous_entry();
+            let underlay = if swipe_active {
+                prev_entry.map(|p| (p, SlotDisplayMode::SwipeUnderlay))
+            } else if active_has_zoom {
+                prev_entry.map(|p| (p, SlotDisplayMode::ZoomUnderlay))
+            } else {
+                None
+            };
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
-                    st.reconcile(cx, &nav, active, swipe_prev);
+                    st.reconcile(cx, &nav, active.clone(), underlay);
+                    // If the active slot was just mounted on this pass and its Hero immediately
+                    // claimed a zoom tag, ensure the previous route is revealed on the same commit.
+                    if native_zoom
+                        && !swipe_active
+                        && !active_has_zoom
+                        && st
+                            .shown
+                            .iter()
+                            .find(|s| is_entry(s, &active))
+                            .is_some_and(|s| s.zoom_slot.tag().is_some())
+                        && let Some(prev) = nav.previous_entry()
+                    {
+                        st.present(cx, prev, SlotDisplayMode::ZoomUnderlay);
+                    }
                     st.hidden.trim(cx, pressure);
                     st.commit_order(cx);
                 });
             });
+            // Keep reactive subscription to the active slot's `zoom_slot` even on first mount.
+            if native_zoom
+                && let Some(slot) = st.shown.iter().find(|s| is_entry(s, &active))
+            {
+                let _ = slot.zoom_slot.tag();
+            }
         });
     }
 }
@@ -262,13 +305,13 @@ impl<R: Routable> StackSlots<R> {
         cx: &mut MountCx<'_>,
         nav: &Navigator<R>,
         active: RouteEntry<R>,
-        swipe_prev: Option<RouteEntry<R>>,
+        underlay: Option<(RouteEntry<R>, SlotDisplayMode)>,
     ) {
         // 1. Hide (or dispose) visible slots that are neither the active route nor the underlay.
         let mut i = 0;
         while i < self.shown.len() {
             let slot = &self.shown[i];
-            if is_entry(slot, &active) || swipe_prev.as_ref().is_some_and(|p| is_entry(slot, p)) {
+            if is_entry(slot, &active) || underlay.as_ref().is_some_and(|(p, _)| is_entry(slot, p)) {
                 i += 1;
                 continue;
             }
@@ -288,9 +331,9 @@ impl<R: Routable> StackSlots<R> {
         // 2. Activate, re-show, or mount the active entry.
         self.present(cx, active, SlotDisplayMode::Active);
 
-        // 3. Reveal the previous entry underneath an edge-swipe-back gesture.
-        if let Some(prev) = swipe_prev {
-            self.present(cx, prev, SlotDisplayMode::SwipeUnderlay);
+        // 3. Reveal the previous entry underneath an edge-swipe-back or native zoom transition.
+        if let Some((prev, prev_mode)) = underlay {
+            self.present(cx, prev, prev_mode);
         }
 
         // 4. `KeepTabs` retains only each tab's top entry (and pinned routes).
@@ -303,9 +346,10 @@ impl<R: Routable> StackSlots<R> {
     }
 
     fn present(&mut self, cx: &mut MountCx<'_>, entry: RouteEntry<R>, mode: SlotDisplayMode) {
+        let is_underlay = matches!(mode, SlotDisplayMode::SwipeUnderlay | SlotDisplayMode::ZoomUnderlay);
         if let Some(slot) = self.shown.iter_mut().find(|s| is_entry(s, &entry)) {
             slot.mode.set(mode);
-            slot.ephemeral_underlay &= mode == SlotDisplayMode::SwipeUnderlay;
+            slot.ephemeral_underlay &= is_underlay;
             return;
         }
         let slot = match self.hidden.show(&entry.entry_id) {
@@ -318,13 +362,12 @@ impl<R: Routable> StackSlots<R> {
         };
         let slot = slot.or_else(|| {
             // An underlay only peeks at the snapshot: a cancelled swipe discards it unsaved.
-            let underlay = mode == SlotDisplayMode::SwipeUnderlay;
-            let snapshot = if underlay {
+            let snapshot = if is_underlay {
                 self.hidden.snapshot(&entry.entry_id).map(<[u8]>::to_vec)
             } else {
                 self.hidden.take_snapshot(&entry.entry_id)
             };
-            self.mount_slot(cx, entry.entry_id, entry.route, mode, underlay, snapshot.as_deref())
+            self.mount_slot(cx, entry.entry_id, entry.route, mode, is_underlay, snapshot.as_deref())
         });
         if let Some(slot) = slot {
             slot.mode.set(mode);
@@ -337,7 +380,11 @@ impl<R: Routable> StackSlots<R> {
         self.order.clear();
         self.order
             .extend(self.hidden.iter().map(|(_, s)| RegionChild::Group(s.region)));
-        for wanted in [SlotDisplayMode::SwipeUnderlay, SlotDisplayMode::Active] {
+        for wanted in [
+            SlotDisplayMode::ZoomUnderlay,
+            SlotDisplayMode::SwipeUnderlay,
+            SlotDisplayMode::Active,
+        ] {
             self.order.extend(
                 self.shown
                     .iter()
@@ -365,12 +412,26 @@ impl<R: Routable> StackSlots<R> {
             .regions_mut()
             .create_detached_group(parent, self.container);
         let mode = LocalSignal::new_in_scope(wrapper_scope, initial_mode);
+        let zoom_slot = ZoomSlotContext::new_in_scope(wrapper_scope);
+        zoom_slot.provide_in_scope(route_scope);
         let edge_swipe_enabled = self.edge_swipe_enabled;
         let gesture = self.gesture;
 
         in_scope(wrapper_scope, || {
             let mut wrapper = Node::new()
                 .style(move || slot_style(mode.get(), edge_swipe_enabled, gesture))
+                .with(ReactiveSharedTransition(move || {
+                    (mode.get() == SlotDisplayMode::Active)
+                        .then(|| zoom_slot.tag())
+                        .flatten()
+                        .map(|tag| {
+                            (
+                                tag,
+                                SharedTransitionMode::Native,
+                                SharedTransitionRole::ZoomDestination,
+                            )
+                        })
+                }))
                 .aria(AriaProps::new().hidden(move || mode.get() != SlotDisplayMode::Active))
                 .child(ScopedRouteMount {
                     route_scope,
@@ -392,6 +453,7 @@ impl<R: Routable> StackSlots<R> {
             route_scope,
             region,
             mode,
+            zoom_slot,
             ephemeral_underlay,
         })
     }
@@ -415,7 +477,7 @@ fn slot_style(mode: SlotDisplayMode, edge_swipe_enabled: bool, gesture: BackGest
             s
         }
         SlotDisplayMode::Suspended => SuspendedHideMode::DisplayNone.hidden_style(),
-        SlotDisplayMode::SwipeUnderlay => {
+        SlotDisplayMode::SwipeUnderlay | SlotDisplayMode::ZoomUnderlay => {
             let mut s = TypedStyle::new()
                 .display(Display::Flex)
                 .position_absolute()
@@ -425,7 +487,7 @@ fn slot_style(mode: SlotDisplayMode, edge_swipe_enabled: bool, gesture: BackGest
                 .inset_left_px(0.0)
                 .visibility(Visibility::Visible)
                 .pointer_events_none();
-            if edge_swipe_enabled {
+            if edge_swipe_enabled && mode == SlotDisplayMode::SwipeUnderlay {
                 let tx = gesture.visual().underlay_translate_x;
                 s = s.transform(Transform2D::translate(tx, 0.0));
             }

@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 #[cfg(feature = "devtools")]
 use nativeview_reactive::on_cleanup;
-use nativeview_reactive::{try_use_context, Memo, ScopeId};
+use nativeview_reactive::{current_scope_id, try_use_context, Memo, ScopeId};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::AriaRole;
+use nativeview_tables::tables::{AriaRole, SharedTransitionMode, SharedTransitionRole};
 use nativeview_view::{AnyView, AriaProps, ChildTarget, Match, MountCx, Node, View};
 
 #[cfg(feature = "devtools")]
@@ -14,6 +14,7 @@ use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::route::Routable;
 
 use super::back::BackGestureState;
+use super::hero_view::{ReactiveSharedTransition, ZoomSlotContext};
 use super::retention::{RetainedOutlet, RetentionPolicy};
 use super::{use_active_modal, use_router, Navigator, RouteRenderer};
 
@@ -99,8 +100,20 @@ pub(crate) fn make_modal_context<R: Routable>(
             let r = renderer.clone();
             AnyView::new(Match::new(modal_memo, move |modal| match modal {
                 Some(m) => {
+                    let modal_scope = current_scope_id();
+                    let zoom_slot = ZoomSlotContext::new_in_scope(modal_scope);
+                    zoom_slot.provide_in_scope(modal_scope);
                     let dialog = Node::new()
                         .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
+                        .with(ReactiveSharedTransition(move || {
+                            zoom_slot.tag().map(|tag| {
+                                (
+                                    tag,
+                                    SharedTransitionMode::Native,
+                                    SharedTransitionRole::ZoomDestination,
+                                )
+                            })
+                        }))
                         .child(r.render(m));
                     #[cfg(feature = "devtools")]
                     {
@@ -177,11 +190,25 @@ impl ModalHost {
             custom_render: Some(Box::new(move || {
                 let modal_memo = use_active_modal::<R>();
                 AnyView::new(Match::new(modal_memo, move |modal| match modal {
-                    Some(m) => AnyView::new(
-                        Node::new()
-                            .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
-                            .child(renderer.render(m)),
-                    ),
+                    Some(m) => {
+                        let modal_scope = current_scope_id();
+                        let zoom_slot = ZoomSlotContext::new_in_scope(modal_scope);
+                        zoom_slot.provide_in_scope(modal_scope);
+                        AnyView::new(
+                            Node::new()
+                                .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
+                                .with(ReactiveSharedTransition(move || {
+                                    zoom_slot.tag().map(|tag| {
+                                        (
+                                            tag,
+                                            SharedTransitionMode::Native,
+                                            SharedTransitionRole::ZoomDestination,
+                                        )
+                                    })
+                                }))
+                                .child(renderer.render(m)),
+                        )
+                    }
                     None => AnyView::empty(),
                 }))
             })),

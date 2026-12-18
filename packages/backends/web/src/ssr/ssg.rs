@@ -29,7 +29,7 @@ use crate::html::{push_attr_escaped, push_text_escaped};
 use crate::snapshot::{snapshot_and_replay_script_tags, SnapshotApp};
 use crate::ssr::{
     SsrOutput, push_base_style_tag, push_favicon_link_tag, push_ssr_style_tag,
-    sanitize_favicon_href,
+    sanitize_favicon_href, view_transition_script_tag,
 };
 
 /// Options for [`WebBackend::render_ssg_app_document`] generic SSG + 0ms instant-restore emission.
@@ -189,6 +189,8 @@ impl WebBackend {
         push_base_style_tag(&ssr, None, &mut out);
         out.push('\n');
         push_ssr_style_tag(&ssr, None, &mut out);
+        out.push('\n');
+        out.push_str(&view_transition_script_tag(None));
         out.push('\n');
         push_line(opts.head_extra.as_deref(), &mut out);
         out.push_str("</head>\n<body>\n<div id=\"");

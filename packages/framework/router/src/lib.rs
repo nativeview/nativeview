@@ -116,7 +116,10 @@ pub use devtools::{
 pub use gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
 };
-pub use hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
+pub use hero::{
+    derive_view_transition_name, FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
+    SharedTransitionMode, SharedTransitionRole, SpringSpec,
+};
 pub use drain::{
     drain_notification_routes, drain_pending_urls, match_notification_event,
     poll_notification_events, take_pending_url, LaunchNotificationSync, LaunchSync,
@@ -168,7 +171,10 @@ pub mod prelude {
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
-    pub use crate::hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
+    pub use crate::hero::{
+        derive_view_transition_name, FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
+        SharedTransitionMode, SharedTransitionRole, SpringSpec,
+    };
     pub use crate::drain::{
         drain_notification_routes, drain_pending_urls, match_notification_event,
         poll_notification_events, take_pending_url, LaunchNotificationSync, LaunchSync,

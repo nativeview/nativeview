@@ -111,7 +111,10 @@ pub use events::pointer::pointer_ext as pointer_event_ext;
 #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
-pub use ssr::{ssg, stream as ssr_stream, streaming, variants as ssr_variants};
+pub use ssr::{
+    NV_VIEW_TRANSITION_CSS, VIEW_TRANSITION_SCRIPT_FN, view_transition_script_tag,
+    ssg, stream as ssr_stream, streaming, variants as ssr_variants,
+};
 pub use table as table_system;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::microtask;
@@ -305,6 +308,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
     #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: wasm::box_shape::BoxShapeOverlayManager,
+    #[cfg(target_arch = "wasm32")] pub(crate) view_transition_names: HashMap<NodeId, String>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
@@ -378,43 +382,25 @@ impl WebBackend {
             native_dom: None,
             #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
             hydrate_root: None,
-            #[cfg(target_arch = "wasm32")]
-            mount_root: None,
-            #[cfg(target_arch = "wasm32")]
-            live_elements: HashMap::default(),
-            #[cfg(target_arch = "wasm32")]
-            own_text: Default::default(),
-            #[cfg(target_arch = "wasm32")]
-            text_lane: Default::default(),
-            #[cfg(target_arch = "wasm32")]
-            doc: None,
+            #[cfg(target_arch = "wasm32")] mount_root: None,
+            #[cfg(target_arch = "wasm32")] live_elements: HashMap::default(),
+            #[cfg(target_arch = "wasm32")] own_text: Default::default(),
+            #[cfg(target_arch = "wasm32")] text_lane: Default::default(),
+            #[cfg(target_arch = "wasm32")] doc: None,
             #[cfg(target_arch = "wasm32")] document_color_scheme: Default::default(),
-            #[cfg(target_arch = "wasm32")]
-            delegated_events: None,
-            #[cfg(target_arch = "wasm32")]
-            layout_observer: wasm::layout_observer::LayoutObserver::default(),
-            #[cfg(target_arch = "wasm32")]
-            dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
-            #[cfg(target_arch = "wasm32")]
-            native_event_bridges: native_events::NativeEventBridges::default(),
-            #[cfg(target_arch = "wasm32")]
-            created_scratch: nativeview_abi::hash::HashSet::default(),
-            #[cfg(target_arch = "wasm32")]
-            retagged_scratch: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            last_requested_scroll_seq: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            pending_scroll_sync: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            maintain_scroll_nodes: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            captured_maintain_anchors: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            pending_autofocus: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            pending_roving_focus: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            focus_anchor: nativeview_engine::FocusAnchor::default(),
+            #[cfg(target_arch = "wasm32")] delegated_events: None,
+            #[cfg(target_arch = "wasm32")] layout_observer: wasm::layout_observer::LayoutObserver::default(),
+            #[cfg(target_arch = "wasm32")] dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
+            #[cfg(target_arch = "wasm32")] native_event_bridges: native_events::NativeEventBridges::default(),
+            #[cfg(target_arch = "wasm32")] created_scratch: nativeview_abi::hash::HashSet::default(),
+            #[cfg(target_arch = "wasm32")] retagged_scratch: Vec::new(),
+            #[cfg(target_arch = "wasm32")] last_requested_scroll_seq: Vec::new(),
+            #[cfg(target_arch = "wasm32")] pending_scroll_sync: Vec::new(),
+            #[cfg(target_arch = "wasm32")] maintain_scroll_nodes: Vec::new(),
+            #[cfg(target_arch = "wasm32")] captured_maintain_anchors: Vec::new(),
+            #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),
+            #[cfg(target_arch = "wasm32")] pending_roving_focus: Vec::new(),
+            #[cfg(target_arch = "wasm32")] focus_anchor: nativeview_engine::FocusAnchor::default(),
             #[cfg(target_arch = "wasm32")] focus_dfs_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")] last_input_modality: nativeview_tables::FocusModality::Pointer,
             #[cfg(target_arch = "wasm32")] programmatic_scroll_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
@@ -422,6 +408,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")] overlay_anchor_targets: HashMap::default(),
             #[cfg(target_arch = "wasm32")] box_shapes: wasm::box_shape::BoxShapeOverlayManager::default(),
+            #[cfg(target_arch = "wasm32")] view_transition_names: HashMap::default(),
             overlay_layer: None,
         }
     }

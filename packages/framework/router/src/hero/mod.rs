@@ -10,6 +10,9 @@ mod entry;
 use std::borrow::Cow;
 
 pub use nativeview_physics::{FlipTransform, FlipFlight4D, HeroRect, SpringSpec};
+pub use nativeview_tables::tables::{
+    derive_view_transition_name, SharedTransitionMode, SharedTransitionRole,
+};
 
 use entry::{
     clamp_back_progress, rect_is_valid, rects_effectively_equal, HeroEntry, HeroOwner,
@@ -473,6 +476,15 @@ impl HeroStore {
         let entry = &self.entries[idx];
         let is_owner = entry.active_owner() == Some(mount_id);
         (is_owner, entry.visual_gen, is_owner && entry.visual_flight().is_some())
+    }
+
+    /// Returns `true` when `tag` currently has a mounted owner or a departed source snapshot.
+    #[inline]
+    pub fn has_source_for(&self, tag: &str) -> bool {
+        self.find_index(tag).is_some_and(|i| {
+            let e = &self.entries[i];
+            !e.owners.is_empty() || e.departed || e.last_rect.is_some()
+        })
     }
 
     /// Returns the last recorded [`HeroRect`] for `tag`, if any.

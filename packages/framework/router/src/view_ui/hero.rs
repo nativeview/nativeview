@@ -7,12 +7,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    batch, current_scope_id, on_cleanup, provide_context_in_scope, try_use_context, LocalSignal,
-    Memo, ScopeId, Signal,
+    batch, current_scope_id, provide_context_in_scope, try_use_context, LocalSignal, ScopeId,
+    Signal,
 };
-use nativeview_style::TypedStyle;
-use nativeview_tables::transform::Transform2D;
-use nativeview_view::{AnyView, ChildTarget, MountCx, Node, View};
 
 use crate::hero::{FlipTransform, HeroRect, HeroStore, HeroTag, SpringSpec};
 
@@ -394,7 +391,11 @@ impl HeroRegistry {
         }
     }
 
-    fn register_mount(&self, tag: HeroTag, mount_rev: Signal<u64>) -> u64 {
+    pub(super) fn has_source_for(&self, tag: &str) -> bool {
+        self.with_store(|s| s.has_source_for(tag))
+    }
+
+    pub(super) fn register_mount(&self, tag: HeroTag, mount_rev: Signal<u64>) -> u64 {
         let (mount_id, changed, active, last_seen_gen, has_overlay) = self.with_store_mut(|s| {
             let (id, changed) = s.register_mount_with_changed(tag.clone());
             let (_, visual_gen, has_overlay) = s.listener_state(tag.as_ref(), id);
@@ -415,7 +416,7 @@ impl HeroRegistry {
         mount_id
     }
 
-    fn on_unmount(&self, tag: &str, mount_id: u64) {
+    pub(super) fn on_unmount(&self, tag: &str, mount_id: u64) {
         if let Ok(listeners_rc) = self.listeners.try_with_untracked(Rc::clone) {
             let mut listeners = listeners_rc.borrow_mut();
             if let Some(pos) = listeners.iter().position(|l| l.mount_id == mount_id) {
@@ -435,7 +436,7 @@ impl HeroRegistry {
         }
     }
 
-    fn on_layout(&self, tag: &str, mount_id: u64, rect: HeroRect, spec: Option<SpringSpec>) {
+    pub(super) fn on_layout(&self, tag: &str, mount_id: u64, rect: HeroRect, spec: Option<SpringSpec>) {
         let (launched_or_retargeted, active) = self.with_store_mut(|s| {
             let tf = s.on_layout(tag, mount_id, rect, spec);
             (tf.is_some(), s.has_active_flights())
@@ -445,7 +446,7 @@ impl HeroRegistry {
         }
     }
 
-    fn sample_style_overlay_for_mount(
+    pub(super) fn sample_style_overlay_for_mount(
         &self,
         tag: &str,
         mount_id: u64,
@@ -468,132 +469,4 @@ pub fn use_hero_registry() -> HeroRegistry {
 /// Fallible variant of [`use_hero_registry`].
 pub fn try_use_hero_registry() -> Option<HeroRegistry> {
     try_use_context::<HeroRegistry>()
-}
-
-/// Declarative shared-element wrapper that morphs its child between matching `tag` positions across
-/// routes using compositor-only [`Transform2D`] (and optional corner-radius interpolation) without
-/// layout thrash.
-pub struct Hero {
-    tag: HeroTag,
-    spring: Option<SpringSpec>,
-    border_radius: Option<f32>,
-    style: Option<TypedStyle>,
-    test_id: Option<String>,
-    child: AnyView,
-}
-
-impl Hero {
-    /// Wraps `child` as a shared element identified by `tag`.
-    pub fn new<V: View + 'static>(tag: impl Into<HeroTag>, child: V) -> Self {
-        Self {
-            tag: tag.into(),
-            spring: None,
-            border_radius: None,
-            style: None,
-            test_id: None,
-            child: AnyView::new(child),
-        }
-    }
-
-    /// Overrides the [`SpringSpec`] used when flying into this hero.
-    #[inline]
-    pub fn spring(mut self, spec: SpringSpec) -> Self {
-        self.spring = Some(spec);
-        self
-    }
-
-    /// Declares this hero's resting uniform corner radius (dp) for smooth cross-route corner
-    /// radius interpolation. Non-finite values (`NaN`, `±inf`) are ignored.
-    #[inline]
-    pub fn border_radius(mut self, radius: f32) -> Self {
-        if radius.is_finite() {
-            self.border_radius = Some(radius.max(0.0));
-        }
-        self
-    }
-
-    /// Applies a base [`TypedStyle`] to the hero wrapper node.
-    #[inline]
-    pub fn style(mut self, style: TypedStyle) -> Self {
-        self.style = Some(style);
-        self
-    }
-
-    /// Attaches a `test_id` for headless/E2E queries.
-    #[inline]
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.test_id = Some(id.into());
-        self
-    }
-}
-
-impl View for Hero {
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let mut base_style = self.style.unwrap_or_default();
-        if let Some(radius) = self.border_radius {
-            base_style = base_style.border_radius(radius);
-        }
-
-        let Some(registry) = try_use_hero_registry() else {
-            let mut node = Node::new().style(base_style).child(self.child);
-            if let Some(tid) = self.test_id {
-                node = node.test_id(tid);
-            }
-            node.mount(cx, target);
-            return;
-        };
-
-        let tag = self.tag;
-        let spring = self.spring;
-        let radius_dp = self.border_radius.unwrap_or(0.0);
-        let scope = current_scope_id();
-        let mount_rev = Signal::new_in_scope(scope, 0u64);
-        let mount_id = registry.register_mount(tag.clone(), mount_rev);
-
-        let cleanup_tag = tag.clone();
-        on_cleanup(move || {
-            registry.on_unmount(cleanup_tag.as_ref(), mount_id);
-        });
-
-        let style_tag = tag.clone();
-        let animated_style = Memo::new_in_scope(scope, move || {
-            let _ = mount_rev.get();
-            if let Some((flip, animates_radius)) =
-                registry.sample_style_overlay_for_mount(style_tag.as_ref(), mount_id)
-                && (!flip.is_identity() || animates_radius)
-            {
-                let mut s = base_style.clone();
-                if !flip.is_identity() {
-                    s = s.transform(
-                        Transform2D::translate(flip.translate_x, flip.translate_y)
-                            .with_scale_xy(flip.scale_x, flip.scale_y),
-                    );
-                }
-                if animates_radius {
-                    s = s.border_radius(flip.border_radius);
-                }
-                return s;
-            }
-            base_style.clone()
-        });
-
-        let layout_tag = tag;
-        let mut node = Node::new()
-            .style(animated_style)
-            .on_layout(move |ev_cx| {
-                let ev = ev_cx.event();
-                registry.on_layout(
-                    layout_tag.as_ref(),
-                    mount_id,
-                    HeroRect::new(ev.x(), ev.y(), ev.width(), ev.height(), radius_dp),
-                    spring,
-                );
-            })
-            .child(self.child);
-
-        if let Some(tid) = self.test_id {
-            node = node.test_id(tid);
-        }
-        node.mount(cx, target);
-    }
 }

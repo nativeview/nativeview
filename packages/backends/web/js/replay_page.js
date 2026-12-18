@@ -90,22 +90,38 @@ export default (mountId, escapeKey) => {
           const nextMount = nextDoc.getElementById(mountId);
           if (!nextMount) return fallbackHardNav();
 
-          swapMatchingNodes(
-            nextDoc,
-            doc.head,
-            doc.head,
-            "style[data-nv-ssr],style[data-nv-ssr-chunk]",
-          );
-          swapMatchingNodes(
-            nextDoc,
-            doc,
-            doc.body,
-            'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
-          );
-          mountEl.replaceChildren(...nextMount.childNodes);
-          if (nextDoc.documentElement.lang)
-            doc.documentElement.lang = nextDoc.documentElement.lang;
-          if (nextDoc.title) doc.title = nextDoc.title;
+          const applySwap = () => {
+            swapMatchingNodes(
+              nextDoc,
+              doc.head,
+              doc.head,
+              "style[data-nv-ssr],style[data-nv-ssr-chunk]",
+            );
+            swapMatchingNodes(
+              nextDoc,
+              doc,
+              doc.body,
+              'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
+            );
+            mountEl.replaceChildren(...nextMount.childNodes);
+            if (nextDoc.documentElement.lang)
+              doc.documentElement.lang = nextDoc.documentElement.lang;
+            if (nextDoc.title) doc.title = nextDoc.title;
+          };
+          const reduced = !!win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+          if (!reduced && typeof doc.startViewTransition === "function") {
+            const dir = pushHistory ? "forward" : "back";
+            doc.documentElement.dataset.nvVtDir = dir;
+            const vt = doc.startViewTransition(applySwap);
+            try {
+              vt.types?.add?.(dir);
+            } catch {}
+            vt.finished?.finally?.(() => {
+              delete doc.documentElement.dataset.nvVtDir;
+            });
+          } else {
+            applySwap();
+          }
           queue.length = 0;
           currentUrl = finalUrl.pathname + finalUrl.search;
 

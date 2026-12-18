@@ -22,6 +22,71 @@ extern "C" {
     fn check_visibility(this: &VisibilityElement) -> Result<bool, wasm_bindgen::JsValue>;
 }
 
+#[wasm_bindgen(inline_js = r#"
+export function nv_install_view_transition_listeners() {
+  const win = typeof window !== "undefined" ? window : null;
+  const doc = typeof document !== "undefined" ? document : null;
+  if (!win || !doc || win.__nvVtInit) return;
+  win.__nvVtInit = 1;
+  const KEY = "__nv_vt_dir";
+  const resolveDir = (act) => {
+    if (!act) return null;
+    const t = act.navigationType;
+    if (t === "traverse") {
+      const f = act.from?.index, to = act.entry?.index;
+      if (typeof f === "number" && typeof to === "number" && f >= 0 && to >= 0) {
+        if (to < f) return "back";
+        if (to > f) return "forward";
+      }
+      return "traverse";
+    }
+    if (t === "push") return "forward";
+    if (t === "replace" || t === "reload") return t;
+    return null;
+  };
+  const apply = (vt, dir) => {
+    if (!vt) return;
+    const root = doc.documentElement;
+    if (win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      root.dataset.nvVtReduced = "1";
+      delete root.dataset.nvVtDir;
+      try { vt.types?.add?.("reduced-motion"); } catch {}
+      try { vt.skipTransition?.(); } catch {}
+      vt.finished?.finally?.(() => { delete root.dataset.nvVtReduced; delete root.dataset.nvVtDir; });
+      return;
+    }
+    delete root.dataset.nvVtReduced;
+    root.dataset.nvVtDir = dir;
+    try { vt.types?.add?.(dir); } catch {}
+    vt.finished?.finally?.(() => { delete root.dataset.nvVtDir; });
+  };
+  win.addEventListener("pageswap", (ev) => {
+    const dir = resolveDir(ev.activation) ?? "forward";
+    try { sessionStorage.setItem(KEY, JSON.stringify({ d: dir, u: ev.activation?.entry?.url ?? "", t: Date.now() })); } catch {}
+    apply(ev.viewTransition, dir);
+  });
+  win.addEventListener("pagereveal", (ev) => {
+    let dir = resolveDir(win.navigation?.activation);
+    if (!dir) {
+      try {
+        const raw = sessionStorage.getItem(KEY);
+        if (raw) {
+          sessionStorage.removeItem(KEY);
+          const p = JSON.parse(raw);
+          if (p && typeof p.d === "string" && Date.now() - (p.t ?? 0) < 5000 && (!p.u || p.u === location.href)) dir = p.d;
+        }
+      } catch {}
+    } else {
+      try { sessionStorage.removeItem(KEY); } catch {}
+    }
+    apply(ev.viewTransition, dir ?? "forward");
+  });
+}
+"#)]
+extern "C" {
+    fn nv_install_view_transition_listeners();
+}
+
 /// Queries the browser's default visibility check, which includes whether an element has a box.
 #[inline]
 pub(super) fn check_visibility(el: &web_sys::Element) -> Option<bool> {
@@ -56,6 +121,7 @@ impl WebBackend {
             .layout_observer
             .attach(container.clone(), backend.event_sinks());
         backend.mount_root = Some(container);
+        nv_install_view_transition_listeners();
         backend
     }
 
@@ -80,6 +146,7 @@ impl WebBackend {
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
         self.box_shapes.clear();
+        self.view_transition_names.clear();
         self.maintain_scroll_nodes.clear();
         self.captured_maintain_anchors.clear();
         self.pending_events.borrow_mut().clear();
@@ -131,6 +198,7 @@ impl WebBackend {
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
         self.box_shapes.clear();
+        self.view_transition_names.clear();
         self.layout_observer.clear();
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
@@ -216,6 +284,10 @@ impl WebBackend {
             }
         }
 
+        // 1b. Recompute document-unique `view-transition-name` assignments when any
+        //     `SharedTransition` row is live or was just removed/detached.
+        let vt_changed = self.refresh_view_transition_names(store, changes);
+
         // 2. Deferred DOM creation: create/adopt elements ONCE after all initial tables attach.
         let mut created_set = std::mem::take(&mut self.created_scratch);
         created_set.clear();
@@ -245,6 +317,16 @@ impl WebBackend {
         }
 
         // 3. Touched nodes: non-destructive COMPOSITE-only and text-only fast lanes vs full sync.
+        for id in vt_changed {
+            if !store.is_live(id) || created_set.contains(&id) {
+                continue;
+            }
+            if let Some(el) = self.live_elements.get(&id).cloned() {
+                let (tag, _) = self.renderer.registry().resolve_tag(store, id);
+                let _ = self.sync_full_element(store, id, &el, tag, false);
+                core_muts += 1;
+            }
+        }
         let mut text_lane = std::mem::take(&mut self.text_lane);
         text_lane.compute(changes);
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {

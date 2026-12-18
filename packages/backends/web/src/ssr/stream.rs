@@ -4,6 +4,7 @@
 
 use nativeview_abi::hash::HashSet;
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{is_subtree_display_none, ViewTransitionNameScope};
 
 use crate::css::{CssClassNaming, NV_BASE_RESET_CSS};
 use crate::html::FOSTER_PARENT_TRAP_TAGS;
@@ -20,6 +21,8 @@ pub struct SsrStyleTracker {
     /// Every rule registered by the shell and earlier chunks (all of them already sent).
     sheet: StyleSheetCache,
     sent: CssWatermark,
+    /// Document-wide `view-transition-name` registry shared across shell and streamed delta chunks.
+    vt_names: ViewTransitionNameScope,
 }
 
 impl SsrStyleTracker {
@@ -34,7 +37,7 @@ impl SsrStyleTracker {
         let mut sheet = StyleSheetCache::new();
         sheet.seed_ssr_hashes(hashes);
         let sent = sheet.watermark();
-        Self { sheet, sent }
+        Self { sheet, sent, vt_names: ViewTransitionNameScope::new() }
     }
 
     /// Overrides the generated CSS class naming style for this streaming tracker.
@@ -259,6 +262,8 @@ impl WebBackend {
             NodeId::ROOT,
             root_hash,
             &mut style_tracker.sheet,
+            &mut style_tracker.vt_names,
+            false,
             &mut html,
             Some(&mut state),
         )?;
@@ -321,10 +326,20 @@ impl WebBackend {
             style_tracker.sheet.class_naming = self.css_class_naming();
         }
         style_tracker.sheet.sync_token_palettes(store);
+        let parent_hidden = is_subtree_display_none(store, parent_node_id);
         let mut html = String::with_capacity(256);
         for &cid in store.children(parent_node_id) {
             // Infallible without a `StreamShellState` (no slot validation).
-            let _ = self.emit_ssr_node(store, cid, 0, &mut style_tracker.sheet, &mut html, None);
+            let _ = self.emit_ssr_node(
+                store,
+                cid,
+                0,
+                &mut style_tracker.sheet,
+                &mut style_tracker.vt_names,
+                parent_hidden,
+                &mut html,
+                None,
+            );
         }
         let (style_css, rule_hashes) = style_tracker.take_unsent_css();
         SsrDeltaChunk {
@@ -351,9 +366,22 @@ impl WebBackend {
             style_tracker.sheet.class_naming = self.css_class_naming();
         }
         style_tracker.sheet.sync_token_palettes(store);
+        let ancestor_hidden = store
+            .parent(node_id)
+            .filter(|&p| p != node_id)
+            .is_some_and(|p| is_subtree_display_none(store, p));
         let mut html = String::with_capacity(256);
         // Infallible without a `StreamShellState` (no slot validation / no nested `<slot>`).
-        let _ = self.emit_ssr_node(store, node_id, 0, &mut style_tracker.sheet, &mut html, None);
+        let _ = self.emit_ssr_node(
+            store,
+            node_id,
+            0,
+            &mut style_tracker.sheet,
+            &mut style_tracker.vt_names,
+            ancestor_hidden,
+            &mut html,
+            None,
+        );
         let (style_css, rule_hashes) = style_tracker.take_unsent_css();
         SsrDeltaChunk {
             html,

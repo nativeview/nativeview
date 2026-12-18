@@ -198,3 +198,85 @@ fn ssg_and_streaming_document_options_share_favicon_helper_and_escaping() {
         "{head}"
     );
 }
+
+#[test]
+fn ssr_emits_css_safe_document_unique_view_transition_names_and_skips_hidden() {
+    use nativeview_tables::tables::{
+        Display, Layout, SharedTransition, SharedTransitionMode, SharedTransitionRole,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let hidden_slot = tx.create();
+        let hidden_hero = tx.create();
+        let first = tx.create();
+        let dup = tx.create();
+        let unsafe_tag = tx.create();
+        let opt_out = tx.create();
+        let zoom_dest = tx.create();
+        tx.set_children(NodeId::ROOT, &[hidden_slot, first, dup, unsafe_tag, opt_out, zoom_dest]);
+        tx.set_children(hidden_slot, &[hidden_hero]);
+        tx.edit::<Layout>(hidden_slot).display(Display::None);
+        tx.edit::<SharedTransition>(hidden_hero).tag("cover");
+        tx.edit::<SharedTransition>(first).tag("cover");
+        tx.edit::<SharedTransition>(dup).tag("cover");
+        tx.edit::<SharedTransition>(unsafe_tag).tag("photo/42 Hero!");
+        tx.edit::<SharedTransition>(opt_out)
+            .tag("no-vt")
+            .mode(SharedTransitionMode::CrossPlatform);
+        tx.edit::<SharedTransition>(zoom_dest)
+            .tag("dest-only")
+            .role(SharedTransitionRole::ZoomDestination);
+        tx.commit_into(&mut changes);
+    }
+
+    let web = WebBackend::new();
+    let ssr = web.render_ssr(&store);
+    // Hidden subtree must not steal the canonical name from the first visible hero.
+    assert!(ssr.html.contains("view-transition-name:nv-vt-cover;"), "{}", ssr.html);
+    assert!(ssr.html.contains("view-transition-name:nv-vt-cover--dup2;"), "{}", ssr.html);
+    assert_eq!(ssr.html.matches("view-transition-name:nv-vt-cover;").count(), 1);
+    assert!(ssr.html.contains("view-transition-name:nv-vt-photo-42-hero--"), "{}", ssr.html);
+    assert!(!ssr.html.contains("nv-vt-no-vt"), "CrossPlatform opt-out must omit view-transition-name");
+    assert!(!ssr.html.contains("nv-vt-dest-only"), "ZoomDestination container must not emit element name");
+
+    // Fragment renderer parity (`WebStoreRenderer::render_ssr`).
+    let frag = web.renderer().render_ssr(&store, NodeId::ROOT);
+    assert!(frag.contains("view-transition-name:nv-vt-cover;"), "{frag}");
+    assert!(frag.contains("view-transition-name:nv-vt-cover--dup2;"), "{frag}");
+}
+
+#[test]
+fn ssr_document_emits_directional_and_reduced_motion_view_transition_rules() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    // Default (no nonce): emits CSS + `<script data-nv-vt>` directional pageswap/pagereveal handler.
+    let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
+    assert!(doc.contains("@view-transition{navigation:auto}"));
+    assert!(doc.contains("prefers-reduced-motion:reduce"));
+    assert!(doc.contains(":active-view-transition-type(back)"));
+    assert!(doc.contains("html[data-nv-vt-dir=\"back\"]"));
+    assert!(doc.contains("<script data-nv-vt>"));
+
+    // Strict-CSP (with `style_nonce`): emits CSS with nonce and omits inline `<script data-nv-vt>`.
+    let strict = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_style_nonce("nonce123"),
+    );
+    assert!(strict.contains("@view-transition{navigation:auto}"));
+    assert!(strict.contains("prefers-reduced-motion:reduce"));
+    assert!(!strict.contains("<script data-nv-vt>"));
+
+    // Opt-out disables both CSS and script.
+    let disabled = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions {
+            disable_view_transitions: true,
+            ..Default::default()
+        },
+    );
+    assert!(!disabled.contains("@view-transition"));
+    assert!(!disabled.contains("<script data-nv-vt>"));
+}

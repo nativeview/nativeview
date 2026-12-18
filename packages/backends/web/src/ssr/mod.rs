@@ -10,7 +10,10 @@ pub mod variants;
 use core::fmt::Write as _;
 
 use nativeview_tables::document_head::DOCUMENT_HEAD_META;
-use nativeview_tables::tables::TextContent;
+use nativeview_tables::tables::{
+    is_node_display_none, SharedTransition, SharedTransitionMode, SharedTransitionRole,
+    TextContent, ViewTransitionNameScope,
+};
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::{write_compositor_css, NV_BASE_RESET_CSS};
@@ -273,6 +276,67 @@ pub fn minify_css(css: &str) -> String {
     out
 }
 
+/// Cross-document Web View Transitions CSS emitted inside `<style data-nv-base>` unless
+/// `disable_view_transitions` is `true`: enables automatic MPA transitions, directional forward /
+/// back root animations (supporting both `:active-view-transition-type(...)` and
+/// `html[data-nv-vt-dir="..."]`), and disables motion under `prefers-reduced-motion: reduce`.
+pub const NV_VIEW_TRANSITION_CSS: &str = concat!(
+    "@view-transition{navigation:auto}",
+    "@keyframes nv-vt-out-l{to{opacity:0;transform:translateX(-24px)}}",
+    "@keyframes nv-vt-in-r{from{opacity:0;transform:translateX(24px)}}",
+    "@keyframes nv-vt-out-r{to{opacity:0;transform:translateX(24px)}}",
+    "@keyframes nv-vt-in-l{from{opacity:0;transform:translateX(-24px)}}",
+    ":active-view-transition-type(forward)::view-transition-old(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-out-l}",
+    ":active-view-transition-type(forward)::view-transition-new(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-in-r}",
+    ":active-view-transition-type(back)::view-transition-old(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-out-r}",
+    ":active-view-transition-type(back)::view-transition-new(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-in-l}",
+    "html[data-nv-vt-dir=\"forward\"]::view-transition-old(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-out-l}",
+    "html[data-nv-vt-dir=\"forward\"]::view-transition-new(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-in-r}",
+    "html[data-nv-vt-dir=\"back\"]::view-transition-old(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-out-r}",
+    "html[data-nv-vt-dir=\"back\"]::view-transition-new(root){animation:220ms cubic-bezier(.22,1,.36,1) both nv-vt-in-l}",
+    "@media (prefers-reduced-motion:reduce){::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:0.001s!important;animation-delay:0s!important}}"
+);
+
+/// Minified IIFE body (`pageswap` / `pagereveal` direction & `prefers-reduced-motion` coordinator)
+/// compiled from `packages/backends/web/js/view_transition.js` via `oxc` at build time.
+pub const VIEW_TRANSITION_SCRIPT_FN: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/view_transition.min.js"));
+
+/// Emits the inline `<script data-nv-vt[ nonce="..."]>` tag wiring `pageswap` / `pagereveal`
+/// navigation direction (`forward` / `back` / `traverse`) and `prefers-reduced-motion: reduce`.
+pub fn view_transition_script_tag(nonce: Option<&str>) -> String {
+    let mut out = String::with_capacity(VIEW_TRANSITION_SCRIPT_FN.len() + 64);
+    out.push_str("<script data-nv-vt");
+    write_style_nonce_attr(nonce, &mut out);
+    out.push_str(">(");
+    out.push_str(VIEW_TRANSITION_SCRIPT_FN);
+    out.push_str(")();</script>");
+    out
+}
+
+/// Appends `view-transition-name:<ident>;` into `inline` when `id` is visible and carries a
+/// native-mode `SharedTransition` `Element` row, allocating a document-unique CSS `<custom-ident>`.
+pub(crate) fn write_shared_transition_vt_css(
+    store: &NodeStore,
+    id: NodeId,
+    node_hidden: bool,
+    vt_names: &mut ViewTransitionNameScope,
+    inline: &mut String,
+) {
+    if node_hidden {
+        return;
+    }
+    if let Some(st) = store.try_row::<SharedTransition>(id)
+        && st.mode() == SharedTransitionMode::Native
+        && st.role() == SharedTransitionRole::Element
+        && let Some(name) = vt_names.allocate(st.tag())
+    {
+        inline.push_str("view-transition-name:");
+        inline.push_str(&name);
+        inline.push(';');
+    }
+}
+
 /// Appends `<style data-nv-base[ nonce]>` with breakout-escaped reset CSS.
 pub(crate) fn push_base_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut String) {
     push_base_style_tag_with_vt(ssr, nonce, true, out);
@@ -288,7 +352,7 @@ pub(crate) fn push_base_style_tag_with_vt(
     write_style_nonce_attr(nonce, out);
     out.push('>');
     if view_transitions {
-        out.push_str("@view-transition{navigation:auto}");
+        out.push_str(NV_VIEW_TRANSITION_CSS);
     }
     push_style_css_escaped(ssr.base_css, out);
     out.push_str("</style>");
@@ -321,8 +385,18 @@ impl WebBackend {
         sheet.set_class_naming(self.css_class_naming());
         sheet.sync_token_palettes(store);
         let mut html = String::with_capacity(1024);
+        let mut vt_names = ViewTransitionNameScope::new();
         // Infallible: streaming-slot validation only runs with a `StreamShellState`.
-        let _ = self.emit_ssr_node(store, NodeId::ROOT, root_hash, &mut sheet, &mut html, None);
+        let _ = self.emit_ssr_node(
+            store,
+            NodeId::ROOT,
+            root_hash,
+            &mut sheet,
+            &mut vt_names,
+            false,
+            &mut html,
+            None,
+        );
         let (style_css, rule_hashes) = sheet.serialize_css();
         SsrOutput {
             base_css: NV_BASE_RESET_CSS,
@@ -369,6 +443,9 @@ impl WebBackend {
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);
         }
+        if !opts.disable_view_transitions && nonce.is_none() {
+            doc.push_str(&view_transition_script_tag(None));
+        }
         doc.push_str("</head><body><div id=\"");
         doc.push_str(crate::PAGE_MOUNT_ID);
         doc.push_str("\">");
@@ -402,12 +479,15 @@ impl WebBackend {
         id: NodeId,
         root_hash: u64,
         sheet: &mut StyleSheetCache,
+        vt_names: &mut ViewTransitionNameScope,
+        ancestor_hidden: bool,
         out: &mut String,
         mut stream: Option<&mut StreamShellState<'s>>,
     ) -> Result<(), StreamingError> {
         if !store.is_live(id) {
             return Ok(());
         }
+        let node_hidden = ancestor_hidden || is_node_display_none(store, id);
         let registry = self.renderer.registry();
         let active = registry.active_mask(store, id);
         let (tag, _ns) = registry.resolve_tag_with_active(store, id, active);
@@ -439,6 +519,7 @@ impl WebBackend {
         if !resolved.compositor_in_stylesheet {
             write_compositor_css(store, id, &mut inline);
         }
+        write_shared_transition_vt_css(store, id, node_hidden, vt_names, &mut inline);
         registry.write_inline_css(store, id, active, &mut inline);
         if !inline.is_empty() {
             write_attr("style", &inline, out);
@@ -485,7 +566,16 @@ impl WebBackend {
                     push_text_escaped(tc.text(), out);
                 }
                 for &cid in store.children(id) {
-                    self.emit_ssr_node(store, cid, root_hash, sheet, out, stream.as_deref_mut())?;
+                    self.emit_ssr_node(
+                        store,
+                        cid,
+                        root_hash,
+                        sheet,
+                        vt_names,
+                        node_hidden,
+                        out,
+                        stream.as_deref_mut(),
+                    )?;
                 }
             }
             close_html_element(tag, out);

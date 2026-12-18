@@ -9,8 +9,8 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::Direction;
 #[cfg(feature = "ssr")]
 use nativeview_tables::tables::{
-    DebugId, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode, Scroll, TextContent,
-    Transform, Typography, Visibility, Visual,
+    is_node_display_none, DebugId, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode,
+    Scroll, TextContent, Transform, Typography, ViewTransitionNameScope, Visibility, Visual,
 };
 
 #[cfg(feature = "ssr")]
@@ -253,7 +253,8 @@ impl WebStoreRenderer {
         id_scope: Option<&str>,
     ) -> String {
         let mut out = String::with_capacity(1024);
-        self.write_ssr_node(store, root, id_scope, &mut out);
+        let mut vt_names = ViewTransitionNameScope::new();
+        self.write_ssr_node(store, root, id_scope, &mut vt_names, false, &mut out);
         out
     }
 
@@ -262,11 +263,14 @@ impl WebStoreRenderer {
         store: &NodeStore,
         node: NodeId,
         id_scope: Option<&str>,
+        vt_names: &mut ViewTransitionNameScope,
+        ancestor_hidden: bool,
         out: &mut String,
     ) {
         if !store.is_live(node) {
             return;
         }
+        let node_hidden = ancestor_hidden || is_node_display_none(store, node);
         let active = self.registry.active_mask(store, node);
         let (tag, _ns) = self.registry.resolve_tag_with_active(store, node, active);
         out.push('<');
@@ -317,6 +321,7 @@ impl WebStoreRenderer {
         {
             style.push_str("display:none;");
         }
+        crate::ssr::write_shared_transition_vt_css(store, node, node_hidden, vt_names, &mut style);
         self.registry.write_inline_css(store, node, active, &mut style);
         if !style.is_empty() {
             write_attr("style", &style, out);
@@ -356,7 +361,7 @@ impl WebStoreRenderer {
                 push_text_escaped(tc.text(), out);
             }
             for &child in store.children(node) {
-                self.write_ssr_node(store, child, id_scope, out);
+                self.write_ssr_node(store, child, id_scope, vt_names, node_hidden, out);
             }
         }
 

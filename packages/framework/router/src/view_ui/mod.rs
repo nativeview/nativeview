@@ -15,6 +15,7 @@ mod components;
 mod driver;
 mod elements;
 mod hero;
+mod hero_view;
 mod mount;
 mod retention;
 mod split;
@@ -40,7 +41,8 @@ pub use components::{RouterProvider, Tabs};
 pub(crate) use driver::{SharedDriver, SharedTabDriver};
 pub use driver::{NavDriver, WebHistoryNavDriver};
 pub use elements::{Link, ModalHost, Outlet};
-pub use hero::{try_use_hero_registry, use_hero_registry, Hero, HeroRegistry};
+pub use hero::{try_use_hero_registry, use_hero_registry, HeroRegistry};
+pub use hero_view::Hero;
 pub use retention::{RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE};
 pub use split::{lazy_route, lazy_route_with_fallback, lazy_route_with_suspense};
 
