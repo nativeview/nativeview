@@ -27,7 +27,7 @@ impl MasterKey {
     /// Generate a fresh 256-bit master key from the OS CSPRNG.
     pub fn generate() -> VaultResult<Self> {
         let mut bytes = [0u8; MASTER_KEY_LEN];
-        getrandom::fill(&mut bytes).map_err(|e| VaultError::Randomness(e.to_string()))?;
+        crate::fill_random(&mut bytes)?;
         Ok(Self { bytes })
     }
 

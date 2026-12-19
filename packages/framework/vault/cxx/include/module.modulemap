@@ -1,0 +1,5 @@
+module VaultHybridAbi [system] {
+  header "nv/vault/VaultHybridAbi.generated.h"
+  header "nv/vault/VaultHybridWire.generated.h"
+  export *
+}

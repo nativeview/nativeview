@@ -1,0 +1,114 @@
+---
+title: "Getting Started"
+description: "Encrypt payloads with XChaCha20-Poly1305 master-key handles, off-UI Argon2id portable transfer bundles, checksummed recovery keys, and OS keychain vaults across Rust, Swift, Kotlin, Dart, C++, and TypeScript."
+order: 1
+---
+
+# Getting Started
+
+`vault` provides domain-separated XChaCha20-Poly1305 AEAD (`NVVT` v1) envelopes, off-UI Argon2id passphrase-wrapped portable transfer bundles, checksummed Crockford Base32 (`NVVK-...`) recovery keys, and OS-keychain-anchored master-key vaults from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Raw 256-bit master keys stay zeroized inside Rust behind opaque handles and never linger on managed heaps.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-vault = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/vault"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewVaultDirect", package: "vault"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/vault/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-vault-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_vault_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/vault/cxx)
+target_link_libraries(my_app PRIVATE nv::vault_cxx nv::vault_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/vault": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Generate a 256-bit master key, seal and open an authenticated envelope with domain separation and AAD, export and re-import its checksummed recovery key, and create an Argon2id portable transfer bundle:
+
+<LangTabs>
+
+```rust
+use nativeview_vault::{
+    open_portable, open_with_key, seal_portable, seal_with_key, KdfParams, MasterKey,
+};
+
+let key = MasterKey::generate()?;
+let recovery = key.to_recovery_key();
+let restored = MasterKey::from_recovery_key(&recovery)?;
+
+let envelope = seal_with_key(&key, "notes", b"v1", b"secret-note")?;
+let plaintext = open_with_key(&restored, "notes", b"v1", &envelope)?;
+assert_eq!(plaintext.as_slice(), b"secret-note");
+
+let bundle = seal_portable("correct-horse", b"backup", b"payload", KdfParams::fast_for_tests())?;
+let opened = open_portable("correct-horse", b"backup", &bundle)?;
+assert_eq!(opened.as_slice(), b"payload");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+```swift file=../examples/swift/Sources/VaultSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Loading the Module Library
+
+Non-Rust hosts execute the Rust cryptographic engine through the standalone `vault` module library dynamically linked against `libnv_runtime` (or `nativeview_vault.wasm` in browsers and Node.js using `crypto.getRandomValues`):
+
+- **Swift**: call `VaultModule.load(path:)` (or `VaultModule.linked()`), then construct `VaultClient(transport: router)`.
+- **Kotlin / Android**: call `VaultModule.load()`, then construct `VaultClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `VaultModule.load(path)` and use `VaultClient.transport(router)` or `VaultClient.resolve(module.library)`.
+- **C++20**: link `nv::vault_lib` and `nv::runtime_shared` (auto-registers on load), then construct `nv::hybrid::VaultClient(router)`.
+- **TypeScript / Web**: call `await loadVaultWasm(wasmBytes, router)` and use `loaded.client` or `VaultClient.fromTransport(router)`.

@@ -1,0 +1,16 @@
+name: nativeview_vault_dart
+description: >-
+  NativeView Vault Direct-FFI bindings (VaultClient, VaultModule) for AEAD envelopes, Argon2id
+  portable transfer bundles, recovery keys, and OS-keychain master-key storage.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0

@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.VaultClient { *; }
+-keep class io.github.nativeview.vault.VaultModule { *; }

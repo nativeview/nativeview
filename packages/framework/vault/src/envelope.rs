@@ -103,7 +103,7 @@ pub fn seal_with_key(
         return Err(VaultError::InvalidKey("domain must not be empty".to_owned()));
     }
     let mut nonce = [0u8; NONCE_LEN];
-    getrandom::fill(&mut nonce).map_err(|e| VaultError::Randomness(e.to_string()))?;
+    crate::fill_random(&mut nonce)?;
 
     let mut header = Vec::with_capacity(KEY_HEADER_LEN);
     header.extend_from_slice(&ENVELOPE_MAGIC);
@@ -181,8 +181,8 @@ pub fn seal_portable(
     let argon_params = params.validate()?;
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
-    getrandom::fill(&mut salt).map_err(|e| VaultError::Randomness(e.to_string()))?;
-    getrandom::fill(&mut nonce).map_err(|e| VaultError::Randomness(e.to_string()))?;
+    crate::fill_random(&mut salt)?;
+    crate::fill_random(&mut nonce)?;
 
     let mut header = Vec::with_capacity(PORTABLE_HEADER_LEN);
     header.extend_from_slice(&ENVELOPE_MAGIC);
