@@ -25,8 +25,13 @@ void main() {
 
       final read = store.getValue('alpha', key);
       expect(read, Uint8List.fromList(<int>[1, 2, 3, 4]));
-      read![1] = 88;
-      expect(store.getValue('alpha', key), Uint8List.fromList(<int>[1, 2, 3, 4]));
+      expect(() => read![1] = 88, throwsUnsupportedError);
+      // Zero-copy read guard: repeated reads return the exact same view without copying.
+      expect(identical(store.getValue('alpha', key), read), isTrue);
+      // Zero-copy put guard: already-unmodifiable input is stored without copying.
+      final frozen = Uint8List.fromList(<int>[5, 6, 7, 8]).asUnmodifiableView();
+      store.put('alpha', key, frozen);
+      expect(identical(store.getValue('alpha', key), frozen), isTrue);
 
       expect(store.delete('alpha', key), isTrue);
       expect(store.delete('alpha', key), isFalse);

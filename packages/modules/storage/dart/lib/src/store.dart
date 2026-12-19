@@ -23,7 +23,8 @@ void validateStorageKey(String namespace, Uint8List key) {
 
 /// Pure-Dart binary key-value store interface mirroring `HybridStorageSpec`.
 abstract interface class StorageStore {
-  /// Returns a defensive copy of the stored value for `(namespace, key)`, or `null` if absent.
+  /// Returns an unmodifiable zero-copy view (or owned bytes) of the stored value for
+  /// `(namespace, key)`, or `null` if absent.
   Uint8List? getValue(String namespace, Uint8List key);
 
   /// Inserts or replaces `(namespace, key) -> value`.
@@ -35,7 +36,8 @@ abstract interface class StorageStore {
 
 /// In-memory binary [StorageStore] for pure-Dart tests and non-FFI previews.
 ///
-/// Copies keys and values defensively on every call so caller mutations cannot alias stored bytes.
+/// Isolates mutable inputs once on [put] (zero-copy when already an unmodifiable view) and
+/// returns an unmodifiable view on [getValue] so reads allocate and copy nothing.
 final class InMemoryStorageStore implements StorageStore {
   final Map<String, Map<String, Uint8List>> _namespaces = <String, Map<String, Uint8List>>{};
 
@@ -69,15 +71,16 @@ final class InMemoryStorageStore implements StorageStore {
   @override
   Uint8List? getValue(String namespace, Uint8List key) {
     validateStorageKey(namespace, key);
-    final stored = _namespaces[namespace]?[_encodeKey(key)];
-    return stored == null ? null : Uint8List.fromList(stored);
+    return _namespaces[namespace]?[_encodeKey(key)];
   }
 
   @override
   void put(String namespace, Uint8List key, Uint8List value) {
     validateStorageKey(namespace, key);
     final bucket = _namespaces.putIfAbsent(namespace, () => <String, Uint8List>{});
-    bucket[_encodeKey(key)] = Uint8List.fromList(value);
+    bucket[_encodeKey(key)] = identical(value.asUnmodifiableView(), value)
+        ? value
+        : Uint8List.fromList(value).asUnmodifiableView();
   }
 
   @override

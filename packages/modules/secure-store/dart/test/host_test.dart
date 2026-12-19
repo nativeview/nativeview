@@ -119,4 +119,29 @@ void main() {
       reg.close();
     }
   });
+
+  test('InMemorySecureStoreBackend, DartSecureStoreHost, and local client avoid defensive copy churn', () {
+    final backend = InMemorySecureStoreBackend();
+    final host = DartSecureStoreHost(backend: backend);
+    final client = backend.toClient();
+    final surface = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+
+    // Mutable secret is copied once into an UnmodifiableUint8ListView; caller mutation is isolated.
+    final secret = Uint8List.fromList(const <int>[10, 20, 30, 40]);
+    host.setValue(surface, 'svc', 'acct', secret);
+    secret[0] = 99;
+
+    final fromBackend = backend.get('svc', 'acct')!;
+    final fromHost = host.getValue(surface, 'svc', 'acct')!;
+    final fromClient = client.getValue('svc', 'acct')!;
+    expect(fromHost, const <int>[10, 20, 30, 40]);
+    expect(() => fromHost[0] = 0, throwsUnsupportedError);
+    expect(identical(fromBackend, fromHost), isTrue, reason: 'DartSecureStoreHost must not re-copy backend bytes');
+    expect(identical(fromBackend, fromClient), isTrue, reason: '_BackendLocalProvider must not re-copy backend bytes');
+
+    // Already-unmodifiable input is stored with 0 copies end-to-end.
+    final frozen = Uint8List.fromList(const <int>[1, 2, 3, 4]).asUnmodifiableView();
+    client.setValue('svc', 'frozen', frozen);
+    expect(identical(client.getValue('svc', 'frozen'), frozen), isTrue);
+  });
 }

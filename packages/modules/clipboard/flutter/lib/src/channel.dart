@@ -140,7 +140,8 @@ final class FlutterRichClipboardChannel {
     } on DirectException catch (e) {
       throw DirectException(ModStatus.codec.code, e.message);
     }
-    return Uint8List.fromList(raw);
+    // `MethodChannel.invokeMethod<Uint8List>` already returns a freshly decoded buffer.
+    return raw;
   }
 
   /// Validates and writes raw PNG image bytes.

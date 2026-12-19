@@ -114,10 +114,10 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     _cleared = false;
   }
 
-  void _commitFullPng(Uint8List png) {
+  void _commitFullPng(Uint8List ownedUnmodifiablePng) {
     _cachedPlainText = null;
     _cachedRich = null;
-    _cachedPng = Uint8List.fromList(png);
+    _cachedPng = ownedUnmodifiablePng;
     _cachedFiles = null;
     _textPrimed = true;
     _richPrimed = true;
@@ -126,11 +126,11 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     _cleared = false;
   }
 
-  void _commitFullFiles(List<String> files) {
+  void _commitFullFiles(List<String> ownedFiles) {
     _cachedPlainText = null;
     _cachedRich = null;
     _cachedPng = null;
-    _cachedFiles = List<String>.of(files);
+    _cachedFiles = ownedFiles;
     _textPrimed = true;
     _richPrimed = true;
     _pngPrimed = true;
@@ -168,13 +168,13 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
   }
 
   void _commitReadPng(Uint8List? bytes) {
-    _cachedPng = bytes == null ? null : Uint8List.fromList(bytes);
+    _cachedPng = bytes?.asUnmodifiableView();
     _pngPrimed = true;
     if (bytes != null) _cleared = false;
   }
 
   void _commitReadFiles(List<String>? files) {
-    _cachedFiles = files == null ? null : List<String>.of(files);
+    _cachedFiles = files == null ? null : List<String>.unmodifiable(files);
     _filesPrimed = true;
     if (files != null) _cleared = false;
   }
@@ -491,18 +491,20 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
         'Clipboard read_image_png is async; call read_image_png_async first',
       );
     }
-    return _cachedPng == null ? null : Uint8List.fromList(_cachedPng!);
+    return _cachedPng;
   }
 
   @override
   void writeImagePngSync(Uint8List png) {
     validateClipboardPng(png);
     _requireBinding();
-    final copy = Uint8List.fromList(png);
+    final alreadyUnmodifiable = identical(png.asUnmodifiableView(), png);
+    final snapshot = alreadyUnmodifiable ? png : Uint8List.fromList(png);
+    final cached = snapshot.asUnmodifiableView();
     final mySeq = ++_writeStartSeq;
     _commitEpoch++;
-    _commitFullPng(copy);
-    _dispatchSyncWrite(mySeq, _channel.writeImagePng(copy));
+    _commitFullPng(cached);
+    _dispatchSyncWrite(mySeq, _channel.writeImagePng(snapshot));
   }
 
   @override
@@ -512,22 +514,24 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     final bytes = await _channel.readImagePng();
     if (_commitEpoch != commitAtStart) {
       if (_pngPrimed) {
-        return _cachedPng == null ? null : Uint8List.fromList(_cachedPng!);
+        return _cachedPng;
       }
-      return bytes;
+      return bytes?.asUnmodifiableView();
     }
     _commitReadPng(bytes);
-    return bytes;
+    return _cachedPng;
   }
 
   @override
   Future<void> writeImagePngAsync(Uint8List png) async {
     validateClipboardPng(png);
     _requireBinding();
-    final copy = Uint8List.fromList(png);
+    final alreadyUnmodifiable = identical(png.asUnmodifiableView(), png);
+    final snapshot = alreadyUnmodifiable ? png : Uint8List.fromList(png);
+    final cached = snapshot.asUnmodifiableView();
     await _runAsyncWrite(
-      () => _channel.writeImagePng(copy),
-      () => _commitFullPng(copy),
+      () => _channel.writeImagePng(snapshot),
+      () => _commitFullPng(cached),
     );
   }
 
@@ -540,18 +544,18 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
         'Clipboard read_files is async; call read_files_async first',
       );
     }
-    return _cachedFiles == null ? null : List<String>.of(_cachedFiles!);
+    return _cachedFiles;
   }
 
   @override
   void writeFilesSync(List<String> paths) {
     validateClipboardFiles(paths);
     _requireBinding();
-    final copy = List<String>.of(paths);
+    final owned = List<String>.unmodifiable(paths);
     final mySeq = ++_writeStartSeq;
     _commitEpoch++;
-    _commitFullFiles(copy);
-    _dispatchSyncWrite(mySeq, _channel.writeFiles(copy));
+    _commitFullFiles(owned);
+    _dispatchSyncWrite(mySeq, _channel.writeFiles(owned));
   }
 
   @override
@@ -561,22 +565,22 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     final files = await _channel.readFiles();
     if (_commitEpoch != commitAtStart) {
       if (_filesPrimed) {
-        return _cachedFiles == null ? null : List<String>.of(_cachedFiles!);
+        return _cachedFiles;
       }
-      return files;
+      return files == null ? null : List<String>.unmodifiable(files);
     }
     _commitReadFiles(files);
-    return files;
+    return _cachedFiles;
   }
 
   @override
   Future<void> writeFilesAsync(List<String> paths) async {
     validateClipboardFiles(paths);
     _requireBinding();
-    final copy = List<String>.of(paths);
+    final owned = List<String>.unmodifiable(paths);
     await _runAsyncWrite(
-      () => _channel.writeFiles(copy),
-      () => _commitFullFiles(copy),
+      () => _channel.writeFiles(owned),
+      () => _commitFullFiles(owned),
     );
   }
 }

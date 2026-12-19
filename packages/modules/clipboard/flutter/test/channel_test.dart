@@ -292,4 +292,51 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
     );
   });
+
+  testWidgets('FlutterClipboardAdapter avoids double/triple PNG copies and returns unmodifiable views', (tester) async {
+    const methodChannel = MethodChannel(nvClipboardFlutterChannelName);
+    const clip = FlutterRichClipboardChannel(channel: methodChannel);
+    Uint8List? channelStored;
+
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(methodChannel, (call) async {
+      final args = (call.arguments as Map<Object?, Object?>?) ?? const <Object?, Object?>{};
+      switch (call.method) {
+        case 'writeImagePng':
+          channelStored = args['png'] as Uint8List?;
+          return null;
+        case 'readImagePng':
+          return channelStored;
+        default:
+          return null;
+      }
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(methodChannel, null);
+    });
+
+    final adapter = FlutterClipboardAdapter(channel: clip);
+    final png = _samplePng();
+
+    // 1. Mutable write copies once to isolate caller mutation, then caches an unmodifiable view
+    //    sharing the exact same backing ByteBuffer as the snapshot sent over the channel (no 2nd copy).
+    await adapter.writeImagePngAsync(png);
+    png[png.length - 1] ^= 0xFF;
+    final syncRead1 = adapter.readImagePngSync()!;
+    final syncRead2 = adapter.readImagePngSync()!;
+    expect(syncRead1, _samplePng());
+    expect(() => syncRead1[0] = 0, throwsUnsupportedError);
+    expect(identical(syncRead1, syncRead2), isTrue, reason: 'sync reads must not copy cached PNG');
+
+    // 2. Already-unmodifiable input skips even the snapshot copy.
+    final frozen = _samplePng().asUnmodifiableView();
+    adapter.writeImagePngSync(frozen);
+    await adapter.flushPending();
+    expect(identical(adapter.readImagePngSync(), frozen), isTrue);
+
+    // 3. Async read caches without copying and returns an unmodifiable view.
+    final asyncRead = (await adapter.readImagePngAsync())!;
+    expect(asyncRead, _samplePng());
+    expect(() => asyncRead[0] = 0, throwsUnsupportedError);
+    expect(identical(adapter.readImagePngSync(), asyncRead), isTrue);
+  });
 }

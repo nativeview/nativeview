@@ -27,14 +27,13 @@ final class DartSecureStoreHost extends SecureStoreProvider {
   @override
   Uint8List? getValue(NvSurfaceToken surface, String service, String account) {
     validateSecureStoreKey(service, account);
-    final raw = _backend.get(service, account);
-    return raw == null ? null : Uint8List.fromList(raw);
+    return _backend.get(service, account);
   }
 
   @override
   void setValue(NvSurfaceToken surface, String service, String account, Uint8List secret) {
     validateSecureStoreKey(service, account);
-    _backend.set(service, account, Uint8List.fromList(secret));
+    _backend.set(service, account, secret);
   }
 
   @override

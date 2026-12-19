@@ -57,22 +57,21 @@ final class UnsupportedSecureStoreBackend implements SecureStoreBackend {
 
 /// Explicit opt-in in-memory [SecureStoreBackend] for tests ONLY (never used as a default).
 ///
-/// Copies byte buffers defensively on both [set] and [get] so external mutations cannot alias
-/// stored secrets.
+/// Snapshots mutable inputs once on [set] (zero-copy when already an unmodifiable view) and
+/// returns an unmodifiable view on [get] so reads allocate and copy nothing.
 final class InMemorySecureStoreBackend implements SecureStoreBackend {
   final Map<(String, String), Uint8List> _entries = <(String, String), Uint8List>{};
 
   int get entryCount => _entries.length;
 
   @override
-  Uint8List? get(String service, String account) {
-    final stored = _entries[(service, account)];
-    return stored == null ? null : Uint8List.fromList(stored);
-  }
+  Uint8List? get(String service, String account) => _entries[(service, account)];
 
   @override
   void set(String service, String account, Uint8List secret) {
-    _entries[(service, account)] = Uint8List.fromList(secret);
+    _entries[(service, account)] = identical(secret.asUnmodifiableView(), secret)
+        ? secret
+        : Uint8List.fromList(secret).asUnmodifiableView();
   }
 
   @override
@@ -86,14 +85,13 @@ final class _BackendLocalProvider implements SecureStoreLocalProvider {
   @override
   Uint8List? getValue(String service, String account) {
     validateSecureStoreKey(service, account);
-    final raw = _backend.get(service, account);
-    return raw == null ? null : Uint8List.fromList(raw);
+    return _backend.get(service, account);
   }
 
   @override
   void setValue(String service, String account, Uint8List secret) {
     validateSecureStoreKey(service, account);
-    _backend.set(service, account, Uint8List.fromList(secret));
+    _backend.set(service, account, secret);
   }
 
   @override
