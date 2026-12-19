@@ -18,8 +18,9 @@ mod native {
     use nativeview_engine::ext::gesture::{PointerPhase, PointerSample};
     use nativeview_engine::tracker::{PointerKey, PointerType};
     use nativeview_gestures::{
-        GestureEngineState, GestureHost, GestureSpec, NodeGestures, PanConfig, PinchConfig,
-        RotateConfig, TapConfig, install_gestures,
+        AngularBounds, AngularDetents, AngularDrag, AngularDragConfig, GestureEngineState,
+        GestureHost, GestureSpec, NodeGestures, PanConfig, PinchConfig, RotateConfig, TapConfig,
+        install_gestures,
     };
     use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
     use nativeview_store::{ChangeSet, Length, NodeStore};
@@ -262,13 +263,51 @@ mod native {
         });
     }
 
+    fn bench_angular_drag(c: &mut Criterion) {
+        let cfg = AngularDragConfig::new()
+            .bounds(AngularBounds::unbounded())
+            .detents(Some(AngularDetents::every_deg(15.0)));
+        let mut drag = AngularDrag::new(cfg);
+        drag.pointer_down(180.0, 100.0, 200.0, 200.0, 0);
+        let mut t = 0u64;
+        let mut theta = 0.0f32;
+        c.bench_function("gesture_angular_drag_move_120hz", |b| {
+            b.iter(|| {
+                t += 8;
+                theta += 0.08;
+                let (sin, cos) = theta.sin_cos();
+                let x = 100.0 + 70.0 * cos;
+                let y = 100.0 + 70.0 * sin;
+                let s = drag.pointer_move(black_box(x), black_box(y), 200.0, 200.0, t);
+                black_box(s.angle_rad)
+            });
+        });
+
+        let mut spinner = AngularDrag::new(cfg);
+        spinner.pointer_down(180.0, 100.0, 200.0, 200.0, 0);
+        for i in 1..=8u64 {
+            let a = (i as f32) * 0.25;
+            let (sin, cos) = a.sin_cos();
+            spinner.pointer_move(100.0 + 70.0 * cos, 100.0 + 70.0 * sin, 200.0, 200.0, i * 8);
+        }
+        spinner.pointer_up(72);
+        c.bench_function("gesture_angular_drag_step_inertia", |b| {
+            b.iter(|| {
+                let mut copy = spinner;
+                let s = copy.step(black_box(1.0 / 120.0));
+                black_box(s.angle_rad)
+            });
+        });
+    }
+
     criterion_group!(
         benches,
         bench_pan,
         bench_pan_scene,
         bench_transform,
         bench_double_tap,
-        bench_compile
+        bench_compile,
+        bench_angular_drag
     );
 }
 

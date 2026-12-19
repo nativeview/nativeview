@@ -32,6 +32,7 @@
 //! # let _ = card;
 //! ```
 
+mod angular;
 mod gesture;
 mod handlers;
 mod surface;
@@ -50,6 +51,7 @@ use nativeview_view::{
     ViewInputCtx, with_mount_cx,
 };
 
+pub use angular::{AngularDragHandle, AngularDragModifier, NodeAngularDragExt};
 pub use gesture::{Gesture, IntoGesture};
 pub use handlers::GestureEventType;
 

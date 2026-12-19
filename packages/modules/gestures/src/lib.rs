@@ -38,6 +38,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod angular;
 mod compose;
 mod config;
 mod custom;
@@ -56,6 +57,13 @@ mod table;
 #[cfg_attr(docsrs, doc(cfg(feature = "view")))]
 pub mod view;
 
+pub use angular::{
+    AngularBounds, AngularDetents, AngularDrag, AngularDragConfig, AngularDragPhase,
+    AngularDragSample, AngularPivot, DEFAULT_ANGULAR_MIN_RADIUS,
+    DEFAULT_ANGULAR_RUBBER_BAND_RANGE_RAD, DEFAULT_ANGULAR_STOP_VELOCITY_RAD_S,
+    DEFAULT_MAX_ANGULAR_VELOCITY_RAD_S, nearest_equivalent_angle, signed_turns, wrap_angle_0_tau,
+    wrap_angle_delta,
+};
 pub use compose::{Composition, GestureSpec, GraphError, NodeGestures, RelationKind, TreePriority};
 pub use config::{
     ButtonMask, CustomConfig, LongPressConfig, ManualConfig, OffsetRange, PARAM_WORDS, PanConfig,
@@ -92,7 +100,8 @@ pub use runtime::{RuntimeGestureEngine, install_gestures};
 pub use table::{GestureNodeFlags, GestureTable, GestureTableValue, derived_touch_action};
 #[cfg(feature = "view")]
 pub use view::{
-    Gesture, GestureEventType, GestureModifier, IntoGesture, ManualTouchAction, NodeGestureExt,
+    AngularDragHandle, AngularDragModifier, Gesture, GestureEventType, GestureModifier,
+    IntoGesture, ManualTouchAction, NodeAngularDragExt, NodeGestureExt,
 };
 
 #[cfg(doctest)]
