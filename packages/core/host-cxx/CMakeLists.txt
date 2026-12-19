@@ -97,6 +97,14 @@ if(NV_HOST_CXX_BUILD_TESTS)
     add_test(NAME nv_host_${_test} COMMAND nv_host_${_test}_test)
   endforeach()
 
+  # Heap allocation & copy-count guard (uses ASan malloc hooks when sanitized, global `operator new` otherwise).
+  add_executable(nv_host_direct_hybrid_alloc_test tests/codec/direct_hybrid_alloc.cpp)
+  set_target_properties(nv_host_direct_hybrid_alloc_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+  target_link_libraries(nv_host_direct_hybrid_alloc_test PRIVATE nv_host_cxx nv_host_test_support)
+  target_compile_options(nv_host_direct_hybrid_alloc_test PRIVATE ${_nv_host_warnings} ${_nv_host_cxx_flags} ${_nv_host_sanitize})
+  target_link_options(nv_host_direct_hybrid_alloc_test PRIVATE ${_nv_host_sanitize})
+  add_test(NAME nv_host_direct_hybrid_alloc COMMAND nv_host_direct_hybrid_alloc_test)
+
   # Compile-time guards: invalid `field()` specs and non-UTF-8 `Key64::of` names must not compile.
   if(MSVC)
     set(_nv_host_syntax_only ${CMAKE_CXX_COMPILER} /nologo /std:c++20 /EHsc /utf-8 /Zs

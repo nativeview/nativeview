@@ -72,6 +72,43 @@ int main() {
   BytesSinkCollector::callback(&bad_sink, nullptr, 8);
   assert(bad_sink.violated());
 
+  // BorrowedBytesSink / invoke_borrow zero-copy & Delta 2.1 enforcement under ASan/UBSan
+  {
+    const std::string_view src = "borrowed-direct-ffi-payload";
+    const uint8_t* seen_ptr = nullptr;
+    size_t seen_len = 0u;
+    const int32_t st = invoke_borrow(
+        [&](NvBytesSink cb, void* ctx) { return invoke_str_sink(cb, ctx, src); },
+        [&](std::span<const uint8_t> view) {
+          seen_ptr = view.data();
+          seen_len = view.size();
+        });
+    assert(st == NV_MOD_OK);
+    assert(seen_ptr == reinterpret_cast<const uint8_t*>(src.data()) && seen_len == src.size());
+
+    // Duplicate & re-entrant calls rejected
+    int visit_count = 0;
+    const int32_t dup_st = invoke_borrow(
+        [&](NvBytesSink cb, void* ctx) {
+          (void)invoke_str_sink(cb, ctx, src);
+          (void)invoke_str_sink(cb, ctx, src);
+          return NV_MOD_OK;
+        },
+        [&](std::span<const uint8_t>) { ++visit_count; });
+    assert(dup_st == NV_MOD_CODEC && visit_count == 1);
+
+    // Exception thrown inside visitor is caught inside noexcept callback and rethrown after C call
+    bool caught_direct = false;
+    try {
+      (void)invoke_borrow(
+          [&](NvBytesSink cb, void* ctx) { return invoke_str_sink(cb, ctx, src); },
+          [](std::span<const uint8_t>) { throw DirectError(NV_MOD_CODEC, "visitor boom"); });
+    } catch (const DirectError& e) {
+      caught_direct = (e.code() == NV_MOD_CODEC);
+    }
+    assert(caught_direct);
+  }
+
   // SurfaceToken canonicalization
   const auto nul = canonicalize_surface_token(NvSurfaceToken{0u, 99u});
   assert(nul.surface_id == 0u && nul.reload_gen == 0u);

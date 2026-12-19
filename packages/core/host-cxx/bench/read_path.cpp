@@ -10,7 +10,9 @@
 //
 // `--json` prints `{"suite": ..., "benchmarks": [{name, p50_ns, p95_ns, mean_ns, ops_per_sec}]}`
 // for `cargo nv bench capture --cxx-bin`.
+#include <nv/host/direct_hybrid.hpp>
 #include <nv/host/scene_reader.hpp>
+#include <nv/host/wire_codec.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -248,6 +250,36 @@ int main(int argc, char** argv) {
     for (const uint32_t id : kids) all.push_back(id & 0xFFFFFFu);
     run("scene_read_all_" + n, 10, nodes >= 10000u ? 200 : 1000, 1, [&] { return read_nodes(scene, all); });
     run("scene_read_sparse_all_" + n, 10, nodes >= 10000u ? 200 : 1000, 1, [&] { return read_sparse(scene, all); });
+  }
+
+  // Direct-FFI synchronous `NvBytesSink` decode: `BytesSinkCollector` (copying) vs `invoke_borrow` (0-copy).
+  for (const size_t sz : {size_t{64u}, size_t{1024u}, size_t{65536u}}) {
+    nv::host::WireWriter w;
+    w.put_u32(42u);
+    const std::vector<uint8_t> blob(sz - 8u, 0x5Au);
+    w.put_bytes(blob);
+    const auto wire = w.bytes();
+    const std::string label = std::to_string(sz) + "B";
+    run("direct_sink_collect_wire_" + label, 10, 400, 50, [&] {
+      nv::host::BytesSinkCollector sink;
+      (void)nv::host::invoke_bytes_sink(&nv::host::BytesSinkCollector::callback, &sink, wire);
+      nv::host::WireReader r(sink.bytes());
+      const uint32_t tag = r.read_u32();
+      const auto sp = r.read_bytes();
+      return static_cast<uint64_t>(tag) + sp.size();
+    });
+    run("direct_sink_borrow_wire_" + label, 10, 400, 50, [&] {
+      uint64_t out = 0u;
+      (void)nv::host::invoke_borrow(
+          [&](NvBytesSink cb, void* ctx) { return nv::host::invoke_bytes_sink(cb, ctx, wire); },
+          [&](std::span<const uint8_t> view) {
+            nv::host::WireReader r(view);
+            const uint32_t tag = r.read_u32();
+            const auto sp = r.read_bytes();
+            out = static_cast<uint64_t>(tag) + sp.size();
+          });
+      return out;
+    });
   }
 
   if (json) {

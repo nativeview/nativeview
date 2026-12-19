@@ -160,13 +160,13 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   if (snap_x && viewport_w > 0.0f) {
     const ItemSnapAxisParams px{clean_off(current_x, max_x), out.x,      velocity_x, viewport_w, 0.0f,
                                 max_x,                       pad_left,   pad_right,  strictness, is_rtl};
-    res_x = resolve_item_snap_axis(px, [&](auto&& emit) noexcept {
+    res_x = resolve_item_snap_axis(px, [&](auto&& emit_span) noexcept {
       detail::for_each_snap_child(scene, t.layout, container_idx,
                                   [&](uint32_t cidx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {
                                     const NvLayoutRect* r = scene.rect(cidx);
                                     if (r == nullptr) return;
                                     const NvLayoutRect cr = sealed_rect(*r);
-                                    emit(ItemSnapSpan{cr.x - crect.x, cr.width, align, stop, item_idx});
+                                    emit_span(ItemSnapSpan{cr.x - crect.x, cr.width, align, stop, item_idx});
                                   });
     });
     if (res_x) {
@@ -179,13 +179,13 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   if (snap_y && viewport_h > 0.0f) {
     const ItemSnapAxisParams py{clean_off(current_y, max_y), out.y,      velocity_y, viewport_h, 0.0f,
                                 max_y,                       pad_top,    pad_bottom, strictness, false};
-    res_y = resolve_item_snap_axis(py, [&](auto&& emit) noexcept {
+    res_y = resolve_item_snap_axis(py, [&](auto&& emit_span) noexcept {
       detail::for_each_snap_child(scene, t.layout, container_idx,
                                   [&](uint32_t cidx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {
                                     const NvLayoutRect* r = scene.rect(cidx);
                                     if (r == nullptr) return;
                                     const NvLayoutRect cr = sealed_rect(*r);
-                                    emit(ItemSnapSpan{cr.y - crect.y, cr.height, align, stop, item_idx});
+                                    emit_span(ItemSnapSpan{cr.y - crect.y, cr.height, align, stop, item_idx});
                                   });
     });
     if (res_y) {
