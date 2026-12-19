@@ -1,0 +1,4 @@
+module MotionHybridAbi [system] {
+    header "nv/motion/MotionHybridAbi.generated.h"
+    export *
+}

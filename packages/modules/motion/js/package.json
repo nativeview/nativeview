@@ -1,0 +1,28 @@
+{
+  "name": "@nativeview/motion",
+  "version": "0.1.0",
+  "description": "NativeView Motion (impl = rust) TypeScript bindings: MotionClient (.fromWasm and .fromTransport) backed by @nativeview/host.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    }
+  },
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

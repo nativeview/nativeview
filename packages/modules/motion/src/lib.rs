@@ -67,6 +67,9 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 mod app_hooks;
 pub mod choreography;
 mod clock;
@@ -76,6 +79,7 @@ pub(crate) mod devtools;
 pub mod compositor;
 pub mod content;
 mod declarative;
+pub mod direct;
 pub mod drag;
 pub mod engine;
 mod interpolate;
@@ -83,6 +87,7 @@ mod keyframes;
 mod pose;
 pub mod presence;
 pub mod projection;
+pub use direct::runtime_service;
 mod scroll_anim;
 mod spring;
 #[cfg(feature = "style")]
