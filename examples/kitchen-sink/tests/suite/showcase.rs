@@ -414,3 +414,154 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         "expected live C ABI inset readout in tree:\n{tree_after}"
     );
 }
+
+#[test]
+fn kitchen_sink_3d_card_flip_skia_backface_hit_test_and_reduced_motion() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::PixelBuffer;
+    use nativeview_test_support::text::{test_id_text, TextScope};
+
+    let mut app = create_surface(SurfaceId::ROOT);
+    let mut skia = SkiaBackend::new();
+    register_all_skia_systems(&mut skia);
+    let (w, h) = (1180u32, 2400u32);
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: w as f32,
+            height: h as f32,
+            scale_factor: 1.0,
+        },
+    );
+
+    let mut frame = 1u64;
+    let commit = |app: &mut nativeview_app::ReactiveRuntimeApp,
+                  skia: &mut SkiaBackend,
+                  frame: &mut u64| {
+        app.reconcile(FrameId(*frame));
+        *frame += 1;
+        skia.commit(app.surface().store(), app.surface().last_changes())
+            .expect("skia commit");
+    };
+    let press_id = |app: &mut nativeview_app::ReactiveRuntimeApp,
+                    skia: &mut SkiaBackend,
+                    test_id: &str,
+                    frame: &mut u64| {
+        let id = app
+            .surface()
+            .store()
+            .get_by_test_id(test_id)
+            .unwrap_or_else(|e| panic!("missing test_id {test_id}: {e:?}"));
+        let rect = skia.layout_of(id).unwrap_or_default();
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(
+            SurfaceId::ROOT,
+            id,
+            TimestampUs(*frame * 16_000),
+            rect.x + 2.0,
+            rect.y + 2.0,
+        );
+        assert!(app.dispatch_events(batch.as_validated()));
+        commit(app, skia, frame);
+    };
+
+    commit(&mut app, &mut skia, &mut frame);
+    // Navigate to Motion section where Transform3DCard lives.
+    press_id(&mut app, &mut skia, "ks-nav-motion", &mut frame);
+
+    let stage = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-3d-flip-stage")
+        .expect("ks-3d-flip-stage");
+    let front_btn = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-3d-front-action")
+        .expect("ks-3d-front-action");
+    let back_btn = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-3d-back-action")
+        .expect("ks-3d-back-action");
+    let stage_rect = skia.layout_of(stage).expect("stage layout");
+    let front_rect = skia.layout_of(front_btn).expect("front button layout");
+    let back_rect = skia.layout_of(back_btn).expect("back button layout");
+
+    let dump_crop = |skia: &mut SkiaBackend, name: &str| {
+        if let Ok(dir) = std::env::var("NV_DUMP_3D_SCREENSHOTS") {
+            let _ = std::fs::create_dir_all(&dir);
+            let mut buf = PixelBuffer::new(w, h);
+            skia.rasterize(&mut buf, ColorRgba::rgb(24, 24, 27));
+            let card_node = skia.layout_of(stage).unwrap_or(stage_rect);
+            let x0 = (card_node.x - 40.0).max(0.0) as u32;
+            let y0 = (card_node.y - 80.0).max(0.0) as u32;
+            let cw = 720u32.min(w.saturating_sub(x0));
+            let ch = 360u32.min(h.saturating_sub(y0));
+            let mut ppm = format!("P6\n{cw} {ch}\n255\n").into_bytes();
+            let px = buf.pixels();
+            for y in y0..(y0 + ch) {
+                for x in x0..(x0 + cw) {
+                    let c = px[(y * w + x) as usize];
+                    ppm.push(((c >> 16) & 0xFF) as u8);
+                    ppm.push(((c >> 8) & 0xFF) as u8);
+                    ppm.push((c & 0xFF) as u8);
+                }
+            }
+            let _ = std::fs::write(format!("{dir}/{name}.ppm"), ppm);
+        }
+    };
+
+    dump_crop(&mut skia, "skia_0deg");
+
+    // At 0deg, clicking Front Action coordinates hits Front Action (not Back Action).
+    let fx = front_rect.x + front_rect.width * 0.5;
+    let fy = front_rect.y + front_rect.height * 0.5;
+    let hit0 = skia
+        .hit_test(app.surface().store(), fx, fy)
+        .expect("hit at 0deg");
+    assert!(
+        hit0 == front_btn || app.surface().store().parent(hit0) == Some(front_btn),
+        "0deg must hit Front Action (got {hit0:?}, front={front_btn:?}, back={back_btn:?})"
+    );
+    press_id(&mut app, &mut skia, "ks-3d-front-action", &mut frame);
+    assert!(
+        test_id_text(app.surface().store(), "ks-3d-hit-readout", TextScope::All)
+            .contains("Front clicks: 1")
+    );
+
+    // Mid-flip 45deg: dump foreshortened screenshot.
+    press_id(&mut app, &mut skia, "ks-3d-angle-45", &mut frame);
+    dump_crop(&mut skia, "skia_45deg");
+
+    // Flipped 180deg: dump screenshot and hit-test Back Action button coordinates!
+    press_id(&mut app, &mut skia, "ks-3d-angle-180", &mut frame);
+    dump_crop(&mut skia, "skia_180deg");
+
+    let bx = back_rect.x + back_rect.width * 0.5;
+    let by = back_rect.y + back_rect.height * 0.5;
+    let hit180 = skia
+        .hit_test(app.surface().store(), bx, by)
+        .expect("hit at 180deg");
+    assert!(
+        hit180 == back_btn || app.surface().store().parent(hit180) == Some(back_btn),
+        "180deg must hit Back Action with Front culled (got {hit180:?}, front={front_btn:?}, back={back_btn:?})"
+    );
+    press_id(&mut app, &mut skia, "ks-3d-back-action", &mut frame);
+    let readout = test_id_text(app.surface().store(), "ks-3d-hit-readout", TextScope::All);
+    assert!(
+        readout.contains("Front clicks: 1") && readout.contains("Back clicks: 1"),
+        "expected Front=1, Back=1 after flipped click; got: {readout}"
+    );
+
+    // Reduced-motion mode switches to flat cross-fade without 3D rotation.
+    press_id(&mut app, &mut skia, "ks-workbench-toggle", &mut frame);
+    press_id(&mut app, &mut skia, "ks-reduced-motion-toggle", &mut frame);
+    press_id(&mut app, &mut skia, "ks-workbench-toggle", &mut frame);
+    let rm_readout = test_id_text(app.surface().store(), "ks-3d-hit-readout", TextScope::All);
+    assert!(
+        rm_readout.contains("reduced-motion cross-fade"),
+        "expected reduced-motion cross-fade label, got: {rm_readout}"
+    );
+    dump_crop(&mut skia, "skia_reduced_motion");
+}

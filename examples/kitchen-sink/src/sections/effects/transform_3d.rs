@@ -82,6 +82,8 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                             TypedStyle::new()
                                 .width_px(FLIP_W)
                                 .height_px(FLIP_H)
+                                .margin_top(12.0)
+                                .margin_bottom(12.0)
                                 .perspective(900.0)
                         },
                     ) {
