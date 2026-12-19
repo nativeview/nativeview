@@ -152,4 +152,125 @@ final class NvLiveRuntimeTests: XCTestCase {
         click(outsetMiss)
         XCTAssertEqual(try textOf(testId: "ks-hit-outset-count"), "Presses: 1")
     }
+
+    func testAngularDragAndRotaryDialInKitchenSink() throws {
+        let api = try Self.runtimeApi()
+        let app = try Self.library("NV_KITCHEN_SINK_LIB")
+        let controller = try NvSurfaceController(surfaceId: 10, dylibPath: app, runtimeApi: api, textMeasurer: nil)
+        defer { try? controller.detach() }
+        controller.resize(CGSize(width: 1280, height: 1200), scale: 1)
+        XCTAssertTrue(controller.setProps(["section": "motion"]))
+
+        func info(testId: String) throws -> (id: NodeId, rect: CGRect)? {
+            try controller.session.withScene { scene -> (id: NodeId, rect: CGRect)? in
+                guard let dbg = scene.table(key: NvTables.DebugId.key) else { return nil }
+                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
+                    guard let r = scene.tableRow(dbg, forNode: i),
+                          let span = dbg.str(r, NvTables.DebugId.testId),
+                          scene.text(span) == testId,
+                          let id = scene.nodeId(at: i),
+                          let box = scene.rect(i)
+                    else { continue }
+                    return (id, CGRect(x: CGFloat(box.x), y: CGFloat(box.y), width: CGFloat(box.width), height: CGFloat(box.height)))
+                }
+                return nil
+            }
+        }
+
+        func textOf(testId: String) throws -> String {
+            try controller.session.withScene { scene in
+                guard let dbg = scene.table(key: NvTables.DebugId.key),
+                      let txt = scene.table(key: NvTables.Text.key)
+                else { return "" }
+                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
+                    guard let dr = scene.tableRow(dbg, forNode: i),
+                          let span = dbg.str(dr, NvTables.DebugId.testId),
+                          scene.text(span) == testId,
+                          let tr = scene.tableRow(txt, forNode: i),
+                          let tspan = txt.str(tr, NvTables.Text.text)
+                    else { continue }
+                    return scene.text(tspan) ?? ""
+                }
+                return ""
+            }
+        }
+
+        func stepFrames(_ count: Int, startMs: inout UInt64) throws {
+            for _ in 0 ..< count {
+                startMs += 16
+                _ = try controller.session.tickEx(dt: 1.0 / 60.0, nowMs: startMs)
+            }
+        }
+
+        var nowMs: UInt64 = NvEvent.nowUs() / 1000 + 1000
+        try stepFrames(4, startMs: &nowMs)
+        XCTAssertEqual(try textOf(testId: "ks-angular-bounded-value"), "£35")
+
+        // 1. Bounded savings dial: drag across ±180° into rubber-band overscroll, verify CLAIMED outcome and spring rebound.
+        let bounded = try XCTUnwrap(info(testId: "ks-angular-bounded-dial")).rect
+        let r = min(bounded.width, bounded.height) * 0.38
+        func pt(_ rect: CGRect, _ deg: CGFloat) -> CGPoint {
+            let rad = deg * .pi / 180.0
+            return CGPoint(x: rect.midX + r * cos(rad), y: rect.midY + r * sin(rad))
+        }
+
+        var p = pt(bounded, 145)
+        let downOutcome = controller.dispatchPointerRaw(
+            .pointerDown, x: Float(p.x), y: Float(p.y), pointerId: 1, button: 0, buttons: 1,
+            pointerType: 2, timestampUs: nowMs * 1000
+        )
+        XCTAssertNotEqual(downOutcome & UInt32(NV_POINTER_OUTCOME_CLAIMED), 0, "dial must claim touch on down so UIScrollView does not steal drag")
+        for i in 1 ... 20 {
+            nowMs += 16
+            p = pt(bounded, 145 + (455 - 145) * CGFloat(i) / 20.0)
+            _ = controller.dispatchPointerRaw(
+                .pointerMove, x: Float(p.x), y: Float(p.y), pointerId: 1, button: 0, buttons: 1,
+                pointerType: 2, timestampUs: nowMs * 1000
+            )
+        }
+        let overReadout = try textOf(testId: "ks-angular-bounded-readout")
+        XCTAssertEqual(try textOf(testId: "ks-angular-bounded-value"), "£100")
+        XCTAssertTrue(overReadout.contains("Overscroll: +"), "expected rubber-band overscroll: \(overReadout)")
+
+        nowMs += 16
+        _ = controller.dispatchPointerRaw(
+            .pointerUp, x: Float(p.x), y: Float(p.y), pointerId: 1, button: 0, buttons: 0,
+            pointerType: 2, timestampUs: nowMs * 1000
+        )
+        try stepFrames(60, startMs: &nowMs)
+        let settledReadout = try textOf(testId: "ks-angular-bounded-readout")
+        XCTAssertEqual(try textOf(testId: "ks-angular-bounded-value"), "£100")
+        XCTAssertFalse(settledReadout.contains("Overscroll:"), "expected rebound settled: \(settledReadout)")
+
+        // 2. Unbounded inertial spinner: fast flick across ±180° coasts after release.
+        let spinner = try XCTUnwrap(info(testId: "ks-angular-spinner-dial")).rect
+        var sp = pt(spinner, 140)
+        _ = controller.dispatchPointerRaw(
+            .pointerDown, x: Float(sp.x), y: Float(sp.y), pointerId: 2, button: 0, buttons: 1,
+            pointerType: 2, timestampUs: nowMs * 1000
+        )
+        for i in 1 ... 6 {
+            nowMs += 12
+            sp = pt(spinner, 140 + (260 - 140) * CGFloat(i) / 6.0)
+            _ = controller.dispatchPointerRaw(
+                .pointerMove, x: Float(sp.x), y: Float(sp.y), pointerId: 2, button: 0, buttons: 1,
+                pointerType: 2, timestampUs: nowMs * 1000
+            )
+        }
+        nowMs += 12
+        _ = controller.dispatchPointerRaw(
+            .pointerUp, x: Float(sp.x), y: Float(sp.y), pointerId: 2, button: 0, buttons: 0,
+            pointerType: 2, timestampUs: nowMs * 1000
+        )
+        let immediate = try textOf(testId: "ks-angular-spinner-readout")
+        try stepFrames(60, startMs: &nowMs)
+        let afterCoast = try textOf(testId: "ks-angular-spinner-readout")
+        func parseTotal(_ s: String) -> Int {
+            guard let r = s.range(of: "Total:") else { return 0 }
+            let tail = s[r.upperBound...].trimmingCharacters(in: .whitespaces)
+            guard let deg = tail.firstIndex(of: "°") else { return 0 }
+            return Int(tail[..<deg].trimmingCharacters(in: .whitespaces)) ?? 0
+        }
+        XCTAssertGreaterThan(parseTotal(afterCoast), parseTotal(immediate) + 20, "expected coasting: \(immediate) -> \(afterCoast)")
+    }
 }

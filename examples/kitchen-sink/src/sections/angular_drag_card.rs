@@ -34,7 +34,7 @@ fn phase_label(phase: AngularDragPhase) -> &'static str {
 #[component]
 pub fn AngularDragCard(handle: AppHandle) -> impl View {
     let savings = LocalSignal::new(35.0_f64);
-    let savings_angle_deg = LocalSignal::new(0.0_f32);
+    let savings_angle_deg = LocalSignal::new(135.0_f32 + 0.35 * 270.0);
     let savings_overscroll_deg = LocalSignal::new(0.0_f32);
     let savings_ticks = LocalSignal::new(0u32);
     let savings_phase = LocalSignal::new(AngularDragPhase::Idle);
@@ -251,7 +251,11 @@ pub fn AngularDragCard(handle: AppHandle) -> impl View {
                                 test_id: "ks-angular-bounded-min",
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
-                                on_press: move |()| savings.set(0.0),
+                                on_press: move |()| {
+                                    savings.set(0.0);
+                                    savings_angle_deg.set(135.0);
+                                    savings_overscroll_deg.set(0.0);
+                                },
                             ) {
                                 Text("£0")
                             }
@@ -259,7 +263,11 @@ pub fn AngularDragCard(handle: AppHandle) -> impl View {
                                 test_id: "ks-angular-bounded-mid",
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
-                                on_press: move |()| savings.set(50.0),
+                                on_press: move |()| {
+                                    savings.set(50.0);
+                                    savings_angle_deg.set(270.0);
+                                    savings_overscroll_deg.set(0.0);
+                                },
                             ) {
                                 Text("£50")
                             }
@@ -267,7 +275,11 @@ pub fn AngularDragCard(handle: AppHandle) -> impl View {
                                 test_id: "ks-angular-bounded-max",
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
-                                on_press: move |()| savings.set(100.0),
+                                on_press: move |()| {
+                                    savings.set(100.0);
+                                    savings_angle_deg.set(405.0);
+                                    savings_overscroll_deg.set(0.0);
+                                },
                             ) {
                                 Text("£100")
                             }

@@ -47,6 +47,8 @@ macro_rules! impl_module_web_app {
             fn component_stack_of(&self, n: nativeview_abi::NodeId) -> Vec<String> { self.0.surface().component_trace().map(|t| t.component_stack(n).into_iter().map(str::to_owned).collect()).unwrap_or_default() }
             fn poll_work(&mut self, w: &core::task::Waker) -> bool { self.0.poll_work(w) }
             fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { self.0.dispatch_events(e) }
+            fn tick(&mut self, now_ms: u64) -> bool { nativeview_engine::NvApp::tick(&mut self.0, now_ms) }
+            fn tick_demand(&self, now_ms: u64) -> nativeview_engine::ext::frame::TickDemand { nativeview_engine::NvApp::tick_demand(&self.0, now_ms) }
             fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.0.surface_mut().take_key_outcome() }
             fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) { self.0.surface_mut().drain_pointer_capture_requests(s) }
             fn bind_host(&mut self, $cbs: Option<nativeview_abi::NvHostCallbacks>) -> bool { let $s_bh = self; $bh }

@@ -326,7 +326,11 @@ fn DialVisuals(
                 overscroll_color: ColorRgba::from(theme.status.warning.solid),
                 tick_color: ColorRgba::from(theme.border.strong),
                 active_tick_color: ColorRgba::from(theme.status.accent.text),
-                needle_color: ColorRgba::from(theme.status.accent.solid),
+                needle_color: ColorRgba::from(if snap.overscroll_rad.abs() > 1e-3 {
+                    theme.status.warning.solid
+                } else {
+                    theme.status.accent.solid
+                }),
             });
             SvgValue {
                 picture: Some(pic),

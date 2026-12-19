@@ -369,6 +369,14 @@ impl NvApp for KitchenSinkModule {
         self.app.poll_work(waker)
     }
 
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.app.tick(now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
+        self.app.tick_demand(now_ms)
+    }
+
     fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
         // Transitions, keyframes, presence, shared elements, and the animation card's motion
         // values (`MotionValues::global()`) run from this image on native hosts.

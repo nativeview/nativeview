@@ -436,6 +436,14 @@ impl NvApp for StudioWorkspaceModule {
         self.app.poll_work(waker)
     }
 
+    fn tick(&mut self, now_ms: u64) -> bool {
+        RuntimeApp::tick(&mut self.app, now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
+        RuntimeApp::tick_demand(&self.app, now_ms)
+    }
+
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled_host_event = false;
         for ev in events.iter() {

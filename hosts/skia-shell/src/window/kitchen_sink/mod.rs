@@ -3,6 +3,7 @@
 //! the Markdown editor section ([`markdown`]), the Motion section's animation card
 //! ([`motion`]), and a hover card reached across the gap over an open popover ([`hover_card`]).
 
+mod angular_drag;
 mod dogfood;
 pub(super) mod e2e;
 mod edge_sheets;
