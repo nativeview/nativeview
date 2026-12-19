@@ -61,6 +61,7 @@ declare module 'node:http' {
     readonly headers: Record<string, string | string[] | undefined>;
     on(event: 'data', listener: (chunk: Uint8Array) => void): this;
     on(event: 'end', listener: () => void): this;
+    on(event: 'close', listener: () => void): this;
   }
   export interface ServerResponse {
     writeHead(statusCode: number, headers?: Record<string, string>): this;
@@ -75,6 +76,7 @@ declare module 'node:http' {
     listen(port: number, host: string, listeningListener?: () => void): this;
     address(): AddressInfo | string | null;
     close(callback?: (err?: Error) => void): this;
+    closeAllConnections?(): void;
   }
   export function createServer(
     listener: (req: IncomingMessage, res: ServerResponse) => void,

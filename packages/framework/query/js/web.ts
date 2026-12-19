@@ -33,8 +33,12 @@ export async function loadQueryWasm(
   fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
 ): Promise<LoadedQueryModule> {
   const host = new _nv.DirectWasmHost();
-  const controllers = new Map<bigint, AbortController>();
+  const inFlight = new Map<
+    bigint,
+    { ac: AbortController; timer: ReturnType<typeof setTimeout> | undefined }
+  >();
   let wasmExports!: QueryWasmExportsWithComplete;
+  let disposed = false;
 
   const instance = await _nv.instantiateWasmModule(source, {
     ...host.imports(),
@@ -50,11 +54,11 @@ export async function loadQueryWasm(
         r.requireEnd();
 
         const ac = new AbortController();
-        controllers.set(requestId, ac);
         let timer: ReturnType<typeof setTimeout> | undefined;
         if (timeoutMs > 0) {
           timer = setTimeout(() => ac.abort(), timeoutMs);
         }
+        inFlight.set(requestId, { ac, timer });
 
         const headers: [string, string][] = [
           ['Content-Type', 'application/cbor'],
@@ -75,6 +79,7 @@ export async function loadQueryWasm(
             const respHeaders: [string, string][] = [];
             res.headers.forEach((value, name) => respHeaders.push([name, value]));
             const respBody = new Uint8Array(await res.arrayBuffer());
+            if (disposed) return;
             const w = new _nv.WireWriter();
             w.putU16(res.status);
             w.putU32(respHeaders.length);
@@ -92,18 +97,24 @@ export async function loadQueryWasm(
               wasmExports.nv_hybrid_free(ptr, encoded.byteLength);
             }
           } catch {
-            const code = ac.signal.aborted ? _nv.ModStatus.Cancelled : _nv.ModStatus.IoError;
-            wasmExports.nv_query_wasm_complete(requestId, code, 0, 0);
+            if (!disposed) {
+              const code = ac.signal.aborted ? _nv.ModStatus.Cancelled : _nv.ModStatus.IoError;
+              wasmExports.nv_query_wasm_complete(requestId, code, 0, 0);
+            }
           } finally {
             if (timer !== undefined) clearTimeout(timer);
-            controllers.delete(requestId);
+            inFlight.delete(requestId);
           }
         })();
         return 0;
       },
       cancel_fetch(requestId: bigint): void {
-        controllers.get(requestId)?.abort();
-        controllers.delete(requestId);
+        const entry = inFlight.get(requestId);
+        if (entry) {
+          if (entry.timer !== undefined) clearTimeout(entry.timer);
+          entry.ac.abort();
+          inFlight.delete(requestId);
+        }
       },
     },
   });
@@ -111,13 +122,19 @@ export async function loadQueryWasm(
   wasmExports = instance.exports as unknown as QueryWasmExportsWithComplete;
   const client = QueryClient.fromWasm(wasmExports, host);
   let unregister: (() => void) | null = null;
-  let disposed = false;
+
+  const cancelAllInFlight = (): void => {
+    for (const entry of inFlight.values()) {
+      if (entry.timer !== undefined) clearTimeout(entry.timer);
+      entry.ac.abort();
+    }
+    inFlight.clear();
+  };
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
-    for (const ac of controllers.values()) ac.abort();
-    controllers.clear();
+    cancelAllInFlight();
     const unreg = unregister;
     unregister = null;
     if (unreg) {
@@ -300,8 +317,8 @@ export async function loadQueryWasm(
         return host.events(QueryClient.SERVICE_ID, signal);
       },
       dispose() {
-        for (const ac of controllers.values()) ac.abort();
-        controllers.clear();
+        disposed = true;
+        cancelAllInFlight();
         client.dispose();
       },
     });
@@ -320,25 +337,46 @@ interface NodeProcessLike {
 }
 
 /**
- * Resolves the built `nativeview_query.wasm` path on Node/CI from `NV_QUERY_WASM` or standard
- * workspace `target/wasm32-unknown-unknown/{wasm-release,release,debug}/` build outputs.
+ * Resolves the built `nativeview_query.wasm` bytes on Node/CI from `NV_QUERY_WASM`,
+ * `CARGO_TARGET_DIR`, or standard workspace `target/wasm32-unknown-unknown/{wasm-release,release,debug}/`
+ * build outputs. Returns `null` when the WASM artifact has not been built.
  */
-export async function resolveQueryWasmBytes(): Promise<Uint8Array> {
+export async function tryResolveQueryWasmBytes(): Promise<Uint8Array | null> {
   const proc = (globalThis as { process?: NodeProcessLike }).process;
   const fs = (await import(/* @vite-ignore */ 'node:' + 'fs')) as NodeFsLike;
   const envPath = proc?.env?.NV_QUERY_WASM;
   const candidates: (string | URL)[] = [];
-  if (envPath) candidates.push(envPath);
-  for (const profile of ['wasm-release', 'release', 'debug']) {
-    candidates.push(
-      new URL(`../../../../target/wasm32-unknown-unknown/${profile}/nativeview_query.wasm`, import.meta.url),
-    );
+  if (envPath) {
+    candidates.push(envPath);
+  } else {
+    const targetDir = proc?.env?.CARGO_TARGET_DIR;
+    if (targetDir) {
+      const normalized = targetDir.replace(/[\\/]+$/, '');
+      for (const profile of ['wasm-release', 'release', 'debug']) {
+        candidates.push(`${normalized}/wasm32-unknown-unknown/${profile}/nativeview_query.wasm`);
+      }
+    }
+    for (const profile of ['wasm-release', 'release', 'debug']) {
+      candidates.push(
+        new URL(`../../../../target/wasm32-unknown-unknown/${profile}/nativeview_query.wasm`, import.meta.url),
+      );
+    }
   }
   for (const candidate of candidates) {
     if (fs.existsSync?.(candidate) && fs.readFileSync) {
       return new Uint8Array(fs.readFileSync(candidate));
     }
   }
+  return null;
+}
+
+/**
+ * Resolves the built `nativeview_query.wasm` path on Node/CI from `NV_QUERY_WASM` or standard
+ * workspace `target/wasm32-unknown-unknown/{wasm-release,release,debug}/` build outputs.
+ */
+export async function resolveQueryWasmBytes(): Promise<Uint8Array> {
+  const bytes = await tryResolveQueryWasmBytes();
+  if (bytes !== null) return bytes;
   throw new Error(
     'nativeview_query.wasm not found; build with `cargo xtask module build query --target wasm32-unknown-unknown`',
   );

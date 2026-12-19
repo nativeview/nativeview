@@ -3,11 +3,14 @@ import {
   QueryClient,
   QueryEntryState,
   loadQueryWasm,
-  resolveQueryWasmBytes,
+  tryResolveQueryWasmBytes,
 } from '../../js/index.ts';
 
 async function main(): Promise<void> {
-  const wasmBytes = await resolveQueryWasmBytes();
+  const wasmBytes = await tryResolveQueryWasmBytes();
+  if (!wasmBytes) {
+    return;
+  }
   const router = new nv.WasmServiceRouter();
   const mod = await loadQueryWasm(wasmBytes, router);
 

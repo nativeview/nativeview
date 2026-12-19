@@ -6,27 +6,35 @@ import {
   QueryClient,
   QueryEntryState,
   loadQueryWasm,
-  resolveQueryWasmBytes,
+  tryResolveQueryWasmBytes,
+  type LoadedQueryModule,
   type QuerySlotsChangedEvent,
 } from '../index.ts';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function startRpcServer(): Promise<{ server: http.Server; baseUrl: string }> {
+function startRpcServer(): Promise<{ server: http.Server; baseUrl: string; close: () => Promise<void> }> {
   return new Promise((resolve) => {
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     const server = http.createServer((req, res) => {
       const chunks: Uint8Array[] = [];
       req.on('data', (c: Uint8Array) => chunks.push(c));
       req.on('end', () => {
         const path = req.url ?? '';
         if (path.includes('SlowProc')) {
-          setTimeout(() => {
+          const timer = setTimeout(() => {
+            timers.delete(timer);
             try {
               res.writeHead(200, { 'Content-Type': 'application/cbor' });
               res.end(enc.encode('slow-done'));
             } catch {}
           }, 500);
+          timers.add(timer);
+          req.on('close', () => {
+            clearTimeout(timer);
+            timers.delete(timer);
+          });
         } else if (path.includes('UpdateUser')) {
           res.writeHead(200, {
             'Content-Type': 'application/cbor',
@@ -41,19 +49,38 @@ function startRpcServer(): Promise<{ server: http.Server; baseUrl: string }> {
     });
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address() as { port: number };
-      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+      const close = async (): Promise<void> => {
+        for (const t of timers) clearTimeout(t);
+        timers.clear();
+        server.closeAllConnections?.();
+        await new Promise<void>((r) => server.close(() => r()));
+      };
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}`, close });
     });
   });
 }
 
-test('QueryClient live WASM runs async fetch, runAction invalidation, NV0Q dehydrate/hydrate, cancel, RAII handles, and slotsChanged fan-out/stress', async () => {
-  const { server, baseUrl } = await startRpcServer();
-  const wasmBytes = await resolveQueryWasmBytes();
-  const router = new nv.WasmServiceRouter();
-  const mod = await loadQueryWasm(wasmBytes, router);
-  const client = QueryClient.fromTransport(router);
+test('QueryClient live WASM runs async fetch, runAction invalidation, NV0Q dehydrate/hydrate, cancel, RAII handles, and slotsChanged fan-out/stress', async (t) => {
+  const wasmBytes = await tryResolveQueryWasmBytes();
+  if (!wasmBytes) {
+    t.skip(
+      'WASM module not built (nativeview_query.wasm); run cargo xtask module build query --target wasm32-unknown-unknown',
+    );
+    return;
+  }
+
+  const { baseUrl, close } = await startRpcServer();
+  let mod: LoadedQueryModule | undefined;
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  let pump1: Promise<void> | undefined;
+  let pump2: Promise<void> | undefined;
 
   try {
+    const router = new nv.WasmServiceRouter();
+    mod = await loadQueryWasm(wasmBytes, router);
+    const client = QueryClient.fromTransport(router);
+
     const h = client.createClient({
       baseUrl,
       rpcPrefix: '/rpc',
@@ -65,15 +92,13 @@ test('QueryClient live WASM runs async fetch, runAction invalidation, NV0Q dehyd
     });
     assert.equal(client.liveClientCount(), 1);
 
-    const ac1 = new AbortController();
-    const ac2 = new AbortController();
     const ev1: QuerySlotsChangedEvent[] = [];
     const ev2: QuerySlotsChangedEvent[] = [];
 
-    const pump1 = (async () => {
+    pump1 = (async () => {
       for await (const ev of client.slotsChanged(ac1.signal)) ev1.push(ev);
     })();
-    const pump2 = (async () => {
+    pump2 = (async () => {
       for await (const ev of client.slotsChanged(ac2.signal)) ev2.push(ev);
     })();
     await Promise.resolve();
@@ -160,7 +185,10 @@ test('QueryClient live WASM runs async fetch, runAction invalidation, NV0Q dehyd
     assert.equal(client.liveClientCount(), 0);
     assert.throws(() => client.liveSlotCount(h));
   } finally {
-    mod.dispose();
-    await new Promise<void>((r) => server.close(() => r()));
+    ac1.abort();
+    ac2.abort();
+    await Promise.allSettled([pump1, pump2]);
+    mod?.dispose();
+    await close();
   }
 });
