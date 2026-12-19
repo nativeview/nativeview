@@ -57,6 +57,18 @@ bool read_shape_bytes(JNIEnv* env, jbyteArray arr, uint8_t* stack_buf, std::vect
   return true;
 }
 
+bool direct_shape_slice(JNIEnv* env, jobject buf, jint offset, jint len,
+                        const uint8_t*& out_ptr, uint32_t& out_len) noexcept {
+  if (buf == nullptr || offset < 0 || len <= 0 || static_cast<uint32_t>(len) > kMaxShapeBytes) return false;
+  const jlong cap = env->GetDirectBufferCapacity(buf);
+  if (cap < 0 || static_cast<jlong>(offset) > cap - static_cast<jlong>(len)) return false;
+  const auto* base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buf));
+  if (base == nullptr) return false;
+  out_ptr = base + static_cast<size_t>(offset);
+  out_len = static_cast<uint32_t>(len);
+  return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -165,6 +177,69 @@ JNIEXPORT jboolean JNICALL Java_io_github_nativeview_host_BoxShapeNative_boxShap
   const uint8_t* bytes_ptr = nullptr;
   uint32_t bytes_len = 0u;
   if (!read_shape_bytes(env, shape_bytes, stack_shape, heap_shape, bytes_ptr, bytes_len)) {
+    return JNI_FALSE;
+  }
+  return nv_box_shape_contains_point(bytes_ptr, bytes_len, px, py, w, h) != 0u ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_BoxShapeNative_resolveBoxShapeDirect(
+    JNIEnv* env, jclass, jobject shape_buf, jint shape_offset, jint shape_len,
+    jfloat x, jfloat y, jfloat w, jfloat h, jfloat inset_px,
+    jobject out_verbs, jint verb_cap, jobject out_coords, jint coord_cap, jintArray out_counts) {
+  if (out_counts == nullptr || env->GetArrayLength(out_counts) < 2) return 0;
+
+  const uint8_t* bytes_ptr = nullptr;
+  uint32_t bytes_len = 0u;
+  if (!direct_shape_slice(env, shape_buf, shape_offset, shape_len, bytes_ptr, bytes_len)) {
+    write_counts(env, out_counts, 0u, 0u);
+    return 0;
+  }
+
+  uint8_t* verbs_ptr = nullptr;
+  uint32_t v_cap = 0u;
+  if (out_verbs != nullptr && verb_cap > 0) {
+    const jlong v_buf_cap = env->GetDirectBufferCapacity(out_verbs);
+    auto* raw_v = static_cast<uint8_t*>(env->GetDirectBufferAddress(out_verbs));
+    if (raw_v == nullptr || v_buf_cap < static_cast<jlong>(verb_cap)) {
+      write_counts(env, out_counts, 0u, 0u);
+      return 0;
+    }
+    verbs_ptr = raw_v;
+    v_cap = static_cast<uint32_t>(verb_cap);
+  }
+
+  float* coords_ptr = nullptr;
+  uint32_t c_cap = 0u;
+  if (out_coords != nullptr && coord_cap > 0) {
+    const jlong c_buf_cap = env->GetDirectBufferCapacity(out_coords);
+    void* raw_c = env->GetDirectBufferAddress(out_coords);
+    const jlong need_bytes = static_cast<jlong>(coord_cap) * static_cast<jlong>(sizeof(float));
+    if (raw_c == nullptr || c_buf_cap < need_bytes ||
+        (reinterpret_cast<uintptr_t>(raw_c) % alignof(float)) != 0u) {
+      write_counts(env, out_counts, 0u, 0u);
+      return 0;
+    }
+    coords_ptr = static_cast<float*>(raw_c);
+    c_cap = static_cast<uint32_t>(coord_cap);
+  }
+
+  uint32_t verb_count = 0u;
+  uint32_t coord_count = 0u;
+  const uint8_t status = nv_box_shape_resolve(
+      bytes_ptr, bytes_len, x, y, w, h, inset_px, verbs_ptr, v_cap, coords_ptr, c_cap, &verb_count, &coord_count);
+  if (status == 0u) {
+    write_counts(env, out_counts, 0u, 0u);
+    return 0;
+  }
+  return write_counts(env, out_counts, verb_count, coord_count) ? static_cast<jint>(status) : 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_nativeview_host_BoxShapeNative_boxShapeContainsPointDirect(
+    JNIEnv* env, jclass, jobject shape_buf, jint shape_offset, jint shape_len,
+    jfloat px, jfloat py, jfloat w, jfloat h) {
+  const uint8_t* bytes_ptr = nullptr;
+  uint32_t bytes_len = 0u;
+  if (!direct_shape_slice(env, shape_buf, shape_offset, shape_len, bytes_ptr, bytes_len)) {
     return JNI_FALSE;
   }
   return nv_box_shape_contains_point(bytes_ptr, bytes_len, px, py, w, h) != 0u ? JNI_TRUE : JNI_FALSE;

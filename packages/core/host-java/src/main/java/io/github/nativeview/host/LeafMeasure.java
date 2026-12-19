@@ -2,6 +2,7 @@ package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
@@ -88,6 +89,9 @@ public final class LeafMeasure {
         return (w >>> spec.shift) & mask;
     }
 
+    private static final ThreadLocal<byte[]> STR_SCRATCH = ThreadLocal.withInitial(() -> new byte[128]);
+    private static final ThreadLocal<float[]> LINE_SIZE_SCRATCH = ThreadLocal.withInitial(() -> new float[2]);
+
     /** Reads a two-word {@code Str} ({@code offset, len}) slice from {@code textSlab}, or {@code ""}. */
     public static String rowStr(int[] rowWords, ByteBuffer textSlab, FieldSpec spec) {
         if (rowWords == null || textSlab == null || spec == null || spec.word + 1 >= rowWords.length) {
@@ -97,11 +101,25 @@ public final class LeafMeasure {
         final int len = rowWords[spec.word + 1];
         final int limit = textSlab.capacity();
         if (len <= 0 || off < 0 || off > limit || len > limit - off) return "";
-        final byte[] bytes = new byte[len];
-        for (int i = 0; i < len; i++) {
-            bytes[i] = textSlab.get(off + i);
+        if (textSlab.hasArray()) {
+            return new String(textSlab.array(), textSlab.arrayOffset() + off, len, StandardCharsets.UTF_8);
         }
-        return new String(bytes, StandardCharsets.UTF_8);
+        byte[] bytes = STR_SCRATCH.get();
+        if (bytes.length < len) {
+            bytes = new byte[Math.max(len, bytes.length * 2)];
+            STR_SCRATCH.set(bytes);
+        }
+        final int prevPos = ((Buffer) textSlab).position();
+        final int prevLim = ((Buffer) textSlab).limit();
+        ((Buffer) textSlab).limit(off + len);
+        ((Buffer) textSlab).position(off);
+        try {
+            textSlab.get(bytes, 0, len);
+        } finally {
+            ((Buffer) textSlab).limit(prevLim);
+            ((Buffer) textSlab).position(prevPos);
+        }
+        return new String(bytes, 0, len, StandardCharsets.UTF_8);
     }
 
     /**
@@ -117,7 +135,7 @@ public final class LeafMeasure {
         out[2] = 0f;
         out[3] = 0f;
         if (lines == null || lines.isEmpty()) return;
-        final float[] size = new float[2];
+        final float[] size = LINE_SIZE_SCRATCH.get();
         int start = 0;
         while (true) {
             final int end = lines.indexOf('\n', start);

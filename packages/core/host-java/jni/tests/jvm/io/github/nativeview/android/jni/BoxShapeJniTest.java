@@ -93,6 +93,62 @@ public final class BoxShapeJniTest {
         ex.eq(BoxShapeNative.resolveBoxShape(cutout, 0f, 0f, 0f, 100f, 0f, new byte[8], new float[16], counts),
                 BoxShapeNative.STATUS_INVALID, "zero width returns 0");
         ex.that(!BoxShapeNative.boxShapeContainsPoint(new byte[] { 99, 0, 0, 0 }, 50f, 50f, 100f, 100f), "invalid tag hit=false");
+
+        // Zero-copy direct-buffer BoxShape path + C++ operator new & JVM ThreadMXBean 0-alloc guards (#24).
+        final ByteBuffer directCutout = ByteBuffer.allocateDirect(cutout.length + 16).order(ByteOrder.LITTLE_ENDIAN);
+        ((java.nio.Buffer) directCutout).position(8);
+        directCutout.put(cutout);
+        ((java.nio.Buffer) directCutout).position(8);
+        ((java.nio.Buffer) directCutout).limit(8 + cutout.length);
+        final ByteBuffer directStar = ByteBuffer.allocateDirect(starBytes.length).order(ByteOrder.LITTLE_ENDIAN);
+        directStar.put(starBytes);
+        ((java.nio.Buffer) directStar).flip();
+
+        ex.that(!BoxShapeNative.containsPoint(directCutout, c, c, 240f, 120f), "direct cutout miss");
+        ex.that(BoxShapeNative.containsPoint(directCutout, 210f, 90f, 240f, 120f), "direct cutout hit");
+        ex.eq(((java.nio.Buffer) directCutout).position(), 8, "direct cutout position untouched");
+
+        final int[] directStarVerbs = { 0 };
+        final BoxShapeNative.PathSink countSink = new BoxShapeNative.PathSink() {
+            @Override public void moveTo(float x, float y) { directStarVerbs[0]++; }
+            @Override public void lineTo(float x, float y) { directStarVerbs[0]++; }
+            @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) { directStarVerbs[0]++; }
+            @Override public void close() { directStarVerbs[0]++; }
+        };
+        ex.that(scratch.resolve(directStar, 0f, 0f, 200f, 200f, 0f, countSink), "direct star resolves");
+        ex.eq(directStarVerbs[0], starVerbs[0], "direct star verb count matches byte[] path");
+        // Verify C++ operator new counter is active: legacy resolveBoxShape on >128-verb star allocates std::vectors.
+        final byte[] legacyVerbs = new byte[512];
+        final float[] legacyCoords = new float[2048];
+        final long legacyCppAllocs = NativeAllocCounter.cppAllocs(() -> {
+            final int st = BoxShapeNative.resolveBoxShape(starBytes, 0f, 0f, 200f, 200f, 0f, legacyVerbs, legacyCoords, counts);
+            if (st != BoxShapeNative.STATUS_OK) throw new AssertionError("legacy star resolve failed: " + st);
+        });
+        ex.that(legacyCppAllocs >= 2, "C++ operator new counter active (legacy star allocs=" + legacyCppAllocs + ")");
+
+        // Steady-state direct star resolve & direct containsPoint: 0 C++ heap allocs, 0 JVM bytes!
+        for (int i = 0; i < 64; i++) {
+            scratch.resolve(directStar, 0f, 0f, 200f, 200f, 0f, countSink);
+            BoxShapeNative.containsPoint(directStar, 100f, 100f, 200f, 200f);
+        }
+        final long directCppAllocs = NativeAllocCounter.cppAllocs(() -> {
+            for (int i = 0; i < 200; i++) {
+                if (!scratch.resolve(directStar, 0f, 0f, 200f, 200f, 0f, countSink)) {
+                    throw new AssertionError("direct star resolve failed");
+                }
+                BoxShapeNative.containsPoint(directStar, 100f, 100f, 200f, 200f);
+            }
+        });
+        ex.eq(directCppAllocs, 0L, "direct BoxShape star resolve + containsPoint allocates 0 C++ heap blocks");
+        if (NativeAllocCounter.jvmSupported()) {
+            final long directJvmBytes = NativeAllocCounter.jvmBytes(() -> {
+                for (int i = 0; i < 200; i++) {
+                    scratch.resolve(directStar, 0f, 0f, 200f, 200f, 0f, countSink);
+                    BoxShapeNative.containsPoint(directStar, 100f, 100f, 200f, 200f);
+                }
+            });
+            ex.eq(directJvmBytes, 0L, "direct BoxShape star resolve + containsPoint allocates 0 JVM bytes");
+        }
         ex.finish("BoxShapeJniTest");
     }
 }

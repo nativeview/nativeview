@@ -25,6 +25,8 @@ public final class NativeLeafMeasurer {
         boolean measure(LeafMeasure.Input in, float minHeight, float[] outWh);
     }
 
+    private static final ThreadLocal<float[]> PROBE_BOX = ThreadLocal.withInitial(() -> new float[3]);
+
     private final float defaultHeight;
     private volatile float lastHeight;
 
@@ -45,7 +47,10 @@ public final class NativeLeafMeasurer {
      */
     public boolean measure(LeafMeasure.Input in, Probe probe, Fallback fallback, float[] outWh) {
         if (LeafMeasure.hasVisualChildren(in.flags)) return false;
-        final float[] box = new float[3];
+        final float[] box = PROBE_BOX.get();
+        box[0] = 0f;
+        box[1] = 0f;
+        box[2] = 0f;
         if (probe.measure(in, box) && Float.isFinite(box[0]) && Float.isFinite(box[1])
                 && box[0] > 0f && box[1] > 0f) {
             final float w = (float) Math.ceil(box[0]);

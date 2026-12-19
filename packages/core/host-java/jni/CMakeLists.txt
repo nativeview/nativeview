@@ -140,6 +140,7 @@ if(NOT ANDROID)
 
   include(CTest)
   if(BUILD_TESTING)
+    target_sources(nv_android_shell PRIVATE tests/alloc_counter.cpp)
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
     find_program(NV_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
 

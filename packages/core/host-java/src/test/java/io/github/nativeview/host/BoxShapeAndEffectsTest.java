@@ -170,6 +170,28 @@ final class BoxShapeAndEffectsTest {
         c.eq(BoxShapeNative.grownCapacity(128, 140, 1 << 20), 256, "grow doubles");
         c.eq(BoxShapeNative.grownCapacity(128, 1000, 1 << 20), 1000, "grow to need");
         c.eq(BoxShapeNative.grownCapacity(1 << 30, 1 << 20, 1 << 20), 1 << 20, "grow clamps without overflow");
+
+        // NativeLeafMeasurer & LeafMeasure steady-state 0-byte allocation guards (#24).
+        if (Alloc.supported()) {
+            final NativeLeafMeasurer nlm = new NativeLeafMeasurer(36f);
+            final LeafMeasure.Input in = new LeafMeasure.Input();
+            final float[] outWh = new float[2];
+            final NativeLeafMeasurer.Probe probe = (inp, box) -> { box[0] = 80f; box[1] = 32f; box[2] = 40f; return true; };
+            final NativeLeafMeasurer.Fallback fb = (inp, minH, wh) -> { wh[0] = 40f; wh[1] = minH; return true; };
+            final Runnable probeLoop = () -> {
+                for (int i = 0; i < 200; i++) nlm.measure(in, probe, fb, outWh);
+            };
+            for (int w = 0; w < 50; w++) probeLoop.run();
+            c.eq(Alloc.bytes(probeLoop), 0L, "NativeLeafMeasurer.measure allocates 0 bytes in steady state");
+
+            final float[] lineOut = new float[4];
+            final NativeRuntime.TextMeasurer tm = (text, sz, wt, maxW, wh) -> { wh[0] = text.length() * 8f; wh[1] = sz; };
+            final Runnable linesLoop = () -> {
+                for (int i = 0; i < 200; i++) LeafMeasure.measureLines(tm, "SingleLabel", 14f, 400, lineOut);
+            };
+            for (int w = 0; w < 50; w++) linesLoop.run();
+            c.eq(Alloc.bytes(linesLoop), 0L, "LeafMeasure.measureLines single-line allocates 0 bytes");
+        }
     }
 
     private static BoxShapeNative.PathSink noopSink() {
