@@ -1,0 +1,5 @@
+module GesturesHybridAbi [system] {
+  header "nv/gestures/GesturesHybridAbi.generated.h"
+  header "nv/gestures/GesturesHybridWire.generated.h"
+  export *
+}

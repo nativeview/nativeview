@@ -38,13 +38,19 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 mod angular;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 mod compose;
 mod config;
 mod custom;
 #[cfg(feature = "devtools")]
 #[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
 pub mod devtools;
+pub mod direct;
 mod engine;
 mod events;
 mod graph;
@@ -52,10 +58,17 @@ mod handle;
 mod recognizer;
 #[cfg(feature = "layout")]
 mod runtime;
+pub mod runtime_service;
 mod table;
 #[cfg(feature = "view")]
 #[cfg_attr(docsrs, doc(cfg(feature = "view")))]
 pub mod view;
+
+pub use direct::DirectGesturesEngine;
+pub use runtime_service::{
+    gestures_runtime_service, register_gestures_direct_service, unregister_gestures_direct_service,
+    wire_to_direct_gestures_service, GesturesRuntimeServiceHandle, GesturesRuntimeServiceOps,
+};
 
 pub use angular::{
     AngularBounds, AngularDetents, AngularDrag, AngularDragConfig, AngularDragPhase,
@@ -105,6 +118,7 @@ pub use view::{
 };
 
 #[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/index.mdx")]
     mod index {}

@@ -6,6 +6,118 @@ order: 1
 
 # Quickstart & View Authoring
 
+## Headless Multi-Language SDK (`GesturesClient`)
+
+Run multi-touch and trackpad gesture recognition, composition (`Exclusive`, `Simultaneous`, `Race`, `Sequenced`), and pointer arbitration headlessly from Rust, Swift, Kotlin, Dart, C++, or TypeScript using the same Rust engine.
+
+### Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-gestures = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/gestures"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewGesturesDirect", package: "gestures"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/gestures/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-gestures-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_gestures_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/gestures/cxx)
+target_link_libraries(my_app PRIVATE nv::gestures_cxx nv::gestures_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/gestures": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+### Headless Arena Quick Start
+
+Create a headless gesture arena, attach a tap recognizer target, and feed down/up pointer samples to inspect typed recognition outcomes:
+
+<LangTabs>
+
+```rust
+use nativeview_gestures::direct::DirectGesturesEngine;
+use nativeview_gestures::spec::{
+    GestureOutcome, GesturePhase, GestureSpecNode, GesturesHybrid, PointerFilter, PointerInput,
+    PointerKind, PointerPhase, TapConfig, TreePriority,
+};
+
+let mut engine = DirectGesturesEngine::new();
+let arena = engine.create_arena(800.0, 600.0).unwrap();
+let filter = PointerFilter { pointer_kinds_mask: 7, button_mask: 1, min_pointers: 1, max_pointers: 10 };
+let tap = GestureSpecNode::Tap {
+    config: TapConfig { count: 1, max_duration_ms: 0, max_delay_ms: 0, max_distance_dp: 0.0, max_spacing_dp: 0.0, filter },
+    handle_id: 0,
+    relations: Vec::new(),
+};
+let target = engine.add_target(arena, None, TreePriority::Default, tap).unwrap();
+
+engine.on_pointer(arena, PointerInput {
+    pointer_kind: PointerKind::Touch, pointer_id: 1, phase: PointerPhase::Down,
+    button: 0, buttons: 1, x: 120.0, y: 120.0, primary: true, modifiers_mask: 0,
+    timestamp_us: 10_000, hit_target: Some(target), scroll_pending: false,
+}).unwrap();
+let up = engine.on_pointer(arena, PointerInput {
+    pointer_kind: PointerKind::Touch, pointer_id: 1, phase: PointerPhase::Up,
+    button: 0, buttons: 0, x: 120.0, y: 120.0, primary: true, modifiers_mask: 0,
+    timestamp_us: 40_000, hit_target: Some(target), scroll_pending: false,
+}).unwrap();
+
+assert!(up.outcomes.iter().any(|o| matches!(o, GestureOutcome::Tap { phase: GesturePhase::End, tap_count: 1, .. })));
+engine.destroy_arena(arena).unwrap();
+```
+
+```swift file=../examples/swift/Sources/GesturesSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Cargo Features
 
 Add `nativeview-gestures` to `Cargo.toml` with the features your layer needs:

@@ -1,0 +1,29 @@
+{
+  "name": "@nativeview/gestures",
+  "version": "0.1.0",
+  "description": "NativeView Gestures (impl = rust) TypeScript bindings: GesturesClient (.fromWasm and .fromTransport) backed by @nativeview/host.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "sideEffects": ["./dist/js/web.js", "./dist/js/index.js"],
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    }
+  },
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}
