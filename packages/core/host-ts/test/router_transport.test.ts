@@ -150,7 +150,7 @@ test('RuntimeRouterTransport over mock router bridge: sync echo, 16 KiB resize, 
     (err: unknown) =>
       err instanceof DirectError &&
       err.code === ModStatus.InternalError &&
-      err.code !== ModStatus.ErrMessage,
+      (err.code as number) !== ModStatus.ErrMessage,
   );
 
   // Re-entrant host callback invoking nested service.
@@ -170,7 +170,7 @@ test('RuntimeRouterTransport over mock router bridge: async completion, 200-iter
   const replyPayload = new TextEncoder().encode('ts-async-ok');
   const p = tx.invokeAsync(SVC_TEST, METHOD_ASYNC, new Uint8Array(0));
   const [reqId] = h.pendingIds();
-  assert.ok(reqId > 0n);
+  assert.ok(reqId !== undefined && reqId > 0n);
   queueMicrotask(() => h.complete(reqId, HOST_OK, replyPayload));
   assert.deepEqual(await p, replyPayload);
 
@@ -179,6 +179,7 @@ test('RuntimeRouterTransport over mock router bridge: async completion, 200-iter
     const ac = new AbortController();
     const call = tx.invokeAsync(SVC_TEST, METHOD_ASYNC, new Uint8Array(0), { signal: ac.signal });
     const [rid] = h.pendingIds();
+    assert.ok(rid !== undefined);
     if (i % 2 === 0) {
       ac.abort();
       h.complete(rid, HOST_OK, replyPayload);
@@ -252,6 +253,9 @@ test('RuntimeRouterTransport replays retained events to late subscribers and rej
       return HOST_OK;
     },
   };
+  const emitEvent = (svc: number, ev: number, flags: number, payload: Uint8Array): void => {
+    eventCb?.(svc, ev, flags, payload);
+  };
   const tx = new RuntimeRouterTransport(silentBridge, 303n);
   const ac1 = new AbortController();
   const ac2 = new AbortController();
@@ -260,7 +264,7 @@ test('RuntimeRouterTransport replays retained events to late subscribers and rej
 
   const sub1 = tx.events(SVC_TEST, ac1.signal);
   const it1 = sub1[Symbol.asyncIterator]();
-  eventCb?.(SVC_TEST, 5, 1 /* RETAINED */, new TextEncoder().encode('retained-v1'));
+  emitEvent(SVC_TEST, 5, 1 /* RETAINED */, new TextEncoder().encode('retained-v1'));
   const first = await it1.next();
   assert.equal(first.done, false);
   seen1.push(new TextDecoder().decode(first.value.payload));

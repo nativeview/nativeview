@@ -38,6 +38,16 @@ export type NvRouterEventFn = (
 
 /** Low-level binding to `libnv_runtime`'s host-side router functions (WASM or native addon). */
 export interface NvRuntimeRouterBridge {
+  /**
+   * Optional zero-wrapper-object synchronous fast path (used by the Node-API addon).
+   * Throws an error with numeric `nvHostStatus` on non-OK `NvHostStatus`.
+   */
+  invokeSyncFast?(
+    ownerTag: bigint,
+    serviceId: number,
+    methodId: number,
+    request: Uint8Array,
+  ): Uint8Array;
   invokeHostService(
     ownerTag: bigint,
     serviceId: number,
@@ -75,7 +85,7 @@ export class RuntimeRouterTransport implements NvServiceTransport {
   private readonly channels = new Map<number, Set<NvEventChannel<NvRawHostEvent>>>();
   private readonly retained = new Map<number, Map<number, NvRawHostEvent>>();
   private readonly pendingRejects = new Set<(err: DirectError) => void>();
-  private readonly verifiedSchemas = new Map<number, string>();
+  private readonly verifiedSchemas = new Map<number, Key64>();
   private eventInstalled = false;
   private closed = false;
 
@@ -109,8 +119,8 @@ export class RuntimeRouterTransport implements NvServiceTransport {
 
   verifySchema(serviceId: number, schemaHash: Key64, serviceName: string): void {
     if (this.closed) return;
-    const hashKey = schemaHash.toString();
-    if (this.verifiedSchemas.get(serviceId) === hashKey) return;
+    const prev = this.verifiedSchemas.get(serviceId);
+    if (prev !== undefined && (prev === schemaHash || prev.equals(schemaHash))) return;
     const nameBytes = _utf8Encoder.encode(serviceName);
     const req = new Uint8Array(8 + nameBytes.length);
     const dv = new DataView(req.buffer);
@@ -132,13 +142,29 @@ export class RuntimeRouterTransport implements NvServiceTransport {
       throw new DirectError(ModStatus.SchemaMismatch, msg);
     }
     if (res.status === NV_HOST_OK) {
-      this.verifiedSchemas.set(serviceId, hashKey);
+      this.verifiedSchemas.set(serviceId, schemaHash);
     }
   }
 
   invokeSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array {
     if (this.closed) {
       throw new DirectError(ModStatus.Cancelled, 'transport closed');
+    }
+    if (this.bridge.invokeSyncFast) {
+      try {
+        return this.bridge.invokeSyncFast(this.ownerTag, serviceId, methodId, request);
+      } catch (err) {
+        if (err instanceof DirectError) throw err;
+        const raw = (err as { nvHostStatus?: unknown } | null)?.nvHostStatus;
+        if (typeof raw === 'number') {
+          const msg = err instanceof Error ? err.message : `invokeHostService failed: ${raw}`;
+          if (raw === NV_HOST_SCHEMA_MISMATCH) {
+            throw new DirectError(ModStatus.SchemaMismatch, msg);
+          }
+          throw new DirectError(mapHostError(raw), msg);
+        }
+        throw new DirectError(ModStatus.InternalError, err instanceof Error ? err.message : String(err));
+      }
     }
     const res = this.bridge.invokeHostService(this.ownerTag, serviceId, methodId, request, 4096);
     if (res.status === NV_HOST_OK) {

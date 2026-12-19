@@ -182,7 +182,13 @@ host_runtime_tsc() {
 # convention-discovered module tests + examples (`module_sdk_run_ts`).
 suite_host_ts() {
   local pkg="$HOST_RT_ROOT/packages/core/host-ts"
-  node --test "$pkg"/test/*.test.ts
+  if [ -z "${NV_HOST_NAPI_ADDON:-}" ] && [ -f "$pkg/napi/build.mjs" ]; then
+    local built_addon=""
+    if built_addon="$(NV_HOST_NAPI_OUT_DIR="$BUILD_ROOT/host-ts-napi" node "$pkg/napi/build.mjs" 2>/dev/null)" && [ -f "$built_addon" ]; then
+      export NV_HOST_NAPI_ADDON="$built_addon"
+    fi
+  fi
+  node --expose-gc --test "$pkg"/test/*.test.ts
   host_runtime_tsc "$pkg/tsconfig.json"
   module_sdk_run_ts
 }

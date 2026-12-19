@@ -2,6 +2,8 @@
 // use, so `tsc --noEmit` type-checks the tests without installing `@types/node` (zero dependencies).
 declare const process: {
   readonly env: Record<string, string | undefined>;
+  readonly pid?: number;
+  readonly platform?: string;
 };
 
 declare module 'node:test' {
@@ -12,12 +14,14 @@ declare module 'node:test' {
     name: string,
     fn: (t: TestContext) => void | Promise<void>,
   ): Promise<void>;
+  export default test;
 }
 
 declare module 'node:assert/strict' {
   interface Assert {
     (value: unknown, message?: string): asserts value;
     equal<T>(actual: unknown, expected: T, message?: string): asserts actual is T;
+    strictEqual<T>(actual: unknown, expected: T, message?: string): asserts actual is T;
     notEqual(actual: unknown, expected: unknown, message?: string): void;
     deepEqual<T>(actual: unknown, expected: T, message?: string): asserts actual is T;
     ok(value: unknown, message?: string): asserts value;

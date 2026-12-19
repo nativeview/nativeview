@@ -29,6 +29,7 @@
   "files": [
     "dist",
     "src",
+    "napi",
     "README.md"
   ],
   "engines": {

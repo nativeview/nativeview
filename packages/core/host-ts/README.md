@@ -30,6 +30,33 @@ leading BOM.
 | `src/event_batch.ts` | Uniform 64-byte `NvEvent` `EventBatchBuilder`, `EventBatchReader`, `EventView`, and `NV0V` v2 wire codec |
 | `src/hybrid_runtime.ts` | `HybridStatus`, `HostStatus`, `HybridError`, `DynamicValue`, WASM linear-memory hybrid call helpers |
 | `src/js_value.ts` | 53-bit-safe plain JS <-> `NvBinValue` codec (`encodeJsValue`, `decodeJsValue`, `writeJsValue`, `readJsValue`) |
+| `src/runtime/napi_transport.ts` | Zero-copy Node-API (`NAPI_VERSION 8`) transport (`NapiRuntimeSession`, `NapiRuntimeBridge`, `tryAutoLoadNativeModule`, `resolveDefaultTransport`) for Node, Bun, Deno, and Electron |
+| `napi/` | Plain `node_api.h` C++20 addon (`addon.cpp`, `modules.cpp`, `session.cpp`, `runtime.hpp`, `CMakeLists.txt`, `build.mjs`) against generated `nv_runtime_abi.generated.h` |
+
+## Node-API native transport (Node / Bun / Deno / Electron)
+
+In Node, Bun, Deno, and Electron, `@nativeview/host` can route calls to `libnv_runtime`, per-module
+`impl = "rust"` cdylibs (`libnativeview_media_fit`, `libnativeview_storage`, `libnativeview_http`,
+...), and desktop `impl = "host"` modules (`libnv_os_modules`: `clipboard`, `system-env`,
+`filesystem`, `secure-store`, `haptics`, `linking`) through the unchanged generated TypeScript
+clients (`MediaFitClient`, `StorageClient`, `ClipboardClient`, `SystemEnvClient`, ...).
+
+- **Build addon**: `node packages/core/host-ts/napi/build.mjs` (or CMake on `packages/core/host-ts/napi`).
+- **Zero-copy boundaries**:
+  - Requests borrow the caller's `Uint8Array` / `TypedArray` / `DataView` / `ArrayBuffer` directly
+    into native (`0` copies).
+  - Sync replies `> 4 KiB` write into pooled resident native memory (`LargeBufPool`) and return as
+    external `ArrayBuffer`s (`0` extra copies, `0` kernel page faults, `0` V8 `calloc` zero-fill).
+  - Async completions and push events transfer Rust's `NvOwnedBuf` (`NvSharedBytes` / `Box<Vec<u8>>`)
+    directly into V8/JSC as external `ArrayBuffer`s with a release finalizer (`0` copies).
+  - **Electron V8 sandbox forced copy**: Electron builds with the V8 memory cage reject external
+    `ArrayBuffer`s (`napi_no_external_buffers_allowed`). The addon detects this cleanly, clears any
+    pending exception, performs a single copy into a sandbox-owned `ArrayBuffer`, immediately calls
+    `NvOwnedBuf.release`, and increments `session.stats().forcedCopies`.
+- **Default resolution**: `resolveDefaultTransport()` prefers the native Node-API
+  `RuntimeRouterTransport` on Node/Bun/Deno/Electron when `nv_host_napi.node` and `libnv_runtime`
+  are available (unless `NV_TS_TRANSPORT=wasm`), and falls back cleanly to `WasmServiceRouter`.
+  Browsers always use WASM without probing Node APIs.
 
 ## Generated data & consumption
 

@@ -8,6 +8,7 @@
 #include <nv/app_scene/AppSceneHybridAbi.generated.h>
 #include <nv/clipboard/ClipboardHybridAbi.generated.h>
 #include <nv/filesystem/FilesystemHybridAbi.generated.h>
+#include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/haptics/HapticsHybridAbi.generated.h>
 #include <nv/linking/LinkingHybridAbi.generated.h>
 #include <nv/secure_store/SecureStoreHybridAbi.generated.h>
@@ -127,6 +128,26 @@ NV_OS_MODULES_API void nv_os_modules_app_scene_destroy(const NvModAppSceneHostOp
 NV_OS_MODULES_API void nv_os_modules_app_scene_set_event_sink(
     const NvModAppSceneHostOps* ops,
     NvDirectEventSink sink);
+
+/* Wire-bridge registration callback signature exported by `libnv_runtime`
+ * (`nv_runtime_register_wire_bridge`). */
+typedef int32_t (*NvOsModulesRegisterWireBridgeFn)(
+    uint32_t interface_id,
+    uint64_t schema_hash,
+    const void* bridge_fn);
+
+/* Creates and registers all canonical desktop OS host modules (`clipboard`, `filesystem`,
+ * `haptics`, `secure-store`, `linking`, `system-env`, and `app-scene` on Apple) plus their
+ * `wire_to_direct_*` bridges onto `libnv_runtime`. Returns an opaque handle to release via
+ * `nv_os_modules_runtime_detach` (or NULL on invalid arguments / failure). */
+NV_OS_MODULES_API void* nv_os_modules_runtime_attach(
+    const NvRuntimeApi* api,
+    NvOsModulesRegisterWireBridgeFn register_wire_bridge,
+    const char* clipboard_pasteboard_name,
+    uint8_t watch_system_env);
+
+/* Unregisters and destroys all OS modules created by `nv_os_modules_runtime_attach`. NULL is a no-op. */
+NV_OS_MODULES_API void nv_os_modules_runtime_detach(void* handle);
 
 #ifdef __cplusplus
 }

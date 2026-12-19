@@ -148,5 +148,3 @@ export class NvEventChannel<T> implements AsyncIterable<T> {
     };
   }
 }
-
-export { NvLocalEventHub, NvServiceRegistry } from './service_registry.ts';

@@ -182,6 +182,18 @@ OwnedOpsPool<AppSceneBundle, NvModAppSceneHostOps>& app_scene_pool() {
 }
 #endif
 
+struct RuntimeAttachment {
+  std::unique_ptr<ClipboardBundle> clipboard;
+  std::unique_ptr<FilesystemBundle> filesystem;
+  std::unique_ptr<HapticsBundle> haptics;
+  std::unique_ptr<SecureStoreBundle> secure_store;
+  std::unique_ptr<LinkingBundle> linking;
+  std::unique_ptr<SystemEnvBundle> system_env;
+#if defined(__APPLE__)
+  std::unique_ptr<AppSceneBundle> app_scene;
+#endif
+};
+
 }  // namespace
 
 extern "C" {
@@ -386,6 +398,86 @@ void nv_os_modules_app_scene_set_event_sink(
   (void)ops;
   (void)sink;
 #endif
+}
+
+void* nv_os_modules_runtime_attach(
+    const NvRuntimeApi* api,
+    NvOsModulesRegisterWireBridgeFn register_wire_bridge,
+    const char* clipboard_pasteboard_name,
+    uint8_t watch_system_env) {
+  if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
+    return nullptr;
+  }
+  try {
+    auto att = std::make_unique<RuntimeAttachment>();
+#if defined(__APPLE__)
+    std::optional<std::string> pb_name;
+    if (clipboard_pasteboard_name != nullptr && clipboard_pasteboard_name[0] != '\0') {
+      pb_name = std::string(clipboard_pasteboard_name);
+    }
+    att->clipboard = std::make_unique<ClipboardBundle>(std::move(pb_name));
+    att->app_scene = std::make_unique<AppSceneBundle>();
+#else
+    (void)clipboard_pasteboard_name;
+    att->clipboard = std::make_unique<ClipboardBundle>();
+#endif
+    att->filesystem = std::make_unique<FilesystemBundle>();
+    att->haptics = std::make_unique<HapticsBundle>();
+    att->secure_store = std::make_unique<SecureStoreBundle>();
+    att->linking = std::make_unique<LinkingBundle>();
+    att->system_env = std::make_unique<SystemEnvBundle>();
+
+    auto* typed_wire_reg = reinterpret_cast<NvDirectRegisterWireBridgeFn>(register_wire_bridge);
+    auto reg_one = [&](auto& bundle) {
+      (void)bundle->reg.register_with(
+          api->register_host_ops, api->unregister_host_ops, typed_wire_reg);
+    };
+    reg_one(att->clipboard);
+    reg_one(att->filesystem);
+    reg_one(att->haptics);
+    reg_one(att->secure_store);
+    reg_one(att->linking);
+    reg_one(att->system_env);
+#if defined(__APPLE__)
+    reg_one(att->app_scene);
+#endif
+
+    const NvDirectEventSink sink{nullptr, api->direct_event_emit};
+    att->linking->host.set_event_sink(sink);
+#if defined(__APPLE__)
+    att->app_scene->host.set_event_sink(sink);
+#endif
+    if (watch_system_env != 0u && api->direct_event_emit != nullptr) {
+      att->system_env->host.start_watching(sink, NvSurfaceToken{0u, 0u}, true);
+    }
+    return att.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void nv_os_modules_runtime_detach(void* handle) {
+  if (handle == nullptr) return;
+  std::unique_ptr<RuntimeAttachment> att(static_cast<RuntimeAttachment*>(handle));
+  if (att->system_env) {
+    att->system_env->host.stop_watching();
+    att->system_env->reg.unregister();
+  }
+  if (att->linking) {
+    att->linking->host.set_event_sink(NvDirectEventSink{nullptr, nullptr});
+    att->linking->reg.unregister();
+  }
+#if defined(__APPLE__)
+  if (att->app_scene) {
+    att->app_scene->host.set_event_sink(NvDirectEventSink{nullptr, nullptr});
+    att->app_scene->host.shutdown();
+    att->app_scene->reg.unregister();
+  }
+#endif
+  if (att->secure_store) att->secure_store->reg.unregister();
+  if (att->haptics) att->haptics->reg.unregister();
+  if (att->filesystem) att->filesystem->reg.unregister();
+  if (att->clipboard) att->clipboard->reg.unregister();
 }
 
 }  // extern "C"

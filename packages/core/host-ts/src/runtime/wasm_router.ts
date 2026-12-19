@@ -8,11 +8,8 @@
  */
 import { DirectError, ModStatus } from './direct_hybrid.ts';
 import type { DirectCallOptions } from './direct_wasm.ts';
-import {
-  NvServiceRegistry,
-  type NvRawHostEvent,
-  type NvServiceTransport,
-} from './service_transport.ts';
+import { NvServiceRegistry } from './service_registry.ts';
+import type { NvRawHostEvent, NvServiceTransport } from './service_transport.ts';
 
 /** Raw wire-frame handler registered by a loaded per-module `.wasm` (or JS adapter). */
 export interface WasmServiceHandler {
