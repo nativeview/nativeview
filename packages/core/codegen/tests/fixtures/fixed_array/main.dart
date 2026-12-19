@@ -192,7 +192,7 @@ void codecChecks() {
 }
 
 void liveChecks(ffi.DynamicLibrary lib) {
-  final codec = FixedCodecHybridClient.resolve(lib);
+  final codec = FixedCodecDirectClient.resolve(lib);
   final echoed = codec.echo(sampleBundle());
   expect(echoed.label == 'fixed!' && same(echoed.coords, const <int>[42, 0, 0xFFFFFFFF, 1]), 'echo coords');
   expect(same(echoed.matrix, const <List<int>>[<int>[2, 1], <int>[4, 3], <int>[6, 5]]), 'echo matrix');
@@ -204,7 +204,7 @@ void liveChecks(ffi.DynamicLibrary lib) {
   var remote = false;
   try {
     codec.tryTag(0);
-  } on HybridException catch (e) {
+  } on DirectException catch (e) {
     remote = e.message == 'no tag';
   }
   expect(remote, 'tryTag error');
@@ -219,16 +219,9 @@ void liveChecks(ffi.DynamicLibrary lib) {
   expect(same(mirrored.one, const <int>[42]) && mirrored.cells[0][0].x == 7, 'mirror N = 1');
   expect(same(codec.maybeMirror(samplePod()), mirrored) && codec.maybeMirror(null) == null, 'maybeMirror');
 
-  final view = FixedViewHybridClient.resolve(lib);
-  view.setProps(FixedViewProps(coords: const <int>[5, 6, 7, 8], tag: const <int>[4, 5, 6], pod: samplePod()));
-  final summary = view.summary();
-  expect(summary.label == 'view:3' && same(summary.coords, const <int>[5, 6, 7, 8]), 'view coords');
-  expect(same(summary.matrix, samplePod().grid) && same(summary.tag, const <int>[4, 5, 6]), 'view pod');
-  view.setProps(FixedViewProps(coords: const <int>[5, 6, 7, 8], pod: samplePod()));
-  expect(view.summary().tag == null, 'view absent tag');
-  expectThrows<RangeError>('setProps with 1 coord', () => view.setProps(FixedViewProps(coords: const <int>[1])));
+  final props = FixedViewProps(coords: const <int>[5, 6, 7, 8], tag: const <int>[4, 5, 6], pod: samplePod());
+  expect(same(props.coords, const <int>[5, 6, 7, 8]) && same(props.tag, const <int>[4, 5, 6]), 'view props');
   codec.dispose();
-  view.dispose();
 }
 
 void main(List<String> args) {

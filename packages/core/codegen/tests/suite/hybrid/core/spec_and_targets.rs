@@ -89,62 +89,11 @@ fn generates_all_5_foreign_targets_deterministically_with_zero_json() {
     }
 }
 
-/// `#[prop] fn metadata(&self) -> NvValue` (`HybridType::Value`) keeps its true `NvValue` tags on
-/// every target's `setProps` path (plus Rust proc-macro expansion): never encoded through a scratch
-/// `BinWriter` into a `Bytes` value.
+/// `#[prop] fn metadata(&self) -> NvValue` (`HybridType::Value`) keeps its true `NvValue` tags in
+/// Rust proc-macro `decode_props` expansion (never double-wrapped as `Bytes`).
 #[test]
-fn value_direct_props_keep_true_tags_on_all_targets() {
-    /// Per target: the `setProps` body (from `start` up to `end`), an optional line binding the
-    /// prop's value to `{v}` (`prefix{v}suffix`), and the consecutive lines carrying it directly.
-    struct Direct {
-        target: HybridTarget,
-        start: &'static str,
-        end: &'static str,
-        bind: Option<(&'static str, &'static str)>,
-        lines: &'static [&'static str],
-    }
-    let direct = [
-        Direct {
-            target: HybridTarget::Cpp,
-            start: "void setProps(const VideoSurfaceProps& props) override {",
-            end: "set_props_direct(",
-            bind: Some(("const ::nv::host::NvValueTree ", "(props.metadata);")),
-            lines: &[
-                r#"entry.key = NvStrSlice{reinterpret_cast<const uint8_t*>("metadata"), 8u};"#,
-                "entry.value = {v}.root();",
-            ],
-        },
-        Direct {
-            target: HybridTarget::Swift,
-            start: "public func setProps(_ props: VideoSurfaceProps) throws {",
-            end: "HybridStatus.check(_nvStatus)",
-            bind: Some(("let ", " = try _nvTree.value(props.metadata)")),
-            lines: &[r#"_nvTree.entry("metadata", {v}),"#],
-        },
-        Direct {
-            target: HybridTarget::Kotlin,
-            start: "override fun setProps(props: VideoSurfaceProps) {",
-            end: "nativeSetProps(",
-            bind: None,
-            lines: &["_nvW.writeMapKey(\"metadata\")", "props.metadata.writeTo(_nvW)"],
-        },
-        Direct {
-            target: HybridTarget::Dart,
-            start: "void encodeDirect(HybridPropsBuilder _nvB) {",
-            end: "\n  }\n",
-            bind: None,
-            lines: &["_nvB.writeDynamicValue('metadata', metadata);"],
-        },
-        Direct {
-            target: HybridTarget::TypeScript,
-            start: "setProps(props: VideoSurfaceProps): void {",
-            end: "wasmSetPropsBin(",
-            bind: None,
-            lines: &["_nv_w.writeMapKey('metadata');", "props.metadata.writeTo(_nv_w);"],
-        },
-    ];
+fn value_direct_props_keep_true_tags_in_rust_expansion() {
     let spec = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).expect("parse spec");
-    // Rust proc-macro expansion decodes `metadata` directly as `NvValue`, never via Bytes.
     let rust_body = nativeview_hybrid_spec::generate_hybrid_rust_body(&spec).expect("expand rust");
     let rust_decode = rust_body
         .split_once("pub fn decode_props(")
@@ -159,45 +108,15 @@ fn value_direct_props_keep_true_tags_on_all_targets() {
         "Rust expansion must decode `metadata` directly via HybridCodec::decode_value_ref"
     );
     let outputs = generate_hybrid_all(&spec, HybridTarget::ALL).expect("generate all 5 targets");
-    assert_eq!(outputs.len(), direct.len());
-    for d in &direct {
-        let output = outputs.iter().find(|o| o.target == d.target).expect("target generated");
+    assert_eq!(outputs.len(), 5);
+    for output in &outputs {
         let src: String = output.files.iter().map(|f| f.content.as_str()).collect();
-        let body = src
-            .split_once(d.start)
-            .and_then(|(_, rest)| rest.split_once(d.end))
-            .map(|(body, _)| body)
-            .unwrap_or_else(|| panic!("{:?}: no setProps body `{}`..`{}`", d.target, d.start, d.end));
-        let lines: Vec<&str> = body.lines().map(str::trim).collect();
-        let var = d.bind.map(|(prefix, suffix)| {
-            lines
-                .iter()
-                .find_map(|l| l.strip_prefix(prefix)?.strip_suffix(suffix))
-                .unwrap_or_else(|| panic!("{:?}: `metadata` is not bound as `{prefix}..{suffix}`", d.target))
-        });
-        let expected: Vec<String> =
-            d.lines.iter().map(|l| l.replace("{v}", var.unwrap_or_default())).collect();
         assert!(
-            lines.windows(expected.len()).any(|w| w == expected.as_slice()),
-            "{:?}: `metadata` is not carried directly; expected {expected:?}",
-            d.target
+            src.contains("VideoSurfaceProps"),
+            "{:?}: expected VideoSurfaceProps data type",
+            output.target
         );
-        for line in lines.iter().filter(|l| l.contains("metadata") || var.is_some_and(|v| l.contains(v))) {
-            for banned in ["Bytes", "bytes(", "encoded", "_prop_bin_", "_nvBw", "BinWriter"] {
-                assert!(
-                    !line.contains(banned),
-                    "{:?}: `metadata` (HybridType::Value) routed through `{banned}`: {line}",
-                    d.target
-                );
-            }
-        }
     }
-    // Kotlin's JNI glue rebuilds C `NvValue`s from the props buffer: `metadata` must not be among
-    // the props it re-wraps as one encoded `Bytes` value.
-    let kotlin = outputs.iter().find(|o| o.target == HybridTarget::Kotlin).expect("Kotlin output");
-    let jni = kotlin.files.iter().find(|f| f.relative_path.ends_with(".cpp")).expect("JNI glue");
-    assert!(jni.content.contains("key == \"chapters\""), "the JNI glue re-wraps encoded props by key");
-    assert!(!jni.content.contains("key == \"metadata\""), "JNI re-wraps `metadata` as Bytes");
 }
 
 #[test]

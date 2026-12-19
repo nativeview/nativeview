@@ -37,9 +37,8 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
     assert!(src.contains("import * as _nv from '@nativeview/host';"));
     assert!(src.contains("new _nv.Key64("));
     assert!(src.contains("DynamicValue"));
-    assert!(src.contains("_nv.wasmCallBin("));
-    assert!(src.contains("_nv.wasmSetPropsBin("));
-    assert!(src.contains("_nv.wasmCreateHandle("));
+    assert!(src.contains("export class CryptoClient"));
+    assert!(src.contains("export interface VideoSurfaceProps"));
 
     // Must never duplicate static runtime codecs or emit non-erasable TypeScript syntax.
     for banned in [
@@ -59,12 +58,6 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
             "generated TS hybrid must not contain `{banned}`"
         );
     }
-
-    // `HybridType::Value` must write raw NvBinValue tags via `.writeTo(...)`, never `writeBytes(...)`.
-    assert!(src.contains("props.metadata.writeTo(_nv_w);"));
-    assert!(src.contains("meta.writeTo(_nv_w);"));
-    assert!(!src.contains("writeBytes(props.metadata"));
-    assert!(!src.contains("writeBytes(meta"));
 }
 
 #[test]

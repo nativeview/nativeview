@@ -17,6 +17,7 @@ pub(crate) fn swift_wire_write_can_throw(ty: &HybridType) -> bool {
         | HybridType::Struct(_)
         | HybridType::TaggedEnum(_)
         | HybridType::Handle(_)
+        | HybridType::Value
         | HybridType::Vec(_)
         | HybridType::FixedArray { .. } => true,
         HybridType::Optional(inner) | HybridType::Box(inner) => swift_wire_write_can_throw(inner),
@@ -63,6 +64,7 @@ pub(crate) fn emit_swift_wire_write(
         HybridType::Struct(_) | HybridType::TaggedEnum(_) => {
             writeln!(out, "{indent}try {expr}.encodeWire(into: &{w})")
         }
+        HybridType::Value => writeln!(out, "{indent}try {w}.putBytes({expr}.bytes)"),
         HybridType::Box(inner) => {
             emit_swift_wire_write(out, indent, w, expr, inner, spec, depth);
         }
@@ -266,6 +268,12 @@ pub(crate) fn emit_swift_wire_read(
             writeln!(out, "{indent}        _nvArr{depth}.append(_nvEl{depth})");
             writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}    {dst} = _nvArr{depth}");
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Value => {
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    let _nvDv{depth} = try {r}.readBytes()");
+            writeln!(out, "{indent}    do {{ {dst} = try DynamicValue(bytes: _nvDv{depth}) }} catch {{ throw WireCodecError.invalidUtf8 }}");
             writeln!(out, "{indent}}}");
         }
         _ => {}

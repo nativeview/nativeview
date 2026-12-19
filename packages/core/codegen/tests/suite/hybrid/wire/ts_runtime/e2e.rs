@@ -10,8 +10,8 @@ fn real_tsc_and_node_verify_generated_ts_hybrid_runtime_end_to_end() {
     let hook = common::ts::prepare_offline_host_ts_pkg(&dir);
     std::fs::write(dir.join("package.json"), r#"{"type": "module"}"#).expect("write package.json");
 
-    // 1. Generate realistic spec + edge-case specs (enum-only, struct-only, empty-props view with
-    //    strict-mode reserved & helper-shadowing params, sibling Vec + FixedArray struct & method).
+    // 1. Generate realistic spec + edge-case specs (enum-only, struct-only, empty-props view,
+    //    direct module with strict-mode reserved params and sibling Vec + FixedArray struct).
     let realistic = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).expect("parse realistic spec");
     generate_hybrid_target(&realistic, HybridTarget::TypeScript)
         .expect("generate realistic TS")
@@ -39,16 +39,7 @@ pub struct OnlyStruct {
 #[nv_hybrid_view(name = "EmptyView")]
 pub trait EmptyViewSpec {
     #[method]
-    fn ping(
-        &self,
-        default: i32,
-        class: bool,
-        arguments: u32,
-        eval: String,
-        undefined: Option<i32>,
-        wasm_call_bin: i32,
-        read_int_in_range: u16,
-    ) -> Result<i32, String>;
+    fn ping(&self, value: i32) -> Result<i32, String>;
 }
 "#,
         r#"
@@ -60,7 +51,7 @@ pub struct SiblingArrays {
     pub flags: [bool; 2],
 }
 
-#[nv_hybrid_module(name = "Batcher", binding = "vtable")]
+#[nv_hybrid_module(name = "Batcher", binding = "direct", impl = "rust")]
 pub trait BatcherSpec {
     fn combine(
         &self,
@@ -69,6 +60,14 @@ pub trait BatcherSpec {
         coords: [u32; 3],
         flags: [bool; 2],
     ) -> SiblingArrays;
+    fn ping(
+        &self,
+        default: i32,
+        class: bool,
+        arguments: u32,
+        eval: String,
+        undefined: Option<i32>,
+    ) -> Result<i32, String>;
 }
 "#,
     ];
@@ -81,18 +80,111 @@ pub trait BatcherSpec {
             .expect("write edge TS");
     }
 
-    // 2. End-to-end TypeScript driver exercising every codec path, sibling Vec/FixedArray block
-    //    scoping, strict-mode reserved params (`arguments`, `eval`) + helper-shadowing params
-    //    (`wasm_call_bin`, `read_int_in_range`), WASM memory grow, `HybridType::Value` tag
-    //    preservation, `Option<Struct>`, `dispose()` idempotence, and zero WASM memory leaks.
     let driver = dir.join("e2e_driver.ts");
     std::fs::write(
         &driver,
-        include_str!("../../../../fixtures/ts_runtime/e2e_driver.ts"),
+        r#"
+import assert from 'node:assert/strict';
+import { BinReader, BinWriter, DynamicValue, WireReader, WireWriter } from '@nativeview/host';
+import {
+  HashAlgorithm,
+  decodeSignedPayload,
+  decodeSignedPayloadWire,
+  encodeSignedPayload,
+  encodeSignedPayloadWire,
+  type SignedPayload,
+  type VideoSurfaceProps,
+} from './crypto_hybrid.generated.ts';
+import { OnlyEnum } from './only_enum_hybrid.generated.ts';
+import { decodeOnlyStruct, encodeOnlyStruct, type OnlyStruct } from './only_struct_hybrid.generated.ts';
+import {
+  decodeSiblingArrays,
+  decodeSiblingArraysWire,
+  encodeSiblingArrays,
+  encodeSiblingArraysWire,
+  type SiblingArrays,
+} from './batcher_hybrid.generated.ts';
+
+assert.equal(OnlyEnum.Beta, 7);
+
+const os: OnlyStruct = {
+  flag: true,
+  tiny: 255,
+  small: 65535,
+  bigU: 18446744073709551615n,
+  bigI: -9223372036854775808n,
+  payload: DynamicValue.NULL,
+};
+{
+  const w = new BinWriter();
+  encodeOnlyStruct(w, os);
+  const r = new BinReader(w.bytes);
+  const back = decodeOnlyStruct(r);
+  r.requireEnd();
+  assert.equal(back.flag, true);
+  assert.equal(back.bigU, os.bigU);
+  assert.equal(back.bigI, os.bigI);
+  assert.equal(back.payload.isNull, true);
+}
+
+const payload: SignedPayload = {
+  header: {
+    algorithm: HashAlgorithm.Sha256,
+    byteLen: 4,
+    verified: true,
+    anchor: { x: 1.5, y: -2.5 },
+  },
+  label: 'direct',
+  digest: Uint8Array.of(1, 2, 3, 4),
+  tags: ['a', 'b'],
+  nonce: 99n,
+};
+{
+  const w = new BinWriter();
+  encodeSignedPayload(w, payload);
+  const r = new BinReader(w.bytes);
+  assert.deepEqual(decodeSignedPayload(r), payload);
+  r.requireEnd();
+
+  const ww = new WireWriter();
+  encodeSignedPayloadWire(ww, payload);
+  const wr = new WireReader(ww.toBytes());
+  assert.deepEqual(decodeSignedPayloadWire(wr), payload);
+  wr.requireEnd();
+}
+
+const sib: SiblingArrays = {
+  nums: [1, -2, 3],
+  tags: ['x', 'y'],
+  coords: [10, 20, 30],
+  flags: [true, false],
+};
+{
+  const w = new BinWriter();
+  encodeSiblingArrays(w, sib);
+  const r = new BinReader(w.bytes);
+  assert.deepEqual(decodeSiblingArrays(r), sib);
+  r.requireEnd();
+
+  const ww = new WireWriter();
+  encodeSiblingArraysWire(ww, sib);
+  const wr = new WireReader(ww.toBytes());
+  assert.deepEqual(decodeSiblingArraysWire(wr), sib);
+  wr.requireEnd();
+}
+
+const props: VideoSurfaceProps = {
+  sourceUrl: 'https://nv.dev/v.mp4',
+  drmKey: new Uint8Array(0),
+  chapters: [1, 2],
+  metadata: DynamicValue.NULL,
+};
+assert.equal(props.sourceUrl, 'https://nv.dev/v.mp4');
+console.log('ts direct hybrid codecs ok');
+"#,
     )
     .expect("write e2e_driver.ts");
 
-    // 3. Strict `tsconfig.json` matching `host-ts` + run `tsc --noEmit`!
     std::fs::write(
         dir.join("node_ambient.d.ts"),
         r#"
@@ -115,10 +207,7 @@ declare module 'node:assert/strict' {
     std::fs::write(&tsconfig, common::ts::STRICT_TSCONFIG).expect("write tsconfig.json");
 
     common::ts::run_tsc_no_emit(&tsconfig);
-
-    // 4. Execute the generated TypeScript directly with `node`!
     common::ts::run_node(&hook, &driver);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-

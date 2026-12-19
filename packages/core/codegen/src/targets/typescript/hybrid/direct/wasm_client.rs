@@ -323,8 +323,12 @@ fn emit_method(
     }
     writeln!(out, "    const _m = _h.mark();");
     if uses_frame {
-        let decoder = sink_wire_type(&ret).map_or_else(String::new, |ty| decoder_name(pascal, method, ty));
-        let (kind, decoder) = sink_out(&ret, &decoder);
+        let (kind, decoder) = if ret.wasm_uses_sync_ok_sink() {
+            let decoder = sink_wire_type(&ret).map_or_else(String::new, |ty| decoder_name(pascal, method, ty));
+            sink_out(&ret, &decoder)
+        } else {
+            ("Bytes", "null".to_owned())
+        };
         writeln!(out, "    const _f = _h.enter(_nv.WasmOut.{kind}, {decoder});");
     }
     writeln!(out, "    try {{");

@@ -119,7 +119,7 @@ fn swift_fixed_arrays_cross_the_codec_c_abi_and_live_provider() {
     let bridge = dir.join("bridge.h");
     std::fs::write(
         &bridge,
-        "#include \"FixedCodecHybridAbi.generated.h\"\nconst void* nv_get_interface(uint32_t interface_id);\n",
+        "#include \"FixedCodecHybridAbi.generated.h\"\n",
     )
     .expect("write bridging header");
     let main = dir.join("main.swift");
@@ -329,7 +329,7 @@ fn kotlin_fixed_arrays_compile_with_werror_and_enforce_exact_lengths() {
                 }
             }
         }
-        walk_java(&root.join("packages/core/host-java/src/main"), &mut host_sources);
+        walk_java(&root.join("packages/core/host-java/src/main/java"), &mut host_sources);
         host_sources.sort();
         let host_classes = dir.join("host-java");
         run_ok(

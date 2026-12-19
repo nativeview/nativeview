@@ -64,7 +64,7 @@ pub mod ffi {
         pub digest: [u8; 64],
     }
 
-    #[nv_hybrid_module(name = "Shadow", binding = "vtable")]
+    #[nv_hybrid_module(name = "Shadow", binding = "direct", impl = "rust")]
     pub trait ShadowSpec {
         fn shadow(&self, handle: i64, out_err: &str, out_ok: &[u8], instance: Node, entries: u32) -> Result<Node, String>;
         fn pick(&self, tone: Option<Tone>, color: Option<Rgba>) -> Option<Tone>;
@@ -78,7 +78,7 @@ pub mod ffi {
         fn toggle(&self, on: bool) -> Result<bool, String>;
     }
 
-    #[nv_hybrid_view(name = "Canvas", binding = "vtable")]
+    #[nv_hybrid_view(name = "Canvas")]
     pub trait CanvasSpec {
         #[prop]
         fn node(&self) -> Node;
@@ -100,7 +100,7 @@ pub mod ffi {
         fn snapshot(&self, props: u32) -> Node;
     }
 
-    #[nv_hybrid_view(name = "Blank", binding = "vtable")]
+    #[nv_hybrid_view(name = "Blank")]
     pub trait BlankSpec {
         #[event]
         fn on_tap(&self, x: f32);

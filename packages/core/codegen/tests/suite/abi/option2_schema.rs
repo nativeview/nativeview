@@ -479,9 +479,8 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
         modules: vec![
             HybridModuleSpec {
                 name: "Clipboard".to_string(),
-                trait_name: "NvClipboardVtable".to_string(),
-                binding: nativeview_codegen::HybridBinding::Vtable,
-                c_name: Some("NvClipboardVtable".to_string()),
+                trait_name: "NvClipboardSpec".to_string(),
+                binding: nativeview_codegen::HybridBinding::Direct,
                 methods: vec![
                     method(
                         "read_text",
@@ -513,9 +512,8 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             },
             HybridModuleSpec {
                 name: "SystemEnv".to_string(),
-                trait_name: "NvSystemEnvVtable".to_string(),
-                binding: nativeview_codegen::HybridBinding::Vtable,
-                c_name: Some("NvSystemEnvVtable".to_string()),
+                trait_name: "NvSystemEnvSpec".to_string(),
+                binding: nativeview_codegen::HybridBinding::Direct,
                 methods: vec![
                     method(
                         "get_theme",
@@ -532,9 +530,8 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             },
             HybridModuleSpec {
                 name: "Haptics".to_string(),
-                trait_name: "NvHapticsVtable".to_string(),
-                binding: nativeview_codegen::HybridBinding::Vtable,
-                c_name: Some("NvHapticsVtable".to_string()),
+                trait_name: "NvHapticsSpec".to_string(),
+                binding: nativeview_codegen::HybridBinding::Direct,
                 methods: vec![
                     method(
                         "impact",
@@ -568,9 +565,8 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             },
             HybridModuleSpec {
                 name: "Storage".to_string(),
-                trait_name: "NvStorageVtable".to_string(),
-                binding: nativeview_codegen::HybridBinding::Vtable,
-                c_name: Some("NvStorageVtable".to_string()),
+                trait_name: "NvStorageSpec".to_string(),
+                binding: nativeview_codegen::HybridBinding::Direct,
                 methods: vec![
                     method(
                         "open",
@@ -641,9 +637,8 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             },
             HybridModuleSpec {
                 name: "Sensors".to_string(),
-                trait_name: "NvSensorsVtable".to_string(),
-                binding: nativeview_codegen::HybridBinding::Vtable,
-                c_name: Some("NvSensorsVtable".to_string()),
+                trait_name: "NvSensorsSpec".to_string(),
+                binding: nativeview_codegen::HybridBinding::Direct,
                 methods: vec![
                     method(
                         "is_available",
@@ -743,11 +738,11 @@ NV_STATIC_ASSERT(sizeof(NvHybridNvCameraFrameDescriptor) == 40u, "NvCameraFrameD
 uint64_t _check_hashes(void) {
   return NV_HYBRID_NV_DRAW_OPS_FILE_SCHEMA_HASH ^
          NV_HYBRID_NV_HOST_SERVICES_FILE_SCHEMA_HASH ^
-         NV_HYBRID_CLIPBOARD_SCHEMA_HASH ^
-         NV_HYBRID_SYSTEM_ENV_SCHEMA_HASH ^
-         NV_HYBRID_HAPTICS_SCHEMA_HASH ^
-         NV_HYBRID_STORAGE_SCHEMA_HASH ^
-         NV_HYBRID_SENSORS_SCHEMA_HASH;
+         NV_MOD_CLIPBOARD_SCHEMA_HASH ^
+         NV_MOD_SYSTEM_ENV_SCHEMA_HASH ^
+         NV_MOD_HAPTICS_SCHEMA_HASH ^
+         NV_MOD_STORAGE_SCHEMA_HASH ^
+         NV_MOD_SENSORS_SCHEMA_HASH;
 }
 "#,
     )

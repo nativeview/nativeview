@@ -60,7 +60,7 @@ pub mod ffi {
     }
 
     /// High-performance binary native crypto module.
-    #[nv_hybrid_module(name = "Crypto", binding = "vtable")]
+    #[nv_hybrid_module(name = "Crypto", binding = "direct", impl = "rust")]
     pub trait CryptoSpec {
         fn version(&self) -> String;
         fn add(&self, a: i64, b: i64) -> i64;
@@ -80,7 +80,7 @@ pub mod ffi {
     }
 
     /// Native hardware-accelerated video surface view.
-    #[nv_hybrid_view(name = "VideoSurface", binding = "vtable")]
+    #[nv_hybrid_view(name = "VideoSurface")]
     pub trait VideoSurfaceSpec {
         #[prop]
         fn source_url(&self) -> String;

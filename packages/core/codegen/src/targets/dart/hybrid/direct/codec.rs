@@ -47,13 +47,7 @@ pub(crate) fn emit_dart_wire_write(
         HybridType::Handle(name) if spec.is_serializable_handle(name) => {
             writeln!(out, "{indent}{w}.putU64({expr}.requireRawValue());");
         }
-        HybridType::Value => {
-            writeln!(out, "{indent}{{");
-            writeln!(out, "{indent}  final _nvBw{d} = BinWriter();");
-            writeln!(out, "{indent}  _nvBw{d}.raw({expr}.bytes);");
-            writeln!(out, "{indent}  {w}.putBytes(_nvBw{d}.bytes);");
-            writeln!(out, "{indent}}}");
-        }
+        HybridType::Value => writeln!(out, "{indent}{w}.putBytes({expr}.bytes);"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  final _nvOv{d} = {expr};");

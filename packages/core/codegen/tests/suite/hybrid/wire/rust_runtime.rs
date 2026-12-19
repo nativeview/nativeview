@@ -56,7 +56,7 @@ fn generated_rust(spec_src: &str) -> String {
 }
 
 #[test]
-fn realistic_spec_round_trips_through_rustc_compiled_vtables() {
+fn realistic_spec_round_trips_through_rustc_compiled_direct_bindings() {
     let stdout = compile_and_run(
         "realistic",
         REALISTIC_HYBRID_SPEC,
@@ -90,7 +90,6 @@ fn generated_rust_reuses_the_static_runtime_instead_of_embedding_it() {
                 "generated Rust embeds runtime code `{embedded}`"
             );
         }
-        assert!(src.contains("pub use nativeview_abi::hybrid::{"));
         assert!(
             !src.lines().any(|line| line.starts_with("use ")),
             "generated Rust names `nativeview_abi` items by path and imports nothing"

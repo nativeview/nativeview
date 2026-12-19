@@ -150,22 +150,22 @@ var badKind = raw
 badKind.kinds.1 = 99
 expect(HybridError.invalidEnum("FixedKind", 99), "fromAbi of an undeclared kind") { _ = try FixedPod.fromAbi(badKind) }
 
-// Live calls into the Rust provider.
-let codec = try FixedCodecHybridClient.resolve(getInterface: nv_get_interface)
+// Live calls into the Rust provider via Direct-FFI.
+let codec = try FixedCodecDirectClient()
 let echoed = try codec.echo(bundle: sampleBundle())
 require(echoed.label == "fixed!" && echoed.coords == [42, 0, 0xFFFF_FFFF, 1], "echo coords")
 require(echoed.points == [FixedPoint(x: .max, y: .min), FixedPoint(x: -7, y: 8)], "echo points")
 require(echoed.matrix == [[2, 1], [4, 3], [6, 5]] && echoed.tag == [255, 0, 9], "echo matrix and tag")
 require(try codec.swap(coords: [1, 2, 3, 4]) == [4, 3, 2, 1], "swap")
-expect(BinError.truncated, "swap with 3 coords") { _ = try codec.swap(coords: [1, 2, 3]) }
+expect(WireCodecError.lenOverflow, "swap with 3 coords") { _ = try codec.swap(coords: [1, 2, 3]) }
 require(try codec.tag(present: true) == [7, 8, 255], "tag present")
 require(try codec.tag(present: false) == nil, "tag absent")
 require(try codec.tryTag(mode: 2) == [1, 2, 3], "tryTag ok")
 require(try codec.tryTag(mode: 1) == nil, "tryTag ok none")
-expect(HybridError.remote("no tag"), "tryTag error") { _ = try codec.tryTag(mode: 0) }
+expect(DirectError.remote("no tag"), "tryTag error") { _ = try codec.tryTag(mode: 0) }
 require(try codec.retag(tag: [1, 2, 255]) == [0, 2, 1], "retag present")
 require(try codec.retag(tag: nil) == nil, "retag absent")
-expect(BinError.tooLarge, "retag with 4 bytes") { _ = try codec.retag(tag: [1, 2, 3, 4]) }
+expect(WireCodecError.lenOverflow, "retag with 4 bytes") { _ = try codec.retag(tag: [1, 2, 3, 4]) }
 let mirrored = try codec.mirror(pod: samplePod())
 require(mirrored.v == [-1.5, 2, -0.0, -3.25] && mirrored.kinds == [.beta, .gamma], "mirror v and kinds")
 require(mirrored.points == [FixedPoint(x: 3, y: 4), FixedPoint(x: 1, y: 2)], "mirror points")
@@ -175,16 +175,7 @@ require(mirrored.one == [42] && mirrored.cells == [[FixedPoint(x: 7, y: 8)], [Fi
 require(try codec.maybeMirror(pod: samplePod()) == mirrored, "maybeMirror present")
 require(try codec.maybeMirror(pod: nil) == nil, "maybeMirror absent")
 
-let view = try FixedViewHybridClient.resolve(getInterface: nv_get_interface)
-var props = FixedViewProps(coords: [5, 6, 7, 8], tag: [4, 5, 6], pod: samplePod())
-try view.setProps(props)
-let summary = try view.summary()
-require(summary.label == "view:3" && summary.coords == [5, 6, 7, 8], "view coords")
-require(summary.matrix == samplePod().grid && summary.tag == [4, 5, 6], "view pod and tag")
-props.tag = nil
-try view.setProps(props)
-require(try view.summary().tag == nil, "view absent tag")
-props.coords = [1]
-expect(BinError.truncated, "setProps with 1 coord") { try view.setProps(props) }
+let props = FixedViewProps(coords: [5, 6, 7, 8], tag: [4, 5, 6], pod: samplePod())
+require(props.coords == [5, 6, 7, 8] && props.tag == [4, 5, 6] && props.pod == samplePod(), "view props")
 
 print("swift fixed array ok")

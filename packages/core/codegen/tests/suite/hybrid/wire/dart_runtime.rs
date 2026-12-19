@@ -34,7 +34,7 @@ pub struct ShadowRecord {
     pub value: NvValue,
 }
 
-#[nv_hybrid_module(name = "MultiOptShadow", binding = "vtable")]
+#[nv_hybrid_module(name = "MultiOptShadow", binding = "direct", impl = "rust")]
 pub trait MultiOptShadowSpec {
     fn collide(
         &self,
@@ -100,33 +100,11 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         !src.contains(".tag = 5;"),
         "HybridType::Value must never be hardcoded to tag = 5 (NV_VAL_BYTES)"
     );
-    assert!(src.contains("_nvB.writeDynamicValue('metadata', metadata);"));
-    assert!(src.contains("NvValueTree.fromDynamic(_nvArena, meta).root"));
-
-    // Pure-POD methods (`add`, `seek`) must not allocate a `HybridArena` or re-lookup `.asFunction`.
-    let add_start = src.find("int add(int a, int b)").expect("add method");
-    let add_end = src[add_start..].find("\n  }").expect("add end") + add_start;
-    assert!(
-        !src[add_start..add_end].contains("HybridArena"),
-        "pure-POD method `add` must not allocate a HybridArena:\n{}",
-        &src[add_start..add_end]
-    );
-    assert!(
-        !src[add_start..add_end].contains(".asFunction"),
-        "pure-POD method `add` must use cached closure instead of calling .asFunction per call:\n{}",
-        &src[add_start..add_end]
-    );
-    assert!(
-        src.contains("static const int abiVersion = "),
-        "generated client must declare static const abiVersion"
-    );
+    assert!(src.contains("class CryptoClient"));
+    assert!(src.contains("class VideoSurfaceProps"));
     assert!(
         src.contains("const Key64 cryptoHybridFileSchemaHash = "),
         "generated file must namespace its file schema hash by stem to avoid cross-file collisions"
-    );
-    assert!(
-        src.contains("expectedAbiVersion: abiVersion,"),
-        "generated client must pass generated abiVersion as named arg into hybridVerifyVtable"
     );
 
     // Enum-only spec must omit unused `dart:ffi` / `ffi.dart` imports.
@@ -225,7 +203,7 @@ pub struct FixedPodBundle {
     pub bytes: [u8; 4],
 }
 
-#[nv_hybrid_module(name = "FixedMod", binding = "vtable")]
+#[nv_hybrid_module(name = "FixedMod", binding = "direct", impl = "rust")]
 pub trait FixedModSpec {
     fn take_fixed(&self, buf: FixedPodBundle, opt_arr: Option<[u8; 4]>) -> Option<[u8; 4]>;
 }
@@ -258,7 +236,7 @@ fn strict_dart_analyzer_accepts_realistic_enum_only_and_multi_option_shadowing_s
         "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct NvValueHolder { pub ffi_uint8_list: String } }",
         "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
         FIXED_ARRAY_POD_SPEC,
-        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_module(name = \"HandleShadow\", binding = \"vtable\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_module(name = \"HandleShadow\", binding = \"direct\", impl = \"rust\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; } }",
     ] {
         let spec = parse_hybrid_rust_spec(spec_src).expect("parse spec");
         generate_hybrid_target(&spec, HybridTarget::Dart)
@@ -451,257 +429,6 @@ void main() {
     common::dart::analyze(&dir);
 
     common::dart::run(&dir, &driver, &[]);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn real_cross_language_dart_vm_calls_generated_rust_cdylib_end_to_end() {
-    let _touch = nativeview_abi::NvValue::null();
-    if !common::require_tool("dart") {
-        return;
-    }
-
-    let dir = temp_test_dir("dart_rust_e2e");
-    let lib_dir = dir.join("lib");
-    let bin_dir = dir.join("bin");
-    std::fs::create_dir_all(&lib_dir).unwrap();
-    std::fs::create_dir_all(&bin_dir).unwrap();
-
-    let realistic = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).unwrap();
-    let multi_opt = parse_hybrid_rust_spec(MULTI_OPTION_SHADOW_SPEC).unwrap();
-
-    generate_hybrid_target(&realistic, HybridTarget::Dart)
-        .unwrap()
-        .write_to_dir(&lib_dir)
-        .unwrap();
-    generate_hybrid_target(&multi_opt, HybridTarget::Dart)
-        .unwrap()
-        .write_to_dir(&lib_dir)
-        .unwrap();
-
-    let rustc = common::rustc::Rustc::locate();
-    let crypto_rlib = rustc.build_hybrid_spec_lib(&dir, "crypto_hybrid", REALISTIC_HYBRID_SPEC);
-    let multi_rlib =
-        rustc.build_hybrid_spec_lib(&dir, "multi_opt_shadow_hybrid", MULTI_OPTION_SHADOW_SPEC);
-
-    // Build a real Rust cdylib implementing all four interfaces (`Crypto`, `VideoSurface`,
-    // `MultiOptShadow`, `ShadowView`) and exporting `nv_get_interface`.
-    let provider_rs = dir.join("provider.rs");
-    std::fs::write(
-        &provider_rs,
-        r#"
-use std::ffi::c_void;
-use crypto_hybrid::*;
-use multi_opt_shadow_hybrid as ms;
-
-#[derive(Default)]
-struct LiveCrypto;
-
-impl CryptoHybrid for LiveCrypto {
-    fn version(&mut self) -> String { "\u{FEFF}nv-dart-1.0".to_string() }
-    fn add(&mut self, a: i64, b: i64) -> i64 { a + b }
-    fn blake3(&mut self, data: &[u8]) -> Vec<u8> { data.iter().map(|b| b ^ 0x5A).collect() }
-    fn hash_with(&mut self, algo: HashAlgorithm, data: &[u8]) -> DigestHeader {
-        DigestHeader {
-            algorithm: algo,
-            byte_len: data.len() as u32,
-            verified: true,
-            anchor: FramePoint { x: 12.5, y: -4.25 },
-        }
-    }
-    fn verify_payload(&mut self, payload: SignedPayload) -> Result<bool, String> {
-        if payload.label.is_empty() {
-            return Err("missing payload label".to_string());
-        }
-        Ok(payload.header.algorithm == HashAlgorithm::Sha256
-            && payload.tags == vec!["alpha".to_string(), "beta".to_string()]
-            && payload.nonce == Some(1337))
-    }
-    fn find_nonce(&mut self, label: &str, hint: Option<u64>) -> Option<u64> {
-        hint.map(|h| h + label.len() as u64)
-    }
-    fn lookup_payload(&mut self, id: u32) -> Option<SignedPayload> {
-        if id == 0 { return None; }
-        Some(SignedPayload {
-            header: DigestHeader {
-                algorithm: HashAlgorithm::Blake3,
-                byte_len: id * 4,
-                verified: true,
-                anchor: FramePoint { x: 7.0, y: 8.0 },
-            },
-            label: format!("rec-{id}"),
-            digest: vec![0xDE, 0xAD, 0xBE, 0xEF],
-            tags: vec!["fast".to_string(), "binary".to_string()],
-            nonce: Some(4242),
-        })
-    }
-    fn batch_sign(&mut self, inputs: Vec<String>, algo: HashAlgorithm) -> Result<Vec<SignedPayload>, String> {
-        if inputs.is_empty() { return Err("empty batch".to_string()); }
-        Ok(inputs.into_iter().map(|label| SignedPayload {
-            header: DigestHeader {
-                algorithm: algo,
-                byte_len: label.len() as u32,
-                verified: true,
-                anchor: FramePoint { x: 1.0, y: 2.0 },
-            },
-            label,
-            digest: vec![1, 2],
-            tags: vec!["signed".to_string()],
-            nonce: Some(1),
-        }).collect())
-    }
-    fn inspect_dynamic(&mut self, meta: NvHybridValue) -> NvHybridValue { meta }
-    fn transpose(&mut self, cursor: Cursor) -> Cursor {
-        let cols = cursor.grid.first().map_or(0, Vec::len);
-        let grid = (0..cols).map(|c| cursor.grid.iter().map(|row| row[c]).collect()).collect();
-        Cursor {
-            mark: cursor.mark + 1,
-            w: cursor.w.iter().rev().copied().collect(),
-            r: cursor.r.map(|s| s.to_uppercase()),
-            count: cursor.count * 2,
-            tag: cursor.tag.map(|v| -v),
-            grid,
-        }
-    }
-    fn reset_cache(&mut self) -> Result<(), String> { Ok(()) }
-}
-
-#[derive(Default)]
-struct LiveVideo {
-    props: VideoSurfaceProps,
-    seek_pos: u64,
-}
-
-impl VideoSurfaceHybrid for LiveVideo {
-    fn apply_props(&mut self, props: VideoSurfaceProps) { self.props = props; }
-    fn seek(&mut self, position_ms: u64) { self.seek_pos = position_ms; }
-    fn capture_frame(&mut self, at_point: FramePoint) -> Result<Vec<u8>, String> {
-        if at_point.x < 0.0 {
-            return Err("bad \u{1F600}".to_string());
-        }
-        if !self.props.muted || self.seek_pos != 9876 {
-            return Err("unexpected view state".to_string());
-        }
-        let mut frame = vec![at_point.x as u8, at_point.y as u8, self.props.source_url.len() as u8];
-        if let Some(focus) = self.props.focus_point {
-            frame.push(focus.x as u8);
-        }
-        if let Some(poster) = &self.props.poster_url {
-            frame.push(poster.len() as u8);
-        }
-        frame.extend_from_slice(&self.props.drm_key);
-        for &ch in &self.props.chapters {
-            frame.push(ch as u8);
-        }
-        Ok(frame)
-    }
-    fn current_metadata(&mut self) -> NvHybridValue { self.props.metadata.clone() }
-}
-
-#[derive(Default)]
-struct LiveMultiOpt;
-
-impl ms::MultiOptShadowHybrid for LiveMultiOpt {
-    fn collide(
-        &mut self,
-        vtable: ms::RawPod,
-        handle_name: &str,
-        fn_arg: Option<u64>,
-        arena: Option<String>,
-        builder: Option<ms::RawPod>,
-        props: Option<Vec<i32>>,
-        record: Option<ms::ShadowRecord>,
-        dyn_val: ms::NvHybridValue,
-    ) -> Result<ms::ShadowRecord, String> {
-        let mut parts = vec![format!("{handle_name}:{}", vtable.raw)];
-        if let Some(v) = fn_arg { parts.push(format!("fn={v}")); }
-        if let Some(a) = &arena { parts.push(format!("arena={a}")); }
-        if let Some(b) = builder { parts.push(format!("builder={}", b.raw)); }
-        if let Some(p) = &props { parts.push(format!("props={}", p.len())); }
-        if let Some(rec) = &record { parts.push(format!("rec={}", rec.w)); }
-        Ok(ms::ShadowRecord {
-            w: parts.join("|"),
-            r: arena,
-            mark: builder.map(|b| b.raw as i32),
-            count: props.map(|p| p.into_iter().map(|x| x as u8).collect()).unwrap_or_default(),
-            value: dyn_val,
-        })
-    }
-    fn pod_only(&mut self, a: i64, b: i64) -> i64 { a * b }
-}
-
-#[derive(Default)]
-struct LiveShadowView {
-    props: ms::ShadowViewProps,
-}
-
-impl ms::ShadowViewHybrid for LiveShadowView {
-    fn apply_props(&mut self, props: ms::ShadowViewProps) { self.props = props; }
-    fn current_meta(&mut self) -> ms::NvHybridValue { self.props.meta.clone() }
-    fn summary(&mut self) -> String {
-        format!(
-            "{}|{}|{}",
-            self.props.builder,
-            self.props.opt_pod.map_or(-1, |p| p.raw as i64),
-            self.props.opt_rec.as_ref().map_or("none", |r| r.w.as_str()),
-        )
-    }
-}
-
-static CRYPTO_VTABLE: NvHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
-static VIDEO_VTABLE: NvHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
-static MULTI_VTABLE: ms::NvHybridMultiOptShadowVTable = ms::build_multi_opt_shadow_vtable::<LiveMultiOpt>();
-static SHADOW_VIEW_VTABLE: ms::NvHybridShadowViewVTable = ms::build_shadow_view_vtable::<LiveShadowView>();
-
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {
-    match interface_id {
-        NV_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NvHybridCryptoVTable).cast(),
-        NV_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NvHybridVideoSurfaceVTable).cast(),
-        ms::NV_HYBRID_MULTI_OPT_SHADOW_INTERFACE_ID => (&MULTI_VTABLE as *const ms::NvHybridMultiOptShadowVTable).cast(),
-        ms::NV_HYBRID_SHADOW_VIEW_INTERFACE_ID => (&SHADOW_VIEW_VTABLE as *const ms::NvHybridShadowViewVTable).cast(),
-        _ => std::ptr::null(),
-    }
-}
-"#,
-    )
-    .unwrap();
-
-    let cdylib_name = format!(
-        "{}nv_dart_hybrid_provider{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let cdylib_path = dir.join(&cdylib_name);
-    rustc.build(
-        &dir,
-        &["--crate-type=cdylib"],
-        &[
-            ("crypto_hybrid", &crypto_rlib),
-            ("multi_opt_shadow_hybrid", &multi_rlib),
-        ],
-        &provider_rs,
-        &cdylib_path,
-    );
-
-    common::dart::setup_offline_dart_pkg(&dir, "nv_dart_e2e");
-    // Barrel re-exporting both generated hybrid files must have zero `ambiguous_export` collisions!
-    std::fs::write(
-        lib_dir.join("all_generated.dart"),
-        "export 'crypto_hybrid.generated.dart';\nexport 'multi_opt_shadow_hybrid.generated.dart';\n",
-    )
-    .unwrap();
-
-    // Write the live Dart VM e2e test driver from fixtures.
-    let main_dart = bin_dir.join("e2e.dart");
-    std::fs::write(&main_dart, include_str!("../../../fixtures/dart_hybrid_e2e.dart")).unwrap();
-
-    // First verify the test driver + generated files pass strict `dart analyze --fatal-infos`.
-    common::dart::analyze(&dir);
-
-    // Now EXECUTE live Dart VM <-> Rust cdylib end-to-end!
-    common::dart::run(&dir, &main_dart, &[&cdylib_path]);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

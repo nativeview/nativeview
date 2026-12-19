@@ -20,10 +20,8 @@ fn real_compiler_verifies_c11_and_cpp20_headers() {
         &c_driver,
         r#"
 #include "CryptoHybridAbi.generated.h"
-int _check_c11(const NvHybridCryptoVTable* vt) {
-  return vt && vt->abi_version == NV_HYBRID_ABI_VERSION
-      && vt->interface_id == NV_HYBRID_CRYPTO_INTERFACE_ID
-      && vt->schema_hash == NV_HYBRID_CRYPTO_SCHEMA_HASH;
+int _check_c11(void) {
+  return NV_MOD_CRYPTO_SERVICE_ID != 0u && NV_MOD_CRYPTO_SCHEMA_HASH != 0u;
 }
 "#,
     )
@@ -69,15 +67,11 @@ int _check_c11(const NvHybridCryptoVTable* vt) {
         &cpp_driver,
         r#"
 #include "CryptoHybridSpec.generated.hpp"
-void _check_instantiation(const NvHybridCryptoVTable* cvt, const NvHybridVideoSurfaceVTable* vvt) {
-  nv::hybrid::CryptoClient crypto(cvt);
+void _check_instantiation(nv::hybrid::CryptoDirectClient& crypto) {
   (void)crypto.add(1, 2);
-  nv::hybrid::VideoSurfaceClient video(vvt);
   nv::hybrid::VideoSurfaceProps props;
   props.sourceUrl = "https://example.com/video.mp4";
   props.muted = true;
-  video.setProps(props);
-  video.seek(4200);
 }
 "#,
     )
@@ -115,7 +109,7 @@ void _check_instantiation(const NvHybridCryptoVTable* cvt, const NvHybridVideoSu
     );
 
     // 4. Also compile-check shadowing names (`raw` in POD `to_abi()`, and client member names
-    //    `vtable_`/`handle_`/`own`/`take_string`/`take_bytes` as method parameters).
+    //    `handle`/`own`/`take_string`/`take_bytes` as method parameters).
     let shadow_spec = parse_hybrid_rust_spec(
         r#"
 #[nativeview_hybrid_spec]
@@ -125,7 +119,7 @@ pub mod ffi {
         pub raw: u32,
     }
 
-    #[nv_hybrid_module(name = "Shadow", binding = "vtable")]
+    #[nv_hybrid_module(name = "Shadow", binding = "direct", impl = "rust")]
     pub trait ShadowSpec {
         fn collide(
             &self,
@@ -150,8 +144,7 @@ pub mod ffi {
         &shadow_driver,
         r#"
 #include "ShadowHybridSpec.generated.hpp"
-std::string _check_shadow(const NvHybridShadowVTable* vt) {
-  nv::hybrid::ShadowClient c(vt);
+std::string _check_shadow(nv::hybrid::ShadowDirectClient& c) {
   (void)c.echoVal({});
   return c.collide(nv::hybrid::RawPod{1u}, "a", {}, {1}, nv::hybrid::DynamicValue{});
 }
@@ -226,10 +219,8 @@ fn real_analyzer_verifies_generated_dart_ffi_bindings() {
         !dart_src.contains("package:nativeview_flutter"),
         "generated Dart hybrid client must depend on package:nativeview_host, not package:nativeview_flutter"
     );
-    assert!(dart_src.contains("implements HybridPropsEncodable"));
-    assert!(dart_src.contains("HybridPropsWriter.withEncodedProps"));
-    assert!(dart_src.contains("NvValueTree.fromDynamic"));
-    assert!(dart_src.contains("writeDynamicValue('metadata', metadata)"));
+    assert!(dart_src.contains("class CryptoClient"));
+    assert!(dart_src.contains("class VideoSurfaceProps"));
     assert!(
         !dart_src.contains("class NvBinWriter"),
         "generated Dart must not duplicate NvBinWriter"

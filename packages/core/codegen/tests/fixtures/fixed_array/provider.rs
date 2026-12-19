@@ -1,8 +1,7 @@
-//! Live Rust provider of `fixed_array_hybrid.nv.rs` for the C++20, Swift, and Dart drivers:
+//! Live Rust provider of `fixed_array/hybrid.rs` for the C++20, Swift, and Dart drivers:
 //! every reply is a deterministic transform of its input, so the drivers can check each `[T; N]`
-//! crossed both ways element by element.
+//! crossed both ways element by element via Direct-FFI (`export_fixed_codec_direct!`).
 
-use std::ffi::c_void;
 use fixed_codec_hybrid::*;
 
 #[derive(Default)]
@@ -49,36 +48,4 @@ impl FixedCodecHybrid for LiveCodec {
     }
 }
 
-#[derive(Default)]
-struct LiveView {
-    props: FixedViewProps,
-}
-
-impl FixedViewHybrid for LiveView {
-    fn apply_props(&mut self, props: FixedViewProps) {
-        self.props = props;
-    }
-    fn summary(&mut self) -> FixedBundle {
-        let pod = &self.props.pod;
-        let flags = pod.flags[0].iter().chain(&pod.flags[1]).filter(|f| **f).count() as u32;
-        FixedBundle {
-            label: format!("view:{flags}"),
-            coords: self.props.coords,
-            points: pod.points,
-            matrix: pod.grid,
-            tag: self.props.tag,
-        }
-    }
-}
-
-static CODEC_VTABLE: NvHybridFixedCodecVTable = build_fixed_codec_vtable::<LiveCodec>();
-static VIEW_VTABLE: NvHybridFixedViewVTable = build_fixed_view_vtable::<LiveView>();
-
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {
-    match interface_id {
-        NV_HYBRID_FIXED_CODEC_INTERFACE_ID => (&CODEC_VTABLE as *const NvHybridFixedCodecVTable).cast(),
-        NV_HYBRID_FIXED_VIEW_INTERFACE_ID => (&VIEW_VTABLE as *const NvHybridFixedViewVTable).cast(),
-        _ => std::ptr::null(),
-    }
-}
+fixed_codec_hybrid::export_fixed_codec_direct!(LiveCodec);

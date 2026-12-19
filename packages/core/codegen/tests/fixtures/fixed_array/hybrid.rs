@@ -38,7 +38,7 @@ pub mod ffi {
         pub y: i32,
     }
 
-    #[nv_hybrid_module(name = "FixedCodec", binding = "vtable")]
+    #[nv_hybrid_module(name = "FixedCodec", binding = "direct", impl = "rust")]
     pub trait FixedCodecSpec {
         fn echo(&mut self, bundle: FixedBundle) -> FixedBundle;
         fn swap(&mut self, coords: [u32; 4]) -> [u32; 4];
@@ -50,7 +50,7 @@ pub mod ffi {
         fn maybe_mirror(&mut self, pod: Option<FixedPod>) -> Option<FixedPod>;
     }
 
-    #[nv_hybrid_view(name = "FixedView", binding = "vtable")]
+    #[nv_hybrid_view(name = "FixedView")]
     pub trait FixedViewSpec {
         #[prop]
         fn coords(&self) -> [u32; 4];

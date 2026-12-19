@@ -19,7 +19,7 @@ pub mod ffi {
         pub h: f32,
     }
 
-    #[nv_hybrid_module(name = "FixedSurface", binding = "vtable")]
+    #[nv_hybrid_module(name = "FixedSurface", binding = "direct", impl = "rust")]
     pub trait FixedSurfaceSpec {
         fn bounds(&self) -> AlignedRect;
     }
@@ -44,7 +44,7 @@ pub mod ffi {
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).unwrap();
     let abi_h = &cpp_out.files[0].content;
     assert!(abi_h.contains(&format!(
-        "#define NV_HYBRID_FIXED_SURFACE_INTERFACE_ID UINT32_C(0x{:08X})",
+        "#define NV_MOD_FIXED_SURFACE_SERVICE_ID UINT32_C(0x{:08X})",
         expected_surface_id.raw()
     )));
     assert!(abi_h.contains("NV_STATIC_ASSERT(sizeof(NvHybridAlignedRect) == 16u"));

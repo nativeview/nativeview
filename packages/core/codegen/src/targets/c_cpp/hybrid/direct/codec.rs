@@ -46,6 +46,7 @@ pub(crate) fn emit_cpp_wire_write(
         HybridType::Struct(_) | HybridType::TaggedEnum(_) => {
             writeln!(out, "{indent}{expr}.encode_wire({w});")
         }
+        HybridType::Value => writeln!(out, "{indent}{w}.put_bytes({expr}.bytes());"),
         HybridType::Handle(name) if spec.is_serializable_handle(name) => {
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  const auto _h{d} = ({expr}).require_raw();");
@@ -224,6 +225,18 @@ pub(crate) fn emit_cpp_wire_read(
         HybridType::FixedArray { elem, len } => {
             writeln!(out, "{indent}for (size_t _i{d} = 0; _i{d} < {len}u && {r}.ok(); ++_i{d}) {{");
             emit_cpp_wire_read(out, &format!("{indent}  "), r, &format!("{dst}[_i{d}]"), elem, spec);
+            writeln!(out, "{indent}}}");
+        }
+        HybridType::Value => {
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const auto _dv{d} = {r}.read_bytes();");
+            writeln!(out, "{indent}  if ({r}.ok()) {{");
+            writeln!(out, "{indent}    if (auto _val{d} = nv::host::DynamicValue::from_bytes(_dv{d})) {{");
+            writeln!(out, "{indent}      {dst} = std::move(*_val{d});");
+            writeln!(out, "{indent}    }} else {{");
+            writeln!(out, "{indent}      {r}.fail(nv::host::WireError::InvalidUtf8);");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}}}");
         }
         _ => {}

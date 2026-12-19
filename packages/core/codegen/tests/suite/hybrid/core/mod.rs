@@ -39,6 +39,5 @@ fn temp_test_dir(tag: &str) -> PathBuf {
 
 
 mod compilers;
-mod cpp_vtable_e2e;
 mod escaping_and_fuzz;
 mod spec_and_targets;
