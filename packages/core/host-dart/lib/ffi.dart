@@ -1,4 +1,4 @@
-/// Native-only `dart:ffi` structs, hybrid vtable typedefs, bump arena, and `NvValueTree` builder
+/// Native-only `dart:ffi` structs, Direct-FFI helpers, bump arena, and `NvValueTree` builder
 /// for the NV C ABI. Import [nativeview_host.dart] for everything that also runs on Dart-web.
 library;
 

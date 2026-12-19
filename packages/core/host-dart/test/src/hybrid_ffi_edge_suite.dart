@@ -1,5 +1,4 @@
-// VM-only FFI edge-case and negative-path tests for `HybridArena`, `NvValueTree.toDynamicValue`,
-// `hybridVerifyVtable`, `hybridTake*`, and `HybridPropsBuilder`.
+// VM-only FFI edge-case and negative-path tests for `HybridArena` and `NvValueTree.toDynamicValue`.
 import 'dart:ffi' as ffi;
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -7,28 +6,10 @@ import 'package:nativeview_host/ffi.dart';
 
 import 'check.dart';
 
-final class _LoneSurrogateProp implements HybridPropsEncodable {
-  const _LoneSurrogateProp({required this.key, required this.value});
-
-  final String key;
-  final String value;
-
-  @override
-  int get directPropCount => 1;
-
-  @override
-  void encodeDirect(HybridPropsBuilder builder) {
-    builder.writeString(key, value);
-  }
-}
-
 void runHybridFfiEdgeCases(Check c) {
   _testArenaBoundsAndZeroAllocEmptySlices(c);
   _testArenaUnwindMidTree(c);
-  _testVerifyVtable(c);
-  _testOwnedBytesNullAndSignedSizeBounds(c);
   _testToDynamicValueErrorPathsAndSpecialNumbers(c);
-  _testPropsLoneSurrogate(c);
 }
 
 void _testArenaBoundsAndZeroAllocEmptySlices(Check c) {
@@ -101,141 +82,6 @@ void _testArenaUnwindMidTree(Check c) {
   );
   c.eq(err2?.kind, BinErrorKind.maxDepth, 'mid-tree maxDepth error kind');
   c.that(arena2.isDisposed && arena2.allocatedChunkCount == 0, 'arena disposed after mid-tree maxDepth error');
-}
-
-void _testVerifyVtable(Check c) {
-  const expected = Key64(0x11223344, 0x55667788);
-  const wrong = Key64(0x11223344, 0x55667789);
-  final rawExpected = expected.toSignedInt();
-  final rawWrong = wrong.toSignedInt();
-
-  hybridVerifyVtable(
-    expectedAbiVersion: 1,
-    actualAbiVersion: 1,
-    rawSchemaHash: rawExpected,
-    expectedSchemaHash: expected,
-    name: 'SampleMod',
-  );
-
-  final abiErr = c.throwsA<HybridException>(
-    () => hybridVerifyVtable(
-      expectedAbiVersion: 1,
-      actualAbiVersion: 2,
-      rawSchemaHash: rawExpected,
-      expectedSchemaHash: expected,
-      name: 'SampleMod',
-    ),
-    'hybridVerifyVtable ABI mismatch',
-  );
-  c.eq(abiErr?.status, HybridStatus.schemaMismatch, 'ABI mismatch status');
-  c.that(abiErr?.message.contains('SampleMod') ?? false, 'ABI mismatch mentions interface name');
-
-  final schemaErr = c.throwsA<HybridException>(
-    () => hybridVerifyVtable(
-      expectedAbiVersion: 1,
-      actualAbiVersion: 1,
-      rawSchemaHash: rawWrong,
-      expectedSchemaHash: expected,
-      name: 'SampleMod',
-    ),
-    'hybridVerifyVtable schema mismatch',
-  );
-  c.eq(schemaErr?.status, HybridStatus.schemaMismatch, 'schema mismatch status');
-  c.that(schemaErr?.message.contains('SampleMod') ?? false, 'schema mismatch mentions interface name');
-}
-
-void _testOwnedBytesNullAndSignedSizeBounds(Check c) {
-  final freedAddrs = <int>[];
-  final freeCallable = ffi.NativeCallable<HybridFreeBytesNative>.isolateLocal((HybridOwnedBytes buf) {
-    freedAddrs.add(buf.ptr.address);
-  });
-  final freeFn = freeCallable.nativeFunction.asFunction<HybridFreeBytesDart>();
-
-  try {
-    HybridArena.using<void>((arena) {
-      // (nullptr, 0, 0): returns empty, never calls free.
-      final nullEmpty = ffi.Struct.create<HybridOwnedBytes>();
-      c.eq(hybridTakeString(nullEmpty, freeFn), '', 'nullptr len 0 string');
-      c.eq(hybridTakeBytes(nullEmpty, freeFn).length, 0, 'nullptr len 0 bytes');
-      c.eq(freedAddrs.length, 0, 'nullptr never passed to freeBytes');
-
-      // (nonNull, 0, cap): returns empty AND frees once.
-      final nonNullEmpty = arena.allocStruct<HybridOwnedBytes>(ffi.sizeOf<HybridOwnedBytes>());
-      final dummyBuf = arena.allocBytes(8);
-      nonNullEmpty.ref
-        ..ptr = dummyBuf
-        ..len = 0
-        ..cap = 8;
-      c.eq(hybridTakeString(nonNullEmpty.ref, freeFn), '', 'nonNull len 0 string');
-      c.eq(freedAddrs.length, 1, 'nonNull len 0 string still freed');
-      c.eq(freedAddrs.last, dummyBuf.address, 'exact ptr freed for nonNull len 0 string');
-
-      final dummyBuf2 = arena.allocBytes(8);
-      nonNullEmpty.ref.ptr = dummyBuf2;
-      c.eq(hybridTakeBytes(nonNullEmpty.ref, freeFn).length, 0, 'nonNull len 0 bytes');
-      c.eq(freedAddrs.length, 2, 'nonNull len 0 bytes still freed');
-      c.eq(freedAddrs.last, dummyBuf2.address, 'exact ptr freed for nonNull len 0 bytes');
-
-      // (nullptr, len > 0): throws truncated, never calls free.
-      final nullNonEmpty = ffi.Struct.create<HybridOwnedBytes>()..len = 4;
-      final e1 = c.throwsA<BinCodecException>(
-        () => hybridTakeString(nullNonEmpty, freeFn),
-        'hybridTakeString rejects (nullptr, len > 0)',
-      );
-      c.eq(e1?.kind, BinErrorKind.truncated, 'null string truncated kind');
-      final e2 = c.throwsA<BinCodecException>(
-        () => hybridTakeBytes(nullNonEmpty, freeFn),
-        'hybridTakeBytes rejects (nullptr, len > 0)',
-      );
-      c.eq(e2?.kind, BinErrorKind.truncated, 'null bytes truncated kind');
-      final e3 = c.throwsA<BinCodecException>(
-        () => hybridTakeDynamicValue(nullNonEmpty, freeFn),
-        'hybridTakeDynamicValue rejects (nullptr, len > 0)',
-      );
-      c.eq(e3?.kind, BinErrorKind.truncated, 'null dynamic truncated kind');
-      final e4 = c.throwsA<BinCodecException>(
-        () => hybridDecodeOwned<int>(nullNonEmpty, freeFn, (r) => r.readI64()),
-        'hybridDecodeOwned rejects (nullptr, len > 0)',
-      );
-      c.eq(e4?.kind, BinErrorKind.truncated, 'null decodeOwned truncated kind');
-      c.eq(freedAddrs.length, 2, 'nullptr error never calls free');
-
-      // Negative & >u32::MAX signed ffi.Size rejected with tooLarge AND still freed once.
-      for (final badLen in const <int>[-1, 0x100000000]) {
-        final owned = ffi.Struct.create<HybridOwnedBytes>()
-          ..len = badLen
-          ..cap = 8;
-        owned.ptr = arena.allocBytes(8);
-        final es = c.throwsA<BinCodecException>(
-          () => hybridTakeString(owned, freeFn),
-          'hybridTakeString rejects len=$badLen',
-        );
-        c.eq(es?.kind, BinErrorKind.tooLarge, 'string bad len=$badLen tooLarge');
-        owned.ptr = arena.allocBytes(8);
-        final eb = c.throwsA<BinCodecException>(
-          () => hybridTakeBytes(owned, freeFn),
-          'hybridTakeBytes rejects len=$badLen',
-        );
-        c.eq(eb?.kind, BinErrorKind.tooLarge, 'bytes bad len=$badLen tooLarge');
-        owned.ptr = arena.allocBytes(8);
-        final ed = c.throwsA<BinCodecException>(
-          () => hybridTakeDynamicValue(owned, freeFn),
-          'hybridTakeDynamicValue rejects len=$badLen',
-        );
-        c.eq(ed?.kind, BinErrorKind.tooLarge, 'dynamic bad len=$badLen tooLarge');
-        owned.ptr = arena.allocBytes(8);
-        final eo = c.throwsA<BinCodecException>(
-          () => hybridDecodeOwned<int>(owned, freeFn, (r) => r.readI64()),
-          'hybridDecodeOwned rejects len=$badLen',
-        );
-        c.eq(eo?.kind, BinErrorKind.tooLarge, 'decodeOwned bad len=$badLen tooLarge');
-      }
-      c.eq(freedAddrs.length, 10, 'all 8 bad-len non-null buffers freed once');
-      c.eq(freedAddrs.toSet().length, 10, 'all 10 freed addresses distinct');
-    });
-  } finally {
-    freeCallable.close();
-  }
 }
 
 void _testToDynamicValueErrorPathsAndSpecialNumbers(Check c) {
@@ -395,24 +241,4 @@ void _testToDynamicValueErrorPathsAndSpecialNumbers(Check c) {
       'lossy map key',
     );
   });
-}
-
-void _testPropsLoneSurrogate(Check c) {
-  final badVal = c.throwsA<BinCodecException>(
-    () => HybridPropsWriter.withEncodedProps<void>(
-      const _LoneSurrogateProp(key: 'title', value: '\uD800'),
-      (_, __) {},
-    ),
-    'lone surrogate in String prop rejected',
-  );
-  c.eq(badVal?.kind, BinErrorKind.invalidUtf8, 'String prop lone surrogate error kind');
-
-  final badKey = c.throwsA<BinCodecException>(
-    () => HybridPropsWriter.withEncodedProps<void>(
-      const _LoneSurrogateProp(key: 'bad-\uDC00', value: 'ok'),
-      (_, __) {},
-    ),
-    'lone surrogate in prop map key rejected',
-  );
-  c.eq(badKey?.kind, BinErrorKind.invalidUtf8, 'prop key lone surrogate error kind');
 }

@@ -1,5 +1,4 @@
-// VM-only FFI tests for `HybridArena`, `NvValueTree`, `HybridPropsWriter`, `HybridOwnedBytes`,
-// and multi-Option argument scoping.
+// VM-only FFI tests for `HybridArena`, `NvValueTree`, and multi-Option argument scoping.
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
@@ -26,65 +25,6 @@ final class _OptBool extends ffi.Struct {
   external bool value;
 }
 
-/// Synthetic `HybridPropsEncodable` mixing direct scalars, `DynamicValue` (`HybridType::Value`),
-/// and binary-encoded `Struct` / `Vec` payloads.
-final class _SampleViewProps implements HybridPropsEncodable {
-  const _SampleViewProps({
-    required this.title,
-    required this.muted,
-    required this.chapters,
-    required this.metadata,
-  });
-
-  final String title;
-  final bool? muted;
-  final List<int> chapters;
-  final DynamicValue metadata;
-
-  @override
-  int get directPropCount => 4;
-
-  @override
-  void encodeDirect(HybridPropsBuilder builder) {
-    builder
-      ..writeString('title', title)
-      ..writeBool('muted', muted);
-    final bw = BinWriter();
-    final mark = bw.beginArray(chapters.length);
-    for (final ch in chapters) {
-      bw.writeI64(ch);
-    }
-    bw.end(mark);
-    builder
-      ..writeBytes('chapters', bw.bytes)
-      ..writeDynamicValue('metadata', metadata);
-  }
-}
-
-final class _EmptyProps implements HybridPropsEncodable {
-  const _EmptyProps();
-
-  @override
-  int get directPropCount => 0;
-
-  @override
-  void encodeDirect(HybridPropsBuilder builder) {}
-}
-
-final class _OverflowProps implements HybridPropsEncodable {
-  const _OverflowProps();
-
-  @override
-  int get directPropCount => 1;
-
-  @override
-  void encodeDirect(HybridPropsBuilder builder) {
-    builder
-      ..writeNull('a')
-      ..writeNull('b');
-  }
-}
-
 String _readNvStr(NvStrSlice s) {
   if (s.len == 0) {
     return '';
@@ -105,17 +45,9 @@ bool _sameBytes(List<int> a, List<int> b) {
 }
 
 void runHybridFfi(Check c) {
-  _testOwnedBytesLayout(c);
   _testArenaLifecycleAndUtf8(c);
   _testValueTreeAllTagsAndDepth(c);
-  _testPropsNoDoubleWrapping(c);
-  _testOwnedBytesHelpersAndCursorDecode(c);
   _testMultiOptionMethodScoping(c);
-}
-
-void _testOwnedBytesLayout(Check c) {
-  final ptrSize = ffi.sizeOf<ffi.Pointer<ffi.Void>>();
-  c.eq(ffi.sizeOf<HybridOwnedBytes>(), ptrSize * 3, 'HybridOwnedBytes size matches 3*sizeof(size_t)');
 }
 
 void _testArenaLifecycleAndUtf8(Check c) {
@@ -306,178 +238,6 @@ void _testValueTreeAllTagsAndDepth(Check c) {
       'non-String map key',
     );
   });
-}
-
-void _testPropsNoDoubleWrapping(Check c) {
-  // Verify EVERY DynamicValue tag passed through HybridPropsBuilder.writeDynamicValue arrives
-  // with its TRUE NvValueTag (NEVER double-wrapped in NV_VAL_BYTES), while Struct/Vec props
-  // stay NV_VAL_BYTES.
-  final tagCases = <(String, DynamicValue, NvValueTag)>[
-    ('null', DynamicValue.nullValue, NvValueTag.nullValue),
-    ('bool', DynamicValue.fromObject(true), NvValueTag.boolValue),
-    ('i64', DynamicValue.fromObject(-77), NvValueTag.i64),
-    ('f64', DynamicValue.fromObject(1.25), NvValueTag.f64),
-    ('str', DynamicValue.fromObject('emoji 🚀'), NvValueTag.str),
-    ('bytes', DynamicValue.fromObject(Uint8List.fromList(<int>[9, 8])), NvValueTag.bytes),
-    ('array', DynamicValue.fromObject(<Object?>[1, 'two']), NvValueTag.array),
-    ('map', DynamicValue.fromObject(<String, Object?>{'a': <Object?>[true, null]}), NvValueTag.map),
-  ];
-
-  for (final (name, dv, expectedTag) in tagCases) {
-    final props = _SampleViewProps(
-      title: 'clip-$name',
-      muted: name == 'null' ? null : true,
-      chapters: const <int>[10, 20, 30],
-      metadata: dv,
-    );
-    HybridPropsWriter.withEncodedProps<void>(props, (entries, count) {
-      c.eq(count, 4, 'props count for $name');
-      c.eq(_readNvStr(entries[0].key), 'title', '$name key 0');
-      c.eq(entries[0].value.tag, NvValueTag.str.code, '$name title tag');
-      c.eq(_readNvStr(entries[1].key), 'muted', '$name key 1');
-      c.eq(
-        entries[1].value.tag,
-        name == 'null' ? NvValueTag.nullValue.code : NvValueTag.boolValue.code,
-        '$name muted tag',
-      );
-      c.eq(_readNvStr(entries[2].key), 'chapters', '$name key 2');
-      c.eq(entries[2].value.tag, NvValueTag.bytes.code, '$name chapters stays NV_VAL_BYTES');
-      c.eq(_readNvStr(entries[3].key), 'metadata', '$name key 3');
-      c.eq(entries[3].value.tag, expectedTag.code, '$name metadata arrives with true tag (no double-wrapping)');
-      if (expectedTag != NvValueTag.bytes) {
-        c.that(
-          entries[3].value.tag != NvValueTag.bytes.code,
-          '$name metadata must NOT be wrapped as NV_VAL_BYTES',
-        );
-      }
-      c.eq(NvValueTree.toDynamicValue(entries[3].value), dv, '$name metadata lossless round-trip');
-    });
-  }
-
-  // Empty props passes (nullptr, 0) cleanly.
-  HybridPropsWriter.withEncodedProps<void>(const _EmptyProps(), (entries, count) {
-    c.eq(entries, ffi.nullptr, 'empty props nullptr');
-    c.eq(count, 0, 'empty props count 0');
-  });
-
-  // Overflowing directPropCount throws StateError.
-  c.throwsA<StateError>(
-    () => HybridPropsWriter.withEncodedProps<void>(const _OverflowProps(), (_, __) {}),
-    'HybridPropsBuilder overflow rejected',
-  );
-}
-
-void _testOwnedBytesHelpersAndCursorDecode(Check c) {
-  var freeCount = 0;
-  final freedAddrs = <int>[];
-  final freeCallable = ffi.NativeCallable<HybridFreeBytesNative>.isolateLocal((HybridOwnedBytes buf) {
-    freeCount++;
-    freedAddrs.add(buf.ptr.address);
-  });
-  final freeFn = freeCallable.nativeFunction.asFunction<HybridFreeBytesDart>();
-
-  try {
-    HybridArena.using<void>((arena) {
-      HybridOwnedBytes makeOwned(List<int> bytes) {
-        final slot = arena.allocStruct<HybridOwnedBytes>(ffi.sizeOf<HybridOwnedBytes>());
-        if (bytes.isEmpty) {
-          return slot.ref;
-        }
-        final p = arena.allocBytes(bytes.length, align: 1);
-        p.asTypedList(bytes.length).setAll(0, bytes);
-        slot.ref
-          ..ptr = p
-          ..len = bytes.length
-          ..cap = bytes.length;
-        return slot.ref;
-      }
-
-      // 1. hybridTakeString preserves BOM and frees once.
-      final bomStr = makeOwned(<int>[0xEF, 0xBB, 0xBF, 0x68, 0x69]);
-      c.eq(hybridTakeString(bomStr, freeFn), '\uFEFFhi', 'hybridTakeString BOM');
-      c.eq(freeCount, 1, 'freed after hybridTakeString');
-
-      // Invalid UTF-8 throws BinCodecException(invalidUtf8) AND still frees once.
-      final badUtf8 = makeOwned(<int>[0xC0, 0xAF]);
-      final utf8Err = c.throwsA<BinCodecException>(
-        () => hybridTakeString(badUtf8, freeFn),
-        'hybridTakeString rejects invalid UTF-8',
-      );
-      c.eq(utf8Err?.kind, BinErrorKind.invalidUtf8, 'hybridTakeString invalidUtf8 kind');
-      c.eq(freeCount, 2, 'freed even when hybridTakeString throws');
-
-      // 2. hybridTakeBytes returns zero-copy view over native memory (GC-finalized) and skips freeFn on null empty.
-      final rawBytes = makeOwned(<int>[0xAA, 0xBB, 0xCC]);
-      final taken = hybridTakeBytes(rawBytes, freeFn);
-      c.that(_sameBytes(taken, <int>[0xAA, 0xBB, 0xCC]), 'hybridTakeBytes zero-copy contents');
-      // Mutating backing memory reflects immediately through zero-copy view (no memcpy).
-      rawBytes.ptr[1] = 0x42;
-      c.eq(taken[1], 0x42, 'hybridTakeBytes shares backing native memory');
-      final emptyOwned = makeOwned(const <int>[]);
-      c.eq(hybridTakeBytes(emptyOwned, freeFn).length, 0, 'hybridTakeBytes empty');
-      c.eq(freeCount, 2, 'hybridTakeBytes defers non-empty free to GC (zero copy)');
-
-      // 3. hybridTakeDynamicValue validates & frees once (even on malformed payload).
-      final dv = DynamicValue.fromObject(<String, Object?>{'ok': 1});
-      c.eq(hybridTakeDynamicValue(makeOwned(dv.bytes), freeFn), dv, 'hybridTakeDynamicValue valid');
-      c.eq(freeCount, 3, 'freed after hybridTakeDynamicValue');
-
-      final badDv = makeOwned(<int>[6, 4, 0, 0, 0, 99, 0, 0, 0]);
-      c.throwsA<BinCodecException>(
-        () => hybridTakeDynamicValue(badDv, freeFn),
-        'hybridTakeDynamicValue rejects malformed',
-      );
-      c.eq(freeCount, 4, 'freed after hybridTakeDynamicValue failure');
-
-      // 4. hybridDecodeOwned decodes zero-copy from native memory, enforces requireDone, and frees.
-      final bw = BinWriter();
-      final m = bw.beginMap(2);
-      bw
-        ..writeMapKey('w')
-        ..writeBytes(<int>[1, 2, 3])
-        ..writeMapKey('meta')
-        ..raw(dv.bytes)
-        ..end(m);
-      final ownedStruct = makeOwned(bw.bytes);
-      final decoded = hybridDecodeOwned<(Uint8List, DynamicValue)>(ownedStruct, freeFn, (r) {
-        var w = Uint8List(0);
-        var meta = DynamicValue.nullValue;
-        r.readMapScope<void>((n) {
-          for (var i = 0; i < n; i++) {
-            switch (r.readMapKey()) {
-              case 'w':
-                w = Uint8List.fromList(r.readBytes());
-              case 'meta':
-                meta = DynamicValue.read(r);
-              default:
-                r.skipValue();
-            }
-          }
-        });
-        return (w, meta);
-      });
-      // Mutate original native bytes to prove decoded Uint8List & DynamicValue are detached copies.
-      ownedStruct.ptr.asTypedList(ownedStruct.len).fillRange(0, ownedStruct.len, 0xEE);
-      c.that(_sameBytes(decoded.$1, <int>[1, 2, 3]), 'decoded bytes detached from native memory');
-      c.eq(decoded.$2, dv, 'decoded DynamicValue detached from native memory');
-      c.eq(freeCount, 5, 'freed after hybridDecodeOwned');
-
-      // Trailing bytes trigger BinErrorKind.trailingBytes AND still free once.
-      final trailing = Uint8List(bw.length + 1)
-        ..setRange(0, bw.length, bw.bytes)
-        ..[bw.length] = 0;
-      final trailErr = c.throwsA<BinCodecException>(
-        () => hybridDecodeOwned<void>(makeOwned(trailing), freeFn, (r) => r.skipValue()),
-        'hybridDecodeOwned rejects trailing bytes',
-      );
-      c.eq(trailErr?.kind, BinErrorKind.trailingBytes, 'hybridDecodeOwned trailingBytes kind');
-      c.eq(freeCount, 6, 'freed after hybridDecodeOwned trailingBytes');
-      c.eq(freedAddrs.length, 6, 'freedAddrs count matches freeCount');
-      c.eq(freedAddrs.toSet().length, 6, 'every native buffer freed at most once (zero double-frees)');
-    });
-  } finally {
-    freeCallable.close();
-  }
 }
 
 /// Regression guard: encoding multiple `Option<T>` method arguments (POD + non-POD) in one

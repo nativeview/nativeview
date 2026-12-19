@@ -1,24 +1,8 @@
-// Validation of raw trampoline arguments.
-//
-// Everything a foreign caller passes by value crosses as a plain C-ABI carrier (`u8` for `bool`
-// and `is_some`, `u32` for enums, `NvHybridRaw<Struct>` for structs holding either), so no bit
-// pattern a C caller can produce is undefined behavior on entry. Trampolines turn carriers into
-// Rust values only through these checks.
+// Validation of raw C-ABI carrier values (`u8` bools and fixed-size carrier arrays).
 
 use std::mem::{ManuallyDrop, MaybeUninit};
 
-use crate::{DecodeError, NvBufferSlice};
-
-/// Borrows a `Bytes` or `NvBinValue` trampoline argument, rejecting `(null, len > 0)` and
-/// `len > isize::MAX`.
-///
-/// # Safety
-/// When `arg.len > 0` and `arg.ptr` is non-null, it must point to `arg.len` readable bytes for `'a`.
-#[inline]
-pub unsafe fn buffer_arg<'a>(arg: NvBufferSlice) -> Result<&'a [u8], DecodeError> {
-    // SAFETY: Forwarded caller contract.
-    unsafe { arg.try_as_slice() }.ok_or(DecodeError::Truncated)
-}
+use crate::DecodeError;
 
 /// A C `bool` byte: exactly 0 or 1.
 #[inline]
@@ -27,21 +11,6 @@ pub fn decode_bool(raw: u8) -> Result<bool, DecodeError> {
         0 => Ok(false),
         1 => Ok(true),
         _ => Err(DecodeError::OutOfRange("bool")),
-    }
-}
-
-/// An `NvHybridOpt*` carrier. `value` is decoded only when `is_some` is 1: a `None` may carry
-/// any bits (C++ passes `std::nullopt` zeroed, even for an enum without a 0 variant).
-#[inline]
-pub fn decode_opt<R, T>(
-    is_some: u8,
-    value: R,
-    decode: impl FnOnce(R) -> Result<T, DecodeError>,
-) -> Result<Option<T>, DecodeError> {
-    if decode_bool(is_some)? {
-        decode(value).map(Some)
-    } else {
-        Ok(None)
     }
 }
 

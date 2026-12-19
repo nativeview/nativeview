@@ -331,73 +331,6 @@ fn hybrid_values_validate_and_respect_the_depth_limit() {
 }
 
 #[test]
-fn owned_bytes_and_trampoline_helpers_follow_the_c_contract() {
-    let bytes = NvHybridOwnedBytes::from_vec(vec![1, 2, 3]);
-    // SAFETY: Built by `from_vec` and released exactly once below.
-    unsafe {
-        assert_eq!(bytes.as_slice(), &[1, 2, 3]);
-        assert_eq!(bytes.into_vec(), vec![1, 2, 3]);
-    }
-    for empty in [
-        NvHybridOwnedBytes::from_vec(Vec::new()),
-        NvHybridOwnedBytes::from_vec(Vec::with_capacity(64)),
-        NvHybridOwnedBytes::from_string(String::with_capacity(8)),
-        nv_hybrid_alloc_bytes(0),
-        nv_hybrid_alloc_bytes(usize::MAX),
-        nv_hybrid_alloc_bytes(isize::MAX as usize + 1),
-    ] {
-        assert!(empty.ptr.is_null() && empty.len == 0 && empty.cap == 0);
-        // SAFETY: `EMPTY` is always releasable.
-        unsafe { nv_hybrid_free_bytes(empty) };
-    }
-
-    let zeroed = nv_hybrid_alloc_bytes(5);
-    // SAFETY: Allocated by `nv_hybrid_alloc_bytes`, released once.
-    unsafe {
-        assert_eq!(zeroed.as_slice(), &[0; 5]);
-        nv_hybrid_free_bytes(zeroed);
-    }
-
-    let mut out_err = NvHybridOwnedBytes::EMPTY;
-    let mut out_ok = 0u32;
-    // SAFETY: Valid out-pointers or null.
-    unsafe {
-        assert_eq!(
-            fail(
-                &mut out_err,
-                NvHybridStatus::InvalidArg,
-                "bad 😀".to_owned()
-            ),
-            2
-        );
-        assert_eq!(std::str::from_utf8(out_err.as_slice()), Ok("bad 😀"));
-        nv_hybrid_free_bytes(std::mem::replace(&mut out_err, NvHybridOwnedBytes::EMPTY));
-        store(&mut out_ok, 7);
-        store(std::ptr::null_mut(), 8u32);
-        assert_eq!(succeed(&mut out_err), NvHybridStatus::Ok as i32);
-        assert!(out_err.ptr.is_null());
-        assert_eq!(succeed(std::ptr::null_mut()), 0);
-        let mut out_bytes = NvHybridOwnedBytes::EMPTY;
-        store_bytes(&mut out_bytes, NvHybridOwnedBytes::from_vec(vec![4, 5]));
-        assert_eq!(out_bytes.as_slice(), &[4, 5]);
-        nv_hybrid_free_bytes(out_bytes);
-        store_bytes(std::ptr::null_mut(), NvHybridOwnedBytes::from_vec(vec![6]));
-        assert_eq!(
-            fail(std::ptr::null_mut(), NvHybridStatus::Err, String::new()),
-            1
-        );
-    }
-    assert_eq!(out_ok, 7);
-
-    let encoded = NvHybridOwnedBytes::encode(&sample_record()).expect("encodes");
-    // SAFETY: Built by `encode`, released once.
-    let decoded = unsafe { decode_bin_arg::<Record>(encoded.as_slice()) };
-    assert_eq!(decoded, Ok(sample_record()));
-    // SAFETY: Same buffer, released exactly once.
-    unsafe { nv_hybrid_free_bytes(encoded) };
-}
-
-#[test]
 fn status_list_matches_the_discriminants() {
     for (index, status) in NvHybridStatus::ALL.into_iter().enumerate() {
         assert_eq!(usize::try_from(status as i32), Ok(index));
@@ -412,18 +345,6 @@ fn raw_carriers_validate_before_becoming_rust_values() {
     assert_eq!(decode_bool(2), Err(DecodeError::OutOfRange("bool")));
 
     let mode = |raw: u32| decode_enum(i64::from(raw), "Mode", Mode::try_from_u32);
-    // A `None` may carry an undeclared discriminant (zeroed `std::nullopt`): never decoded.
-    assert_eq!(decode_opt(0, 99u32, mode), Ok(None));
-    assert_eq!(decode_opt(1, 7u32, mode), Ok(Some(Mode::Busy)));
-    assert_eq!(
-        decode_opt(1, 99u32, mode),
-        Err(DecodeError::InvalidEnum("Mode", 99))
-    );
-    assert_eq!(
-        decode_opt(2, 7u32, mode),
-        Err(DecodeError::OutOfRange("bool"))
-    );
-
     assert_eq!(decode_array([0u32, 7], mode), Ok([Mode::Idle, Mode::Busy]));
     // Nested and longer than 32 (no `Default` bound needed).
     let mut grid = [[1u8; 33]; 2];
@@ -458,27 +379,6 @@ fn raw_carriers_validate_before_becoming_rust_values() {
         Err(DecodeError::InvalidEnum("Mode", 3)),
         "the first failing element wins"
     );
-
-    let bytes = [1u8, 2, 3];
-    // SAFETY: `bytes` outlives the borrow; the other slices are rejected before any read.
-    unsafe {
-        assert_eq!(
-            buffer_arg(crate::NvBufferSlice::from_slice(&bytes)),
-            Ok(&bytes[..])
-        );
-        assert_eq!(buffer_arg(crate::NvBufferSlice::EMPTY), Ok(&[][..]));
-        let null = crate::NvBufferSlice {
-            ptr: std::ptr::null(),
-            len: 100,
-        };
-        assert_eq!(buffer_arg(null), Err(DecodeError::Truncated));
-        let huge = crate::NvBufferSlice {
-            ptr: bytes.as_ptr(),
-            len: isize::MAX as usize + 1,
-        };
-        assert_eq!(buffer_arg(huge), Err(DecodeError::Truncated));
-        assert!(null.as_slice().is_empty());
-    }
 }
 
 #[test]

@@ -1,5 +1,5 @@
-/// Native `dart:ffi` hybrid vtable typedefs, chunked bump arena, and owned-bytes helpers shared
-/// by every `nativeview-codegen` generated Dart hybrid client.
+/// Native `dart:ffi` Direct-FFI helpers, chunked bump arena, and isolate scratch slices shared
+/// by every `nativeview-codegen` generated Dart hybrid module.
 ///
 /// Zero external package dependencies (uses libc `calloc` / `free` directly via `dart:ffi`).
 /// Pure-Dart web-safe types live in `package:nativeview_host/nativeview_host.dart`.
@@ -14,62 +14,11 @@ import '../runtime/direct_hybrid.dart';
 import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
 import '../generated/nv_runtime_abi.generated.dart';
-import '../runtime/hybrid.dart';
-import '../codec/key64.dart';
 import 'native_heap.dart';
 import '../runtime/service_transport.dart' show NvCancelToken;
 import '../codec/utf8.dart';
 
 part 'hybrid_direct.dart';
-
-/// Owned heap byte buffer returned across hybrid C-ABI vtables and released via `free_bytes`.
-final class HybridOwnedBytes extends ffi.Struct {
-  external ffi.Pointer<ffi.Uint8> ptr;
-
-  @ffi.Size()
-  external int len;
-
-  @ffi.Size()
-  external int cap;
-}
-
-/// Dart signature matching [NvGetInterfaceNative] (`nv_get_interface`).
-typedef HybridGetInterfaceDart = ffi.Pointer<ffi.Void> Function(int interfaceId);
-
-/// Native signature of a hybrid vtable `create()` function.
-typedef HybridCreateNative = ffi.Pointer<ffi.Void> Function();
-
-/// Dart signature of a hybrid vtable `create()` function.
-typedef HybridCreateDart = ffi.Pointer<ffi.Void> Function();
-
-/// Native signature of a hybrid vtable `destroy(handle)` function.
-typedef HybridDestroyNative = ffi.Void Function(ffi.Pointer<ffi.Void> handle);
-
-/// Dart signature of a hybrid vtable `destroy(handle)` function.
-typedef HybridDestroyDart = void Function(ffi.Pointer<ffi.Void> handle);
-
-/// Native signature of a hybrid vtable `alloc_bytes(len)` function.
-typedef HybridAllocBytesNative = HybridOwnedBytes Function(ffi.Size len);
-
-/// Native signature of a hybrid vtable `free_bytes(buf)` function.
-typedef HybridFreeBytesNative = ffi.Void Function(HybridOwnedBytes buf);
-
-/// Dart signature of a hybrid vtable `free_bytes(buf)` function.
-typedef HybridFreeBytesDart = void Function(HybridOwnedBytes buf);
-
-/// Native signature of a hybrid view vtable `set_props_direct(handle, entries, count)` function.
-typedef HybridSetPropsDirectNative = ffi.Int32 Function(
-  ffi.Pointer<ffi.Void> handle,
-  ffi.Pointer<NvMapEntry> entries,
-  ffi.Uint32 count,
-);
-
-/// Dart signature of a hybrid view vtable `set_props_direct(handle, entries, count)` function.
-typedef HybridSetPropsDirectDart = int Function(
-  ffi.Pointer<ffi.Void> handle,
-  ffi.Pointer<NvMapEntry> entries,
-  int count,
-);
 
 /// Chunked, zero-initialized native bump arena backing synchronous `dart:ffi` hybrid calls.
 ///
@@ -275,105 +224,6 @@ Uint8List checkedNativeBytes(ffi.Pointer<ffi.Uint8> ptr, int len) {
   return ptr.asTypedList(len);
 }
 
-/// Resolves [interfaceId] via `nv_get_interface` from [library], throwing [HybridException] if
-/// the interface is absent.
-ffi.Pointer<ffi.Void> hybridResolveInterface(
-  ffi.DynamicLibrary library,
-  int interfaceId,
-  String name,
-) {
-  final getIface = library.lookupFunction<NvGetInterfaceNative, HybridGetInterfaceDart>('nv_get_interface');
-  final raw = getIface(interfaceId);
-  if (raw == ffi.nullptr) {
-    final hex = interfaceId.toRadixString(16).toUpperCase().padLeft(8, '0');
-    throw HybridException(HybridStatus.err, 'NV hybrid interface $name (0x$hex) not found');
-  }
-  return raw;
-}
-
-/// Verifies a hybrid vtable's ABI version and 64-bit schema hash against generated constants.
-void hybridVerifyVtable({
-  required int expectedAbiVersion,
-  required int actualAbiVersion,
-  required int rawSchemaHash,
-  required Key64 expectedSchemaHash,
-  required String name,
-}) {
-  if (actualAbiVersion != expectedAbiVersion) {
-    throw HybridException(
-      HybridStatus.schemaMismatch,
-      'NV hybrid ABI version mismatch for $name: expected $expectedAbiVersion, got $actualAbiVersion',
-    );
-  }
-  final actualSchema = Key64.fromInt(rawSchemaHash);
-  if (expectedSchemaHash != actualSchema) {
-    throw HybridException(
-      HybridStatus.schemaMismatch,
-      'NV hybrid schema hash mismatch for $name: expected $expectedSchemaHash, got $actualSchema',
-    );
-  }
-}
-
-/// Decodes a peer-owned UTF-8 buffer (preserving leading U+FEFF) and always frees [raw].
-String hybridTakeString(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
-  try {
-    final view = checkedNativeBytes(raw.ptr, raw.len);
-    if (view.isEmpty) {
-      return '';
-    }
-    if (!isValidUtf8(view)) {
-      throw const BinCodecException(BinErrorKind.invalidUtf8, 'peer returned invalid UTF-8');
-    }
-    return decodeUtf8PreserveBom(view);
-  } finally {
-    if (raw.ptr != ffi.nullptr) {
-      freeBytes(raw);
-    }
-  }
-}
-
-final class _HybridOwnedLease {
-  _HybridOwnedLease(this.ptr, this.len, this.cap, this.freeBytes);
-  final ffi.Pointer<ffi.Uint8> ptr;
-  final int len;
-  final int cap;
-  final HybridFreeBytesDart freeBytes;
-}
-
-final Finalizer<_HybridOwnedLease> _hybridOwnedFinalizer = Finalizer<_HybridOwnedLease>((lease) {
-  final raw = ffi.Struct.create<HybridOwnedBytes>()
-    ..ptr = lease.ptr
-    ..len = lease.len
-    ..cap = lease.cap;
-  lease.freeBytes(raw);
-});
-
-/// Wraps a peer-owned byte buffer as zero-copy external typed data backed by [raw.ptr], releasing
-/// [raw] via [freeBytes] immediately for empty/invalid buffers or on GC via [Finalizer] for non-empty
-/// buffers (zero `Uint8List.fromList` memcpy).
-Uint8List hybridTakeBytes(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
-  final Uint8List view;
-  try {
-    view = checkedNativeBytes(raw.ptr, raw.len);
-  } on Object {
-    if (raw.ptr != ffi.nullptr) {
-      freeBytes(raw);
-    }
-    rethrow;
-  }
-  if (view.isEmpty) {
-    if (raw.ptr != ffi.nullptr) {
-      freeBytes(raw);
-    }
-    return Uint8List(0);
-  }
-  _hybridOwnedFinalizer.attach(
-    view,
-    _HybridOwnedLease(raw.ptr, raw.len, raw.cap, freeBytes),
-  );
-  return view;
-}
-
 // Reusable isolate-local scratch block with re-entrancy guard (avoids per-call HybridArena calloc/free).
 ffi.Pointer<ffi.Uint8> _isolateScratchPtr = ffi.nullptr;
 int _isolateScratchCap = 0;
@@ -412,43 +262,5 @@ T withNativeScratchSlice<T>(
     return body(_isolateScratchPtr, len);
   } finally {
     _isolateScratchInUse = false;
-  }
-}
-
-/// Validates and copies a peer-owned `NvBinValue` buffer into a [DynamicValue] and always frees [raw].
-DynamicValue hybridTakeDynamicValue(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
-  try {
-    final view = checkedNativeBytes(raw.ptr, raw.len);
-    return DynamicValue(view);
-  } finally {
-    if (raw.ptr != ffi.nullptr) {
-      freeBytes(raw);
-    }
-  }
-}
-
-/// Decodes a peer-owned `NvBinValue` buffer straight out of native memory (zero whole-buffer
-/// copy), enforces [BinReader.requireDone], and always frees [raw].
-///
-/// **Lifetime contract:** The [BinReader] passed to [decode] borrows [raw]'s native memory, which
-/// is freed by [freeBytes] immediately when [decode] returns or throws. Callers MUST NOT retain
-/// zero-copy views (`reader.readBytes()`, `reader.take()`, `reader.readRawValue()`,
-/// `reader.readStrUtf8()`) past [decode]; copy them into Dart memory (e.g.
-/// `Uint8List.fromList(reader.readBytes())` or `DynamicValue.read(reader)`) before returning.
-T hybridDecodeOwned<T>(
-  HybridOwnedBytes raw,
-  HybridFreeBytesDart freeBytes,
-  T Function(BinReader reader) decode,
-) {
-  try {
-    final view = checkedNativeBytes(raw.ptr, raw.len);
-    final reader = BinReader(view);
-    final result = decode(reader);
-    reader.requireDone();
-    return result;
-  } finally {
-    if (raw.ptr != ffi.nullptr) {
-      freeBytes(raw);
-    }
   }
 }

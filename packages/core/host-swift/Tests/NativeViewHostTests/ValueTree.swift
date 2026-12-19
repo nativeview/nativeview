@@ -250,10 +250,6 @@ final class NvValueTreeTests: XCTestCase {
             XCTAssertEqual($0 as? HybridError, .status(.invalidArg))
         }
         XCTAssertThrowsError(try HybridStatus.check(99)) { XCTAssertEqual($0 as? HybridError, .status(.err)) }
-        XCTAssertNoThrow(try HybridError.checkAbiVersion(expected: 1, actual: 1))
-        XCTAssertThrowsError(try HybridError.checkAbiVersion(expected: 1, actual: 2)) {
-            XCTAssertEqual($0 as? HybridError, .abiVersionMismatch(expected: 1, actual: 2))
-        }
         var w = BinWriter()
         XCTAssertThrowsError(try w.beginArray(count: -1)) { XCTAssertEqual($0 as? BinError, .tooLarge) }
         #if arch(x86_64) || arch(arm64)  // `Int` is 64-bit, so a count past `u32` exists

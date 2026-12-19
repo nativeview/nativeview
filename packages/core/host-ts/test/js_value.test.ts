@@ -15,25 +15,16 @@ import {
   encodeJsValue,
   readIntInRange,
   readJsValue,
-  readResultOk,
-  wasmCallBin,
-  wasmCopyIn,
-  wasmCreateHandle,
-  wasmSetPropsBin,
   writeI64Checked,
   writeIntInRange,
   writeJsValue,
   writeU64Checked,
 } from '../src/index.ts';
-import type { BinErrorKind, BinMark, HybridWasmExports } from '../src/index.ts';
+import type { BinErrorKind, BinMark } from '../src/index.ts';
 import { GOLDEN_BIN_VALUE as GOLDEN } from './golden.ts';
 
 function expectKind(kind: BinErrorKind, fn: () => unknown, what: string): void {
   assert.throws(fn, (e: unknown) => e instanceof BinCodecError && e.kind === kind, what);
-}
-
-function expectHybridStatus(status: HybridStatus, fn: () => unknown, what: string): void {
-  assert.throws(fn, (e: unknown) => e instanceof HybridError && e.status === status, what);
 }
 
 function nestedArray(depth: number, leaf: unknown = null): unknown {
@@ -393,7 +384,7 @@ test('js_value: trailingBytes, nested container slack, container escape, and EOF
   r.requireEnd();
 });
 
-test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and WASM call guards', () => {
+test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, and schema checks', () => {
   const w = new BinWriter();
   writeIntInRange(w, 255, 0, 255);
   writeI64Checked(w, -(2n ** 63n));
@@ -421,283 +412,14 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   assert.throws(() => readIntInRange(new BinReader(encodeJsValue(300)), 0, 255), RangeError);
   assert.throws(() => readIntInRange(new BinReader(encodeJsValue(0)), 0, 2 ** 53), RangeError);
 
-  // readResultOk on Ok, Err, and Err with trailing bytes
-  const okW = new BinWriter();
-  okW.writeBool(true);
-  okW.writeStr('hi');
-  const okR = new BinReader(okW.bytes);
-  readResultOk(okR);
-  assert.equal(okR.readStr(), 'hi');
-  okR.requireEnd();
-
-  const errW = new BinWriter();
-  errW.writeBool(false);
-  errW.writeStr('bad input');
-  expectHybridStatus(HybridStatus.Err, () => readResultOk(new BinReader(errW.bytes)), 'Result Err');
-
-  const errTrailW = new BinWriter();
-  errTrailW.writeBool(false);
-  errTrailW.writeStr('bad input');
-  errTrailW.writeNull();
-  expectKind('trailingBytes', () => readResultOk(new BinReader(errTrailW.bytes)), 'Result Err trailing bytes');
-
-  // Mock WASM linear memory with bump allocator + live-allocation leak tracking + memory.grow()
-  const memory = new WebAssembly.Memory({ initial: 1, maximum: 8 });
-  let bump = 16;
-  const live = new Map<number, number>();
-  const freedPtrs: number[] = [];
-  let allocCount = 0;
-  const wasm: HybridWasmExports = {
-    memory,
-    nv_hybrid_alloc(len: number): number {
-      allocCount += 1;
-      const ptr = bump;
-      bump += (len + 7) & ~7;
-      live.set(ptr, len);
-      return ptr;
-    },
-    nv_hybrid_free(ptr: number, len: number): void {
-      freedPtrs.push(ptr);
-      assert.equal(live.get(ptr), len, `free mismatch at ${ptr}`);
-      live.delete(ptr);
-    },
-  };
-
-  // Schema check + handle creation (including bit-63 signed bigint from WASM i64)
+  // Schema check
   const expected = new Key64(0x1122_3344, 0xfedc_ba98);
-  const signedFromWasm = expected.toSignedBigInt();
-  assert.ok(signedFromWasm < 0n);
-  const handle = wasmCreateHandle('Demo', expected, signedFromWasm, () => 7);
-  assert.equal(handle, 7);
-  expectHybridStatus(
-    HybridStatus.SchemaMismatch,
-    () => wasmCreateHandle('Demo', expected, 0n, () => 7),
-    'schema mismatch',
-  );
-  expectHybridStatus(
-    HybridStatus.NullHandle,
-    () => wasmCreateHandle('Demo', expected, signedFromWasm, () => 0),
-    'null handle',
-  );
-
-  // wasmCallBin across `memory.grow(1)` with zero leaks
-  const resp = wasmCallBin(wasm, 'Demo', handle, Uint8Array.of(1, 2, 3), (_h, reqPtr, reqLen, outLenPtr) => {
-    assert.deepEqual(new Uint8Array(wasm.memory.buffer, reqPtr, reqLen), Uint8Array.of(1, 2, 3));
-    wasm.memory.grow(1);
-    const out = Uint8Array.of(9, 8, 7, 6);
-    const respPtr = wasm.nv_hybrid_alloc(out.length);
-    new Uint8Array(wasm.memory.buffer, respPtr, out.length).set(out);
-    new DataView(wasm.memory.buffer).setUint32(outLenPtr, out.length, true);
-    return respPtr;
-  });
-  assert.deepEqual(resp, Uint8Array.of(9, 8, 7, 6));
-  assert.equal(live.size, 0, 'zero WASM memory leaks after call');
-
-  // wasmCopyIn with source bytes aliasing wasm.memory.buffer while alloc grows linear memory
-  const aliasedOffset = 1024;
-  new Uint8Array(wasm.memory.buffer, aliasedOffset, 4).set(Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd));
-  const aliasedView = new Uint8Array(wasm.memory.buffer, aliasedOffset, 4);
-  const growOnAllocWasm: HybridWasmExports = {
-    memory: wasm.memory,
-    nv_hybrid_alloc(len: number): number {
-      wasm.memory.grow(1); // detaches aliasedView's underlying ArrayBuffer!
-      return wasm.nv_hybrid_alloc(len);
-    },
-    nv_hybrid_free: wasm.nv_hybrid_free,
-  };
-  const copiedPtr = wasmCopyIn(growOnAllocWasm, aliasedView);
-  assert.deepEqual(new Uint8Array(wasm.memory.buffer, copiedPtr, 4), Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd));
-  wasm.nv_hybrid_free(copiedPtr, 4);
-  assert.equal(live.size, 0);
-
-  // wasmSetPropsBin with an aliased wasm.memory.buffer view across memory.grow():
-  // input view detaches (byteLength becomes 0), yet cached length is passed to setPropsFn and free!
-  const aliasedPropsOff = 1040;
-  new Uint8Array(wasm.memory.buffer, aliasedPropsOff, 4).set(Uint8Array.of(0x11, 0x22, 0x33, 0x44));
-  const aliasedPropsView = new Uint8Array(wasm.memory.buffer, aliasedPropsOff, 4);
-  let sawPropsLen = -1;
-  let sawPropsBytes = new Uint8Array(0);
-  wasmSetPropsBin(growOnAllocWasm, 'Demo', handle, aliasedPropsView, (_h, ptr, len) => {
-    assert.equal(aliasedPropsView.byteLength, 0, 'aliased payload must be detached by memory.grow()');
-    sawPropsLen = len;
-    sawPropsBytes = new Uint8Array(wasm.memory.buffer, ptr, len).slice();
-    return HybridStatus.Ok;
-  });
-  assert.equal(sawPropsLen, 4);
-  assert.deepEqual(sawPropsBytes, Uint8Array.of(0x11, 0x22, 0x33, 0x44));
-  assert.equal(live.size, 0, 'wasmSetPropsBin freed aliased payload with cached len 4');
-
-  // wasmCallBin with an aliased wasm.memory.buffer view across memory.grow():
-  // input view detaches (byteLength becomes 0), yet cached length is passed to callFn and free!
-  const aliasedReqOff = 1056;
-  new Uint8Array(wasm.memory.buffer, aliasedReqOff, 4).set(Uint8Array.of(0x55, 0x66, 0x77, 0x88));
-  const aliasedReqView = new Uint8Array(wasm.memory.buffer, aliasedReqOff, 4);
-  let sawReqLen = -1;
-  const aliasedResp = wasmCallBin(
-    growOnAllocWasm,
-    'Demo',
-    handle,
-    aliasedReqView,
-    (_h, reqPtr, reqLen, outLenPtr) => {
-      assert.equal(aliasedReqView.byteLength, 0, 'aliased req must be detached by memory.grow()');
-      sawReqLen = reqLen;
-      assert.deepEqual(
-        new Uint8Array(wasm.memory.buffer, reqPtr, reqLen),
-        Uint8Array.of(0x55, 0x66, 0x77, 0x88),
-      );
-      const out = Uint8Array.of(0xfe, 0xed);
-      const rp = wasm.nv_hybrid_alloc(out.length);
-      new Uint8Array(wasm.memory.buffer, rp, out.length).set(out);
-      new DataView(wasm.memory.buffer).setUint32(outLenPtr, out.length, true);
-      return rp;
-    },
-  );
-  assert.equal(sawReqLen, 4);
-  assert.deepEqual(aliasedResp, Uint8Array.of(0xfe, 0xed));
-  assert.equal(live.size, 0, 'wasmCallBin freed aliased req with cached len 4');
-
-  // wasmCopyIn rejects oversized payload (> u32) BEFORE calling alloc
-  let allocCalled = false;
-  const neverAllocWasm: HybridWasmExports = {
-    memory: wasm.memory,
-    nv_hybrid_alloc: () => {
-      allocCalled = true;
-      return 16;
-    },
-    nv_hybrid_free: () => {},
-  };
-  assert.throws(() => wasmCopyIn(neverAllocWasm, { byteLength: 0x1_0000_0000 } as Uint8Array), RangeError);
-  assert.equal(allocCalled, false);
-
-  // wasmCopyIn OOB pointer from alloc throws HybridError and NEVER passes corrupt ptr to free
-  let badFreeCalls = 0;
-  const oobAllocWasm: HybridWasmExports = {
-    memory: new WebAssembly.Memory({ initial: 1 }),
-    nv_hybrid_alloc: () => 0x0fff_0000,
-    nv_hybrid_free: () => {
-      badFreeCalls += 1;
-    },
-  };
-  expectHybridStatus(HybridStatus.Err, () => wasmCopyIn(oobAllocWasm, Uint8Array.of(1, 2)), 'OOB alloc ptr');
-  assert.equal(badFreeCalls, 0, 'must never pass OOB alloc ptr to free');
-
-  // wasmCopyIn frees valid ptr when .set(src) throws (non-vacuous: alloc runs and ptr is freed)
-  const detached = new Uint8Array(new ArrayBuffer(4));
-  structuredClone(detached.buffer, { transfer: [detached.buffer] });
-  Object.defineProperty(detached, 'byteLength', { value: 4 });
-  const allocsBefore = allocCount;
-  const freesBefore = freedPtrs.length;
-  assert.throws(() => wasmCopyIn(wasm, detached), TypeError);
-  assert.equal(allocCount, allocsBefore + 1, 'must reach nv_hybrid_alloc before .set(src) throws');
-  assert.equal(freedPtrs.length, freesBefore + 1, 'must free allocated ptr when .set(src) throws');
-  assert.equal(live.size, 0, 'wasmCopyIn freed valid ptr after .set() threw');
-
-  // wasmCallBin frees both reqPtr and outLenPtr when callFn throws
+  HybridError.checkSchema(expected, expected);
   assert.throws(
-    () =>
-      wasmCallBin(wasm, 'Demo', handle, Uint8Array.of(1, 2, 3), () => {
-        throw new Error('boom inside wasm');
-      }),
-    (e: unknown) => e instanceof Error && e.message === 'boom inside wasm',
-  );
-  assert.equal(live.size, 0, 'zero WASM memory leaks when callFn throws');
-
-  // wasmCallBin out-of-bounds respPtr throws HybridError, frees reqPtr & outLenPtr, NEVER frees OOB respPtr
-  const corruptRespPtr = 0x0fff_0000;
-  freedPtrs.length = 0;
-  expectHybridStatus(
-    HybridStatus.Err,
-    () =>
-      wasmCallBin(wasm, 'Demo', handle, Uint8Array.of(5), (_h, _rp, _rl, olp) => {
-        new DataView(wasm.memory.buffer).setUint32(olp, 16, true);
-        return corruptRespPtr;
-      }),
-    'OOB respPtr',
-  );
-  assert.equal(live.size, 0, 'reqPtr and outLenPtr freed on OOB respPtr');
-  assert.ok(!freedPtrs.includes(corruptRespPtr), 'corrupt respPtr must never be passed to free');
-
-  // wasmCallBin non-null respPtr with respLen === 0: in-bounds returns empty (no free(ptr,0)); OOB throws
-  freedPtrs.length = 0;
-  const emptyDangling = wasmCallBin(wasm, 'Demo', handle, Uint8Array.of(1), () => 1);
-  assert.equal(emptyDangling.byteLength, 0);
-  assert.ok(!freedPtrs.includes(1), 'zero-length dangling ptr must never be passed to free');
-  expectHybridStatus(
-    HybridStatus.Err,
-    () => wasmCallBin(wasm, 'Demo', handle, Uint8Array.of(1), () => corruptRespPtr),
-    'OOB respPtr with respLen 0',
-  );
-  assert.equal(live.size, 0);
-
-  // wasmCallBin outLenPtr OOM and OOB both free reqPtr and never free invalid outLenPtr
-  let outLenMode: 'oom' | 'oob' = 'oom';
-  let allocStep = 0;
-  let invalidFreeCount = 0;
-  const badOutLenWasm: HybridWasmExports = {
-    memory: wasm.memory,
-    nv_hybrid_alloc(len: number): number {
-      allocStep += 1;
-      if (allocStep % 2 === 1) return wasm.nv_hybrid_alloc(len);
-      return outLenMode === 'oom' ? 0 : 0x0fff_0000;
-    },
-    nv_hybrid_free(ptr: number, len: number): void {
-      if (ptr === 0 || ptr === 0x0fff_0000) {
-        invalidFreeCount += 1;
-        return;
-      }
-      wasm.nv_hybrid_free(ptr, len);
-    },
-  };
-  expectHybridStatus(
-    HybridStatus.Err,
-    () => wasmCallBin(badOutLenWasm, 'Demo', handle, Uint8Array.of(7), () => 0),
-    'outLenPtr OOM',
-  );
-  outLenMode = 'oob';
-  expectHybridStatus(
-    HybridStatus.Err,
-    () => wasmCallBin(badOutLenWasm, 'Demo', handle, Uint8Array.of(7), () => 0),
-    'outLenPtr OOB',
-  );
-  assert.equal(live.size, 0, 'reqPtr freed on outLenPtr OOM and OOB');
-  assert.equal(invalidFreeCount, 0, 'invalid outLenPtr never passed to free');
-
-  // Disposed handle rejected cleanly
-  expectHybridStatus(
-    HybridStatus.NullHandle,
-    () => wasmCallBin(wasm, 'Demo', 0, new Uint8Array(0), () => 0),
-    'disposed call',
-  );
-  expectHybridStatus(
-    HybridStatus.NullHandle,
-    () => wasmSetPropsBin(wasm, 'Demo', 0, new Uint8Array(0), () => 0),
-    'disposed setProps',
+    () => HybridError.checkSchema(expected, new Key64(0, 0)),
+    (e: unknown) => e instanceof HybridError && e.status === HybridStatus.SchemaMismatch,
   );
 
-  // OOM copyIn throws HybridError without corrupting memory[0]
-  const oomWasm: HybridWasmExports = {
-    memory: new WebAssembly.Memory({ initial: 1 }),
-    nv_hybrid_alloc: () => 0,
-    nv_hybrid_free: () => {},
-  };
-  expectHybridStatus(HybridStatus.Err, () => wasmCopyIn(oomWasm, Uint8Array.of(1)), 'OOM copyIn');
-
-  // Non-Ok setProps status throws HybridError and still frees payload
-  expectHybridStatus(
-    HybridStatus.InvalidArg,
-    () => wasmSetPropsBin(wasm, 'Demo', handle, Uint8Array.of(0), () => HybridStatus.InvalidArg),
-    'setProps error status',
-  );
-  // Null response pointer paired with non-zero outLen throws HybridError
-  expectHybridStatus(
-    HybridStatus.Err,
-    () =>
-      wasmCallBin(wasm, 'Demo', handle, Uint8Array.of(0), (_h, _rp, _rl, olp) => {
-        new DataView(wasm.memory.buffer).setUint32(olp, 8, true);
-        return 0;
-      }),
-    'null response pointer with nonzero length',
-  );
   // DynamicValue.read inside a depth-64 container rejects a 65th nested container
   const deepInner = rawNestedArrays(BIN_VALUE_MAX_DEPTH + 1);
   const deepReader = new BinReader(deepInner);
@@ -706,5 +428,4 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
     () => deepReader.readArray(() => DynamicValue.read(deepReader)),
     'DynamicValue.read inherits reader container depth',
   );
-  assert.equal(live.size, 0, 'zero WASM memory leaks');
 });

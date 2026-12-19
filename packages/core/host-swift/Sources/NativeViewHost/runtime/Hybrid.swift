@@ -22,17 +22,8 @@ extension HybridStatus {
     }
 }
 
-/// C `nv_get_interface`: the vtable of `interfaceId`, or null when the peer does not export it.
-public typealias HybridInterfaceResolver = @convention(c) (UInt32) -> UnsafeRawPointer?
-
 public enum HybridError: Error, Equatable, Sendable {
-    case nullInterfaceResolver
-    case interfaceNotFound(UInt32)
-    case abiVersionMismatch(expected: UInt32, actual: UInt32)
     case schemaMismatch(expected: Key64, actual: Key64)
-    case nullHandle
-    /// A vtable entry the client calls is null (its C field name).
-    case nullFunction(String)
     /// A wire enum value with no case in the generated enum (enum name, raw value).
     case invalidEnum(String, UInt32)
     case status(HybridStatus)
@@ -41,11 +32,6 @@ public enum HybridError: Error, Equatable, Sendable {
     /// Throws `.schemaMismatch` unless a peer's schema hash equals the generated one.
     public static func checkSchema(expected: Key64, actual: Key64) throws(HybridError) {
         guard expected == actual else { throw .schemaMismatch(expected: expected, actual: actual) }
-    }
-
-    /// Throws `.abiVersionMismatch` unless a peer's hybrid ABI version equals the generated one.
-    public static func checkAbiVersion(expected: UInt32, actual: UInt32) throws(HybridError) {
-        guard expected == actual else { throw .abiVersionMismatch(expected: expected, actual: actual) }
     }
 }
 

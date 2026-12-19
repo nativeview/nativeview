@@ -413,7 +413,7 @@ fn locate_nv_abi_in_build_root(build_root: &Path) -> (PathBuf, Vec<PathBuf>) {
 type NvAbiRlib = (bool, SystemTime, PathBuf);
 
 fn nv_abi_rlibs_in(dir: &Path) -> Vec<NvAbiRlib> {
-    const NEEDLE: &[u8] = b"nv_hybrid_free_bytes";
+    const NEEDLE: &[u8] = b"NvHybridValue";
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
