@@ -92,16 +92,16 @@ fn emit_cpp_wire_method_case(
         }
         WirePayloadShape::RawStr => {
             writeln!(out, "          if (!req.empty() && !nv_utf8_valid(req.data(), req.size())) return NV_MOD_CODEC;");
-            writeln!(out, "          std::string _p0(req.empty() ? \"\" : reinterpret_cast<const char*>(req.data()), req.size());");
+            writeln!(out, "          const std::string_view _p0(req.empty() ? \"\" : reinterpret_cast<const char*>(req.data()), req.size());");
             decoded_names.push("_p0".to_owned());
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "          std::vector<uint8_t> _p0(req.begin(), req.end());");
+            writeln!(out, "          const std::span<const uint8_t> _p0 = req;");
             decoded_names.push("_p0".to_owned());
         }
         WirePayloadShape::OptRawStr => {
             writeln!(out, "          if (req.empty()) return NV_MOD_CODEC;");
-            writeln!(out, "          std::optional<std::string> _p0;");
+            writeln!(out, "          std::optional<std::string_view> _p0;");
             writeln!(out, "          if (req[0] == 0u) {{ if (req.size() != 1u) return NV_MOD_CODEC; }}");
             writeln!(out, "          else if (req[0] == 1u) {{ if (req.size() > 1u && !nv_utf8_valid(req.data() + 1u, req.size() - 1u)) return NV_MOD_CODEC; _p0.emplace(req.size() > 1u ? reinterpret_cast<const char*>(req.data() + 1u) : \"\", req.size() - 1u); }}");
             writeln!(out, "          else {{ return NV_MOD_CODEC; }}");
@@ -109,9 +109,9 @@ fn emit_cpp_wire_method_case(
         }
         WirePayloadShape::OptRawBytes => {
             writeln!(out, "          if (req.empty()) return NV_MOD_CODEC;");
-            writeln!(out, "          std::optional<std::vector<uint8_t>> _p0;");
+            writeln!(out, "          std::optional<std::span<const uint8_t>> _p0;");
             writeln!(out, "          if (req[0] == 0u) {{ if (req.size() != 1u) return NV_MOD_CODEC; }}");
-            writeln!(out, "          else if (req[0] == 1u) {{ _p0.emplace(req.begin() + 1, req.end()); }}");
+            writeln!(out, "          else if (req[0] == 1u) {{ _p0 = req.subspan(1u); }}");
             writeln!(out, "          else {{ return NV_MOD_CODEC; }}");
             decoded_names.push("_p0".to_owned());
         }
@@ -254,10 +254,17 @@ fn emit_cpp_wire_method_case(
         }
         DirectOkKind::OptStr | DirectOkKind::OptBytes | DirectOkKind::OptWireEncoded(_) => {
             let _ = reply_shape;
-            writeln!(out, "          std::vector<uint8_t> _framed(1u + _ok_sink.bytes().size());");
-            writeln!(out, "          _framed[0] = 1u;");
-            writeln!(out, "          if (!_ok_sink.bytes().empty()) std::memcpy(_framed.data() + 1u, _ok_sink.bytes().data(), _ok_sink.bytes().size());");
-            writeln!(out, "          nv::host::invoke_async_done(on_done, done_ctx, req_id, NV_MOD_OK, _framed);");
+            writeln!(out, "          const auto _ob = _ok_sink.bytes();");
+            writeln!(out, "          if (1u + _ob.size() <= 256u) {{");
+            writeln!(out, "            uint8_t _sbuf[256]; _sbuf[0] = 1u;");
+            writeln!(out, "            if (!_ob.empty()) std::memcpy(_sbuf + 1u, _ob.data(), _ob.size());");
+            writeln!(out, "            nv::host::invoke_async_done(on_done, done_ctx, req_id, NV_MOD_OK, {{_sbuf, 1u + _ob.size()}});");
+            writeln!(out, "          }} else {{");
+            writeln!(out, "            std::vector<uint8_t> _framed(1u + _ob.size());");
+            writeln!(out, "            _framed[0] = 1u;");
+            writeln!(out, "            if (!_ob.empty()) std::memcpy(_framed.data() + 1u, _ob.data(), _ob.size());");
+            writeln!(out, "            nv::host::invoke_async_done(on_done, done_ctx, req_id, NV_MOD_OK, _framed);");
+            writeln!(out, "          }}");
         }
     }
     writeln!(out, "          return NV_MOD_OK;");

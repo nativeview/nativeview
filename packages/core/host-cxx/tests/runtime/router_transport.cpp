@@ -7,12 +7,15 @@
 // - re-entrant host callback invoking a nested service via `RuntimeRouterTransport::invoke_sync`
 // - push events, retained replay, and teardown.
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,6 +23,32 @@
 #include "../check.h"
 #include "nv/host/runtime_session.hpp"
 #include "nv/host/service_transport.hpp"
+
+// Thread-local heap allocation counter (active in non-sanitizer builds while `g_count_allocs`
+// is true) used to assert zero heap allocations on steady-state borrowed sync/event/wire hot paths (§2B #20).
+#if defined(__has_feature)
+#define NV_HAS_SANITIZER (__has_feature(address_sanitizer) || __has_feature(thread_sanitizer))
+#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define NV_HAS_SANITIZER 1
+#else
+#define NV_HAS_SANITIZER 0
+#endif
+
+#if !NV_HAS_SANITIZER
+namespace {
+thread_local bool g_count_allocs = false;
+thread_local uint64_t g_alloc_count = 0u;
+}  // namespace
+
+void* operator new(std::size_t n) {
+  if (g_count_allocs) ++g_alloc_count;
+  void* p = std::malloc(n == 0u ? 1u : n);
+  if (!p) throw std::bad_alloc();
+  return p;
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif
 
 namespace {
 
@@ -228,12 +257,13 @@ int main() {
     canceller.join();
   }
 
-  // 7. owner_tag isolation on bulk teardown.
+  // 7. owner_tag isolation on bulk teardown + post-shutdown guard (§2A #9).
   {
     std::atomic<int32_t> status2{0};
+    nv::host::AsyncCallHandle dangling_cancel;
     {
       auto tx2 = std::make_shared<nv::host::RuntimeRouterTransport>(session, 202u);
-      (void)tx2->invoke_async(
+      dangling_cancel = tx2->invoke_async(
           kSvcTest, kMethodAsync, {},
           [&](nv::host::Expected<std::vector<uint8_t>, nv::host::DirectError> res) {
             status2.store(res.has_value() ? 0 : res.error().code(), std::memory_order_release);
@@ -242,8 +272,180 @@ int main() {
       CHECK(session.cancel_host_request(101u, 0u) == 0u);
       CHECK(status2.load(std::memory_order_acquire) == 0);
       tx2->shutdown();
+      // Post-shutdown invoke must fail fast with NV_MOD_CANCELLED (§2A #9).
+      auto after_sd = tx2->invoke_sync(kSvcTest, kMethodEcho, {});
+      CHECK(!after_sd.has_value() && after_sd.error().code() == NV_MOD_CANCELLED);
     }
+    // Cancel after transport destruction must be a safe no-op (no UAF, §2A #9).
+    dangling_cancel.cancel();
     CHECK(status2.load(std::memory_order_acquire) == NV_MOD_CANCELLED);
+  }
+
+  // 8. Soundness regressions: Expected::value() BadExpectedAccess (§2A #13), ServiceRegistry type
+  //    safety (§2A #10), UTF-8 rejection on OptRawStr (§2A #16), and zero-alloc hot paths (§2B #20).
+  {
+    // §2A #13: Expected::value() throws BadExpectedAccess<DirectError> (derives from std::exception).
+    nv::host::Expected<int, nv::host::DirectError> err_val =
+        nv::host::Unexpected<nv::host::DirectError>(nv::host::DirectError(NV_MOD_NOT_FOUND, "missing"));
+    bool caught_bad_val = false;
+    try {
+      (void)err_val.value();
+    } catch (const nv::host::BadExpectedAccess<nv::host::DirectError>& ex) {
+      caught_bad_val = (ex.error().code() == NV_MOD_NOT_FOUND);
+    }
+    CHECK(caught_bad_val);
+
+    nv::host::Expected<void, nv::host::DirectError> err_void =
+        nv::host::Unexpected<nv::host::DirectError>(nv::host::DirectError(NV_MOD_CODEC, "bad"));
+    bool caught_bad_void = false;
+    try {
+      err_void.value();
+    } catch (const nv::host::BadExpectedAccess<nv::host::DirectError>& ex) {
+      caught_bad_void = (ex.error().code() == NV_MOD_CODEC);
+    }
+    CHECK(caught_bad_void);
+
+    // §2A #10: ServiceRegistry type mismatch returns nullptr instead of unsafe cast.
+    struct TypeA { int x = 7; };
+    struct TypeB { double y = 3.14; };
+    nv::host::ServiceRegistry::register_provider<TypeA>(0x5299u, std::make_shared<TypeA>());
+    CHECK(nv::host::ServiceRegistry::provider<TypeA>(0x5299u) != nullptr);
+    CHECK(nv::host::ServiceRegistry::provider<TypeB>(0x5299u) == nullptr);
+    nv::host::ServiceRegistry::unregister_provider(0x5299u);
+
+    // §2A #16: encode_opt_raw_str_into rejects invalid UTF-8 and allocates 0 bytes on stack <= 255 B.
+    nv::host::WireWriter bad_w;
+    const std::string bad_utf8("\xFF\xFE", 2u);
+    CHECK(!nv::host::encode_opt_raw_str_into(std::string_view(bad_utf8), bad_w));
+
+    // §2B #20: Zero heap allocations on WireWriter (<= 256 B), invoke_sync_borrowed (128 B), and
+    // non-retained push event dispatch (COW listener snapshot).
+    std::array<uint8_t, 128> req128{};
+    for (size_t i = 0u; i < req128.size(); ++i) req128[i] = static_cast<uint8_t>('a' + (i % 26u));
+    size_t borrowed_bytes = 0u;
+    auto sub_ev = tx1->subscribe_events(
+        kSvcTest, [&](uint32_t /*ev_id*/, uint32_t /*flags*/, std::span<const uint8_t> sp) {
+          borrowed_bytes += sp.size();
+        });
+    // Warm up once before measuring allocations.
+    (void)tx1->invoke_sync_borrowed(
+        kSvcTest, kMethodEcho, req128,
+        +[](void* c, std::span<const uint8_t> sp) -> nv::host::Expected<void, nv::host::DirectError> {
+          *static_cast<size_t*>(c) += sp.size();
+          return {};
+        },
+        &borrowed_bytes);
+    (void)session.push_host_event(kSvcTest, 1u, req128);
+
+#if !NV_HAS_SANITIZER
+    g_alloc_count = 0u;
+    g_count_allocs = true;
+#endif
+    for (int i = 0; i < 100; ++i) {
+      nv::host::WireWriter ww;
+      ww.put_u32(static_cast<uint32_t>(i));
+      ww.put_str("zero-alloc-wire");
+      auto st = tx1->invoke_sync_borrowed(
+          kSvcTest, kMethodEcho, req128,
+          +[](void* c, std::span<const uint8_t> sp) -> nv::host::Expected<void, nv::host::DirectError> {
+            *static_cast<size_t*>(c) += sp.size();
+            return {};
+          },
+          &borrowed_bytes);
+      CHECK(st.has_value());
+      (void)session.push_host_event(kSvcTest, 1u, req128);
+    }
+#if !NV_HAS_SANITIZER
+    g_count_allocs = false;
+    CHECK(g_alloc_count == 0u);
+#endif
+    CHECK(borrowed_bytes == 101u * 256u);
+    sub_ev.reset();
+  }
+
+  // 9. Concurrent 2-thread subscribe retained replay (§2A #5 regression: 0 lost, 0 duplicate).
+  {
+    std::atomic<int> hits_a{0};
+    std::atomic<int> hits_b{0};
+    const std::string ev_msg = "retained-concurrent";
+    const std::span<const uint8_t> ev_sp(
+        reinterpret_cast<const uint8_t*>(ev_msg.data()), ev_msg.size());
+    nv::host::EventSubscription sub_a;
+    nv::host::EventSubscription sub_b;
+    std::thread t1([&]() {
+      sub_a = tx1->subscribe_events(kSvcTest, [&](uint32_t eid, uint32_t, std::span<const uint8_t>) {
+        if (eid == 77u) hits_a.fetch_add(1, std::memory_order_relaxed);
+      });
+    });
+    std::thread t2([&]() {
+      sub_b = tx1->subscribe_events(kSvcTest, [&](uint32_t eid, uint32_t, std::span<const uint8_t>) {
+        if (eid == 77u) hits_b.fetch_add(1, std::memory_order_relaxed);
+      });
+    });
+    t1.join();
+    t2.join();
+    (void)session.push_host_event(kSvcTest, 77u, ev_sp);
+    CHECK(hits_a.load() == 1);
+    CHECK(hits_b.load() == 1);
+    sub_a.reset();
+    sub_b.reset();
+  }
+
+  // 10. Optional benchmark printout when NV_BENCH=1 is set.
+  if (std::getenv("NV_BENCH") != nullptr) {
+    std::array<uint8_t, 128> req128{};
+    for (size_t i = 0u; i < req128.size(); ++i) req128[i] = static_cast<uint8_t>('a' + (i % 26u));
+    size_t acc = 0u;
+    for (int i = 0; i < 1000; ++i) {
+      (void)tx1->invoke_sync_borrowed(
+          kSvcTest, kMethodEcho, req128,
+          +[](void* c, std::span<const uint8_t> sp) -> nv::host::Expected<void, nv::host::DirectError> {
+            *static_cast<size_t*>(c) += sp.size();
+            return {};
+          },
+          &acc);
+    }
+    constexpr int kSyncN = 20000;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < kSyncN; ++i) {
+      (void)tx1->invoke_sync_borrowed(
+          kSvcTest, kMethodEcho, req128,
+          +[](void* c, std::span<const uint8_t> sp) -> nv::host::Expected<void, nv::host::DirectError> {
+            *static_cast<size_t*>(c) += sp.size();
+            return {};
+          },
+          &acc);
+    }
+    const auto dt_sync = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+
+    constexpr int kAsyncN = 2000;
+    int async_done = 0;
+    const auto t1 = std::chrono::steady_clock::now();
+    for (int i = 0; i < kAsyncN; ++i) {
+      (void)tx1->invoke_async_borrowed(
+          kSvcTest, kMethodAsync, req128,
+          [&](int32_t st, std::span<const uint8_t> sp, std::string_view) {
+            if (st == NV_HOST_OK) { acc += sp.size(); ++async_done; }
+          });
+      const uint64_t rid = host.last_pending_id.load(std::memory_order_acquire);
+      (void)session.complete_host_request(rid, NV_HOST_OK, req128);
+    }
+    const auto dt_async = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t1).count();
+
+    constexpr int kEvN = 2000;
+    int ev_done = 0;
+    auto bsub = tx1->subscribe_events(kSvcTest, [&](uint32_t, uint32_t, std::span<const uint8_t> sp) {
+      acc += sp.size();
+      ++ev_done;
+    });
+    const auto t2 = std::chrono::steady_clock::now();
+    for (int i = 0; i < kEvN; ++i) {
+      (void)session.push_host_event(kSvcTest, 1u, req128);
+    }
+    const auto dt_ev = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t2).count();
+    bsub.reset();
+    std::printf("CXX_BENCH: sync_128b=%.1f ns/op | async_complete_1k=%.1f ns/op | event_1k=%.1f ns/op (acc=%zu async=%d ev=%d)\n",
+                dt_sync / kSyncN, dt_async / kAsyncN, dt_ev / kEvN, acc, async_done, ev_done);
   }
 
   tx1->shutdown();

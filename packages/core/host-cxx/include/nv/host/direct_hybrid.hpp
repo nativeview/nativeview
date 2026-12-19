@@ -213,10 +213,17 @@ class BytesSinkCollector {
       return;
     }
     if (len > 0u) {
-      try {
-        self->buf_.assign(ptr, ptr + len);
-      } catch (...) {
-        self->violated_ = true;
+      if (len <= kInlineCap) {
+        std::memcpy(self->inline_, ptr, len);
+        self->inline_len_ = len;
+        self->used_heap_ = false;
+      } else {
+        try {
+          self->buf_.assign(ptr, ptr + len);
+          self->used_heap_ = true;
+        } catch (...) {
+          self->violated_ = true;
+        }
       }
     }
     self->in_flight_ = false;
@@ -224,20 +231,38 @@ class BytesSinkCollector {
 
   [[nodiscard]] bool violated() const noexcept { return violated_; }
   [[nodiscard]] bool called() const noexcept { return called_; }
-  [[nodiscard]] std::span<const uint8_t> bytes() const noexcept { return buf_; }
+  [[nodiscard]] std::span<const uint8_t> bytes() const noexcept {
+    return used_heap_ ? std::span<const uint8_t>(buf_)
+                      : std::span<const uint8_t>(inline_, inline_len_);
+  }
 
-  [[nodiscard]] std::vector<uint8_t> take_bytes() noexcept { return std::move(buf_); }
+  [[nodiscard]] std::vector<uint8_t> take_bytes() {
+    if (used_heap_) {
+      used_heap_ = false;
+      return std::move(buf_);
+    }
+    std::vector<uint8_t> out(inline_, inline_ + inline_len_);
+    inline_len_ = 0u;
+    return out;
+  }
 
   [[nodiscard]] std::string take_string() {
-    if (!buf_.empty() && !nv_utf8_valid(buf_.data(), buf_.size())) {
+    const auto sp = bytes();
+    if (!sp.empty() && !nv_utf8_valid(sp.data(), sp.size())) {
       throw DirectError(NV_MOD_CODEC, "direct FFI sink returned invalid UTF-8");
     }
-    std::string out(reinterpret_cast<const char*>(buf_.data()), buf_.size());
+    std::string out(reinterpret_cast<const char*>(sp.data()), sp.size());
     buf_.clear();
+    inline_len_ = 0u;
+    used_heap_ = false;
     return out;
   }
 
  private:
+  static constexpr size_t kInlineCap = 256u;
+  uint8_t inline_[kInlineCap]{};
+  size_t inline_len_ = 0u;
+  bool used_heap_ = false;
   std::vector<uint8_t> buf_;
   bool called_ = false;
   bool in_flight_ = false;
@@ -336,10 +361,17 @@ class WireOptionAsyncRegistry final {
       return;
     }
     try {
-      std::vector<uint8_t> framed(1u + len);
-      framed[0] = 1u;
-      if (len > 0u) std::memcpy(framed.data() + 1u, ptr, len);
-      invoke_async_done(entry.on_done, entry.done_ctx, request_id, NV_MOD_OK, framed);
+      if (1u + len <= 256u) {
+        uint8_t stack[256];
+        stack[0] = 1u;
+        if (len > 0u) std::memcpy(stack + 1u, ptr, len);
+        invoke_async_done(entry.on_done, entry.done_ctx, request_id, NV_MOD_OK, {stack, 1u + len});
+      } else {
+        std::vector<uint8_t> framed(1u + len);
+        framed[0] = 1u;
+        if (len > 0u) std::memcpy(framed.data() + 1u, ptr, len);
+        invoke_async_done(entry.on_done, entry.done_ctx, request_id, NV_MOD_OK, framed);
+      }
     } catch (...) {
       invoke_async_done(entry.on_done, entry.done_ctx, request_id, NV_MOD_INTERNAL_ERROR, {});
     }

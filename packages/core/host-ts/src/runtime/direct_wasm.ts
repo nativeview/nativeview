@@ -19,7 +19,7 @@
  */
 import type { HybridWasmExports } from './hybrid.ts';
 import { UTF8_DECODER } from '../codec/utf8.ts';
-import { WireReader, WireWriter } from '../codec/wire.ts';
+import { EMPTY_BYTES, WireReader, WireWriter } from '../codec/wire.ts';
 import { DirectError, ModStatus } from './direct_hybrid.ts';
 import { NvEventChannel, type NvRawHostEvent } from './service_transport.ts';
 
@@ -127,7 +127,7 @@ export class DirectWasmHost {
     if (!retained && (!listeners || listeners.size === 0)) {
       return ModStatus.Ok;
     }
-    const payload = len === 0 ? new Uint8Array(0) : view.slice(ptr, ptr + len);
+    const payload = len === 0 ? EMPTY_BYTES : view.slice(ptr, ptr + len);
     const ev: NvRawHostEvent = { serviceId, eventId, flags, payload };
     if (retained) {
       let byEvent = this.retainedEvents.get(serviceId);

@@ -322,7 +322,7 @@ pub(crate) fn emit_ts_unified_client(
         }
         writeln!(out, "      if (this._transport) {{");
         writeln!(out, "        const _w = new _nv.WireWriter(); _w.putU64(_id);");
-        writeln!(out, "        this._transport.invokeSync({client}.SERVICE_ID, {pascal}Methods.{close_camel}, _w.toBytes());");
+        writeln!(out, "        this._transport.invokeSync({client}.SERVICE_ID, {pascal}Methods.{close_camel}, _w.asView());");
         writeln!(out, "      }}");
         writeln!(out, "    }});");
         writeln!(out, "  }}");
@@ -463,7 +463,7 @@ fn emit_ts_client_method(
     );
     if consumed_param.is_some() {
         writeln!(out, "    const _w = new _nv.WireWriter(); _w.putU64(_nvTakenId);");
-        writeln!(out, "    const _req = _w.toBytes();");
+        writeln!(out, "    const _req = _w.asView();");
     } else {
         emit_ts_req_encode(out, imports, "    ", cm, spec);
     }
@@ -492,7 +492,7 @@ fn emit_ts_req_encode(
 ) {
     match &cm.req_wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{ind}const _req = new Uint8Array(0);");
+            writeln!(out, "{ind}const _req = _nv.EMPTY_BYTES;");
         }
         WirePayloadShape::RawStr => {
             let pn = ts_param_ident(&cm.spec.params[0].name);
@@ -518,7 +518,7 @@ fn emit_ts_req_encode(
                 let pn = ts_param_ident(&p.name);
                 emit_ts_wire_write(out, ind, "_w", &pn, &p.ty, spec);
             }
-            writeln!(out, "{ind}const _req = _w.toBytes();");
+            writeln!(out, "{ind}const _req = _w.asView();");
         }
     }
 }

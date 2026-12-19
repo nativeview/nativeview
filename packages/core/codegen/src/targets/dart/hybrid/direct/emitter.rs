@@ -545,45 +545,29 @@ fn emit_dart_direct_sync_method(
     } else {
         if let Some(pod) = ret.sync_out_pod() {
             let native_ty = dart_direct_c_scalar_native(pod, spec);
-            writeln!(
-                out,
-                "{indent}final _nvOutPtr = _nvArena.allocBytes(ffi.sizeOf<{native_ty}>()).cast<{native_ty}>();"
-            );
+            writeln!(out, "{indent}final _nvOutPtr = _nvArena.allocBytes(ffi.sizeOf<{native_ty}>()).cast<{native_ty}>();");
             args.push("_nvOutPtr".to_owned());
         }
         let has_sinks = ret.uses_sync_ok_sink() || ret.uses_sync_err_sink();
         let borrow_ok_sink = ret.uses_sync_ok_sink()
-            && matches!(
-                ret.ok,
-                DirectOkKind::Str
-                    | DirectOkKind::OptStr
-                    | DirectOkKind::WireEncoded(_)
-                    | DirectOkKind::OptWireEncoded(_)
-            );
+            && matches!(ret.ok, DirectOkKind::Str | DirectOkKind::OptStr | DirectOkKind::WireEncoded(_) | DirectOkKind::OptWireEncoded(_));
         if ret.uses_sync_ok_sink() {
             if borrow_ok_sink {
-                writeln!(out, "{indent}Object? _nvOkDecodeErr;");
-                writeln!(out, "{indent}StackTrace? _nvOkDecodeSt;");
+                writeln!(out, "{indent}Object? _nvOkDecodeErr; StackTrace? _nvOkDecodeSt;");
                 match &ret.ok {
                     DirectOkKind::Str | DirectOkKind::OptStr => {
                         writeln!(out, "{indent}String? _nvOkVal;");
                         writeln!(out, "{indent}final _nvOkSink = DirectBytesSink((_nvView) {{");
-                        writeln!(out, "{indent}  try {{");
-                        writeln!(out, "{indent}    if (_nvView.isEmpty) {{ _nvOkVal = ''; }} else {{");
-                        writeln!(out, "{indent}      if (!isValidUtf8(_nvView)) throw const DirectException(-11, 'peer returned invalid UTF-8');");
-                        writeln!(out, "{indent}      _nvOkVal = decodeUtf8PreserveBom(_nvView);");
-                        writeln!(out, "{indent}    }}");
-                        writeln!(out, "{indent}  }} on Object catch (e, st) {{ _nvOkDecodeErr = e; _nvOkDecodeSt = st; }}");
+                        writeln!(out, "{indent}  try {{ _nvOkVal = _nvView.isEmpty ? '' : (isValidUtf8(_nvView) ? decodeUtf8PreserveBom(_nvView) : throw const DirectException(-11, 'peer returned invalid UTF-8')); }}");
+                        writeln!(out, "{indent}  on Object catch (e, st) {{ _nvOkDecodeErr = e; _nvOkDecodeSt = st; }}");
                         writeln!(out, "{indent}}});");
                     }
                     DirectOkKind::WireEncoded(ty) | DirectOkKind::OptWireEncoded(ty) => {
                         writeln!(out, "{indent}late final {} _nvOkVal;", dart_type(ty));
                         writeln!(out, "{indent}final _nvOkSink = DirectBytesSink((_nvView) {{");
-                        writeln!(out, "{indent}  try {{");
-                        writeln!(out, "{indent}    final _nvR = WireReader(_nvView, borrowed: true);");
+                        writeln!(out, "{indent}  try {{ final _nvR = WireReader(_nvView, borrowed: true);");
                         emit_dart_wire_read(out, &format!("{indent}    "), "_nvR", "_nvOkVal", ty, spec);
-                        writeln!(out, "{indent}    _nvR.requireEnd();");
-                        writeln!(out, "{indent}  }} on Object catch (e, st) {{ _nvOkDecodeErr = e; _nvOkDecodeSt = st; }}");
+                        writeln!(out, "{indent}    _nvR.requireEnd(); }} on Object catch (e, st) {{ _nvOkDecodeErr = e; _nvOkDecodeSt = st; }}");
                         writeln!(out, "{indent}}});");
                     }
                     _ => unreachable!(),
@@ -591,20 +575,13 @@ fn emit_dart_direct_sync_method(
             } else {
                 writeln!(out, "{indent}final _nvOkSink = DirectBytesSink();");
             }
-            args.push("_nvOkSink.nativeFunction".to_owned());
-            args.push("_nvOkSink.context".to_owned());
+            args.extend(["_nvOkSink.nativeFunction".to_owned(), "_nvOkSink.context".to_owned()]);
         }
         if ret.uses_sync_err_sink() {
             writeln!(out, "{indent}final _nvErrSink = DirectBytesSink();");
-            args.push("_nvErrSink.nativeFunction".to_owned());
-            args.push("_nvErrSink.context".to_owned());
+            args.extend(["_nvErrSink.nativeFunction".to_owned(), "_nvErrSink.context".to_owned()]);
         }
-        let inner_indent = if has_sinks {
-            writeln!(out, "{indent}try {{");
-            format!("{indent}  ")
-        } else {
-            indent.to_owned()
-        };
+        let inner_indent = if has_sinks { writeln!(out, "{indent}try {{"); format!("{indent}  ") } else { indent.to_owned() };
         writeln!(out, "{inner_indent}final _nvSt = _nvFn{idx}({});", args.join(", "));
         if ret.uses_sync_ok_sink() {
             writeln!(out, "{inner_indent}if (_nvOkSink.violated) throw DirectException(ModStatus.codec.code, 'direct FFI sink protocol violation');");
@@ -620,8 +597,7 @@ fn emit_dart_direct_sync_method(
             if ret.uses_sync_ok_sink() {
                 writeln!(out, "{inner_indent}  if (_nvOkSink.called) throw DirectException(ModStatus.codec.code, 'OkNone with sink call');");
             }
-            writeln!(out, "{inner_indent}  return null;");
-            writeln!(out, "{inner_indent}}}");
+            writeln!(out, "{inner_indent}  return null;\n{inner_indent}}}");
         }
         writeln!(out, "{inner_indent}if (_nvSt != ModStatus.ok.code) throw DirectException(ModStatus.codec.code, 'unexpected direct FFI status ($_nvSt)');");
         if ret.uses_sync_ok_sink() {
@@ -633,35 +609,21 @@ fn emit_dart_direct_sync_method(
         match &ret.ok {
             DirectOkKind::Void => {}
             DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
-                let read = dart_read_ptr_expr("_nvOutPtr", ty);
-                writeln!(out, "{inner_indent}final _raw = {read};");
+                writeln!(out, "{inner_indent}final _raw = {};", dart_read_ptr_expr("_nvOutPtr", ty));
                 emit_dart_scalar_return(out, &inner_indent, "_raw", ty);
             }
-            DirectOkKind::Str | DirectOkKind::OptStr => {
-                writeln!(out, "{inner_indent}return _nvOkVal!;");
-            }
-            DirectOkKind::Bytes | DirectOkKind::OptBytes => {
-                writeln!(out, "{inner_indent}return _nvOkSink.bytes;");
-            }
-            DirectOkKind::WireEncoded(_) | DirectOkKind::OptWireEncoded(_) => {
-                writeln!(out, "{inner_indent}return _nvOkVal;");
-            }
+            DirectOkKind::Str | DirectOkKind::OptStr => writeln!(out, "{inner_indent}return _nvOkVal!;"),
+            DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "{inner_indent}return _nvOkSink.bytes;"),
+            DirectOkKind::WireEncoded(_) | DirectOkKind::OptWireEncoded(_) => writeln!(out, "{inner_indent}return _nvOkVal;"),
         }
         if has_sinks {
             writeln!(out, "{indent}}} finally {{");
-            if ret.uses_sync_ok_sink() {
-                writeln!(out, "{indent}  _nvOkSink.close();");
-            }
-            if ret.uses_sync_err_sink() {
-                writeln!(out, "{indent}  _nvErrSink.close();");
-            }
+            if ret.uses_sync_ok_sink() { writeln!(out, "{indent}  _nvOkSink.close();"); }
+            if ret.uses_sync_err_sink() { writeln!(out, "{indent}  _nvErrSink.close();"); }
             writeln!(out, "{indent}}}");
         }
     }
 
-    if needs_arena {
-        writeln!(out, "    }});");
-    }
-    writeln!(out, "  }}");
-    writeln!(out);
+    if needs_arena { writeln!(out, "    }});"); }
+    writeln!(out, "  }}\n");
 }

@@ -46,44 +46,81 @@ inline uint64_t canonical_f64_bits(double v) noexcept {
   return std::bit_cast<uint64_t>(v);
 }
 
-/// Reusable positional little-endian binary writer (`nativeview-codec` parity).
+/// Reusable positional little-endian binary writer (`nativeview-codec` parity) with a 256-byte
+/// inline stack buffer (zero heap allocations for typical wire payloads <= 256 B).
 class WireWriter {
  public:
-  WireWriter() = default;
-  explicit WireWriter(size_t reserve_bytes) { buf_.reserve(reserve_bytes); }
+  static constexpr size_t kInlineCap = 256u;
+
+  WireWriter() noexcept = default;
+  explicit WireWriter(size_t reserve_bytes) { reserve(reserve_bytes); }
 
   void clear() noexcept {
+    inline_len_ = 0u;
+    spilled_ = false;
     buf_.clear();
     err_ = WireError::None;
   }
 
   [[nodiscard]] bool ok() const noexcept { return err_ == WireError::None; }
   [[nodiscard]] WireError error() const noexcept { return err_; }
-  [[nodiscard]] size_t size() const noexcept { return buf_.size(); }
-  void reserve(size_t cap) { buf_.reserve(cap); }
-  [[nodiscard]] std::span<const uint8_t> bytes() const noexcept { return buf_; }
-  [[nodiscard]] std::vector<uint8_t> take_bytes() { return std::move(buf_); }
+  [[nodiscard]] size_t size() const noexcept { return spilled_ ? buf_.size() : inline_len_; }
+
+  void reserve(size_t cap) {
+    if (cap > kInlineCap) {
+      spill(cap);
+    }
+  }
+
+  [[nodiscard]] std::span<const uint8_t> bytes() const noexcept {
+    return spilled_ ? std::span<const uint8_t>(buf_)
+                    : std::span<const uint8_t>(inline_, inline_len_);
+  }
+
+  [[nodiscard]] std::vector<uint8_t> take_bytes() {
+    if (spilled_) {
+      spilled_ = false;
+      inline_len_ = 0u;
+      return std::move(buf_);
+    }
+    std::vector<uint8_t> out(inline_, inline_ + inline_len_);
+    inline_len_ = 0u;
+    return out;
+  }
 
   bool patch_u32(size_t offset, uint32_t v) noexcept {
     if (!ok()) return false;
-    if (offset > buf_.size() || buf_.size() - offset < 4u) {
+    const size_t sz = size();
+    if (offset > sz || sz - offset < 4u) {
       err_ = WireError::LenOverflow;
       return false;
     }
-    buf_[offset] = static_cast<uint8_t>(v & 0xFFu);
-    buf_[offset + 1u] = static_cast<uint8_t>((v >> 8u) & 0xFFu);
-    buf_[offset + 2u] = static_cast<uint8_t>((v >> 16u) & 0xFFu);
-    buf_[offset + 3u] = static_cast<uint8_t>((v >> 24u) & 0xFFu);
+    uint8_t* dst = (spilled_ ? buf_.data() : inline_) + offset;
+    dst[0] = static_cast<uint8_t>(v & 0xFFu);
+    dst[1] = static_cast<uint8_t>((v >> 8u) & 0xFFu);
+    dst[2] = static_cast<uint8_t>((v >> 16u) & 0xFFu);
+    dst[3] = static_cast<uint8_t>((v >> 24u) & 0xFFu);
     return true;
   }
 
   void put_raw(std::span<const uint8_t> data) {
     if (!ok() || data.empty()) return;
+    if (!spilled_ && data.size() <= kInlineCap - inline_len_) {
+      std::memcpy(inline_ + inline_len_, data.data(), data.size());
+      inline_len_ += data.size();
+      return;
+    }
+    if (!spilled_) spill(inline_len_ + data.size());
     buf_.insert(buf_.end(), data.begin(), data.end());
   }
 
   void put_u8(uint8_t v) {
     if (!ok()) return;
+    if (!spilled_ && inline_len_ < kInlineCap) {
+      inline_[inline_len_++] = v;
+      return;
+    }
+    if (!spilled_) spill(inline_len_ + 1u);
     buf_.push_back(v);
   }
 
@@ -91,16 +128,22 @@ class WireWriter {
 
   void put_u16(uint16_t v) {
     if (!ok()) return;
-    buf_.push_back(static_cast<uint8_t>(v & 0xFFu));
-    buf_.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    const uint8_t b[2] = {
+        static_cast<uint8_t>(v & 0xFFu),
+        static_cast<uint8_t>((v >> 8u) & 0xFFu),
+    };
+    put_raw(b);
   }
 
   void put_u32(uint32_t v) {
     if (!ok()) return;
-    buf_.push_back(static_cast<uint8_t>(v & 0xFFu));
-    buf_.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-    buf_.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
-    buf_.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+    const uint8_t b[4] = {
+        static_cast<uint8_t>(v & 0xFFu),
+        static_cast<uint8_t>((v >> 8u) & 0xFFu),
+        static_cast<uint8_t>((v >> 16u) & 0xFFu),
+        static_cast<uint8_t>((v >> 24u) & 0xFFu),
+    };
+    put_raw(b);
   }
 
   void put_i32(int32_t v) { put_u32(static_cast<uint32_t>(v)); }
@@ -149,6 +192,19 @@ class WireWriter {
   }
 
  private:
+  void spill(size_t cap) {
+    if (spilled_) {
+      if (cap > buf_.capacity()) buf_.reserve(cap);
+      return;
+    }
+    buf_.reserve(cap > kInlineCap * 2u ? cap : kInlineCap * 2u);
+    buf_.assign(inline_, inline_ + inline_len_);
+    spilled_ = true;
+  }
+
+  uint8_t inline_[kInlineCap]{};
+  size_t inline_len_ = 0u;
+  bool spilled_ = false;
   std::vector<uint8_t> buf_;
   WireError err_ = WireError::None;
 };
@@ -310,6 +366,32 @@ class WireReader {
   const auto tail = bytes.subspan(1u);
   out.emplace(tail.begin(), tail.end());
   return true;
+}
+
+/// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`) into `w` (stack-first <= 255 B),
+/// returning `false` on invalid UTF-8.
+[[nodiscard]] inline bool encode_opt_raw_str_into(
+    const std::optional<std::string_view>& value, WireWriter& w) {
+  if (!value.has_value()) {
+    w.put_u8(0u);
+    return w.ok();
+  }
+  const auto* p = reinterpret_cast<const uint8_t*>(value->data());
+  if (!value->empty() && !nv_utf8_valid(p, value->size())) return false;
+  w.put_u8(1u);
+  if (!value->empty()) w.put_raw({p, value->size()});
+  return w.ok();
+}
+
+/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`) into `w` (stack-first <= 255 B).
+inline void encode_opt_raw_bytes_into(
+    const std::optional<std::span<const uint8_t>>& value, WireWriter& w) {
+  if (!value.has_value()) {
+    w.put_u8(0u);
+    return;
+  }
+  w.put_u8(1u);
+  if (!value->empty()) w.put_raw(*value);
 }
 
 /// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`).

@@ -2,15 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DirectError,
+  DirectWasmHost,
   Key64,
   ModStatus,
   RuntimeRouterTransport,
+  WasmOut,
   WireCodecError,
   decodeOptRawBytes,
   decodeOptRawStr,
   decodeRawStr,
   encodeOptRawBytes,
   encodeOptRawStr,
+  okSink,
+  type HybridWasmExports,
   type NvRouterCompleteFn,
   type NvRouterEventFn,
   type NvRuntimeRouterBridge,
@@ -317,4 +321,108 @@ test('RuntimeRouterTransport verifySchema caches OK and throws SchemaMismatch wi
       err.message.includes('0x2'),
   );
   tx.dispose();
+});
+
+test('DirectWasmHost over real WebAssembly.Instance: zero-copy scratch encodeInto, sink decode, and event emit', async () => {
+  const encU = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n >>> 0;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+  const str = (s: string): number[] => [...encU(s.length), ...Array.from(s, (c) => c.charCodeAt(0))];
+  const sec = (id: number, body: number[]): number[] => [id, ...encU(body.length), ...body];
+  const I32 = 0x7f;
+  const FUNC = 0x60;
+
+  const typeSec = sec(1, [
+    5,
+    FUNC, 3, I32, I32, I32, 0,
+    FUNC, 5, I32, I32, I32, I32, I32, 1, I32,
+    FUNC, 1, I32, 1, I32,
+    FUNC, 2, I32, I32, 0,
+    FUNC, 3, I32, I32, I32, 1, I32,
+  ]);
+  const importSec = sec(2, [
+    2,
+    ...str('nv_direct'), ...str('nv_wasm_bytes_sink'), 0x00, 0,
+    ...str('nv_direct'), ...str('nv_wasm_direct_event_emit'), 0x00, 1,
+  ]);
+  const funcSec = sec(3, [4, 2, 3, 4, 1]);
+  const memSec = sec(5, [1, 0x00, 2]);
+  const globalSec = sec(6, [1, I32, 0x01, 0x41, ...encU(1024), 0x0b]);
+  const exportSec = sec(7, [
+    5,
+    ...str('memory'), 0x02, 0,
+    ...str('nv_hybrid_alloc'), 0x00, 2,
+    ...str('nv_hybrid_free'), 0x00, 3,
+    ...str('echo_to_sink'), 0x00, 4,
+    ...str('emit_event'), 0x00, 5,
+  ]);
+  const bodyAlloc = [
+    1, 1, I32,
+    0x23, 0, 0x22, 1, 0x20, 0, 0x41, 7, 0x6a, 0x41, 0x78, 0x71, 0x6a, 0x24, 0, 0x20, 1, 0x0b,
+  ];
+  const bodyFree = [0, 0x0b];
+  const bodyEcho = [0, 0x20, 2, 0x20, 0, 0x20, 1, 0x10, 0, 0x41, 0, 0x0b];
+  const bodyEmit = [0, 0x20, 0, 0x20, 1, 0x20, 2, 0x20, 3, 0x20, 4, 0x10, 1, 0x0b];
+  const fnBody = (b: number[]): number[] => [...encU(b.length), ...b];
+  const codeSec = sec(10, [4, ...fnBody(bodyAlloc), ...fnBody(bodyFree), ...fnBody(bodyEcho), ...fnBody(bodyEmit)]);
+  const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...importSec, ...funcSec, ...memSec, ...globalSec, ...exportSec, ...codeSec]);
+
+  const host = new DirectWasmHost();
+  const { instance } = await WebAssembly.instantiate(wasmBytes, host.imports());
+  interface EchoWasm extends HybridWasmExports {
+    echo_to_sink(ptr: number, len: number, cbId: number): number;
+    emit_event(svc: number, ev: number, flags: number, ptr: number, len: number): number;
+  }
+  const wasm = instance.exports as unknown as EchoWasm;
+  host.attach(wasm);
+
+  const mark = host.mark();
+  const frame = host.enter(WasmOut.Str, null);
+  try {
+    const ptr = host.str('hello-real-wasm-🚀');
+    const rc = wasm.echo_to_sink(ptr, host.len, okSink(frame));
+    assert.equal(rc, 0);
+    host.checkFrame(frame);
+    assert.equal(host.okCalled(frame), true);
+    assert.equal(host.ok(frame), 'hello-real-wasm-🚀');
+  } finally {
+    host.leave(frame);
+    host.release(mark);
+  }
+  assert.equal(host.liveCount, 0);
+
+  const mark2 = host.mark();
+  try {
+    const p = host.claim(4);
+    const view = host.bytesView().subarray(p, p + 4);
+    view.set([10, 20, 30, 40]);
+    const passedPtr = host.bytes(view);
+    assert.equal(passedPtr, p, 'in-memory subarray must be passed by pointer with zero copy');
+    assert.equal(host.len, 4);
+  } finally {
+    host.release(mark2);
+  }
+
+  const ac = new AbortController();
+  const evIter = host.events(SVC_TEST, ac.signal)[Symbol.asyncIterator]();
+  const mark3 = host.mark();
+  try {
+    const ptr = host.str('wasm-live-event');
+    assert.equal(wasm.emit_event(SVC_TEST, 42, 1 /* RETAINED */, ptr, host.len), 0);
+  } finally {
+    host.release(mark3);
+  }
+  const nextEv = await evIter.next();
+  assert.equal(nextEv.done, false);
+  assert.equal(nextEv.value.eventId, 42);
+  assert.equal(decodeRawStr(nextEv.value.payload), 'wasm-live-event');
+  ac.abort();
 });
