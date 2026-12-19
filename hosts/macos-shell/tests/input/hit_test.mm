@@ -7,8 +7,10 @@
 // - a child overflowing an `overflow: visible` parent stays hittable, the parent's own box still
 //   hits the parent, and the same child under `overflow: hidden` is clipped from hit-testing.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #import <nv/apple/component_host.h>
+#import <nv/apple/offscreen_capture.h>
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/host/bound_table.hpp>
@@ -273,8 +275,12 @@ void test_live_kitchen_sink_hit_outset() {
   CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:1u error:&err]);
   CHECK([view applyPropsDictionary:@{@"section" : @"overlays"}]);
   NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
-  auto pump = [](NSTimeInterval s) {
-    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]];
+  auto pump = [&](NSTimeInterval s) {
+    const int steps = std::max(1, static_cast<int>(s / 0.02));
+    for (int i = 0; i < steps; ++i) {
+      [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s / steps]];
+      [host renderFrame];
+    }
   };
   auto node_by_test_id = [&](std::string_view tid) -> uint32_t {
     __block uint32_t out = 0u;
@@ -388,6 +394,135 @@ void test_live_kitchen_sink_hit_outset() {
   [window close];
 }
 
+void test_live_kitchen_sink_3d_card_flip() {
+  const char *dylib = std::getenv("NV_TEST_KITCHEN_SINK_DYLIB");
+  if (dylib == nullptr || *dylib == '\0') return;
+  const NSRect frame = NSMakeRect(0, 0, 1100, 2600);
+  RCTNvMacComponentView *view = [[RCTNvMacComponentView alloc] initWithFrame:frame];
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  window.contentView = view;
+  [window orderFrontRegardless];
+  NSError *err = nil;
+  CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:2u error:&err]);
+  CHECK([view applyPropsDictionary:@{@"section" : @"motion"}]);
+  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
+  auto pump = [&](NSTimeInterval s) {
+    const int steps = std::max(1, static_cast<int>(s / 0.02));
+    for (int i = 0; i < steps; ++i) {
+      [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s / steps]];
+      [host renderFrame];
+    }
+  };
+  auto node_by_test_id = [&](std::string_view tid) -> uint32_t {
+    __block uint32_t out = 0u;
+    [host withSceneReader:^(const nv::host::SceneReader &scene) {
+      nv::host::BoundTable dbg;
+      dbg.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+      for (uint32_t i = 1u; i < scene.node_capacity(); ++i) {
+        if (!scene.is_live(i)) continue;
+        const nv::host::RowRef r = dbg.at(i);
+        if (r.present() && r.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) == tid) {
+          out = nv::host::make_node_id(i, scene.row(i)->generation);
+          return;
+        }
+      }
+    }];
+    return out;
+  };
+  auto text_by_test_id = [&](std::string_view tid) -> std::string {
+    __block std::string out;
+    [host withSceneReader:^(const nv::host::SceneReader &scene) {
+      nv::host::BoundTable dbg, txt;
+      dbg.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+      txt.bind(scene, NV_TABLE_TEXT_DESC);
+      for (uint32_t i = 1u; i < scene.node_capacity(); ++i) {
+        if (!scene.is_live(i)) continue;
+        const nv::host::RowRef dr = dbg.at(i);
+        if (!dr.present() || dr.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) != tid) continue;
+        const nv::host::RowRef tr = txt.at(i);
+        if (tr.present()) out = std::string(tr.str(NV_TABLE_TEXT_TEXT, scene));
+        return;
+      }
+    }];
+    return out;
+  };
+  auto click_node = [&](uint32_t nid) {
+    NSView *nv = [view nativeViewForNodeId:nid];
+    CHECK(nv != nil);
+    if (nv == nil) return;
+    const NSRect r = [nv convertRect:nv.bounds toView:view];
+    click(window, view, NSMakePoint(NSMidX(r), NSMidY(r)));
+    pump(0.1);
+  };
+
+  for (int i = 0; i < 60 && node_by_test_id("ks-3d-flip-stage") == 0u; ++i) pump(0.05);
+  const uint32_t card_section = node_by_test_id("ks-3d-transforms-card");
+  const uint32_t stage_id = node_by_test_id("ks-3d-flip-stage");
+  const uint32_t front_face = node_by_test_id("ks-3d-front-face");
+  const uint32_t back_face = node_by_test_id("ks-3d-back-face");
+  const uint32_t front_btn = node_by_test_id("ks-3d-front-action");
+  const uint32_t back_btn = node_by_test_id("ks-3d-back-action");
+  const uint32_t btn_45 = node_by_test_id("ks-3d-angle-45");
+  const uint32_t btn_180 = node_by_test_id("ks-3d-angle-180");
+  CHECK(stage_id != 0u && front_face != 0u && back_face != 0u && front_btn != 0u && back_btn != 0u);
+  if (stage_id == 0u || front_btn == 0u || back_btn == 0u) {
+    [window close];
+    return;
+  }
+
+  NSView *stage_v = [view nativeViewForNodeId:stage_id];
+  NSView *front_v = [view nativeViewForNodeId:front_face];
+  NSView *back_v = [view nativeViewForNodeId:back_face];
+  CHECK(stage_v.layer != nil && std::abs(stage_v.layer.sublayerTransform.m34 + (1.0 / 900.0)) < 1e-4);
+  CHECK(front_v.layer != nil && !front_v.layer.doubleSided);
+  CHECK(back_v.layer != nil && !back_v.layer.doubleSided);
+
+  const char *shots_dir = std::getenv("NV_SHOTS_DIR");
+  auto dump_card = [&](const char *name) {
+    if (shots_dir == nullptr || *shots_dir == '\0' || card_section == 0u) return;
+    NSView *cv = [view nativeViewForNodeId:card_section];
+    if (cv == nil) return;
+    std::string err_str;
+    const std::string path = std::string(shots_dir) + "/" + name + ".png";
+    CHECK(nv::apple::capture_view_to_png(cv, static_cast<int>(cv.bounds.size.width),
+                                         static_cast<int>(cv.bounds.size.height), 1.0f, path, &err_str));
+  };
+
+  // 0deg: clicking Front Action increments Front clicks.
+  click_node(front_btn);
+  CHECK(text_by_test_id("ks-3d-hit-readout").find("Front clicks: 1") != std::string::npos);
+  dump_card("appkit_0deg");
+
+  // 45deg: mid-flip foreshortened render via CARenderer (wait past 420ms transition).
+  click_node(btn_45);
+  pump(0.65);
+  dump_card("appkit_45deg");
+
+  // 180deg: Front face backface-culled so clicking at Back Action coordinates reaches Back Action!
+  click_node(btn_180);
+  pump(0.65);
+  dump_card("appkit_180deg");
+
+  NSView *back_btn_v = [view nativeViewForNodeId:back_btn];
+  CHECK(back_btn_v != nil);
+  if (back_btn_v != nil) {
+    const NSRect br = [back_btn_v convertRect:back_btn_v.bounds toView:view];
+    click(window, view, NSMakePoint(NSMidX(br), NSMidY(br)));
+    pump(0.15);
+  }
+  const std::string readout = text_by_test_id("ks-3d-hit-readout");
+  CHECK(readout.find("Front clicks: 1") != std::string::npos &&
+        readout.find("Back clicks: 1") != std::string::npos);
+  if (readout.find("Back clicks: 1") == std::string::npos) {
+    std::fprintf(stderr, "macos_hit_test_test: unexpected 3D readout: %s\n", readout.c_str());
+  }
+  [window close];
+}
+
 }  // namespace
 
 int main() {
@@ -396,6 +531,7 @@ int main() {
     test_contents_wrapper_and_overflow_hit_testing();
     test_hit_outset_priority_and_clipping();
     test_live_kitchen_sink_hit_outset();
+    test_live_kitchen_sink_3d_card_flip();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "macos_hit_test_test: %d failure(s)\n", g_failures);
