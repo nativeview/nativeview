@@ -56,7 +56,8 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewWebViewApple"
+            path: "apple/Sources/NativeViewWebViewApple",
+            swiftSettings: [.define("NV_MODULE_AUTOREGISTER")]
         ),
         .target(
             name: "NativeViewWebViewSwiftUI",

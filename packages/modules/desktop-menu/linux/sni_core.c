@@ -622,3 +622,5 @@ int32_t nv_dm_linux_sni_get_tray_anchor_rect(
 }
 
 #endif /* NV_DESKTOP_MENU_LINUX_HAS_GIO */
+
+void nv_desktop_menu_linux_autoregister_anchor(void) {}

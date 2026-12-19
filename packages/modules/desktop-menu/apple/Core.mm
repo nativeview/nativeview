@@ -1,4 +1,5 @@
 #include <nv/desktop_menu/apple/host.hpp>
+#include <nv/host/service_registry.hpp>
 
 #include "nv/desktop_menu/apple/core.h"
 
@@ -367,4 +368,41 @@ void AppleDesktopMenuHost::flip_screen_rect(double origin_x, double origin_y, do
                                 out_w, out_h);
 }
 
+namespace {
+struct DesktopMenuAppleDefaultState {
+  std::mutex mu;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+  std::shared_ptr<AppleDesktopMenuHost> host;
+};
+DesktopMenuAppleDefaultState& default_dm_state() {
+  static auto* s = new DesktopMenuAppleDefaultState();
+  return *s;
+}
+struct DesktopMenuAppleAutoRegister {
+  DesktopMenuAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::DesktopMenuProvider>(
+        nv::hybrid::DesktopMenuClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::DesktopMenuProvider> {
+          auto& st = default_dm_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (!st.host) st.host = std::make_shared<AppleDesktopMenuHost>(st.hub->direct_event_sink());
+          return st.host;
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::DesktopMenuClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_dm_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (st.host) st.host->set_event_sink(st.hub->direct_event_sink());
+          return st.hub;
+        });
+  }
+};
+const DesktopMenuAppleAutoRegister g_desktop_menu_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::desktop_menu
+
+extern "C" void nv_desktop_menu_apple_autoregister_anchor() noexcept {}

@@ -1,6 +1,9 @@
 #import <nv/webview/apple/host.h>
 
+#include <nv/host/service_registry.hpp>
+
 #include <memory>
+#include <mutex>
 #include <utility>
 
 static_assert(static_cast<int32_t>(NV_WEBVIEW_APPLE_OK) == static_cast<int32_t>(NV_MOD_OK), "status mismatch");
@@ -313,4 +316,46 @@ void AppleWebViewHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   }
 }
 
+namespace {
+struct WebViewAppleDefaultState {
+  std::mutex mu;
+  std::shared_ptr<AppleWebViewHost> host;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+};
+WebViewAppleDefaultState& default_webview_state() {
+  static auto* s = new WebViewAppleDefaultState();
+  return *s;
+}
+std::shared_ptr<AppleWebViewHost> shared_default_webview_host() {
+  auto& st = default_webview_state();
+  std::lock_guard<std::mutex> lock(st.mu);
+  if (!st.host) {
+    st.host = std::make_shared<AppleWebViewHost>();
+    if (st.hub) st.host->setEventSink(st.hub->direct_event_sink());
+  }
+  return st.host;
+}
+struct WebViewAppleAutoRegister {
+  WebViewAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::WebViewProvider>(
+        nv::hybrid::WebViewClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::WebViewProvider> {
+          return shared_default_webview_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::WebViewClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_webview_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (st.host) st.host->setEventSink(st.hub->direct_event_sink());
+          return st.hub;
+        });
+  }
+};
+const WebViewAppleAutoRegister g_webview_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::webview::apple
+
+extern "C" void nv_webview_apple_autoregister_anchor() noexcept {}

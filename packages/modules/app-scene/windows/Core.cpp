@@ -1,4 +1,5 @@
 #include <nv/app_scene/windows/host.hpp>
+#include <nv/host/service_registry.hpp>
 
 #include <nv/app_scene/windows/shell_core.h>
 
@@ -178,4 +179,40 @@ void WinAppSceneHost::dispatch_ui_sync(std::function<void()> fn) {
   if (ctx.err) std::rethrow_exception(ctx.err);
 }
 
+namespace {
+struct AppSceneWinDefaultState {
+  std::mutex mu;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+  std::shared_ptr<WinAppSceneHost> host;
+};
+AppSceneWinDefaultState& default_win_state() {
+  static auto* s = new AppSceneWinDefaultState();
+  return *s;
+}
+struct AppSceneWinAutoRegister {
+  AppSceneWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::AppSceneProvider>(
+        nv::hybrid::AppSceneClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::AppSceneProvider> {
+          auto& st = default_win_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (!st.host) st.host = std::make_shared<WinAppSceneHost>(st.hub->direct_event_sink());
+          return st.host;
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::AppSceneClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_win_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          return st.hub;
+        });
+  }
+};
+const AppSceneWinAutoRegister g_app_scene_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::app_scene
+
+extern "C" void nv_app_scene_win_autoregister_anchor() noexcept {}

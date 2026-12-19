@@ -4,6 +4,10 @@
   "description": "NativeView MediaPicker browser provider and typed client backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./web.ts",
+    "./index.ts"
+  ],
   "main": "./index.ts",
   "types": "./index.ts",
   "dependencies": {

@@ -1,4 +1,5 @@
 #include <nv/app_scene/gtk/host.hpp>
+#include <nv/host/service_registry.hpp>
 
 #include <nv/os_modules/ui_dispatch_gtk.hpp>
 
@@ -311,4 +312,40 @@ void GtkAppSceneHost::dispatch_ui_sync(std::function<void()> fn) {
   });
 }
 
+namespace {
+struct AppSceneGtkDefaultState {
+  std::mutex mu;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+  std::shared_ptr<GtkAppSceneHost> host;
+};
+AppSceneGtkDefaultState& default_gtk_state() {
+  static auto* s = new AppSceneGtkDefaultState();
+  return *s;
+}
+struct AppSceneGtkAutoRegister {
+  AppSceneGtkAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::AppSceneProvider>(
+        nv::hybrid::AppSceneClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::AppSceneProvider> {
+          auto& st = default_gtk_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (!st.host) st.host = std::make_shared<GtkAppSceneHost>(st.hub->direct_event_sink());
+          return st.host;
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::AppSceneClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_gtk_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          return st.hub;
+        });
+  }
+};
+const AppSceneGtkAutoRegister g_app_scene_gtk_autoregister{};
+}  // namespace
+
 }  // namespace nv::app_scene
+
+extern "C" void nv_app_scene_gtk_autoregister_anchor() noexcept {}

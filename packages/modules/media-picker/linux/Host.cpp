@@ -1,4 +1,5 @@
 #include <nv/media_picker/linux/host.hpp>
+#include <nv/host/service_registry.hpp>
 
 #include <thread>
 
@@ -78,4 +79,24 @@ void LinuxMediaPickerHost::closeEmbedded(NvSurfaceToken /*surface*/, uint32_t /*
   throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "embedded media picker is unsupported on this platform");
 }
 
+namespace {
+struct MediaPickerLinuxAutoRegister {
+  MediaPickerLinuxAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::MediaPickerProvider>(
+        nv::hybrid::MediaPickerClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::MediaPickerProvider> {
+          return std::make_shared<LinuxMediaPickerHost>();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::MediaPickerClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          return std::make_shared<nv::host::LocalEventHub>();
+        });
+  }
+};
+const MediaPickerLinuxAutoRegister g_media_picker_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::media_picker_linux
+
+extern "C" void nv_media_picker_linux_autoregister_anchor() noexcept {}

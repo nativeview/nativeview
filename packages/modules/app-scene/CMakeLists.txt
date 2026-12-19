@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(nativeview_app_scene LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
@@ -8,6 +11,7 @@ if(IOS OR TVOS OR VISIONOS)
     apple/Sources/NativeViewAppSceneUiKitCore/core.m
     apple/Sources/NativeViewAppSceneUiKitCore/present.m
     apple/UiKit.mm
+    apple/UiKitAutoRegister.mm
   )
   set(_nv_app_scene_apple_inc apple/Sources/NativeViewAppSceneUiKitCore/include)
 else()
@@ -16,12 +20,14 @@ else()
     apple/Sources/NativeViewAppSceneAppleCore/flyout.m
     apple/Core.mm
     apple/Ops.mm
+    apple/AutoRegister.mm
   )
   set(_nv_app_scene_apple_inc apple/Sources/NativeViewAppSceneAppleCore/include)
 endif()
 
 nv_define_os_module(
   NAME app_scene
+  AUTOREGISTER
   APPLE_SOURCES          ${_nv_app_scene_apple_sources}
   APPLE_PRIVATE_INCLUDES ${_nv_app_scene_apple_inc}
   APPLE_FRAMEWORKS_MACOS AppKit QuartzCore

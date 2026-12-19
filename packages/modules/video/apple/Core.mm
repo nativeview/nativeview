@@ -1,4 +1,5 @@
 #import <nv/video/apple/host.h>
+#include <nv/host/service_registry.hpp>
 #include "nv/video/apple/core.h"
 
 static_assert(static_cast<int32_t>(NV_VIDEO_APPLE_OK) == static_cast<int32_t>(NV_MOD_OK),
@@ -304,4 +305,46 @@ void AppleVideoHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
   }
 }
 
+namespace {
+struct VideoAppleDefaultState {
+  std::mutex mu;
+  std::shared_ptr<AppleVideoHost> host;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+};
+VideoAppleDefaultState& default_video_state() {
+  static auto* s = new VideoAppleDefaultState();
+  return *s;
+}
+std::shared_ptr<AppleVideoHost> shared_default_video_host() {
+  auto& st = default_video_state();
+  std::lock_guard<std::mutex> lock(st.mu);
+  if (!st.host) {
+    st.host = std::make_shared<AppleVideoHost>();
+    if (st.hub) st.host->setEventSink(st.hub->direct_event_sink());
+  }
+  return st.host;
+}
+struct VideoAppleAutoRegister {
+  VideoAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::VideoProvider>(
+        nv::hybrid::VideoClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::VideoProvider> {
+          return shared_default_video_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::VideoClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_video_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (st.host) st.host->setEventSink(st.hub->direct_event_sink());
+          return st.hub;
+        });
+  }
+};
+const VideoAppleAutoRegister g_video_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::video::apple
+
+extern "C" void nv_video_apple_autoregister_anchor() noexcept {}

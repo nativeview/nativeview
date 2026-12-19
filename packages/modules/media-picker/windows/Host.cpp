@@ -1,4 +1,5 @@
 #include <nv/media_picker/windows/host.hpp>
+#include <nv/host/service_registry.hpp>
 
 #include <thread>
 
@@ -78,4 +79,24 @@ void WinMediaPickerHost::closeEmbedded(NvSurfaceToken /*surface*/, uint32_t /*pi
   throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "embedded media picker is unsupported on this platform");
 }
 
+namespace {
+struct MediaPickerWinAutoRegister {
+  MediaPickerWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::MediaPickerProvider>(
+        nv::hybrid::MediaPickerClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::MediaPickerProvider> {
+          return std::make_shared<WinMediaPickerHost>();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::MediaPickerClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          return std::make_shared<nv::host::LocalEventHub>();
+        });
+  }
+};
+const MediaPickerWinAutoRegister g_media_picker_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::media_picker_win
+
+extern "C" void nv_media_picker_win_autoregister_anchor() noexcept {}

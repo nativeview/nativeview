@@ -170,3 +170,5 @@ int32_t nv_as_linux_set_app_badge(
   return NV_AS_LINUX_UNSUPPORTED;
 #endif
 }
+
+void nv_app_scene_linux_autoregister_anchor(void) {}

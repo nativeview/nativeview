@@ -1,4 +1,5 @@
 #include <nv/desktop_menu/qt/host.hpp>
+#include <nv/host/service_registry.hpp>
 #include "Model.hpp"
 
 #include <algorithm>
@@ -557,4 +558,41 @@ size_t QtDesktopMenuHost::active_popup_count() const {
   return impl_->active_popups.size();
 }
 
+namespace {
+struct DesktopMenuQtDefaultState {
+  std::mutex mu;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+  std::shared_ptr<QtDesktopMenuHost> host;
+};
+DesktopMenuQtDefaultState& default_qt_state() {
+  static auto* s = new DesktopMenuQtDefaultState();
+  return *s;
+}
+struct DesktopMenuQtAutoRegister {
+  DesktopMenuQtAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::DesktopMenuProvider>(
+        nv::hybrid::DesktopMenuClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::DesktopMenuProvider> {
+          auto& st = default_qt_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (!st.host) st.host = std::make_shared<QtDesktopMenuHost>(st.hub->direct_event_sink());
+          return st.host;
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::DesktopMenuClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_qt_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (st.host) st.host->set_event_sink(st.hub->direct_event_sink());
+          return st.hub;
+        });
+  }
+};
+const DesktopMenuQtAutoRegister g_desktop_menu_qt_autoregister{};
+}  // namespace
+
 }  // namespace nv::desktop_menu
+
+extern "C" void nv_desktop_menu_qt_autoregister_anchor() noexcept {}

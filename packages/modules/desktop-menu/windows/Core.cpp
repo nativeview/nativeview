@@ -1,4 +1,5 @@
 #include <nv/desktop_menu/windows/host.hpp>
+#include <nv/host/service_registry.hpp>
 
 #include "core.h"
 
@@ -383,4 +384,41 @@ std::string WinDesktopMenuHost::tray_tooltip(uint32_t tray_id) const {
   return out;
 }
 
+namespace {
+struct DesktopMenuWinDefaultState {
+  std::mutex mu;
+  std::shared_ptr<nv::host::LocalEventHub> hub;
+  std::shared_ptr<WinDesktopMenuHost> host;
+};
+DesktopMenuWinDefaultState& default_win_state() {
+  static auto* s = new DesktopMenuWinDefaultState();
+  return *s;
+}
+struct DesktopMenuWinAutoRegister {
+  DesktopMenuWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::DesktopMenuProvider>(
+        nv::hybrid::DesktopMenuClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::DesktopMenuProvider> {
+          auto& st = default_win_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (!st.host) st.host = std::make_shared<WinDesktopMenuHost>(st.hub->direct_event_sink());
+          return st.host;
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::DesktopMenuClient::kServiceId,
+        []() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto& st = default_win_state();
+          std::lock_guard<std::mutex> lock(st.mu);
+          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
+          if (st.host) st.host->set_event_sink(st.hub->direct_event_sink());
+          return st.hub;
+        });
+  }
+};
+const DesktopMenuWinAutoRegister g_desktop_menu_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::desktop_menu
+
+extern "C" void nv_desktop_menu_win_autoregister_anchor() noexcept {}
