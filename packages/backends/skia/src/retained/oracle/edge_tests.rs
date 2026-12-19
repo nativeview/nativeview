@@ -528,3 +528,95 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
     );
     assert_ne!(h_pos, h_dark, "compute_inherit_hash must distinguish light vs dark color scheme");
 }
+
+#[test]
+fn transform_3d_card_flip_perspective_backface_culling_and_oracle_parity() {
+    use nativeview_tables::tables::{BackfaceVisibility, Position, TransformStyle};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 200.0, height: 160.0, scale_factor: 1.0 });
+
+    let (card, front, back) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(200.0)).height(Length::points(160.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::rgb(255, 255, 255));
+
+        let stage = tx.create();
+        tx.edit::<Layout>(stage).position(Position::Absolute).inset_left(Length::points(40.0)).inset_top(Length::points(30.0))
+            .width(Length::points(120.0)).height(Length::points(100.0));
+        tx.edit::<Transform>(stage).perspective(400.0);
+
+        let card = tx.create();
+        tx.edit::<Layout>(card).width(Length::points(120.0)).height(Length::points(100.0));
+        tx.edit::<Transform>(card).transform_style(TransformStyle::Preserve3d);
+
+        let front = tx.create();
+        tx.edit::<Layout>(front).position(Position::Absolute).inset_left(Length::points(0.0)).inset_top(Length::points(0.0))
+            .width(Length::points(120.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(front).background(Rgba::rgb(220, 30, 30));
+        tx.edit::<Transform>(front).backface_visibility(BackfaceVisibility::Hidden);
+
+        let back = tx.create();
+        tx.edit::<Layout>(back).position(Position::Absolute).inset_left(Length::points(0.0)).inset_top(Length::points(0.0))
+            .width(Length::points(120.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(back).background(Rgba::rgb(30, 80, 220));
+        tx.edit::<Transform>(back).rotate_y(180.0).backface_visibility(BackfaceVisibility::Hidden);
+
+        tx.set_children(card, &[front, back]);
+        tx.set_children(stage, &[card]);
+        tx.set_children(NodeId::ROOT, &[stage]);
+        tx.commit_into(&mut changes);
+        (card, front, back)
+    };
+    let _ = (front, back);
+    backend.commit(&store, &changes).expect("init 3d");
+
+    let count_colors = |b: &SkiaBackend| -> (usize, usize, usize, usize) {
+        let mut buf = crate::PixelBuffer::new(200, 160);
+        b.rasterize(&mut buf, ColorRgba::WHITE);
+        let px = buf.pixels();
+        let (mut red, mut blue, mut left_h, mut right_h) = (0usize, 0usize, 0usize, 0usize);
+        for y in 0..160usize {
+            for x in 0..200usize {
+                let c = px[y * 200 + x];
+                let (r, g, bl) = (((c >> 16) & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, (c & 0xFF) as u8);
+                let is_red = r > 180 && g < 80 && bl < 80;
+                let is_blue = bl > 180 && r < 80 && g < 120;
+                if is_red { red += 1; }
+                if is_blue { blue += 1; }
+                if x == 65 && (is_red || is_blue) { left_h += 1; }
+                if x == 135 && (is_red || is_blue) { right_h += 1; }
+            }
+        }
+        (red, blue, left_h, right_h)
+    };
+
+    for (angle, expect_front, check_foreshorten) in [
+        (0.0f32, true, false),
+        (45.0, true, true),
+        (135.0, false, false),
+        (180.0, false, false),
+    ] {
+        let mut tx = store.tx();
+        tx.edit::<Transform>(card).rotate_y(angle);
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("flip angle");
+        assert_scene_matches_fresh_display_list(&mut backend, &store, 200, 160, &format!("flip {angle}deg"));
+        let (red, blue, left_h, right_h) = count_colors(&backend);
+        if expect_front {
+            assert!(red > 2000 && blue == 0, "angle={angle}: expected front red only, got red={red} blue={blue}");
+        } else {
+            assert!(blue > 2000 && red == 0, "angle={angle}: expected back blue only, got red={red} blue={blue}");
+        }
+        if check_foreshorten {
+            // At rotate_y(+45deg) with perspective(400), the left edge (x < center) projects into +z
+            // (closer to viewer -> taller) while the right edge recedes into -z (shorter).
+            assert!(
+                left_h > right_h + 10,
+                "angle={angle}: perspective foreshortening must make left column taller than right (left={left_h}, right={right_h})"
+            );
+        }
+    }
+}

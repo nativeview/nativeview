@@ -44,7 +44,7 @@ pub use text::{
 
 pub use values::{
     write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,
-    write_transform_decls, Keyword, WriteCss,
+    write_transform_decls, write_transform_patch_decls, write_transform_value, Keyword, WriteCss,
 };
 pub use view_transition::{
     derive_view_transition_name, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,

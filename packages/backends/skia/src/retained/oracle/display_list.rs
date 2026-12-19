@@ -13,7 +13,10 @@ use nativeview_layout::{
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::BoxShape;
-use nativeview_tables::tables::{is_translucent_opacity, TextContent};
+use nativeview_tables::tables::{
+    is_translucent_opacity, BackfaceVisibility, TextContent, TransformStyle,
+};
+use nativeview_tables::transform::{Mat4, Transform2D};
 
 use nativeview_compositor::{
     for_each_scrollbar_thumb, is_node_display_none_effective, outline_outset_px_of,
@@ -40,6 +43,7 @@ pub(super) struct OracleCtx<'a, L: StoreLayoutEngine> {
     pub(super) ops: &'a mut Vec<PaintOp>,
     depth_markers: Vec<usize>,
     clips: Vec<OracleClipEntry>,
+    tf_stack: Vec<(Mat4, bool, bool)>,
     root_clip: LayoutRect,
 }
 
@@ -99,6 +103,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             ops,
             depth_markers: Vec::with_capacity(32),
             clips: Vec::with_capacity(32),
+            tf_stack: Vec::with_capacity(16),
             root_clip,
         };
 
@@ -212,6 +217,11 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
     fn push_tf_op(&mut self, matrix: [f32; 6]) {
         self.depth_markers.push(self.ops.len());
         self.ops.push(PaintOp::PushTransform { matrix });
+    }
+
+    fn push_tf_3d_op(&mut self, matrix: [f32; 16]) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushTransform3D { matrix });
     }
 
     fn pop_tf_op(&mut self) {
@@ -372,7 +382,52 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         let eff_tf = self
             .frame_hooks
             .resolve_transform(id, self.layout_tree.effective_transform(self.store, id));
-        let pushed_tf = scope.has_transform && eff_tf.is_some_and(|t| !t.is_identity());
+        let local_tf = eff_tf.unwrap_or(Transform2D::IDENTITY);
+        let (parent_mat, parent_has_3d, parent_preserve_3d) = self
+            .tf_stack
+            .last()
+            .copied()
+            .unwrap_or((Mat4::IDENTITY, false, false));
+        let own_has_ops = scope.has_transform && local_tf.has_transform_ops();
+        let scope_has_3d = parent_has_3d || (scope.has_transform && local_tf.has_3d());
+        let own_local_3d = if scope_has_3d && own_has_ops {
+            local_tf.to_surface_matrix_3d(
+                world_rect.x,
+                world_rect.y,
+                world_rect.width,
+                world_rect.height,
+            )
+        } else {
+            Mat4::IDENTITY
+        };
+        let own_mat = if scope_has_3d {
+            if own_has_ops { parent_mat.mul(&own_local_3d) } else { parent_mat }
+        } else {
+            Mat4::IDENTITY
+        };
+        let own_hidden_backface = scope_has_3d
+            && local_tf.backface_visibility == BackfaceVisibility::Hidden
+            && own_mat.is_backface(
+                world_rect.x + world_rect.width * 0.5,
+                world_rect.y + world_rect.height * 0.5,
+            );
+        let scope_preserve_3d =
+            scope.has_transform && local_tf.transform_style == TransformStyle::Preserve3d;
+        if own_hidden_backface && !scope_preserve_3d {
+            return;
+        }
+        let child_persp = scope
+            .has_transform
+            .then(|| {
+                local_tf.to_child_perspective_matrix(
+                    world_rect.x,
+                    world_rect.y,
+                    world_rect.width,
+                    world_rect.height,
+                )
+            })
+            .flatten();
+        let pushed_tf = own_has_ops || child_persp.is_some();
         let any_tf = in_transform || pushed_tf;
 
         // Same push order as the retained replay (`replay::enter_scope`): opacity, then the
@@ -387,17 +442,39 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         if clip_before_scope != scope.clip_scroll {
             self.transition_clips(scope.clip_scroll, in_transform);
         }
-        if pushed_tf && let Some(tf) = eff_tf {
-            self.push_tf_op(tf.to_surface_matrix_2d(
-                world_rect.x,
-                world_rect.y,
-                world_rect.width,
-                world_rect.height,
-            ));
+        let flatten_prefix = parent_has_3d && !parent_preserve_3d;
+        let push_m4 = |m: Mat4| if flatten_prefix { Mat4::IDENTITY.flatten_z().mul(&m) } else { m };
+        if own_has_ops {
+            if local_tf.has_3d() {
+                self.push_tf_3d_op(push_m4(own_local_3d).0);
+            } else {
+                self.push_tf_op(local_tf.to_surface_matrix_2d(
+                    world_rect.x,
+                    world_rect.y,
+                    world_rect.width,
+                    world_rect.height,
+                ));
+            }
+            if let Some(shape) = clip_path.take() {
+                self.push_clip_path_op(world_rect, shape);
+            }
+        } else if let Some(p) = child_persp {
+            let p_push = if parent_has_3d && !scope_preserve_3d {
+                Mat4::IDENTITY.flatten_z().mul(&p)
+            } else {
+                p
+            };
+            self.push_tf_3d_op(p_push.0);
             if let Some(shape) = clip_path.take() {
                 self.push_clip_path_op(world_rect, shape);
             }
         }
+
+        let mut child_mat = if scope_has_3d && !scope_preserve_3d { own_mat.flatten_z() } else { own_mat };
+        if let Some(p) = child_persp { child_mat = child_mat.mul(&p); }
+        let children_keep_z = scope_preserve_3d || child_persp.is_some();
+        self.tf_stack.push((child_mat, scope_has_3d, children_keep_z));
+        let own_hidden = scope.hidden || own_hidden_backface;
 
         let clip_rect = self.current_clip_rect();
         let in_clip = any_tf
@@ -420,31 +497,32 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             && (self.plan.ordered_items[start].bucket as u8) < (StackingBucket::InFlowInline as u8);
 
         if split_step7 {
-            self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::BgOnly, false);
+            self.emit_node_local(id, world_rect, &style, own_hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::BgOnly, false);
             let mut emitted_fg = false;
             for i in start..end {
                 let item = self.plan.ordered_items[i];
                 if !emitted_fg && (item.bucket as u8) >= (StackingBucket::InFlowInline as u8) {
                     emitted_fg = true;
                     self.transition_clips(scope.clip_scroll, any_tf);
-                    self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly, false);
+                    self.emit_node_local(id, world_rect, &style, own_hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly, false);
                 }
                 self.emit_item(item, any_tf);
             }
             if !emitted_fg {
                 self.transition_clips(scope.clip_scroll, any_tf);
-                self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly, false);
+                self.emit_node_local(id, world_rect, &style, own_hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly, false);
             }
         } else {
-            self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::Full, false);
+            self.emit_node_local(id, world_rect, &style, own_hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::Full, false);
             for i in start..end {
                 let item = self.plan.ordered_items[i];
                 self.emit_item(item, any_tf);
             }
         }
 
+        self.tf_stack.pop();
         self.transition_clips(scope.clip_scroll, any_tf);
-        if !scope.hidden && in_clip {
+        if !own_hidden && in_clip {
             let border_shape = self.resolve_border_shape(id);
             self.emit_outline_op(
                 world_rect,
@@ -453,7 +531,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 border_shape.as_ref(),
             );
         }
-        if !scope.hidden
+        if !own_hidden
             && in_clip
             && nativeview_layout::shows_scrollbars(self.store, id)
             && let Some(raw_content) = self.layout_tree.scene().scroll_content_size(self.store, id)

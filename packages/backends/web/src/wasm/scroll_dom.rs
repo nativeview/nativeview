@@ -387,6 +387,10 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         let _ = style.remove_property("isolation");
         let _ = style.remove_property("transform");
         let _ = style.remove_property("transform-origin");
+        let _ = style.remove_property("perspective");
+        let _ = style.remove_property("perspective-origin");
+        let _ = style.remove_property("transform-style");
+        let _ = style.remove_property("backface-visibility");
         return;
     }
     if let Some(v) = store.try_row::<Visual>(id) {
@@ -404,36 +408,61 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         let _ = style.remove_property("z-index");
         let _ = style.remove_property("isolation");
     }
-    if let Some(tf) = store.try_row::<Transform>(id) {
-        let ((tx, ty), (sx, sy), rot) = ((tf.translate_x(), tf.translate_y()), (tf.scale_x(), tf.scale_y()), tf.rotate_deg());
-        if tx != 0.0 || ty != 0.0 || (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 || rot != 0.0 {
-            let mut val = String::with_capacity(48);
-            let mut first = true;
-            if tx != 0.0 || ty != 0.0 {
-                val.push_str("translate("); crate::css::write_px(tx, &mut val);
-                val.push(','); crate::css::write_px(ty, &mut val); val.push(')');
-                first = false;
-            }
-            if (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 {
-                if !first { val.push(' '); }
-                val.push_str("scale("); crate::css::write_compact_num(sx, &mut val);
-                val.push(','); crate::css::write_compact_num(sy, &mut val); val.push(')');
-                first = false;
-            }
-            if rot != 0.0 {
-                if !first { val.push(' '); }
-                val.push_str("rotate("); crate::css::write_compact_num(rot, &mut val); val.push_str("deg)");
-            }
+    if let Some(tf_row) = store.try_row::<Transform>(id) {
+        use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
+        use nativeview_tables::transform::Transform2D;
+        let tf = Transform2D::from_ref(tf_row);
+        let mut val = String::with_capacity(64);
+        let wrote_ops = crate::css::write_transform_value(&tf, &mut val);
+        if wrote_ops {
             let _ = style.set_property("transform", &val);
-        } else { let _ = style.remove_property("transform"); }
-        if (tf.origin_x() - 0.5).abs() > 1e-4 || (tf.origin_y() - 0.5).abs() > 1e-4 {
-            let mut orig = String::with_capacity(20);
-            crate::css::write_compact_num(tf.origin_x() * 100.0, &mut orig); orig.push_str("% ");
-            crate::css::write_compact_num(tf.origin_y() * 100.0, &mut orig); orig.push('%');
-            let _ = style.set_property("transform-origin", &orig);
-        } else { let _ = style.remove_property("transform-origin"); }
+        } else {
+            let _ = style.remove_property("transform");
+        }
+        if !wrote_ops && tf.has_perspective() {
+            val.clear();
+            crate::css::write_px(tf.perspective, &mut val);
+            let _ = style.set_property("perspective", &val);
+            if tf.has_custom_perspective_origin() {
+                val.clear();
+                crate::css::write_compact_num(tf.perspective_origin_x.clamp(0.0, 1.0) * 100.0, &mut val);
+                val.push_str("% ");
+                crate::css::write_compact_num(tf.perspective_origin_y.clamp(0.0, 1.0) * 100.0, &mut val);
+                val.push('%');
+                let _ = style.set_property("perspective-origin", &val);
+            } else {
+                let _ = style.remove_property("perspective-origin");
+            }
+        } else {
+            let _ = style.remove_property("perspective");
+            let _ = style.remove_property("perspective-origin");
+        }
+        if tf.has_custom_origin() {
+            val.clear();
+            crate::css::write_compact_num(tf.origin_x.clamp(0.0, 1.0) * 100.0, &mut val);
+            val.push_str("% ");
+            crate::css::write_compact_num(tf.origin_y.clamp(0.0, 1.0) * 100.0, &mut val);
+            val.push('%');
+            let _ = style.set_property("transform-origin", &val);
+        } else {
+            let _ = style.remove_property("transform-origin");
+        }
+        if tf.transform_style == TransformStyle::Preserve3d {
+            let _ = style.set_property("transform-style", "preserve-3d");
+        } else {
+            let _ = style.remove_property("transform-style");
+        }
+        if tf.backface_visibility == BackfaceVisibility::Hidden {
+            let _ = style.set_property("backface-visibility", "hidden");
+        } else {
+            let _ = style.remove_property("backface-visibility");
+        }
     } else {
         let _ = style.remove_property("transform");
         let _ = style.remove_property("transform-origin");
+        let _ = style.remove_property("perspective");
+        let _ = style.remove_property("perspective-origin");
+        let _ = style.remove_property("transform-style");
+        let _ = style.remove_property("backface-visibility");
     }
 }

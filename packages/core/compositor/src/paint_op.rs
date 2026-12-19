@@ -69,7 +69,12 @@ pub enum PaintOp {
         /// 2D affine matrix coefficients in column-major order.
         matrix: [f32; 6],
     },
-    /// Pops the most recently pushed 2D transform.
+    /// Pushes a 4×4 projective 3D transform matrix in column-major order.
+    PushTransform3D {
+        /// 4×4 projective matrix coefficients in column-major order (`m[col * 4 + row]`).
+        matrix: [f32; 16],
+    },
+    /// Pops the most recently pushed 2D or 3D transform.
     PopTransform,
     /// Draws a CSS outset or inset box shadow.
     DrawShadow {

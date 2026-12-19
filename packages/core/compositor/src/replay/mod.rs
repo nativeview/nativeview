@@ -7,7 +7,8 @@ use nativeview_layout::{
     ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket, intersect_rects,
     intersects_clip, visible_item_band,
 };
-use nativeview_tables::tables::is_translucent_opacity;
+use nativeview_tables::tables::{is_translucent_opacity, BackfaceVisibility, TransformStyle};
+use nativeview_tables::transform::Mat4;
 
 mod clips;
 pub mod display_list;
@@ -34,8 +35,12 @@ struct ReplayFrame {
     clip_before_scope: ClipScrollIdx,
     scope_clip: ClipScrollIdx,
     world_rect: LayoutRect,
+    child_mat: Mat4,
     parent_any_tf: bool,
     any_tf: bool,
+    has_3d: bool,
+    preserve_3d: bool,
+    own_hidden_backface: bool,
     in_clip: bool,
     needs_step7_fg: bool,
     pushed_opacity: bool,
@@ -47,20 +52,12 @@ struct ReplayFrame {
 impl Default for ReplayFrame {
     fn default() -> Self {
         Self {
-            chunk_idx: ChunkIdx::NONE,
-            cursor: 0,
-            items_end: 0,
-            clip_before_scope: ClipScrollIdx::NONE,
-            scope_clip: ClipScrollIdx::NONE,
-            world_rect: LayoutRect::default(),
-            parent_any_tf: false,
-            any_tf: false,
-            in_clip: false,
-            needs_step7_fg: false,
-            pushed_opacity: false,
-            pushed_tf: false,
-            pushed_clip_path: false,
-            pushed_filter: false,
+            chunk_idx: ChunkIdx::NONE, cursor: 0, items_end: 0,
+            clip_before_scope: ClipScrollIdx::NONE, scope_clip: ClipScrollIdx::NONE,
+            world_rect: LayoutRect::default(), child_mat: Mat4::IDENTITY,
+            parent_any_tf: false, any_tf: false, has_3d: false, preserve_3d: false,
+            own_hidden_backface: false, in_clip: false, needs_step7_fg: false,
+            pushed_opacity: false, pushed_tf: false, pushed_clip_path: false, pushed_filter: false,
         }
     }
 }
@@ -200,7 +197,7 @@ fn replay_scope_tree<S: ReplaySink>(
             let in_clip = top.in_clip;
             active_clips.transition_to(scene, scope_clip, any_tf, sink);
             let eff = scene.props.effects[cidx];
-            if !eff.effective_hidden {
+            if !eff.effective_hidden && !top.own_hidden_backface {
                 paint_chunk_ops(
                     scene,
                     &scene.chunks[cidx],
@@ -273,8 +270,10 @@ fn replay_scope_tree<S: ReplaySink>(
             let tf = &scene.props.transforms[cidx];
             let eff = &scene.props.effects[cidx];
             let meta = &scene.chunks[cidx];
-            let draw_outline = !eff.effective_hidden && done.in_clip && meta.has_outline();
+            let draw_outline =
+                !eff.effective_hidden && !done.own_hidden_backface && done.in_clip && meta.has_outline();
             let draw_scrollbars = !eff.effective_hidden
+                && !done.own_hidden_backface
                 && done.in_clip
                 && (tf.flags & TF_SHOW_SCROLLBARS) != 0
                 && tf.scroll_idx.is_some();
@@ -363,7 +362,12 @@ fn enter_scope<S: ReplaySink>(
     let pushed_opacity =
         scope.kind == ScopeKind::RealStackingContext && is_translucent_opacity(eff.opacity);
     let tf = scene.props.transforms[ci];
-    let pushed_tf = scope.has_transform && tf.has_transform();
+    let local_tf = scene.props.local_transform_or_identity(&tf);
+    let (parent_mat, parent_has_3d, parent_preserve_3d) = stack
+        .top()
+        .map_or((Mat4::IDENTITY, false, false), |f| (f.child_mat, f.has_3d, f.preserve_3d));
+    let own_has_ops = scope.has_transform && local_tf.has_transform_ops();
+    let scope_has_3d = parent_has_3d || (scope.has_transform && local_tf.has_3d());
     let clip_node = scene.props.clips[ci];
     let clip_path_shape = clip_node
         .has_clip_path()
@@ -401,32 +405,64 @@ fn enter_scope<S: ReplaySink>(
         height: tf.height,
     };
 
-    if pushed_opacity {
-        sink.push_opacity(eff.opacity);
+    let own_local_3d = if scope_has_3d && own_has_ops {
+        local_tf.to_surface_matrix_3d(wx, wy, tf.width, tf.height)
+    } else {
+        Mat4::IDENTITY
+    };
+    let own_mat = if scope_has_3d {
+        if own_has_ops { parent_mat.mul(&own_local_3d) } else { parent_mat }
+    } else {
+        Mat4::IDENTITY
+    };
+    let own_hidden_backface = scope_has_3d
+        && local_tf.backface_visibility == BackfaceVisibility::Hidden
+        && own_mat.is_backface(wx + tf.width * 0.5, wy + tf.height * 0.5);
+    let scope_preserve_3d =
+        scope.has_transform && local_tf.transform_style == TransformStyle::Preserve3d;
+    if own_hidden_backface && !scope_preserve_3d {
+        return;
     }
-    if !pushed_tf && let Some(shape) = clip_path_shape {
-        sink.push_clip_path(world_rect, shape);
-    }
+
+    let child_persp = scope.has_transform
+        .then(|| local_tf.to_child_perspective_matrix(wx, wy, tf.width, tf.height))
+        .flatten();
+    let pushed_tf = own_has_ops || child_persp.is_some();
+
+    if pushed_opacity { sink.push_opacity(eff.opacity); }
+    if !pushed_tf && let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
     if clip_before_scope != scope.clip_scroll {
         active_clips.transition_to(scene, scope.clip_scroll, parent_any_tf, sink);
     }
 
     let any_tf = parent_any_tf || pushed_tf;
-    if pushed_tf {
-        sink.push_transform(
-            scene
-                .props
-                .local_transform_or_identity(&tf)
-                .to_surface_matrix_2d(wx, wy, tf.width, tf.height),
-        );
-        if let Some(shape) = clip_path_shape {
-            sink.push_clip_path(world_rect, shape);
+    let flatten_prefix = parent_has_3d && !parent_preserve_3d;
+    let push_m4 = |m: Mat4| if flatten_prefix { Mat4::IDENTITY.flatten_z().mul(&m) } else { m };
+    if own_has_ops {
+        if local_tf.has_3d() {
+            sink.push_transform_3d(push_m4(own_local_3d).0);
+        } else {
+            sink.push_transform(local_tf.to_surface_matrix_2d(wx, wy, tf.width, tf.height));
         }
+        if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
+    } else if let Some(p) = child_persp {
+        let p_push = if parent_has_3d && !scope_preserve_3d {
+            Mat4::IDENTITY.flatten_z().mul(&p)
+        } else {
+            p
+        };
+        sink.push_transform_3d(p_push.0);
+        if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
     }
+
+    let mut child_mat = if scope_has_3d && !scope_preserve_3d { own_mat.flatten_z() } else { own_mat };
+    if let Some(p) = child_persp { child_mat = child_mat.mul(&p); }
+    let children_keep_z = scope_preserve_3d || child_persp.is_some();
 
     // `backdrop-filter` samples what is behind the node before its own paint; `filter` then
     // groups the node's paint and subtree (innermost, in its transformed local space).
-    let filters = scene.props.filters(&eff).filter(|_| !eff.effective_hidden);
+    let own_hidden = eff.effective_hidden || own_hidden_backface;
+    let filters = scene.props.filters(&eff).filter(|_| !own_hidden);
     if let Some(f) = filters
         && !f.backdrop.is_empty()
     {
@@ -463,7 +499,7 @@ fn enter_scope<S: ReplaySink>(
         ItemPaintPhase::Full
     };
 
-    if !eff.effective_hidden {
+    if !own_hidden {
         paint_chunk_ops(
             scene,
             meta,
@@ -482,7 +518,7 @@ fn enter_scope<S: ReplaySink>(
     }
 
     if scope.items_len.is_empty() {
-        if !eff.effective_hidden
+        if !own_hidden
             && in_clip
             && (tf.flags & TF_SHOW_SCROLLBARS) != 0
             && tf.scroll_idx.is_some()
@@ -572,8 +608,12 @@ fn enter_scope<S: ReplaySink>(
         clip_before_scope,
         scope_clip: scope.clip_scroll,
         world_rect,
+        child_mat,
         parent_any_tf,
         any_tf,
+        has_3d: scope_has_3d,
+        preserve_3d: children_keep_z,
+        own_hidden_backface,
         in_clip,
         needs_step7_fg: split_step7,
         pushed_opacity,

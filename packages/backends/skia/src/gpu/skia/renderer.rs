@@ -288,6 +288,10 @@ impl SkiaCanvasRenderer {
                     scopes.push(DeferredScope::Transform(*matrix));
                     continue;
                 }
+                PaintOp::PushTransform3D { matrix } => {
+                    scopes.push(DeferredScope::Transform3D(*matrix));
+                    continue;
+                }
                 PaintOp::Restore
                 | PaintOp::PopClip
                 | PaintOp::PopClipPath
@@ -315,18 +319,12 @@ impl SkiaCanvasRenderer {
             };
 
             match op {
-                PaintOp::SaveOpacity(_)
-                | PaintOp::Restore
-                | PaintOp::PushClip { .. }
-                | PaintOp::PushContinuousClip { .. }
-                | PaintOp::PopClip
-                | PaintOp::PushClipPath { .. }
-                | PaintOp::PopClipPath
-                | PaintOp::PushBorderShapeClip { .. }
-                | PaintOp::PopBorderShapeClip
-                | PaintOp::PushFadingEdge { .. }
-                | PaintOp::PopFadingEdge
-                | PaintOp::PushTransform { .. }
+                PaintOp::SaveOpacity(_) | PaintOp::Restore | PaintOp::PushClip { .. }
+                | PaintOp::PushContinuousClip { .. } | PaintOp::PopClip
+                | PaintOp::PushClipPath { .. } | PaintOp::PopClipPath
+                | PaintOp::PushBorderShapeClip { .. } | PaintOp::PopBorderShapeClip
+                | PaintOp::PushFadingEdge { .. } | PaintOp::PopFadingEdge
+                | PaintOp::PushTransform { .. } | PaintOp::PushTransform3D { .. }
                 | PaintOp::PopTransform => {}
                 PaintOp::FillShape { rect, shape, color } => {
                     draw_fill_shape(canvas, &mut paints.fill, *rect, shape, *color);

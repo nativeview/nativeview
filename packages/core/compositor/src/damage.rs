@@ -489,20 +489,59 @@ impl CompositorScene {
             }
         }
 
-        // Apply self 2D/3D transform.
-        if let Some(ltf) = self.props.local_transform(&tf) {
-            let m = ltf.to_surface_matrix_2d(wx, wy, tf.width, tf.height);
-            bounds = map_rect_aabb(&m, bounds)?;
+        // Detect whether self or any ancestor has a 3D transform/perspective so we compose in 4×4
+        // projective space top-down; pure 2D scenes keep the fast 6-float affine path.
+        let self_ltf = self.props.local_transform(&tf);
+        let mut chain_has_3d = self_ltf.is_some_and(|t| t.has_3d());
+        if !chain_has_3d {
+            for &anc in &ancestors[..anc_len] {
+                if self.props.local_transform(&self.props.transforms[anc.index()]).is_some_and(|t| t.has_3d()) {
+                    chain_has_3d = true;
+                    break;
+                }
+            }
         }
-
-        // Apply ancestor 2D/3D transforms bottom-up.
-        for i in 0..anc_len {
-            let ac = ancestors[i].index();
-            let atf = self.props.transforms[ac];
-            if let Some(ltf) = self.props.local_transform(&atf) {
-                let (awx, awy) = anc_world[i];
-                let m = ltf.to_surface_matrix_2d(awx, awy, atf.width, atf.height);
+        if chain_has_3d {
+            use nativeview_tables::tables::TransformStyle;
+            use nativeview_tables::transform::Mat4;
+            let mut mat = Mat4::IDENTITY;
+            for i in (0..anc_len).rev() {
+                let ac = ancestors[i].index();
+                let atf = self.props.transforms[ac];
+                if let Some(ltf) = self.props.local_transform(&atf) {
+                    let (awx, awy) = anc_world[i];
+                    if ltf.has_transform_ops() {
+                        mat = mat.mul(&ltf.to_surface_matrix_3d(awx, awy, atf.width, atf.height));
+                    }
+                    if ltf.transform_style != TransformStyle::Preserve3d {
+                        mat = mat.flatten_z();
+                    }
+                    if let Some(p) = ltf.to_child_perspective_matrix(awx, awy, atf.width, atf.height) {
+                        mat = mat.mul(&p);
+                    }
+                }
+            }
+            if let Some(ltf) = self_ltf && ltf.has_transform_ops() {
+                mat = mat.mul(&ltf.to_surface_matrix_3d(wx, wy, tf.width, tf.height));
+            }
+            let (rx, ry, rw, rh) = mat.map_aabb_2d(bounds.x, bounds.y, bounds.width, bounds.height)?;
+            bounds = LayoutRect { x: rx, y: ry, width: rw, height: rh };
+        } else {
+            // Apply self 2D transform.
+            if let Some(ltf) = self_ltf {
+                let m = ltf.to_surface_matrix_2d(wx, wy, tf.width, tf.height);
                 bounds = map_rect_aabb(&m, bounds)?;
+            }
+
+            // Apply ancestor 2D transforms bottom-up.
+            for i in 0..anc_len {
+                let ac = ancestors[i].index();
+                let atf = self.props.transforms[ac];
+                if let Some(ltf) = self.props.local_transform(&atf) {
+                    let (awx, awy) = anc_world[i];
+                    let m = ltf.to_surface_matrix_2d(awx, awy, atf.width, atf.height);
+                    bounds = map_rect_aabb(&m, bounds)?;
+                }
             }
         }
 

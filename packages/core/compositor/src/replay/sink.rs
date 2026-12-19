@@ -138,7 +138,13 @@ pub trait ReplaySink {
     fn pop_opacity(&mut self);
     /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     fn push_transform(&mut self, matrix: [f32; 6]);
-    /// Pops the most recently pushed 2D transform matrix.
+    /// Pushes a 4×4 column-major projective 3D transform matrix (`m[col * 4 + row]`).
+    /// Sinks that only support 2D default to extracting the 2D affine submatrix.
+    #[inline]
+    fn push_transform_3d(&mut self, matrix: [f32; 16]) {
+        self.push_transform(nativeview_tables::transform::Mat4(matrix).to_affine_2d());
+    }
+    /// Pops the most recently pushed 2D or 3D transform matrix.
     fn pop_transform(&mut self);
     /// Pushes a world-space rounded rectangle clip region.
     fn push_clip(&mut self, rect: LayoutRect, radius: f32);

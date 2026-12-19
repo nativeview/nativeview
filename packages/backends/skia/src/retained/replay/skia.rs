@@ -72,6 +72,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
     }
 
     #[inline]
+    fn push_transform_3d(&mut self, matrix: [f32; 16]) {
+        self.scopes.push(DeferredScope::Transform3D(matrix));
+    }
+
+    #[inline]
     fn pop_transform(&mut self) {
         self.scopes.pop(self.canvas, &mut self.paints.gradient);
     }

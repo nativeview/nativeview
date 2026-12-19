@@ -71,6 +71,7 @@ struct PatchedTables<'a> {
     tm: &'a [u32],
     has_t: bool,
     tfw: &'a [Word],
+    tfm: &'a [u32],
     has_tf: bool,
     giw: &'a [Word],
     gim: &'a [u32],
@@ -329,7 +330,7 @@ fn emit_row_patch_decls(
 
     if t.has_tf {
         let tf = Transform2D::from_words(t.tfw);
-        crate::css::write_transform_decls(&tf, true, out);
+        crate::css::write_transform_patch_decls(&tf, t.tfm, out);
     }
 
     if let (Some(store), Some(rid)) = (store, t.box_shadows_id) {
@@ -436,9 +437,9 @@ pub(crate) fn write_patch_decls_opts(
     tw[..tn].copy_from_slice(Typography::DESC.defaults);
     let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
 
-    let mut tfw = [0u32; 16];
+    let (mut tfw, mut tfm) = ([0u32; 16], [0u32; 16]);
     tfw[..tfn].copy_from_slice(Transform::DESC.defaults);
-    let has_tf = patch.apply_table::<Transform>(&mut tfw[..tfn]);
+    let has_tf = patch.apply_table_with_mask::<Transform>(&mut tfw[..tfn], &mut tfm[..tfn]);
 
     let (mut giw, mut gim) = ([0u32; 8], [0u32; 8]);
     giw[..gin].copy_from_slice(GridItem::DESC.defaults);
@@ -464,6 +465,7 @@ pub(crate) fn write_patch_decls_opts(
             tm: &tm[..tn],
             has_t,
             tfw: &tfw[..tfn],
+            tfm: &tfm[..tfn],
             has_tf,
             giw: &giw[..gin],
             gim: &gim[..gin],

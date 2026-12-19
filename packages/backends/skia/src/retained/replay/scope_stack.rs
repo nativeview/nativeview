@@ -6,7 +6,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 use skia_safe::canvas::SaveLayerRec;
-use skia_safe::{Canvas, Matrix, Paint, Rect};
+use skia_safe::{Canvas, M44, Matrix, Paint, Rect};
 
 use crate::gpu::skia::shapes::{apply_box_shape_clip, apply_clip_curved, draw_fading_edge_mask};
 
@@ -17,6 +17,7 @@ const INLINE_SHAPE_DEPTH: usize = 16;
 pub(crate) enum DeferredScope {
     Opacity(f32),
     Transform([f32; 6]),
+    Transform3D([f32; 16]),
     Clip(LayoutRect, f32, CornerCurve),
     /// `clip-path` / `border-shape` clip: `(rect, shape stack index, inset_px)`.
     ShapeClip(LayoutRect, u32, f32),
@@ -138,6 +139,12 @@ impl ScopeStack {
                         canvas.concat(&m);
                     }
                 }
+                DeferredScope::Transform3D(matrix) => {
+                    canvas.save();
+                    if matrix.iter().all(|v| v.is_finite()) {
+                        canvas.concat_44(&M44::col_major(&matrix));
+                    }
+                }
                 DeferredScope::Clip(rect, radius, curve) => {
                     canvas.save();
                     apply_clip_curved(canvas, rect, radius, curve);
@@ -207,6 +214,11 @@ impl ScopeStack {
                             0.0, 1.0,
                         );
                         canvas.concat(&m);
+                    }
+                }
+                DeferredScope::Transform3D(matrix) => {
+                    if matrix.iter().all(|v| v.is_finite()) {
+                        canvas.concat_44(&M44::col_major(&matrix));
                     }
                 }
                 DeferredScope::Clip(rect, radius, curve) => {

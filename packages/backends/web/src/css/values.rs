@@ -10,8 +10,8 @@ use nativeview_tables::layout_ext::{
 };
 use nativeview_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nativeview_tables::tables::{
-    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, TextAlign,
-    UserSelect,
+    BackfaceVisibility, BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView,
+    Overflow, TextAlign, Transform, TransformStyle, UserSelect,
 };
 use nativeview_tables::wide_color::ColorSpace;
 use nativeview_tables::transform::Transform2D;
@@ -411,57 +411,199 @@ pub fn write_box_shadows(shadows: impl IntoIterator<Item = BoxShadow>, out: &mut
     }
 }
 
-/// Canonical `transform:` (and `transform-origin:`) declarations of `tf`. With
-/// `emit_identity_as_none` (sparse overrides), identity emits `transform:none;` to reset a base.
-pub fn write_transform_decls(tf: &Transform2D, emit_identity_as_none: bool, out: &mut String) {
+/// Writes the CSS `transform` property *value* (without `transform:` or `;`) for `tf` into `out`.
+/// Returns `true` when at least one geometric transform op was written.
+pub fn write_transform_value(tf: &Transform2D, out: &mut String) -> bool {
     const EPS: f32 = 1e-6;
     let or = |v: f32, fallback: f32| if v.is_finite() { v } else { fallback };
-    let (tx, ty) = (or(tf.translate_x, 0.0), or(tf.translate_y, 0.0));
+    let (tx, ty, tz) = (or(tf.translate_x, 0.0), or(tf.translate_y, 0.0), or(tf.translate_z, 0.0));
     let (sx, sy) = (or(tf.scale_x, 1.0), or(tf.scale_y, 1.0));
-    let deg = or(tf.rotate_deg, 0.0);
-    let has_t = tx.abs() > EPS || ty.abs() > EPS;
+    let (rz, rx, ry) = (or(tf.rotate_deg, 0.0), or(tf.rotate_x, 0.0), or(tf.rotate_y, 0.0));
+    let has_t2 = tx.abs() > EPS || ty.abs() > EPS;
+    let has_tz = tz.abs() > EPS;
     let has_s = (sx - 1.0).abs() > EPS || (sy - 1.0).abs() > EPS;
-    let has_r = deg.abs() > EPS;
+    let has_rz = rz.abs() > EPS;
+    let has_rx = rx.abs() > EPS;
+    let has_ry = ry.abs() > EPS;
 
-    if has_t || has_s || has_r {
-        out.push_str("transform:");
-        let mut sep = "";
-        if has_t {
-            out.push_str("translate(");
-            write_px(tx, out);
+    if !(has_t2 || has_tz || has_s || has_rz || has_rx || has_ry) {
+        return false;
+    }
+
+    let mut sep = "";
+    if tf.has_perspective() {
+        out.push_str("perspective(");
+        write_px(tf.perspective, out);
+        out.push(')');
+        sep = " ";
+    }
+    if has_tz {
+        out.push_str(sep);
+        out.push_str("translate3d(");
+        write_px(tx, out);
+        out.push(',');
+        write_px(ty, out);
+        out.push(',');
+        write_px(tz, out);
+        out.push(')');
+        sep = " ";
+    } else if has_t2 {
+        out.push_str(sep);
+        out.push_str("translate(");
+        write_px(tx, out);
+        out.push(',');
+        write_px(ty, out);
+        out.push(')');
+        sep = " ";
+    }
+    if has_s {
+        out.push_str(sep);
+        out.push_str("scale(");
+        write_f32(out, sx);
+        if (sx - sy).abs() > EPS {
             out.push(',');
-            write_px(ty, out);
-            out.push(')');
-            sep = " ";
+            write_f32(out, sy);
         }
-        if has_s {
-            out.push_str(sep);
-            out.push_str("scale(");
-            write_f32(out, sx);
-            if (sx - sy).abs() > EPS {
-                out.push(',');
-                write_f32(out, sy);
-            }
-            out.push(')');
-            sep = " ";
-        }
-        if has_r {
-            out.push_str(sep);
-            out.push_str("rotate(");
-            write_f32(out, deg);
-            out.push_str("deg)");
-        }
+        out.push(')');
+        sep = " ";
+    }
+    if has_rz {
+        out.push_str(sep);
+        out.push_str("rotate(");
+        write_f32(out, rz);
+        out.push_str("deg)");
+        sep = " ";
+    }
+    if has_rx {
+        out.push_str(sep);
+        out.push_str("rotateX(");
+        write_f32(out, rx);
+        out.push_str("deg)");
+        sep = " ";
+    }
+    if has_ry {
+        out.push_str(sep);
+        out.push_str("rotateY(");
+        write_f32(out, ry);
+        out.push_str("deg)");
+    }
+    true
+}
+
+fn write_origin_pair(x: f32, y: f32, out: &mut String) {
+    let pct = |v: f32| (if v.is_finite() { v } else { 0.5 }).clamp(0.0, 1.0) * 100.0;
+    write_f32(out, pct(x));
+    out.push_str("% ");
+    write_f32(out, pct(y));
+    out.push('%');
+}
+
+/// Canonical `transform:`, `transform-origin:`, `perspective:`, `perspective-origin:`,
+/// `transform-style:`, and `backface-visibility:` declarations of `tf`. With
+/// `emit_identity_as_none` (sparse overrides / keyframes), identity ops emit `transform:none;`.
+pub fn write_transform_decls(tf: &Transform2D, emit_identity_as_none: bool, out: &mut String) {
+    let start = out.len();
+    out.push_str("transform:");
+    let wrote_ops = write_transform_value(tf, out);
+    if wrote_ops {
         out.push(';');
-    } else if emit_identity_as_none {
-        out.push_str("transform:none;");
+    } else {
+        out.truncate(start);
+        if emit_identity_as_none {
+            out.push_str("transform:none;");
+        }
+    }
+
+    if !wrote_ops && tf.has_perspective() {
+        out.push_str("perspective:");
+        write_px(tf.perspective, out);
+        out.push(';');
+        if tf.has_custom_perspective_origin() {
+            out.push_str("perspective-origin:");
+            write_origin_pair(tf.perspective_origin_x, tf.perspective_origin_y, out);
+            out.push(';');
+        }
     }
 
     if tf.has_custom_origin() {
-        let pct = |v: f32| or(v, 0.5).clamp(0.0, 1.0) * 100.0;
         out.push_str("transform-origin:");
-        write_f32(out, pct(tf.origin_x));
-        out.push_str("% ");
-        write_f32(out, pct(tf.origin_y));
-        out.push_str("%;");
+        write_origin_pair(tf.origin_x, tf.origin_y, out);
+        out.push(';');
+    }
+
+    if tf.transform_style == TransformStyle::Preserve3d {
+        out.push_str("transform-style:preserve-3d;");
+    }
+    if tf.backface_visibility == BackfaceVisibility::Hidden {
+        out.push_str("backface-visibility:hidden;");
+    }
+}
+
+/// Mask-aware sparse-patch emission for `Transform` rules (`:hover`, `@media`, `@container`),
+/// emitting only the CSS properties touched by `written_mask` so state patches (e.g.
+/// `.hover(|s| s.rotate_y(180.0))`) never clobber untouched base properties like `preserve-3d`.
+pub fn write_transform_patch_decls(tf: &Transform2D, written_mask: &[u32], out: &mut String) {
+    use nativeview_store::prop_written;
+    let ops_written = prop_written(written_mask, Transform::TRANSLATE_X)
+        || prop_written(written_mask, Transform::TRANSLATE_Y)
+        || prop_written(written_mask, Transform::TRANSLATE_Z)
+        || prop_written(written_mask, Transform::SCALE_X)
+        || prop_written(written_mask, Transform::SCALE_Y)
+        || prop_written(written_mask, Transform::ROTATE_DEG)
+        || prop_written(written_mask, Transform::ROTATE_X)
+        || prop_written(written_mask, Transform::ROTATE_Y);
+    let persp_written = prop_written(written_mask, Transform::PERSPECTIVE);
+
+    let mut wrote_ops = false;
+    if ops_written {
+        let start = out.len();
+        out.push_str("transform:");
+        wrote_ops = write_transform_value(tf, out);
+        if wrote_ops {
+            out.push(';');
+        } else {
+            out.truncate(start);
+            out.push_str("transform:none;");
+        }
+    }
+
+    if persp_written && !wrote_ops {
+        if tf.has_perspective() {
+            out.push_str("perspective:");
+            write_px(tf.perspective, out);
+            out.push(';');
+        } else {
+            out.push_str("perspective:none;");
+        }
+    }
+
+    if prop_written(written_mask, Transform::PERSPECTIVE_ORIGIN_X)
+        || prop_written(written_mask, Transform::PERSPECTIVE_ORIGIN_Y)
+    {
+        out.push_str("perspective-origin:");
+        write_origin_pair(tf.perspective_origin_x, tf.perspective_origin_y, out);
+        out.push(';');
+    }
+
+    if prop_written(written_mask, Transform::ORIGIN_X)
+        || prop_written(written_mask, Transform::ORIGIN_Y)
+    {
+        out.push_str("transform-origin:");
+        write_origin_pair(tf.origin_x, tf.origin_y, out);
+        out.push(';');
+    }
+
+    if prop_written(written_mask, Transform::TRANSFORM_STYLE) {
+        out.push_str(match tf.transform_style {
+            TransformStyle::Preserve3d => "transform-style:preserve-3d;",
+            TransformStyle::Flat => "transform-style:flat;",
+        });
+    }
+
+    if prop_written(written_mask, Transform::BACKFACE_VISIBILITY) {
+        out.push_str(match tf.backface_visibility {
+            BackfaceVisibility::Hidden => "backface-visibility:hidden;",
+            BackfaceVisibility::Visible => "backface-visibility:visible;",
+        });
     }
 }

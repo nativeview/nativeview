@@ -38,6 +38,38 @@ fn transform_decls_handle_identity_and_custom_origin() {
     let tf = Transform2D::translate(12.0, -4.0).with_scale(1.05).with_rotate(15.0).with_origin(0.0, 1.0);
     write_transform_decls(&tf, false, &mut full);
     assert_eq!(full, "transform:translate(12px,-4px) scale(1.05) rotate(15deg);transform-origin:0% 100%;");
+
+    // Stage perspective wrapper (no transform ops) emits CSS `perspective:` + `perspective-origin:`.
+    let mut stage = String::new();
+    let stage_tf = Transform2D::perspective(1000.0).with_perspective_origin(0.25, 0.75);
+    write_transform_decls(&stage_tf, false, &mut stage);
+    assert_eq!(stage, "perspective:1000px;perspective-origin:25% 75%;");
+
+    // Self 3D transform with perspective emits `transform:perspective(...) translate3d(...) rotateX(...) rotateY(...)`
+    // and never duplicates the `perspective:` property.
+    let mut card = String::new();
+    let card_tf = Transform2D::perspective(800.0)
+        .with_translate_z(20.0)
+        .with_rotate_x(12.0)
+        .with_rotate_y(180.0)
+        .preserve_3d()
+        .backface_hidden();
+    write_transform_decls(&card_tf, false, &mut card);
+    assert_eq!(
+        card,
+        "transform:perspective(800px) translate3d(0,0,20px) rotateX(12deg) rotateY(180deg);transform-style:preserve-3d;backface-visibility:hidden;"
+    );
+
+    // Sparse hover patch touching only `rotate_y` does not clobber `transform-style:preserve-3d`.
+    use nativeview_store::{FlatResource, RowPatch, RowPatchView};
+    use nativeview_tables::StylePatchExt as _;
+    let patch_buf = RowPatch::new().rotate_y(180.0);
+    let mut words = Vec::new();
+    assert!(patch_buf.write_words(&mut words));
+    let view = RowPatchView::from_words(&words).expect("valid patch");
+    let mut patch_css = String::new();
+    crate::css::patch::write_row_patch_view_decls(view, None, &mut patch_css);
+    assert_eq!(patch_css, "transform:rotateY(180deg);");
 }
 
 #[test]

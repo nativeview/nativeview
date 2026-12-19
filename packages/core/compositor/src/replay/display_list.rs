@@ -37,6 +37,11 @@ impl ReplaySink for DisplayListSink<'_> {
         self.ops.push(PaintOp::PushTransform { matrix });
     }
 
+    fn push_transform_3d(&mut self, matrix: [f32; 16]) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushTransform3D { matrix });
+    }
+
     fn pop_transform(&mut self) {
         if let Some(marker) = self.depth_markers.pop() {
             if self.ops.len() == marker + 1 {

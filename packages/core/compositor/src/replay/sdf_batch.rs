@@ -241,6 +241,13 @@ impl ReplaySink for SdfBatchSink {
     }
 
     #[inline]
+    fn push_transform_3d(&mut self, _matrix: [f32; 16]) {
+        let (cur_tx, cur_ty) = self.current_translation();
+        self.unsupported_ops = self.unsupported_ops.saturating_add(1);
+        self.transform_stack.push(TransformEntry { tx: cur_tx, ty: cur_ty });
+    }
+
+    #[inline]
     fn pop_transform(&mut self) {
         self.transform_stack.pop();
     }

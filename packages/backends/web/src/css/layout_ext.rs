@@ -139,11 +139,19 @@ fn patch_touches_compositor(pv: RowPatchView<'_>) -> bool {
         || pv.get_prop(Visual::ISOLATION).is_some()
         || pv.get_prop(Transform::TRANSLATE_X).is_some()
         || pv.get_prop(Transform::TRANSLATE_Y).is_some()
+        || pv.get_prop(Transform::TRANSLATE_Z).is_some()
         || pv.get_prop(Transform::SCALE_X).is_some()
         || pv.get_prop(Transform::SCALE_Y).is_some()
         || pv.get_prop(Transform::ROTATE_DEG).is_some()
+        || pv.get_prop(Transform::ROTATE_X).is_some()
+        || pv.get_prop(Transform::ROTATE_Y).is_some()
+        || pv.get_prop(Transform::PERSPECTIVE).is_some()
         || pv.get_prop(Transform::ORIGIN_X).is_some()
         || pv.get_prop(Transform::ORIGIN_Y).is_some()
+        || pv.get_prop(Transform::PERSPECTIVE_ORIGIN_X).is_some()
+        || pv.get_prop(Transform::PERSPECTIVE_ORIGIN_Y).is_some()
+        || pv.get_prop(Transform::TRANSFORM_STYLE).is_some()
+        || pv.get_prop(Transform::BACKFACE_VISIBILITY).is_some()
 }
 
 /// Returns `true` when `id` has conditional rules (`StateRules`, `@media`, `@container`) that
