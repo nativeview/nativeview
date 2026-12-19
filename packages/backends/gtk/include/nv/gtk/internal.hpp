@@ -47,9 +47,18 @@ struct GtkNodeView {
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   host::FilterStages filter;               // `Visual::filter` lowered stages
   std::vector<uint8_t> border_shape_bytes;
-  std::vector<host::BoxShadow> shape_shadows;  // painted along `border_shape` (CSS box-shadow is rect-only)
+  std::vector<host::BoxShadow> box_shadows;  // decoded `Visual::box_shadows` (CSS or shape paint)
   uint32_t background_rgba = 0u;
   std::optional<host::BackgroundFill> background_fill;
+  std::vector<host::FontSetting> font_variations;
+  std::vector<host::FontSetting> font_features;
+  uint32_t applied_clip_path_res = 0u;
+  uint32_t applied_border_shape_res = 0u;
+  uint32_t applied_filter_res = 0u;
+  uint32_t applied_background_fill_res = 0u;
+  uint32_t applied_box_shadows_res = 0u;
+  uint32_t applied_font_variations_res = 0u;
+  uint32_t applied_font_features_res = 0u;
   uint32_t outline_color = 0u;
   float outline_width = 0.0f;
   float outline_offset = 0.0f;
@@ -136,12 +145,12 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 [[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
 /// `text_inset`: the widget lays its own text out (`GtkEditable`), so its CSS padding is the
 /// node's content inset (border + layout padding), as a web `<input>` insets its text.
-[[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
-                                         WidgetKind kind, std::span<const host::BoxShadow> shadows,
-                                         const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
-                                         std::span<const host::FontSetting> font_variations = {},
-                                         std::span<const host::FontSetting> font_features = {},
-                                         bool has_border_shape = false, bool text_inset = false);
+void build_css_rule_into(std::string& out, std::string_view selector, const host::NodeData& node,
+                         WidgetKind kind, std::span<const host::BoxShadow> shadows,
+                         const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
+                         std::span<const host::FontSetting> font_variations = {},
+                         std::span<const host::FontSetting> font_features = {},
+                         bool has_border_shape = false, bool text_inset = false);
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
 [[nodiscard]] std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba);
 /// An authored `font-family` list made safe for a CSS string and Pango (control bytes, quotes,

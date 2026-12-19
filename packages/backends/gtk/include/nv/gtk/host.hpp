@@ -358,7 +358,7 @@ class NvGtkHost {
   void settle_overlay_focus();
   void clear_top_layer_scrims();
   void resize_active_scrims();
-  void set_css_rule(uint32_t node_id, std::string rule);
+  void set_css_rule(uint32_t node_id, std::string_view rule);
   void flush_css();
   void detach_window_resize();
   void attach_surface_scale();
@@ -393,6 +393,9 @@ class NvGtkHost {
   /// Payload of published resource `id` of `kind` (empty when absent); valid only while
   /// `sync_views` holds the scene.
   [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;
+  /// During `sync_views`: whether `v` may keep what it decoded from resource `applied` now that
+  /// its node reads `id` (same id, synced view, incremental sync, bytes not redefined this frame).
+  [[nodiscard]] bool resource_unchanged(const GtkNodeView& v, uint32_t id, uint32_t applied) const noexcept;
 
   uint32_t host_instance_id_;
   GtkHostConfig config_;
@@ -409,6 +412,7 @@ class NvGtkHost {
   std::vector<host::PendingScroll> pending_scroll_scratch_;
   bool draining_pending_scrolls_ = false;
   std::unordered_map<uint32_t, std::string> css_rules_;
+  std::string css_scratch_;
   std::string active_css_;
   bool css_dirty_ = false;
   bool syncing_ = false;

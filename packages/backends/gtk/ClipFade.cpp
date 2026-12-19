@@ -269,7 +269,7 @@ void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const 
                              bool inset) {
 #if GTK_CHECK_VERSION(4, 10, 0)
   const float ox = box.origin.x, oy = box.origin.y, fw = box.size.width, fh = box.size.height;
-  for (auto it = v.shape_shadows.rbegin(); it != v.shape_shadows.rend(); ++it) {  // first paints on top
+  for (auto it = v.box_shadows.rbegin(); it != v.box_shadows.rend(); ++it) {  // first paints on top
     const host::BoxShadow& s = *it;
     if (s.inset != inset || (s.color >> 24u) == 0u) continue;
     const float reach = std::max(0.0f, s.blur_radius) * host::kBoxShadowExtentPerBlur + std::fabs(s.spread_radius) +

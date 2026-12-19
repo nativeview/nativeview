@@ -275,6 +275,10 @@ float GtkNodeView::content_height() const noexcept {
   return content != nullptr ? static_cast<float>(std::max(0, gtk_widget_get_height(content))) : 0.0f;
 }
 
+bool NvGtkHost::resource_unchanged(const GtkNodeView& v, uint32_t id, uint32_t applied) const noexcept {
+  return v.synced && scene_ != nullptr && tree_.resource_unchanged(scene_->reader(), id, applied);
+}
+
 void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   GtkWidget* w = v.widget;
   const host::SlotMask128 prev_paint = v.active_paint;
@@ -302,39 +306,52 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   gtk_widget_set_visible(w, !node.display_none && !node.visibility_hidden);
   const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   gtk_widget_set_overflow(w, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
-  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
-  const auto box_shape_bytes = [&](uint32_t res_id) {
-    std::vector<uint8_t> bytes;
-    if (res_id != 0u) {
-      const auto raw = scene_resource(res_id, host::kBoxShapeKind);
-      bytes.assign(raw.begin(), raw.end());
+  // `filter`: lowered `nv.res.filter_list` stages.
+  if (!resource_unchanged(v, node.visual.filter, v.applied_filter_res)) {
+    v.applied_filter_res = node.visual.filter;
+    const host::FilterStages next_filter = node.visual.filter == 0u ? host::FilterStages{}
+        : host::decode_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind))
+              .value_or(host::FilterStages{});
+    if (!(next_filter == v.filter)) {
+      v.filter = next_filter;
+      if (GtkWidget* parent = w != nullptr ? gtk_widget_get_parent(w) : nullptr) gtk_widget_queue_draw(parent);
     }
-    return bytes;
+  }
+  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
+  const auto update_box_shape = [&](uint32_t res_id, uint32_t& applied_id, std::vector<uint8_t>& bytes) -> bool {
+    if (resource_unchanged(v, res_id, applied_id)) return false;
+    applied_id = res_id;
+    const std::span<const uint8_t> raw =
+        res_id != 0u ? scene_resource(res_id, host::kBoxShapeKind) : std::span<const uint8_t>{};
+    if (std::ranges::equal(bytes, raw)) return false;
+    bytes.assign(raw.begin(), raw.end());
+    return true;
   };
-  const host::FilterStages next_filter = node.visual.filter == 0u ? host::FilterStages{}
-      : host::decode_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind)).value_or(host::FilterStages{});
-  if (!(next_filter == v.filter)) {
-    v.filter = next_filter;
-    if (GtkWidget* parent = w != nullptr ? gtk_widget_get_parent(w) : nullptr) gtk_widget_queue_draw(parent);
+  const bool clip_changed = update_box_shape(node.visual.clip_path, v.applied_clip_path_res, v.clip_path_bytes);
+  const bool shape_changed = update_box_shape(node.visual.border_shape, v.applied_border_shape_res, v.border_shape_bytes);
+  // `background_fill` (`nv.res.background_fill`): decoded once here and reused by `apply_css` + `ClipFade.cpp`.
+  bool bg_fill_changed = false;
+  if (!resource_unchanged(v, node.visual.background_fill, v.applied_background_fill_res)) {
+    v.applied_background_fill_res = node.visual.background_fill;
+    std::optional<host::BackgroundFill> next_bg_fill;
+    if (node.visual.background_fill != 0u) {
+      next_bg_fill = host::decode_background_fill(scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
+    }
+    if (v.background_fill != next_bg_fill) {
+      v.background_fill = std::move(next_bg_fill);
+      bg_fill_changed = true;
+    }
   }
-  std::vector<uint8_t> next_clip = box_shape_bytes(node.visual.clip_path);
-  std::vector<uint8_t> next_shape = box_shape_bytes(node.visual.border_shape);
-  std::optional<host::BackgroundFill> next_bg_fill;
-  if (host::box_shape_active(next_shape) && node.visual.background_fill != 0u) {
-    next_bg_fill = host::decode_background_fill(scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
-  }
+  const bool shaped = host::box_shape_active(v.border_shape_bytes);
   if (v.corner_curve != node.visual.corner_curve || v.border_radius != node.visual.border_radius ||
-      v.border_color != next_border_color || v.clip_path_bytes != next_clip || v.border_shape_bytes != next_shape ||
-      v.background_rgba != node.visual.background || v.background_fill != next_bg_fill ||
+      v.border_color != next_border_color || clip_changed || shape_changed ||
+      v.background_rgba != node.visual.background || (shaped && bg_fill_changed) ||
       v.outline_color != node.visual.outline_color || v.outline_width != node.visual.outline_width ||
       v.outline_offset != node.visual.outline_offset || v.clips_overflow != clips) {
     v.corner_curve = node.visual.corner_curve;
     v.border_radius = node.visual.border_radius;
     v.border_color = next_border_color;
-    v.clip_path_bytes = std::move(next_clip);
-    v.border_shape_bytes = std::move(next_shape);
     v.background_rgba = node.visual.background;
-    v.background_fill = std::move(next_bg_fill);
     v.outline_color = node.visual.outline_color;
     v.outline_width = node.visual.outline_width;
     v.outline_offset = node.visual.outline_offset;
