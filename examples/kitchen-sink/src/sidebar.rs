@@ -64,7 +64,6 @@ pub(crate) fn SidebarNavItem(
             match section {
                 GallerySection::Overview => Some("ks-counter-inc"),
                 GallerySection::Overlays => Some("ks-open-dialog"),
-                GallerySection::PocketMoney => Some("pm-quick-add-5"),
                 _ => None,
             }
         } else {

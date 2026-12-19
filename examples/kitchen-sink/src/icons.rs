@@ -20,7 +20,6 @@ pub const SUN: SvgPicture = svg_picture!("assets/icons/sun.svg");
 pub const MOON: SvgPicture = svg_picture!("assets/icons/moon.svg");
 pub const CHEVRON_RIGHT: SvgPicture = svg_picture!("assets/icons/chevron-right.svg");
 pub const CHECK: SvgPicture = svg_picture!("assets/icons/check.svg");
-pub const HEART: SvgPicture = svg_picture!("assets/icons/heart.svg");
 
 /// Returns the Lucide icon picture for a gallery navigation section.
 pub const fn section_icon(section: GallerySection) -> SvgPicture {
@@ -33,6 +32,5 @@ pub const fn section_icon(section: GallerySection) -> SvgPicture {
         GallerySection::Motion => CAMERA,
         GallerySection::Vector => PENCIL,
         GallerySection::Markdown => FILE_TEXT,
-        GallerySection::PocketMoney => HEART,
     }
 }

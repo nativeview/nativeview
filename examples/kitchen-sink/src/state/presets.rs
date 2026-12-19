@@ -138,24 +138,17 @@ impl AccentPreset {
 /// Quiet sidebar navigation groups organizing the Kitchen Sink sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GalleryGroup {
-    Showcases,
     Foundations,
     Structure,
     MediaProse,
 }
 
 impl GalleryGroup {
-    pub const ALL: [Self; 4] = [
-        Self::Showcases,
-        Self::Foundations,
-        Self::Structure,
-        Self::MediaProse,
-    ];
+    pub const ALL: [Self; 3] = [Self::Foundations, Self::Structure, Self::MediaProse];
 
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Showcases => "Showcases",
             Self::Foundations => "Foundations",
             Self::Structure => "Structure",
             Self::MediaProse => "Media & Prose",
@@ -165,7 +158,6 @@ impl GalleryGroup {
     #[inline]
     pub const fn sections(self) -> &'static [GallerySection] {
         match self {
-            Self::Showcases => &[GallerySection::PocketMoney],
             Self::Foundations => &[
                 GallerySection::Overview,
                 GallerySection::Forms,
@@ -194,7 +186,6 @@ pub enum GallerySection {
     Motion = 5,
     Vector = 6,
     Markdown = 7,
-    PocketMoney = 8,
 }
 
 impl GallerySection {
@@ -209,7 +200,6 @@ impl GallerySection {
             Self::Motion => "motion",
             Self::Vector => "vector",
             Self::Markdown => "markdown",
-            Self::PocketMoney => "pocket-money",
         }
     }
 
@@ -217,7 +207,7 @@ impl GallerySection {
     /// `virtualization`) used by `NV_DEMO` and `set_props("demo" | "section")`.
     #[inline]
     pub fn from_id(id: &str) -> Option<Self> {
-        const ALIASES: [(&str, GallerySection); 28] = [
+        const ALIASES: [(&str, GallerySection); 24] = [
             ("overview", GallerySection::Overview),
             ("primitives", GallerySection::Overview),
             ("forms", GallerySection::Forms),
@@ -242,10 +232,6 @@ impl GallerySection {
             ("svg", GallerySection::Vector),
             ("icons", GallerySection::Vector),
             ("markdown", GallerySection::Markdown),
-            ("pocket-money", GallerySection::PocketMoney),
-            ("pocket_money", GallerySection::PocketMoney),
-            ("pocketmoney", GallerySection::PocketMoney),
-            ("money", GallerySection::PocketMoney),
         ];
         let s = id.trim();
         if s.eq_ignore_ascii_case("prose") || s.eq_ignore_ascii_case("rich-text") {
@@ -259,7 +245,6 @@ impl GallerySection {
     #[inline]
     pub const fn group(self) -> GalleryGroup {
         match self {
-            Self::PocketMoney => GalleryGroup::Showcases,
             Self::Overview | Self::Forms | Self::Selection => GalleryGroup::Foundations,
             Self::Overlays | Self::Layout => GalleryGroup::Structure,
             Self::Motion | Self::Vector | Self::Markdown => GalleryGroup::MediaProse,
@@ -277,7 +262,6 @@ impl GallerySection {
             Self::Motion => "Motion, Graphics & Resilience",
             Self::Vector => "Vector Graphics (SVG)",
             Self::Markdown => "Markdown & Rich Text",
-            Self::PocketMoney => "Pocket Money",
         }
     }
 
@@ -292,7 +276,6 @@ impl GallerySection {
             Self::Motion => "Motion",
             Self::Vector => "SVG",
             Self::Markdown => "Markdown",
-            Self::PocketMoney => "Money",
         }
     }
 
@@ -307,7 +290,6 @@ impl GallerySection {
             Self::Motion => "motion graphics resilience camera preview photo video recording spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
             Self::Vector => "vector svg icons markup lucide path fill rule nonzero evenodd stroke round caps curves quadratic cubic bezier arc tint currentcolor theme viewbox meet aspect",
             Self::Markdown => "markdown rich text commonmark gfm mdx prose table code fence syntax highlight task list checklist blockquote editor markdowninput toolbar mention split preview stats words recipe theme",
-            Self::PocketMoney => "pocket money kids savings jars allowance chores rotary dial liquid glass bottom sheet island toast confetti particles lottie 3d flip hero zoom scroll snap tabular superscript rolling number",
         }
     }
 
@@ -322,7 +304,6 @@ impl GallerySection {
             Self::Motion => "4",
             Self::Vector => "5",
             Self::Markdown => "2",
-            Self::PocketMoney => "10",
         }
     }
 
