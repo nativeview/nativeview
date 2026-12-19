@@ -36,7 +36,7 @@ private class MemoryClipboardTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != ClipboardDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         calls += 1
         return when (methodId) {
@@ -50,7 +50,7 @@ private class MemoryClipboardTransport : NvTransport {
             ClipboardDirectConstants.METHOD_WRITE_TEXT_ASYNC -> {
                 val t = String(request, Charsets.UTF_8)
                 if (t.indexOf('\u0000') >= 0) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "embedded NUL")
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "embedded NUL")
                 }
                 text = t; rich = null; png = null; files = null
                 ByteArray(0)
@@ -118,11 +118,11 @@ private class MemoryClipboardTransport : NvTransport {
                 val n = r.readU32()
                 val out = List(n) { r.readStr() }
                 r.requireEnd()
-                if (out.isEmpty()) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty")
+                if (out.isEmpty()) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty")
                 files = out
                 ByteArray(0)
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
@@ -135,7 +135,7 @@ private class MemoryClipboardTransport : NvTransport {
         try {
             val reply = invokeSync(serviceId, methodId, request)
             onComplete.onComplete(0, reply)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), null)
         }
         return NvTransport.CancelHandle {}

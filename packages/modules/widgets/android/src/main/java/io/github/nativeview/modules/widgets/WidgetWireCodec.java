@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.widgets;
 
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import io.github.nativeview.host.Xxh64;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -96,7 +97,7 @@ public final class WidgetWireCodec {
 
     public static byte[] encodeTimelineMeta(WidgetTypes.WidgetTimelineMeta meta) {
         if (meta.entries.size() > WireCodec.DEFAULT_MAX_ITEMS) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "timeline entries exceed cap: " + meta.entries.size());
         }
         final WireCodec.Writer w = new WireCodec.Writer();
@@ -144,7 +145,7 @@ public final class WidgetWireCodec {
                 policy = WidgetTypes.WidgetReloadPolicy.never();
                 break;
             default:
-                throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "invalid reload policy tag " + tag);
+                throw new DirectException(WireCodec.ModStatus.CODEC.code, "invalid reload policy tag " + tag);
         }
         r.requireEnd();
         return new WidgetTypes.WidgetTimelineMeta(entries, policy);
@@ -152,7 +153,7 @@ public final class WidgetWireCodec {
 
     public static byte[] encodeConfigOptions(List<WidgetTypes.WidgetConfigOption> options) {
         if (options.size() > WireCodec.DEFAULT_MAX_ITEMS) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "config options exceed cap: " + options.size());
         }
         final WireCodec.Writer w = new WireCodec.Writer();
@@ -266,7 +267,7 @@ public final class WidgetWireCodec {
                 res = WidgetTypes.WidgetActionResult.openApp(r.readStr());
                 break;
             default:
-                throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "invalid action result tag " + tag);
+                throw new DirectException(WireCodec.ModStatus.CODEC.code, "invalid action result tag " + tag);
         }
         r.requireEnd();
         return res;
@@ -275,7 +276,7 @@ public final class WidgetWireCodec {
     public static byte[] encodeHttpActionCompletion(WidgetTypes.HttpActionCompletion c) {
         if (c.errKind < WidgetTypes.HttpCompletionErrorKind.NONE
                 || c.errKind > WidgetTypes.HttpCompletionErrorKind.OTHER) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "invalid HttpCompletionErrorKind " + c.errKind);
         }
         final WireCodec.Writer w = new WireCodec.Writer();
@@ -294,7 +295,7 @@ public final class WidgetWireCodec {
         final int httpStatus = r.readU16();
         final int errKind = r.readU8();
         if (errKind > WidgetTypes.HttpCompletionErrorKind.OTHER) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "invalid HttpCompletionErrorKind " + errKind);
+            throw new DirectException(WireCodec.ModStatus.CODEC.code, "invalid HttpCompletionErrorKind " + errKind);
         }
         final byte[] body = r.readBytes();
         r.requireEnd();
@@ -315,7 +316,7 @@ public final class WidgetWireCodec {
 
     public static WidgetTypes.LiveActivityStartRequest decodeLiveActivityStartRequest(byte[] bytes) {
         if (bytes == null) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityStartRequest wire bytes");
+            throw new DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityStartRequest wire bytes");
         }
         final WireCodec.Reader r = new WireCodec.Reader(bytes);
         final String kind = r.readStr();
@@ -343,7 +344,7 @@ public final class WidgetWireCodec {
 
     public static WidgetTypes.LiveActivityUpdateRequest decodeLiveActivityUpdateRequest(byte[] bytes) {
         if (bytes == null) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityUpdateRequest wire bytes");
+            throw new DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityUpdateRequest wire bytes");
         }
         final WireCodec.Reader r = new WireCodec.Reader(bytes);
         final String activityId = r.readStr();
@@ -370,7 +371,7 @@ public final class WidgetWireCodec {
 
     public static WidgetTypes.LiveActivityEndRequest decodeLiveActivityEndRequest(byte[] bytes) {
         if (bytes == null) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityEndRequest wire bytes");
+            throw new DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityEndRequest wire bytes");
         }
         final WireCodec.Reader r = new WireCodec.Reader(bytes);
         final String activityId = r.readStr();
@@ -378,7 +379,7 @@ public final class WidgetWireCodec {
         final byte[] finalStateBytes = r.readBytes();
         final int dismissalPolicy = r.readU8();
         if (!WidgetTypes.LiveActivityDismissalPolicy.isValid(dismissalPolicy)) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "invalid LiveActivityDismissalPolicy: " + dismissalPolicy);
         }
         final Long dismissAfterEpochS = readOptI64(r);
@@ -403,7 +404,7 @@ public final class WidgetWireCodec {
 
     public static byte[] encodeActiveLiveActivities(List<LiveUpdateTypes.ActiveLiveActivityInfo> list) {
         if (list.size() > WireCodec.DEFAULT_MAX_ITEMS) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "active live activities exceed cap: " + list.size());
         }
         final WireCodec.Writer w = new WireCodec.Writer();
@@ -439,7 +440,7 @@ public final class WidgetWireCodec {
             w.putBool(false);
         }
         if (summary.segments.size() > WireCodec.DEFAULT_MAX_ITEMS) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "live activity segments exceed cap: " + summary.segments.size());
         }
         w.putU32(summary.segments.size());
@@ -448,7 +449,7 @@ public final class WidgetWireCodec {
             w.putU32(seg.colorRgba);
         }
         if (summary.points.size() > WireCodec.DEFAULT_MAX_ITEMS) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "live activity points exceed cap: " + summary.points.size());
         }
         w.putU32(summary.points.size());
@@ -479,7 +480,7 @@ public final class WidgetWireCodec {
         }
         putOptStr(w, summary.url);
         if (summary.actions.size() > WireCodec.DEFAULT_MAX_ITEMS) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.CODEC.code, "live activity actions exceed cap: " + summary.actions.size());
         }
         w.putU32(summary.actions.size());
@@ -590,7 +591,7 @@ public final class WidgetWireCodec {
         final int count = r.readU32();
         if (count < 0 || count > WireCodec.DEFAULT_MAX_ITEMS
                 || (minElemBytes > 0 && count > r.remaining() / minElemBytes)) {
-            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "count exceeds cap: " + count);
+            throw new DirectException(WireCodec.ModStatus.CODEC.code, "count exceeds cap: " + count);
         }
         return count;
     }

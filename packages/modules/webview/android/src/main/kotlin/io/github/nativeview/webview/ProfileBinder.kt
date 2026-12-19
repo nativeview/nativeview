@@ -6,6 +6,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.Xxh64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -103,10 +104,10 @@ object WebViewProfileIsolation {
             null
         } else {
             UrlPolicy.validateDataPartition(rawPartition)
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid WebView data_partition")
+                ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid WebView data_partition")
         }
         if ((ephemeral || validated != null) && !profileBinder.isMultiProfileSupported()) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "Android WebView MULTI_PROFILE is unavailable for isolated/ephemeral sessions",
             )
@@ -137,7 +138,7 @@ object WebViewProfileIsolation {
                 activeEphemeralProfiles.remove(ephemeralName)
             }
             webView.destroy()
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "failed to bind WebView profile: ${t.message ?: t.javaClass.simpleName}",
             )

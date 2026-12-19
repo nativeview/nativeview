@@ -3,6 +3,7 @@ package io.github.nativeview.storage
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.HybridStorageSpec
 
 /** Single mutation inside an atomic [StorageStore.commitBatch] transaction. */
@@ -51,7 +52,7 @@ class AndroidStorageHost(
             try {
                 prefs.getString(encodedKey, null)
             } catch (_: ClassCastException) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.CODEC.code,
                     "storage entry is not a String envelope",
                 )
@@ -66,7 +67,7 @@ class AndroidStorageHost(
         synchronized(lock) {
             val committed = prefs.edit().putString(encodedKey, encodedValue).commit()
             if (!committed) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences commit failed")
+                throw DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences commit failed")
             }
         }
     }
@@ -77,7 +78,7 @@ class AndroidStorageHost(
             if (!prefs.contains(encodedKey)) return false
             val committed = prefs.edit().remove(encodedKey).commit()
             if (!committed) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences delete commit failed")
+                throw DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences delete commit failed")
             }
             return true
         }
@@ -101,7 +102,7 @@ class AndroidStorageHost(
         for (idx in 0 until minOf(matched.size, cappedLimit)) {
             val (_, pair) = matched[idx]
             val str = pair.second as? String
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "storage entry is not a String envelope")
+                ?: throw DirectException(WireCodec.ModStatus.CODEC.code, "storage entry is not a String envelope")
             out.add(StorageEntry(pair.first, StorageCodec.decodeValue(str)))
         }
         return out
@@ -135,7 +136,7 @@ class AndroidStorageHost(
             }
             val committed = editor.commit()
             if (!committed) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences batch commit failed")
+                throw DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences batch commit failed")
             }
         }
     }
@@ -151,7 +152,7 @@ class AndroidStorageHost(
             }
             val committed = editor.commit()
             if (!committed) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences clear commit failed")
+                throw DirectException(WireCodec.ModStatus.IO_ERROR.code, "SharedPreferences clear commit failed")
             }
             return keys.size
         }

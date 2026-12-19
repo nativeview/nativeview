@@ -86,7 +86,7 @@ pub(crate) fn emit_kotlin_wire_write(
             writeln!(out, "{indent}    val _nvArr{depth} = {expr}");
             writeln!(
                 out,
-                "{indent}    if (_nvArr{depth}.size != {len}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"fixed array length mismatch\")"
+                "{indent}    if (_nvArr{depth}.size != {len}) throw DirectException(WireCodec.ModStatus.CODEC.code, \"fixed array length mismatch\")"
             );
             writeln!(out, "{indent}    for (_nvEl{depth} in _nvArr{depth}) {{");
             emit_kotlin_wire_write(
@@ -191,13 +191,13 @@ pub(crate) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}    val _nvN{depth} = {r}.readU32()");
             writeln!(
                 out,
-                "{indent}    if (_nvN{depth} < 0 || _nvN{depth} > WireCodec.DEFAULT_MAX_ITEMS) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"list length out of bounds\")"
+                "{indent}    if (_nvN{depth} < 0 || _nvN{depth} > WireCodec.DEFAULT_MAX_ITEMS) throw DirectException(WireCodec.ModStatus.CODEC.code, \"list length out of bounds\")"
             );
             if min_elem > 0 {
                 writeln!(out, "{indent}    val _nvMaxFit{depth} = {r}.remaining() / {min_elem}");
                 writeln!(
                     out,
-                    "{indent}    if (_nvN{depth} > _nvMaxFit{depth}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"truncated list\")"
+                    "{indent}    if (_nvN{depth} > _nvMaxFit{depth}) throw DirectException(WireCodec.ModStatus.CODEC.code, \"truncated list\")"
                 );
                 writeln!(
                     out,
@@ -307,7 +307,7 @@ pub(crate) fn emit_kotlin_encode_req(
 ) {
     match &cm.req_wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{indent}val _nvReqBytes = ByteArray(0)");
+            writeln!(out, "{indent}val _nvReqBytes = WireCodec.EMPTY_BYTES");
         }
         WirePayloadShape::RawStr => {
             let p = kotlin_ident(&cm.spec.params[0].name);
@@ -347,7 +347,7 @@ pub(crate) fn emit_kotlin_encode_req(
     }
 }
 
-/// Emits Kotlin statements decoding `_nvReply` into `val _nvOut`.
+/// Emits Kotlin statements decoding borrowed `ByteBuffer` `_nvReply` into `val _nvDec`.
 pub(crate) fn emit_kotlin_decode_reply(
     out: &mut CodeWriter,
     indent: &str,
@@ -360,30 +360,33 @@ pub(crate) fn emit_kotlin_decode_reply(
         WirePayloadShape::RawStr => {
             writeln!(
                 out,
-                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeRawStr(_nvReply)"
+                "{indent}val _nvDec: {ok_kt} = WireCodec.decodeRawStr(_nvReply)"
             );
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "{indent}val _nvOut: {ok_kt} = _nvReply");
+            writeln!(
+                out,
+                "{indent}val _nvDec: {ok_kt} = WireCodec.copyRemaining(_nvReply)"
+            );
         }
         WirePayloadShape::OptRawStr => {
             writeln!(
                 out,
-                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawStr(_nvReply)"
+                "{indent}val _nvDec: {ok_kt} = WireCodec.decodeOptRawStr(_nvReply)"
             );
         }
         WirePayloadShape::OptRawBytes => {
             writeln!(
                 out,
-                "{indent}val _nvOut: {ok_kt} = WireCodec.decodeOptRawBytes(_nvReply)"
+                "{indent}val _nvDec: {ok_kt} = WireCodec.decodeOptRawBytes(_nvReply)"
             );
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
             writeln!(out, "{indent}val _nvR = WireCodec.Reader(_nvReply)");
-            writeln!(out, "{indent}val _nvOut: {ok_kt}");
-            emit_kotlin_wire_read(out, indent, "_nvR", "_nvOut", cm.ok_ty, spec, 0);
+            writeln!(out, "{indent}val _nvDec: {ok_kt}");
+            emit_kotlin_wire_read(out, indent, "_nvR", "_nvDec", cm.ok_ty, spec, 0);
             writeln!(out, "{indent}_nvR.requireEnd()");
         }
     }

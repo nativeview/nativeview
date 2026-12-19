@@ -7,6 +7,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.nativeview.clipboard.AndroidClipboardHost
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.RichClipboardPayload
 import java.io.File
@@ -77,7 +78,7 @@ class NvClipboardFlutterPlugin(
                 "readText" -> result.success(activeHost.readText(0L))
                 "writeText" -> {
                     val text = call.argument<Any?>("text") as? String
-                        ?: throw WireCodec.DirectException(
+                        ?: throw DirectException(
                             WireCodec.ModStatus.INVALID_ARG.code,
                             "writeText requires string argument 'text'",
                         )
@@ -111,7 +112,7 @@ class NvClipboardFlutterPlugin(
                 "readImagePng" -> result.success(activeHost.readImagePng(0L))
                 "writeImagePng" -> {
                     val png = call.argument<Any?>("png") as? ByteArray
-                        ?: throw WireCodec.DirectException(
+                        ?: throw DirectException(
                             WireCodec.ModStatus.INVALID_ARG.code,
                             "writeImagePng requires ByteArray argument 'png'",
                         )
@@ -121,14 +122,14 @@ class NvClipboardFlutterPlugin(
                 "readFiles" -> result.success(activeHost.readFiles(0L))
                 "writeFiles" -> {
                     val rawPaths = call.argument<Any?>("paths") as? List<*>
-                        ?: throw WireCodec.DirectException(
+                        ?: throw DirectException(
                             WireCodec.ModStatus.INVALID_ARG.code,
                             "writeFiles requires List<String> argument 'paths'",
                         )
                     val paths = ArrayList<String>(rawPaths.size)
                     for (entry in rawPaths) {
                         if (entry !is String) {
-                            throw WireCodec.DirectException(
+                            throw DirectException(
                                 WireCodec.ModStatus.INVALID_ARG.code,
                                 "writeFiles entries must be strings",
                             )
@@ -140,12 +141,12 @@ class NvClipboardFlutterPlugin(
                 }
                 "hasFormat" -> {
                     val formatName = call.argument<Any?>("format") as? String
-                        ?: throw WireCodec.DirectException(
+                        ?: throw DirectException(
                             WireCodec.ModStatus.INVALID_ARG.code,
                             "hasFormat requires string argument 'format'",
                         )
                     val format = parseFormat(formatName)
-                        ?: throw WireCodec.DirectException(
+                        ?: throw DirectException(
                             WireCodec.ModStatus.INVALID_ARG.code,
                             "unknown clipboard format '$formatName'",
                         )
@@ -153,7 +154,7 @@ class NvClipboardFlutterPlugin(
                 }
                 else -> result.notImplemented()
             }
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             result.error("NV_${e.statusCode()}", e.message, null)
         } catch (e: Throwable) {
             result.error(
@@ -166,7 +167,7 @@ class NvClipboardFlutterPlugin(
 
     private fun optionalStringArg(call: MethodCall, key: String): String? {
         val raw = call.argument<Any?>(key) ?: return null
-        return raw as? String ?: throw WireCodec.DirectException(
+        return raw as? String ?: throw DirectException(
             WireCodec.ModStatus.INVALID_ARG.code,
             "writeRich argument '$key' must be a string or null",
         )

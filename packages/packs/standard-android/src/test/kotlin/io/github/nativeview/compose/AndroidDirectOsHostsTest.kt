@@ -23,6 +23,7 @@ import io.github.nativeview.filesystem.DocumentPickerDelegate
 import io.github.nativeview.haptics.AndroidHapticsHost
 import io.github.nativeview.haptics.compose.composeHapticPerformer
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
 import io.github.nativeview.hybrid.HapticStyle
@@ -391,7 +392,7 @@ class AndroidDirectOsHostsTest {
             // If a future Robolectric adds AndroidKeyStore, roundtrip must still succeed!
             assertArrayEquals(byteArrayOf(1, 2, 3), prodHost.get(0L, "io.github.nativeview.test", "acct"))
             assertTrue(prodHost.delete(0L, "io.github.nativeview.test", "acct"))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
 
@@ -410,13 +411,13 @@ class AndroidDirectOsHostsTest {
         try {
             host.set(0L, "", "token", byteArrayOf(1))
             fail("expected INVALID_ARG on empty service")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
         try {
             host.set(0L, "svc\u0000bad", "token", byteArrayOf(1))
             fail("expected INVALID_ARG on NUL byte in service")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
         assertFalse(
@@ -443,7 +444,7 @@ class AndroidDirectOsHostsTest {
         try {
             host.get(0L, "svc.alpha", "user2")
             fail("AAD mismatch after swapping ciphertext files must fail authentication")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.IO_ERROR.code, e.statusCode())
         }
 
@@ -454,7 +455,7 @@ class AndroidDirectOsHostsTest {
         try {
             host.get(0L, "svc.alpha", "user1")
             fail("tampered ciphertext must fail GCM authentication")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.IO_ERROR.code, e.statusCode())
         }
 
@@ -517,13 +518,13 @@ class AndroidDirectOsHostsTest {
         try {
             host.impact(0L, ImpactStyle.Light)
             fail("expected UNSUPPORTED when device has no vibrator")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
         try {
             host.prepare(0L, HapticStyle.Selection)
             fail("expected UNSUPPORTED on prepare when device has no view or vibrator")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
     }

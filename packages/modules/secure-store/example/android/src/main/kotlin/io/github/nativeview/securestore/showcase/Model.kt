@@ -2,6 +2,7 @@ package io.github.nativeview.securestore.showcase
 
 import android.content.Context
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.SecureStoreClient
 import io.github.nativeview.securestore.AndroidKeyStoreProvider
 import io.github.nativeview.securestore.AndroidSecureStoreHost
@@ -174,7 +175,7 @@ class ShowcaseModel(
             statusText = "Stored ${secret.size} B for ($service, $account)"
             logEntries.record("SET [${driverMode.label}] $service/$account (${secret.size} B)", isError = false)
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("set", e)
             false
         }
@@ -196,7 +197,7 @@ class ShowcaseModel(
                 logEntries.record("GET [${driverMode.label}] $service/$account -> <not found>", isError = false)
             }
             result
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("get", e)
             null
         }
@@ -216,7 +217,7 @@ class ShowcaseModel(
             statusText = "Exists($service, $account) = $exists"
             logEntries.record("EXISTS [${driverMode.label}] $service/$account -> $exists", isError = false)
             exists
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("exists", e)
             null
         }
@@ -238,14 +239,14 @@ class ShowcaseModel(
             }
             logEntries.record("DELETE [${driverMode.label}] $service/$account -> deleted=$deleted", isError = false)
             deleted
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("delete", e)
             null
         }
     }
 
     /**
-     * Executes a strict validation probe and asserts [WireCodec.DirectException] with exact
+     * Executes a strict validation probe and asserts [DirectException] with exact
      * [WireCodec.ModStatus.INVALID_ARG].
      *
      * - Host key probes (`EMPTY_SERVICE`, `EMPTY_ACCOUNT`, `NUL_SERVICE`, `NUL_ACCOUNT`) invoke
@@ -275,7 +276,7 @@ class ShowcaseModel(
                 }
             }
             throw IllegalStateException("Validation probe ${probe.label} unexpectedly succeeded")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             e
         }
 
@@ -326,7 +327,7 @@ class ShowcaseModel(
         lastErrorStatus = null
     }
 
-    private fun recordDirectError(action: String, error: WireCodec.DirectException) {
+    private fun recordDirectError(action: String, error: DirectException) {
         val status = WireCodec.ModStatus.fromCode(error.statusCode())
         lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
@@ -366,7 +367,7 @@ class ShowcaseModel(
         fun validateControlChars(service: String, account: String) {
             for (ch in service) {
                 if (ch != '\u0000' && (ch.code <= 0x1F || ch.code == 0x7F)) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "secure-store service must not contain ASCII control characters",
                     )
@@ -374,7 +375,7 @@ class ShowcaseModel(
             }
             for (ch in account) {
                 if (ch != '\u0000' && (ch.code <= 0x1F || ch.code == 0x7F)) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "secure-store account must not contain ASCII control characters",
                     )
@@ -385,7 +386,7 @@ class ShowcaseModel(
         fun validateShowcaseLimits(service: String, account: String, secret: ByteArray) {
             validateControlChars(service, account)
             if (secret.size > MAX_SECRET_BYTES) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "secret exceeds showcase size cap of $MAX_SECRET_BYTES bytes (got ${secret.size})",
                 )

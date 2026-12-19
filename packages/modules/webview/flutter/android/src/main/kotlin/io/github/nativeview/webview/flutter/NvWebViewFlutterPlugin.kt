@@ -23,6 +23,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.webview.AndroidWebViewHost
 import io.github.nativeview.webview.AndroidWebViewProfileBinder
 import io.github.nativeview.webview.UrlPolicy
@@ -232,7 +233,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             }
             try {
                 dispatchMethod(call, result)
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 fail(result, e.statusCode(), e.message ?: "WebView error")
             } catch (t: Throwable) {
                 fail(result, WireCodec.ModStatus.INTERNAL_ERROR.code, t.message ?: "WebView internal error")
@@ -270,7 +271,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             "goBack" -> {
                 val s = requireLiveSession(call)
                 if (!s.allowsBackForward) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
+                    throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
                 }
                 if (s.webView.canGoBack()) s.webView.goBack()
                 result.success(null)
@@ -278,7 +279,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             "goForward" -> {
                 val s = requireLiveSession(call)
                 if (!s.allowsBackForward) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
+                    throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
                 }
                 if (s.webView.canGoForward()) s.webView.goForward()
                 result.success(null)
@@ -348,14 +349,14 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
     private fun handleCreateSession(call: MethodCall, result: MethodChannel.Result) {
         val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
         if (sid <= 0) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "sessionId must be positive")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "sessionId must be positive")
         }
         val rawInitial = call.argument<String>("initialUrl") ?: ""
         val trimmedInitial = if (rawInitial.isEmpty()) {
             null
         } else {
             UrlPolicy.validateUrl(rawInitial)
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked initial WebView URL")
+                ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked initial WebView URL")
         }
         val allowsBackForward = call.argument<Boolean>("allowsBackForward") ?: true
         val javascriptEnabled = call.argument<Boolean>("javascriptEnabled") ?: true
@@ -363,7 +364,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val ephemeral = call.argument<Boolean>("ephemeral") ?: false
         val rawPart = call.argument<Any>("dataPartition")
         if (rawPart != null && rawPart !is String) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "dataPartition must be a String")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "dataPartition must be a String")
         }
         val validatedPartition = WebViewProfileIsolation.prepareIsolation(profileBinder, rawPart as String?, ephemeral)
 
@@ -413,7 +414,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
     private fun handleNavigate(call: MethodCall, result: MethodChannel.Result) {
         val raw = call.argument<String>("url") ?: ""
         val safe = UrlPolicy.validateUrl(raw)
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView URL")
+            ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView URL")
         val s = requireLiveSession(call)
         s.lastRequestedUrl = safe
         s.webView.loadUrl(safe)
@@ -427,7 +428,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             null
         } else {
             UrlPolicy.validateUrl(rawBase)
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView baseUrl")
+                ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView baseUrl")
         }
         val s = requireLiveSession(call)
         s.lastRequestedUrl = safeBase ?: "about:blank"
@@ -440,7 +441,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         UrlPolicy.validateMessageBody(message)
         val s = requireLiveSession(call)
         if (!s.javascriptEnabled) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "JavaScript disabled")
+            throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "JavaScript disabled")
         }
         val js = "window.dispatchEvent(new MessageEvent('message',{data:${UrlPolicy.jsonStringLiteral(message)}}));"
         s.webView.evaluateJavascript(js, null)
@@ -524,7 +525,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
         val s = sessions[sid]
         if (s == null || s.destroyed) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown WebView session $sid")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown WebView session $sid")
         }
         return s
     }

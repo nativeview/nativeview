@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Range
 import android.util.Size
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraDimensions
@@ -94,11 +95,11 @@ class Camera2DiscoveryBackend(context: Context) : CameraDiscoveryBackend {
 
     override fun listFormats(deviceId: String): List<CameraFormatInfo> {
         val manager = cameraManager
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "camera manager unavailable")
+            ?: throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "camera manager unavailable")
         val chars = try {
             manager.getCameraCharacteristics(deviceId)
         } catch (_: Throwable) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "camera device $deviceId not found")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "camera device $deviceId not found")
         }
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: return emptyList()

@@ -83,6 +83,7 @@ struct JavaHostEventListener {
     JavaVM* jvm = nullptr;
     jobject global_ref = nullptr;
     jmethodID on_event_method = nullptr;
+    bool is_direct = false;
     ~Target() noexcept;
   };
   std::mutex mu;
@@ -222,8 +223,11 @@ inline void with_env(JavaVM* jvm, Fn&& callback) {
 
 /// Copies a Java `byte[]` into a small stack buffer (or heap vector above 512 B) and passes its
 /// span to `fn`, avoiding off-heap `DirectByteBuffer` allocations on cross-thread host ingress.
+/// Returns `err_rc` on JNI exception (pass `NV_HOST_INVALID_ARG` on host-status paths so failure
+/// never collides with `NV_HOST_PENDING == +1`).
 template <class Fn>
-inline jint with_byte_array_span(JNIEnv* env, jbyteArray arr, Fn&& fn) {
+inline jint with_byte_array_span(JNIEnv* env, jbyteArray arr, Fn&& fn,
+                                 jint err_rc = NV_RUNTIME_INVALID_ARG) {
   if (arr == nullptr) return static_cast<jint>(fn(std::span<const uint8_t>{}));
   const jsize len = env->GetArrayLength(arr);
   if (len <= 0) return static_cast<jint>(fn(std::span<const uint8_t>{}));
@@ -231,12 +235,12 @@ inline jint with_byte_array_span(JNIEnv* env, jbyteArray arr, Fn&& fn) {
   if (len <= kStackCap) {
     uint8_t stack[kStackCap];
     env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(stack));
-    if (clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+    if (clear_exception(env)) return err_rc;
     return static_cast<jint>(fn(std::span<const uint8_t>(stack, static_cast<size_t>(len))));
   }
   std::vector<uint8_t> heap(static_cast<size_t>(len));
   env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(heap.data()));
-  if (clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+  if (clear_exception(env)) return err_rc;
   return static_cast<jint>(fn(std::span<const uint8_t>(heap.data(), heap.size())));
 }
 

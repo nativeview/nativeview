@@ -2,6 +2,7 @@ package io.github.nativeview.notifications.showcase
 
 import android.content.Intent
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.NotificationAction
 import io.github.nativeview.hybrid.NotificationActionKind
 import io.github.nativeview.hybrid.NotificationChannelSpec
@@ -302,7 +303,7 @@ class ShowcaseController(
         val code = try {
             client.scheduleOrShow(probe.buildRequest())
             WireCodec.ModStatus.OK.code
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             e.statusCode()
         }
         val pass = code == WireCodec.ModStatus.INVALID_ARG.code
@@ -352,7 +353,7 @@ class ShowcaseController(
     private fun <T> perform(action: String, block: () -> T, describe: (T) -> String): T? {
         val value = try {
             block()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure(action, e.statusCode(), e.message ?: "DirectException")
             return null
         } catch (e: Exception) {

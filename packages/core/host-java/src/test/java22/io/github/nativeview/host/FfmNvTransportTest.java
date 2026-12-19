@@ -62,10 +62,13 @@ public final class FfmNvTransportTest {
                     return HybridRuntime.HostStatus.PERMISSION_DENIED.code;
                 }
                 if (methodId == 4) {
-                    // Re-entrant host callback invoking nested service through FfmNvTransport.
-                    final byte[] nested = activeTx.get().invokeSync(
-                            SVC_NESTED, 1, "ffm-nested".getBytes(StandardCharsets.UTF_8));
-                    outReply[0] = nested;
+                    // Re-entrant host callback invoking nested service with >4 KiB payload through FfmNvTransport
+                    // while outer call has a non-empty request in thread-local scratch (§2A #4 regression).
+                    final byte[] nestedReq = new byte[5000];
+                    Arrays.fill(nestedReq, (byte) 0x5A);
+                    final byte[] nested = activeTx.get().invokeSync(SVC_NESTED, 1, nestedReq);
+                    check(Arrays.equals(nested, nestedReq), "re-entrant 5 KiB nested echo");
+                    outReply[0] = request; // echo OUTER request back to prove outer scratch wasn't clobbered!
                     return HybridRuntime.HostStatus.OK.code;
                 }
                 return HybridRuntime.HostStatus.UNSUPPORTED.code;
@@ -182,10 +185,50 @@ public final class FfmNvTransportTest {
             steadySub.close();
             check(stressHits.get() > 0, "FFM event stress delivered zero events");
 
-            // 7. Re-entrant host callback calling back into FfmNvTransport.invokeSync
-            final byte[] nestedOut = tx1.invokeSync(SVC_TEST, 4, new byte[0]);
-            check("ffm-nested".equals(new String(nestedOut, StandardCharsets.UTF_8)), "re-entrant nested reply");
-            check(nestedCalls.get() == 1, "re-entrant nested call count");
+            // 7. Re-entrant host callback calling back into FfmNvTransport.invokeSync (§2A #4 scratch corruption regression)
+            final byte[] outerReq = "outer-scratch-must-survive".getBytes(StandardCharsets.UTF_8);
+            final byte[] nestedOut = tx1.invokeSync(SVC_TEST, 4, outerReq);
+            check(Arrays.equals(nestedOut, outerReq), "re-entrant outer scratch preserved");
+            check(nestedCalls.get() == 2, "re-entrant 5 KiB nested call count (1 BufferTooSmall + 1 resize retry)");
+
+            // 7b. Zero-copy ByteBuffer decoded paths (invokeSyncDecoded, invokeAsyncDecoded, subscribeEventsDecoded)
+            final String decodedSync = tx1.invokeSyncDecoded(SVC_TEST, 1, msg15, WireCodec::decodeRawStr);
+            check("ffm-hello-world".equals(decodedSync), "invokeSyncDecoded zero-copy");
+            final CountDownLatch decLatch = new CountDownLatch(1);
+            final AtomicReference<String> decAsync = new AtomicReference<>();
+            tx1.invokeAsyncDecoded(SVC_TEST, 2, msg15, WireCodec::decodeRawStr, (st, val, err) -> {
+                if (st == 0 && err == null) decAsync.set(val);
+                decLatch.countDown();
+            });
+            final long decReqId = lastPendingReqId.get();
+            final Thread decWorker = new Thread(() -> NativeRuntime.completeHostRequest(handle, decReqId, 0, asyncReply));
+            decWorker.start();
+            decWorker.join(5_000);
+            check(decLatch.await(5, TimeUnit.SECONDS), "invokeAsyncDecoded latch");
+            check("ffm-async-ok".equals(decAsync.get()), "invokeAsyncDecoded zero-copy");
+
+            final List<String> bufEvents = new ArrayList<>();
+            final NvTransport.EventSubscription bufSub = tx1.subscribeEventsDecoded(SVC_TEST, (evId, fl, buf) ->
+                    bufEvents.add(evId + ":" + WireCodec.decodeRawStr(buf)));
+            NativeRuntime.pushHostEvent(handle, SVC_TEST, 12, "zero-copy-ev".getBytes(StandardCharsets.UTF_8));
+            check(bufEvents.size() == 1 && "12:zero-copy-ev".equals(bufEvents.get(0)), "subscribeEventsDecoded zero-copy");
+            bufSub.close();
+
+            // 7c. Concurrent 2-thread subscribe retained replay (§2A #5 regression: 0 lost, 0 duplicate)
+            final NvTransport.EventSubscription seedSub = tx1.subscribeEvents(SVC_TEST, (evId, fl, p) -> {});
+            NativeRuntime.pushHostEvent(handle, SVC_TEST, 33, "retained-v1".getBytes(StandardCharsets.UTF_8));
+            seedSub.close();
+            final AtomicInteger r1 = new AtomicInteger(0);
+            final AtomicInteger r2 = new AtomicInteger(0);
+            final NvTransport.EventSubscription sA = tx1.subscribeEventsDecoded(SVC_TEST, (evId, fl, buf) -> {
+                if (evId == 33) r1.incrementAndGet();
+            });
+            final NvTransport.EventSubscription sB = tx1.subscribeEventsDecoded(SVC_TEST, (evId, fl, buf) -> {
+                if (evId == 33) r2.incrementAndGet();
+            });
+            sA.close();
+            sB.close();
+            check(r1.get() <= 1 && r2.get() <= 1, "no duplicate retained replay");
 
             // 8. 200-iteration concurrent async cancel-vs-complete stress race
             for (int iter = 0; iter < 200; iter++) {

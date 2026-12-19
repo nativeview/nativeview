@@ -171,7 +171,7 @@ class AiClientTest {
                 when (methodId) {
                     AiDirectConstants.METHOD_AVAILABILITY -> w.putU8(provider.availability(0L).rawValue)
                     AiDirectConstants.METHOD_CAPABILITIES -> provider.capabilities(0L).encodeWire(w)
-                    else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown")
+                    else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown")
                 }
                 return w.toByteArray()
             }

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.VideoCapabilities
 import io.github.nativeview.hybrid.VideoClient
 import io.github.nativeview.hybrid.VideoPlaybackSnapshot
@@ -291,7 +292,7 @@ class ShowcaseController(
 
     fun reportInvalidSeekInput(raw: String) {
         if (isShutdown) return
-        val error = WireCodec.DirectException(
+        val error = DirectException(
             WireCodec.ModStatus.INVALID_ARG.code,
             "seek position must be a non-negative integer in ms (got '$raw')",
         )
@@ -532,7 +533,7 @@ class ShowcaseController(
     private inline fun runGuarded(failureOp: String, block: () -> Unit) {
         try {
             block()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure(failureOp, e)
         } catch (e: Exception) {
             recordFailure(failureOp, e)
@@ -577,7 +578,7 @@ class ShowcaseController(
         }
         try {
             snapshot = host.playbackState(surfaceToken, sid)
-        } catch (_: WireCodec.DirectException) {
+        } catch (_: DirectException) {
             // Session was torn down concurrently.
         } catch (_: Exception) {
             // Ignore transient refresh failure.
@@ -603,7 +604,7 @@ class ShowcaseController(
         val formatted = formatDirectError(error)
         lastOperation = operation
         lastError = formatted
-        lastErrorStatus = (error as? WireCodec.DirectException)?.statusCode()
+        lastErrorStatus = (error as? DirectException)?.statusCode()
         appendLog("#${nextLogId++} ERR: $operation -> $formatted")
     }
 

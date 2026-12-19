@@ -7,6 +7,7 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -73,7 +74,7 @@ final class LiveUpdatePlatform {
         @Override
         public void notify(int notificationId, Notification notification, NvLiveUpdateManager.BuiltLiveUpdate built) {
             if (notificationManager == null) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code, "NotificationManager service unavailable");
             }
             notificationManager.notify(NvLiveUpdateManager.NOTIFICATION_TAG, notificationId, notification);

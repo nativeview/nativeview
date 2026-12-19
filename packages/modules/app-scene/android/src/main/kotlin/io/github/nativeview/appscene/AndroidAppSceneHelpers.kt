@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.DisplayInfo
 import io.github.nativeview.hybrid.FlyoutAnchorKind
 import io.github.nativeview.hybrid.NvAppSceneSurfacePolicy
@@ -107,13 +108,13 @@ internal object AndroidAppSceneHelpers {
         if (label == null) return
         val maxBytes = NvAppSceneSurfacePolicy.MAX_APP_BADGE_BYTES
         if (label.toByteArray(Charsets.UTF_8).size > maxBytes) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "badge exceeds $maxBytes bytes",
             )
         }
         if (label.any { it.code < 0x20 || it.code == 0x7F }) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "badge must not contain ASCII control characters",
             )
@@ -123,25 +124,25 @@ internal object AndroidAppSceneHelpers {
     fun validateTitle(title: String) {
         val maxBytes = NvAppSceneSurfacePolicy.MAX_WINDOW_TITLE_BYTES
         if (title.toByteArray(Charsets.UTF_8).size > maxBytes || title.indexOf('\u0000') >= 0) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid surface title")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid surface title")
         }
     }
 
     fun validateSize(size: Size2f, label: String) {
         if (!size.width.isFinite() || !size.height.isFinite() || size.width <= 0f || size.height <= 0f) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label must be finite and > 0")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label must be finite and > 0")
         }
     }
 
     fun validateRect(rect: ScreenRect, requirePositive: Boolean, label: String) {
         if (!rect.x.isFinite() || !rect.y.isFinite() || !rect.width.isFinite() || !rect.height.isFinite()) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label must be finite")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label must be finite")
         }
         if (requirePositive && (rect.width <= 0f || rect.height <= 0f)) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label dimensions must be > 0")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label dimensions must be > 0")
         }
         if (!requirePositive && (rect.width < 0f || rect.height < 0f)) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label dimensions must be >= 0")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "$label dimensions must be >= 0")
         }
     }
 
@@ -154,18 +155,18 @@ internal object AndroidAppSceneHelpers {
     ) {
         if (anchorRect != null) validateRect(anchorRect, requirePositive = false, label = "anchor_rect")
         when (kind) {
-            FlyoutAnchorKind.None -> throw WireCodec.DirectException(
+            FlyoutAnchorKind.None -> throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "AnchoredFlyout requires non-None anchor_kind",
             )
             FlyoutAnchorKind.StatusItem -> {
                 if (anchorId == 0) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "StatusItem requires non-zero anchor_id",
                     )
                 }
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.UNSUPPORTED.code,
                     "Android does not support StatusItem flyout anchoring",
                 )
@@ -173,7 +174,7 @@ internal object AndroidAppSceneHelpers {
             FlyoutAnchorKind.SurfaceRect -> {
                 val refId = if (isReanchor) anchorId else parentSurfaceId
                 if (refId == 0 || anchorRect == null) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "SurfaceRect requires non-zero parent surface id and anchor_rect",
                     )
@@ -181,7 +182,7 @@ internal object AndroidAppSceneHelpers {
             }
             FlyoutAnchorKind.ScreenRect -> {
                 if (anchorRect == null) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "ScreenRect requires anchor_rect",
                     )
@@ -196,15 +197,15 @@ internal object AndroidAppSceneHelpers {
         if (keyBytes.isEmpty() || keyBytes.size > maxKeyBytes ||
             spec.surfaceKey.any { it.code < 0x20 || it.code == 0x7F }
         ) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid surface_key")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid surface_key")
         }
         validateTitle(spec.title)
         if ((spec.flags and NvAppSceneSurfacePolicy.VALID_WINDOW_FLAGS_MASK.inv()) != 0) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown window flags bits")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown window flags bits")
         }
         val maxProps = NvAppSceneSurfacePolicy.MAX_INITIAL_PROPS_BYTES
         if (spec.initialProps.size > maxProps) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "initial_props exceeds $maxProps bytes",
             )
@@ -215,14 +216,14 @@ internal object AndroidAppSceneHelpers {
         if (spec.minSize != null && spec.maxSize != null &&
             (spec.minSize.width > spec.maxSize.width || spec.minSize.height > spec.maxSize.height)
         ) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "min_size must not exceed max_size",
             )
         }
         spec.anchorRect?.let { validateRect(it, requirePositive = false, label = "anchor_rect") }
         if (spec.role == SurfaceRole.Sheet && spec.parentSurfaceId == 0) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "Sheet requires non-zero parent_surface_id",
             )
@@ -367,7 +368,7 @@ internal object AndroidAppSceneHelpers {
             }
         }
         if (!latch.await(MAIN_THREAD_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INTERNAL_ERROR.code,
                 "timed out waiting for Android main thread",
             )

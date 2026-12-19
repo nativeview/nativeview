@@ -27,10 +27,10 @@ private class MockHapticsTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != HapticsDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         if (failUnsupported) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "no vibrator")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "no vibrator")
         }
         val r = WireCodec.Reader(request)
         when (methodId) {
@@ -58,7 +58,7 @@ private class MockHapticsTransport : NvTransport {
                 r.requireEnd()
                 log.add("prepare:${style.name}")
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
         return ByteArray(0)
     }
@@ -71,7 +71,7 @@ private class MockHapticsTransport : NvTransport {
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), null)
         }
         return NvTransport.CancelHandle {}

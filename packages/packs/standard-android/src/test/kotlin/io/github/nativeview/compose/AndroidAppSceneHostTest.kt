@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.appscene.AndroidAppSceneHost
 import io.github.nativeview.appscene.SheetPresenterDelegate
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.DismissPolicy
 import io.github.nativeview.hybrid.FlyoutAnchorKind
@@ -74,7 +75,7 @@ class AndroidAppSceneHostTest {
                 ),
             )
             fail("PiP must fail UNSUPPORTED when FEATURE_PICTURE_IN_PICTURE is absent")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
 
@@ -207,7 +208,7 @@ class AndroidAppSceneHostTest {
         try {
             host.setAppPresence(0L, AppPresence.Accessory)
             fail("Accessory presence must be UNSUPPORTED on Android")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
 
@@ -230,7 +231,7 @@ class AndroidAppSceneHostTest {
         try {
             host.setAppBadge(0L, "bad\u0000ctl")
             fail("control chars in badge must be rejected")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
 
@@ -250,7 +251,7 @@ class AndroidAppSceneHostTest {
                 ),
             )
             fail("over-long surfaceKey must fail INVALID_ARG")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
         try {
@@ -263,7 +264,7 @@ class AndroidAppSceneHostTest {
                 ),
             )
             fail("unknown flags bits must fail INVALID_ARG")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
 
@@ -280,7 +281,7 @@ class AndroidAppSceneHostTest {
                 ),
             )
             fail("StatusItem flyout must be UNSUPPORTED on Android")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
 

@@ -32,7 +32,7 @@ private class MockShareTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != ShareDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             ShareDirectConstants.METHOD_CAN_SHARE ->
@@ -42,14 +42,14 @@ private class MockShareTransport : NvTransport {
                 val payload = SharePayload.decodeWire(r)
                 r.requireEnd()
                 if (payload.text == null && payload.url == null && payload.filePaths.isEmpty()) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty payload")
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty payload")
                 }
                 shared.add(payload)
                 val w = WireCodec.Writer()
                 ShareResult(outcome = ShareOutcome.Completed, activityType = "mock.share").encodeWire(w)
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
@@ -61,7 +61,7 @@ private class MockShareTransport : NvTransport {
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), null)
         }
         return NvTransport.CancelHandle {}

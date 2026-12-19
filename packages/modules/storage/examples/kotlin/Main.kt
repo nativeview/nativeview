@@ -3,6 +3,7 @@ package io.github.nativeview.storage.example
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.StorageClient
 import io.github.nativeview.hybrid.StorageDirectConstants
 
@@ -33,7 +34,7 @@ private class InMemoryStorageTransport : NvTransport {
                 val removed = store[ns]?.remove(keyHex) != null
                 WireCodec.Writer().apply { putBool(removed) }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 

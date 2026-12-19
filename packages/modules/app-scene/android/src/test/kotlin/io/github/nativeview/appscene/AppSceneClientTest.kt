@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.AppSceneCapabilities
 import io.github.nativeview.hybrid.AppSceneClient
@@ -79,7 +80,7 @@ class AppSceneClientTest {
                     AppSceneDirectConstants.METHOD_CAPABILITIES ->
                         AppSceneCapabilities(supportsMultiSurface = true).encodeWire(w)
                     AppSceneDirectConstants.METHOD_OPEN_SURFACE -> w.putU32(42)
-                    else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown")
+                    else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown")
                 }
                 return w.toByteArray()
             }

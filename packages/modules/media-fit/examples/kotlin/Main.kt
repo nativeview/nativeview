@@ -3,6 +3,7 @@ package io.github.nativeview.mediafit.example
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.Framing
 import io.github.nativeview.hybrid.ImageFit
 import io.github.nativeview.hybrid.ImagePlacement
@@ -57,7 +58,7 @@ private class LocalMediaFitTransport : NvTransport {
                 w.putU32(out.rawValue)
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 

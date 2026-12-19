@@ -2,6 +2,7 @@ package io.github.nativeview.storage
 
 import android.util.Base64
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 
 /**
  * Canonical validation and deterministic, order- and prefix-preserving key/value encoding matching
@@ -123,7 +124,7 @@ object StorageCodec {
 
     fun decodeValue(raw: String): ByteArray {
         if (!raw.startsWith(VALUE_ENVELOPE_PREFIX)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "storage value missing '$VALUE_ENVELOPE_PREFIX' envelope prefix",
             )
@@ -134,13 +135,13 @@ object StorageCodec {
         val decoded = try {
             Base64.decode(b64, Base64.NO_WRAP)
         } catch (e: IllegalArgumentException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "invalid base64 storage payload: ${e.message}",
             )
         }
         if (decoded.size > MAX_VALUE_LEN) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "decoded storage value exceeds MAX_VALUE_LEN ($MAX_VALUE_LEN)",
             )
@@ -151,7 +152,7 @@ object StorageCodec {
     private fun validateStrictRfc4648Base64(b64: String) {
         val len = b64.length
         if (len % 4 != 0) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "base64 payload length ($len) must be a multiple of 4",
             )
@@ -166,7 +167,7 @@ object StorageCodec {
         for (i in 0 until dataEnd) {
             val sextet = decodeBase64Sextet(b64[i])
             if (sextet < 0) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.CODEC.code,
                     "invalid RFC 4648 base64 character at index $i",
                 )
@@ -174,7 +175,7 @@ object StorageCodec {
             lastSextet = sextet
         }
         if ((padCount == 2 && (lastSextet and 0x0F) != 0) || (padCount == 1 && (lastSextet and 0x03) != 0)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "non-canonical RFC 4648 base64 trailing pad bits",
             )
@@ -229,6 +230,6 @@ object StorageCodec {
         }
     }
 
-    private fun invalidArg(message: String): WireCodec.DirectException =
-        WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, message)
+    private fun invalidArg(message: String): DirectException =
+        DirectException(WireCodec.ModStatus.INVALID_ARG.code, message)
 }

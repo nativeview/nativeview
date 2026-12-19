@@ -11,6 +11,7 @@ import android.widget.RemoteViews;
 import io.github.nativeview.host.PackedSceneBuilder;
 import io.github.nativeview.host.PackedTable;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import java.io.File;
@@ -245,7 +246,7 @@ public final class WidgetHostComponentsTest {
         try {
             host.startLiveActivity(0L, new byte[0]);
             fail("expected DirectException(CODEC)");
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             assertEquals(WireCodec.ModStatus.CODEC.code, e.statusCode());
         }
     }

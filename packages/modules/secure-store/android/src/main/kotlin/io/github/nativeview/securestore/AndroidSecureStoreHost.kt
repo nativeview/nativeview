@@ -5,6 +5,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.SecureStoreProvider
 import java.io.File
 import java.io.FileOutputStream
@@ -34,7 +35,7 @@ interface SecureStoreKeyProvider {
 
 /**
  * Default production key provider backed directly by `java.security.KeyStore("AndroidKeyStore")`.
- * Throws [WireCodec.DirectException] with [WireCodec.ModStatus.UNSUPPORTED] if `AndroidKeyStore`
+ * Throws [DirectException] with [WireCodec.ModStatus.UNSUPPORTED] if `AndroidKeyStore`
  * is genuinely unavailable rather than falling back to plaintext.
  */
 class AndroidKeyStoreProvider(
@@ -49,7 +50,7 @@ class AndroidKeyStoreProvider(
             val keyStore = try {
                 KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             } catch (e: Throwable) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.UNSUPPORTED.code,
                     "AndroidKeyStore unavailable: ${e.message}",
                 )
@@ -57,7 +58,7 @@ class AndroidKeyStoreProvider(
             val existing = try {
                 keyStore.getKey(keyAlias, null) as? SecretKey
             } catch (e: Throwable) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "AndroidKeyStore key read failed: ${e.message}",
                 )
@@ -81,7 +82,7 @@ class AndroidKeyStoreProvider(
                 generator.init(spec)
                 generator.generateKey()
             } catch (e: Throwable) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.UNSUPPORTED.code,
                     "AndroidKeyStore key generation failed: ${e.message}",
                 )
@@ -116,7 +117,7 @@ class AndroidSecureStoreHost(
             try {
                 file.readBytes()
             } catch (e: Throwable) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "secure-store read failed: ${e.message}",
                 )
@@ -131,7 +132,7 @@ class AndroidSecureStoreHost(
         val target = entryFile(service, account)
         synchronized(lock) {
             if (!storeDir.exists() && !storeDir.mkdirs() && !storeDir.exists()) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "failed to create secure-store directory",
                 )
@@ -156,17 +157,17 @@ class AndroidSecureStoreHost(
                         Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
                 } else if (!tmp.renameTo(target)) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.IO_ERROR.code,
                         "atomic secure-store commit failed",
                     )
                 }
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 tmp.delete()
                 throw e
             } catch (e: Throwable) {
                 tmp.delete()
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "secure-store write failed: ${e.message}",
                 )
@@ -184,13 +185,13 @@ class AndroidSecureStoreHost(
 
     private fun validateKey(service: String, account: String) {
         if (service.isEmpty() || account.isEmpty()) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "secure-store service and account must be non-empty",
             )
         }
         if (service.indexOf('\u0000') >= 0 || account.indexOf('\u0000') >= 0) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "secure-store key must not contain NUL bytes",
             )
@@ -229,7 +230,7 @@ class AndroidSecureStoreHost(
             val ciphertext = cipher.doFinal(plaintext)
             val iv = cipher.iv
             if (iv == null || iv.isEmpty() || iv.size > 255) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "invalid GCM IV")
+                throw DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "invalid GCM IV")
             }
             val out = ByteArray(HEADER_BYTES + iv.size + ciphertext.size)
             MAGIC.copyInto(out, destinationOffset = 0)
@@ -238,10 +239,10 @@ class AndroidSecureStoreHost(
             iv.copyInto(out, destinationOffset = HEADER_BYTES)
             ciphertext.copyInto(out, destinationOffset = HEADER_BYTES + iv.size)
             out
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             throw e
         } catch (e: GeneralSecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "secure-store encryption failed: ${e.message}",
             )
@@ -254,11 +255,11 @@ class AndroidSecureStoreHost(
             blob[2] != MAGIC[2] || blob[3] != MAGIC[3] ||
             blob[4] != VERSION
         ) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.IO_ERROR.code, "corrupted secure-store header")
+            throw DirectException(WireCodec.ModStatus.IO_ERROR.code, "corrupted secure-store header")
         }
         val ivLen = blob[5].toInt() and 0xFF
         if (ivLen < 12 || HEADER_BYTES + ivLen + 16 > blob.size) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.IO_ERROR.code, "corrupted secure-store IV")
+            throw DirectException(WireCodec.ModStatus.IO_ERROR.code, "corrupted secure-store IV")
         }
         val key = keyProvider.getOrCreateAesKey()
         return try {
@@ -267,10 +268,10 @@ class AndroidSecureStoreHost(
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(aadFor(service, account))
             cipher.doFinal(blob, HEADER_BYTES + ivLen, blob.size - (HEADER_BYTES + ivLen))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             throw e
         } catch (e: GeneralSecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "secure-store authentication/decryption failed: ${e.message}",
             )

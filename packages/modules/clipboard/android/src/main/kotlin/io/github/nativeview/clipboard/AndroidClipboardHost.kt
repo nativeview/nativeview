@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.ClipboardProvider
 import io.github.nativeview.hybrid.RichClipboardPayload
@@ -42,7 +43,7 @@ class AndroidClipboardHost(
 
     private fun clipboardManager(): ClipboardManager =
         (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-            ?: throw WireCodec.DirectException(
+            ?: throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "ClipboardManager unavailable",
             )
@@ -60,7 +61,7 @@ class AndroidClipboardHost(
             if (dropped) return@execute
             try {
                 onDone(WireCodec.ModStatus.OK.code, op())
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 onDone(e.statusCode(), null)
             } catch (_: Throwable) {
                 onDone(WireCodec.ModStatus.INTERNAL_ERROR.code, null)
@@ -82,7 +83,7 @@ class AndroidClipboardHost(
             try {
                 op()
                 onDone(WireCodec.ModStatus.OK.code)
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 onDone(e.statusCode())
             } catch (_: Throwable) {
                 onDone(WireCodec.ModStatus.INTERNAL_ERROR.code)
@@ -95,7 +96,7 @@ class AndroidClipboardHost(
         return try {
             cm.primaryClip
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard read denied: ${e.message}",
             )
@@ -117,13 +118,13 @@ class AndroidClipboardHost(
         try {
             cm.setPrimaryClip(clip)
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard write denied: ${e.message}",
             )
         } catch (e: RuntimeException) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && e is FileUriExposedException) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.UNSUPPORTED.code,
                     "Android API 24+ forbids exposing file:// URIs on the clipboard: ${e.message}",
                 )
@@ -138,7 +139,7 @@ class AndroidClipboardHost(
         return try {
             clip.getItemAt(0).coerceToText(appContext)?.toString()
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard text coercion denied: ${e.message}",
             )
@@ -147,7 +148,7 @@ class AndroidClipboardHost(
 
     override fun writeText(surfaceToken: Long, text: String) {
         if (text.indexOf('\u0000') >= 0) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "clipboard text must not contain NUL bytes",
             )
@@ -161,7 +162,7 @@ class AndroidClipboardHost(
         val hasClip = try {
             cm.hasPrimaryClip()
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard query denied: ${e.message}",
             )
@@ -173,7 +174,7 @@ class AndroidClipboardHost(
             val desc = try {
                 cm.primaryClipDescription
             } catch (e: SecurityException) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.PERMISSION_DENIED.code,
                     "clipboard description query denied: ${e.message}",
                 )
@@ -197,7 +198,7 @@ class AndroidClipboardHost(
             }
             deleteStagedPng()
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard clear denied: ${e.message}",
             )
@@ -230,7 +231,7 @@ class AndroidClipboardHost(
         val plain = if (isRtfOnly) null else try {
             item.text?.toString() ?: item.coerceToText(appContext)?.toString()
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard text coercion denied: ${e.message}",
             )
@@ -242,14 +243,14 @@ class AndroidClipboardHost(
 
     override fun writeRich(surfaceToken: Long, payload: RichClipboardPayload) {
         if (payload.plainText == null && payload.html == null && payload.rtf == null) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "rich clipboard payload must contain at least one representation",
             )
         }
         for (value in listOf(payload.plainText, payload.html, payload.rtf)) {
             if (value != null && value.indexOf('\u0000') >= 0) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "clipboard text must not contain NUL bytes",
                 )
@@ -273,7 +274,7 @@ class AndroidClipboardHost(
         val hasClip = try {
             cm.hasPrimaryClip()
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard query denied: ${e.message}",
             )
@@ -282,7 +283,7 @@ class AndroidClipboardHost(
         val desc = try {
             cm.primaryClipDescription
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard description query denied: ${e.message}",
             )
@@ -315,13 +316,13 @@ class AndroidClipboardHost(
             val stream = appContext.contentResolver.openInputStream(uri)
             if (stream != null) return stream
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard URI read denied: ${e.message}",
             )
         } catch (e: IOException) {
             if (!isFileScheme) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "clipboard URI read failed: ${e.message}",
                 )
@@ -334,12 +335,12 @@ class AndroidClipboardHost(
             return try {
                 FileInputStream(file)
             } catch (e: SecurityException) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.PERMISSION_DENIED.code,
                     "clipboard file read denied: ${e.message}",
                 )
             } catch (e: IOException) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "clipboard file read failed: ${e.message}",
                 )
@@ -357,16 +358,16 @@ class AndroidClipboardHost(
         val stream = openUriStream(uri) ?: return null
         val bytes = try {
             stream.use { Codecs.readBounded(it, Codecs.MAX_IMAGE_PNG_BYTES) }
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             throw e
         } catch (e: IOException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "clipboard PNG read failed: ${e.message}",
             )
         }
         if (!Codecs.hasPngSignature(bytes)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "clipboard image/png content does not have a valid PNG signature",
             )
@@ -376,14 +377,14 @@ class AndroidClipboardHost(
 
     override fun writeImagePng(surfaceToken: Long, png: ByteArray) {
         Codecs.validatePng(png)
-        val provider = fileUriProvider ?: throw WireCodec.DirectException(
+        val provider = fileUriProvider ?: throw DirectException(
             WireCodec.ModStatus.UNSUPPORTED.code,
             "clipboard image write requires a content:// FileProvider URI provider",
         )
         val outFile = stagedPngFile()
         outFile.parentFile?.let { parent ->
             if (!parent.exists() && !parent.mkdirs() && !parent.exists()) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "failed to create PNG staging directory: ${parent.name}",
                 )
@@ -392,7 +393,7 @@ class AndroidClipboardHost(
         try {
             outFile.writeBytes(png)
         } catch (e: IOException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "failed to stage PNG clipboard file: ${e.message}",
             )
@@ -407,7 +408,7 @@ class AndroidClipboardHost(
             uri.scheme.equals("file", ignoreCase = true)
         ) {
             outFile.delete()
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "Android API 24+ forbids exposing file:// URIs on the clipboard",
             )
@@ -450,7 +451,7 @@ class AndroidClipboardHost(
         for (i in 0 until clip.itemCount) {
             val uri = clip.getItemAt(i).uri ?: continue
             if (out.size >= Codecs.MAX_FILE_LIST_COUNT) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.CODEC.code,
                     "clipboard file list exceeded ${Codecs.MAX_FILE_LIST_COUNT} entries",
                 )
@@ -460,7 +461,7 @@ class AndroidClipboardHost(
                 Codecs.decodeLocalFileUri(rawUri, WireCodec.ModStatus.CODEC.code)
             } else {
                 if (rawUri.indexOf('\u0000') >= 0) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.CODEC.code,
                         "clipboard URI contains NUL byte",
                     )
@@ -477,7 +478,7 @@ class AndroidClipboardHost(
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith('#')) continue
                 if (out.size >= Codecs.MAX_FILE_LIST_COUNT) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.CODEC.code,
                         "clipboard uri-list exceeded ${Codecs.MAX_FILE_LIST_COUNT} entries",
                     )
@@ -486,7 +487,7 @@ class AndroidClipboardHost(
                     Codecs.decodeLocalFileUri(line, WireCodec.ModStatus.CODEC.code)
                 } else {
                     if (line.indexOf('\u0000') >= 0) {
-                        throw WireCodec.DirectException(
+                        throw DirectException(
                             WireCodec.ModStatus.CODEC.code,
                             "clipboard uri-list entry contains NUL byte",
                         )
@@ -509,7 +510,7 @@ class AndroidClipboardHost(
         } else {
             entry
         }
-        val provider = fileUriProvider ?: throw WireCodec.DirectException(
+        val provider = fileUriProvider ?: throw DirectException(
             WireCodec.ModStatus.UNSUPPORTED.code,
             "clipboard file write requires content:// URIs or a FileProvider URI provider",
         )
@@ -517,7 +518,7 @@ class AndroidClipboardHost(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
             uri.scheme.equals("file", ignoreCase = true)
         ) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "Android API 24+ forbids exposing file:// URIs on the clipboard",
             )

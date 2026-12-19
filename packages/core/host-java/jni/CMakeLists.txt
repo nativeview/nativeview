@@ -224,6 +224,36 @@ if(NOT ANDROID)
       android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test android_box_shape_jni_test
       PROPERTIES TIMEOUT 60)
 
+    # JDK 22+ FFM transport live suite against `libnv_android_shell` / `libnv_runtime`.
+    if(Java_VERSION_MAJOR GREATER_EQUAL 22)
+      file(GLOB_RECURSE _nv_ffm_sources CONFIGURE_DEPENDS
+        "${NV_REPO_ROOT}/packages/core/host-java/src/main/java22/*.java"
+        "${NV_REPO_ROOT}/packages/core/host-java/src/test/java22/*.java")
+      if(_nv_ffm_sources)
+        set(NV_FFM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/ffm-classes")
+        if(WIN32)
+          set(_nv_ffm_cp_sep ";")
+        else()
+          set(_nv_ffm_cp_sep ":")
+        endif()
+        add_custom_command(
+          OUTPUT "${NV_FFM_CLASSES}/.stamp"
+          COMMAND "${CMAKE_COMMAND}" -E rm -rf "${NV_FFM_CLASSES}"
+          COMMAND "${Java_JAVAC_EXECUTABLE}" --release 22 -Xlint:all -Werror -cp "${NV_JVM_CLASSES}" -d "${NV_FFM_CLASSES}" ${_nv_ffm_sources}
+          COMMAND "${CMAKE_COMMAND}" -E touch "${NV_FFM_CLASSES}/.stamp"
+          DEPENDS nv_jvm_suites ${_nv_ffm_sources}
+          COMMENT "Compiling the JDK 22+ FFM transport suite"
+          VERBATIM)
+        add_custom_target(nv_ffm_suite ALL DEPENDS "${NV_FFM_CLASSES}/.stamp")
+        add_test(NAME jvm_ffm_nv_transport_test
+          COMMAND "${Java_JAVA_EXECUTABLE}" --enable-native-access=ALL-UNNAMED
+            -cp "${NV_FFM_CLASSES}${_nv_ffm_cp_sep}${NV_JVM_CLASSES}"
+            io.github.nativeview.host.FfmNvTransportTest
+            $<TARGET_FILE:nv_android_shell>)
+        set_tests_properties(jvm_ffm_nv_transport_test PROPERTIES TIMEOUT 60)
+      endif()
+    endif()
+
     # Direct-FFI Kotlin JNI suite against live `libnv_runtime` v8 (`-Xcheck:jni`).
     add_library(nv_mock_direct_ffi MODULE tests/mock_direct_ffi_app.cpp)
     target_include_directories(nv_mock_direct_ffi PRIVATE

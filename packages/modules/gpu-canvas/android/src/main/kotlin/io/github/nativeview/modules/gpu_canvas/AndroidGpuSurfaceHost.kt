@@ -2,6 +2,7 @@ package io.github.nativeview.modules.gpu_canvas
 
 import android.os.Build
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CpuFrameDescriptor
 import io.github.nativeview.hybrid.GpuFrameDescriptor
 import io.github.nativeview.hybrid.GpuSurfaceBackingKind
@@ -39,7 +40,7 @@ class AndroidGpuSurfaceHost(
 
     override fun publishGpuFrame(surfaceToken: Long, frame: GpuFrameDescriptor) {
         if (frame.backingKind != GpuSurfaceBackingKind.AndroidHardwareBuffer) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "unsupported GPU backing kind on Android: ${frame.backingKind}",
             )
@@ -55,15 +56,15 @@ class AndroidGpuSurfaceHost(
             )
         ) {
             GpuSurfaceFrameStore.PublishStatus.OK -> Unit
-            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "surface ${frame.surfaceId} is owned by another surface",
             )
-            GpuSurfaceFrameStore.PublishStatus.INVALID_ARG -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.INVALID_ARG -> throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid HardwareBuffer descriptor for surface ${frame.surfaceId}",
             )
-            GpuSurfaceFrameStore.PublishStatus.UNSUPPORTED -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.UNSUPPORTED -> throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "HardwareBuffer import unavailable for surface ${frame.surfaceId}",
             )
@@ -84,15 +85,15 @@ class AndroidGpuSurfaceHost(
             )
         ) {
             GpuSurfaceFrameStore.PublishStatus.OK -> Unit
-            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "surface ${frame.surfaceId} is owned by another surface",
             )
-            GpuSurfaceFrameStore.PublishStatus.UNSUPPORTED -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.UNSUPPORTED -> throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "CPU frame upload unsupported for surface ${frame.surfaceId}",
             )
-            GpuSurfaceFrameStore.PublishStatus.INVALID_ARG -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.INVALID_ARG -> throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid CPU frame payload for surface ${frame.surfaceId}",
             )
@@ -101,18 +102,18 @@ class AndroidGpuSurfaceHost(
 
     override fun removeSurface(surfaceToken: Long, surfaceId: Int) {
         if (surfaceId == 0) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "surfaceId must be non-zero",
             )
         }
         when (frameStore.removeSurfaceWithStatus(surfaceToken, surfaceId)) {
             GpuSurfaceFrameStore.PublishStatus.OK -> Unit
-            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw WireCodec.DirectException(
+            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "surface $surfaceId is owned by another surface",
             )
-            else -> throw WireCodec.DirectException(
+            else -> throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid surfaceId $surfaceId",
             )

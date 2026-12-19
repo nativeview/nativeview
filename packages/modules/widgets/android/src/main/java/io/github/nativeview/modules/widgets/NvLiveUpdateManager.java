@@ -9,6 +9,7 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import io.github.nativeview.host.Xxh64;
 import java.io.File;
 import java.util.ArrayList;
@@ -315,7 +316,7 @@ public final class NvLiveUpdateManager {
     public String startLiveActivity(WidgetTypes.LiveActivityStartRequest req) {
         Objects.requireNonNull(req, "req");
         if (req.kind.trim().isEmpty()) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "live activity kind must be non-empty");
         }
         LiveUpdateSupport.validateStateBytes(req.stateBytes(), "state_bytes");
@@ -351,20 +352,20 @@ public final class NvLiveUpdateManager {
     public void updateLiveActivity(WidgetTypes.LiveActivityUpdateRequest req) {
         Objects.requireNonNull(req, "req");
         if (req.activityId.trim().isEmpty()) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "live activity activity_id must be non-empty");
         }
         LiveUpdateSupport.validateStateBytes(req.stateBytes(), "state_bytes");
 
         final ActiveRecord record = active.get(req.activityId);
         if (record == null) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.NOT_FOUND.code, "unknown live activity: " + req.activityId);
         }
 
         synchronized (record) {
             if (record.ended) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.NOT_FOUND.code, "live activity already ended: " + req.activityId);
             }
             if (Long.compareUnsigned(req.rev, record.lastRev) < 0) {
@@ -384,24 +385,24 @@ public final class NvLiveUpdateManager {
     public void endLiveActivity(WidgetTypes.LiveActivityEndRequest req) {
         Objects.requireNonNull(req, "req");
         if (req.activityId.trim().isEmpty()) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "live activity activity_id must be non-empty");
         }
         LiveUpdateSupport.validateStateBytes(req.finalStateBytes(), "final_state_bytes");
 
         final ActiveRecord record = active.get(req.activityId);
         if (record == null) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.NOT_FOUND.code, "unknown live activity: " + req.activityId);
         }
 
         synchronized (record) {
             if (record.ended) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.NOT_FOUND.code, "live activity already ended: " + req.activityId);
             }
             if (Long.compareUnsigned(req.finalRev, record.lastRev) < 0) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "stale final_rev " + Long.toUnsignedString(req.finalRev)
                                 + " < last_rev " + Long.toUnsignedString(record.lastRev));

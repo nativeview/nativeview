@@ -2,6 +2,7 @@ package io.github.nativeview.camera
 
 import androidx.camera.core.ImageCapture
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraConstraint
@@ -111,7 +112,7 @@ class NvCameraBackendTest {
         assertEquals(2000f, wb.temperatureK, 1e-4f)
         assertEquals(-150f, wb.tint, 1e-4f)
 
-        assertThrows(WireCodec.DirectException::class.java) {
+        assertThrows(DirectException::class.java) {
             CameraPolicySupport.validateAndClampManualExposure(Float.NaN, 1000L, dev)
         }
     }
@@ -199,7 +200,7 @@ class NvCameraBackendTest {
         )
 
         // Zero maxPhotoDimensions rejected with INVALID_ARG.
-        val ex = assertThrows(WireCodec.DirectException::class.java) {
+        val ex = assertThrows(DirectException::class.java) {
             CameraPolicySupport.validateSessionConfig(
                 CameraSessionConfig(
                     photoQualityPrioritization = CameraPhotoQualityPrioritization.Quality,

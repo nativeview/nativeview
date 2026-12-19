@@ -3,6 +3,7 @@ package io.github.nativeview.splash
 import android.app.Activity
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.SplashProvider
 import io.github.nativeview.hybrid.SplashExit
 import io.github.nativeview.hybrid.SplashHostBridge
@@ -25,13 +26,13 @@ class AndroidSplashHost(
 
     override fun hide(surfaceToken: Long, exit: SplashExit) {
         if (!SplashValidator.isValidExit(exit.kind.rawValue, exit.durationMs, exit.scaleX1000)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid splash exit parameters",
             )
         }
         if (!nativeHost.hide(exit.kind.rawValue, exit.durationMs, exit.scaleX1000)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid splash exit parameters",
             )
@@ -51,7 +52,7 @@ class AndroidSplashHost(
                 m.viewportHeight,
             )
         ) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid splash metrics",
             )

@@ -3,6 +3,7 @@ package io.github.nativeview.storage.showcase
 import android.content.Context
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.StorageClient
 import io.github.nativeview.hybrid.StorageDirectConstants
 import io.github.nativeview.showcase.BoundedLog
@@ -37,7 +38,7 @@ private class AndroidStorageClientTransport(
                 val removed = hostProvider().delete(ns, key)
                 WireCodec.Writer().apply { putBool(removed) }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
@@ -49,7 +50,7 @@ private class AndroidStorageClientTransport(
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), ByteArray(0))
         }
         return NvTransport.CancelHandle {}
@@ -132,7 +133,7 @@ class ShowcaseModel(
             lastReadKey = null
             reload("Namespace -> $newNamespace")
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("Switch Namespace", e)
             false
         }
@@ -180,7 +181,7 @@ class ShowcaseModel(
             lastOp = label
             statusText = "Status: OK (${entries.size} keys in '$namespace')"
             logEntries.record("$label [SharedPreferences] ns=$namespace keys=${entries.size}", isError = false)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError(label, e)
         }
     }
@@ -232,7 +233,7 @@ class ShowcaseModel(
             host.commitBatch(namespace, ops)
             reload("Batch Seeded")
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("Batch Seed", e)
             false
         }
@@ -260,7 +261,7 @@ class ShowcaseModel(
             lastReadKey = String(key, StandardCharsets.UTF_8)
             reload(label)
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError(label, e)
             false
         }
@@ -284,7 +285,7 @@ class ShowcaseModel(
                 logEntries.record("GET $namespace/$keyLabel -> <not found>", isError = false)
             }
             value
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("Get", e)
             null
         }
@@ -302,7 +303,7 @@ class ShowcaseModel(
             val keyLabel = String(key, StandardCharsets.UTF_8)
             reload(if (removed) "Deleted '$keyLabel'" else "Delete Absent '$keyLabel'")
             removed
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("Delete", e)
             null
         }
@@ -315,7 +316,7 @@ class ShowcaseModel(
             lastReadKey = null
             reload("Cleared $removed keys")
             removed
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("Clear", e)
             0
         }
@@ -340,7 +341,7 @@ class ShowcaseModel(
                     )
             }
             throw IllegalStateException("Validation probe ${probe.label} unexpectedly succeeded")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             e
         }
 
@@ -381,7 +382,7 @@ class ShowcaseModel(
         lastErrorStatus = null
     }
 
-    private fun recordDirectError(action: String, error: WireCodec.DirectException) {
+    private fun recordDirectError(action: String, error: DirectException) {
         val status = WireCodec.ModStatus.fromCode(error.statusCode())
         lastOp = action
         lastErrorStatus = error.statusCode()

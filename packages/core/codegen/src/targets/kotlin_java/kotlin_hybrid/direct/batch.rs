@@ -217,7 +217,7 @@ pub(crate) fn emit_kotlin_host_batch_interface_methods(
     writeln!(out, "            beginBatch(surfaceToken)");
     writeln!(out, "        }} catch (e: BatchRuntime.BatchException) {{");
     writeln!(out, "            throw e.withoutOpIndex()");
-    writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
+    writeln!(out, "        }} catch (e: DirectException) {{");
     writeln!(out, "            val _c = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
     writeln!(out, "            throw BatchRuntime.BatchException(_c, null, e.message ?: \"beginBatch failed\", false)");
     writeln!(out, "        }} catch (e: Throwable) {{");
@@ -273,7 +273,7 @@ pub(crate) fn emit_kotlin_host_batch_interface_methods(
         writeln!(out, "                    }} catch (e: BatchRuntime.BatchException) {{");
         writeln!(out, "                        try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
         writeln!(out, "                        throw e");
-        writeln!(out, "                    }} catch (e: WireCodec.DirectException) {{");
+        writeln!(out, "                    }} catch (e: DirectException) {{");
         writeln!(out, "                        try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
         writeln!(out, "                        val _c = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
         writeln!(out, "                        throw BatchRuntime.BatchException(_c, _k, e.message ?: \"batch op failed\", false)");
@@ -310,7 +310,7 @@ pub(crate) fn emit_kotlin_host_batch_interface_methods(
     writeln!(out, "            endBatch(surfaceToken, true)");
     writeln!(out, "        }} catch (e: BatchRuntime.BatchException) {{");
     writeln!(out, "            throw e.withoutOpIndex()");
-    writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
+    writeln!(out, "        }} catch (e: DirectException) {{");
     writeln!(out, "            val _c = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
     writeln!(out, "            throw BatchRuntime.BatchException(_c, null, e.message ?: \"endBatch failed\", false)");
     writeln!(out, "        }} catch (e: Throwable) {{");
@@ -350,7 +350,7 @@ pub(crate) fn emit_kotlin_host_dispatch_batch(out: &mut CodeWriter, batch: &Dire
     } else {
         writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(_fop, _st, null)");
     }
-    writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
+    writeln!(out, "        }} catch (e: DirectException) {{");
     writeln!(out, "            val _st = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
     if batch.uses_err_sink() {
         writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(NvAbi.DIRECT_BATCH_NO_OP_INDEX, _st, e.message)");

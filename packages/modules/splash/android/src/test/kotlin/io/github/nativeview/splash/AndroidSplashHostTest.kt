@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.SplashExit
 import io.github.nativeview.hybrid.SplashExitKind
 import io.github.nativeview.hybrid.SplashState
@@ -86,7 +87,7 @@ class AndroidSplashHostTest {
         try {
             host.hide(0L, SplashExit(SplashExitKind.Instant, 100, 0))
             fail("expected DirectException")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
         assertEquals(SplashState.Visible, host.state(0L))

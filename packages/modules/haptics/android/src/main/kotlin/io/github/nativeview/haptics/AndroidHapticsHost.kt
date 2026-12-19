@@ -10,6 +10,7 @@ import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.HapticsProvider
 import io.github.nativeview.hybrid.ImpactStyle
@@ -86,7 +87,7 @@ class AndroidHapticsHost(
     }
 
     private fun requireVibrator(): Vibrator {
-        return findVibrator() ?: throw WireCodec.DirectException(
+        return findVibrator() ?: throw DirectException(
             WireCodec.ModStatus.UNSUPPORTED.code,
             "device has no vibrator",
         )
@@ -112,7 +113,7 @@ class AndroidHapticsHost(
         }
         val performed = view.performHapticFeedback(constant)
         if (!performed && findVibrator() == null) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "device has no vibrator",
             )
@@ -138,7 +139,7 @@ class AndroidHapticsHost(
                 }
             }
         } catch (e: SecurityException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "VIBRATE permission denied: ${e.message}",
             )

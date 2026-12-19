@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import org.junit.Assert.assertEquals
 import org.robolectric.Shadows
 
@@ -53,7 +54,7 @@ internal fun assertDirectError(expected: WireCodec.ModStatus, block: () -> Unit)
     var got = 0
     try {
         block()
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         got = e.statusCode()
     }
     assertEquals(expected.code, got)

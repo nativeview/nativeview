@@ -1,12 +1,13 @@
 package io.github.nativeview.notifications.flutter
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 
 /** `NV_<status>` error code shared with `nvMapPlatformException` on the Dart side. */
 internal fun nvErrorCode(status: Int): String = "NV_$status"
 
 internal fun directError(status: WireCodec.ModStatus, message: String) =
-    WireCodec.DirectException(status.code, message)
+    DirectException(status.code, message)
 
 /** Encodes one generated spec value with its `encodeWire`. */
 internal inline fun encodeWire(encode: (WireCodec.Writer) -> Unit): ByteArray =

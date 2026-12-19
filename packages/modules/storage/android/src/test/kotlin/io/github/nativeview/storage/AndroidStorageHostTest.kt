@@ -2,6 +2,7 @@ package io.github.nativeview.storage
 
 import android.content.Context
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.StorageDirectConstants
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -91,7 +92,7 @@ class AndroidStorageHostTest {
                 try {
                     host.put(bad, utf8("k"), utf8("v"))
                     fail("expected INVALID_ARG for namespace '$bad'")
-                } catch (e: WireCodec.DirectException) {
+                } catch (e: DirectException) {
                     assertEquals("namespace='$bad'", WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
                 }
             }
@@ -99,14 +100,14 @@ class AndroidStorageHostTest {
             try {
                 host.put("valid_ns", ByteArray(0), utf8("v"))
                 fail("expected INVALID_ARG for empty key")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
             }
 
             try {
                 host.put("valid_ns", ByteArray(StorageCodec.MAX_KEY_LEN + 1) { 0x41 }, utf8("v"))
                 fail("expected INVALID_ARG for oversized key")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
             }
 
@@ -119,7 +120,7 @@ class AndroidStorageHostTest {
                     ),
                 )
                 fail("expected INVALID_ARG for mid-batch empty key")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
             }
             assertNull(host.get("valid_ns", utf8("should_not_commit")))
@@ -137,7 +138,7 @@ class AndroidStorageHostTest {
             try {
                 AndroidStorageHost(context, prefsName = badPrefs)
                 fail("expected INVALID_ARG for prefsName '$badPrefs'")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals("prefsName='$badPrefs'", WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
             }
         }
@@ -169,7 +170,7 @@ class AndroidStorageHostTest {
             try {
                 StorageCodec.decodeValue(bad)
                 fail("expected CODEC error for malformed envelope '$bad'")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals("envelope='$bad'", WireCodec.ModStatus.CODEC.code, e.statusCode())
             }
         }
@@ -186,7 +187,7 @@ class AndroidStorageHostTest {
             try {
                 host.get("cast_ns", utf8("int_entry"))
                 fail("expected CODEC error for non-String SharedPreferences entry")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals(WireCodec.ModStatus.CODEC.code, e.statusCode())
             }
         } finally {

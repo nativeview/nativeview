@@ -10,6 +10,7 @@ import androidx.camera.core.ImageProxy
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.LifecycleOwner
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.BarcodeDetected
 import io.github.nativeview.hybrid.CameraConstraint
 import io.github.nativeview.hybrid.CameraConstraintKind
@@ -290,13 +291,13 @@ object CameraPolicySupport {
         device: CameraDeviceInfo,
     ): ClampedManualExposure {
         if (!iso.isFinite() || iso <= 0f || durationNs <= 0L) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "manual exposure iso and duration_ns must be finite and > 0",
             )
         }
         if (!device.supportsManual3a) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "manual 3A unsupported")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "manual 3A unsupported")
         }
         val minIso = if (device.minIso.isFinite() && device.minIso > 0f) device.minIso else 1f
         val maxIso = if (device.maxIso.isFinite() && device.maxIso >= minIso) device.maxIso else minIso
@@ -315,20 +316,20 @@ object CameraPolicySupport {
         device: CameraDeviceInfo,
     ): ClampedWhiteBalance {
         if (!temperatureK.isFinite() || !tint.isFinite()) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "white balance temperature_k and tint must be finite",
             )
         }
         if (mode == CameraWhiteBalanceMode.Manual) {
             if (temperatureK <= 0f) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "manual white balance temperature_k must be > 0",
                 )
             }
             if (!device.supportsWbGains) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "manual WB gains unsupported")
+                throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "manual WB gains unsupported")
             }
         }
         return ClampedWhiteBalance(
@@ -340,7 +341,7 @@ object CameraPolicySupport {
 
     fun validateAndClampZoomRamp(zoom: Float, rate: Float, device: CameraDeviceInfo): ClampedZoomRamp {
         if (!zoom.isFinite() || zoom <= 0f || !rate.isFinite() || rate <= 0f) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "zoom ramp target and rate must be finite and > 0",
             )
@@ -440,7 +441,7 @@ object CameraPolicySupport {
         if (formats.isEmpty()) return null
         if (explicitFormatId != null) {
             return formats.firstOrNull { it.formatId == explicitFormatId }
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "format $explicitFormatId not found")
+                ?: throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "format $explicitFormatId not found")
         }
         if (constraints.isEmpty()) {
             return formats.maxWithOrNull(
@@ -460,7 +461,7 @@ object CameraPolicySupport {
     fun validateSessionConfig(config: CameraSessionConfig) {
         val dim = config.maxPhotoDimensions
         if (dim != null && (dim.width <= 0 || dim.height <= 0)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "max_photo_dimensions width and height must be > 0",
             )

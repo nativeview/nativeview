@@ -11,6 +11,7 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.video.AndroidMediaBackend
 import io.github.nativeview.video.MediaBackend
 import io.github.nativeview.video.MediaBackendFactory
@@ -160,7 +161,7 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
             }
             try {
                 handleVideoMethod(call, result)
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 result.error("NV_${e.statusCode()}", e.message ?: "Video error", null)
             } catch (t: Throwable) {
                 result.error("NV_${WireCodec.ModStatus.INTERNAL_ERROR.code}", t.message ?: "Video internal error", null)
@@ -182,7 +183,7 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
             "createPlayer" -> {
                 val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
                 if (sid <= 0) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "sessionId must be positive")
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "sessionId must be positive")
                 }
                 releaseSlot(sid)
                 val slot = PlayerSlot(sid, mediaFactory.create())
@@ -522,7 +523,7 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
         val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
         val slot = slots[sid]
         if (slot == null || slot.released) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown video session $sid")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown video session $sid")
         }
         return slot
     }

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.util.DisplayMetrics
 import android.util.Rational
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.AppSceneCapabilities
 import io.github.nativeview.hybrid.AppSceneHostBridge
@@ -133,7 +134,7 @@ class AndroidAppSceneHost(
 
     override fun setAppPresence(surfaceToken: Long, presence: AppPresence) {
         if (presence != AppPresence.Standard) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "Android does not support Accessory or Adaptive process presence",
             )
@@ -155,7 +156,7 @@ class AndroidAppSceneHost(
 
     override fun requestAppQuit(surfaceToken: Long) {
         val act = currentActivity()
-            ?: throw WireCodec.DirectException(
+            ?: throw DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "no attached Activity to quit",
             )
@@ -183,7 +184,7 @@ class AndroidAppSceneHost(
 
     override fun closeSurface(surfaceToken: Long, surfaceId: Int, force: Boolean) {
         if (surfaceId <= 0) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
         }
         val rec = requireSurface(surfaceId)
         if (!force && rec.hibernateOnDismiss) {
@@ -241,7 +242,7 @@ class AndroidAppSceneHost(
     override fun setSurfaceState(surfaceToken: Long, surfaceId: Int, state: SceneState) {
         val snapshot = synchronized(lock) {
             val rec = surfaces[surfaceId]
-                ?: throw WireCodec.DirectException(
+                ?: throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "surface $surfaceId not found",
                 )
@@ -269,7 +270,7 @@ class AndroidAppSceneHost(
 
     override fun reanchorFlyout(surfaceToken: Long, spec: FlyoutReanchorSpec) {
         if (spec.surfaceId <= 0) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
         }
         AndroidAppSceneHelpers.validateFlyoutAnchor(
             spec.anchorKind,
@@ -280,7 +281,7 @@ class AndroidAppSceneHost(
         )
         val rec = requireSurface(spec.surfaceId)
         if (rec.role != SurfaceRole.AnchoredFlyout) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "surface ${spec.surfaceId} is not an AnchoredFlyout",
             )
@@ -300,7 +301,7 @@ class AndroidAppSceneHost(
             }
         }
         if (!pending) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "surface $surfaceId is not close-pending",
             )
@@ -317,7 +318,7 @@ class AndroidAppSceneHost(
         when (spec.role) {
             SurfaceRole.Secondary, SurfaceRole.FloatingPanel, SurfaceRole.AnchoredFlyout -> {
                 if (!detectSupportsMultiSurface()) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "device is not in multi-window/tablet/desktop mode",
                     )
@@ -325,7 +326,7 @@ class AndroidAppSceneHost(
             }
             SurfaceRole.PictureInPicture -> {
                 if (!detectSupportsPip()) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "Picture-in-Picture is not supported on this device",
                     )
@@ -390,11 +391,11 @@ class AndroidAppSceneHost(
 
     private fun allocSurfaceIdLocked(): Int {
         if (nextSurfaceId == Int.MAX_VALUE) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "surface_id space exhausted")
+            throw DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "surface_id space exhausted")
         }
         while (surfaces.containsKey(nextSurfaceId)) {
             if (nextSurfaceId == Int.MAX_VALUE) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "surface_id space exhausted")
+                throw DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "surface_id space exhausted")
             }
             nextSurfaceId += 1
         }
@@ -413,7 +414,7 @@ class AndroidAppSceneHost(
             }
             SurfaceRole.Secondary, SurfaceRole.FloatingPanel -> {
                 val act = currentActivity()
-                    ?: throw WireCodec.DirectException(
+                    ?: throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "no attached Activity for Secondary surface launch",
                     )
@@ -427,7 +428,7 @@ class AndroidAppSceneHost(
             }
             SurfaceRole.PictureInPicture -> {
                 val act = currentActivity()
-                    ?: throw WireCodec.DirectException(
+                    ?: throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "no attached Activity for Picture-in-Picture",
                     )
@@ -438,7 +439,7 @@ class AndroidAppSceneHost(
                     runOnMainSync { enterActivityPip(act, rec.bounds.width, rec.bounds.height) }
                 }
                 if (!entered) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "Activity.enterPictureInPictureMode rejected or unsupported",
                     )
@@ -446,7 +447,7 @@ class AndroidAppSceneHost(
             }
             SurfaceRole.Sheet, SurfaceRole.AnchoredFlyout -> {
                 val act = currentActivity()
-                    ?: throw WireCodec.DirectException(
+                    ?: throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "no attached Activity to present modal sheet",
                     )
@@ -579,11 +580,11 @@ class AndroidAppSceneHost(
 
     private fun requireSurface(surfaceId: Int): SurfaceRecord {
         if (surfaceId <= 0) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
         }
         return synchronized(lock) {
             surfaces[surfaceId]
-                ?: throw WireCodec.DirectException(
+                ?: throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "surface $surfaceId not found",
                 )

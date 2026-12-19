@@ -39,7 +39,7 @@ private class MockLinkingTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != LinkingDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             LinkingDirectConstants.METHOD_OPEN_URL -> {
@@ -64,8 +64,8 @@ private class MockLinkingTransport : NvTransport {
                 WireCodec.Writer().apply { putBool(false) }.toByteArray()
             LinkingDirectConstants.METHOD_PRESENT_APP_CLIP_OVERLAY,
             LinkingDirectConstants.METHOD_DISMISS_APP_CLIP_OVERLAY ->
-                throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "not iOS")
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+                throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "not iOS")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
@@ -77,7 +77,7 @@ private class MockLinkingTransport : NvTransport {
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), null)
         }
         return NvTransport.CancelHandle {}

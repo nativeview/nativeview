@@ -13,6 +13,7 @@ import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.NvWebviewPolicy
 import io.github.nativeview.hybrid.WebViewConfig
 import io.github.nativeview.webview.generated.NvWebviewTables
@@ -88,7 +89,7 @@ class HostTest {
         try {
             block()
             fail("expected DirectException(${expected.name})")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals(expected.code, e.statusCode())
         }
     }

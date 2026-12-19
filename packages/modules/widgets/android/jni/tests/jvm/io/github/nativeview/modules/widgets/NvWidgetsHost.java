@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.widgets;
 
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,7 +66,7 @@ public final class NvWidgetsHost {
                 outStatus[0] = WireCodec.ModStatus.OK.code;
             }
             return req.kind + ":" + req.instanceId;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             if (outStatus != null && outStatus.length > 0) outStatus[0] = e.statusCode();
             return e.getMessage();
         } catch (SecurityException e) {
@@ -86,7 +87,7 @@ public final class NvWidgetsHost {
             }
             updates.add(req);
             return WireCodec.ModStatus.OK.code;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             return e.statusCode();
         } catch (SecurityException e) {
             return WireCodec.ModStatus.PERMISSION_DENIED.code;
@@ -104,7 +105,7 @@ public final class NvWidgetsHost {
             }
             ends.add(req);
             return WireCodec.ModStatus.OK.code;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             return e.statusCode();
         } catch (SecurityException e) {
             return WireCodec.ModStatus.PERMISSION_DENIED.code;

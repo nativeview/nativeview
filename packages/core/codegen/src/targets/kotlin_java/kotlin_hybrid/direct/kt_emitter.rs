@@ -283,7 +283,7 @@ fn emit_kotlin_direct_host(
     writeln!(out, "    fun register(regFnPtr: Long, impl: {pascal}Provider, unregFnPtr: Long = 0L, wireRegFnPtr: Long = 0L): {pascal}HostRegistration {{");
     writeln!(out, "        val reg = create(impl)");
     writeln!(out, "        val st = reg.registerWith(regFnPtr, unregFnPtr, wireRegFnPtr)");
-    writeln!(out, "        if (st < 0) {{ reg.close(); throw WireCodec.DirectException(st, \"failed to register {pascal} host\") }}");
+    writeln!(out, "        if (st < 0) {{ reg.close(); throw DirectException(st, \"failed to register {pascal} host\") }}");
     writeln!(out, "        return reg");
     writeln!(out, "    }}");
     for ev in &m.events {
@@ -411,7 +411,7 @@ fn emit_kotlin_host_dispatch_method(
         call_args.push("_nvCb".to_owned());
         writeln!(out, "            impl.{mname}({})", call_args.join(", "));
         writeln!(out, "            return WireCodec.ModStatus.OK.code");
-        writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
+        writeln!(out, "        }} catch (e: DirectException) {{");
         writeln!(out, "            return if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
         writeln!(out, "        }} catch (_: Throwable) {{");
         writeln!(out, "            return WireCodec.ModStatus.INTERNAL_ERROR.code");
@@ -439,7 +439,7 @@ fn emit_kotlin_host_dispatch_method(
             }
         }
         writeln!(out, "            return _nvW.toByteArray()");
-        writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
+        writeln!(out, "        }} catch (e: DirectException) {{");
         writeln!(out, "            _nvW.clear()");
         writeln!(out, "            _nvW.putI32(if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code)");
         if ret.err == DirectErrKind::String {

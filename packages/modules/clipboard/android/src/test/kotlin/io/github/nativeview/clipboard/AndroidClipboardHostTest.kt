@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ClipboardFormat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -41,7 +42,7 @@ class AndroidClipboardHostTest {
         var got = 0
         try {
             block()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             got = e.statusCode()
         }
         assertEquals(expected.code, got)

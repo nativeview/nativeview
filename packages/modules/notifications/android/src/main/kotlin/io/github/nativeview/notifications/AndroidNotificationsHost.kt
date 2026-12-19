@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ForegroundPresentation
 import io.github.nativeview.hybrid.NotificationsProvider
 import io.github.nativeview.hybrid.LiveSurfaceKind
@@ -235,7 +236,7 @@ class AndroidNotificationsHost(
 
             val status = try {
                 nativeHost.requestPermission(activityRef?.get(), reqCode, cb)
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 synchronized(callLock) { inCall = false }
                 finish(e.statusCode(), null)
                 return@execute
@@ -398,7 +399,7 @@ class AndroidNotificationsHost(
 
         private fun requireOk(status: Int, message: String) {
             if (status != NativeNotificationsHost.STATUS_OK) {
-                throw WireCodec.DirectException(status, "$message (status=$status)")
+                throw DirectException(status, "$message (status=$status)")
             }
         }
     }

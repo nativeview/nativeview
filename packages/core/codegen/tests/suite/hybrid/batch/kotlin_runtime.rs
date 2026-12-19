@@ -312,17 +312,17 @@ class KtMenuHost : DesktopMenuProvider {
     override fun endBatch(surfaceToken: Long, committed: Boolean) { log.add(if (committed) "commit" else "rollback") }
 
     override fun createSubmenu(surfaceToken: Long, parentId: Int, submenuId: Int, title: String) {
-        if (!ids.add(submenuId)) throw WireCodec.DirectException(MenuError.DuplicateId.rawValue, "dup")
+        if (!ids.add(submenuId)) throw DirectException(MenuError.DuplicateId.rawValue, "dup")
         log.add("sub:$parentId->$submenuId:$title")
     }
 
     override fun addItem(surfaceToken: Long, menuId: Int, itemId: Int, kind: MenuItemKind, label: String) {
-        if (!ids.add(itemId)) throw WireCodec.DirectException(MenuError.DuplicateId.rawValue, "dup")
+        if (!ids.add(itemId)) throw DirectException(MenuError.DuplicateId.rawValue, "dup")
         log.add("item:$menuId:$itemId:${kind.rawValue}:$label")
     }
 
     override fun setItemChecked(surfaceToken: Long, itemId: Int, checked: Boolean) {
-        if (!ids.contains(itemId)) throw WireCodec.DirectException(MenuError.NotFound.rawValue, "missing")
+        if (!ids.contains(itemId)) throw DirectException(MenuError.NotFound.rawValue, "missing")
         log.add("chk:$itemId:$checked")
     }
 
@@ -360,8 +360,8 @@ class KtVaultHost : NoteVaultProvider {
     }
 
     override fun putNote(surfaceToken: Long, key: String, body: String) {
-        if (key == "ERR") throw WireCodec.DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "rejected:$body")
-        if (key == "EMPTY_ERR") throw WireCodec.DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "")
+        if (key == "ERR") throw DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "rejected:$body")
+        if (key == "EMPTY_ERR") throw DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "")
         if (key == "COMMIT_FAIL") failCommit = true
         map[key] = body
     }
@@ -383,7 +383,7 @@ fun main(args: Array<String>) {
     var dosCaught = false
     try {
         BatchRecord.decodeWire(WireCodec.Reader(dosW.toByteArray()))
-    } catch (_: WireCodec.DirectException) {
+    } catch (_: DirectException) {
         dosCaught = true
     }
     check(dosCaught, "lying Vec count rejected")

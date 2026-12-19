@@ -2,6 +2,7 @@ package io.github.nativeview.camera.showcase
 
 import io.github.nativeview.camera.CameraPolicySupport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraClient
 import io.github.nativeview.hybrid.CameraPermissionState
 import io.github.nativeview.hybrid.CameraTorchMode
@@ -96,7 +97,7 @@ fun ShowcaseController.takePhoto() {
                     log.record("takePhoto", "${photo.width}x${photo.height} ${fileSize}B", "OK")
                 }
             }.onFailure { err ->
-                val code = (err as? WireCodec.DirectException)?.statusCode() ?: WireCodec.ModStatus.INTERNAL_ERROR.code
+                val code = (err as? DirectException)?.statusCode() ?: WireCodec.ModStatus.INTERNAL_ERROR.code
                 if (!isDisposed) {
                     recordFailure("takePhoto", code, err.message ?: ShowcaseProbes.statusName(code))
                 }
@@ -164,7 +165,7 @@ fun ShowcaseController.setZoom(target: Float): Boolean {
             _lastOperation = "Zoom set to ${"%.1f".format(actual)}x"
             log.record("setZoom", "req=$target actual=$actual", "OK")
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         recordFailure("setZoom", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
         false
     }
@@ -184,7 +185,7 @@ fun ShowcaseController.setExposureBias(ev: Float): Boolean {
             _lastOperation = "Exposure bias set to ${"%+.1f".format(ev)} EV"
             log.record("setExposureBias", "ev=$ev", "OK")
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         recordFailure("setExposureBias", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
         false
     }
@@ -204,7 +205,7 @@ fun ShowcaseController.setTorch(mode: CameraTorchMode): Boolean {
             _lastOperation = "Torch set to ${mode.name}"
             log.record("setTorch", mode.name, "OK")
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         recordFailure("setTorch", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
         false
     }
@@ -223,7 +224,7 @@ fun ShowcaseController.focusCenter(): Boolean {
             _lastOperation = "Focused center (0.5, 0.5)"
             log.record("focusPoint", "(0.5, 0.5)", "OK")
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         recordFailure("focusPoint", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
         false
     }
@@ -251,7 +252,7 @@ fun ShowcaseController.setWhiteBalance(
             _lastOperation = "White balance: ${mode.name} (${_wbTempK.toInt()}K)"
             log.record("setWhiteBalance", "${mode.name} ${_wbTempK.toInt()}K", "OK")
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         recordFailure("setWhiteBalance", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
         false
     }
@@ -273,7 +274,7 @@ fun ShowcaseController.set3aLock(af: Boolean, ae: Boolean, awb: Boolean): Boolea
             _lastOperation = "3A Lock: AF=$af AE=$ae AWB=$awb"
             log.record("set3aLock", "AF=$af AE=$ae AWB=$awb", "OK")
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         recordFailure("set3aLock", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
         false
     }

@@ -30,7 +30,7 @@ public final class BatchRuntime {
     }
 
     /** Lossless fail-fast exception raised by generated Kotlin/Java {@code #[batchable]} clients and reply readers. */
-    public static final class BatchException extends WireCodec.DirectException {
+    public static final class BatchException extends DirectException {
         private static final long serialVersionUID = 1L;
         private final Integer opIndex;
         private final boolean wrongBatch;
@@ -176,7 +176,7 @@ public final class BatchRuntime {
             final int opcode;
             try {
                 opcode = r.readU16();
-            } catch (WireCodec.DirectException e) {
+            } catch (DirectException e) {
                 throw new BatchException(WireCodec.ModStatus.CODEC.code, null, "truncated batch reply opcode", false);
             }
             if (opcode != tok.expectedOpcode) {

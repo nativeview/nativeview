@@ -66,13 +66,13 @@ private class MemorySystemEnvTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != SystemEnvDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         val w = WireCodec.Writer()
         when (methodId) {
             SystemEnvDirectConstants.METHOD_GET_THEME -> theme.encodeWire(w)
             SystemEnvDirectConstants.METHOD_GET_LOCALE -> locale.encodeWire(w)
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
         return w.toByteArray()
     }
@@ -85,7 +85,7 @@ private class MemorySystemEnvTransport : NvTransport {
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), null)
         }
         return NvTransport.CancelHandle {}

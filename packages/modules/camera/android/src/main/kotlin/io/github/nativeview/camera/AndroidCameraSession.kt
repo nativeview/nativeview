@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraFormatInfo
 import io.github.nativeview.hybrid.CameraSessionConfig
@@ -120,7 +121,7 @@ internal fun resolveCameraTarget(
             config.formatId,
             config.constraints,
         )
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         return Triple(null, null, e.statusCode())
     }
     return Triple(device, format, null)

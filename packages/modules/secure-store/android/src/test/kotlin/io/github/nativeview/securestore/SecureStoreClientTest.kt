@@ -100,7 +100,7 @@ class SecureStoreClientTest {
             try {
                 client.get("", "token")
                 fail("expected INVALID_ARG")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertTrue(e.statusCode() == WireCodec.ModStatus.INVALID_ARG.code)
             }
 

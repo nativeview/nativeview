@@ -8,6 +8,7 @@ import androidx.camera.core.Preview
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.LifecycleOwner
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraDimensions
@@ -168,7 +169,7 @@ class AndroidCameraRobolectricTest {
                     supportedStabilization = listOf(CameraStabilizationMode.Off),
                 ),
             )
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown device")
+            else -> throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown device")
         }
     }
 
@@ -384,11 +385,11 @@ class AndroidCameraRobolectricTest {
                 frontSid = id!!
             }
             val ex3a = runCatching { host.setManualExposure(101L, frontSid, 200f, 1_000_000L) }.exceptionOrNull()
-            assertTrue(ex3a is WireCodec.DirectException && ex3a.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
+            assertTrue(ex3a is DirectException && ex3a.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
             val exWb = runCatching { host.setWhiteBalance(101L, frontSid, CameraWhiteBalanceMode.Manual, 5000f, 0f) }.exceptionOrNull()
-            assertTrue(exWb is WireCodec.DirectException && exWb.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
+            assertTrue(exWb is DirectException && exWb.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
             val exTorch = runCatching { host.setTorch(101L, frontSid, CameraTorchMode.On) }.exceptionOrNull()
-            assertTrue(exTorch is WireCodec.DirectException && exTorch.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
+            assertTrue(exTorch is DirectException && exTorch.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
 
             // quality = 101 rejected with INVALID_ARG; zero maxPhotoDimensions in configureSession rejected too.
             var badPhotoSt = 0
@@ -663,9 +664,9 @@ class AndroidCameraRobolectricTest {
                 }
                 // Foreign surface 99L MUST receive NOT_FOUND across controls and recording.
                 val foreignZoom = runCatching { h.setZoom(99L, sid, 2.0f) }.exceptionOrNull()
-                assertTrue(foreignZoom is WireCodec.DirectException && foreignZoom.statusCode() == WireCodec.ModStatus.NOT_FOUND.code)
+                assertTrue(foreignZoom is DirectException && foreignZoom.statusCode() == WireCodec.ModStatus.NOT_FOUND.code)
                 val foreignClose = runCatching { h.closeSession(99L, sid) }.exceptionOrNull()
-                assertTrue(foreignClose is WireCodec.DirectException && foreignClose.statusCode() == WireCodec.ModStatus.NOT_FOUND.code)
+                assertTrue(foreignClose is DirectException && foreignClose.statusCode() == WireCodec.ModStatus.NOT_FOUND.code)
                 var foreignRecStatus = 0
                 h.startRecording(99L, 2L, sid, RecordingOptions(outputPath = "/tmp/foreign.mp4")) { st ->
                     foreignRecStatus = st

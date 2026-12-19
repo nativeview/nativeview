@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.widgets;
 
+import io.github.nativeview.host.DirectException;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Arrays;
@@ -125,8 +127,8 @@ public final class WidgetWireCodecTest {
     public void truncatedHugeCountsAndInvalidErrorKindsAreRejected() {
         // 5-byte truncated buffer claiming 65,000 entries must be rejected BEFORE allocating 65k slots.
         final byte[] truncated = new byte[] {(byte) 0xE8, (byte) 0xFD, 0x00, 0x00, 0x00};
-        assertThrows(io.github.nativeview.host.WireCodec.DirectException.class, () -> WidgetWireCodec.decodeTimelineMeta(truncated));
-        assertThrows(io.github.nativeview.host.WireCodec.DirectException.class, () -> WidgetWireCodec.decodeConfigOptions(truncated));
+        assertThrows(io.github.nativeview.host.DirectException.class, () -> WidgetWireCodec.decodeTimelineMeta(truncated));
+        assertThrows(io.github.nativeview.host.DirectException.class, () -> WidgetWireCodec.decodeConfigOptions(truncated));
         assertThrows(IllegalArgumentException.class, () -> new WidgetTypes.HttpActionCompletion(
                 WidgetTypes.OpId.ZERO, "todos", 200, 99, new byte[0]));
     }
@@ -191,14 +193,14 @@ public final class WidgetWireCodecTest {
                 "a", 1L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.DEFAULT, null, null));
         // Layout: u32(1) + 'a' (5B) + u64(8B) + u32(0) (4B) = offset 17 is dismissal_policy u8.
         badEnd[17] = 3;
-        final io.github.nativeview.host.WireCodec.DirectException ex = assertThrows(
-                io.github.nativeview.host.WireCodec.DirectException.class,
+        final io.github.nativeview.host.DirectException ex = assertThrows(
+                io.github.nativeview.host.DirectException.class,
                 () -> WidgetWireCodec.decodeLiveActivityEndRequest(badEnd));
         assertEquals(io.github.nativeview.host.WireCodec.ModStatus.CODEC.code, ex.statusCode());
 
-        assertThrows(io.github.nativeview.host.WireCodec.DirectException.class,
+        assertThrows(io.github.nativeview.host.DirectException.class,
                 () -> WidgetWireCodec.decodeLiveActivityStartRequest(null));
-        assertThrows(io.github.nativeview.host.WireCodec.DirectException.class,
+        assertThrows(io.github.nativeview.host.DirectException.class,
                 () -> WidgetWireCodec.decodeLiveActivityUpdateRequest(new byte[] {1, 2}));
     }
 }

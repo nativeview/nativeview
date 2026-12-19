@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.WebViewProvider
 import io.github.nativeview.hybrid.WebViewCapabilities
 import io.github.nativeview.hybrid.WebViewConfig
@@ -191,13 +192,13 @@ class AndroidWebViewHost(
             null
         } else {
             UrlPolicy.validateUrl(config.initialUrl)
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid initial URL")
+                ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid initial URL")
         }
         val validatedPartition = if (config.dataPartition == null) {
             null
         } else {
             UrlPolicy.validateDataPartition(config.dataPartition)
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid WebView data_partition")
+                ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid WebView data_partition")
         }
         return runOnMainSync {
             WebViewProfileIsolation.prepareIsolation(profileBinder, validatedPartition, config.ephemeral)
@@ -259,14 +260,14 @@ class AndroidWebViewHost(
             }
         }
         if (removed == null) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown WebView session $sessionId")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown WebView session $sessionId")
         }
         cancelPendingForSession(sessionId)
     }
 
     override fun navigate(surfaceToken: Long, sessionId: Int, url: String) {
         val trimmed = UrlPolicy.validateUrl(url)
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView URL")
+            ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView URL")
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
             s.lastRequestedUrl = trimmed
@@ -279,7 +280,7 @@ class AndroidWebViewHost(
             null
         } else {
             UrlPolicy.validateUrl(baseUrl)
-                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView baseUrl")
+                ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView baseUrl")
         }
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
@@ -306,7 +307,7 @@ class AndroidWebViewHost(
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
             if (!s.allowsBackForward) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
+                throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
             }
             if (s.webView.canGoBack()) s.webView.goBack()
         }
@@ -316,7 +317,7 @@ class AndroidWebViewHost(
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
             if (!s.allowsBackForward) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
+                throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
             }
             if (s.webView.canGoForward()) s.webView.goForward()
         }
@@ -351,7 +352,7 @@ class AndroidWebViewHost(
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
             if (!s.javascriptEnabled) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "JavaScript disabled")
+                throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "JavaScript disabled")
             }
             s.webView.evaluateJavascript(js, null)
         }
@@ -515,7 +516,7 @@ class AndroidWebViewHost(
     private fun requireSession(surfaceToken: Long, sessionId: Int): Session {
         val s = sessions[sessionId]
         if (s == null || s.cleanedUp || !s.matchesSurface(surfaceToken)) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown WebView session $sessionId")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "unknown WebView session $sessionId")
         }
         return s
     }
@@ -621,7 +622,7 @@ class AndroidWebViewHost(
             latch.await()
         } catch (ie: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw WireCodec.DirectException(WireCodec.ModStatus.CANCELLED.code, "interrupted waiting for UI thread")
+            throw DirectException(WireCodec.ModStatus.CANCELLED.code, "interrupted waiting for UI thread")
         }
         error.get()?.let { throw it }
         return result.get()

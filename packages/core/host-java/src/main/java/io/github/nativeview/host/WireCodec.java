@@ -12,6 +12,10 @@ import java.util.Arrays;
 public final class WireCodec {
     private WireCodec() {}
 
+    /** Shared empty byte array (zero allocations for empty requests/replies). */
+    public static final byte[] EMPTY_BYTES = new byte[0];
+    private static final byte[] OPT_NONE = new byte[] { 0 };
+
     /** Hard DoS caps matching Rust {@code nativeview-codec} ({@code DEFAULT_MAX_BYTES/ITEMS/DEPTH}). */
     public static final int DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
     public static final int DEFAULT_MAX_ITEMS = 65_536;
@@ -78,15 +82,6 @@ public final class WireCodec {
         }
     }
 
-    /** Alias preserved for in-tree legacy tests; prefer top-level {@link io.github.nativeview.host.DirectException}. */
-    public static class DirectException extends io.github.nativeview.host.DirectException {
-        private static final long serialVersionUID = 1L;
-
-        public DirectException(int statusCode, String message) {
-            super(statusCode, message);
-        }
-    }
-
     public static int canonicalF32Bits(float v) {
         if (Float.isNaN(v)) return 0x7FC00000;
         if (v == 0.0f) return 0;
@@ -107,69 +102,157 @@ public final class WireCodec {
         return out;
     }
 
+    /** Copies all remaining bytes of {@code buf} into a detached {@code byte[]} without mutating position. */
+    public static byte[] copyRemaining(ByteBuffer buf) {
+        if (buf == null) return EMPTY_BYTES;
+        final int pos = buf.position();
+        final int rem = buf.limit() - pos;
+        if (rem <= 0) return EMPTY_BYTES;
+        final byte[] out = new byte[rem];
+        final ByteBuffer dup = buf.duplicate();
+        dup.get(out);
+        return out;
+    }
+
     /** Strictly decodes raw UTF-8 bytes, rejecting invalid byte sequences. */
     public static String decodeRawStr(byte[] bytes) {
         if (bytes == null || bytes.length == 0) return "";
         if (!Utf8.isValid(bytes, 0, bytes.length)) {
-            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid UTF-8");
+            throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8");
         }
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** Strictly decodes raw UTF-8 bytes from a {@link ByteBuffer} view without mutating its position. */
+    public static String decodeRawStr(ByteBuffer buf) {
+        if (buf == null) return "";
+        final int pos = buf.position();
+        final int len = buf.limit() - pos;
+        if (len <= 0) return "";
+        if (!Utf8.isValid(buf, pos, len)) {
+            throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8");
+        }
+        if (buf.hasArray()) {
+            return new String(buf.array(), buf.arrayOffset() + pos, len, StandardCharsets.UTF_8);
+        }
+        final byte[] tmp = new byte[len];
+        final ByteBuffer dup = buf.duplicate();
+        dup.get(tmp);
+        return new String(tmp, StandardCharsets.UTF_8);
     }
 
     /** Strictly decodes an {@code OptRawStr} payload ({@code [0]} or {@code [1, utf8...]}). */
     public static String decodeOptRawStr(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
-            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "empty OptRawStr payload");
+            throw new DirectException(ModStatus.CODEC.code, "empty OptRawStr payload");
         }
         final int tag = bytes[0] & 0xFF;
         if (tag == 0) {
             if (bytes.length != 1) {
-                throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawStr None");
+                throw new DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawStr None");
             }
             return null;
         }
         if (tag != 1) {
-            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid OptRawStr tag: " + tag);
+            throw new DirectException(ModStatus.CODEC.code, "invalid OptRawStr tag: " + tag);
         }
         final int payloadLen = bytes.length - 1;
         if (payloadLen == 0) return "";
         if (!Utf8.isValid(bytes, 1, payloadLen)) {
-            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid UTF-8 in OptRawStr");
+            throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8 in OptRawStr");
         }
         return new String(bytes, 1, payloadLen, StandardCharsets.UTF_8);
+    }
+
+    /** Strictly decodes an {@code OptRawStr} payload directly from a {@link ByteBuffer} view. */
+    public static String decodeOptRawStr(ByteBuffer buf) {
+        if (buf == null || !buf.hasRemaining()) {
+            throw new DirectException(ModStatus.CODEC.code, "empty OptRawStr payload");
+        }
+        final int pos = buf.position();
+        final int len = buf.limit() - pos;
+        final int tag = buf.get(pos) & 0xFF;
+        if (tag == 0) {
+            if (len != 1) {
+                throw new DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawStr None");
+            }
+            return null;
+        }
+        if (tag != 1) {
+            throw new DirectException(ModStatus.CODEC.code, "invalid OptRawStr tag: " + tag);
+        }
+        final int payloadLen = len - 1;
+        if (payloadLen == 0) return "";
+        if (!Utf8.isValid(buf, pos + 1, payloadLen)) {
+            throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8 in OptRawStr");
+        }
+        if (buf.hasArray()) {
+            return new String(buf.array(), buf.arrayOffset() + pos + 1, payloadLen, StandardCharsets.UTF_8);
+        }
+        final byte[] tmp = new byte[payloadLen];
+        final ByteBuffer dup = buf.duplicate();
+        ((java.nio.Buffer) dup).position(pos + 1);
+        dup.get(tmp);
+        return new String(tmp, StandardCharsets.UTF_8);
     }
 
     /** Strictly decodes an {@code OptRawBytes} payload ({@code [0]} or {@code [1, bytes...]}). */
     public static byte[] decodeOptRawBytes(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
-            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "empty OptRawBytes payload");
+            throw new DirectException(ModStatus.CODEC.code, "empty OptRawBytes payload");
         }
         final int tag = bytes[0] & 0xFF;
         if (tag == 0) {
             if (bytes.length != 1) {
-                throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawBytes None");
+                throw new DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawBytes None");
             }
             return null;
         }
         if (tag != 1) {
-            throw new io.github.nativeview.host.DirectException(ModStatus.CODEC.code, "invalid OptRawBytes tag: " + tag);
+            throw new DirectException(ModStatus.CODEC.code, "invalid OptRawBytes tag: " + tag);
         }
         return Arrays.copyOfRange(bytes, 1, bytes.length);
     }
 
-    /** Encodes an {@code OptRawStr} payload ({@code [0]} or {@code [1, strict-utf8...]}). */
+    /** Strictly decodes an {@code OptRawBytes} payload directly from a {@link ByteBuffer} view. */
+    public static byte[] decodeOptRawBytes(ByteBuffer buf) {
+        if (buf == null || !buf.hasRemaining()) {
+            throw new DirectException(ModStatus.CODEC.code, "empty OptRawBytes payload");
+        }
+        final int pos = buf.position();
+        final int len = buf.limit() - pos;
+        final int tag = buf.get(pos) & 0xFF;
+        if (tag == 0) {
+            if (len != 1) {
+                throw new DirectException(ModStatus.CODEC.code, "trailing bytes after OptRawBytes None");
+            }
+            return null;
+        }
+        if (tag != 1) {
+            throw new DirectException(ModStatus.CODEC.code, "invalid OptRawBytes tag: " + tag);
+        }
+        final int payloadLen = len - 1;
+        if (payloadLen == 0) return EMPTY_BYTES;
+        final byte[] out = new byte[payloadLen];
+        final ByteBuffer dup = buf.duplicate();
+        ((java.nio.Buffer) dup).position(pos + 1);
+        dup.get(out);
+        return out;
+    }
+
+    /** Single-pass {@code OptRawStr} encoder ({@code [0]} or {@code [1, strict-utf8...]}). */
     public static byte[] encodeOptRawStr(String value) {
-        if (value == null) return new byte[] { 0 };
-        final byte[] raw = utf8BytesStrict(value);
-        final byte[] out = new byte[1 + raw.length];
+        if (value == null) return OPT_NONE;
+        final int len = Utf8.encodedLength(value);
+        final byte[] out = new byte[1 + len];
         out[0] = 1;
-        System.arraycopy(raw, 0, out, 1, raw.length);
+        Utf8.encode(value, out, 1);
         return out;
     }
 
     /** Encodes an {@code OptRawBytes} payload ({@code [0]} or {@code [1, bytes...]}). */
     public static byte[] encodeOptRawBytes(byte[] value) {
-        if (value == null) return new byte[] { 0 };
+        if (value == null) return OPT_NONE;
         final byte[] out = new byte[1 + value.length];
         out[0] = 1;
         System.arraycopy(value, 0, out, 1, value.length);
@@ -310,6 +393,7 @@ public final class WireCodec {
 
     public static final class Reader {
         private final byte[] data;
+        private final ByteBuffer buf;
         private int pos;
         private final int end;
         private int depth;
@@ -323,8 +407,30 @@ public final class WireCodec {
                 throw new DirectException(ModStatus.CODEC.code, "invalid reader slice bounds");
             }
             this.data = data;
+            this.buf = null;
             this.pos = offset;
             this.end = offset + length;
+            this.depth = 0;
+        }
+
+        /** Borrows a {@link ByteBuffer} (direct or heap) over {@code [position, limit)} with zero copy. */
+        public Reader(ByteBuffer buf) {
+            if (buf == null) {
+                this.data = EMPTY_BYTES;
+                this.buf = null;
+                this.pos = 0;
+                this.end = 0;
+            } else if (buf.hasArray()) {
+                this.data = buf.array();
+                this.buf = null;
+                this.pos = buf.arrayOffset() + buf.position();
+                this.end = buf.arrayOffset() + buf.limit();
+            } else {
+                this.data = null;
+                this.buf = buf;
+                this.pos = buf.position();
+                this.end = buf.limit();
+            }
             this.depth = 0;
         }
 
@@ -355,9 +461,13 @@ public final class WireCodec {
             }
         }
 
+        private int byteAt(int index) {
+            return (data != null ? data[index] : buf.get(index)) & 0xFF;
+        }
+
         public int readU8() {
             ensure(1);
-            return data[pos++] & 0xFF;
+            return byteAt(pos++);
         }
 
         public boolean readBool() {
@@ -369,7 +479,7 @@ public final class WireCodec {
 
         public int readU16() {
             ensure(2);
-            final int v = (data[pos] & 0xFF) | ((data[pos + 1] & 0xFF) << 8);
+            final int v = byteAt(pos) | (byteAt(pos + 1) << 8);
             pos += 2;
             return v;
         }
@@ -377,10 +487,10 @@ public final class WireCodec {
         public int readU32() {
             ensure(4);
             final int v =
-                    (data[pos] & 0xFF)
-                            | ((data[pos + 1] & 0xFF) << 8)
-                            | ((data[pos + 2] & 0xFF) << 16)
-                            | ((data[pos + 3] & 0xFF) << 24);
+                    byteAt(pos)
+                            | (byteAt(pos + 1) << 8)
+                            | (byteAt(pos + 2) << 16)
+                            | (byteAt(pos + 3) << 24);
             pos += 4;
             return v;
         }
@@ -413,7 +523,16 @@ public final class WireCodec {
                 throw new DirectException(ModStatus.CODEC.code, "bytes exceed 16 MiB cap");
             }
             ensure(n);
-            final byte[] out = Arrays.copyOfRange(data, pos, pos + n);
+            if (n == 0) return EMPTY_BYTES;
+            final byte[] out;
+            if (data != null) {
+                out = Arrays.copyOfRange(data, pos, pos + n);
+            } else {
+                out = new byte[n];
+                final ByteBuffer dup = buf.duplicate();
+                ((java.nio.Buffer) dup).position(pos);
+                dup.get(out);
+            }
             pos += n;
             return out;
         }
@@ -424,10 +543,23 @@ public final class WireCodec {
                 throw new DirectException(ModStatus.CODEC.code, "string exceeds 16 MiB cap");
             }
             ensure(n);
-            if (!Utf8.isValid(data, pos, n)) {
-                throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8 string");
+            if (n == 0) return "";
+            final String out;
+            if (data != null) {
+                if (!Utf8.isValid(data, pos, n)) {
+                    throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8 string");
+                }
+                out = new String(data, pos, n, StandardCharsets.UTF_8);
+            } else {
+                if (!Utf8.isValid(buf, pos, n)) {
+                    throw new DirectException(ModStatus.CODEC.code, "invalid UTF-8 string");
+                }
+                final byte[] tmp = new byte[n];
+                final ByteBuffer dup = buf.duplicate();
+                ((java.nio.Buffer) dup).position(pos);
+                dup.get(tmp);
+                out = new String(tmp, StandardCharsets.UTF_8);
             }
-            final String out = new String(data, pos, n, StandardCharsets.UTF_8);
             pos += n;
             return out;
         }

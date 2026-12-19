@@ -45,7 +45,7 @@ private class MemoryWidgetsHostProvider : WidgetsHostProvider {
     override fun sharedContainerDir(surfaceToken: Long): String = "/tmp/nv-widgets-shared"
 
     override fun startLiveActivity(surfaceToken: Long, req: LiveActivityStartRequest): String {
-        if (req.kind.isEmpty()) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty")
+        if (req.kind.isEmpty()) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty")
         val id = "act-${nextId++}"
         activities[id] = ActiveLiveActivityInfo(id, req.kind, req.rev, true)
         return id
@@ -53,13 +53,13 @@ private class MemoryWidgetsHostProvider : WidgetsHostProvider {
 
     override fun updateLiveActivity(surfaceToken: Long, req: LiveActivityUpdateRequest) {
         val cur = activities[req.activityId]
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown")
+            ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown")
         activities[req.activityId] = cur.copy(rev = req.rev)
     }
 
     override fun endLiveActivity(surfaceToken: Long, req: LiveActivityEndRequest) {
         if (activities.remove(req.activityId) == null) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown")
         }
     }
 

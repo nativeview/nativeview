@@ -1,6 +1,7 @@
 package io.github.nativeview.clipboard.example
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ClipboardClient
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.ClipboardProvider
@@ -62,7 +63,7 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote plain text (${text.toByteArray(Charsets.UTF_8).size} B)")
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Write Plain Text Rejected", e)
         } catch (e: Exception) {
             recordFailure("Write Plain Text Rejected", e)
@@ -83,7 +84,7 @@ class ShowcaseController(
             }
             record(msg)
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Read Plain Text Failed", e)
         } catch (e: Exception) {
             recordFailure("Read Plain Text Failed", e)
@@ -111,7 +112,7 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote rich payload (plain=${payload.plainText != null}, html=${payload.html != null}, rtf=${payload.rtf != null})")
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Write Rich Payload Rejected", e)
         } catch (e: Exception) {
             recordFailure("Write Rich Payload Rejected", e)
@@ -133,7 +134,7 @@ class ShowcaseController(
             }
             record(msg)
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Read Rich Payload Failed", e)
         } catch (e: Exception) {
             recordFailure("Read Rich Payload Failed", e)
@@ -156,7 +157,7 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote PNG (${bytes.size} B)")
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Write PNG Rejected", e)
         } catch (e: Exception) {
             recordFailure("Write PNG Rejected", e)
@@ -173,7 +174,7 @@ class ShowcaseController(
             val msg = if (bytes == null) "Read PNG (empty)" else "Read PNG (${bytes.size} B)"
             record(msg)
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Read PNG Failed", e)
         } catch (e: Exception) {
             recordFailure("Read PNG Failed", e)
@@ -192,7 +193,7 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote ${entries.size} file URI(s)")
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Write Files Rejected", e)
         } catch (e: Exception) {
             recordFailure("Write Files Rejected", e)
@@ -209,7 +210,7 @@ class ShowcaseController(
             val msg = if (files == null) "Read files (empty)" else "Read ${files.size} file URI(s)"
             record(msg)
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Read Files Failed", e)
         } catch (e: Exception) {
             recordFailure("Read Files Failed", e)
@@ -228,7 +229,7 @@ class ShowcaseController(
             operationCount += 1
             record("Cleared clipboard")
             probeFormatsInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Clear Failed", e)
         } catch (e: Exception) {
             recordFailure("Clear Failed", e)
@@ -246,7 +247,7 @@ class ShowcaseController(
                 .joinToString(",") { it.key.name }
                 .ifEmpty { "none" }
             record("Probed formats: hasText=$hasText formats=[$present]")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Format Probe Failed", e)
         } catch (e: Exception) {
             recordFailure("Format Probe Failed", e)
@@ -316,7 +317,7 @@ class ShowcaseController(
         appendLog("#${nextLogId++} OK: $message")
     }
 
-    private fun recordFailure(operation: String, error: WireCodec.DirectException) {
+    private fun recordFailure(operation: String, error: DirectException) {
         val formatted = Payloads.formatDirectError(error)
         lastOperation = operation
         lastError = formatted

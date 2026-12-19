@@ -71,17 +71,17 @@ int32_t on_host_invoke(void* host_ctx, uint32_t service_id, uint32_t method_id, 
   int32_t rc = NV_HOST_INTERNAL_ERROR;
   with_env(s->jvm, [&](JNIEnv* env) {
     jbyteArray jreq = env->NewByteArray(static_cast<jsize>(request.len));
-    if (jreq == nullptr || env->ExceptionCheck()) return;
+    if (jreq == nullptr || clear_exception(env)) return;
     if (request.len > 0u) {
       env->SetByteArrayRegion(jreq, 0, static_cast<jsize>(request.len),
                               reinterpret_cast<const jbyte*>(request.ptr));
-      if (env->ExceptionCheck()) {
+      if (clear_exception(env)) {
         env->DeleteLocalRef(jreq);
         return;
       }
     }
     jobjectArray out_holder = env->NewObjectArray(1, s->host_bridge.byte_array_cls, nullptr);
-    if (out_holder == nullptr || env->ExceptionCheck()) {
+    if (out_holder == nullptr || clear_exception(env)) {
       env->DeleteLocalRef(jreq);
       return;
     }
@@ -89,11 +89,11 @@ int32_t on_host_invoke(void* host_ctx, uint32_t service_id, uint32_t method_id, 
                                         static_cast<jint>(service_id), static_cast<jint>(method_id),
                                         static_cast<jlong>(request_id), jreq, out_holder);
     env->DeleteLocalRef(jreq);
-    if (env->ExceptionCheck()) { env->DeleteLocalRef(out_holder); rc = NV_HOST_INTERNAL_ERROR; return; }
+    if (clear_exception(env)) { env->DeleteLocalRef(out_holder); rc = NV_HOST_INTERNAL_ERROR; return; }
     if (jrc != NV_HOST_OK) { env->DeleteLocalRef(out_holder); rc = static_cast<int32_t>(jrc); return; }
     auto reply = static_cast<jbyteArray>(env->GetObjectArrayElement(out_holder, 0));
     env->DeleteLocalRef(out_holder);
-    if (env->ExceptionCheck()) { rc = NV_HOST_INTERNAL_ERROR; return; }
+    if (clear_exception(env)) { rc = NV_HOST_INTERNAL_ERROR; return; }
     if (reply == nullptr) { rc = NV_HOST_OK; return; }
     const jsize rlen = env->GetArrayLength(reply);
     const size_t reply_len = rlen > 0 ? static_cast<size_t>(rlen) : 0u;
@@ -112,7 +112,7 @@ int32_t on_host_invoke(void* host_ctx, uint32_t service_id, uint32_t method_id, 
       env->GetByteArrayRegion(reply, 0, rlen, reinterpret_cast<jbyte*>(out_buf));
     }
     env->DeleteLocalRef(reply);
-    rc = env->ExceptionCheck() ? NV_HOST_INTERNAL_ERROR : NV_HOST_OK;
+    rc = clear_exception(env) ? NV_HOST_INTERNAL_ERROR : NV_HOST_OK;
   });
   return rc;
 }
@@ -127,11 +127,11 @@ int32_t on_host_channel_publish(void* host_ctx, uint32_t channel_id, uint32_t fl
   int32_t rc = NV_HOST_INTERNAL_ERROR;
   with_env(s->jvm, [&](JNIEnv* env) {
     jbyteArray jpay = env->NewByteArray(static_cast<jsize>(payload.len));
-    if (jpay == nullptr || env->ExceptionCheck()) return;
+    if (jpay == nullptr || clear_exception(env)) return;
     if (payload.len > 0u) {
       env->SetByteArrayRegion(jpay, 0, static_cast<jsize>(payload.len),
                               reinterpret_cast<const jbyte*>(payload.ptr));
-      if (env->ExceptionCheck()) {
+      if (clear_exception(env)) {
         env->DeleteLocalRef(jpay);
         return;
       }
@@ -139,7 +139,7 @@ int32_t on_host_channel_publish(void* host_ctx, uint32_t channel_id, uint32_t fl
     const jint jrc = env->CallIntMethod(s->host_bridge.target, s->host_bridge.publish_method,
                                         static_cast<jint>(channel_id), static_cast<jint>(flags), jpay);
     env->DeleteLocalRef(jpay);
-    if (!env->ExceptionCheck()) rc = static_cast<int32_t>(jrc);
+    if (!clear_exception(env)) rc = static_cast<int32_t>(jrc);
   });
   return rc;
 }

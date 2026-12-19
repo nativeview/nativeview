@@ -66,7 +66,7 @@ private class MemoryDesktopMenuProvider : DesktopMenuProvider {
 
     override fun updateItem(surfaceToken: Long, patch: MenuItemPatch) {
         val idx = appMenu.indexOfFirst { it.id == patch.itemId }
-        if (idx < 0) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown item")
+        if (idx < 0) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown item")
         val cur = appMenu[idx]
         appMenu[idx] = cur.copy(
             label = patch.label ?: cur.label,
@@ -76,18 +76,18 @@ private class MemoryDesktopMenuProvider : DesktopMenuProvider {
     }
 
     override fun showContextMenu(surfaceToken: Long, req: ContextMenuRequest) {
-        if (req.requestId == 0L) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zero id")
+        if (req.requestId == 0L) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zero id")
         lastContext = req
     }
 
     override fun setTrayIcon(surfaceToken: Long, spec: TrayIconSpec) {
-        if (spec.trayId == 0) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zero tray")
+        if (spec.trayId == 0) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zero tray")
         trays[spec.trayId] = spec
     }
 
     override fun updateTrayIcon(surfaceToken: Long, patch: TrayIconPatch) {
         val cur = trays[patch.trayId]
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown tray")
+            ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown tray")
         trays[patch.trayId] = cur.copy(
             title = patch.title ?: cur.title,
             tooltip = patch.tooltip ?: cur.tooltip,

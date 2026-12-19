@@ -114,10 +114,22 @@ public final class NativeRuntime {
         void onComplete(long requestId, int hostStatus, byte[] payload);
     }
 
+    /** Zero-copy direct-buffer asynchronous completion callback (borrowed {@code ByteBuffer} valid during callback). */
+    @FunctionalInterface
+    public interface HostInvokeDirectCompletion {
+        void onComplete(long requestId, int hostStatus, ByteBuffer payload);
+    }
+
     /** Observer callback for {@link #setHostEventCallback}. */
     @FunctionalInterface
     public interface HostEventListener {
         void onEvent(int serviceId, int eventId, int flags, byte[] payload);
+    }
+
+    /** Zero-copy direct-buffer observer callback (borrowed {@code ByteBuffer} valid during callback). */
+    @FunctionalInterface
+    public interface HostDirectEventListener {
+        void onEvent(int serviceId, int eventId, int flags, ByteBuffer payload);
     }
 
     /**
@@ -448,6 +460,25 @@ public final class NativeRuntime {
             HostInvokeCompletion completion);
 
     /**
+     * Zero-copy direct-buffer asynchronous invocation path. On {@code OK}, writes byte count into
+     * {@code outLen[0]} and reply bytes into {@code outBuf}; on {@code PENDING}, writes request ID
+     * into {@code outRequestId[0]} and invokes {@code completion} once with a borrowed direct
+     * {@code ByteBuffer} view over Rust's owned reply buffer.
+     */
+    public static native int invokeHostServiceAsyncDirect(
+            long handle,
+            long ownerTag,
+            int serviceId,
+            int methodId,
+            ByteBuffer request,
+            int reqLen,
+            ByteBuffer outBuf,
+            int outCap,
+            int[] outLen,
+            long[] outRequestId,
+            HostInvokeDirectCompletion completion);
+
+    /**
      * Cancels a single host-side request ({@code requestId != 0}, matching {@code ownerTag}) or
      * every in-flight request for {@code ownerTag} ({@code requestId == 0, ownerTag != 0}).
      */
@@ -455,5 +486,8 @@ public final class NativeRuntime {
 
     /** Installs ({@code null} clears and drains) a host-side event observer callback. */
     public static native int setHostEventCallback(long handle, HostEventListener listener);
+
+    /** Installs ({@code null} clears and drains) a zero-copy direct-buffer host event observer. */
+    public static native int setHostDirectEventCallback(long handle, HostDirectEventListener listener);
 
 }

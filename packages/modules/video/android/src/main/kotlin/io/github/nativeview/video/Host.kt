@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.SurfaceHolder
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.VideoProvider
 import io.github.nativeview.hybrid.VideoCapabilities
 import io.github.nativeview.hybrid.VideoPlaybackSnapshot
@@ -91,7 +92,7 @@ class AndroidVideoHost(
             sid = synchronized(lock) {
                 if (closed) {
                     backend.release()
-                    throw WireCodec.DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "video host is closed")
+                    throw DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "video host is closed")
                 }
                 allocSessionIdLocked().also { allocated ->
                     session.sessionId = allocated
@@ -169,7 +170,7 @@ class AndroidVideoHost(
         synchronized(session.lock) {
             requireLiveSessionLocked(session, sessionId)
             if (session.state == VideoPlaybackState.Failed) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "session $sessionId is in FAILED state")
+                throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "session $sessionId is in FAILED state")
             }
             if (!session.prepared) {
                 session.pendingPlay = true
@@ -428,16 +429,16 @@ class AndroidVideoHost(
 
     private fun requireSessionLocked(surfaceToken: Long, sessionId: Int): ManagedSession {
         val s = sessions[sessionId]
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "video session $sessionId not found")
+            ?: throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "video session $sessionId not found")
         if (!matchesSurfaceToken(s.ownerSurfaceToken, surfaceToken)) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "video session $sessionId not owned by surface")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "video session $sessionId not owned by surface")
         }
         return s
     }
 
     private fun requireLiveSessionLocked(session: ManagedSession, sessionId: Int) {
         if (session.released) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "video session $sessionId closed")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "video session $sessionId closed")
         }
     }
 }

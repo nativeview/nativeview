@@ -4,6 +4,7 @@ import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.StorageClient
 import io.github.nativeview.hybrid.StorageDirectConstants
 import org.junit.Assert.assertArrayEquals
@@ -43,14 +44,14 @@ private class MemoryStorageTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != StorageDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         calls += 1
         val r = WireCodec.Reader(request)
         val ns = r.readStr()
         val key = r.readBytes()
         if (ns.isEmpty() || ns.contains("..") || key.isEmpty()) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid arg")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid arg")
         }
         val keyHex = key.joinToString("") { "%02x".format(it) }
         return when (methodId) {
@@ -73,7 +74,7 @@ private class MemoryStorageTransport : NvTransport {
                 val existed = namespaces[ns]?.remove(keyHex) != null
                 WireCodec.Writer().apply { putBool(existed) }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
@@ -85,7 +86,7 @@ private class MemoryStorageTransport : NvTransport {
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), ByteArray(0))
         }
         return NvTransport.CancelHandle {}

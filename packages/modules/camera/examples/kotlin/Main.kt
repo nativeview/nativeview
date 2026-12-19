@@ -3,6 +3,7 @@ package io.github.nativeview.camera.example
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraClient
 import io.github.nativeview.hybrid.CameraDeviceInfo
@@ -36,7 +37,7 @@ private class DemoCameraTransport : NvTransport {
             ).encodeWire(w)
         }.toByteArray()
         CameraDirectConstants.METHOD_CLOSE_SESSION -> ByteArray(0)
-        else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unsupported")
+        else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unsupported")
     }
 
     override fun invokeAsync(

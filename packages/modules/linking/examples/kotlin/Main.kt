@@ -2,6 +2,7 @@ package io.github.nativeview.linking.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppClipOverlayPosition
 import io.github.nativeview.hybrid.LinkingClient
 import io.github.nativeview.hybrid.LinkingDirectConstants
@@ -19,10 +20,10 @@ private class InMemoryLinkingProvider : LinkingProvider {
     override fun takePendingUrl(surfaceToken: Long): String? = pending.removeFirstOrNull()
     override fun isAppClip(surfaceToken: Long): Boolean = false
     override fun presentAppClipOverlay(surfaceToken: Long, position: AppClipOverlayPosition) {
-        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "not iOS")
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "not iOS")
     }
     override fun dismissAppClipOverlay(surfaceToken: Long) {
-        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "not iOS")
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "not iOS")
     }
 }
 

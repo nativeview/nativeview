@@ -4,6 +4,7 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.NvVideoPolicy
 import io.github.nativeview.hybrid.VideoPlaybackState
 import io.github.nativeview.hybrid.VideoPlayerConfig
@@ -32,7 +33,7 @@ class HostTest {
         try {
             block()
             fail("Expected DirectException(${expected.code})")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals("Expected status ${expected.name}", expected.code, e.statusCode())
         }
     }

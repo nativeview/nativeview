@@ -3,6 +3,7 @@ package io.github.nativeview.video
 import io.github.nativeview.host.BinCodecException
 import io.github.nativeview.host.Utf8
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.NvVideoPolicy
 
 /**
@@ -21,7 +22,7 @@ object UriPolicy {
 
     /**
      * Validates a native media URI (`https://<authority>`, `http://<authority>`, `file://<path>`),
-     * returning the trimmed URI slice on success or throwing [WireCodec.DirectException] with
+     * returning the trimmed URI slice on success or throwing [DirectException] with
      * [WireCodec.ModStatus.INVALID_ARG] on failure.
      */
     fun validateMediaUri(uri: String): String {
@@ -76,7 +77,7 @@ object UriPolicy {
         try {
             validateMediaUri(uri)
             true
-        } catch (_: WireCodec.DirectException) {
+        } catch (_: DirectException) {
             false
         }
 
@@ -114,5 +115,5 @@ object UriPolicy {
     }
 
     private fun invalidArg(message: String): Nothing =
-        throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, message)
+        throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, message)
 }

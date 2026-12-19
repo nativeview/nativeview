@@ -144,7 +144,7 @@ private class LoopbackHttpTransport : NvTransport {
     var calls: Int = 0
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
-        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "Http.send is async")
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "Http.send is async")
     }
 
     override fun invokeAsync(

@@ -321,13 +321,18 @@ fn emit_kotlin_client_method(
                 out,
                 "            return suspendCancellableCoroutine {{ _nvCont ->"
             );
+            writeln!(out, "                if (!_nvCont.isActive) return@suspendCancellableCoroutine");
             writeln!(
                 out,
-                "                val _nvDone = java.util.concurrent.atomic.AtomicBoolean(false)"
+                "                val _nvSt = java.util.concurrent.atomic.AtomicInteger(0)"
             );
             writeln!(out, "                _nvCont.invokeOnCancellation {{");
-            writeln!(out, "                    if (_nvDone.compareAndSet(false, true)) {{");
-            writeln!(out, "                        _nvHost.cancel(surfaceToken, _nvReqId)");
+            writeln!(out, "                    while (true) {{");
+            writeln!(out, "                        when (_nvSt.get()) {{");
+            writeln!(out, "                            0 -> if (_nvSt.compareAndSet(0, 2)) break");
+            writeln!(out, "                            1 -> {{ if (_nvSt.compareAndSet(1, 3)) _nvHost.cancel(surfaceToken, _nvReqId); break }}");
+            writeln!(out, "                            else -> break");
+            writeln!(out, "                        }}");
             writeln!(out, "                    }}");
             writeln!(out, "                }}");
             let mut call_args = vec!["surfaceToken".to_owned(), "_nvReqId".to_owned()];
@@ -338,7 +343,7 @@ fn emit_kotlin_client_method(
                     "                _nvHost.{mname}({}) {{ _nvStatus ->",
                     call_args.join(", ")
                 );
-                writeln!(out, "                    if (_nvDone.compareAndSet(false, true)) {{");
+                writeln!(out, "                    if (_nvSt.getAndSet(3) < 2) {{");
                 writeln!(
                     out,
                     "                        if (_nvStatus == 0) _nvCont.resumeWith(Result.success(Unit))"
@@ -355,7 +360,7 @@ fn emit_kotlin_client_method(
                     "                _nvHost.{mname}({}) {{ _nvStatus, _nvVal ->",
                     call_args.join(", ")
                 );
-                writeln!(out, "                    if (_nvDone.compareAndSet(false, true)) {{");
+                writeln!(out, "                    if (_nvSt.getAndSet(3) < 2) {{");
                 writeln!(out, "                        if (_nvStatus == 0) {{");
                 if ok_kt.ends_with('?') {
                     writeln!(
@@ -381,6 +386,7 @@ fn emit_kotlin_client_method(
                 writeln!(out, "                    }}");
                 writeln!(out, "                }}");
             }
+            writeln!(out, "                if (!_nvSt.compareAndSet(0, 1) && _nvSt.compareAndSet(2, 3)) _nvHost.cancel(surfaceToken, _nvReqId)");
             writeln!(out, "            }}");
         } else {
             let mut call_args = vec!["surfaceToken".to_owned()];
@@ -450,47 +456,54 @@ fn emit_kotlin_client_method(
     }
 
     if cm.is_async {
+        let dec_ty = if cm.is_void_ok { "Unit" } else { ok_kt.as_str() };
+        if cm.is_void_ok {
+            writeln!(out, "        return suspendCancellableCoroutine {{ _nvCont ->");
+        } else {
+            writeln!(out, "        val _nvOut: {ok_kt} = suspendCancellableCoroutine {{ _nvCont ->");
+        }
+        writeln!(out, "            if (!_nvCont.isActive) return@suspendCancellableCoroutine");
+        writeln!(out, "            val _nvDone = java.util.concurrent.atomic.AtomicBoolean(false)");
         writeln!(
             out,
-            "        val _nvReply: ByteArray = suspendCancellableCoroutine {{ _nvCont ->"
+            "            val _nvHandle = _nvTx.invokeAsyncDecoded<{dec_ty}>({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes, {{ _nvReply ->"
         );
-        writeln!(
-            out,
-            "            val _nvDone = java.util.concurrent.atomic.AtomicBoolean(false)"
-        );
-        writeln!(
-            out,
-            "            val _nvHandle = _nvTx.invokeAsync({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes) {{ _nvStatus, _nvPayload ->"
-        );
+        if cm.is_void_ok {
+            writeln!(out, "                // no payload");
+        } else {
+            emit_kotlin_decode_reply(out, "                ", cm, spec);
+            writeln!(out, "                _nvDec");
+        }
+        writeln!(out, "            }}) {{ _nvStatus, _nvVal, _nvErr ->");
         writeln!(out, "                if (_nvDone.compareAndSet(false, true)) {{");
-        writeln!(out, "                    if (_nvStatus == 0) {{");
+        writeln!(out, "                    if (_nvErr != null) _nvCont.resumeWith(Result.failure(_nvErr))");
+        writeln!(out, "                    else if (_nvStatus == 0) _nvCont.resumeWith(Result.success(_nvVal))");
         writeln!(
             out,
-            "                        _nvCont.resumeWith(Result.success(_nvPayload ?: ByteArray(0)))"
+            "                    else _nvCont.resumeWith(Result.failure(DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
         );
-        writeln!(out, "                    }} else {{");
-        writeln!(
-            out,
-            "                        _nvCont.resumeWith(Result.failure(DirectException(_nvStatus, \"{pascal}.{mname} failed\")))"
-        );
-        writeln!(out, "                    }}");
         writeln!(out, "                }}");
         writeln!(out, "            }}");
         writeln!(out, "            _nvCont.invokeOnCancellation {{");
-        writeln!(out, "                if (_nvDone.compareAndSet(false, true)) {{");
-        writeln!(out, "                    _nvHandle.cancel()");
-        writeln!(out, "                }}");
+        writeln!(out, "                if (_nvDone.compareAndSet(false, true)) _nvHandle.cancel()");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
+    } else if cm.is_void_ok {
+        writeln!(
+            out,
+            "        _nvTx.invokeSyncDecoded<Unit>({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes) {{ }}"
+        );
     } else {
         writeln!(
             out,
-            "        val _nvReply = _nvTx.invokeSync({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes)"
+            "        val _nvOut: {ok_kt} = _nvTx.invokeSyncDecoded({pascal}DirectConstants.SERVICE_ID, {pascal}DirectConstants.METHOD_{m_upper}, _nvReqBytes) {{ _nvReply ->"
         );
+        emit_kotlin_decode_reply(out, "            ", cm, spec);
+        writeln!(out, "            _nvDec");
+        writeln!(out, "        }}");
     }
 
     if !cm.is_void_ok {
-        emit_kotlin_decode_reply(out, "        ", cm, spec);
         emit_kotlin_bind_returned_handles(out, "        ", "_nvOut", cm.ok_ty, model, spec);
         writeln!(out, "        return _nvOut");
     }
@@ -536,7 +549,7 @@ fn emit_kotlin_client_event(
     writeln!(out, "            return callbackFlow {{");
     writeln!(
         out,
-        "                val _nvSub = _nvTx.subscribeEvents({pascal}DirectConstants.SERVICE_ID) {{ _nvEventId, _, _nvPayload ->"
+        "                val _nvSub = _nvTx.subscribeEventsDecoded({pascal}DirectConstants.SERVICE_ID) {{ _nvEventId, _, _nvPayload ->"
     );
     writeln!(
         out,
@@ -545,7 +558,7 @@ fn emit_kotlin_client_event(
     writeln!(out, "                        try {{");
     match &ev.wire_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "                            if (_nvPayload.isEmpty()) trySend({ev_type}())");
+            writeln!(out, "                            if (!_nvPayload.hasRemaining()) trySend({ev_type}())");
         }
         WirePayloadShape::RawStr => {
             let pname = kotlin_ident(&ev.spec.params[0].name);
@@ -558,7 +571,7 @@ fn emit_kotlin_client_event(
             let pname = kotlin_ident(&ev.spec.params[0].name);
             writeln!(
                 out,
-                "                            trySend({ev_type}({pname} = _nvPayload))"
+                "                            trySend({ev_type}({pname} = WireCodec.copyRemaining(_nvPayload)))"
             );
         }
         WirePayloadShape::OptRawStr => {
@@ -596,7 +609,7 @@ fn emit_kotlin_client_event(
     writeln!(out, "                    }}");
     writeln!(out, "                }}");
     writeln!(out, "                awaitClose {{ _nvSub.close() }}");
-    writeln!(out, "            }}");
+    writeln!(out, "            }}.buffer(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)");
     writeln!(out, "        }}");
     writeln!(out);
 

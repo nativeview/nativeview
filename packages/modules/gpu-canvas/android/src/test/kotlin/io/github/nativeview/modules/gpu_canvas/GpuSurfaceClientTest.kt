@@ -64,7 +64,7 @@ class GpuSurfaceClientTest {
         assertEquals(1L, stored!!.frameSeq)
 
         // Unsupported GPU backing kind maps cleanly to DirectException(UNSUPPORTED).
-        val unsupported = assertThrows(WireCodec.DirectException::class.java) {
+        val unsupported = assertThrows(DirectException::class.java) {
             client.publishGpuFrame(
                 GpuFrameDescriptor(
                     surfaceId = 7,
@@ -118,7 +118,7 @@ class GpuSurfaceClientTest {
                         host.removeSurface(0L, sid)
                         ByteArray(0)
                     }
-                    else -> throw WireCodec.DirectException(
+                    else -> throw DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "unknown method",
                     )
@@ -156,7 +156,7 @@ class GpuSurfaceClientTest {
         client.publishCpuFrame(frame, ByteArray(16) { 0x7F.toByte() })
         assertEquals(11L, store.latest(9)?.frameSeq)
 
-        val badRemove = assertThrows(WireCodec.DirectException::class.java) {
+        val badRemove = assertThrows(DirectException::class.java) {
             client.removeSurface(0)
         }
         assertEquals(WireCodec.ModStatus.INVALID_ARG.code, badRemove.statusCode())

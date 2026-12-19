@@ -1,6 +1,7 @@
 package io.github.nativeview.clipboard.example
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.NvClipboardPolicy
 import java.io.ByteArrayOutputStream
 import java.util.zip.Adler32
@@ -54,7 +55,7 @@ object Payloads {
     }
 
     fun formatDirectError(error: Throwable): String {
-        if (error is WireCodec.DirectException) {
+        if (error is DirectException) {
             val statusName = WireCodec.ModStatus.entries
                 .firstOrNull { it.code == error.statusCode() }
                 ?.name

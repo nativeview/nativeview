@@ -1,6 +1,7 @@
 package io.github.nativeview.linking;
 
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import io.github.nativeview.linking.generated.NvDeepLinkPolicy;
 
 import java.nio.charset.StandardCharsets;
@@ -243,7 +244,7 @@ public final class UrlValidator {
         if (colon + 3 >= url.length()
                 || url.charAt(colon + 1) != '/'
                 || url.charAt(colon + 2) != '/') {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
         }
         final int authStart = colon + 3;
@@ -255,41 +256,41 @@ public final class UrlValidator {
         }
         final String authority = url.substring(authStart, authEnd);
         if (authority.isEmpty()) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
         }
         final int at = authority.lastIndexOf('@');
         final String hostPort = at >= 0 ? authority.substring(at + 1) : authority;
         if (hostPort.isEmpty()) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
         }
         if (hostPort.charAt(0) == '[') {
             final int closeBracket = hostPort.indexOf(']');
             if (closeBracket <= 1 || !isValidIpLiteral(hostPort, 1, closeBracket)) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IP-literal host");
             }
             if (closeBracket + 1 < hostPort.length()) {
                 if (hostPort.charAt(closeBracket + 1) != ':' || !isValidPort(hostPort, closeBracket + 2)) {
-                    throw new WireCodec.DirectException(
+                    throw new DirectException(
                             WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid authority port");
                 }
             }
             return;
         }
         if (hostPort.indexOf('[') >= 0 || hostPort.indexOf(']') >= 0) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid host brackets");
         }
         final int portColon = hostPort.indexOf(':');
         final String host = portColon >= 0 ? hostPort.substring(0, portColon) : hostPort;
         if (host.isEmpty()) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
         }
         if (portColon >= 0 && !isValidPort(hostPort, portColon + 1)) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid authority port");
         }
     }
@@ -298,12 +299,12 @@ public final class UrlValidator {
      * Validates an outgoing URL per the linking contract, plus RFC 3986 {@code http(s)}
      * authority host parsing and optional dangerous-scheme / backslash rejection.
      *
-     * @throws WireCodec.DirectException with {@link WireCodec.ModStatus#INVALID_ARG} on failure.
+     * @throws DirectException with {@link WireCodec.ModStatus#INVALID_ARG} on failure.
      */
     public static String validateOutgoingUrl(String raw, boolean denyDangerousSchemes) {
         final String url = validateContractUrl(raw);
         if (url == null) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "URL violates the linking contract");
         }
         final int colon = url.indexOf(':');
@@ -313,11 +314,11 @@ public final class UrlValidator {
         }
         if (denyDangerousSchemes) {
             if (schemeLower.length() < 2 || DENIED_SCHEMES.contains(schemeLower)) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code, "disallowed URL scheme: " + schemeLower);
             }
             if (hasBackslashBeforeQueryOrFragment(url, colon)) {
-                throw new WireCodec.DirectException(
+                throw new DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code, "URL path/authority must not contain backslashes");
             }
         }

@@ -17,25 +17,25 @@ final class DirectBatchTest {
         c.eq(r.readU32(), 0x11223344, "wire patchU32 word0");
         c.eq(r.readU32(), 0xAABBCCDD, "wire patchU32 word1");
         r.requireEnd();
-        c.throwsA(WireCodec.DirectException.class, () -> w.patchU32(-1, 1), "patchU32 neg");
-        c.throwsA(WireCodec.DirectException.class, () -> w.patchU32(5, 1), "patchU32 oob");
+        c.throwsA(DirectException.class, () -> w.patchU32(-1, 1), "patchU32 neg");
+        c.throwsA(DirectException.class, () -> w.patchU32(5, 1), "patchU32 oob");
 
         c.eq(WireCodec.ModStatus.decodeCode(0).code, 0, "ModStatus.decodeCode Ok");
-        c.throwsA(WireCodec.DirectException.class, () -> WireCodec.ModStatus.decodeCode(-999), "ModStatus invalid");
+        c.throwsA(DirectException.class, () -> WireCodec.ModStatus.decodeCode(-999), "ModStatus invalid");
 
         // 2. 16 MiB cap on readBytes / readStr
         final WireCodec.Writer over = new WireCodec.Writer();
         over.putU32(WireCodec.DEFAULT_MAX_BYTES + 1);
         final byte[] overBytes = over.toByteArray();
-        c.throwsA(WireCodec.DirectException.class, () -> new WireCodec.Reader(overBytes).readBytes(), "readBytes >16MiB");
-        c.throwsA(WireCodec.DirectException.class, () -> new WireCodec.Reader(overBytes).readStr(), "readStr >16MiB");
+        c.throwsA(DirectException.class, () -> new WireCodec.Reader(overBytes).readBytes(), "readBytes >16MiB");
+        c.throwsA(DirectException.class, () -> new WireCodec.Reader(overBytes).readStr(), "readStr >16MiB");
 
         // 3. Depth cap = 64
         final WireCodec.Reader dr = new WireCodec.Reader(new byte[0]);
         for (int i = 0; i < WireCodec.DEFAULT_MAX_DEPTH; i++) {
             dr.enterDepth();
         }
-        c.throwsA(WireCodec.DirectException.class, dr::enterDepth, "depth 65 throws");
+        c.throwsA(DirectException.class, dr::enterDepth, "depth 65 throws");
         dr.leaveDepth();
         dr.enterDepth();
 
@@ -47,7 +47,7 @@ final class DirectBatchTest {
         c.eq(ur.readU64(), 0L, "putUsize 0");
         c.eq(ur.readU64(), 42L, "putUsize 42");
         ur.requireEnd();
-        c.throwsA(WireCodec.DirectException.class, () -> uw.putUsize(-1L), "putUsize negative rejected");
+        c.throwsA(DirectException.class, () -> uw.putUsize(-1L), "putUsize negative rejected");
 
         // 4. Batch header validation
         final long hash = 0x0123456789ABCDEFL;

@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -79,7 +80,7 @@ class NativeLinkingHostTest {
         try {
             UrlValidator.validateOutgoingUrl(url, denyDangerous)
             throw AssertionError("Expected DirectException(INVALID_ARG) for: $url")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             assertEquals("Expected INVALID_ARG for: $url", WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
     }

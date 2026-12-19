@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.WebAuthProvider
 import io.github.nativeview.hybrid.WebAuthHostBridge
 import io.github.nativeview.hybrid.WebAuthOutcome
@@ -171,7 +172,7 @@ class AndroidWebAuthHost(
     override fun cancelSession(surfaceToken: Long) {
         val rc = nativeHost.cancelSession()
         if (rc != NativeWebAuthHost.STATUS_OK) {
-            throw WireCodec.DirectException(rc, "cancelSession failed (status=$rc)")
+            throw DirectException(rc, "cancelSession failed (status=$rc)")
         }
     }
 

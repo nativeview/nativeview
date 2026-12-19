@@ -5,6 +5,7 @@ import android.os.Looper
 import android.webkit.WebView
 import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.WebViewCapabilities
 import io.github.nativeview.hybrid.WebViewClient
 import io.github.nativeview.hybrid.WebViewConfig
@@ -123,7 +124,7 @@ class ShowcaseController(
                 "Capabilities: supported=${caps.supported} eval=${caps.supportsEvaluateScript} " +
                     "msg=${caps.supportsPostMessage} history=${caps.supportsHistoryQuery} html=${caps.supportsLoadHtml}"
             )
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Capabilities Failed", e)
         } catch (e: Exception) {
             recordFailure("Capabilities Failed", e)
@@ -135,7 +136,7 @@ class ShowcaseController(
         if (isShutdown) return
         try {
             if (initialUrl.isNotEmpty() && UrlPolicy.validateUrl(initialUrl) == null) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "invalid initial URL",
                 )
@@ -170,7 +171,7 @@ class ShowcaseController(
             operationCount += 1
             record("Created session #$sid (js=$javascriptEnabled, dom=$domStorageEnabled, ua=${ua ?: "default"})")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             if (activeSessionId <= 0) {
                 currentUrl = ""
                 pageTitle = ""
@@ -206,7 +207,7 @@ class ShowcaseController(
             clearError()
             operationCount += 1
             record("Closed session #$sid")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Close Session Failed", e)
         } catch (e: Exception) {
             recordFailure("Close Session Failed", e)
@@ -251,7 +252,7 @@ class ShowcaseController(
             operationCount += 1
             record("Set allowsBackForward=$enabled on session #$sid")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Set allowsBackForward Failed", e)
         } catch (e: Exception) {
             recordFailure("Set allowsBackForward Failed", e)
@@ -278,7 +279,7 @@ class ShowcaseController(
             operationCount += 1
             record("Navigated #$sid -> $url")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Navigate Rejected", e)
         } catch (e: Exception) {
             recordFailure("Navigate Rejected", e)
@@ -294,7 +295,7 @@ class ShowcaseController(
             operationCount += 1
             record("Loaded $label into #$sid (base=${baseUrl ?: "about:blank"})")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Load HTML Rejected", e)
         } catch (e: Exception) {
             recordFailure("Load HTML Rejected", e)
@@ -310,7 +311,7 @@ class ShowcaseController(
             operationCount += 1
             record("Go Back on #$sid")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Go Back Rejected", e)
         } catch (e: Exception) {
             recordFailure("Go Back Rejected", e)
@@ -326,7 +327,7 @@ class ShowcaseController(
             operationCount += 1
             record("Go Forward on #$sid")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Go Forward Rejected", e)
         } catch (e: Exception) {
             recordFailure("Go Forward Rejected", e)
@@ -342,7 +343,7 @@ class ShowcaseController(
             operationCount += 1
             record("Reloaded #$sid")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Reload Failed", e)
         } catch (e: Exception) {
             recordFailure("Reload Failed", e)
@@ -358,7 +359,7 @@ class ShowcaseController(
             operationCount += 1
             record("Stopped loading #$sid")
             refreshSnapshotInternal()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Stop Loading Failed", e)
         } catch (e: Exception) {
             recordFailure("Stop Loading Failed", e)
@@ -373,7 +374,7 @@ class ShowcaseController(
             clearError()
             operationCount += 1
             record("Posted message to #$sid (${message.toByteArray(Charsets.UTF_8).size} B)")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Post Message Rejected", e)
         } catch (e: Exception) {
             recordFailure("Post Message Rejected", e)
@@ -547,7 +548,7 @@ class ShowcaseController(
             )
             host.closeSession(surfaceToken, leaked)
             record("Unexpectedly accepted unsafe initial URL")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("Unsafe Initial URL Rejected", e)
         } catch (e: Exception) {
             recordFailure("Unsafe Initial URL Rejected", e)
@@ -584,7 +585,7 @@ class ShowcaseController(
             currentUrl = host.currentUrl(surfaceToken, sid)
             navState = host.navigationState(surfaceToken, sid)
             pageTitle = host.sessionWebView(sid)?.title?.takeIf { it.isNotBlank() } ?: "<untitled>"
-        } catch (_: WireCodec.DirectException) {
+        } catch (_: DirectException) {
             // Session was torn down concurrently.
         } catch (_: Exception) {
             // Session was torn down concurrently.
@@ -605,7 +606,7 @@ class ShowcaseController(
         val formatted = formatDirectError(error)
         lastOperation = operation
         lastError = formatted
-        lastErrorStatusCode = (error as? WireCodec.DirectException)?.statusCode()
+        lastErrorStatusCode = (error as? DirectException)?.statusCode()
         appendLog("#${nextLogId++} ERR: $operation -> $formatted")
     }
 

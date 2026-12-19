@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.ForegroundPresentation
 import io.github.nativeview.hybrid.NotificationChannelSpec
 import io.github.nativeview.hybrid.NotificationRequest
@@ -132,7 +133,7 @@ class NotificationsFlutterPlugin(
         }
         try {
             dispatch(active, call, result)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             result.error(nvErrorCode(e.statusCode()), e.message, null)
         } catch (e: RuntimeException) {
             result.error(
@@ -219,7 +220,7 @@ class NotificationsFlutterPlugin(
             if (reply.replied.compareAndSet(false, true)) onMain { respond(result) }
         }
         fun fail(e: Throwable) {
-            val status = (e as? WireCodec.DirectException)?.statusCode() ?: WireCodec.ModStatus.INTERNAL_ERROR.code
+            val status = (e as? DirectException)?.statusCode() ?: WireCodec.ModStatus.INTERNAL_ERROR.code
             finish { it.error(nvErrorCode(status), e.message ?: "notifications request failed", null) }
         }
         try {

@@ -8,6 +8,7 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Bundle;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -447,8 +448,8 @@ public final class NvLiveUpdateManagerTest {
         updateThread.join(5000);
         assertNull(endErr.get());
         assertNotNull("update racing after end must fail with NOT_FOUND", updateErr.get());
-        assertTrue(updateErr.get() instanceof WireCodec.DirectException);
-        assertEquals(WireCodec.ModStatus.NOT_FOUND.code, ((WireCodec.DirectException) updateErr.get()).statusCode());
+        assertTrue(updateErr.get() instanceof DirectException);
+        assertEquals(WireCodec.ModStatus.NOT_FOUND.code, ((DirectException) updateErr.get()).statusCode());
         // Final event MUST be "cancel" — update never resurrected a notification after cancel.
         assertEquals(Arrays.asList("notify:1", "cancel"), events);
     }
@@ -546,7 +547,7 @@ public final class NvLiveUpdateManagerTest {
         try {
             fn.run();
             fail("expected DirectException(" + expected + ")");
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             assertEquals(expected.code, e.statusCode());
         }
     }

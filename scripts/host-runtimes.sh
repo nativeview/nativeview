@@ -108,6 +108,10 @@ suite_host_java() {
     if [ -n "$java_major" ] && [ "$java_major" -ge 22 ]; then
       while IFS= read -r -d '' src; do ffm_sources+=("$src"); done \
         < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src/main/java22")
+      if [ -d "$HOST_RT_ROOT/packages/core/host-java/src/test/java22" ]; then
+        while IFS= read -r -d '' src; do ffm_sources+=("$src"); done \
+          < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src/test/java22")
+      fi
       if [ "${#ffm_sources[@]}" -gt 0 ]; then
         javac --release 22 -Xlint:all -Werror -cp "$out" -d "$out" "${ffm_sources[@]}"
       fi

@@ -13,6 +13,7 @@ import io.github.nativeview.android.TestScene;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import io.github.nativeview.hybrid.CpuFrameDescriptor;
 import io.github.nativeview.hybrid.GpuSurfacePixelFormat;
 import io.github.nativeview.modules.gpu_canvas.generated.NvGpuCanvasTables;
@@ -124,7 +125,7 @@ public final class GpuSurfaceFrameStoreTest {
                     new CpuFrameDescriptor(42, 1, 1, 4, GpuSurfacePixelFormat.Rgba8, 0, 0, 0, 2L),
                     pxB);
             fail("expected PERMISSION_DENIED when Surface B overwrites Surface A");
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             assertEquals(WireCodec.ModStatus.PERMISSION_DENIED.code, e.statusCode());
         }
 
@@ -132,7 +133,7 @@ public final class GpuSurfaceFrameStoreTest {
         try {
             host.removeSurface(surfB, 42);
             fail("expected PERMISSION_DENIED when Surface B removes Surface A");
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             assertEquals(WireCodec.ModStatus.PERMISSION_DENIED.code, e.statusCode());
         }
         assertNotNull(store.latest(42));

@@ -13,6 +13,7 @@ import io.github.nativeview.camera.AndroidCameraHost
 import io.github.nativeview.camera.CameraActivityDelegate
 import io.github.nativeview.camera.CameraEventObserver
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraInterruptionReason
 import io.github.nativeview.hybrid.CameraPosition
 import io.github.nativeview.hybrid.CameraSessionConfig
@@ -526,7 +527,7 @@ class NvCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                 }
                 else -> mainExecutor.execute { result.notImplemented() }
             }
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             replyError(result, e.statusCode(), e.message)
         } catch (t: Throwable) {
             replyError(result, WireCodec.ModStatus.INTERNAL_ERROR.code, t.message)

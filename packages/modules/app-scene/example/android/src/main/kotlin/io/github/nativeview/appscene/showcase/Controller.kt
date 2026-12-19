@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import io.github.nativeview.appscene.AndroidAppSceneHost
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.AppSceneCapabilities
 import io.github.nativeview.hybrid.AppSceneClient
@@ -126,7 +127,7 @@ class ShowcaseController(
                 )
             }
             notifyChanged()
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("refresh", e.statusCode(), e.message ?: "DirectException")
         } catch (e: Exception) {
             recordFailure("refresh", WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
@@ -144,7 +145,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("setAppPresence", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -166,7 +167,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("setAppBadge", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -205,7 +206,7 @@ class ShowcaseController(
             }
             notifyChanged()
             sid
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("openSurface(${spec.role.name})", e.statusCode(), e.message ?: "DirectException")
             null
         } catch (e: Exception) {
@@ -232,7 +233,7 @@ class ShowcaseController(
             }
             notifyChanged()
             sid
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("toggleSurface(${spec.role.name})", e.statusCode(), e.message ?: "DirectException")
             null
         }
@@ -250,7 +251,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("focusSurface", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -268,7 +269,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("setSurfaceTitle", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -299,7 +300,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("setSurfaceBounds", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -317,7 +318,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("setSurfaceState", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -345,7 +346,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("closeSurface", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -365,7 +366,7 @@ class ShowcaseController(
             }
             notifyChanged()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("respondCloseRequest", e.statusCode(), e.message ?: "DirectException")
             false
         }
@@ -382,7 +383,7 @@ class ShowcaseController(
             }
             notifyChanged()
             WireCodec.ModStatus.OK.code
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             val code = e.statusCode()
             synchronized(stateLock) {
                 _lastErrorStatus = code

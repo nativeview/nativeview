@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
 import io.github.nativeview.hybrid.FilesystemProvider
@@ -157,7 +158,7 @@ class AndroidFilesystemHost(
                     ?: File(appContext.filesDir, "downloads")
         }
         if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "failed to create standard directory: ${dir.absolutePath}",
             )

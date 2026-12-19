@@ -4,6 +4,7 @@ import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.Framing
 import io.github.nativeview.hybrid.ImageFit
 import io.github.nativeview.hybrid.ImagePlacement
@@ -56,7 +57,7 @@ private fun plainFraming(fit: ImageFit): Framing = Framing(
 private class LocalMediaFitWireTransport : NvTransport {
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != MediaFitDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             MediaFitDirectConstants.METHOD_COMPUTE_SCALED_DIMENSIONS -> {
@@ -93,7 +94,7 @@ private class LocalMediaFitWireTransport : NvTransport {
                     if (fit == null) putBool(false) else { putBool(true); putU32(fit.rawValue) }
                 }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

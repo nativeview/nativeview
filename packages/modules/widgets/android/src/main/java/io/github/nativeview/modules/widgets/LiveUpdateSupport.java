@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -106,7 +107,7 @@ final class LiveUpdateSupport {
 
     static void validateStateBytes(byte[] bytes, String fieldName) {
         if (bytes != null && bytes.length > WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES) {
-            throw new WireCodec.DirectException(
+            throw new DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     fieldName + " exceeds " + WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES + " bytes: " + bytes.length);
         }

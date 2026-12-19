@@ -4,6 +4,7 @@ import io.github.nativeview.camera.AndroidCameraHost
 import io.github.nativeview.camera.CameraPolicySupport
 import io.github.nativeview.camera.generated.NvCameraTables
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraDimensions
 import io.github.nativeview.hybrid.CameraSessionConfig
@@ -105,7 +106,7 @@ internal object ShowcaseProbes {
                 WireCodec.ModStatus.OK.code
             }
         }
-    } catch (e: WireCodec.DirectException) {
+    } catch (e: DirectException) {
         e.statusCode()
     }
 

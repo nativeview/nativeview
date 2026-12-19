@@ -2,6 +2,7 @@ package io.github.nativeview.linking
 
 import android.content.Context
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppClipOverlayPosition
 import io.github.nativeview.hybrid.LinkingProvider
 import java.util.ArrayDeque
@@ -29,7 +30,7 @@ class AndroidLinkingHost(
         val validated = UrlValidator.validateOutgoingUrl(url, true)
         val status = opener.open(validated)
         if (status != WireCodec.ModStatus.OK.code) {
-            throw WireCodec.DirectException(status, "openUrl failed with status $status")
+            throw DirectException(status, "openUrl failed with status $status")
         }
     }
 
@@ -57,14 +58,14 @@ class AndroidLinkingHost(
     override fun isAppClip(surfaceToken: Long): Boolean = false
 
     override fun presentAppClipOverlay(surfaceToken: Long, position: AppClipOverlayPosition) {
-        throw WireCodec.DirectException(
+        throw DirectException(
             WireCodec.ModStatus.UNSUPPORTED.code,
             "App Clip overlay is only supported on iOS",
         )
     }
 
     override fun dismissAppClipOverlay(surfaceToken: Long) {
-        throw WireCodec.DirectException(
+        throw DirectException(
             WireCodec.ModStatus.UNSUPPORTED.code,
             "App Clip overlay is only supported on iOS",
         )

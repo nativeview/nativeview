@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.DirectException;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -248,7 +249,7 @@ public final class NvWidgetsHost {
             final String kind = kindUtf8 == null ? null : new String(kindUtf8, StandardCharsets.UTF_8);
             host.reloadTimelines(surfaceToken, kind);
             return WireCodec.ModStatus.OK.code;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             return e.statusCode();
         } catch (SecurityException e) {
             return WireCodec.ModStatus.PERMISSION_DENIED.code;
@@ -293,7 +294,7 @@ public final class NvWidgetsHost {
             final String activityId = host.startLiveActivity(surfaceToken, requestWireBytes);
             if (outStatus != null && outStatus.length > 0) outStatus[0] = WireCodec.ModStatus.OK.code;
             return activityId;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             if (outStatus != null && outStatus.length > 0) outStatus[0] = e.statusCode();
             return e.getMessage();
         } catch (SecurityException e) {
@@ -311,7 +312,7 @@ public final class NvWidgetsHost {
         try {
             host.updateLiveActivity(surfaceToken, requestWireBytes);
             return WireCodec.ModStatus.OK.code;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             return e.statusCode();
         } catch (SecurityException e) {
             return WireCodec.ModStatus.PERMISSION_DENIED.code;
@@ -326,7 +327,7 @@ public final class NvWidgetsHost {
         try {
             host.endLiveActivity(surfaceToken, requestWireBytes);
             return WireCodec.ModStatus.OK.code;
-        } catch (WireCodec.DirectException e) {
+        } catch (DirectException e) {
             return e.statusCode();
         } catch (SecurityException e) {
             return WireCodec.ModStatus.PERMISSION_DENIED.code;

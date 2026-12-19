@@ -1,6 +1,7 @@
 package io.github.nativeview.webview
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.NvWebviewPolicy
 
 /**
@@ -78,12 +79,12 @@ object UrlPolicy {
     /**
      * Validates an outbound script message against [NvWebviewPolicy.WEBVIEW_MAX_MESSAGE_BYTES].
      *
-     * @throws WireCodec.DirectException with [WireCodec.ModStatus.INVALID_ARG] when oversized.
+     * @throws DirectException with [WireCodec.ModStatus.INVALID_ARG] when oversized.
      */
     @JvmStatic
     fun validateMessageBody(body: String): String {
         if (utf8Length(body) > NvWebviewPolicy.WEBVIEW_MAX_MESSAGE_BYTES) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "WebView message exceeds ${NvWebviewPolicy.WEBVIEW_MAX_MESSAGE_BYTES} UTF-8 bytes"
             )

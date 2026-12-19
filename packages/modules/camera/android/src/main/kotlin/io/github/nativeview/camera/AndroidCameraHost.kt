@@ -10,6 +10,7 @@ import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.*
 import java.io.File
 import java.util.concurrent.Executor
@@ -206,7 +207,7 @@ class AndroidCameraHost(
     ) {
         try {
             CameraPolicySupport.validateSessionConfig(config)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             return onDone(e.statusCode(), null)
         }
         if (checkPermission(surfaceToken, config.enableAudio) != CameraPermissionState.Granted) {
@@ -294,7 +295,7 @@ class AndroidCameraHost(
     ) {
         try {
             CameraPolicySupport.validateSessionConfig(config)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             return onDone(e.statusCode())
         }
         val (device, format, resolveErr) = resolveCameraTarget(discovery, config, discovery.listDevices())
@@ -376,7 +377,7 @@ class AndroidCameraHost(
 
     override fun setZoom(surfaceToken: Long, sessionId: Int, zoom: Float) {
         if (!zoom.isFinite() || zoom <= 0f) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zoom must be finite and > 0")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zoom must be finite and > 0")
         }
         val (sess, clamped) = synchronized(lock) {
             val s = requireSessionLocked(surfaceToken, sessionId)
@@ -390,7 +391,7 @@ class AndroidCameraHost(
         val sess = synchronized(lock) {
             val s = requireSessionLocked(surfaceToken, sessionId)
             if (mode != CameraTorchMode.Off && !s.device.hasTorch) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "torch unsupported")
+                throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "torch unsupported")
             }
             s
         }
@@ -399,14 +400,14 @@ class AndroidCameraHost(
 
     override fun focusPoint(surfaceToken: Long, sessionId: Int, x: Float, y: Float) {
         if (!x.isFinite() || !y.isFinite() || x < 0f || x > 1f || y < 0f || y > 1f) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "focus point out of [0, 1]")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "focus point out of [0, 1]")
         }
         synchronized(lock) { requireSessionLocked(surfaceToken, sessionId) }.pipeline.focusPoint(x, y)
     }
 
     override fun setExposureBias(surfaceToken: Long, sessionId: Int, ev: Float) {
         if (!ev.isFinite()) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "exposure bias must be finite")
+            throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "exposure bias must be finite")
         }
         val (sess, clamped) = synchronized(lock) {
             val s = requireSessionLocked(surfaceToken, sessionId)
@@ -526,7 +527,7 @@ class AndroidCameraHost(
     private fun setRecordingPaused(surfaceToken: Long, sessionId: Int, paused: Boolean) {
         val sess = synchronized(lock) {
             val s = requireSessionLocked(surfaceToken, sessionId)
-            if (!s.recordingActive) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "no active recording")
+            if (!s.recordingActive) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "no active recording")
             s.recordingPaused = paused
             s
         }
@@ -589,7 +590,7 @@ class AndroidCameraHost(
     }
 
     private fun unsupportedVideoEffects(): Nothing =
-        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "video effects unsupported on Android")
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "video effects unsupported on Android")
     override fun getVideoEffects(surfaceToken: Long, sessionId: Int): CameraVideoEffectsState {
         if (sessionId != 0) synchronized(lock) { requireSessionLocked(surfaceToken, sessionId) }
         return CameraVideoEffectsState()
@@ -634,9 +635,9 @@ class AndroidCameraHost(
 
     private fun requireSessionLocked(surfaceToken: Long, sessionId: Int): ManagedCameraSession {
         val s = sessions[sessionId]
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session $sessionId not found")
+            ?: throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session $sessionId not found")
         if (s.ownerSurfaceToken != surfaceToken) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session $sessionId not owned by surface")
+            throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session $sessionId not owned by surface")
         }
         return s
     }

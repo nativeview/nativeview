@@ -179,7 +179,7 @@ fun main(args: Array<String>) {
         private val map = HashMap<String, ByteArray>()
         private fun key(s: String, a: String): String {
             if (s.isEmpty() || a.isEmpty()) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty key")
+                throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty key")
             }
             return "$s\u0000$a"
         }
@@ -225,7 +225,7 @@ fun main(args: Array<String>) {
         override fun impact(surfaceToken: Long, style: ImpactStyle) { hapticsCalls.incrementAndGet() }
         override fun notification(surfaceToken: Long, kind: NotificationHaptic) { hapticsCalls.incrementAndGet() }
         override fun selection(surfaceToken: Long) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "selection unsupported")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "selection unsupported")
         }
         override fun interaction(surfaceToken: Long, kind: InteractionHaptic) { hapticsCalls.incrementAndGet() }
         override fun prepare(surfaceToken: Long, style: HapticStyle) { hapticsCalls.incrementAndGet() }
@@ -326,7 +326,7 @@ fun main(args: Array<String>) {
         override fun closeSession(surfaceToken: Long, sessionId: Int) {}
         override fun setZoom(surfaceToken: Long, sessionId: Int, zoom: Float) {}
         override fun setTorch(surfaceToken: Long, sessionId: Int, mode: CameraTorchMode) {
-            if (sessionId == 99) throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session not found")
+            if (sessionId == 99) throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session not found")
         }
         override fun focusPoint(surfaceToken: Long, sessionId: Int, x: Float, y: Float) {}
         override fun setExposureBias(surfaceToken: Long, sessionId: Int, ev: Float) {}

@@ -1,6 +1,7 @@
 package io.github.nativeview.linking.showcase
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.LinkingClient
 import io.github.nativeview.linking.AndroidLinkingHost
 import io.github.nativeview.linking.LinkingNative
@@ -96,7 +97,7 @@ class ShowcaseController(
             lastOperation = if (allowed) "canOpen: Allowed" else "canOpen: Denied"
             log.record("canOpen", "$validated -> $allowed", if (allowed) "OK" else "DENIED")
             allowed
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             lastCanOpenResult = false
             lastError = "status=${e.statusCode()} (${e.message})"
             lastOperation = "canOpen Rejected"
@@ -114,7 +115,7 @@ class ShowcaseController(
             lastOperation = "Opened $validated"
             log.record("open", validated, "OK")
             WireCodec.ModStatus.OK.code
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             lastError = "status=${e.statusCode()} (${e.message})"
             lastOperation = if (e.statusCode() == WireCodec.ModStatus.INVALID_ARG.code) {
                 "open Rejected"
@@ -138,7 +139,7 @@ class ShowcaseController(
             lastOperation = "Probe Failed: ${probe.label}"
             log.record("probe", "${probe.label} -> unexpectedly accepted", "FAIL")
             WireCodec.ModStatus.OK.code
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             val code = e.statusCode()
             val expected = WireCodec.ModStatus.INVALID_ARG.code
             if (code == expected) {

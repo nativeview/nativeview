@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.hybrid.LocaleSnapshot
 import io.github.nativeview.hybrid.RawColorScheme
@@ -124,7 +125,7 @@ private class ShowcaseEventTransport : NvTransport {
         private set
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray =
-        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "use in-process client")
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "use in-process client")
 
     override fun invokeAsync(
         serviceId: Int,

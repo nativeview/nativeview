@@ -107,7 +107,7 @@ class SplashClientTest {
             try {
                 client.hide(SplashExit(SplashExitKind.Instant, 50, 1000))
                 fail("expected INVALID_ARG")
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
             }
 

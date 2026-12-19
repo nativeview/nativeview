@@ -8,6 +8,7 @@ import io.github.nativeview.camera.CameraDiscoveryBackend
 import io.github.nativeview.camera.CameraFrameCallback
 import io.github.nativeview.camera.CameraSessionPipeline
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraFormatInfo
@@ -560,10 +561,10 @@ class ControllerLifecycleTest {
         val openCallbackEx = runCatching {
             ctrl.openSession {
                 openDoneCalls++
-                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "caller onDone threw")
+                throw DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "caller onDone threw")
             }
         }.exceptionOrNull()
-        assertTrue(openCallbackEx is WireCodec.DirectException)
+        assertTrue(openCallbackEx is DirectException)
         assertEquals(1, openDoneCalls)
         assertNull(ctrl.lastError)
         assertEquals(WireCodec.ModStatus.OK.code, ctrl.lastStatusCode)
@@ -573,12 +574,12 @@ class ControllerLifecycleTest {
         //    without calling `recordFailure`.
         ctrl.onChanged = {
             if (ctrl.selectedDevice?.id == "1") {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "observer threw")
+                throw DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "observer threw")
             }
         }
         val switchCallbackEx = runCatching { ctrl.switchDevice() }.exceptionOrNull()
         ctrl.onChanged = null
-        assertTrue(switchCallbackEx is WireCodec.DirectException)
+        assertTrue(switchCallbackEx is DirectException)
         assertNull(ctrl.lastError)
         assertEquals(WireCodec.ModStatus.OK.code, ctrl.lastStatusCode)
         assertEquals("1", ctrl.selectedDevice?.id)

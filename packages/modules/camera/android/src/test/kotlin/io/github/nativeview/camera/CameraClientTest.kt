@@ -47,7 +47,7 @@ private class StubCameraTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != CameraDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             CameraDirectConstants.METHOD_CAPABILITIES -> {
@@ -81,7 +81,7 @@ private class StubCameraTransport : NvTransport {
                 closedSessions.add(sid)
                 ByteArray(0)
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
@@ -130,7 +130,7 @@ private class StubCameraTransport : NvTransport {
                 }
                 else -> onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
             }
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), ByteArray(0))
         }
         return NvTransport.CancelHandle {}

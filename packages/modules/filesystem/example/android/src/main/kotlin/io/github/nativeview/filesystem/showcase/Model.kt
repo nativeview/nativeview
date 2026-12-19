@@ -2,6 +2,7 @@ package io.github.nativeview.filesystem.showcase
 
 import io.github.nativeview.filesystem.AndroidFilesystemHost
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
 import io.github.nativeview.hybrid.FilesystemClient
@@ -77,7 +78,7 @@ class ShowcaseModel(
         val dataPath = client.standardPath(StandardPathKind.Data)
         val root = File(dataPath, "showcase_sandbox")
         if (!root.exists() && !root.mkdirs() && !root.exists()) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "failed to create sandbox directory: ${root.absolutePath}",
             )
@@ -93,7 +94,7 @@ class ShowcaseModel(
             statusText = "${kind.name} -> $path"
             logEntries.record("DIR ${kind.name}: $path", isError = false)
             path
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("standardPath(${kind.name})", e)
             null
         }
@@ -105,7 +106,7 @@ class ShowcaseModel(
             try {
                 resolvedDirectories[kind] = client.standardPath(kind)
                 count += 1
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 recordDirectError("standardPath(${kind.name})", e)
                 return directories
             }
@@ -127,7 +128,7 @@ class ShowcaseModel(
             logEntries.record("WRITE text $relativePath (${bytes.size} B)", isError = false)
             refreshSandboxListing()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("writeText($relativePath)", e)
             false
         }
@@ -143,7 +144,7 @@ class ShowcaseModel(
             logEntries.record("WRITE bytes $relativePath (${payload.size} B)", isError = false)
             refreshSandboxListing()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("writeBytes($relativePath)", e)
             false
         }
@@ -153,7 +154,7 @@ class ShowcaseModel(
         return try {
             val target = resolveSandboxFile(relativePath)
             if (!target.isFile) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.NOT_FOUND.code,
                     "sandbox file not found: $relativePath",
                 )
@@ -161,7 +162,7 @@ class ShowcaseModel(
             val bytes = try {
                 target.readBytes()
             } catch (e: IOException) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "failed to read $relativePath: ${e.message}",
                 )
@@ -172,7 +173,7 @@ class ShowcaseModel(
             statusText = "Read $relativePath (${bytes.size} B)"
             logEntries.record("READ $relativePath (${bytes.size} B)", isError = false)
             bytes
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("read($relativePath)", e)
             null
         }
@@ -187,7 +188,7 @@ class ShowcaseModel(
             statusText = "Exists($relativePath) = $exists"
             logEntries.record("EXISTS $relativePath -> $exists", isError = false)
             exists
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("exists($relativePath)", e)
             false
         }
@@ -206,7 +207,7 @@ class ShowcaseModel(
             }
             if (target.isDirectory && !target.list().isNullOrEmpty()) {
                 lastExistsResult = true
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "directory not empty: $relativePath",
                 )
@@ -214,7 +215,7 @@ class ShowcaseModel(
             val deleted = target.delete()
             if (!deleted) {
                 lastExistsResult = target.exists()
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.IO_ERROR.code,
                     "failed to delete: $relativePath",
                 )
@@ -225,7 +226,7 @@ class ShowcaseModel(
             logEntries.record("DELETE $relativePath -> deleted=true", isError = false)
             refreshSandboxListing()
             true
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordDirectError("delete($relativePath)", e)
             false
         }
@@ -328,7 +329,7 @@ class ShowcaseModel(
                 )
             }
             throw IllegalStateException("Validation probe ${probe.label} unexpectedly passed")
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             e
         }
         val status = WireCodec.ModStatus.fromCode(caught.statusCode())
@@ -387,7 +388,7 @@ class ShowcaseModel(
 
     private fun writeBytesChecked(relativePath: String, bytes: ByteArray) {
         if (bytes.size > MAX_SANDBOX_WRITE_BYTES) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "payload exceeds sandbox cap ($MAX_SANDBOX_WRITE_BYTES B)",
             )
@@ -395,7 +396,7 @@ class ShowcaseModel(
         val target = resolveSandboxFile(relativePath)
         val parent = target.parentFile
         if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "failed to create parent directory for $relativePath",
             )
@@ -403,7 +404,7 @@ class ShowcaseModel(
         try {
             target.writeBytes(bytes)
         } catch (e: IOException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "failed to write $relativePath: ${e.message}",
             )
@@ -418,14 +419,14 @@ class ShowcaseModel(
             root = sandboxRoot().canonicalFile
             resolved = File(root, relativePath).canonicalFile
         } catch (e: IOException) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.IO_ERROR.code,
                 "failed to canonicalize path $relativePath: ${e.message}",
             )
         }
         val rootPrefix = root.path + File.separator
         if (resolved.path != root.path && !resolved.path.startsWith(rootPrefix)) {
-            throw WireCodec.DirectException(
+            throw DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "path escapes sandbox root",
             )
@@ -455,7 +456,7 @@ class ShowcaseModel(
         lastErrorStatus = null
     }
 
-    private fun recordDirectError(action: String, error: WireCodec.DirectException) {
+    private fun recordDirectError(action: String, error: DirectException) {
         val status = WireCodec.ModStatus.fromCode(error.statusCode())
         lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
@@ -480,40 +481,40 @@ class ShowcaseModel(
 
         fun validateRelativePath(raw: String) {
             if (raw.isEmpty()) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "path must not be empty",
                 )
             }
             if (raw.trim() != raw || raw.isBlank()) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "path must not be blank or have leading/trailing whitespace",
                 )
             }
             for (ch in raw) {
                 if (ch == '\u0000') {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "path must not contain embedded NUL bytes",
                     )
                 }
                 if (ch.code <= 0x1F || ch.code == 0x7F) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "path must not contain ASCII control characters",
                     )
                 }
             }
             if (raw.startsWith("/") || raw.startsWith("\\") || raw.contains("\\")) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "path must be relative and use '/' separators",
                 )
             }
             for (segment in raw.split('/')) {
                 if (segment.isEmpty() || segment == "." || segment == "..") {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "path must not contain empty, '.', or '..' traversal segments",
                     )
@@ -527,7 +528,7 @@ class ShowcaseModel(
          */
         fun validateFilterExtensions(filter: FileFilter): Array<String> {
             if (filter.name.isBlank() || filter.extensions.isEmpty()) {
-                throw WireCodec.DirectException(
+                throw DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code,
                     "file filter requires a non-blank name and at least one extension",
                 )
@@ -536,7 +537,7 @@ class ShowcaseModel(
                 val trimmed = raw.trim()
                 if (trimmed == "*" || trimmed == "*.*") continue
                 if (AndroidFilesystemHost.sanitizeExtension(raw) == null) {
-                    throw WireCodec.DirectException(
+                    throw DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code,
                         "invalid filter extension rejected by AndroidFilesystemHost.sanitizeExtension: $raw",
                     )

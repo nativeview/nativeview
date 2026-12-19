@@ -1,6 +1,7 @@
 package io.github.nativeview.haptics.example
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.HapticsClient
 import io.github.nativeview.hybrid.HapticsProvider
@@ -227,7 +228,7 @@ class ShowcaseController(
             preparedCount += 1
             clearError()
             record(HapticCategory.Prepare, label, detail, HapticOutcome.Dispatched)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure(HapticCategory.Prepare, label, detail, e)
         } catch (e: Exception) {
             recordFailure(HapticCategory.Prepare, label, detail, e)
@@ -250,7 +251,7 @@ class ShowcaseController(
             totalFiredCount += 1
             clearError()
             record(category, label, detail, HapticOutcome.Dispatched)
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure(category, label, detail, e)
         } catch (e: Exception) {
             recordFailure(category, label, detail, e)
@@ -267,7 +268,7 @@ class ShowcaseController(
         category: HapticCategory,
         label: String,
         detail: String,
-        error: WireCodec.DirectException,
+        error: DirectException,
     ) {
         val message = formatError(error)
         lastError = message
@@ -330,7 +331,7 @@ class ShowcaseController(
         }
 
         fun formatError(error: Throwable): String {
-            if (error is WireCodec.DirectException) {
+            if (error is DirectException) {
                 val statusName = WireCodec.ModStatus.entries
                     .firstOrNull { it.code == error.statusCode() }
                     ?.name

@@ -5,6 +5,7 @@ import io.github.nativeview.camera.AndroidCameraHost
 import io.github.nativeview.camera.CameraEventObserver
 import io.github.nativeview.camera.CameraPreviewSpec
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.BarcodeDetected
 import io.github.nativeview.hybrid.BarcodeFormat
 import io.github.nativeview.hybrid.BarcodeScanConfig
@@ -329,7 +330,7 @@ class ShowcaseController(
                 if (shouldNotify) notifyChanged()
                 if (nextIncludeAud == null) return
                 includeAud = nextIncludeAud!!
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 var nextIncludeAud: Boolean? = null
                 synchronized(stateLock) {
                     if (refreshPending && !disposed) {
@@ -460,7 +461,7 @@ class ShowcaseController(
                     _activeSwitchRequestId = 0L
                 }
             }
-            if (t is WireCodec.DirectException) {
+            if (t is DirectException) {
                 recordFailure("switchDevice", t.statusCode(), t.message ?: ShowcaseProbes.statusName(t.statusCode()))
                 return
             }
@@ -542,7 +543,7 @@ class ShowcaseController(
         } catch (t: Throwable) {
             if (!callbackEntered.compareAndSet(false, true)) throw t
             synchronized(stateLock) { _isOpeningSession = false }
-            if (t is WireCodec.DirectException) {
+            if (t is DirectException) {
                 recordFailure("openSession", t.statusCode(), t.message ?: ShowcaseProbes.statusName(t.statusCode()))
                 onDone?.invoke(null)
                 return
@@ -577,7 +578,7 @@ class ShowcaseController(
             }
             if (updated) notifyChanged()
             updated
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             recordFailure("closeSession", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
             false
         }

@@ -3,6 +3,7 @@ package io.github.nativeview.video
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.VideoPlayerConfig
 import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
 
@@ -47,7 +48,7 @@ internal class BootstrapSession(private val host: AndroidVideoHost) : AutoClosea
                 host.setSource(0, id, uri)
                 source = uri
                 return id
-            } catch (e: WireCodec.DirectException) {
+            } catch (e: DirectException) {
                 if (e.statusCode() != WireCodec.ModStatus.NOT_FOUND.code) return 0
                 id = 0
             }
