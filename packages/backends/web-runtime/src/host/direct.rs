@@ -57,29 +57,11 @@ fn next_async_req_id() -> u64 {
     }
 }
 
-/// One queued direct async completion ready to dispatch to the bound app's `LocalAsyncTable`.
-#[derive(Debug, Clone)]
-pub struct WebDirectCompletion {
-    /// App-local async request identifier allocated by the caller.
-    pub local_req_id: u64,
-    /// Raw `NvModStatus` / domain error integer status code.
-    pub status: i32,
-    /// Wire-encoded completion payload bytes.
-    pub payload: Vec<u8>,
-}
-
-/// One queued direct push event ready to dispatch via `NvApp::dispatch_direct_event`.
-#[derive(Debug, Clone)]
-pub struct WebDirectEvent {
-    /// Emitting Direct-FFI host service identifier.
-    pub service_id: HostServiceId,
-    /// Module-defined event opcode.
-    pub event_id: u32,
-    /// Event flags bitmask (e.g. `NV_DIRECT_EVENT_FLAG_RETAINED`).
-    pub flags: u32,
-    /// Wire-encoded event payload bytes.
-    pub payload: Vec<u8>,
-}
+use super::scratch::{QueuedCompletion, QueuedEvent, WebDirectQueues};
+pub use super::scratch::{
+    WebDirectCompletion, WebDirectCompletionRef, WebDirectDispatcher, WebDirectDrainScratch,
+    WebDirectEvent, WebDirectEventRef,
+};
 
 struct WebAsyncSlot {
     target_id: usize,
@@ -131,11 +113,7 @@ impl<T: Send + Sync> DirectOpsEntry for OwnedHostOps<T> {
     }
 }
 
-struct WebDirectQueues {
-    completions: VecDeque<WebDirectCompletion>,
-    events: VecDeque<WebDirectEvent>,
-    on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
-}
+
 
 /// Pinned Direct-FFI state for one mounted web host service instance.
 pub struct WebDirectState {
@@ -168,7 +146,9 @@ impl WebDirectState {
             queues: Mutex::new(WebDirectQueues {
                 completions: VecDeque::with_capacity(16),
                 events: VecDeque::with_capacity(16),
+                payloads: Vec::with_capacity(1024),
                 on_ready: None,
+                dispatcher: None,
             }),
         });
         lock_unpoisoned(targets_map()).insert(target_id, Arc::downgrade(&state));
@@ -215,6 +195,11 @@ impl WebDirectState {
         lock_unpoisoned(&self.queues).on_ready = cb;
     }
 
+    /// Installs or clears the optional synchronous zero-copy [`WebDirectDispatcher`].
+    pub fn set_dispatcher(&self, dispatcher: Option<Arc<dyn WebDirectDispatcher>>) {
+        lock_unpoisoned(&self.queues).dispatcher = dispatcher;
+    }
+
     /// Returns `true` when at least one completion or push event is queued for dispatch.
     pub fn has_queued(&self) -> bool {
         let guard = lock_unpoisoned(&self.queues);
@@ -229,16 +214,45 @@ impl WebDirectState {
             .count()
     }
 
-    /// Drains all queued completions and events into the provided output vectors, returning total items drained.
+    /// Drains all queued completions and events into `scratch` by swapping the flat payload arena
+    /// (zero per-item `Vec<u8>` allocations in steady state), returning total items drained.
+    pub fn drain_into_scratch(&self, scratch: &mut WebDirectDrainScratch) -> usize {
+        scratch.clear();
+        let mut guard = lock_unpoisoned(&self.queues);
+        if guard.completions.is_empty() && guard.events.is_empty() {
+            return 0;
+        }
+        core::mem::swap(&mut guard.payloads, &mut scratch.payloads);
+        scratch.completions.extend(guard.completions.drain(..));
+        scratch.events.extend(guard.events.drain(..));
+        scratch.len()
+    }
+
+    /// Drains all queued completions and events into owned output vectors, returning total items drained.
     pub fn drain_into(
         &self,
         completions_out: &mut Vec<WebDirectCompletion>,
         events_out: &mut Vec<WebDirectEvent>,
     ) -> usize {
         let mut guard = lock_unpoisoned(&self.queues);
+        if guard.completions.is_empty() && guard.events.is_empty() {
+            return 0;
+        }
         let before = completions_out.len() + events_out.len();
-        completions_out.extend(guard.completions.drain(..));
-        events_out.extend(guard.events.drain(..));
+        let payloads = core::mem::take(&mut guard.payloads);
+        completions_out.extend(guard.completions.drain(..).map(|c| WebDirectCompletion {
+            local_req_id: c.local_req_id,
+            status: c.status,
+            payload: payloads[c.off..c.off + c.len].to_vec(),
+        }));
+        events_out.extend(guard.events.drain(..).map(|e| WebDirectEvent {
+            service_id: e.service_id,
+            event_id: e.event_id,
+            flags: e.flags,
+            payload: payloads[e.off..e.off + e.len].to_vec(),
+        }));
+        guard.payloads = payloads;
+        guard.payloads.clear();
         (completions_out.len() + events_out.len()) - before
     }
 
@@ -279,56 +293,111 @@ impl WebDirectState {
         }
     }
 
-    /// Clears ready wakes, cancels pending async calls, and notifies surface teardown.
+    /// Clears ready wakes and sync dispatcher, cancels pending async calls, and notifies surface teardown.
     pub fn teardown(&self) {
-        self.set_on_ready(None);
+        {
+            let mut guard = lock_unpoisoned(&self.queues);
+            guard.on_ready = None;
+            guard.dispatcher = None;
+        }
         let _ = self.cancel_pending();
         self.notify_surface_teardown();
     }
 
-    fn push_completion(&self, item: WebDirectCompletion) {
-        let wake = {
-            let mut guard = lock_unpoisoned(&self.queues);
-            if guard.completions.len() >= MAX_QUEUED_COMPLETIONS {
-                let _ = guard.completions.pop_front();
+    fn dispatch_or_queue_completion(&self, local_req_id: u64, status: i32, bytes: &[u8]) {
+        let mut guard = lock_unpoisoned(&self.queues);
+        if guard.completions.is_empty()
+            && guard.events.is_empty()
+            && let Some(disp) = guard.dispatcher.clone()
+        {
+            drop(guard);
+            if disp.try_dispatch_completion(local_req_id, status, bytes) {
+                return;
             }
-            guard.completions.push_back(item);
-            guard.on_ready.clone()
-        };
+            guard = lock_unpoisoned(&self.queues);
+        }
+        if guard.completions.len() >= MAX_QUEUED_COMPLETIONS {
+            let _ = guard.completions.pop_front();
+            guard.compact_payloads_if_needed();
+        }
+        let (off, len) = guard.append_payload(bytes);
+        guard.completions.push_back(QueuedCompletion {
+            local_req_id,
+            status,
+            off,
+            len,
+        });
+        let wake = guard.on_ready.clone();
+        drop(guard);
         if let Some(cb) = wake {
             cb();
         }
     }
 
-    fn push_event(&self, item: WebDirectEvent) {
-        let wake = {
-            let mut guard = lock_unpoisoned(&self.queues);
-            let retained = (item.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0;
-            if retained
-                && let Some(existing) = guard.events.iter_mut().rev().find(|ev| {
-                    (ev.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0
-                        && ev.service_id == item.service_id
-                        && ev.event_id == item.event_id
-                })
-            {
-                existing.flags = item.flags;
-                existing.payload = item.payload;
-            } else {
-                if guard.events.len() >= MAX_QUEUED_EVENTS {
-                    if let Some(idx) = guard
-                        .events
-                        .iter()
-                        .position(|ev| (ev.flags & NV_DIRECT_EVENT_FLAG_RETAINED) == 0)
-                    {
-                        let _ = guard.events.remove(idx);
-                    } else {
-                        let _ = guard.events.pop_front();
-                    }
-                }
-                guard.events.push_back(item);
+    fn dispatch_or_queue_event(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        bytes: &[u8],
+    ) {
+        let mut guard = lock_unpoisoned(&self.queues);
+        if guard.completions.is_empty()
+            && guard.events.is_empty()
+            && let Some(disp) = guard.dispatcher.clone()
+        {
+            drop(guard);
+            if disp.try_dispatch_event(service_id, event_id, flags, bytes) {
+                return;
             }
-            guard.on_ready.clone()
+            guard = lock_unpoisoned(&self.queues);
+        }
+        let retained = (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0;
+        let existing_idx = if retained {
+            guard.events.iter().rposition(|ev| {
+                (ev.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0
+                    && ev.service_id == service_id
+                    && ev.event_id == event_id
+            })
+        } else {
+            None
         };
+        if let Some(idx) = existing_idx {
+            let (cur_off, cur_len) = (guard.events[idx].off, guard.events[idx].len);
+            if bytes.len() <= cur_len {
+                guard.payloads[cur_off..cur_off + bytes.len()].copy_from_slice(bytes);
+                guard.events[idx].flags = flags;
+                guard.events[idx].len = bytes.len();
+            } else {
+                let (off, len) = guard.append_payload(bytes);
+                guard.events[idx].flags = flags;
+                guard.events[idx].off = off;
+                guard.events[idx].len = len;
+            }
+        } else {
+            if guard.events.len() >= MAX_QUEUED_EVENTS {
+                if let Some(idx) = guard
+                    .events
+                    .iter()
+                    .position(|ev| (ev.flags & NV_DIRECT_EVENT_FLAG_RETAINED) == 0)
+                {
+                    let _ = guard.events.remove(idx);
+                } else {
+                    let _ = guard.events.pop_front();
+                }
+                guard.compact_payloads_if_needed();
+            }
+            let (off, len) = guard.append_payload(bytes);
+            guard.events.push_back(QueuedEvent {
+                service_id,
+                event_id,
+                flags,
+                off,
+                len,
+            });
+        }
+        let wake = guard.on_ready.clone();
+        drop(guard);
         if let Some(cb) = wake {
             cb();
         }
@@ -345,6 +414,11 @@ impl WebDirectState {
 impl Drop for WebDirectState {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
+        {
+            let mut guard = lock_unpoisoned(&self.queues);
+            guard.on_ready = None;
+            guard.dispatcher = None;
+        }
         lock_unpoisoned(targets_map()).remove(&self.target_id);
         let _ = self.cancel_pending();
         self.notify_surface_teardown();
@@ -435,15 +509,14 @@ unsafe extern "C" fn web_direct_async_done(
         return;
     }
     // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
-    let (status, payload) = match unsafe { sink_bytes(ptr, len) } {
-        Some(bytes) => (status, bytes.to_vec()),
-        None => (NvModStatus::Codec.as_i32(), Vec::new()),
-    };
-    state.push_completion(WebDirectCompletion {
-        local_req_id: slot.local_req_id,
-        status,
-        payload,
-    });
+    match unsafe { sink_bytes(ptr, len) } {
+        Some(bytes) => state.dispatch_or_queue_completion(slot.local_req_id, status, bytes),
+        None => state.dispatch_or_queue_completion(
+            slot.local_req_id,
+            NvModStatus::Codec.as_i32(),
+            &[],
+        ),
+    }
 }
 
 unsafe extern "C" fn web_direct_wake(env_ctx: *mut c_void) {
@@ -477,11 +550,6 @@ unsafe extern "C" fn web_direct_event_emit(
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
         return NvModStatus::Codec.as_i32();
     };
-    state.push_event(WebDirectEvent {
-        service_id,
-        event_id,
-        flags,
-        payload: bytes.to_vec(),
-    });
+    state.dispatch_or_queue_event(service_id, event_id, flags, bytes);
     NvModStatus::Ok.as_i32()
 }

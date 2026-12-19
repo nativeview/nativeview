@@ -7,12 +7,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use nativeview_abi::NvHostEventBatchBuilder;
+use nativeview_abi::{HostServiceId, NvHostEventBatchBuilder};
 #[cfg(feature = "dev")]
 use nativeview_backend_web::microtask::debug_microtask_counts;
 use nativeview_backend_web::microtask::{cancel_owner_microtasks, enqueue_macrotask, enqueue_microtask};
 
-use crate::host_direct::{WebDirectCompletion, WebDirectEvent, WebDirectState};
+use crate::host_direct::{
+    WebDirectCompletion, WebDirectDispatcher, WebDirectDrainScratch, WebDirectEvent, WebDirectState,
+};
 use crate::session::WebAppSession;
 
 const MICROTASK_BORROW_RETRY_LIMIT: u8 = 4;
@@ -23,6 +25,52 @@ type WakeTrampoline = Box<dyn Fn(bool)>;
 thread_local! {
     static WAKE_TRAMPOLINES: RefCell<Vec<(usize, WakeTrampoline)>> =
         const { RefCell::new(Vec::new()) };
+    static SYNC_SESSIONS: RefCell<Vec<(usize, Weak<RefCell<WebAppSession>>, Rc<Cell<bool>>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+struct SessionSyncDispatcher {
+    owner_key: usize,
+}
+
+impl WebDirectDispatcher for SessionSyncDispatcher {
+    fn try_dispatch_completion(&self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
+        let session = SYNC_SESSIONS.with(|list| {
+            list.borrow().iter().find_map(|(k, s, active)| {
+                (*k == self.owner_key && active.get()).then(|| s.upgrade()).flatten()
+            })
+        });
+        let Some(session_rc) = session else {
+            return false;
+        };
+        let Ok(mut guard) = session_rc.try_borrow_mut() else {
+            return false;
+        };
+        let _ = guard.dispatch_direct_completion(local_req_id, status, payload);
+        true
+    }
+
+    fn try_dispatch_event(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        let session = SYNC_SESSIONS.with(|list| {
+            list.borrow().iter().find_map(|(k, s, active)| {
+                (*k == self.owner_key && active.get()).then(|| s.upgrade()).flatten()
+            })
+        });
+        let Some(session_rc) = session else {
+            return false;
+        };
+        let Ok(mut guard) = session_rc.try_borrow_mut() else {
+            return false;
+        };
+        let _ = guard.dispatch_direct_event(service_id, event_id, flags, payload);
+        true
+    }
 }
 
 #[cfg(feature = "dev")]
@@ -61,6 +109,9 @@ pub trait WebHostDrainBackend: 'static {
     /// Registers `schedule` as the wake callback on every underlying host event queue.
     fn install_wakes(&self, schedule: Arc<dyn Fn() + Send + Sync>);
 
+    /// Optional synchronous zero-copy direct dispatcher hook installed while the guard is active.
+    fn install_sync_dispatcher(&self, _owner_key: usize) {}
+
     /// Clears wake callbacks, cancels pending async calls, and notifies surface teardown.
     fn clear_wakes_and_cancel(&self);
 }
@@ -74,12 +125,19 @@ impl WebHostDrainBackend for Arc<WebDirectState> {
         &self,
         session: &mut WebAppSession,
         _batch_builder: &mut NvHostEventBatchBuilder,
-        completions: &mut Vec<WebDirectCompletion>,
-        events: &mut Vec<WebDirectEvent>,
+        _completions: &mut Vec<WebDirectCompletion>,
+        _events: &mut Vec<WebDirectEvent>,
     ) -> bool {
-        if self.drain_into(completions, events) > 0 {
-            let _ = session.dispatch_direct_items(completions, events);
+        thread_local! {
+            static DRAIN_SCRATCH: RefCell<WebDirectDrainScratch> =
+                RefCell::new(WebDirectDrainScratch::with_capacity(16, 1024));
         }
+        DRAIN_SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            if self.drain_into_scratch(&mut scratch) > 0 {
+                let _ = session.dispatch_direct_scratch(&scratch);
+            }
+        });
         self.has_queued()
     }
 
@@ -88,6 +146,10 @@ impl WebHostDrainBackend for Arc<WebDirectState> {
         if self.has_queued() {
             schedule();
         }
+    }
+
+    fn install_sync_dispatcher(&self, owner_key: usize) {
+        self.set_dispatcher(Some(Arc::new(SessionSyncDispatcher { owner_key })));
     }
 
     fn clear_wakes_and_cancel(&self) {
@@ -112,6 +174,8 @@ impl<B: WebHostDrainBackend> WebHostDrainGuard<B> {
         let direct_events = Rc::new(RefCell::new(Vec::<WebDirectEvent>::with_capacity(16)));
         let owner_key = backend.owner_key();
 
+        let session_for_sync = session.clone();
+        let active_for_sync = Rc::clone(&active);
         let active_for_wake = Rc::clone(&active);
         let scheduled_for_wake = Rc::clone(&scheduled);
         let retries_for_wake = Rc::clone(&borrow_retries);
@@ -179,11 +243,17 @@ impl<B: WebHostDrainBackend> WebHostDrainGuard<B> {
             }
         };
 
+        SYNC_SESSIONS.with(|list| {
+            let mut guard = list.borrow_mut();
+            guard.retain(|(k, _, _)| *k != owner_key);
+            guard.push((owner_key, session_for_sync, active_for_sync));
+        });
         WAKE_TRAMPOLINES.with(|list| {
             let mut guard = list.borrow_mut();
             guard.retain(|(k, _)| *k != owner_key);
             guard.push((owner_key, Box::new(schedule_drain)));
         });
+        backend.install_sync_dispatcher(owner_key);
         backend.install_wakes(Arc::new(move || {
             invoke_wake_trampoline(owner_key, false);
         }));
@@ -204,6 +274,9 @@ impl<B: WebHostDrainBackend> Drop for WebHostDrainGuard<B> {
     fn drop(&mut self) {
         self.active.set(false);
         let owner_key = self.backend.owner_key();
+        SYNC_SESSIONS.with(|list| {
+            list.borrow_mut().retain(|(k, _, _)| *k != owner_key);
+        });
         WAKE_TRAMPOLINES.with(|list| {
             list.borrow_mut().retain(|(k, _)| *k != owner_key);
         });

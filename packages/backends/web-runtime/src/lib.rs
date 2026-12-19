@@ -104,8 +104,9 @@ pub use wasm::{hotreload as wasm_hotreload, pair as wasm_pair};
 pub use wasm::popup as wasm_popup;
 
 pub use host_direct::{
-    lock_unpoisoned, next_web_surface_gen, DirectOpsEntry, WebDirectCompletion, WebDirectEvent,
-    WebDirectState,
+    lock_unpoisoned, next_web_surface_gen, DirectOpsEntry, WebDirectCompletion,
+    WebDirectCompletionRef, WebDirectDispatcher, WebDirectDrainScratch, WebDirectEvent,
+    WebDirectEventRef, WebDirectState,
 };
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use host_drain::debug_drain_counts;

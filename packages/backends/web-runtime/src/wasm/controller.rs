@@ -7,7 +7,7 @@ use nativeview_abi::SurfaceId;
 use nativeview_engine::Viewport;
 use wasm_bindgen::JsValue;
 
-use crate::host_direct::WebDirectState;
+use crate::host_direct::{WebDirectDrainScratch, WebDirectState};
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 use crate::wasm_api::{
     active_shell_count_raw, remove_active_shell_if_generation, set_hud_status,
@@ -65,19 +65,16 @@ impl WebSurfaceController {
         let Ok(mut session) = self.session.try_borrow_mut() else {
             return changed;
         };
-        let mut completions = Vec::new();
-        let mut events = Vec::new();
+        let mut scratch = WebDirectDrainScratch::with_capacity(16, 1024);
         for _ in 0..MAX_ROUNDS {
             if !direct.has_queued() {
                 break;
             }
-            completions.clear();
-            events.clear();
-            if direct.drain_into(&mut completions, &mut events) == 0 {
+            if direct.drain_into_scratch(&mut scratch) == 0 {
                 break;
             }
             changed |= session
-                .dispatch_direct_items(&completions, &events)
+                .dispatch_direct_scratch(&scratch)
                 .ok()
                 .flatten()
                 .is_some();

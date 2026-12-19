@@ -9,7 +9,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::{BackendError, FrameTiming};
 use nativeview_host_services::{HostCallbackBridge, HostServiceProvider};
 
-use crate::host_direct::{WebDirectCompletion, WebDirectEvent};
+use crate::host_direct::{WebDirectCompletion, WebDirectDrainScratch, WebDirectEvent};
 use crate::session::WebAppSession;
 
 /// Defers `WebAppSession::unbind_host()` across microtask/macrotask boundaries when teardown
@@ -180,6 +180,23 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
+    /// Delivers one Direct-FFI async completion (`NV_IFACE_DIRECT_HOST = 6`) to the app, rendering
+    /// an incremental frame if the app updated state.
+    pub fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        if !self
+            .app
+            .dispatch_direct_completion(local_req_id, status, payload)
+        {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
     /// Delivers one Direct-FFI push event (`NV_IFACE_DIRECT_HOST = 6`) to the app, rendering an
     /// incremental frame if the app updated state.
     pub fn dispatch_direct_event(
@@ -193,6 +210,29 @@ impl WebAppSession {
             .app
             .dispatch_direct_event(service_id, event_id, flags, payload)
         {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
+    /// Dispatches drained Direct-FFI completions and push events from a zero-alloc
+    /// [`WebDirectDrainScratch`], committing at most one incremental frame if any item dirtied state.
+    pub fn dispatch_direct_scratch(
+        &mut self,
+        scratch: &WebDirectDrainScratch,
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        let mut dirty = false;
+        for c in scratch.completions() {
+            dirty |= self
+                .app
+                .dispatch_direct_completion(c.local_req_id, c.status, c.payload);
+        }
+        for ev in scratch.events() {
+            dirty |= self
+                .app
+                .dispatch_direct_event(ev.service_id, ev.event_id, ev.flags, ev.payload);
+        }
+        if !dirty {
             return Ok(None);
         }
         self.render_and_submit().map(Some)
