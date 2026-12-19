@@ -169,13 +169,19 @@ public enum NvBoxShape {
 
     /// Fast check whether `bytes` carries a non-`None` `nv.res.box_shape` payload (tag != 0).
     @inline(__always)
-    public static func isActive(_ bytes: [UInt8]) -> Bool {
+    public static func isActive(_ bytes: UnsafeRawBufferPointer) -> Bool {
         guard bytes.count >= 4, (bytes.count & 3) == 0 else { return false }
         let tag = UInt32(bytes[0])
             | (UInt32(bytes[1]) << 8)
             | (UInt32(bytes[2]) << 16)
             | (UInt32(bytes[3]) << 24)
         return tag != 0
+    }
+
+    /// Fast check whether `bytes` carries a non-`None` `nv.res.box_shape` payload (tag != 0).
+    @inline(__always)
+    public static func isActive(_ bytes: [UInt8]) -> Bool {
+        bytes.withUnsafeBytes { isActive($0) }
     }
 
     @inline(__always)
@@ -211,6 +217,76 @@ public enum NvBoxShape {
         }
     }
 
+    /// Zero-copy overload resolving borrowed `nv.res.box_shape` bytes anchored at
+    /// `(x, y, width, height)` with signed concentric `inset`.
+    @discardableResult
+    public static func resolve(
+        bytes: UnsafeRawBufferPointer,
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        inset: Float = 0,
+        scratch: UnsafeMutablePointer<NvBoxShapeScratch>? = nil,
+        into sink: (NvPathCommand) -> Void
+    ) -> Bool {
+        guard !bytes.isEmpty,
+              let rawBase = bytes.baseAddress,
+              let resolveFn = resolveSymbols().0
+        else { return false }
+        let base = rawBase.assumingMemoryBound(to: UInt8.self)
+        let len = UInt32(bytes.count)
+        var verbsStorage = InlineVerbs128()
+        var coordsStorage = InlineCoords512()
+        var verbCount: UInt32 = 0
+        var coordCount: UInt32 = 0
+
+        let status: UInt8 = withUnsafeMutableBytes(of: &verbsStorage) { vRaw in
+            withUnsafeMutableBytes(of: &coordsStorage) { cRaw in
+                let vPtr = vRaw.bindMemory(to: UInt8.self).baseAddress!
+                let cPtr = cRaw.bindMemory(to: Float.self).baseAddress!
+                let s = resolveFn(
+                    base, len, x, y, width, height, inset,
+                    vPtr, stackVerbCap, cPtr, stackCoordCap,
+                    &verbCount, &coordCount
+                )
+                if s == 1, verbCount > 0 {
+                    dispatch(
+                        verbs: vPtr, verbCount: Int(verbCount),
+                        coords: cPtr, coordCount: Int(coordCount),
+                        into: sink
+                    )
+                }
+                return s
+            }
+        }
+
+        if status == 1 { return verbCount > 0 }
+        guard status == 2, verbCount > 0 else { return false }
+
+        let needV = Int(verbCount)
+        let needC = Int(coordCount)
+        if let scratch {
+            if scratch.pointee.verbs.count < needV { scratch.pointee.verbs = [UInt8](repeating: 0, count: needV) }
+            if scratch.pointee.coords.count < needC { scratch.pointee.coords = [Float](repeating: 0, count: needC) }
+            return retryResolve(
+                resolveFn: resolveFn, base: base, len: len,
+                x: x, y: y, width: width, height: height, inset: inset,
+                verbs: &scratch.pointee.verbs, coords: &scratch.pointee.coords,
+                into: sink
+            )
+        } else {
+            var heapVerbs = [UInt8](repeating: 0, count: needV)
+            var heapCoords = [Float](repeating: 0, count: needC)
+            return retryResolve(
+                resolveFn: resolveFn, base: base, len: len,
+                x: x, y: y, width: width, height: height, inset: inset,
+                verbs: &heapVerbs, coords: &heapCoords,
+                into: sink
+            )
+        }
+    }
+
     /// Resolves validated flat `nv.res.box_shape` bytes anchored at `(x, y, width, height)` with
     /// signed concentric `inset` (`> 0` shrinks inward, `< 0` expands outward) and invokes `sink`
     /// for each path command. Returns `true` when valid and non-empty.
@@ -225,59 +301,12 @@ public enum NvBoxShape {
         scratch: UnsafeMutablePointer<NvBoxShapeScratch>? = nil,
         into sink: (NvPathCommand) -> Void
     ) -> Bool {
-        guard !bytes.isEmpty, let resolveFn = resolveSymbols().0 else { return false }
-        return bytes.withUnsafeBufferPointer { buf in
-            guard let base = buf.baseAddress else { return false }
-            let len = UInt32(buf.count)
-            var verbsStorage = InlineVerbs128()
-            var coordsStorage = InlineCoords512()
-            var verbCount: UInt32 = 0
-            var coordCount: UInt32 = 0
-
-            let status: UInt8 = withUnsafeMutableBytes(of: &verbsStorage) { vRaw in
-                withUnsafeMutableBytes(of: &coordsStorage) { cRaw in
-                    let vPtr = vRaw.bindMemory(to: UInt8.self).baseAddress!
-                    let cPtr = cRaw.bindMemory(to: Float.self).baseAddress!
-                    let s = resolveFn(
-                        base, len, x, y, width, height, inset,
-                        vPtr, stackVerbCap, cPtr, stackCoordCap,
-                        &verbCount, &coordCount
-                    )
-                    if s == 1, verbCount > 0 {
-                        dispatch(
-                            verbs: vPtr, verbCount: Int(verbCount),
-                            coords: cPtr, coordCount: Int(coordCount),
-                            into: sink
-                        )
-                    }
-                    return s
-                }
-            }
-
-            if status == 1 { return verbCount > 0 }
-            guard status == 2, verbCount > 0 else { return false }
-
-            let needV = Int(verbCount)
-            let needC = Int(coordCount)
-            if let scratch {
-                if scratch.pointee.verbs.count < needV { scratch.pointee.verbs = [UInt8](repeating: 0, count: needV) }
-                if scratch.pointee.coords.count < needC { scratch.pointee.coords = [Float](repeating: 0, count: needC) }
-                return retryResolve(
-                    resolveFn: resolveFn, base: base, len: len,
-                    x: x, y: y, width: width, height: height, inset: inset,
-                    verbs: &scratch.pointee.verbs, coords: &scratch.pointee.coords,
-                    into: sink
-                )
-            } else {
-                var heapVerbs = [UInt8](repeating: 0, count: needV)
-                var heapCoords = [Float](repeating: 0, count: needC)
-                return retryResolve(
-                    resolveFn: resolveFn, base: base, len: len,
-                    x: x, y: y, width: width, height: height, inset: inset,
-                    verbs: &heapVerbs, coords: &heapCoords,
-                    into: sink
-                )
-            }
+        bytes.withUnsafeBytes {
+            resolve(
+                bytes: $0,
+                x: x, y: y, width: width, height: height,
+                inset: inset, scratch: scratch, into: sink
+            )
         }
     }
 
@@ -312,6 +341,22 @@ public enum NvBoxShape {
         }
     }
 
+    /// Zero-copy overload evaluating whether local point `(x, y)` lies within borrowed `bytes`.
+    public static func containsPoint(
+        bytes: UnsafeRawBufferPointer,
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float
+    ) -> Bool {
+        guard !bytes.isEmpty,
+              let rawBase = bytes.baseAddress,
+              let containsFn = resolveSymbols().1
+        else { return false }
+        let base = rawBase.assumingMemoryBound(to: UInt8.self)
+        return containsFn(base, UInt32(bytes.count), x, y, width, height) != 0
+    }
+
     /// Evaluates whether local point `(x, y)` inside `(0..width, 0..height)` lies within `bytes`.
     /// Calls `libnv_runtime`'s `nv_box_shape_contains_point` with zero heap allocations.
     public static func containsPoint(
@@ -321,18 +366,16 @@ public enum NvBoxShape {
         width: Float,
         height: Float
     ) -> Bool {
-        guard !bytes.isEmpty, let containsFn = resolveSymbols().1 else { return false }
-        return bytes.withUnsafeBufferPointer { buf in
-            guard let base = buf.baseAddress else { return false }
-            return containsFn(base, UInt32(buf.count), x, y, width, height) != 0
+        bytes.withUnsafeBytes {
+            containsPoint(bytes: $0, x: x, y: y, width: width, height: height)
         }
     }
 
     #if canImport(CoreGraphics)
-    /// Convenience `CGRect` overload of ``resolve(bytes:x:y:width:height:inset:scratch:into:)``.
+    /// Zero-copy convenience `CGRect` overload of ``resolve(bytes:x:y:width:height:inset:scratch:into:)``.
     @discardableResult
     public static func resolve(
-        bytes: [UInt8],
+        bytes: UnsafeRawBufferPointer,
         in rect: CGRect,
         inset: CGFloat = 0,
         scratch: UnsafeMutablePointer<NvBoxShapeScratch>? = nil,
@@ -348,13 +391,34 @@ public enum NvBoxShape {
         )
     }
 
-    /// Convenience `CGPoint` / `CGSize` overload of ``containsPoint(bytes:x:y:width:height:)``.
-    public static func containsPoint(bytes: [UInt8], point: CGPoint, size: CGSize) -> Bool {
+    /// Convenience `CGRect` overload of ``resolve(bytes:x:y:width:height:inset:scratch:into:)``.
+    @discardableResult
+    public static func resolve(
+        bytes: [UInt8],
+        in rect: CGRect,
+        inset: CGFloat = 0,
+        scratch: UnsafeMutablePointer<NvBoxShapeScratch>? = nil,
+        into sink: (NvPathCommand) -> Void
+    ) -> Bool {
+        bytes.withUnsafeBytes {
+            resolve(bytes: $0, in: rect, inset: inset, scratch: scratch, into: sink)
+        }
+    }
+
+    /// Zero-copy convenience `CGPoint` / `CGSize` overload of ``containsPoint(bytes:x:y:width:height:)``.
+    public static func containsPoint(bytes: UnsafeRawBufferPointer, point: CGPoint, size: CGSize) -> Bool {
         containsPoint(
             bytes: bytes,
             x: Float(point.x), y: Float(point.y),
             width: Float(size.width), height: Float(size.height)
         )
+    }
+
+    /// Convenience `CGPoint` / `CGSize` overload of ``containsPoint(bytes:x:y:width:height:)``.
+    public static func containsPoint(bytes: [UInt8], point: CGPoint, size: CGSize) -> Bool {
+        bytes.withUnsafeBytes {
+            containsPoint(bytes: $0, point: point, size: size)
+        }
     }
     #endif
 }

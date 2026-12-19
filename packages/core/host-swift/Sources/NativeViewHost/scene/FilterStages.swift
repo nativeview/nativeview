@@ -20,12 +20,13 @@ public enum NvFilterStagesView {
     public static let resourceKind: Key64 = NvTables.Visual.filterResourceKind
 
     @inline(__always)
-    private static func loadU32(_ bytes: [UInt8], at off: Int) -> UInt32 {
+    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
         UInt32(bytes[off]) | (UInt32(bytes[off + 1]) << 8) | (UInt32(bytes[off + 2]) << 16) | (UInt32(bytes[off + 3]) << 24)
     }
 
-    /// The stages of `bytes`; `nil` when malformed (alignment, counts, offset, kinds, non-finite).
-    public static func decode(_ bytes: [UInt8]) -> [NvFilterStage]? {
+    /// Zero-copy borrowed decoder of the stage chain of an `nv.res.filter_list` payload;
+    /// `nil` when malformed (alignment, counts, offset, kinds, non-finite).
+    public static func decode(_ bytes: UnsafeRawBufferPointer) -> [NvFilterStage]? {
         guard (bytes.count & 3) == 0, bytes.count >= Int(nvFilterHeaderWords) * 4 else { return nil }
         let words = bytes.count / 4
         let count = Int(loadU32(bytes, at: 4))
@@ -51,5 +52,10 @@ public enum NvFilterStagesView {
             out.append(NvFilterStage(kind: kind, f: f, color: Rgba(packed: loadU32(bytes, at: at + 84))))
         }
         return out
+    }
+
+    /// The stages of `bytes`; `nil` when malformed (alignment, counts, offset, kinds, non-finite).
+    public static func decode(_ bytes: [UInt8]) -> [NvFilterStage]? {
+        bytes.withUnsafeBytes { decode($0) }
     }
 }

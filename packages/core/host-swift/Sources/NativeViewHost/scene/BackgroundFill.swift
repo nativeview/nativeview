@@ -53,15 +53,15 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
     private static let maxStops: UInt32 = 4096
 
     @inline(__always)
-    private static func loadU32(_ bytes: [UInt8], at off: Int) -> UInt32 {
+    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
         UInt32(bytes[off])
             | (UInt32(bytes[off + 1]) << 8)
             | (UInt32(bytes[off + 2]) << 16)
             | (UInt32(bytes[off + 3]) << 24)
     }
 
-    /// Validates and decodes an `nv.res.background_fill` byte payload, returning `nil` on malformed data.
-    public static func decode(_ bytes: [UInt8]) -> NvBackgroundFillView? {
+    /// Zero-copy borrowed decoder validating an `nv.res.background_fill` buffer, returning `nil` on malformed data.
+    public static func decode(_ bytes: UnsafeRawBufferPointer) -> NvBackgroundFillView? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
         let words = bytes.count / 4
         let tag = loadU32(bytes, at: 0)
@@ -113,6 +113,11 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
         default:
             return nil
         }
+    }
+
+    /// Validates and decodes an `nv.res.background_fill` byte payload, returning `nil` on malformed data.
+    public static func decode(_ bytes: [UInt8]) -> NvBackgroundFillView? {
+        bytes.withUnsafeBytes { decode($0) }
     }
 
     public static func encodeSolid(_ rgba: Rgba) -> [UInt8] {

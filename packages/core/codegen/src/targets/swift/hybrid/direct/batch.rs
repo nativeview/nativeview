@@ -181,12 +181,8 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
         writeln!(out, "        if _cmds.isEmpty {{ return }}");
     }
     writeln!(out, "        var _failedOp: UInt32 = nvDirectBatchNoOpIndex");
-    if batch.has_replies {
-        writeln!(out, "        let _okSink = DirectBytesSinkCollector()");
-    }
-    if batch.uses_err_sink() {
-        writeln!(out, "        let _errSink = DirectBytesSinkCollector()");
-    }
+    let uses_ok = batch.has_replies;
+    let uses_err = batch.uses_err_sink();
     let mut args = Vec::new();
     if !m.stateless {
         args.push("_h".to_owned());
@@ -194,34 +190,51 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
     args.push("_b.isEmpty ? nil : _b.baseAddress".to_owned());
     args.push("_b.count".to_owned());
     args.push("&_failedOp".to_owned());
-    if batch.has_replies {
-        args.push("directBytesSinkTrampoline".to_owned());
-        args.push("Unmanaged.passUnretained(_okSink).toOpaque()".to_owned());
+    if uses_ok {
+        args.push("_okCb".to_owned());
+        args.push("_okCtx".to_owned());
     }
-    if batch.uses_err_sink() {
-        args.push("directBytesSinkTrampoline".to_owned());
-        args.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
+    if uses_err {
+        args.push("_errCb".to_owned());
+        args.push("_errCtx".to_owned());
     }
-    writeln!(out, "        let _st: Int32 = _cmds.withUnsafeBufferPointer {{ _b in");
-    writeln!(out, "            {c_fn}({})", args.join(", "));
-    writeln!(out, "        }}");
-    if batch.has_replies {
+    if uses_ok && uses_err {
+        writeln!(out, "        let (_rawRes, _okSink, _okBytes) = withDirectOwnedBytes {{ _okCb, _okCtx in");
+        writeln!(out, "            withDirectStringBytes {{ _errCb, _errCtx in");
+        writeln!(out, "                _cmds.withUnsafeBufferPointer {{ _b in {c_fn}({}) }}", args.join(", "));
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        let (_st, _errSink, _errMsg, _errBadUtf8) = _rawRes");
+    } else if uses_ok {
+        writeln!(out, "        let (_st, _okSink, _okBytes) = withDirectOwnedBytes {{ _okCb, _okCtx in");
+        writeln!(out, "            _cmds.withUnsafeBufferPointer {{ _b in {c_fn}({}) }}", args.join(", "));
+        writeln!(out, "        }}");
+    } else if uses_err {
+        writeln!(out, "        let (_st, _errSink, _errMsg, _errBadUtf8) = withDirectStringBytes {{ _errCb, _errCtx in");
+        writeln!(out, "            _cmds.withUnsafeBufferPointer {{ _b in {c_fn}({}) }}", args.join(", "));
+        writeln!(out, "        }}");
+    } else {
+        writeln!(out, "        let _st: Int32 = _cmds.withUnsafeBufferPointer {{ _b in");
+        writeln!(out, "            {c_fn}({})", args.join(", "));
+        writeln!(out, "        }}");
+    }
+    if uses_ok {
         writeln!(out, "        if _okSink.violated {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"batch ok sink violation\") }}");
     }
-    if batch.uses_err_sink() {
+    if uses_err {
         writeln!(out, "        if _errSink.violated {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"batch err sink violation\") }}");
     }
     writeln!(out, "        if _st < 0 {{");
-    if batch.has_replies {
+    if uses_ok {
         writeln!(out, "            if _okSink.called {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_ok called on batch error\") }}");
     }
     writeln!(out, "            let _oi: UInt32? = _failedOp == nvDirectBatchNoOpIndex ? nil : _failedOp");
     writeln!(out, "            if let _idx = _oi, _idx >= batch.opCount {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"out-of-range failedOp from peer\") }}");
-    if batch.uses_err_sink() {
+    if uses_err {
         writeln!(out, "            var _detail: String? = nil");
         writeln!(out, "            if _errSink.called {{");
-        writeln!(out, "                guard Utf8.isValid(_errSink.bytes) else {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"invalid UTF-8 in batch error\") }}");
-        writeln!(out, "                _detail = String(decoding: _errSink.bytes, as: UTF8.self)");
+        writeln!(out, "                if _errBadUtf8 {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"invalid UTF-8 in batch error\") }}");
+        writeln!(out, "                _detail = _errMsg");
         writeln!(out, "            }}");
         writeln!(out, "            if let _idx = _oi, let _msg = _detail, !isBatchProtocolStatus(_st) {{ throw .opFailed(opIndex: _idx, status: _st, detail: _msg) }}");
         writeln!(out, "            throw .protocolError(opIndex: _oi, status: _st, detail: _detail)");
@@ -230,13 +243,13 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
         writeln!(out, "            throw .protocolError(opIndex: _oi, status: _st)");
     }
     writeln!(out, "        }}");
-    if batch.uses_err_sink() {
+    if uses_err {
         writeln!(out, "        if _errSink.called {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_err called on batch ok\") }}");
     }
     writeln!(out, "        guard _st == ModStatus.ok.rawValue else {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"unexpected batch status\") }}");
-    if batch.has_replies {
+    if uses_ok {
         writeln!(out, "        guard _okSink.called else {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_ok not called on batch ok\") }}");
-        writeln!(out, "        return try BatchReplyTable.parse(_okSink.bytes, batchGen: batch.batchGen, expectedReplies: batch.expectedReplies)");
+        writeln!(out, "        return try BatchReplyTable.parse(_okBytes, batchGen: batch.batchGen, expectedReplies: batch.expectedReplies)");
     }
     writeln!(out, "    }}");
 }
@@ -501,63 +514,89 @@ pub(crate) fn emit_swift_wire_batch_case(out: &mut CodeWriter, batch: &DirectBat
     writeln!(out, "        case nvDirectMethodSubmitBatch:");
     writeln!(out, "            guard let _fn = ops.submit_batch else {{ return ModStatus.unsupported.rawValue }}");
     writeln!(out, "            var _failedOp: UInt32 = nvDirectBatchNoOpIndex");
-    if batch.has_replies {
-        writeln!(out, "            let _okSink = DirectBytesSinkCollector()");
-    }
-    if batch.uses_err_sink() {
-        writeln!(out, "            let _errSink = DirectBytesSinkCollector()");
-    }
+    let uses_ok = batch.has_replies;
+    let uses_err = batch.uses_err_sink();
     let mut args = vec![
         "ops.host_ctx".to_owned(),
         "_canon".to_owned(),
-        "_b.isEmpty ? nil : _b.baseAddress".to_owned(),
-        "_b.count".to_owned(),
+        "_reqBuf.isEmpty ? nil : _reqBuf.baseAddress".to_owned(),
+        "_reqBuf.count".to_owned(),
         "&_failedOp".to_owned(),
     ];
-    if batch.has_replies {
-        args.push("directBytesSinkTrampoline".to_owned());
-        args.push("Unmanaged.passUnretained(_okSink).toOpaque()".to_owned());
+    if uses_ok {
+        args.push("_okCb".to_owned());
+        args.push("_okCtx".to_owned());
     }
-    if batch.uses_err_sink() {
-        args.push("directBytesSinkTrampoline".to_owned());
-        args.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
+    if uses_err {
+        args.push("_errCb".to_owned());
+        args.push("_errCtx".to_owned());
     }
-    writeln!(out, "            let _st: Int32 = _req.withUnsafeBufferPointer {{ _b in _fn({}) }}", args.join(", "));
-    if batch.has_replies {
-        writeln!(out, "            if _okSink.violated {{ return ModStatus.codec.rawValue }}");
-    }
-    if batch.uses_err_sink() {
-        writeln!(out, "            if _errSink.violated {{ return ModStatus.codec.rawValue }}");
-    }
-    writeln!(out, "            if _st < 0 {{");
-    if batch.has_replies {
-        writeln!(out, "                if _okSink.called {{ return ModStatus.codec.rawValue }}");
-    }
-    writeln!(out, "                var _ew = WireWriter()");
-    writeln!(out, "                _ew.putU8(1)");
-    writeln!(out, "                _ew.putU32(_failedOp)");
-    writeln!(out, "                _ew.putI32(_st)");
-    if batch.uses_err_sink() {
-        writeln!(out, "                if _errSink.called {{");
-        writeln!(out, "                    guard Utf8.isValid(_errSink.bytes) else {{ return ModStatus.codec.rawValue }}");
-        writeln!(out, "                    do {{ try _ew.putStr(String(decoding: _errSink.bytes, as: UTF8.self)) }} catch {{ return ModStatus.codec.rawValue }}");
+    if uses_ok {
+        writeln!(out, "            return withDirectBufferedBytes(prefix: 0, {{ _okCb, _okCtx in");
+        if uses_err {
+            writeln!(out, "                withDirectStringBytes {{ _errCb, _errCtx in _fn({}) }}", args.join(", "));
+        } else {
+            writeln!(out, "                _fn({})", args.join(", "));
+        }
+        writeln!(out, "            }}, finish: {{ _rawRes, _okSink, _okBuf in");
+        if uses_err {
+            writeln!(out, "                let (_st, _errSink, _errMsg, _errBadUtf8) = _rawRes");
+        } else {
+            writeln!(out, "                let _st = _rawRes");
+        }
+        writeln!(out, "                if _okSink.violated {{ return ModStatus.codec.rawValue }}");
+        if uses_err {
+            writeln!(out, "                if _errSink.violated {{ return ModStatus.codec.rawValue }}");
+        }
+        writeln!(out, "                if _st < 0 {{");
+        writeln!(out, "                    if _okSink.called {{ return ModStatus.codec.rawValue }}");
+        writeln!(out, "                    var _ew = WireWriter()");
+        writeln!(out, "                    _ew.putU8(1)");
+        writeln!(out, "                    _ew.putU32(_failedOp)");
+        writeln!(out, "                    _ew.putI32(_st)");
+        if uses_err {
+            writeln!(out, "                    if _errSink.called {{");
+            writeln!(out, "                        if _errBadUtf8 {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "                        do {{ try _ew.putStr(_errMsg) }} catch {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "                    }}");
+        }
+        writeln!(out, "                    _ew.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, _b.count) }}");
+        writeln!(out, "                    return ModStatus.ok.rawValue");
         writeln!(out, "                }}");
-    }
-    writeln!(out, "                _ew.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, _b.count) }}");
-    writeln!(out, "                return ModStatus.ok.rawValue");
-    writeln!(out, "            }}");
-    if batch.uses_err_sink() {
-        writeln!(out, "            if _errSink.called {{ return ModStatus.codec.rawValue }}");
-    }
-    writeln!(out, "            if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
-    if batch.has_replies {
-        writeln!(out, "            if !_okSink.called {{ return ModStatus.codec.rawValue }}");
-        writeln!(out, "            var _framed: [UInt8] = [0]");
-        writeln!(out, "            _framed.append(contentsOf: _okSink.bytes)");
-        writeln!(out, "            _framed.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, _b.count) }}");
+        if uses_err {
+            writeln!(out, "                if _errSink.called {{ return ModStatus.codec.rawValue }}");
+        }
+        writeln!(out, "                if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
+        writeln!(out, "                if !_okSink.called {{ return ModStatus.codec.rawValue }}");
+        writeln!(out, "                _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _okBuf.baseAddress, _okBuf.count)");
+        writeln!(out, "                return ModStatus.ok.rawValue");
+        writeln!(out, "            }})");
     } else {
-        writeln!(out, "            let _ok: [UInt8] = [0]");
-        writeln!(out, "            _ok.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, 1) }}");
+        if uses_err {
+            writeln!(out, "            let (_st, _errSink, _errMsg, _errBadUtf8) = withDirectStringBytes {{ _errCb, _errCtx in _fn({}) }}", args.join(", "));
+            writeln!(out, "            if _errSink.violated {{ return ModStatus.codec.rawValue }}");
+        } else {
+            writeln!(out, "            let _st: Int32 = _fn({})", args.join(", "));
+        }
+        writeln!(out, "            if _st < 0 {{");
+        writeln!(out, "                var _ew = WireWriter()");
+        writeln!(out, "                _ew.putU8(1)");
+        writeln!(out, "                _ew.putU32(_failedOp)");
+        writeln!(out, "                _ew.putI32(_st)");
+        if uses_err {
+            writeln!(out, "                if _errSink.called {{");
+            writeln!(out, "                    if _errBadUtf8 {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "                    do {{ try _ew.putStr(_errMsg) }} catch {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "                }}");
+        }
+        writeln!(out, "                _ew.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, _b.count) }}");
+        writeln!(out, "                return ModStatus.ok.rawValue");
+        writeln!(out, "            }}");
+        if uses_err {
+            writeln!(out, "            if _errSink.called {{ return ModStatus.codec.rawValue }}");
+        }
+        writeln!(out, "            if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
+        writeln!(out, "            withStackByte(0) {{ _p in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _p, 1) }}");
+        writeln!(out, "            return ModStatus.ok.rawValue");
     }
-    writeln!(out, "            return ModStatus.ok.rawValue");
 }

@@ -71,6 +71,14 @@ public struct NvFontSettingsView: Equatable, Sendable {
     }
 
     @inline(__always)
+    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
+        UInt32(bytes[off])
+            | (UInt32(bytes[off + 1]) << 8)
+            | (UInt32(bytes[off + 2]) << 16)
+            | (UInt32(bytes[off + 3]) << 24)
+    }
+
+    @inline(__always)
     private static func loadU32(_ bytes: [UInt8], at off: Int) -> UInt32 {
         UInt32(bytes[off])
             | (UInt32(bytes[off + 1]) << 8)
@@ -78,10 +86,7 @@ public struct NvFontSettingsView: Equatable, Sendable {
             | (UInt32(bytes[off + 3]) << 24)
     }
 
-    /// Validates and wraps `bytes`, returning `nil` on malformed length, non-ASCII/unsorted/duplicate
-    /// tags, `-0.0` bits, non-finite values, or `count > 32`; `features` payloads must also hold
-    /// integers in `0...65535`.
-    public static func decode(_ bytes: [UInt8], features: Bool = false) -> NvFontSettingsView? {
+    private static func validate(_ bytes: UnsafeRawBufferPointer, features: Bool) -> Int? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
         let countU32 = loadU32(bytes, at: 0)
         guard countU32 <= UInt32(maxAxes) else { return nil }
@@ -98,6 +103,30 @@ public struct NvFontSettingsView: Equatable, Sendable {
             guard bits != negZeroBits, v.isFinite else { return nil }
             if features, v < 0 || v > maxFeatureValue || v.rounded(.towardZero) != v { return nil }
         }
+        return count
+    }
+
+    /// Zero-copy borrowed decoder returning validated OpenType settings directly from `bytes`
+    /// without copying `bytes` into `[UInt8]`.
+    public static func decodeSettings(_ bytes: UnsafeRawBufferPointer, features: Bool = false) -> [NvOpenTypeSetting]? {
+        guard let count = validate(bytes, features: features) else { return nil }
+        if count == 0 { return [] }
+        var out: [NvOpenTypeSetting] = []
+        out.reserveCapacity(count)
+        for i in 0..<count {
+            let off = (1 + i * 2) * 4
+            let tag = loadU32(bytes, at: off)
+            let v = Float(bitPattern: loadU32(bytes, at: off + 4))
+            out.append(NvOpenTypeSetting(tagBeU32: tag, value: v)!)
+        }
+        return out
+    }
+
+    /// Validates and wraps `bytes`, returning `nil` on malformed length, non-ASCII/unsorted/duplicate
+    /// tags, `-0.0` bits, non-finite values, or `count > 32`; `features` payloads must also hold
+    /// integers in `0...65535`.
+    public static func decode(_ bytes: [UInt8], features: Bool = false) -> NvFontSettingsView? {
+        guard let count = bytes.withUnsafeBytes({ validate($0, features: features) }) else { return nil }
         return NvFontSettingsView(bytes: bytes, count: count)
     }
 

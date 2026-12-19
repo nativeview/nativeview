@@ -163,23 +163,17 @@ pub(crate) fn emit_swift_direct_host(
             }
             WirePayloadShape::OptRawStr => {
                 let pn = swift_ident(&ev.params[0].name);
-                writeln!(out, "        guard let _v = {pn} else {{");
-                writeln!(out, "            let _none: [UInt8] = [0]");
-                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, 1) }}");
+                writeln!(out, "        guard var _v = {pn} else {{");
+                writeln!(out, "            return withStackByte(0) {{ _p in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _p, 1) }}");
                 writeln!(out, "        }}");
-                writeln!(out, "        var _buf: [UInt8] = [1]");
-                writeln!(out, "        _buf.append(contentsOf: _v.utf8)");
-                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return _v.withUTF8 {{ _u in withPrefixedBytes(1, ptr: _u.baseAddress, len: _u.count) {{ _p, _n in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _p, _n) }} }}");
             }
             WirePayloadShape::OptRawBytes => {
                 let pn = swift_ident(&ev.params[0].name);
                 writeln!(out, "        guard let _v = {pn} else {{");
-                writeln!(out, "            let _none: [UInt8] = [0]");
-                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, 1) }}");
+                writeln!(out, "            return withStackByte(0) {{ _p in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _p, 1) }}");
                 writeln!(out, "        }}");
-                writeln!(out, "        var _buf: [UInt8] = [1]");
-                writeln!(out, "        _buf.append(contentsOf: _v)");
-                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _b.baseAddress, _b.count) }}");
+                writeln!(out, "        return _v.withUnsafeBufferPointer {{ _u in withPrefixedBytes(1, ptr: _u.baseAddress, len: _u.count) {{ _p, _n in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event{ev_pascal}, {flags}, _p, _n) }} }}");
             }
             _ => {
                 writeln!(out, "        var _w = WireWriter()");
@@ -293,9 +287,9 @@ fn emit_swift_host_thunk_assign(
             }
             DirectParamKind::Str => {
                 writeln!(out, "{bi}if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}");
-                writeln!(out, "{bi}let _b{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []");
-                writeln!(out, "{bi}guard Utf8.isValid(_b{idx}) else {{ return ModStatus.invalidArg.rawValue }}");
-                writeln!(out, "{bi}let _a{idx} = String(decoding: _b{idx}, as: UTF8.self)");
+                writeln!(out, "{bi}let _b{idx} = UnsafeBufferPointer(start: _p{idx}Len > 0 ? _p{idx}Ptr : nil, count: _p{idx}Len)");
+                writeln!(out, "{bi}guard _b{idx}.isEmpty || Utf8.isValid(UnsafeRawBufferPointer(_b{idx})) else {{ return ModStatus.invalidArg.rawValue }}");
+                writeln!(out, "{bi}let _a{idx} = _b{idx}.isEmpty ? \"\" : String(decoding: _b{idx}, as: UTF8.self)");
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::Bytes => {
@@ -306,7 +300,7 @@ fn emit_swift_host_thunk_assign(
             DirectParamKind::OptStr => {
                 writeln!(out, "{bi}guard _p{idx}IsSome <= 1 else {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _a{idx}: String?");
-                writeln!(out, "{bi}if _p{idx}IsSome == 0 {{ _a{idx} = nil }} else {{ if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}; let _b{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []; guard Utf8.isValid(_b{idx}) else {{ return ModStatus.invalidArg.rawValue }}; _a{idx} = String(decoding: _b{idx}, as: UTF8.self) }}");
+                writeln!(out, "{bi}if _p{idx}IsSome == 0 {{ _a{idx} = nil }} else {{ if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}; let _b{idx} = UnsafeBufferPointer(start: _p{idx}Len > 0 ? _p{idx}Ptr : nil, count: _p{idx}Len); guard _b{idx}.isEmpty || Utf8.isValid(UnsafeRawBufferPointer(_b{idx})) else {{ return ModStatus.invalidArg.rawValue }}; _a{idx} = _b{idx}.isEmpty ? \"\" : String(decoding: _b{idx}, as: UTF8.self) }}");
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::OptBytes => {
@@ -317,8 +311,7 @@ fn emit_swift_host_thunk_assign(
             }
             DirectParamKind::WireEncoded => {
                 writeln!(out, "{bi}if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}");
-                writeln!(out, "{bi}let _raw{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []");
-                writeln!(out, "{bi}var _r{idx} = WireReader(_raw{idx})");
+                writeln!(out, "{bi}var _r{idx} = WireReader(unsafeBuffer: UnsafeBufferPointer(start: _p{idx}Len > 0 ? _p{idx}Ptr : nil, count: _p{idx}Len))");
                 writeln!(out, "{bi}let _a{idx}: {}", swift_type(&p.ty));
                 emit_swift_wire_read(out, bi, &format!("_r{idx}"), &format!("_a{idx}"), &p.ty, spec, 0);
                 writeln!(out, "{bi}try _r{idx}.requireEnd()");

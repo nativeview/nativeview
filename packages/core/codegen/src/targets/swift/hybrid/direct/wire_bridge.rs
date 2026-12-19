@@ -254,78 +254,122 @@ fn emit_swift_wire_method_case(
                 swift_c_zero(pod)
             );
         }
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "{ind}let _okSink = DirectBytesSinkCollector()");
-        }
-        if ret.uses_sync_err_sink() {
-            writeln!(out, "{ind}let _errSink = DirectBytesSinkCollector()");
-        }
+        let uses_ok = ret.uses_sync_ok_sink();
+        let uses_err = ret.uses_sync_err_sink();
+        let ok_prefix = match &ret.ok {
+            DirectOkKind::OptStr | DirectOkKind::OptBytes | DirectOkKind::OptWireEncoded(_) => Some(1u8),
+            _ => None,
+        };
         let mut base = vec!["ops.host_ctx".to_owned(), "_canon".to_owned()];
         let mut tail = Vec::new();
         if ret.sync_out_pod().is_some() {
             tail.push("&_outRaw".to_owned());
         }
-        if ret.uses_sync_ok_sink() {
-            tail.push("directBytesSinkTrampoline".to_owned());
-            tail.push("Unmanaged.passUnretained(_okSink).toOpaque()".to_owned());
+        if uses_ok {
+            tail.push("_okCb".to_owned());
+            tail.push("_okCtx".to_owned());
         }
-        if ret.uses_sync_err_sink() {
-            tail.push("directBytesSinkTrampoline".to_owned());
-            tail.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
-        }
-        if passthrough_raw {
-            push_passthrough_args(&mut base);
-            base.extend(tail);
-            writeln!(out, "{ind}let _st: Int32 = _fn({})", base.join(", "));
-        } else {
-            emit_pinned_fn_call(out, ind, "_st", needs_pinning, method, spec, &mut base, &tail);
+        if uses_err {
+            tail.push("_errCb".to_owned());
+            tail.push("_errCtx".to_owned());
         }
 
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "{ind}if _okSink.violated {{ return ModStatus.codec.rawValue }}");
-        }
-        if ret.uses_sync_err_sink() {
-            writeln!(out, "{ind}if _errSink.violated {{ return ModStatus.codec.rawValue }}");
-        }
-        writeln!(out, "{ind}if _st < 0 {{ return _st }}");
-        if ret.is_option_ok() {
-            writeln!(out, "{ind}if _st == ModStatus.okNone.rawValue {{");
-            writeln!(out, "{ind}    let _none: [UInt8] = [0]");
-            writeln!(out, "{ind}    _none.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, 1) }}");
-            writeln!(out, "{ind}    return ModStatus.ok.rawValue");
-            writeln!(out, "{ind}}}");
-        }
-        writeln!(out, "{ind}if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "{ind}if !_okSink.called {{ return ModStatus.codec.rawValue }}");
-        }
-        match &ret.ok {
-            DirectOkKind::Void => {
-                writeln!(out, "{ind}_onDone(doneCtx, requestId, ModStatus.ok.rawValue, nil, 0)");
+        if uses_ok {
+            let prefix_arg = match ok_prefix {
+                Some(p) => format!("prefix: {p}"),
+                None => "prefix: nil".to_owned(),
+            };
+            writeln!(out, "{ind}return withDirectBufferedBytes({prefix_arg}, {{ _okCb, _okCtx in");
+            let call_ind = if uses_err {
+                writeln!(out, "{ind}    withDirectDiscardBytes {{ _errCb, _errCtx in");
+                format!("{ind}        ")
+            } else {
+                format!("{ind}    ")
+            };
+            if passthrough_raw {
+                push_passthrough_args(&mut base);
+                base.extend(tail);
+                writeln!(out, "{call_ind}return _fn({})", base.join(", "));
+            } else {
+                emit_pinned_fn_call(out, &call_ind, "_stCall", needs_pinning, method, spec, &mut base, &tail);
+                writeln!(out, "{call_ind}return _stCall");
             }
-            DirectOkKind::Scalar(ty) => {
-                writeln!(out, "{ind}var _rw = WireWriter()");
-                writeln!(out, "{ind}let _val = {}", swift_from_c_scalar("_outRaw", ty));
-                emit_swift_wire_write(out, ind, "_rw", "_val", ty, spec, 0);
-                writeln!(out, "{ind}_rw.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+            if uses_err {
+                writeln!(out, "{ind}    }}");
             }
-            DirectOkKind::OptPod { inner, .. } => {
-                writeln!(out, "{ind}var _rw = WireWriter()");
-                writeln!(out, "{ind}_rw.putBool(true)");
-                writeln!(out, "{ind}let _val = {}", swift_from_c_scalar("_outRaw", inner));
-                emit_swift_wire_write(out, ind, "_rw", "_val", inner, spec, 0);
-                writeln!(out, "{ind}_rw.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+            writeln!(out, "{ind}}}, finish: {{ _rawRes, _okSink, _okBuf in");
+            let fin_ind = format!("{ind}    ");
+            if uses_err {
+                writeln!(out, "{fin_ind}let (_st, _errSink) = _rawRes");
+            } else {
+                writeln!(out, "{fin_ind}let _st = _rawRes");
             }
-            DirectOkKind::Str | DirectOkKind::Bytes | DirectOkKind::WireEncoded(_) => {
-                writeln!(out, "{ind}_okSink.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+            writeln!(out, "{fin_ind}if _okSink.violated {{ return ModStatus.codec.rawValue }}");
+            if uses_err {
+                writeln!(out, "{fin_ind}if _errSink.violated {{ return ModStatus.codec.rawValue }}");
             }
-            DirectOkKind::OptStr | DirectOkKind::OptBytes | DirectOkKind::OptWireEncoded(_) => {
-                writeln!(out, "{ind}var _framed: [UInt8] = [1]");
-                writeln!(out, "{ind}_framed.append(contentsOf: _okSink.bytes)");
-                writeln!(out, "{ind}_framed.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, _b.count) }}");
+            writeln!(out, "{fin_ind}if _st < 0 {{ return _st }}");
+            if ret.is_option_ok() {
+                writeln!(out, "{fin_ind}if _st == ModStatus.okNone.rawValue {{");
+                writeln!(out, "{fin_ind}    withStackByte(0) {{ _p in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _p, 1) }}");
+                writeln!(out, "{fin_ind}    return ModStatus.ok.rawValue");
+                writeln!(out, "{fin_ind}}}");
             }
+            writeln!(out, "{fin_ind}if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "{fin_ind}if !_okSink.called {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "{fin_ind}_onDone(doneCtx, requestId, ModStatus.ok.rawValue, _okBuf.isEmpty ? nil : _okBuf.baseAddress, _okBuf.count)");
+            writeln!(out, "{fin_ind}return ModStatus.ok.rawValue");
+            writeln!(out, "{ind}}})");
+        } else {
+            if uses_err {
+                writeln!(out, "{ind}let (_st, _errSink) = withDirectDiscardBytes {{ _errCb, _errCtx in");
+                let call_ind = format!("{ind}    ");
+                if passthrough_raw {
+                    push_passthrough_args(&mut base);
+                    base.extend(tail);
+                    writeln!(out, "{call_ind}return _fn({})", base.join(", "));
+                } else {
+                    emit_pinned_fn_call(out, &call_ind, "_stCall", needs_pinning, method, spec, &mut base, &tail);
+                    writeln!(out, "{call_ind}return _stCall");
+                }
+                writeln!(out, "{ind}}}");
+                writeln!(out, "{ind}if _errSink.violated {{ return ModStatus.codec.rawValue }}");
+            } else if passthrough_raw {
+                push_passthrough_args(&mut base);
+                base.extend(tail);
+                writeln!(out, "{ind}let _st: Int32 = _fn({})", base.join(", "));
+            } else {
+                emit_pinned_fn_call(out, ind, "_st", needs_pinning, method, spec, &mut base, &tail);
+            }
+            writeln!(out, "{ind}if _st < 0 {{ return _st }}");
+            if ret.is_option_ok() {
+                writeln!(out, "{ind}if _st == ModStatus.okNone.rawValue {{");
+                writeln!(out, "{ind}    withStackByte(0) {{ _p in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _p, 1) }}");
+                writeln!(out, "{ind}    return ModStatus.ok.rawValue");
+                writeln!(out, "{ind}}}");
+            }
+            writeln!(out, "{ind}if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
+            match &ret.ok {
+                DirectOkKind::Void => {
+                    writeln!(out, "{ind}_onDone(doneCtx, requestId, ModStatus.ok.rawValue, nil, 0)");
+                }
+                DirectOkKind::Scalar(ty) => {
+                    writeln!(out, "{ind}var _rw = WireWriter()");
+                    writeln!(out, "{ind}let _val = {}", swift_from_c_scalar("_outRaw", ty));
+                    emit_swift_wire_write(out, ind, "_rw", "_val", ty, spec, 0);
+                    writeln!(out, "{ind}_rw.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+                }
+                DirectOkKind::OptPod { inner, .. } => {
+                    writeln!(out, "{ind}var _rw = WireWriter()");
+                    writeln!(out, "{ind}_rw.putBool(true)");
+                    writeln!(out, "{ind}let _val = {}", swift_from_c_scalar("_outRaw", inner));
+                    emit_swift_wire_write(out, ind, "_rw", "_val", inner, spec, 0);
+                    writeln!(out, "{ind}_rw.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
+                }
+                _ => {}
+            }
+            writeln!(out, "{ind}return ModStatus.ok.rawValue");
         }
-        writeln!(out, "{ind}return ModStatus.ok.rawValue");
     }
 
     if throws {

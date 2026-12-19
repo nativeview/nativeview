@@ -40,9 +40,8 @@ public final class DirectWireOptionAsyncRegistry: Sendable {
         }
         let ctx = UnsafeMutableRawPointer(bitPattern: entry.doneCtxBits)
         if status == ModStatus.okNone.rawValue {
-            let none: [UInt8] = [0]
-            none.withUnsafeBufferPointer { b in
-                entry.onDone(ctx, requestId, ModStatus.ok.rawValue, b.baseAddress, 1)
+            withStackByte(0) { p in
+                entry.onDone(ctx, requestId, ModStatus.ok.rawValue, p, 1)
             }
             return
         }
@@ -58,14 +57,8 @@ public final class DirectWireOptionAsyncRegistry: Sendable {
             entry.onDone(ctx, requestId, ModStatus.codec.rawValue, nil, 0)
             return
         }
-        var framed = [UInt8]()
-        framed.reserveCapacity(1 + len)
-        framed.append(1)
-        if len > 0, let ptr {
-            framed.append(contentsOf: UnsafeBufferPointer(start: ptr, count: len))
-        }
-        framed.withUnsafeBufferPointer { b in
-            entry.onDone(ctx, requestId, ModStatus.ok.rawValue, b.baseAddress, b.count)
+        withPrefixedBytes(1, ptr: ptr, len: len) { bufPtr, bufLen in
+            entry.onDone(ctx, requestId, ModStatus.ok.rawValue, bufPtr, bufLen)
         }
     }
 }

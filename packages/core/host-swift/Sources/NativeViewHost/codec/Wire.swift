@@ -142,6 +142,15 @@ public struct WireReader: @unchecked Sendable {
         self.storage = .unsafe(unsafeBuffer)
     }
 
+    /// Borrows a raw native byte buffer without copying into `[UInt8]`.
+    public init(unsafeRawBuffer: UnsafeRawBufferPointer) {
+        let typed = UnsafeBufferPointer<UInt8>(
+            start: unsafeRawBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self),
+            count: unsafeRawBuffer.count
+        )
+        self.storage = .unsafe(typed)
+    }
+
     public var count: Int {
         switch storage {
         case .array(let s): return s.count
@@ -260,6 +269,26 @@ public struct WireReader: @unchecked Sendable {
         }
     }
 
+    /// Borrows the next length-prefixed byte slice without allocating or copying into `[UInt8]`.
+    public mutating func withReadBytes<R>(_ body: (UnsafeBufferPointer<UInt8>) throws -> R) throws -> R {
+        let rawLen = try readU32()
+        guard rawLen <= UInt32(wireDefaultMaxBytes) else { throw WireCodecError.lenOverflow }
+        guard UInt64(rawLen) <= UInt64(remaining) else { throw WireCodecError.truncated }
+        let n = Int(rawLen)
+        let start = position
+        position += n
+        if n == 0 {
+            return try body(UnsafeBufferPointer(start: nil, count: 0))
+        }
+        switch storage {
+        case .array(let s):
+            let base = s.startIndex + start
+            return try s[base..<(base + n)].withUnsafeBufferPointer(body)
+        case .unsafe(let b):
+            return try body(UnsafeBufferPointer(rebasing: b[start..<(start + n)]))
+        }
+    }
+
     public mutating func readStr() throws(WireCodecError) -> String {
         let rawLen = try readU32()
         guard rawLen <= UInt32(wireDefaultMaxBytes) else { throw .lenOverflow }
@@ -295,6 +324,15 @@ public func nvDecodeRawStr(_ bytes: UnsafeBufferPointer<UInt8>) throws(WireCodec
     return String(decoding: bytes, as: UTF8.self)
 }
 
+/// Zero-copy borrowed overload decoding a raw UTF-8 `UnsafeRawBufferPointer` directly into a `String`.
+public func nvDecodeRawStr(_ bytes: UnsafeRawBufferPointer) throws(WireCodecError) -> String {
+    let typed = UnsafeBufferPointer<UInt8>(
+        start: bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+        count: bytes.count
+    )
+    return try nvDecodeRawStr(typed)
+}
+
 /// Decodes an `OptRawStr` payload (`[0]` -> `nil`, `[1, utf8...]` -> `String`).
 public func nvDecodeOptRawStr(_ bytes: [UInt8]) throws(WireCodecError) -> String? {
     guard let tag = bytes.first else { throw .truncated }
@@ -323,6 +361,15 @@ public func nvDecodeOptRawStr(_ bytes: UnsafeBufferPointer<UInt8>) throws(WireCo
     return String(decoding: tail, as: UTF8.self)
 }
 
+/// Zero-copy borrowed overload decoding an `OptRawStr` `UnsafeRawBufferPointer` directly into `String?`.
+public func nvDecodeOptRawStr(_ bytes: UnsafeRawBufferPointer) throws(WireCodecError) -> String? {
+    let typed = UnsafeBufferPointer<UInt8>(
+        start: bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+        count: bytes.count
+    )
+    return try nvDecodeOptRawStr(typed)
+}
+
 /// Decodes an `OptRawBytes` payload (`[0]` -> `nil`, `[1, bytes...]` -> `[UInt8]`).
 public func nvDecodeOptRawBytes(_ bytes: [UInt8]) throws(WireCodecError) -> [UInt8]? {
     guard let tag = bytes.first else { throw .truncated }
@@ -345,6 +392,15 @@ public func nvDecodeOptRawBytes(_ bytes: UnsafeBufferPointer<UInt8>) throws(Wire
     guard tag == 1 else { throw .badBool(tag) }
     if bytes.count == 1 { return [] }
     return Array(UnsafeBufferPointer(rebasing: bytes[1...]))
+}
+
+/// Zero-copy borrowed overload decoding an `OptRawBytes` `UnsafeRawBufferPointer`.
+public func nvDecodeOptRawBytes(_ bytes: UnsafeRawBufferPointer) throws(WireCodecError) -> [UInt8]? {
+    let typed = UnsafeBufferPointer<UInt8>(
+        start: bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+        count: bytes.count
+    )
+    return try nvDecodeOptRawBytes(typed)
 }
 
 /// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`) with a single exact-capacity allocation.

@@ -37,14 +37,15 @@ public enum NvBoxShadowsView {
     private static let strideWords: Int = 6
 
     @inline(__always)
-    private static func loadU32(_ bytes: [UInt8], at off: Int) -> UInt32 {
+    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
         UInt32(bytes[off])
             | (UInt32(bytes[off + 1]) << 8)
             | (UInt32(bytes[off + 2]) << 16)
             | (UInt32(bytes[off + 3]) << 24)
     }
 
-    public static func decode(_ bytes: [UInt8]) -> [NvBoxShadow]? {
+    /// Zero-copy borrowed decoder over an `nv.res.box_shadows` buffer.
+    public static func decode(_ bytes: UnsafeRawBufferPointer) -> [NvBoxShadow]? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
         let words = bytes.count / 4
         let count = loadU32(bytes, at: 0)
@@ -72,6 +73,10 @@ public enum NvBoxShadowsView {
             ))
         }
         return out
+    }
+
+    public static func decode(_ bytes: [UInt8]) -> [NvBoxShadow]? {
+        bytes.withUnsafeBytes { decode($0) }
     }
 
     public static func encode(_ shadows: [NvBoxShadow]) -> [UInt8] {

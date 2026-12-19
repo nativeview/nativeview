@@ -183,47 +183,6 @@ public final class DirectAsyncBox<T: Sendable>: Sendable {
     }
 }
 
-/// Strict single-shot synchronous receiver for C `NvBytesSink` callbacks enforcing Delta 2.1.
-public final class DirectBytesSinkCollector {
-    public private(set) var bytes: [UInt8] = []
-    public private(set) var called: Bool = false
-    public private(set) var violated: Bool = false
-    private var inFlight: Bool = false
-
-    public init() {}
-
-    public func receive(ptr: UnsafePointer<UInt8>?, len: Int) {
-        if inFlight || called || len < 0 || (len > 0 && ptr == nil) {
-            violated = true
-            return
-        }
-        inFlight = true
-        called = true
-        if len > 0, let ptr {
-            bytes = Array(UnsafeBufferPointer(start: ptr, count: len))
-        }
-        inFlight = false
-    }
-
-    public func decodeString() throws(DirectError) -> String {
-        guard Utf8.isValid(bytes) else {
-            throw .codec("direct FFI sink returned invalid UTF-8")
-        }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-}
-
-/// C-callable `NvBytesSink` trampoline writing into a `DirectBytesSinkCollector` passed via `Unmanaged`.
-public let directBytesSinkTrampoline: @convention(c) (
-    UnsafeMutableRawPointer?,
-    UnsafePointer<UInt8>?,
-    Int
-) -> Void = { ctx, ptr, len in
-    guard let ctx else { return }
-    let collector = Unmanaged<DirectBytesSinkCollector>.fromOpaque(ctx).takeUnretainedValue()
-    collector.receive(ptr: ptr, len: len)
-}
-
 // MARK: - Direct-First Phase 5 (`#[batchable]`) Command-Buffer Runtime Support
 
 private let _batchGenCounter = NvLockedState<UInt32>(1)

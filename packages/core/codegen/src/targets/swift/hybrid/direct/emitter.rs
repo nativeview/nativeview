@@ -444,81 +444,93 @@ fn emit_swift_direct_client_method(
     if let Some(pod) = ret.sync_out_pod() {
         writeln!(out, "        var _outRaw: {} = {}", swift_c_scalar_type(pod, spec), swift_c_zero(pod));
     }
-    if ret.uses_sync_ok_sink() {
-        writeln!(out, "        let _okSink = DirectBytesSinkCollector()");
-    }
-    if ret.uses_sync_err_sink() {
-        writeln!(out, "        let _errSink = DirectBytesSinkCollector()");
-    }
+    let uses_ok = ret.uses_sync_ok_sink();
+    let uses_err = ret.uses_sync_err_sink();
     let invoke_throws = method
         .params
         .iter()
         .any(|p| swift_param_encode_throws(&p.ty, spec));
-    if invoke_throws {
-        writeln!(out, "        let _st: Int32 = try {{ () throws -> Int32 in");
+    let try_kw = if invoke_throws { "try " } else { "" };
+
+    let emit_call = |out: &mut CodeWriter, indent: &str| {
+        emit_swift_direct_invoke(out, indent, &method.params, base_args, spec, invoke_throws, false, true, |out, ind, mut call_args| {
+            if ret.sync_out_pod().is_some() { call_args.push("&_outRaw".to_owned()); }
+            if uses_ok { call_args.push("_okCb".to_owned()); call_args.push("_okCtx".to_owned()); }
+            if uses_err { call_args.push("_errCb".to_owned()); call_args.push("_errCtx".to_owned()); }
+            writeln!(out, "{ind}return {c_fn}({})", call_args.join(", "));
+        });
+    };
+
+    if let DirectOkKind::WireEncoded(ty) | DirectOkKind::OptWireEncoded(ty) = &ret.ok {
+        writeln!(out, "        return try withDirectBufferedBytes(prefix: nil, {{ _okCb, _okCtx in");
+        if uses_err {
+            writeln!(out, "            {try_kw}withDirectStringBytes {{ _errCb, _errCtx in");
+            emit_call(out, "                ");
+            writeln!(out, "            }}");
+        } else {
+            emit_call(out, "            ");
+        }
+        writeln!(out, "        }}, finish: {{ _rawRes, _okSink, _okBuf in");
+        writeln!(out, "            {}", if uses_err { "let (_st, _errSink, _errMsg, _errBadUtf8) = _rawRes" } else { "let _st = _rawRes" });
+        writeln!(out, "            if _okSink.violated {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
+        if uses_err {
+            writeln!(out, "            if _errSink.violated {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
+            writeln!(out, "            if _st < 0 {{ if _errSink.called {{ if _errBadUtf8 {{ throw DirectError.codec(\"direct FFI sink returned invalid UTF-8\") }}; throw DirectError.remote(_errMsg) }}; throw DirectError.status(_st) }}");
+        } else {
+            writeln!(out, "            if _st < 0 {{ throw DirectError.status(_st) }}");
+        }
+        if ret.is_option_ok() {
+            writeln!(out, "            if _st == ModStatus.okNone.rawValue {{ if _okSink.called {{ throw DirectError.status(ModStatus.codec.rawValue) }}; return nil }}");
+        }
+        writeln!(out, "            guard _st == ModStatus.ok.rawValue, _okSink.called else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
+        writeln!(out, "            var _r = WireReader(unsafeBuffer: _okBuf); let _val: {}", swift_type(ty));
+        emit_swift_wire_read(out, "            ", "_r", "_val", ty, spec, 0);
+        writeln!(out, "            try _r.requireEnd(); return _val");
+        writeln!(out, "        }})");
+        writeln!(out, "    }}");
+        return;
+    }
+
+    let ok_is_str = matches!(&ret.ok, DirectOkKind::Str | DirectOkKind::OptStr);
+    let helper = if ok_is_str { "withDirectStringBytes" } else { "withDirectOwnedBytes" };
+    if uses_ok && uses_err {
+        let ok_bind = if ok_is_str { "(_rawRes, _okSink, _okStr, _okBadUtf8)" } else { "(_rawRes, _okSink, _okBytes)" };
+        writeln!(out, "        let {ok_bind} = {try_kw}{helper} {{ _okCb, _okCtx in");
+        writeln!(out, "            {try_kw}withDirectStringBytes {{ _errCb, _errCtx in");
+        emit_call(out, "                ");
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        let (_st, _errSink, _errMsg, _errBadUtf8) = _rawRes");
+    } else if uses_ok {
+        let ok_bind = if ok_is_str { "(_st, _okSink, _okStr, _okBadUtf8)" } else { "(_st, _okSink, _okBytes)" };
+        writeln!(out, "        let {ok_bind} = {try_kw}{helper} {{ _okCb, _okCtx in");
+        emit_call(out, "            ");
+        writeln!(out, "        }}");
+    } else if uses_err {
+        writeln!(out, "        let (_st, _errSink, _errMsg, _errBadUtf8) = {try_kw}withDirectStringBytes {{ _errCb, _errCtx in");
+        emit_call(out, "            ");
+        writeln!(out, "        }}");
     } else {
-        writeln!(out, "        let _st: Int32 = {{ () -> Int32 in");
+        writeln!(out, "        let _st: Int32 = {try_kw}{{ () {}-> Int32 in", if invoke_throws { "throws " } else { "" });
+        emit_call(out, "            ");
+        writeln!(out, "        }}()");
     }
-    emit_swift_direct_invoke(
-        out,
-        "            ",
-        &method.params,
-        base_args,
-        spec,
-        invoke_throws,
-        false,
-        true,
-        |out, indent, mut call_args| {
-            if ret.sync_out_pod().is_some() {
-                call_args.push("&_outRaw".to_owned());
-            }
-            if ret.uses_sync_ok_sink() {
-                call_args.push("directBytesSinkTrampoline".to_owned());
-                call_args.push("Unmanaged.passUnretained(_okSink).toOpaque()".to_owned());
-            }
-            if ret.uses_sync_err_sink() {
-                call_args.push("directBytesSinkTrampoline".to_owned());
-                call_args.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
-            }
-            writeln!(out, "{indent}return {c_fn}({})", call_args.join(", "));
-        },
-    );
-    writeln!(out, "        }}()");
-    if ret.uses_sync_ok_sink() {
-        writeln!(out, "        if _okSink.violated {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-    }
-    if ret.uses_sync_err_sink() {
+    if uses_ok { writeln!(out, "        if _okSink.violated {{ throw DirectError.status(ModStatus.codec.rawValue) }}"); }
+    if uses_err {
         writeln!(out, "        if _errSink.violated {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-        writeln!(out, "        if _st < 0 {{ throw _errSink.called ? DirectError.remote(try _errSink.decodeString()) : DirectError.status(_st) }}");
+        writeln!(out, "        if _st < 0 {{ if _errSink.called {{ if _errBadUtf8 {{ throw DirectError.codec(\"direct FFI sink returned invalid UTF-8\") }}; throw DirectError.remote(_errMsg) }}; throw DirectError.status(_st) }}");
     } else {
         writeln!(out, "        if _st < 0 {{ throw DirectError.status(_st) }}");
     }
     if ret.is_option_ok() {
-        writeln!(out, "        if _st == ModStatus.okNone.rawValue {{");
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "            if _okSink.called {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-        }
-        writeln!(out, "            return nil");
-        writeln!(out, "        }}");
+        writeln!(out, "        if _st == ModStatus.okNone.rawValue {{ {}return nil }}", if uses_ok { "if _okSink.called { throw DirectError.status(ModStatus.codec.rawValue) }; " } else { "" });
     }
-    writeln!(out, "        guard _st == ModStatus.ok.rawValue else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-    if ret.uses_sync_ok_sink() {
-        writeln!(out, "        guard _okSink.called else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-    }
+    writeln!(out, "        guard _st == ModStatus.ok.rawValue{} else {{ throw DirectError.status(ModStatus.codec.rawValue) }}", if uses_ok { ", _okSink.called" } else { "" });
     match &ret.ok {
-        DirectOkKind::Void => {}
-        DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
-            writeln!(out, "        return {}", swift_from_c_scalar("_outRaw", ty));
-        }
-        DirectOkKind::Str | DirectOkKind::OptStr => writeln!(out, "        return try _okSink.decodeString()"),
-        DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "        return _okSink.bytes"),
-        DirectOkKind::WireEncoded(ty) | DirectOkKind::OptWireEncoded(ty) => {
-            writeln!(out, "        var _r = WireReader(_okSink.bytes)");
-            writeln!(out, "        let _val: {}", swift_type(ty));
-            emit_swift_wire_read(out, "        ", "_r", "_val", ty, spec, 0);
-            writeln!(out, "        try _r.requireEnd()");
-            writeln!(out, "        return _val");
-        }
+        DirectOkKind::Void | DirectOkKind::WireEncoded(_) | DirectOkKind::OptWireEncoded(_) => {}
+        DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => writeln!(out, "        return {}", swift_from_c_scalar("_outRaw", ty)),
+        DirectOkKind::Str | DirectOkKind::OptStr => writeln!(out, "        if _okBadUtf8 {{ throw DirectError.codec(\"direct FFI sink returned invalid UTF-8\") }}; return _okStr"),
+        DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "        return _okBytes"),
     }
     writeln!(out, "    }}");
 }
