@@ -21,6 +21,9 @@ final class SurfaceBuffers {
     private final float[] scrollOut = new float[2];
     private final float[] measureOut = new float[4];
     private final DirectScratch scratch = new DirectScratch();
+    private final ByteBuffer[] emittedSlabs = new ByteBuffer[2];
+    private final int[] emittedCounts = new int[3];
+    private final EventRingReader emittedReader = new EventRingReader();
     private final long clockOriginNanos = System.nanoTime();
     private long lastTickNanos;
     private boolean hasLastTick;
@@ -32,7 +35,17 @@ final class SurfaceBuffers {
 
     SurfaceBuffers(int surfaceId, FrameScheduler frameScheduler) {
         this.frameScheduler = frameScheduler;
-        this.ring = new EventRingWriter(ByteBuffer.allocateDirect(RuntimeSurface.INITIAL_RING_BYTES), surfaceId);
+        this.ring = allocRing(RuntimeSurface.INITIAL_RING_BYTES, surfaceId);
+    }
+
+    private static EventRingWriter allocRing(int cap, int surfaceId) {
+        try {
+            final ByteBuffer raw = ByteBuffer.allocateDirect(cap + NvAbi.EVENT_ALIGN);
+            final int alignOff = NativeRuntime.directBufferAlignOffset(raw, NvAbi.EVENT_ALIGN);
+            if (alignOff >= 0) return EventRingWriter.forDirectSlabs(raw, alignOff, surfaceId);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+        return new EventRingWriter(ByteBuffer.allocateDirect(cap), surfaceId);
     }
 
     void setFrameScheduler(FrameScheduler scheduler) { if (this.frameScheduler != null) this.frameScheduler.cancel(); this.frameScheduler = scheduler; }
@@ -98,6 +111,15 @@ final class SurfaceBuffers {
 
     int dispatchRing(long handle, boolean useEx, int[] out, int[] outDisposition) {
         try {
+            if (ring.isDirectSlabs()) {
+                return useEx
+                        ? NativeRuntime.dispatchEventSlabsEx(
+                                handle, ring.eventsBuffer(), ring.eventsByteOffset(), ring.count(),
+                                ring.arenaBuffer(), ring.arenaLength(), out, outDisposition)
+                        : NativeRuntime.dispatchEventSlabs(
+                                handle, ring.eventsBuffer(), ring.eventsByteOffset(), ring.count(),
+                                ring.arenaBuffer(), ring.arenaLength(), out);
+            }
             return useEx
                     ? NativeRuntime.dispatchEventsEx(handle, ring.buffer(), ring.length(), out, outDisposition)
                     : NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
@@ -120,7 +142,14 @@ final class SurfaceBuffers {
 
     boolean growAndRetry(FrameHost.EventWriter writer) {
         for (int cap = ring.capacity() * 2; cap <= RuntimeSurface.MAX_RING_BYTES; cap *= 2) {
-            final EventRingWriter grown = ring.copyTo(ByteBuffer.allocateDirect(cap));
+            final EventRingWriter grown;
+            if (ring.isDirectSlabs()) {
+                final ByteBuffer raw = ByteBuffer.allocateDirect(cap + NvAbi.EVENT_ALIGN);
+                final int alignOff = NativeRuntime.directBufferAlignOffset(raw, NvAbi.EVENT_ALIGN);
+                grown = alignOff >= 0 ? ring.copyTo(raw, alignOff, true) : ring.copyTo(raw, EventRingWriter.HEADER_SIZE, false);
+            } else {
+                grown = ring.copyTo(ByteBuffer.allocateDirect(cap));
+            }
             final int count = grown.count(), arenaLength = grown.arenaLength();
             try {
                 writer.write(grown);
@@ -131,6 +160,37 @@ final class SurfaceBuffers {
             }
         }
         return false;
+    }
+
+    int drainEmittedInto(long handle, EventRingReader reader) {
+        emittedSlabs[0] = null;
+        emittedSlabs[1] = null;
+        emittedCounts[0] = NvRuntimeAbi.STATUS_OK;
+        emittedCounts[1] = 0;
+        emittedCounts[2] = 0;
+        final int st = NativeRuntime.drainEmittedEventsDirect(handle, emittedSlabs, emittedCounts);
+        if (st == NvRuntimeAbi.STATUS_OK && emittedCounts[1] > 0) {
+            final ByteBuffer ev = emittedSlabs[0] != null ? emittedSlabs[0].order(java.nio.ByteOrder.LITTLE_ENDIAN) : null;
+            final ByteBuffer ar = emittedSlabs[1] != null ? emittedSlabs[1].order(java.nio.ByteOrder.LITTLE_ENDIAN) : null;
+            reader.attachSlabs(ev, emittedCounts[1], ar, emittedCounts[2]);
+        } else {
+            reader.detach();
+        }
+        emittedSlabs[0] = null;
+        emittedSlabs[1] = null;
+        return st;
+    }
+
+    int drainEmittedToListener(long handle, RuntimeSurface.EmittedEventReaderConsumer listener) {
+        final int st = drainEmittedInto(handle, emittedReader);
+        if (st == NvRuntimeAbi.STATUS_OK && emittedReader.count() > 0) {
+            try {
+                listener.onEmittedEvents(emittedReader);
+            } finally {
+                emittedReader.detach();
+            }
+        }
+        return st;
     }
 
     int scrollBy(long handle, boolean inFrame, int nodeId, float dx, float dy) {

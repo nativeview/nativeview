@@ -79,6 +79,7 @@ add_library(nv_android_shell SHARED
   Scene.cpp
   BoxShape.cpp
   Events.cpp
+  EventSlabs.cpp
   LeafMeasurer.cpp
   Direct.cpp
   Router.cpp
@@ -221,8 +222,11 @@ if(NOT ANDROID)
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.modules.image.ImageCacheJniTest)
     add_test(NAME android_box_shape_jni_test
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.BoxShapeJniTest)
+    add_test(NAME android_zero_cost_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.ZeroCostJniTest
+        "${NV_FIXTURES}" $<TARGET_FILE:nv_mock_showcase>)
     set_tests_properties(
-      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test android_box_shape_jni_test
+      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test android_box_shape_jni_test android_zero_cost_jni_test
       PROPERTIES TIMEOUT 60)
 
     # JDK 22+ FFM transport live suite against `libnv_android_shell` / `libnv_runtime`.

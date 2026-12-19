@@ -271,7 +271,7 @@ uint32_t dispatch(NvAppHandle h, NvEventBatch batch) {
     }
   }
   if (batch.event_count == 0u || app->next.empty()) return 0u;
-  app->pending = 2;
+  if (app->pending != 1) app->pending = 2;
   return 1u;
 }
 

@@ -46,6 +46,11 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         void onEmittedEvents(byte[] nv0vBatch);
     }
 
+    /** Zero-copy listener receiving outbound app events via a borrowed {@link EventRingReader} detached on return. */
+    public interface EmittedEventReaderConsumer {
+        void onEmittedEvents(EventRingReader reader);
+    }
+
     static final int INITIAL_RING_BYTES = 64 * 1024;
     static final int MAX_RING_BYTES = 16 * 1024 * 1024;
     /** Frames one {@link #render} delivers back to back before posting the rest (UI fairness). */
@@ -68,6 +73,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     volatile long handle;
     private FrameConsumer consumer;
     private EmittedEventConsumer emittedEventConsumer;
+    private EmittedEventReaderConsumer emittedEventReaderConsumer;
     /** Cached per app attach: skips per-frame JNI drain when no attached app exports `NV_IFACE_COMPONENT`. */
     private boolean emittedUnsupported = true;
     private boolean needsFrame = true;
@@ -123,6 +129,9 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Installs ({@code null} removes) the listener receiving outbound app events drained after ticks/dispatches. */
     public void setEmittedEventConsumer(EmittedEventConsumer listener) { this.emittedEventConsumer = listener; }
+
+    /** Installs ({@code null} removes) a zero-copy listener receiving outbound app events via {@link EventRingReader}. */
+    public void setEmittedEventReaderConsumer(EmittedEventReaderConsumer listener) { this.emittedEventReaderConsumer = listener; }
 
     /** The runtime's last error, else why the last frame was rejected, else {@code ""}. */
     public String lastError() {
@@ -281,6 +290,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Manually drains outbound app events as an {@code NV0V} v2 byte array ({@code null} when empty or unsupported). */
     public byte[] drainEmittedEvents() { structural("drainEmittedEvents"); out[0] = NvRuntimeAbi.STATUS_OK; return NativeRuntime.drainEmittedEvents(handle, out); }
+    /** Zero-copy drain of outbound app events directly into {@code reader}; returns {@code true} when non-empty. */
+    public boolean drainEmittedEvents(EventRingReader reader) { structural("drainEmittedEvents"); return buffers.drainEmittedInto(handle, reader) == NvRuntimeAbi.STATUS_OK && reader.count() > 0; }
     /** Snapshots the attached app's state ({@code null} on error; see {@link #lastError}). */
     public byte[] snapshotState() { structural("snapshotState"); out[0] = NvRuntimeAbi.STATUS_OK; return NativeRuntime.snapshotState(handle, out); }
     /** Restores a state snapshot (direct buffer {@code [0..length)}) into the attached app. */
@@ -335,15 +346,20 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     private void drainEmittedIfListening() {
+        final EmittedEventReaderConsumer readerListener = emittedEventReaderConsumer;
         final EmittedEventConsumer listener = emittedEventConsumer;
-        if (listener == null || emittedUnsupported || handle == 0L || inFrame || closeAfterFrame) return;
-        out[0] = NvRuntimeAbi.STATUS_OK;
-        final byte[] batch = NativeRuntime.drainEmittedEvents(handle, out);
-        if (out[0] == NvRuntimeAbi.STATUS_UNSUPPORTED) {
-            emittedUnsupported = true;
+        if ((readerListener == null && listener == null) || emittedUnsupported || handle == 0L || inFrame || closeAfterFrame) return;
+        if (readerListener != null && listener == null) {
+            if (buffers.drainEmittedToListener(handle, readerListener) == NvRuntimeAbi.STATUS_UNSUPPORTED) emittedUnsupported = true;
             return;
         }
-        if (batch != null && batch.length > 0) listener.onEmittedEvents(batch);
+        out[0] = NvRuntimeAbi.STATUS_OK;
+        final byte[] batch = NativeRuntime.drainEmittedEvents(handle, out);
+        if (out[0] == NvRuntimeAbi.STATUS_UNSUPPORTED) { emittedUnsupported = true; return; }
+        if (batch != null && batch.length > 0) {
+            if (listener != null) listener.onEmittedEvents(batch);
+            if (readerListener != null) readerListener.onEmittedEvents(new EventRingReader().attach(batch));
+        }
     }
 
     @Override

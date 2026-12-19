@@ -50,6 +50,8 @@ public final class EventsJniTest {
         final int[] out = new int[1];
         c.eq(NativeRuntime.tick(h, 0f, out), 0, "first render");
         c.eq(title(scene, fx), "Hello NV", "first frame");
+        // Clear the synthetic initial root-viewport Layout event before asserting the dispatched batch.
+        Files.deleteIfExists(log);
 
         final long testTextTable = 0x2233_4455_6677_8899L;
         final int testTextEvent = 0;

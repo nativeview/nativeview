@@ -108,6 +108,30 @@ public final class NativeRuntime {
         int publishChannel(int channelId, int flags, byte[] payload);
     }
 
+    /**
+     * Zero-copy direct-buffer {@code NV_IFACE_HOST = 5} callback bridge installed with
+     * {@link #setHostCallbackBridge}. Borrowed {@link ByteBuffer} views are valid only for the
+     * synchronous callback duration; write {@code OK} replies directly into {@code outBuf} and
+     * store the written (or required, for {@code BUFFER_TOO_SMALL}) byte count in {@code outLen[0]}.
+     */
+    public interface HostDirectCallbackBridge extends HostCallbackBridge {
+        int invokeDirect(
+                int serviceId, int methodId, long requestId,
+                ByteBuffer request, ByteBuffer outBuf, int[] outLen);
+
+        int publishChannelDirect(int channelId, int flags, ByteBuffer payload);
+
+        @Override
+        default int invoke(int serviceId, int methodId, long requestId, byte[] request, byte[][] outPayload) {
+            throw new UnsupportedOperationException("HostDirectCallbackBridge uses invokeDirect");
+        }
+
+        @Override
+        default int publishChannel(int channelId, int flags, byte[] payload) {
+            throw new UnsupportedOperationException("HostDirectCallbackBridge uses publishChannelDirect");
+        }
+    }
+
     /** Asynchronous completion callback for {@link #invokeHostServiceAsync}. */
     @FunctionalInterface
     public interface HostInvokeCompletion {
@@ -227,6 +251,26 @@ public final class NativeRuntime {
     public static native int dispatchEventsEx(
             long handle, ByteBuffer ring, int length, int[] outChanged, int[] outDisposition);
 
+    /**
+     * Byte offset in {@code [0, alignment)} advancing direct {@code buf}'s base address to a
+     * multiple of power-of-two {@code alignment}, or {@code -1} if invalid / non-direct.
+     */
+    public static native int directBufferAlignOffset(ByteBuffer buf, int alignment);
+
+    /**
+     * Zero-copy split-slab event dispatch: reads {@code eventCount} contiguous 64-byte
+     * {@code NvEvent}s at {@code eventsBuf[eventsOffset..)} (borrowing in place with zero copies
+     * when 64-byte aligned and handles are canonical) and arena bytes at {@code arenaBuf[0..arenaLen)}.
+     */
+    public static native int dispatchEventSlabs(
+            long handle, ByteBuffer eventsBuf, int eventsOffset, int eventCount,
+            ByteBuffer arenaBuf, int arenaLen, int[] outChanged);
+
+    /** Zero-copy split-slab variant of {@link #dispatchEventsEx}. */
+    public static native int dispatchEventSlabsEx(
+            long handle, ByteBuffer eventsBuf, int eventsOffset, int eventCount,
+            ByteBuffer arenaBuf, int arenaLen, int[] outChanged, int[] outDisposition);
+
     /** Installs live OS gesture settings (`0` keeps `GESTURE_POLICY` defaults). */
     public static native int setGestureSettings(
             long handle, float touchSlopDp, float mouseDragSlopPx, int longPressMs,
@@ -321,6 +365,13 @@ public final class NativeRuntime {
     public static native byte[] drainEmittedEvents(long handle, int[] outStatus);
 
     /**
+     * Zero-copy direct-buffer variant of {@link #drainEmittedEvents}: populates {@code outSlabs2}
+     * with cached native {@code [eventsBuf, arenaBuf]} views (valid until the next runtime call on
+     * {@code handle}) and {@code outCounts3} with {@code [status, eventCount, arenaLen]}.
+     */
+    public static native int drainEmittedEventsDirect(long handle, ByteBuffer[] outSlabs2, int[] outCounts3);
+
+    /**
      * Snapshots the attached app's {@code NV_IFACE_DEV} state, or {@code null} on error;
      * {@code outStatus[0]} receives the {@code STATUS_*} code when non-null.
      */
@@ -403,6 +454,11 @@ public final class NativeRuntime {
      */
     public static native int directEventEmit(
             long handle, int surfaceId, int reloadGen, int serviceId, int eventId, int flags, byte[] payload);
+
+    /** Zero-copy direct-buffer variant of {@link #directEventEmit} ({@code [0..length)}). */
+    public static native int directEventEmit(
+            long handle, int surfaceId, int reloadGen, int serviceId, int eventId, int flags,
+            ByteBuffer payload, int length);
 
     /** Function pointer ({@code NvDirectRegisterOpsFn}) registering Direct-FFI host ops tables. */
     public static native long registerHostOpsPtr();

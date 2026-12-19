@@ -65,12 +65,21 @@ struct JavaMeasurer {
   void release(JNIEnv* env) noexcept;
 };
 
-/// A Java `NativeRuntime.HostCallbackBridge` held as a `GlobalRef` with resolved methods.
+/// A Java `NativeRuntime.HostCallbackBridge` (or zero-copy `HostDirectCallbackBridge`) held as a
+/// `GlobalRef` with resolved methods and reusable direct-buffer slots.
 struct JavaHostBridge {
   jobject target = nullptr;
   jmethodID invoke_method = nullptr;
   jmethodID publish_method = nullptr;
   jclass byte_array_cls = nullptr;
+  bool is_direct = false;
+  jmethodID buffer_clear_method = nullptr;
+  jobject empty_direct_buf = nullptr;
+  jintArray out_len_arr = nullptr;
+  nv::host::jni::CachedDirectBuffer req_buf;
+  nv::host::jni::CachedDirectBuffer out_buf;
+  nv::host::jni::CachedDirectBuffer pub_buf;
+  std::atomic<bool> slot_busy{false};
   void release(JNIEnv* env) noexcept;
 };
 
@@ -114,6 +123,56 @@ struct JavaLeafMeasurer {
   void release(JNIEnv* env) noexcept;
 };
 
+/// Two-slot ping-pong cache of `GlobalRef` `DirectByteBuffer`s over native memory.
+/// Double-buffered native emitters (e.g. `OwnedEvents::swap` in `drain_emitted_events`) alternate
+/// between two stable buffer addresses `A <-> B`; a 1-slot cache misses every call, whereas a
+/// 2-slot cache hits 100% in steady state with zero `NewDirectByteBuffer` allocations.
+struct CachedDirectBufferPair {
+  std::array<const void*, 2> ptrs{nullptr, nullptr};
+  std::array<size_t, 2> lens{0u, 0u};
+  std::array<jobject, 2> refs{nullptr, nullptr};
+  uint8_t next_evict = 0u;
+
+  [[nodiscard]] bool sync(JNIEnv* env, const void* ptr, size_t len, jobject* out) noexcept {
+    *out = nullptr;
+    if (ptr == nullptr || len == 0u) return true;
+    for (size_t i = 0u; i < 2u; ++i) {
+      if (refs[i] != nullptr && ptrs[i] == ptr && lens[i] == len) {
+        *out = refs[i];
+        return true;
+      }
+    }
+    const size_t slot = refs[0] == nullptr ? 0u : (refs[1] == nullptr ? 1u : static_cast<size_t>(next_evict & 1u));
+    next_evict = static_cast<uint8_t>((slot + 1u) & 1u);
+    if (refs[slot] != nullptr) {
+      env->DeleteGlobalRef(refs[slot]);
+      refs[slot] = nullptr;
+      ptrs[slot] = nullptr;
+      lens[slot] = 0u;
+    }
+    jobject local = env->NewDirectByteBuffer(const_cast<void*>(ptr), static_cast<jlong>(len));
+    if (local == nullptr) { (void)nv::host::jni::clear_exception(env); return false; }
+    jobject gref = env->NewGlobalRef(local);
+    env->DeleteLocalRef(local);
+    if (gref == nullptr) { (void)nv::host::jni::clear_exception(env); return false; }
+    refs[slot] = gref;
+    ptrs[slot] = ptr;
+    lens[slot] = len;
+    *out = gref;
+    return true;
+  }
+
+  void release(JNIEnv* env) noexcept {
+    for (size_t i = 0u; i < 2u; ++i) {
+      if (refs[i] != nullptr && env != nullptr) env->DeleteGlobalRef(refs[i]);
+      refs[i] = nullptr;
+      ptrs[i] = nullptr;
+      lens[i] = 0u;
+    }
+    next_evict = 0u;
+  }
+};
+
 struct AndroidSurface {
   nv::host::RuntimeSession session;
   std::optional<nv::host::RuntimeSceneGuard> scene;
@@ -132,6 +191,8 @@ struct AndroidSurface {
   std::vector<NvEvent, nv::host::AlignedAllocator<NvEvent, NV_EVENT_ALIGN>> events;
   /// Reusable scratch storage for decoding `setProps` binary `NvBinValue` maps with zero steady-state allocs.
   nv::host::NvValueTree props_tree;
+  CachedDirectBufferPair emitted_events_buf;
+  CachedDirectBufferPair emitted_arena_buf;
   JavaMeasurer measurer;
   jfloatArray measure_out = nullptr;
   std::unordered_map<uint64_t, std::unique_ptr<JavaLeafMeasurer>> leaf_measurers;

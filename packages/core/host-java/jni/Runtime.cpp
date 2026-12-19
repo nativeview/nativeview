@@ -30,6 +30,8 @@ void release_buffers(AndroidSurface& s, JNIEnv* env) noexcept {
   release_scene(s);
   s.frame_packer.release(env);
   s.measurer.release_buffers(env);
+  s.emitted_events_buf.release(env);
+  s.emitted_arena_buf.release(env);
   for (auto& kv : s.leaf_measurers) {
     kv.second->release_buffers(env);
   }
@@ -585,28 +587,37 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_directSurfac
   return static_cast<jint>(st);
 }
 
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_directEventEmit(JNIEnv* env, jclass, jlong handle,
-                                                                     jint surface_id, jint reload_gen, jint service_id,
-                                                                     jint event_id, jint flags, jbyteArray payload) {
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_directEventEmit__JIIIII_3B(
+    JNIEnv* env, jclass, jlong handle, jint surface_id, jint reload_gen, jint service_id,
+    jint event_id, jint flags, jbyteArray payload) {
   const AndroidSurface* s = surface_of(handle);
   if (s == nullptr) return NV_MOD_INVALID_ARG;
   const NvDirectEventSink sink = s->session.direct_event_sink();
   if (sink.emit_fn == nullptr) return NV_MOD_UNSUPPORTED;
   const NvSurfaceToken target{static_cast<uint32_t>(surface_id), static_cast<uint32_t>(reload_gen)};
-  if (payload == nullptr) {
-    return sink.emit_fn(sink.sink_ctx, target, static_cast<NvHostServiceId>(service_id),
-                        static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags), nullptr, 0u);
-  }
-  const jsize len = env->GetArrayLength(payload);
-  if (len <= 0) {
-    return sink.emit_fn(sink.sink_ctx, target, static_cast<NvHostServiceId>(service_id),
-                        static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags), nullptr, 0u);
-  }
-  std::vector<uint8_t> bytes(static_cast<size_t>(len));
-  env->GetByteArrayRegion(payload, 0, len, reinterpret_cast<jbyte*>(bytes.data()));
-  if (clear_exception(env)) return NV_MOD_INTERNAL_ERROR;
+  return nv::android::with_byte_array_span(
+      env, payload,
+      [&](std::span<const uint8_t> bytes) {
+        return sink.emit_fn(sink.sink_ctx, target, static_cast<NvHostServiceId>(service_id),
+                            static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags),
+                            bytes.empty() ? nullptr : bytes.data(), bytes.size());
+      },
+      NV_MOD_INTERNAL_ERROR);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_directEventEmit__JIIIIILjava_nio_ByteBuffer_2I(
+    JNIEnv* env, jclass, jlong handle, jint surface_id, jint reload_gen, jint service_id,
+    jint event_id, jint flags, jobject payload, jint len) {
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_MOD_INVALID_ARG;
+  const NvDirectEventSink sink = s->session.direct_event_sink();
+  if (sink.emit_fn == nullptr) return NV_MOD_UNSUPPORTED;
+  std::span<const uint8_t> bytes;
+  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_MOD_INVALID_ARG;
+  const NvSurfaceToken target{static_cast<uint32_t>(surface_id), static_cast<uint32_t>(reload_gen)};
   return sink.emit_fn(sink.sink_ctx, target, static_cast<NvHostServiceId>(service_id),
-                      static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags), bytes.data(), bytes.size());
+                      static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags),
+                      bytes.empty() ? nullptr : bytes.data(), bytes.size());
 }
 
 }  // extern "C"

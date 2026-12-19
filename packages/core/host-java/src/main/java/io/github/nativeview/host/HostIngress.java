@@ -93,6 +93,16 @@ public final class HostIngress {
         }
     }
 
+    /** Cross-thread safe: zero-copy direct-buffer variant of {@link #directEventEmit}. */
+    public int directEventEmit(
+            int surfaceId, int reloadGen, int serviceId, int eventId, int flags, ByteBuffer payload, int length) {
+        synchronized (surface.handleLock) {
+            final long h = surface.handle;
+            return h == 0L ? NvAbi.MOD_INVALID_ARG
+                    : NativeRuntime.directEventEmit(h, surfaceId, reloadGen, serviceId, eventId, flags, payload, length);
+        }
+    }
+
     /** Cross-thread safe: packed Direct-FFI surface token ({@code 0L} when closed/detached). */
     public long directSurfaceTokenPacked() {
         synchronized (surface.handleLock) {
