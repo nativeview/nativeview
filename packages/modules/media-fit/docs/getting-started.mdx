@@ -1,0 +1,117 @@
+---
+title: "Getting Started"
+description: "Install Media Fit in Rust, Swift, Kotlin, Dart, C++, or TypeScript and compute image placement, downscaled dimensions, and sampling modes."
+order: 1
+---
+
+# Getting Started
+
+`media-fit` computes aspect-preserving placement rectangles (`ImageFit`, `ObjectPosition`, `ViewBox`), downscaled decode dimensions, and resampling filter selection from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-media-fit = "0.1"
+# Optional serde derives on ImageFit and ImageSampling:
+# nativeview-media-fit = { version = "0.1", features = ["serde"] }
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/media-fit"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewMediaFitDirect", package: "media-fit"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/media-fit/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-media-fit-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_media_fit_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/media-fit/cxx)
+target_link_libraries(my_app PRIVATE nv::media_fit_cxx nv::media_fit_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/media-fit": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Compute a `Cover` placement rectangle, cap a 4000x2000 decode target to a 512px max edge, and resolve `Auto` sampling for a minifying draw:
+
+<LangTabs>
+
+```rust
+use nativeview_media_fit::{
+    compute_placement, compute_scaled_dimensions, resolve_sampling_mode,
+    Framing, ImageFit, ImageSampling, ObjectPosition, ResolvedSampling, ViewBox,
+};
+
+let framing = Framing::new(ImageFit::Cover)
+    .with_position(ObjectPosition::CENTER)
+    .with_view_box(ViewBox::FULL);
+let placement = compute_placement(0.0, 0.0, 100.0, 100.0, 200.0, 100.0, framing)
+    .expect("valid positive dimensions");
+assert_eq!((placement.src_x, placement.src_w), (50.0, 100.0));
+
+let (width, height) = compute_scaled_dimensions(4000, 2000, 512);
+assert_eq!((width, height), (512, 256));
+
+let sampling = resolve_sampling_mode(ImageSampling::Auto, false, true);
+assert_eq!(sampling, ResolvedSampling::Trilinear);
+```
+
+```swift file=../examples/swift/Sources/MediaFitSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Loading the Module Library
+
+Non-Rust hosts execute the Rust implementation through the standalone `media-fit` module library dynamically linked against `libnv_runtime` (or `nativeview_media_fit.wasm` in browsers and Node.js):
+
+- **Swift**: call `MediaFitModule.load(path:)` (or link `NvMediaFit.xcframework` and use `MediaFitModule.linked()`), then construct `MediaFitClient(transport: router)`.
+- **Kotlin / Android**: call `MediaFitModule.load()`, then construct `MediaFitClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `MediaFitModule.load(path)` and use `MediaFitClient.transport(router)` or `MediaFitClient.resolve(module.library)`.
+- **C++20**: link `nv::media_fit_lib` and `nv::runtime_shared` (auto-registers on library load), then construct `nv::hybrid::MediaFitClient(router)`.
+- **TypeScript / Web**: call `await loadMediaFitWasm(wasmBytes, router)` and use `loaded.client` or `MediaFitClient.fromTransport(router)`.

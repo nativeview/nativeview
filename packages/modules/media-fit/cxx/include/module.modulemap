@@ -1,0 +1,5 @@
+module MediaFitHybridAbi [system] {
+  header "nv/media_fit/MediaFitHybridAbi.generated.h"
+  header "nv/media_fit/MediaFitHybridWire.generated.h"
+  export *
+}

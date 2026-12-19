@@ -20,3 +20,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "nativeview-media-fit-android"
+
+includeBuild("../../../core/host-java")

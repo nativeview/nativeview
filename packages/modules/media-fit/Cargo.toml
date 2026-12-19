@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -17,11 +17,20 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build media-fit`).
+cdylib = []
 serde = ["dep:serde"]
 
 [dependencies]
+nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-store = { workspace = true }
 serde = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -36,6 +45,8 @@ harness = false
 workspace = true
 
 [package.metadata.nativeview]
-swift_target = "NativeViewMediaFit"
+spec = "src/spec.rs"
+swift_target = "NativeViewMediaFitDirect"
+swift_tables_target = "NativeViewMediaFit"
 java_package = "io.github.nativeview.mediafit"
 shared_value_sets = ["ImageFit", "ImageSampling"]

@@ -7022,6 +7022,11 @@ name = "nativeview-media-fit"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-workspace-hack",

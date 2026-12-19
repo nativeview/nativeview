@@ -17,5 +17,8 @@ environment:
   sdk: ^3.6.0
 resolution: workspace
 
+dependencies:
+  nativeview_host: ^0.1.0
+
 dev_dependencies:
   test: ^1.25.0

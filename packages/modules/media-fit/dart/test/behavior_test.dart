@@ -14,7 +14,14 @@ void main() {
   });
 
   test('placement replays the Rust-blessed framing fixture', () {
-    final lines = File('../tests/golden/framing.txt').readAsLinesSync();
+    var fixture = File('../tests/golden/framing.txt');
+    if (!fixture.existsSync()) {
+      final root = Platform.environment['NV_REPO_ROOT'];
+      if (root != null && root.isNotEmpty) {
+        fixture = File('$root/packages/modules/media-fit/tests/golden/framing.txt');
+      }
+    }
+    final lines = fixture.readAsLinesSync();
     var cases = 0;
     for (final line in lines.where((l) => l.isNotEmpty && !l.startsWith('#'))) {
       final halves = line.split('|');

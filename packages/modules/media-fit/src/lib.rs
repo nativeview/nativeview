@@ -53,15 +53,29 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
+pub mod direct;
 pub mod framing;
 pub mod place;
+pub mod runtime_service;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 
 use nativeview_store::WordEnum;
 
+pub use direct::DirectMediaFitEngine;
 pub use framing::{Framing, ObjectPosition, ViewBox};
 pub use place::{
     compute_matrix_sampling_flags, compute_placement, compute_placement_scaled,
     compute_scaled_dimensions, resolve_sampling_mode, ImagePlacement, ResolvedSampling, MIN_VISIBLE,
+};
+pub use runtime_service::{
+    media_fit_runtime_service, register_media_fit_direct_service,
+    unregister_media_fit_direct_service, wire_to_direct_media_fit_service,
+    MediaFitRuntimeServiceHandle, MediaFitRuntimeServiceOps,
 };
 
 /// Aspect-preserving media fit mode shared across `nv.image`, video, and camera surfaces.
@@ -181,9 +195,13 @@ impl ImageSampling {
 }
 
 #[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/index.mdx")]
     pub struct IndexMdx;
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStartedMdx;
 }
 
 #[cfg(test)]
