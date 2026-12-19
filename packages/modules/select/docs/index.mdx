@@ -11,6 +11,10 @@ stage: module-select
 
 Use `nativeview-select` when users pick a single value from a list of labeled options using the host platform's native dropdown control. For other input controls, see sibling modules: `nativeview-checkbox` (boolean check), `nativeview-toggle` (on/off switch), `nativeview-segmented-control` (inline mutually exclusive tabs), `nativeview-slider` (continuous range), and `nativeview-date-picker` (calendar dates). In `view!` apps, `nativeview-ui` wraps this table as `NativeSelect`.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-select` is a UI component crate: foreign-language apps consume it by embedding a NativeView surface (with the standard host pack or `select` host leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`) or Rust-only engine crates, it exposes no standalone RPC client. See [Getting Started](/modules/select/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Paste this into `fn main()` to create a `Select` node with options, read its option list, and decode a `SelectEvent::Change` event:

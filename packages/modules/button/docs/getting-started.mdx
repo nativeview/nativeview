@@ -138,3 +138,85 @@ fn main() {
     assert_eq!(ButtonRole::Reset.keyword(), "reset");
 }
 ```
+
+## Using from Other Languages
+
+`nativeview-button` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface that renders `nv.button` / `nv.pressable` (via the standard host packs or the individual module leaves) or export a custom `#[nv_hybrid_view]` component containing buttons with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+
+<LangTabs>
+
+```rust title="Rust (view! component)"
+use nativeview_ui::{ButtonRole, ButtonSize, ButtonVariant, NativeButton, Pressable};
+use nativeview_view::view;
+
+pub fn ActionBar() -> impl nativeview_view::View {
+    view! {
+        div {
+            NativeButton(label: "Save", variant: ButtonVariant::Primary, size: ButtonSize::Md, role: ButtonRole::Submit)
+            Pressable(role: ButtonRole::Button) { span { "Cancel" } }
+        }
+    }
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewButtonSwiftUI to register only this module:
+// let registry = NvSwiftUIComponentRegistry()
+// registry.registerOverlays([NvButtonOverlayComponent(), NvPressableOverlayComponent()])
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register only the button leaves from nativeview-button-compose / nativeview-button-android:
+// NvComposeComponentRegistry()
+//     .register(io.github.nativeview.modules.button.compose.NvButtonComposeComponent())
+//     .register(io.github.nativeview.modules.button.compose.NvPressableComposeComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_button_flutter/nativeview_button_flutter.dart
+// provides NvButtonTablePainter(), const NvButtonFlutterOverlay(), const NvPressableFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/button/gtk/component.hpp>      // nv::button_gtk::make_button_components()
+// #include <nv/button/qt/component.hpp>    // nv::button_qt::make_button_components()
+// #include <nv/button/windows/component.hpp> // nv::button_windows::make_button_components()
+
+void register_button(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::button_gtk::make_button_components());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-button` has no standalone TS package; buttons render natively inside
+// surfaces built with `nv build --target web-pkg` (@nativeview/web) or `--target rn-pkg`
+// (@nativeview/rn), or generated via `cargo nv codegen export src/spec.rs --target web,rn`.
+// Register `nativeview_button_web::register` in the Rust web entry point when using custom WebBackend setup.
+export {};
+```
+
+</LangTabs>
+
+- **Swift / Apple**: `NativeViewStandardSwift` registers `NvButtonOverlayComponent` and `NvPressableOverlayComponent` automatically; `NativeViewButtonApple` also ships shared value/metrics types (`NvButtonModel`, `NvPressableModel`) and the AppKit/UIKit plugin (`nv::button::apple::make_button_view_component`).
+- **Kotlin / Android**: `NvStandardAndroidComponents.composeRegistry()` and `androidRegistry()` register both `Button` and `Pressable`.
+- **Dart / Flutter**: `standardFlutterTablePainters()` and `standardFlutterOverlays()` include `NvButtonTablePainter`, `NvButtonFlutterOverlay`, and `NvPressableFlutterOverlay`.
+- **C++20**: Link `nv::button_gtk`, `nv::button_qt`, or `nv::button_windows` and pass `make_button_components()` to `host.register_component(...)`.
+- **TypeScript (Web / RN)**: No standalone client package; buttons are rendered directly by the embedded Web (`<button>`) or React Native Fabric surface.

@@ -19,6 +19,10 @@ stage: module-button
 - For high-level `view!` components (`NativeButton`, `Button`, `IconButton`, `Pressable`) with reactive props and callbacks, use `nativeview-ui` (which builds directly on `nativeview-button`).
 - For stateful selection controls, use `nativeview-toggle` or `nativeview-checkbox`; for tactile press feedback, pair with `nativeview-haptics`.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-button` is a UI component crate: foreign-language apps (Swift, Kotlin, Dart/Flutter, C++, TypeScript/Web/RN) consume it by embedding a NativeView surface or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export` and registering its host leaf (directly or through the standard packs). Unlike callable service modules (which generate a `<Name>Client` Direct-FFI SDK) or Rust-only engine crates, UI component crates ship no standalone RPC client. See [Getting Started](/modules/button/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Add `nativeview-button` to `Cargo.toml` and write a `Button` and `Pressable` node into a `NodeStore`:

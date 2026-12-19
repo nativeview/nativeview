@@ -291,3 +291,84 @@ When `wraps` is `false`, `step_stepper_value` returns `None` if the value is alr
 - **Step size ignored**: Any `step <= 0.0` or non-finite `step` falls back to `1.0` via `normalize_stepper_step`.
 - **`StepperMeasureHook` returns `None`**: The hook defers whenever the `Stepper` node has visible children (children with `Display::None` are ignored). Remove visual children for a standalone native stepper, or size the composite container via its children.
 - **No `Change` / `Commit` events received on Web**: Ensure `nativeview_stepper_web::register` is called on your `WebTableRegistry` and that the node registers `.listen(StepperEvent::Change)` / `.listen(StepperEvent::Commit)`.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-stepper` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.stepper` (via the standard host packs or individual leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! component)"
+use nativeview_ui::prelude::*;
+
+pub fn RetryStepper(retries: LocalSignal<f64>) -> impl View {
+    view! {
+        NativeStepper(
+            value: retries,
+            min: 0.0,
+            max: 10.0,
+            step: 1.0,
+            label: "Retries",
+            on_change: move |v| retries.set(v),
+            on_commit: move |v| retries.set(v),
+        )
+    }
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewStepperSwiftUI and call registry.register(NvStepperOverlayComponent()).
+// NativeViewStepperApple also exports NvAppleStepperRepresentable and NvStepperDisplayView.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-stepper-compose / nativeview-stepper-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.stepper.NvStepperAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_stepper_flutter/nativeview_stepper_flutter.dart
+// provides NvStepperTablePainter() and const NvStepperFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/stepper/gtk/component.hpp>      // nv::stepper_gtk::make_stepper_component()
+// #include <nv/stepper/qt/component.hpp>    // nv::stepper_qt::make_stepper_component()
+// #include <nv/stepper/windows/component.hpp> // nv::stepper_windows::make_stepper_component()
+
+void register_stepper(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::stepper_gtk::make_stepper_component());
+}
+```
+
+```typescript title="TypeScript (Web/RN surface + @nativeview/stepper table helpers)"
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
+// For custom TS hosts inspecting `nv.stepper` rows directly, use `@nativeview/stepper`
+// (`packages/modules/stepper/ts`), which exports generated table/policy constants,
+// step math (`stepper.ts`), and style helpers (`style.ts`).
+export * from '@nativeview/stepper';
+```
+
+</LangTabs>

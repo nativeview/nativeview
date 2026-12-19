@@ -11,6 +11,10 @@ stage: module-context-menu
 
 Attach `nv.context_menu` to any live host view node to bind secondary-click and touch long-press context menus without altering the target node's layout or children. In `view!` apps, `nativeview_primitives::context_menu` (re-exported under `nativeview_ui::primitives::context_menu`) composes this table with `PresentationPolicy` so the same menu tree can present as an OS-native popup or as a custom styled overlay.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-context-menu` is a UI component crate: foreign-language apps consume it by embedding a NativeView surface (registering its host overlay/plugin) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`) or Rust-only engine crates, it exposes no standalone RPC client. See [Getting Started](/modules/context-menu/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Paste this into `fn main()` to attach a `ContextMenuSpec` with actions, a submenu, a separator, and a destructive item, read back the flat resource, and decode a `ContextMenuEvent::Action`:

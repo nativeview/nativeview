@@ -322,3 +322,79 @@ fn main() {
 - **Native widget disappears when adding a child node**: Any visible child switches the node from standalone mode to composite deferral. Hidden children with `Display::None` are ignored and preserve standalone native rendering.
 - **Web checkbox snaps back immediately after clicking**: `ToggleWebSystem` enforces controlled state on `wasm32` via a post-dispatch microtask on `click` and synchronous `change` snapback. Make sure your press/change handler updates `Toggle::checked` in the `NodeStore`.
 - **Screen reader announces a different label than `Toggle::label`**: Explicit `Accessibility::label` takes precedence over `Toggle::label` across all hosts. Update `Accessibility::label` or leave it empty to fall back to `Toggle::label`.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-toggle` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.toggle` with the standard host pack (or individual host leaf), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! component)"
+use nativeview_ui::prelude::*;
+
+pub fn AutoSyncRow(enabled: LocalSignal<bool>) -> impl View {
+    view! {
+        NativeSwitch(
+            checked: enabled,
+            label: "Auto-sync",
+            on_change: move |next| enabled.set(next),
+        )
+    }
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewToggleSwiftUI and call registry.register(NvToggleOverlayComponent()).
+// NativeViewToggleApple also exports NvToggleDisplayView and NvToggleWidgetView (WidgetKit).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-toggle-compose / nativeview-toggle-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.toggle.NvToggleAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart
+// provides NvToggleTablePainter() and const NvToggleFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/toggle/gtk/component.hpp>      // nv::toggle_gtk::make_toggle_component()
+// #include <nv/toggle/qt/component.hpp>    // nv::toggle_qt::make_toggle_component()
+// #include <nv/toggle/windows/component.hpp> // nv::toggle_windows::make_toggle_component()
+
+void register_toggle(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::toggle_gtk::make_toggle_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-toggle` has no standalone TS package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a typed wrapper with `cargo nv codegen export --target web,rn`.
+// Web renders `<input type="checkbox" role="switch">` via `nativeview-toggle-web`.
+export {};
+```
+
+</LangTabs>
