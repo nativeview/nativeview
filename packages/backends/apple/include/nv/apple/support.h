@@ -121,11 +121,16 @@ struct NodeStyle {
   float border_radius{0.0f};
   uint8_t corner_curve{NV_CORNER_CURVE_CIRCULAR};
   uint32_t clip_path_res{0u};
-  std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
+  std::span<const uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`), borrowed from active scene
+  NSData *_Nullable clip_path_owner{nil};    // only set on legacy `NvAppleResourceProvider` fallback
   uint32_t box_shadows_res{0u};
   std::vector<nv::host::BoxShadow> box_shadows;
   uint32_t border_shape_res{0u};
-  std::vector<uint8_t> border_shape_bytes;
+  std::span<const uint8_t> border_shape_bytes;  // borrowed from active scene
+  NSData *_Nullable border_shape_owner{nil};    // only set on legacy `NvAppleResourceProvider` fallback
+  uint32_t scene_epoch{0u};
+  bool clip_path_dirty{true};
+  bool border_shape_dirty{true};
   uint32_t filter_res{0u};
   uint32_t backdrop_filter_res{0u};
   nv::host::FilterStages filter;           // `Visual::filter` lowered stages

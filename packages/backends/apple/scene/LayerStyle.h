@@ -22,6 +22,9 @@
   __weak CALayer *paintOwner;
 #endif
   CALayer *paintHostLayer;  // gradient on a rectangle, paint group on a border shape
+  uint32_t sceneEpoch;
+  uint32_t clipPathRes;
+  uint32_t borderShapeRes;
   std::vector<uint8_t> clipPathBytes;
   std::vector<uint8_t> borderShapeBytes;
   std::vector<nv::host::BoxShadow> boxShadows;

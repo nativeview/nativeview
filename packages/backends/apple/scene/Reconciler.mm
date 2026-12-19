@@ -158,6 +158,10 @@ using host::SceneTables;
 - (NSUInteger)registeredPluginCount { return _adapter.plugins.registered_count(); }
 - (NSUInteger)materializedPluginCount { return _adapter.plugins.materialized_count(); }
 
+- (void)setResourceSpanProvider:(nv::apple::ResourceSpanProvider)provider {
+  _adapter.span_resources = provider;
+}
+
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;
   const ScopedDisableActions disableActions;

@@ -160,7 +160,9 @@ void apply_clip_path_mask(CALayer *layer, std::span<const uint8_t> clip, CGSize 
   }
   NvLayerMaskState *state = nv_mask_state(layer, active);
   if (state == nil) return;
-  state->clipPathBytes.assign(clip.begin(), clip.end());
+  if (!std::ranges::equal(state->clipPathBytes, clip)) {
+    state->clipPathBytes.assign(clip.begin(), clip.end());
+  }
   state->clipBox = box;
   nv_reconcile_layer_mask(layer, state);
 }
@@ -174,7 +176,9 @@ void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool c
   }
   NvLayerMaskState *state = nv_mask_state(layer, active);
   if (state == nil) return;
-  state->borderShapeBytes.assign(bytes.begin(), bytes.end());
+  if (!std::ranges::equal(state->borderShapeBytes, bytes)) {
+    state->borderShapeBytes.assign(bytes.begin(), bytes.end());
+  }
   state->borderShapeClips = active && clips_children;
   state->borderShapeInset = std::isfinite(border_width) ? std::max(0.0f, border_width) : 0.0f;
   state->borderShapeBox = box;

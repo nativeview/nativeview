@@ -1,6 +1,6 @@
 #pragma once
 
-#import <nv/apple/support.h>
+#import <nv/apple/table_plugin.h>
 
 #include <nv/host/scene_nodes.hpp>
 
@@ -35,9 +35,14 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
                           const nv::host::SceneTables &tables,
                           uint32_t index) noexcept;
 
-/// Resolves `clip_path`, `border_shape`, `box_shadows`, `background_fill` (`Solid` / `WideSolid`),
-/// and `font_variations` / `font_features` core resources onto `v.style` (rebuilding
-/// `v.attributed_text` when `para`'s runs carry font settings).
+/// Zero-copy overload resolving core style resources directly from borrowed scene spans
+/// (zero `NSData` allocations and zero `std::vector` copies for `box_shape`).
+void resolve_node_style_resources(NodeView &v,
+                                  ResourceSpanProvider resources,
+                                  const NvTextParagraphView *_Nullable para = nullptr);
+
+/// Legacy `NSData *` block fallback for tests that construct `NvAppleSceneReconciler` without a
+/// `ResourceSpanProvider`.
 void resolve_node_style_resources(NodeView &v,
                                   NSData *_Nullable (^_Nullable resources)(uint32_t resourceId, uint64_t kind),
                                   const NvTextParagraphView *_Nullable para = nullptr);

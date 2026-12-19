@@ -119,6 +119,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Number of registered vs materialized component plugins (diagnostics & tests).
 @property (nonatomic, readonly) NSUInteger registeredPluginCount;
 @property (nonatomic, readonly) NSUInteger materializedPluginCount;
+/// Installs a zero-copy resource span provider borrowing directly from the active scene guard.
+- (void)setResourceSpanProvider:(nv::apple::ResourceSpanProvider)provider;
 /// Reconciles the published scene held by `guard`.
 - (void)syncFromScene:(const nv::host::SceneReader &)scene;
 /// Updates scroll-container viewport culling for `nodeId` at `offset` against the current scene.

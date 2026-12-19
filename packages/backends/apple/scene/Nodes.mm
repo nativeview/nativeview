@@ -239,45 +239,38 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
   return static_cast<uint16_t>(static_cast<uint16_t>(kind) | (selectable ? 0x400u : 0u));
 }
 
-void resolve_node_style_resources(NodeView &v,
-                                  NSData *_Nullable (^_Nullable resources)(uint32_t resourceId, uint64_t kind),
-                                  const NvTextParagraphView *_Nullable para) {
-  if (resources == nil) return;
+namespace {
+
+template <class FetchBoxShapeFn, class FetchSpanFn>
+void resolve_node_style_resources_impl(NodeView &v,
+                                       FetchBoxShapeFn &&fetch_box_shape,
+                                       FetchSpanFn &&fetch_span,
+                                       const NvTextParagraphView *_Nullable para) {
   // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
-  const auto read_box_shape = [&](uint32_t res_id, std::vector<uint8_t> &out) {
-    if (res_id == 0u) return;
-    NSData *data = resources(res_id, nv::host::kBoxShapeKind.value);
-    if (data == nil) return;
-    const auto *ptr = static_cast<const uint8_t *>(data.bytes);
-    if (nv::host::box_shape_active(ptr, data.length)) out.assign(ptr, ptr + data.length);  // skip `BoxShape::None`
-  };
-  read_box_shape(v.style.clip_path_res, v.style.clip_path_bytes);
-  read_box_shape(v.style.border_shape_res, v.style.border_shape_bytes);
+  fetch_box_shape(v.style.clip_path_res, v.style.clip_path_bytes, v.style.clip_path_owner);
+  fetch_box_shape(v.style.border_shape_res, v.style.border_shape_bytes, v.style.border_shape_owner);
   if (v.style.box_shadows_res != 0u) {
-    NSData *data = resources(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
-    if (data != nil && data.length > 0u) {
-      if (auto decoded = nv::host::decode_box_shadows(
-              std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+    const auto bytes = fetch_span(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
+    if (!bytes.empty()) {
+      if (auto decoded = nv::host::decode_box_shadows(bytes)) {
         v.style.box_shadows = std::move(*decoded);
       }
     }
   }
   const auto read_filter = [&](uint32_t res_id, nv::host::FilterStages &out) {
     if (res_id == 0u) return;
-    NSData *data = resources(res_id, nv::host::kFilterListKind.value);
-    if (data == nil) return;
-    if (auto stages = nv::host::decode_filter_stages(
-            std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+    const auto bytes = fetch_span(res_id, nv::host::kFilterListKind.value);
+    if (bytes.empty()) return;
+    if (auto stages = nv::host::decode_filter_stages(bytes)) {
       out = *stages;
     }
   };
   read_filter(v.style.filter_res, v.style.filter);
   read_filter(v.style.backdrop_filter_res, v.style.backdrop_filter);
   if (v.style.background_fill_res != 0u) {
-    NSData *data = resources(v.style.background_fill_res, nv::host::kBackgroundFillKind.value);
-    if (data != nil && data.length > 0u) {
-      if (auto fill = nv::host::decode_background_fill(
-              std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+    const auto bytes = fetch_span(v.style.background_fill_res, nv::host::kBackgroundFillKind.value);
+    if (!bytes.empty()) {
+      if (auto fill = nv::host::decode_background_fill(bytes)) {
         if (fill->kind == nv::host::BackgroundFill::Kind::WideSolid) {
           v.style.background_wide_color = fill->wide_solid;
         } else if (fill->kind == nv::host::BackgroundFill::Kind::Solid) {
@@ -288,22 +281,68 @@ void resolve_node_style_resources(NodeView &v,
       }
     }
   }
-  const auto bytes_of = [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
-    NSData *data = res_id != 0u ? resources(res_id, kind) : nil;
-    if (data == nil || data.length == 0u) return {};
-    return std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
-  };
-  if (auto decoded = nv::host::decode_font_settings(bytes_of(v.style.font_variations_res, nv::host::kFontVariationsKind.value))) {
-    v.style.font_variations = std::move(*decoded);
+  if (v.style.font_variations_res != 0u) {
+    if (auto decoded = nv::host::decode_font_settings(
+            fetch_span(v.style.font_variations_res, nv::host::kFontVariationsKind.value))) {
+      v.style.font_variations = std::move(*decoded);
+    }
   }
-  if (auto decoded = nv::host::decode_font_settings(bytes_of(v.style.font_features_res, nv::host::kFontFeaturesKind.value), true)) {
-    v.style.font_features = std::move(*decoded);
+  if (v.style.font_features_res != 0u) {
+    if (auto decoded = nv::host::decode_font_settings(
+            fetch_span(v.style.font_features_res, nv::host::kFontFeaturesKind.value), true)) {
+      v.style.font_features = std::move(*decoded);
+    }
   }
   if (para != nullptr && para->runs != nullptr && para->run_count > 0u) {
     const auto resolved = nv::host::resolve_paragraph_font_settings(
-        *para, [&](uint32_t res_id, nv::host::Key64 kind) { return bytes_of(res_id, kind.value); });
+        *para, [&](uint32_t res_id, nv::host::Key64 kind) { return fetch_span(res_id, kind.value); });
     if (!resolved.settings.empty()) v.attributed_text = attributed_string_for_paragraph(resolved.view);
   }
+}
+
+}  // namespace
+
+void resolve_node_style_resources(NodeView &v,
+                                  ResourceSpanProvider resources,
+                                  const NvTextParagraphView *_Nullable para) {
+  if (!resources) return;
+  resolve_node_style_resources_impl(
+      v,
+      [&](uint32_t res_id, std::span<const uint8_t> &out, NSData *__strong _Nullable &owner) {
+        owner = nil;
+        if (res_id == 0u) return;
+        const auto bytes = resources(res_id, nv::host::kBoxShapeKind.value);
+        if (nv::host::box_shape_active(bytes)) out = bytes;  // skip `BoxShape::None`, 0 copies
+      },
+      [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
+        return res_id != 0u ? resources(res_id, kind) : std::span<const uint8_t>{};
+      },
+      para);
+}
+
+void resolve_node_style_resources(NodeView &v,
+                                  NSData *_Nullable (^_Nullable resources)(uint32_t resourceId, uint64_t kind),
+                                  const NvTextParagraphView *_Nullable para) {
+  if (resources == nil) return;
+  resolve_node_style_resources_impl(
+      v,
+      [&](uint32_t res_id, std::span<const uint8_t> &out, NSData *__strong _Nullable &owner) {
+        owner = nil;
+        if (res_id == 0u) return;
+        NSData *data = resources(res_id, nv::host::kBoxShapeKind.value);
+        if (data == nil || data.length == 0u) return;
+        const std::span<const uint8_t> bytes(static_cast<const uint8_t *>(data.bytes), data.length);
+        if (nv::host::box_shape_active(bytes)) {
+          owner = data;
+          out = bytes;
+        }
+      },
+      [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
+        NSData *data = res_id != 0u ? resources(res_id, kind) : nil;
+        if (data == nil || data.length == 0u) return {};
+        return std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
+      },
+      para);
 }
 
 namespace {

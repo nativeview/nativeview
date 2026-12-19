@@ -52,6 +52,18 @@ namespace nv::apple {
 enum class PluginKind : uint8_t { NativeView = 0u, Paint = 1u };
 enum class PaintPhase : uint8_t { BeforeBorders = 0u, Foreground = 1u };
 
+/// Zero-copy borrowed resource lookup valid only while the runtime scene guard is held.
+struct ResourceSpanProvider {
+  std::span<const uint8_t> (*_Nullable lookup)(void *_Nullable ctx, uint32_t resource_id, uint64_t expected_kind) =
+      nullptr;
+  void *_Nullable ctx = nullptr;
+
+  [[nodiscard]] explicit operator bool() const noexcept { return lookup != nullptr; }
+  [[nodiscard]] std::span<const uint8_t> operator()(uint32_t resource_id, uint64_t expected_kind) const noexcept {
+    return lookup != nullptr ? lookup(ctx, resource_id, expected_kind) : std::span<const uint8_t>{};
+  }
+};
+
 /// Stack-lived context passed to `NativeViewComponent` `create_view` / `update_view` callbacks.
 struct TablePluginContext {
   const nv::host::SceneReader *_Nonnull scene{nullptr};
@@ -61,6 +73,7 @@ struct TablePluginContext {
   NvAppleResourceProvider _Nullable resources{nil};
   uint32_t node_id{0u}, node_index{0u};
   const nv::host::SceneTables *_Nullable tables{nullptr};
+  ResourceSpanProvider span_resources{};
 };
 
 /// Common base for opt-in Apple component plugins (`PaintComponent` and `NativeViewComponent`).

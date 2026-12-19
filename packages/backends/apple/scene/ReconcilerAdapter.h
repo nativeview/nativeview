@@ -82,10 +82,12 @@ struct NvAppleAdapter {
   __weak NvAppleComponentHost *host;
   __weak NvAppleSceneReconciler *reconciler;
   NvAppleResourceProvider resources;
+  nv::apple::ResourceSpanProvider span_resources{};
   NvAppleInvalidateNode invalidate_node;
   nv::host::RetainedTree<NvAppleAdapter> *tree = nullptr;
   const SceneReader *scene = nullptr;
   const SceneTables *tables = nullptr;
+  std::span<const uint32_t> dirty_resources;
   nv::apple::TablePluginRegistry plugins;
   uint32_t last_paint_epoch = 0u;
   bool has_paint_epoch = false;
@@ -116,7 +118,16 @@ struct NvAppleAdapter {
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
   void resolve_style_resources(NodeView &v, const NvTextParagraphView *para = nullptr) const {
-    nv::apple::resolve_node_style_resources(v, resources, para);
+    if (scene != nullptr) {
+      v.style.scene_epoch = scene->scene_epoch();
+      const auto is_dirty = [this](uint32_t rid) noexcept {
+        return rid != 0u && std::ranges::find(dirty_resources, rid) != dirty_resources.end();
+      };
+      v.style.clip_path_dirty = is_dirty(v.style.clip_path_res);
+      v.style.border_shape_dirty = is_dirty(v.style.border_shape_res);
+    }
+    if (span_resources) nv::apple::resolve_node_style_resources(v, span_resources, para);
+    else nv::apple::resolve_node_style_resources(v, resources, para);
   }
   void note_parent_children_changed(uint32_t pid) {
     if (pid == 0u || tree == nullptr) return;
@@ -146,34 +157,22 @@ struct NvAppleAdapter {
   void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();
     scene = &s;
+    dirty_resources = s.dirty_resources();
     current_sync_full = !incremental;
     resync_subtag_needed = false;
-    chrome_synced_nodes.clear();
-    batch_extra_dirty.clear();
-    extra_paint_dirty.clear();
-    prepared_paint_nodes.clear();
-    cull_relink_parents.clear();
-    if (++sync_epoch == 0u) {
-      view_updated_stamp.assign(view_updated_stamp.size(), 0u);
-      sync_epoch = 1u;
-    }
+    chrome_synced_nodes.clear(); batch_extra_dirty.clear(); extra_paint_dirty.clear();
+    prepared_paint_nodes.clear(); cull_relink_parents.clear();
+    if (++sync_epoch == 0u) { view_updated_stamp.assign(view_updated_stamp.size(), 0u); sync_epoch = 1u; }
     if (view_updated_stamp.size() < s.node_capacity()) view_updated_stamp.resize(s.node_capacity(), 0u);
     if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
-      plugins.clear_paint_state();
-      last_paint_epoch = s.scene_epoch();
-      has_paint_epoch = true;
+      plugins.clear_paint_state(); last_paint_epoch = s.scene_epoch(); has_paint_epoch = true;
     }
     plugins.bind(s);
     if (tables != nullptr && tree != nullptr) {
       cull.prepare(
           s, *tables, plugins, focused_node_id,
-          [this, &s](uint32_t sid, uint32_t) {
-            return apple::resolved_scroll_target_offset(s, sid, tree->find(sid));
-          },
-          [this](uint32_t nid) {
-            const AppleView *h = tree->find(nid);
-            return h != nullptr && !h->culled && h->view != nil;
-          });
+          [this, &s](uint32_t sid, uint32_t) { return apple::resolved_scroll_target_offset(s, sid, tree->find(sid)); },
+          [this](uint32_t nid) { const AppleView *h = tree->find(nid); return h != nullptr && !h->culled && h->view != nil; });
     }
   }
 
@@ -209,6 +208,7 @@ struct NvAppleAdapter {
       });
     }
     scene = nullptr;
+    dirty_resources = {};
   }
 
   // MARK: M2 SlotTagAdapter / BatchMountAdapter / BatchChromeAdapter / TablePrepareAdapter / TableSyncAdapter
@@ -257,7 +257,7 @@ struct NvAppleAdapter {
     for (MountItem<AppleView> &m : mounts) {
       apple::NodeChrome chrome = apple::read_node_chrome(s, t, m.index, wants_view);
       resolve_style_resources(chrome.view);
-      const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index, &t};
+      const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index, &t, span_resources};
       NvPlatformView *view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
       ids[(__bridge const void *)view] = m.id;
       *m.handle = AppleView{
@@ -332,7 +332,7 @@ struct NvAppleAdapter {
       apply_plugin_chrome(h, chrome.view);
       apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
       if (!from_mount && want_view) {
-        h.native_plugin->update_view(h.view, TablePluginContext{&s, nullptr, &chrome.view, host, resources, h.node_id, index, &t});
+        h.native_plugin->update_view(h.view, TablePluginContext{&s, nullptr, &chrome.view, host, resources, h.node_id, index, &t, span_resources});
         if (index < view_updated_stamp.size()) view_updated_stamp[index] = sync_epoch;
       }
     } else {
@@ -392,7 +392,7 @@ struct NvAppleAdapter {
       if (it.handle == nullptr || !it.handle->batch_mounted || it.handle->native_plugin.get() != nv) continue;
       if (it.index < view_updated_stamp.size() && view_updated_stamp[it.index] == sync_epoch) continue;
       const auto chrome = wants_view ? std::optional<apple::NodeChrome>(apple::read_node_chrome(s, t, it.index, true)) : std::nullopt;
-      nv->update_view(it.handle->view, TablePluginContext{&s, nullptr, chrome ? &chrome->view : nullptr, host, resources, it.id, it.index, &t});
+      nv->update_view(it.handle->view, TablePluginContext{&s, nullptr, chrome ? &chrome->view : nullptr, host, resources, it.id, it.index, &t, span_resources});
     }
   }
 
@@ -413,7 +413,7 @@ struct NvAppleAdapter {
       if (const RegisteredComponent *mod = plugins.match_view_bitset(row->table_set)) {
         auto nv = std::static_pointer_cast<NativeViewComponent>(mod->plugin);
         const NodeView v = nv::apple::node_view(n);
-        const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
+        const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables, span_resources};
         NvPlatformView *view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
         ids[(__bridge const void *)view] = n.id;
         const uint8_t subtag = nv->subtag(n.index);
@@ -489,7 +489,7 @@ struct NvAppleAdapter {
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
       apply_z_and_place(h, v.style.z_index, n);
-      const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
+      const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables, span_resources};
       h.native_plugin->update_view(h.view, ctx);
       note_parent_children_changed(n.parent);
       return;

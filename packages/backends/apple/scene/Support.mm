@@ -390,7 +390,10 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   }
   const bool boxChanged = !init || !CGSizeEqualToSize(cached->box, box);
   const bool hasShape = !style.border_shape_bytes.empty();
-  const bool shapeChanged = !init || cached->borderShapeBytes != style.border_shape_bytes;
+  const bool shapeResUnchanged = init && style.scene_epoch != 0u && cached->sceneEpoch == style.scene_epoch &&
+                                 cached->borderShapeRes == style.border_shape_res && !style.border_shape_dirty;
+  const bool shapeChanged = !shapeResUnchanged &&
+                            (!init || !std::ranges::equal(cached->borderShapeBytes, style.border_shape_bytes));
   const bool radiusChanged = boxChanged || shapeChanged || cached->borderRadius != style.border_radius;
   const bool shadowsChanged = !init || cached->boxShadows != style.box_shadows;
   const bool gradientChanged = !init || cached->backgroundGradient != style.background_gradient;
@@ -401,7 +404,10 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
 
-  const bool clipPathChanged = !init || cached->clipPathBytes != style.clip_path_bytes;
+  const bool clipResUnchanged = init && style.scene_epoch != 0u && cached->sceneEpoch == style.scene_epoch &&
+                                cached->clipPathRes == style.clip_path_res && !style.clip_path_dirty;
+  const bool clipPathChanged = !clipResUnchanged &&
+                               (!init || !std::ranges::equal(cached->clipPathBytes, style.clip_path_bytes));
   if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path_bytes, box);
   // Without a clip path the shaped background can sit outside the padding-box mask.
   const bool hasClipPath = !style.clip_path_bytes.empty();  // `Nodes.mm` keeps only active shapes
@@ -430,7 +436,10 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     }
     if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
-  if (clipPathChanged) cached->clipPathBytes = style.clip_path_bytes;
+  if (clipPathChanged) cached->clipPathBytes.assign(style.clip_path_bytes.begin(), style.clip_path_bytes.end());
+  cached->sceneEpoch = style.scene_epoch;
+  cached->clipPathRes = style.clip_path_res;
+  cached->borderShapeRes = style.border_shape_res;
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
   if (gradientChanged) cached->backgroundGradient = style.background_gradient;
@@ -438,7 +447,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->borderRgba = style.border_rgba;
   cached->clipsChildren = style.clips_children;
   cached->paintAsSibling = paintAsSibling;
-  if (shapeChanged) cached->borderShapeBytes = style.border_shape_bytes;
+  if (shapeChanged) cached->borderShapeBytes.assign(style.border_shape_bytes.begin(), style.border_shape_bytes.end());
   if (shadowsChanged) cached->boxShadows = style.box_shadows;
 
   const bool curveChanged = !init || cached->cornerCurve != style.corner_curve;

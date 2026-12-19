@@ -3,9 +3,34 @@
 // rounded root radius, transparent borders, and pairing error tests for `nv_macos_shell_test`.
 #include <nv/macos_shell/testing/harness.hpp>
 #include "image_scene_support.hpp"
+#import <nv/apple/scene_nodes.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
 #import <nv/text_input/apple/mac_input_field.h>
+#include <nv/host/clock.hpp>
+#include <atomic>
+#include <cstdio>
+#include <pthread.h>
+
+namespace {
+using NvMallocLogger = void(uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
+extern "C" NvMallocLogger *malloc_logger;
+NvMallocLogger *g_prev_malloc_logger = nullptr;
+pthread_t g_alloc_thread{};
+std::atomic<int64_t> g_alloc_count{0};
+void nv_basic_scene_count_alloc(uint32_t type, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t r, uint32_t f) {
+  if ((type & 2u) != 0u && pthread_equal(pthread_self(), g_alloc_thread)) g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+  if (g_prev_malloc_logger != nullptr) g_prev_malloc_logger(type, a1, a2, a3, r, f + 1u);
+}
+struct ScopedAllocCounter {
+  ScopedAllocCounter() {
+    g_alloc_thread = pthread_self(); g_alloc_count.store(0, std::memory_order_relaxed);
+    g_prev_malloc_logger = malloc_logger; malloc_logger = nv_basic_scene_count_alloc;
+  }
+  ~ScopedAllocCounter() { malloc_logger = g_prev_malloc_logger; }
+  [[nodiscard]] int64_t count() const noexcept { return g_alloc_count.load(std::memory_order_relaxed); }
+};
+}  // namespace
 
 void run_basic_scene_tests(RCTNvMacComponentView *view) {
   // 7. Core tables: secure text input, image with a11y, scroll document sizing.
@@ -476,6 +501,106 @@ void run_basic_scene_tests(RCTNvMacComponentView *view) {
     style.border_rgba = 0u;
     nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
     CHECK(near(layer.borderWidth, 0.0));
+  }
+
+  // 7g. Finding #13: zero-copy `ResourceSpanProvider` in `resolve_node_style_resources` + unchanged `box_shape` guard.
+  {
+    auto append_u32 = [](std::vector<uint8_t> &dst, uint32_t v) {
+      dst.insert(dst.end(), {uint8_t(v & 0xFFu), uint8_t((v >> 8u) & 0xFFu), uint8_t((v >> 16u) & 0xFFu), uint8_t((v >> 24u) & 0xFFu)});
+    };
+    auto append_f32 = [&](std::vector<uint8_t> &dst, float f) { uint32_t b = 0u; std::memcpy(&b, &f, 4u); append_u32(dst, b); };
+    std::vector<uint8_t> shape_a, filter_buf, fill_buf;
+    append_u32(shape_a, 2u); append_u32(shape_a, 4u);
+    const float pts[4][2] = {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+    for (const auto &pt : pts) {
+      append_f32(shape_a, pt[0]); append_f32(shape_a, 0.f); append_f32(shape_a, pt[1]);
+      append_f32(shape_a, 0.f);   append_f32(shape_a, 8.f); append_f32(shape_a, 0.f);
+    }
+    std::vector<uint8_t> shape_b = shape_a; shape_b[24] ^= 1u;
+    append_u32(filter_buf, 0u); append_u32(filter_buf, 1u); append_u32(filter_buf, NV_FILTER_HEADER_WORDS);
+    append_u32(filter_buf, 0u); append_u32(filter_buf, NV_FILTER_STAGE_BLUR); append_f32(filter_buf, 4.0f);
+    for (int k = 1; k < 20; ++k) append_f32(filter_buf, 0.0f);
+    append_u32(filter_buf, 0u);
+    append_u32(fill_buf, 0u); append_u32(fill_buf, 0xFF224466u);
+
+    struct FixtureRes { std::span<const uint8_t> shape, filter, fill; } res_ctx{shape_a, filter_buf, fill_buf};
+    const nv::apple::ResourceSpanProvider span_provider{
+        [](void *ctx, uint32_t id, uint64_t kind) -> std::span<const uint8_t> {
+          const auto *r = static_cast<const FixtureRes *>(ctx);
+          if ((id == 10u || id == 11u) && kind == nv::host::kBoxShapeKind.value) return r->shape;
+          if (id == 12u && kind == nv::host::kFilterListKind.value) return r->filter;
+          if (id == 13u && kind == nv::host::kBackgroundFillKind.value) return r->fill;
+          return {};
+        },
+        &res_ctx};
+    NvAppleResourceProvider nsdata_provider = ^NSData *(uint32_t id, uint64_t kind) {
+      const auto sp = span_provider(id, kind);
+      return sp.empty() ? nil : [NSData dataWithBytes:sp.data() length:sp.size()];
+    };
+
+    auto make_styled = []() {
+      nv::apple::NodeView n;
+      n.style.clip_path_res = 10u; n.style.border_shape_res = 11u;
+      n.style.filter_res = 12u;    n.style.background_fill_res = 13u;
+      return n;
+    };
+    nv::apple::NodeView v = make_styled();
+    nv::apple::resolve_node_style_resources(v, span_provider);
+    CHECK(v.style.clip_path_bytes.data() == shape_a.data() && v.style.border_shape_bytes.data() == shape_a.data());
+    CHECK(v.style.filter.count == 1u && v.style.background_rgba == 0xFF224466u && v.style.clip_path_owner == nil);
+
+    int64_t after_allocs = 0, before_allocs = 0;
+    const uint64_t t_after0 = nv::host::steady_now_ns();
+    {
+      ScopedAllocCounter c;
+      for (int i = 0; i < 4000; ++i) {
+        nv::apple::NodeView tmp = make_styled();
+        nv::apple::resolve_node_style_resources(tmp, span_provider);
+        CHECK(tmp.style.background_rgba == 0xFF224466u);
+      }
+      after_allocs = c.count();
+    }
+    const double after_ns = static_cast<double>(nv::host::steady_now_ns() - t_after0) / 4000.0;
+    CHECK(after_allocs == 0);
+
+    const uint64_t t_before0 = nv::host::steady_now_ns();
+    {
+      ScopedAllocCounter c;
+      for (int i = 0; i < 4000; ++i) {
+        @autoreleasepool {
+          nv::apple::NodeView tmp = make_styled();
+          nv::apple::resolve_node_style_resources(tmp, nsdata_provider);
+          std::vector<uint8_t> lc(tmp.style.clip_path_bytes.begin(), tmp.style.clip_path_bytes.end());
+          std::vector<uint8_t> ls(tmp.style.border_shape_bytes.begin(), tmp.style.border_shape_bytes.end());
+          CHECK(lc.size() == shape_a.size() && ls.size() == shape_a.size());
+        }
+      }
+      before_allocs = c.count();
+    }
+    const double before_ns = static_cast<double>(nv::host::steady_now_ns() - t_before0) / 4000.0;
+    const size_t copied_before = shape_a.size() * 4u + filter_buf.size() + fill_buf.size();
+    std::fprintf(stderr,
+                 "[S6-BENCH] #13 Apple resolve_node_style_resources: before=%lld/4000 allocs (%.1f ns/op, %zu B/op) -> "
+                 "after=%lld/4000 allocs (%.1f ns/op, 0 B/op)\n",
+                 static_cast<long long>(before_allocs), before_ns, copied_before,
+                 static_cast<long long>(after_allocs), after_ns);
+
+    CALayer *shaped = [CALayer layer];
+    v.style.scene_epoch = 1u; v.style.clip_path_dirty = true; v.style.border_shape_dirty = true; v.style.opacity = 1.0f;
+    nv::apple::apply_common_layer_style(shaped, v.style, CGSizeMake(120, 60));
+    v.style.clip_path_dirty = false; v.style.border_shape_dirty = false;
+    int64_t unchanged_allocs = 0;
+    { ScopedAllocCounter c; nv::apple::apply_common_layer_style(shaped, v.style, CGSizeMake(120, 60)); unchanged_allocs = c.count(); }
+    CHECK(unchanged_allocs == 0);
+    v.style.opacity = 0.5f;
+    nv::apple::apply_common_layer_style(shaped, v.style, CGSizeMake(120, 60));
+    CHECK(near(shaped.opacity, 0.5));
+    res_ctx.shape = shape_b;
+    nv::apple::NodeView v2 = make_styled();
+    v2.style.scene_epoch = 1u; v2.style.clip_path_dirty = true; v2.style.border_shape_dirty = true;
+    nv::apple::resolve_node_style_resources(v2, span_provider);
+    CHECK(v2.style.border_shape_bytes.data() == shape_b.data());
+    nv::apple::apply_common_layer_style(shaped, v2.style, CGSizeMake(120, 60));
   }
 
   // 8. Pairing errors surface the runtime's diagnostics.

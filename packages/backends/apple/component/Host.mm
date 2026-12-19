@@ -15,6 +15,14 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   return table;
 }
 
+static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t resource_id, uint64_t expected_kind) {
+  NvAppleComponentHost *host = (__bridge NvAppleComponentHost *)ctx;
+  if (host == nil || host->_activeScene == nullptr) return {};
+  const auto res = host->_activeScene->resource(resource_id);
+  if (!res || res->kind.value != expected_kind || res->bytes.empty()) return {};
+  return res->bytes;
+}
+
 @implementation NvAppleHostWakeBox
 - (void)onDisplayLink:(id)sender {
   (void)sender;
@@ -52,6 +60,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
                                                            return [weakSelf resourceBytesForId:resourceId expectedKind:expectedKind];
                                                          }];
     _reconciler.componentHost = self;
+    [_reconciler setResourceSpanProvider:nv::apple::ResourceSpanProvider{
+        &nv_host_active_resource_span, (__bridge void *)self}];
     {
       nv::apple::NativePopoverCallbacks cb;
       cb.resolve_anchor = [weakSelf](uint32_t anchorNodeId) -> NvPlatformView * {
@@ -148,6 +158,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [self _removeTopLayerInput];
   if (_pairRequested) [self disconnectPaired];
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
+  [_reconciler setResourceSpanProvider:{}];
   [self _clearPluginLeafMeasurers];
   [self clearNativeNodeViews];
   // Clearing both callbacks drains in-flight workers referencing `_wakeCtx`; only when BOTH clear
