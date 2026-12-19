@@ -215,3 +215,82 @@ fn presenter_scrubs_single_and_stacked_sheets_and_decays_cleanly() {
     assert_eq!(presenter.evaluate(false), PresenterTransform::IDLE);
 }
 
+#[test]
+fn drag_release_spring_velocity_moves_in_release_direction_and_settles_at_target() {
+    // 1. Upward release from Half detent with non-zero velocity continues upward first and
+    //    settles at the snapped detent (never using velocity as the spring target).
+    let mut st = SheetState::new(
+        SheetEdge::Bottom,
+        &[SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+        1,
+        800.0,
+    )
+    .with_open_immediate(true);
+
+    st.begin_drag(true);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, 20.0, 0.0); // extent = 380px
+    assert!((st.extent_px() - 380.0).abs() < 1e-2);
+    // Release with a gentle downward velocity (vy = +250 px/s -> extent_vel = -250 px/s):
+    // projected extent = 380 - 250 * 0.14 = 345px -> still nearest Half (400px), so the
+    // spring target is 400px while initial velocity is downward (-250 px/s).
+    let outcome = st.end_drag_2d(LayoutDirection::Ltr, 0.0, 250.0, true);
+    assert!(matches!(outcome, SheetSnapOutcome::Snapped { detent: SheetDetent::Half, .. }));
+    let _ = st.step(1.0 / 120.0);
+    assert!(
+        st.extent_px() < 380.0,
+        "initial step must follow downward release velocity before rebounding, got {}",
+        st.extent_px()
+    );
+    for _ in 0..180 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert!(
+        (st.extent_px() - 400.0).abs() < 0.5,
+        "extent must settle at Half detent (400px), got {}",
+        st.extent_px()
+    );
+
+    // 2. Animated open_at(index, true) springs progress 0 -> 1 and reaches Open lifecycle.
+    let mut opening = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Half], 0, 800.0);
+    opening.open_at(0, true);
+    assert_eq!(opening.lifecycle(), SheetLifecycleState::Opening);
+    let _ = opening.step(1.0 / 60.0);
+    assert!(
+        opening.progress() > 0.01,
+        "animated open must advance progress toward 1.0, got {}",
+        opening.progress()
+    );
+    for _ in 0..180 {
+        if !opening.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(opening.lifecycle(), SheetLifecycleState::Open);
+    assert!((opening.progress() - 1.0).abs() < 1e-3);
+
+    // 3. Animated close with downward release velocity closes faster than zero-velocity close.
+    let mut fast_close = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Half], 0, 800.0)
+        .with_open_immediate(true);
+    let mut zero_close = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Half], 0, 800.0)
+        .with_open_immediate(true);
+    fast_close.close(true, 1200.0);
+    zero_close.close(true, 0.0);
+    let _ = fast_close.step(1.0 / 60.0);
+    let _ = zero_close.step(1.0 / 60.0);
+    assert!(
+        fast_close.progress() < zero_close.progress(),
+        "fast downward flick close ({}) must progress faster than zero-velocity close ({})",
+        fast_close.progress(),
+        zero_close.progress()
+    );
+    for _ in 0..180 {
+        if !fast_close.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(fast_close.lifecycle(), SheetLifecycleState::Closed);
+    assert_eq!(fast_close.progress(), 0.0);
+}
+

@@ -341,11 +341,11 @@ impl SheetState {
         if animate {
             let ext = self.extent_px.max(MIN_SHEET_EXTENT_PX);
             let prog_vel = (extent_vel_px_s / ext).clamp(-15.0, 15.0);
-            self.progress_spring = SpringState::with_velocity(self.progress, 1.0, prog_vel);
+            self.progress_spring = SpringState::with_velocity(self.progress, prog_vel, 1.0);
             self.extent_spring =
-                SpringState::with_velocity(self.extent_px, target_px, extent_vel_px_s);
+                SpringState::with_velocity(self.extent_px, extent_vel_px_s, target_px);
             self.overscroll_spring =
-                SpringState::with_velocity(self.slide_offset_px, 0.0, -extent_vel_px_s);
+                SpringState::with_velocity(self.slide_offset_px, -extent_vel_px_s, 0.0);
             self.lifecycle = if self.progress < 1.0 - EPS {
                 SheetLifecycleState::Opening
             } else {

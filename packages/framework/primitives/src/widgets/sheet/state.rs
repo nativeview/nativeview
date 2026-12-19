@@ -534,7 +534,7 @@ impl SheetState {
         self.extent_spring = SpringState::settled(target_px);
         if animate {
             let start = self.progress.clamp(0.0, 1.0);
-            self.progress_spring = SpringState::with_velocity(start, 1.0, self.progress_spring.velocity);
+            self.progress_spring = SpringState::with_velocity(start, self.progress_spring.velocity, 1.0);
             self.lifecycle = SheetLifecycleState::Opening;
         } else {
             self.progress = 1.0;
@@ -558,7 +558,7 @@ impl SheetState {
             } else {
                 0.0
             };
-            self.progress_spring = SpringState::with_velocity(self.progress, 0.0, vel_progress);
+            self.progress_spring = SpringState::with_velocity(self.progress, vel_progress, 0.0);
             self.lifecycle = SheetLifecycleState::Closing;
         } else {
             self.progress = 0.0;
