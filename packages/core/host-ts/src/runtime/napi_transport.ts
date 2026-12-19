@@ -220,7 +220,7 @@ function resolveBuiltin<T>(id: string): T | null {
 function toFsPath(candidate: string | URL): string {
   if (typeof candidate === 'string') return candidate;
   const urlMod = resolveBuiltin<NodeUrlBuiltin>('node:url');
-  if (urlMod?.fileURLToPath) return urlMod.fileURLToPath(candidate);
+  if (urlMod?.fileURLToPath) return urlMod.fileURLToPath(candidate.href);
   return candidate.pathname;
 }
 
