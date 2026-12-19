@@ -608,6 +608,56 @@ Every platform renders the same color math: the engine computes each color funct
 | Qt Widgets | yes (on the CPU) | not rendered |
 | Windows (Direct2D) | yes | yes (the content painted below, clipped to the node's shape) |
 
+## 3D Transforms & Perspective
+
+`TypedStyle`, state/responsive patches (`StylePatchExt`), and Tailwind v4 utilities (`tw!` / `class:`) support 3D rotations, Z translation, perspective depth, `transform-style: preserve-3d`, and `backface-visibility: hidden`.
+
+| Utility (`tw!` / `class:`) | `TypedStyle` builder | Notes |
+| :--- | :--- | :--- |
+| `rotate-x-45` `-rotate-x-12` `rotate-x-[30deg]` | `.rotate_x(45.0)` | Rotation around X axis in degrees |
+| `rotate-y-180` `-rotate-y-45` `rotate-y-[60deg]` | `.rotate_y(180.0)` | Rotation around Y axis in degrees |
+| `rotate-z-45` `rotate-45` | `.rotate(45.0)` | Rotation around Z axis in degrees |
+| `translate-z-8` `-translate-z-4` `translate-z-[32px]` | `.translate_z(32.0)` | Depth offset along Z axis in logical pixels |
+| `perspective-dramatic` (`100px`), `perspective-near` (`300px`), `perspective-normal` (`500px`), `perspective-midrange` (`800px`), `perspective-distant` (`1200px`), `perspective-none`, `perspective-[900px]` | `.perspective(900.0)` | Perspective distance in logical pixels |
+| `perspective-origin-center`, `perspective-origin-top-left`, `perspective-origin-[25%_75%]` | `.perspective_origin(0.25, 0.75)` | Normalized vanishing point (`0.0..=1.0`) for stage perspective |
+| `transform-3d` / `transform-flat` | `.preserve_3d()` / `.flat_3d()` | Preserves child 3D space vs flattens children onto the parent plane |
+| `backface-hidden` / `backface-visible` | `.backface_hidden()` / `.backface_visible()` | Hides and skips hit-testing on faces turned away from the viewer |
+
+### Stage perspective vs self perspective
+
+Setting `.perspective(d)` on a wrapper node with no transform ops acts as a perspective stage for its children (CSS `perspective: <d>px; perspective-origin: ...`). Setting `.perspective(d)` together with `.rotate_x(...)` / `.rotate_y(...)` / `.translate_z(...)` on the same node applies self perspective (CSS `transform: perspective(<d>px) ...`).
+
+```rust title="Interactive 3D card flip with backface hit-test culling"
+use nativeview::prelude::*;
+
+#[component]
+pub fn FlipCard(flipped: LocalSignal<bool>) -> impl View {
+    view! {
+        Node(style: TypedStyle::new().width_px(260.0).height_px(164.0).perspective(900.0)) {
+            Node(
+                style: move || TypedStyle::new()
+                    .width_px(260.0)
+                    .height_px(164.0)
+                    .preserve_3d()
+                    .rotate_y(if flipped.get() { 180.0 } else { 0.0 }),
+            ) {
+                Node(class: "absolute inset-0 backface-hidden") {
+                    Text("Front")
+                }
+                Node(class: "absolute inset-0 rotate-y-180 backface-hidden") {
+                    Text("Back")
+                }
+            }
+        }
+    }
+}
+```
+
+### Hit-testing, animation, and reduced motion
+
+- **Projective hit-testing & backface culling**: `LaidOutScene::hit_test` and native host hit-testers unproject pointer coordinates through the exact 3x3 projective homography and skip nodes whose backface faces the viewer with `backface-visibility: hidden`, so a hidden front face never intercepts clicks meant for the visible back face.
+- **Motion interpolation**: `nativeview-motion` interpolates `rotate_x`, `rotate_y`, `translate_z`, and `perspective` across springs, transitions, keyframes, and `MotionValue` bindings (`motion_rotate_x`, `motion_rotate_y`, `motion_translate_z`, `motion_perspective`). Under `prefers-reduced-motion`, transitions snap or can switch to an opacity cross-fade.
+
 ## Custom Shapes
 
 `rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).

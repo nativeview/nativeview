@@ -22,7 +22,7 @@ use nativeview_view::{
 
 use crate::i18n_copy::copy;
 use crate::sections::animation_card::AnimationCard;
-use crate::sections::effects::{CornerShapeCard, FiltersCard, GlassCard};
+use crate::sections::effects::{CornerShapeCard, FiltersCard, GlassCard, Transform3DCard};
 use crate::sections::hero_zoom_card::HeroZoomCard;
 use crate::sections::camera::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
@@ -145,6 +145,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
 
             // Liquid Glass material primitive, ChromeMaterial, and merging pills
             GlassCard(handle: handle)
+
+            // 3D transforms: perspective card flip, backface culling, and tilt preview
+            Transform3DCard(handle: handle)
 
             // Hero shared-element & native iOS 18+ / Android / Web View Transitions zoom gallery
             HeroZoomCard(handle: handle)
