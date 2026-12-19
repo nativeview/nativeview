@@ -182,7 +182,6 @@ final class SurfaceBuffers {
     ByteBuffer resource(long handle, boolean inFrame, int id) {
         kind[0] = 0L;
         if (!inFrame || handle == 0L) return null;
-        final ByteBuffer b = NativeRuntime.resource(handle, id, kind);
-        return b == null ? null : b.duplicate();
+        return NativeRuntime.resource(handle, id, kind);
     }
 }

@@ -40,21 +40,66 @@ public final class EventRingWriter {
     private static final long TABLE_CUSTOM = NvAbi.TABLE_CUSTOM.value();
 
     private final ByteBuffer buf;
+    private final int eventsOffset;
+    private final boolean directSlabs;
     private final int surfaceId;
     private int count;
-    private byte[] arena;
+    private ByteBuffer arenaBuf;
     private int arenaLen;
     private boolean dirty;
 
     /** Writes an {@code NV0V} v2 frame into {@code buf} (direct for zero-copy dispatch) from offset 0. */
     public EventRingWriter(ByteBuffer buf, int surfaceId) {
-        if (buf == null || buf.capacity() < HEADER_SIZE) {
-            throw new IllegalArgumentException("buffer capacity must be >= " + HEADER_SIZE);
+        this(buf, HEADER_SIZE, false, surfaceId);
+    }
+
+    /**
+     * Creates a split-slab writer storing 64-byte {@code NvEvent} records directly in {@code buf}
+     * starting at {@code eventsByteOffset} (64-byte aligned for zero-copy JNI dispatch) and arena
+     * bytes in an off-heap direct {@link ByteBuffer} with zero heap staging or arena flush copy.
+     */
+    public static EventRingWriter forDirectSlabs(ByteBuffer buf, int eventsByteOffset, int surfaceId) {
+        if (buf == null || !buf.isDirect() || eventsByteOffset < 0 || eventsByteOffset > buf.capacity()) {
+            throw new IllegalArgumentException("direct slab buffer invalid: offset " + eventsByteOffset);
+        }
+        return new EventRingWriter(buf, eventsByteOffset, true, surfaceId);
+    }
+
+    private EventRingWriter(ByteBuffer buf, int eventsOffset, boolean directSlabs, int surfaceId) {
+        if (buf == null || buf.capacity() < eventsOffset) {
+            throw new IllegalArgumentException("buffer capacity must be >= " + eventsOffset);
         }
         this.buf = buf.order(ByteOrder.LITTLE_ENDIAN);
+        this.eventsOffset = eventsOffset;
+        this.directSlabs = directSlabs;
         this.surfaceId = surfaceId;
-        this.arena = new byte[256];
+        this.arenaBuf = allocArena(256, buf.isDirect());
         reset();
+    }
+
+    private static ByteBuffer allocArena(int capacity, boolean direct) {
+        return (direct ? ByteBuffer.allocateDirect(capacity) : ByteBuffer.allocate(capacity))
+                .order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /** {@code true} when backed by split direct slabs (zero-copy aligned dispatch). */
+    public boolean isDirectSlabs() {
+        return directSlabs;
+    }
+
+    /** Backing buffer holding {@link #count()} contiguous 64-byte {@code NvEvent}s at {@link #eventsByteOffset()}. */
+    public ByteBuffer eventsBuffer() {
+        return buf;
+    }
+
+    /** Byte offset of event 0 inside {@link #eventsBuffer()}. */
+    public int eventsByteOffset() {
+        return eventsOffset;
+    }
+
+    /** Backing buffer holding {@link #arenaLength()} arena bytes starting at offset 0. */
+    public ByteBuffer arenaBuffer() {
+        return arenaBuf;
     }
 
     /** Encodes pointer button index {@code 0..7} into {@code NvEvent::flags} bits {@code 8..10}. */
@@ -64,27 +109,54 @@ public final class EventRingWriter {
 
     /** Copies all pending events and arena bytes into {@code bigger}, returning a writer over it. */
     public EventRingWriter copyTo(ByteBuffer bigger) {
-        final int total = length();
-        if (bigger == null || bigger.capacity() < total) {
-            throw new IllegalArgumentException("target buffer capacity too small for " + total + " bytes");
+        return copyTo(bigger, directSlabs ? 0 : HEADER_SIZE, directSlabs);
+    }
+
+    /** Copies all pending events and arena bytes into {@code bigger} at {@code targetEventsOffset}. */
+    public EventRingWriter copyTo(ByteBuffer bigger, int targetEventsOffset, boolean targetDirectSlabs) {
+        final int eventBytes = count * EVENT_SIZE;
+        final int needed = targetDirectSlabs
+                ? targetEventsOffset + eventBytes
+                : targetEventsOffset + eventBytes + arenaLen;
+        if (bigger == null || bigger.capacity() < needed) {
+            throw new IllegalArgumentException("target buffer capacity too small for " + needed + " bytes");
         }
-        final EventRingWriter next = new EventRingWriter(bigger, surfaceId);
+        final EventRingWriter next = targetDirectSlabs
+                ? forDirectSlabs(bigger, targetEventsOffset, surfaceId)
+                : new EventRingWriter(bigger, surfaceId);
         if (count > 0) {
-            final int eventBytes = count * EVENT_SIZE;
             final ByteBuffer src = buf.duplicate();
-            ((Buffer) src).position(HEADER_SIZE);
-            ((Buffer) src).limit(HEADER_SIZE + eventBytes);
-            ((Buffer) next.buf).position(HEADER_SIZE);
+            ((Buffer) src).position(eventsOffset);
+            ((Buffer) src).limit(eventsOffset + eventBytes);
+            ((Buffer) next.buf).position(next.eventsOffset);
             next.buf.put(src);
         }
         if (arenaLen > 0) {
             next.ensureArena(arenaLen);
-            System.arraycopy(arena, 0, next.arena, 0, arenaLen);
+            copyArenaBytes(arenaBuf, next.arenaBuf, arenaLen);
         }
         next.count = count;
         next.arenaLen = arenaLen;
         next.dirty = true;
         return next;
+    }
+
+    private static void copyArenaBytes(ByteBuffer src, ByteBuffer dst, int len) {
+        if (src.hasArray() && dst.hasArray()) {
+            System.arraycopy(src.array(), src.arrayOffset(), dst.array(), dst.arrayOffset(), len);
+            return;
+        }
+        final int sPos = ((Buffer) src).position(), sLim = ((Buffer) src).limit();
+        final int dPos = ((Buffer) dst).position(), dLim = ((Buffer) dst).limit();
+        ((Buffer) src).limit(len);
+        ((Buffer) src).position(0);
+        ((Buffer) dst).limit(len);
+        ((Buffer) dst).position(0);
+        dst.put(src);
+        ((Buffer) src).limit(sLim);
+        ((Buffer) src).position(sPos);
+        ((Buffer) dst).limit(dLim);
+        ((Buffer) dst).position(dPos);
     }
 
     /** Rolls back to an earlier {@code (count(), arenaLength())} snapshot (drops later events). */
@@ -98,14 +170,14 @@ public final class EventRingWriter {
         return this;
     }
 
-    /** Empties the batch (leaves a valid 14-byte empty {@code NV0V} v2 header). */
+    /** Empties the batch (leaves a valid 14-byte empty {@code NV0V} v2 header in wire mode). */
     public EventRingWriter reset() {
         count = 0;
         arenaLen = 0;
         dirty = false;
         ((Buffer) buf).clear();  // `Buffer` receivers: Java 9 covariant overrides break old Android
-        writeHeader();
-        ((Buffer) buf).position(HEADER_SIZE);
+        if (!directSlabs) writeHeader();
+        ((Buffer) buf).position(eventsOffset);
         return this;
     }
 
@@ -123,7 +195,7 @@ public final class EventRingWriter {
 
     /** Encoded {@code NV0V} v2 frame byte length (the {@code length} to pass to {@link NativeRuntime#dispatchEvents}). */
     public int length() {
-        return HEADER_SIZE + count * EVENT_SIZE + arenaLen;
+        return eventsOffset + count * EVENT_SIZE + arenaLen;
     }
 
     /**
@@ -132,11 +204,22 @@ public final class EventRingWriter {
      */
     public ByteBuffer buffer() {
         if (dirty) {
-            writeHeader();
-            final int arenaAt = HEADER_SIZE + count * EVENT_SIZE;
+            if (!directSlabs) writeHeader();
+            final int arenaAt = eventsOffset + count * EVENT_SIZE;
             ((Buffer) buf).clear();
             ((Buffer) buf).position(arenaAt);
-            if (arenaLen > 0) buf.put(arena, 0, arenaLen);
+            if (arenaLen > 0) {
+                if (arenaBuf.hasArray()) {
+                    buf.put(arenaBuf.array(), arenaBuf.arrayOffset(), arenaLen);
+                } else {
+                    final int prevLim = ((Buffer) arenaBuf).limit();
+                    ((Buffer) arenaBuf).limit(arenaLen);
+                    ((Buffer) arenaBuf).position(0);
+                    buf.put(arenaBuf);
+                    ((Buffer) arenaBuf).limit(prevLim);
+                    ((Buffer) arenaBuf).position(0);
+                }
+            }
             dirty = false;
         }
         return buf;
@@ -244,9 +327,9 @@ public final class EventRingWriter {
         for (int i = 0; i < 7; i++) {
             final float v = ext[i];
             final float fit = Float.isFinite(v) ? Math.min(EXT_MAX[i], Math.max(EXT_MIN[i], v)) : 0f;
-            WireCodec.putU32(arena, off + 4 * i, Float.floatToRawIntBits(fit));
+            arenaBuf.putInt(off + 4 * i, Float.floatToRawIntBits(fit));
         }
-        WireCodec.putU32(arena, off + 28, 0); // coalesced_count
+        arenaBuf.putInt(off + 28, 0); // coalesced_count
         arenaLen = off + len;
         return writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, base | NvAbi.EVENT_FLAG_POINTER_EXT,
                 p0, p1, pointerId, p3, 0, 0, off, len);
@@ -392,7 +475,7 @@ public final class EventRingWriter {
     }
 
     private void requireRoom(long addedArena) {
-        final long need = HEADER_SIZE + (long) (count + 1) * EVENT_SIZE + arenaLen + addedArena;
+        final long need = eventsOffset + (long) (count + 1) * EVENT_SIZE + arenaLen + addedArena;
         if (addedArena < 0 || need > buf.capacity()) throw new BufferOverflowException();
     }
 
@@ -411,7 +494,7 @@ public final class EventRingWriter {
     }
 
     private int beginEvent(long tableKey, int eventId, int nodeId, long timestampUs, int flags, int bytesOff, int bytesLen) {
-        final int base = HEADER_SIZE + count * EVENT_SIZE;
+        final int base = eventsOffset + count * EVENT_SIZE;
         buf.putLong(base + NvAbi.EVENT_OFFSET_TIMESTAMP, timestampUs);
         buf.putLong(base + NvAbi.EVENT_OFFSET_TABLE, tableKey);
         buf.putInt(base + NvAbi.EVENT_OFFSET_SURFACE, (surfaceId & SceneReader.INDEX_MASK) == 0 ? 0 : surfaceId);
@@ -441,20 +524,13 @@ public final class EventRingWriter {
         buf.putLong(at, 0L);
         buf.putLong(at + 8, 0L);
         if (keyLen == 0) return;
-        if (keyLen == key.length()) {
-            for (int i = 0; i < keyLen; i++) buf.put(at + i, (byte) key.charAt(i));
-            return;
-        }
-        // Multi-byte UTF-8 inline key (<= 16 bytes): encode into tail of arena scratch (above arenaLen) without growing arenaLen.
-        ensureArena(arenaLen + keyLen);
-        Utf8.encode(key, arena, arenaLen);
-        for (int i = 0; i < keyLen; i++) buf.put(at + i, arena[arenaLen + i]);
+        Utf8.encode(key, buf, at);
     }
 
     private int appendUtf8(String s, int len) {
         final int off = arenaLen;
         ensureArena(off + len);
-        Utf8.encode(s, arena, off);
+        Utf8.encode(s, arenaBuf, off);
         arenaLen = off + len;
         return off;
     }
@@ -462,15 +538,27 @@ public final class EventRingWriter {
     private int appendBytes(byte[] data, int len) {
         final int off = arenaLen;
         ensureArena(off + len);
-        System.arraycopy(data, 0, arena, off, len);
+        if (arenaBuf.hasArray()) {
+            System.arraycopy(data, 0, arenaBuf.array(), arenaBuf.arrayOffset() + off, len);
+        } else {
+            final int prevPos = ((Buffer) arenaBuf).position();
+            final int prevLim = ((Buffer) arenaBuf).limit();
+            ((Buffer) arenaBuf).limit(off + len);
+            ((Buffer) arenaBuf).position(off);
+            arenaBuf.put(data, 0, len);
+            ((Buffer) arenaBuf).limit(prevLim);
+            ((Buffer) arenaBuf).position(prevPos);
+        }
         arenaLen = off + len;
         return off;
     }
 
     private void ensureArena(int needed) {
-        if (arena.length >= needed) return;
-        int cap = arena.length;
+        if (arenaBuf.capacity() >= needed) return;
+        int cap = arenaBuf.capacity();
         while (cap < needed) cap = Math.max(needed, cap * 2);
-        arena = java.util.Arrays.copyOf(arena, cap);
+        final ByteBuffer grown = allocArena(cap, arenaBuf.isDirect());
+        if (arenaLen > 0) copyArenaBytes(arenaBuf, grown, arenaLen);
+        arenaBuf = grown;
     }
 }

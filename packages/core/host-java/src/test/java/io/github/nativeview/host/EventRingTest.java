@@ -18,6 +18,7 @@ final class EventRingTest {
         readerRejects(c);
         steadyState(c);
         tableEventRoundTrip(c);
+        directSlabsAndViews(c);
         scrollSnapRoundTrip(c);
         androidKeys(c);
     }
@@ -325,6 +326,65 @@ final class EventRingTest {
         c.throwsA(BinCodecException.class,
                 () -> w.tableEventText(table, 5, node(44), 1236L, 0, 0, 0, 0, 0, 0, 0, "\ud800"),
                 "tableEventText rejects lone surrogate");
+    }
+
+    static void directSlabsAndViews(Check c) {
+        final ByteBuffer evBuf = ByteBuffer.allocateDirect(2048);
+        final EventRingWriter w = EventRingWriter.forDirectSlabs(evBuf, 64, EventRingVectors.SURFACE);
+        c.that(w.isDirectSlabs() && w.eventsByteOffset() == 64 && w.arenaBuffer().isDirect(), "forDirectSlabs metadata");
+        golden(w);
+        c.eq(w.count(), 17, "directSlabs golden count");
+        final EventRingReader r = new EventRingReader().attachSlabs(
+                w.eventsBuffer(), w.eventsByteOffset(), w.count(), w.arenaBuffer(), 0, w.arenaLength());
+        c.eq(r.count(), 17, "attachSlabs count");
+        c.eq(r.text(3), "h\u00e9\ud83d\ude80", "attachSlabs text");
+        c.eq(r.customName(6), "submit", "attachSlabs customName");
+        c.that(java.util.Arrays.equals(r.customData(6), new byte[] {9, 8, 7}), "attachSlabs customData");
+        c.eq(r.key(7), "\u00e9", "attachSlabs inline key");
+        c.eq(r.code(7), "KeyE", "attachSlabs inline code");
+        c.eq(r.key(8), "MediaTrackPrevious", "attachSlabs split key");
+        c.eq(r.code(8), "MediaTrackPrevious", "attachSlabs split code");
+        // Zero-copy ByteBuffer views (`bytesView` / `customDataView`) + raw offset/len accessors.
+        final ByteBuffer cdv = r.customDataView(6);
+        c.that(cdv.isReadOnly() && cdv.order() == ByteOrder.LITTLE_ENDIAN && cdv.remaining() == 3
+                && cdv.get(0) == 9 && cdv.get(1) == 8 && cdv.get(2) == 7, "customDataView zero-copy slice");
+        c.eq(r.customDataLen(6), 3, "customDataLen");
+        c.eq(r.arenaBuffer().get(r.customDataOffset(6)), 9, "customDataOffset direct read");
+        final ByteBuffer bv = r.bytesView(11);
+        c.that(bv.isReadOnly() && bv.remaining() == 2 && bv.get(0) == 1 && bv.get(1) == 2, "bytesView zero-copy slice");
+        c.eq(r.customDataView(12).remaining(), 0, "empty customDataView");
+        c.eq(r.bytesView(0).remaining(), 0, "empty bytesView");
+        // Direct-buffer position stays untouched after utf8/bytes reads.
+        final int evPosBefore = ((java.nio.Buffer) w.eventsBuffer()).position();
+        final int arPosBefore = ((java.nio.Buffer) w.arenaBuffer()).position();
+        c.eq(r.text(4), "\u3042", "direct utf8 read");
+        c.eq(((java.nio.Buffer) w.eventsBuffer()).position(), evPosBefore, "eventsBuffer position preserved");
+        c.eq(((java.nio.Buffer) w.arenaBuffer()).position(), arPosBefore, "arenaBuffer position preserved");
+        // copyTo preserves split-slab mode.
+        final EventRingWriter grown = w.copyTo(ByteBuffer.allocateDirect(4096), 64, true);
+        final EventRingReader gr = new EventRingReader().attachSlabs(
+                grown.eventsBuffer(), grown.eventsByteOffset(), grown.count(), grown.arenaBuffer(), 0, grown.arenaLength());
+        c.eq(gr.count(), 17, "directSlabs copyTo count");
+        c.eq(gr.text(3), "h\u00e9\ud83d\ude80", "directSlabs copyTo text");
+        // Steady-state 0-byte allocation guard for split-slab write + attach + raw arena read.
+        if (Alloc.supported()) {
+            final byte[] payload = new byte[] {1, 2, 3, 4};
+            final int[] sink = new int[1];
+            final Runnable loop = () -> {
+                for (int i = 0; i < 100; i++) {
+                    w.reset()
+                            .press(1, i, 1f, 2f)
+                            .tableEventText(EventRingVectors.TABLE, 0, 1, i, 0, 0, 0, 0, 0, 0, 0, "\u00e9t\u00e9 ok")
+                            .keyDown(1, i, "\u00e9", "KeyE", 0, 69)
+                            .custom(1, i, "submit", payload);
+                    r.attachSlabs(w.eventsBuffer(), w.eventsByteOffset(), w.count(), w.arenaBuffer(), 0, w.arenaLength());
+                    final int off = r.customDataOffset(3);
+                    sink[0] += r.arenaBuffer().get(off) + r.customDataLen(3);
+                }
+            };
+            for (int warm = 0; warm < 50; warm++) loop.run();
+            c.eq(Alloc.bytes(loop), 0L, "steady-state direct-slab write + attachSlabs + arena read allocates 0 bytes");
+        }
     }
 
     static void scrollSnapRoundTrip(Check c) {

@@ -503,6 +503,23 @@ final class RuntimeSceneTest {
         for (int w = 0; w < 256; w++) body.run(); // Warm past HotSpot C2 compilation before measuring steady-state allocs.
         final long bytes = Alloc.bytes(body);
         c.eq(bytes, 0, "steady-state packed attach + O(1) reads + overlay policy + detach allocate nothing");
+
+        // Verify SceneReader.text() preserves direct ByteBuffer position and allocates no duplicate view across detach/attach.
+        final int textPosBefore = ((java.nio.Buffer) slabs[S_TEXT]).position();
+        s.attach(h, slabs);
+        final String decoded = s.text(0, 3);
+        c.eq(decoded, "h\u00e9", "direct text read");
+        c.eq(((java.nio.Buffer) slabs[S_TEXT]).position(), textPosBefore, "text slab position preserved");
+        s.detach();
+        final Runnable emptyTextLoop = () -> {
+            for (int frame = 0; frame < 64; frame++) {
+                s.attach(h, slabs);
+                sink[0] += s.text(0, 0).length();
+                s.detach();
+            }
+        };
+        for (int w = 0; w < 64; w++) emptyTextLoop.run();
+        c.eq(Alloc.bytes(emptyTextLoop), 0, "steady-state attach + empty text + detach allocates 0 bytes");
     }
 }
 

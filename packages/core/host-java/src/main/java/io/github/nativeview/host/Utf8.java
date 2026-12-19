@@ -98,6 +98,48 @@ public final class Utf8 {
     }
 
     /**
+     * Encodes {@code s} into {@code out[at ..)} using absolute writes (position untouched; room for
+     * {@link #encodedLength} bytes required) and returns the end offset; throws on a lone surrogate.
+     */
+    public static int encode(CharSequence s, ByteBuffer out, int at) {
+        if (out.hasArray()) {
+            final int base = out.arrayOffset();
+            return encode(s, out.array(), base + at) - base;
+        }
+        int o = at;
+        for (int i = 0; i < s.length(); i += Character.isHighSurrogate(s.charAt(i)) ? 2 : 1) {
+            o = encodeAt(s, i, out, o);
+        }
+        return o;
+    }
+
+    private static int encodeAt(CharSequence s, int i, ByteBuffer out, int o) {
+        final char c = s.charAt(i);
+        if (c < 0x80) {
+            out.put(o, (byte) c);
+            return o + 1;
+        }
+        if (c < 0x800) {
+            out.put(o, (byte) (0xC0 | c >>> 6));
+            out.put(o + 1, (byte) (0x80 | c & 0x3F));
+            return o + 2;
+        }
+        if (Character.isSurrogate(c)) {
+            requirePair(s, i);
+            final int cp = Character.toCodePoint(c, s.charAt(i + 1));
+            out.put(o, (byte) (0xF0 | cp >>> 18));
+            out.put(o + 1, (byte) (0x80 | (cp >>> 12) & 0x3F));
+            out.put(o + 2, (byte) (0x80 | (cp >>> 6) & 0x3F));
+            out.put(o + 3, (byte) (0x80 | cp & 0x3F));
+            return o + 4;
+        }
+        out.put(o, (byte) (0xE0 | c >>> 12));
+        out.put(o + 1, (byte) (0x80 | (c >>> 6) & 0x3F));
+        out.put(o + 2, (byte) (0x80 | c & 0x3F));
+        return o + 3;
+    }
+
+    /**
      * Encodes the code point starting at {@code s[i]} (a surrogate pair consumes {@code s[i + 1]} too)
      * into {@code out[o ..)} and returns the end offset; throws on a lone surrogate.
      */

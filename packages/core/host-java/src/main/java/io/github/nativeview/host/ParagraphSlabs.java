@@ -27,11 +27,9 @@ public final class ParagraphSlabs {
     private int runsBase;
     private int runCount;
     private ByteBuffer paraText;
-    private ByteBuffer paraTextView;
     private int paraTextBase;
     private int paraTextLen;
     private ByteBuffer textSlab;
-    private ByteBuffer textSlabView;
     private int textSlabBase;
     private int textSlabLen;
     private byte[] scratch = new byte[256];
@@ -140,17 +138,15 @@ public final class ParagraphSlabs {
         runsBase = runBase;
         runCount = runN;
         paraText = pTextLe;
-        paraTextView = null;
         paraTextBase = pTextBase;
         paraTextLen = pTextN;
         textSlab = tSlabBuf;
-        textSlabView = null;
         textSlabBase = tSlabBase;
         textSlabLen = tSlabN;
     }
 
     void detach() {
-        nodeToParagraph = spans = runs = paraText = paraTextView = textSlab = textSlabView = null;
+        nodeToParagraph = spans = runs = paraText = textSlab = null;
         nodeToParagraphBase = spansBase = runsBase = paraTextBase = textSlabBase = 0;
         nodeToParagraphLen = spanCount = runCount = paraTextLen = textSlabLen = 0;
     }
@@ -251,8 +247,8 @@ public final class ParagraphSlabs {
 
     private String slice(int slot, int off, int len) {
         return (flags(slot) & NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0
-                ? decodeSlice(textSlab, textSlabBase, textSlabLen, off, len, true)
-                : decodeSlice(paraText, paraTextBase, paraTextLen, off, len, false);
+                ? decodeSlice(textSlab, textSlabBase, textSlabLen, off, len)
+                : decodeSlice(paraText, paraTextBase, paraTextLen, off, len);
     }
 
     // ---- styled text runs ----------------------------------------------------------------------
@@ -310,7 +306,7 @@ public final class ParagraphSlabs {
     public String runFontFamily(int runIndex) {
         final int off = runFontFamilyOffset(runIndex);
         final int len = runFontFamilyLen(runIndex);
-        return len == 0 ? "" : decodeSlice(textSlab, textSlabBase, textSlabLen, off, len, true);
+        return len == 0 ? "" : decodeSlice(textSlab, textSlabBase, textSlabLen, off, len);
     }
 
     public int runFontWeight(int runIndex) {
@@ -357,7 +353,7 @@ public final class ParagraphSlabs {
         return runsBase + runIndex * RUN_SIZE + offset;
     }
 
-    private String decodeSlice(ByteBuffer buf, int bufBase, int bufLen, int off, int len, boolean fromTextSlab) {
+    private String decodeSlice(ByteBuffer buf, int bufBase, int bufLen, int off, int len) {
         if (off < 0 || len < 0 || off > bufLen || len > bufLen - off) {
             throw new IndexOutOfBoundsException("slice [" + off + ", +" + len + ") of " + bufLen);
         }
@@ -366,16 +362,13 @@ public final class ParagraphSlabs {
             return new String(buf.array(), buf.arrayOffset() + bufBase + off, len, StandardCharsets.UTF_8);
         }
         if (scratch.length < len) scratch = new byte[Math.max(len, scratch.length * 2)];
-        final ByteBuffer view;
-        if (fromTextSlab) {
-            if (textSlabView == null) textSlabView = buf.duplicate();
-            view = textSlabView;
-        } else {
-            if (paraTextView == null) paraTextView = buf.duplicate();
-            view = paraTextView;
+        final int prevPos = ((Buffer) buf).position();
+        ((Buffer) buf).position(bufBase + off);
+        try {
+            buf.get(scratch, 0, len);
+        } finally {
+            ((Buffer) buf).position(prevPos);
         }
-        ((Buffer) view).position(bufBase + off);
-        view.get(scratch, 0, len);
         return new String(scratch, 0, len, StandardCharsets.UTF_8);
     }
 

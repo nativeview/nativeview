@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets;
  * schema hash, every slab against its count, every delta index, the sort order of scroll offsets
  * and dirty resources, and every table (slot range, unique slots) once; later reads are O(1)
  * bounds checks. Table readers are pooled: attaching and reading a frame allocates nothing except
- * decoded strings (and one bulk-read text view per frame on the first {@link #text}).
+ * decoded strings.
  *
  * <p>Node ids are raw {@code NodeId}s ({@code generation << 24 | index}); node indexes address
  * {@code rows} / {@code rects} / dense table rows. UTF-8 validity of the text slab is checked by
@@ -59,7 +59,6 @@ public final class SceneReader {
     private ByteBuffer rects;
     private int rectsBase;
     private ByteBuffer text;
-    private ByteBuffer textView;
     private int textBase;
     private int textLen;
     private ByteBuffer children;
@@ -223,7 +222,6 @@ public final class SceneReader {
         rects = le(s[S_RECTS]);
         rectsBase = base(s[S_RECTS]);
         text = le(s[S_TEXT]);
-        textView = null;
         textBase = tBase;
         textLen = textN;
         children = le(s[S_CHILDREN]);
@@ -286,7 +284,7 @@ public final class SceneReader {
         textSlabEpoch = 0L;
         paragraphEpoch = 0L;
         capacity = 0;
-        rows = rects = text = textView = children = scroll = null;
+        rows = rects = text = children = scroll = null;
         rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
         textLen = childrenLen = scrollCount = 0;
         facts.clear();
@@ -587,9 +585,13 @@ public final class SceneReader {
             return new String(text.array(), text.arrayOffset() + textBase + offset, len, StandardCharsets.UTF_8);
         }
         if (textScratch.length < len) textScratch = new byte[Math.max(len, textScratch.length * 2)];
-        if (textView == null) textView = text.duplicate();  // one bulk-read view per frame, on first use
-        ((Buffer) textView).position(textBase + offset);
-        textView.get(textScratch, 0, len);
+        final int prevPos = ((Buffer) text).position();
+        ((Buffer) text).position(textBase + offset);
+        try {
+            text.get(textScratch, 0, len);
+        } finally {
+            ((Buffer) text).position(prevPos);
+        }
         return new String(textScratch, 0, len, StandardCharsets.UTF_8);
     }
 
