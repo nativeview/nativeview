@@ -1,4 +1,5 @@
 import { capturePng, findByTestId, getRawRect, getRect } from "./helpers.mjs";
+import { runIslandToastsShowcase } from "./island_toasts.mjs";
 
 /**
  * Section 4: Overlays — Popover, DropdownMenu, hover Tooltip, Modal Dialog, BottomSheet drag,
@@ -628,4 +629,6 @@ export async function runOverlaysSection({
     "Desktop fallback toast dismissed cleanly",
     () => !document.querySelector('[data-testid="nv-toast-viewport"]')
   );
+
+  await runIslandToastsShowcase({ cdp, evalJs, waitForCondition, clickElement, qaDir });
 }

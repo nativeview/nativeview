@@ -27,7 +27,7 @@ use nativeview_reactive::{
     create_effect, on_cleanup, untrack, LocalSignal, StoredValue, Task,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{CursorKind, Overflow, Position, Visual};
+use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, CursorKind, Overflow, Position, Visual};
 use nativeview_view::{
     component, table_effect, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     View,
@@ -52,11 +52,11 @@ fn target_toast_size(item: &ToastItem) -> (f32, f32) {
         approx.clamp(228.0, 340.0)
     };
     let height = if has_desc && has_action {
-        76.0
+        82.0
     } else if has_desc {
-        68.0
+        74.0
     } else {
-        48.0
+        52.0
     };
     (width, height)
 }
@@ -219,8 +219,24 @@ pub fn IslandToastViewport(
             },
         );
 
+        let aria_live_mod = table_effect(
+            Prop::Derived(Box::new(move || {
+                display_item
+                    .with(|d| d.as_ref().map(|it| it.priority))
+                    .unwrap_or(prim_toast::ToastPriority::Polite)
+            })),
+            |tx, node, &prio: &prim_toast::ToastPriority| {
+                let (role, live) = match prio {
+                    prim_toast::ToastPriority::Polite => (AriaRole::Status, AriaLive::Polite),
+                    prim_toast::ToastPriority::Assertive => (AriaRole::Alert, AriaLive::Assertive),
+                };
+                tx.edit::<Accessibility>(node).role(Some(role)).live(Some(live));
+            },
+        );
+
         let mut shell_mods = ModifierList::new();
         shell_mods.push(visual_mod);
+        shell_mods.push(aria_live_mod);
         #[cfg(feature = "glass")]
         shell_mods.push(nativeview_glass::glass_modifier(move || {
             effective_glass().then(|| {
@@ -240,8 +256,8 @@ pub fn IslandToastViewport(
             let (bg, border) = if glass {
                 let ov = theme.surface.overlay;
                 (
-                    ColorRgba::rgba(ov.r, ov.g, ov.b, 185),
-                    ColorRgba::rgba(255, 255, 255, 72),
+                    ColorRgba::rgba(ov.r, ov.g, ov.b, 222),
+                    ColorRgba::rgba(255, 255, 255, 86),
                 )
             } else if is_obsidian {
                 (ColorRgba::rgba(10, 10, 14, 248), ColorRgba::rgba(255, 255, 255, 34))
@@ -261,7 +277,11 @@ pub fn IslandToastViewport(
                 .overflow(Overflow::Hidden)
                 .flex_col()
                 .justify_content(FlexJustify::Center)
-                .padding_top(frame.content_top_inset)
+                .padding_top(if frame.content_top_inset > 0.0 {
+                    frame.content_top_inset
+                } else {
+                    8.0
+                })
                 .padding_left(14.0)
                 .padding_right(12.0)
                 .padding_bottom(if frame.content_top_inset > 0.0 { 10.0 } else { 8.0 })

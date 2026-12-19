@@ -108,26 +108,29 @@ pub fn IslandToastShowcaseCard(pseudo: Prop<bool>) -> impl View {
             ToastProvider::builder()
                 .max_visible(4)
                 .render_viewport(false)
-                .children(nativeview_view::AnyView::new(IslandToastShowcaseInner(
-                    move || pseudo.get(),
-                    sim_mode,
-                    glass_mode,
-                    local_reduced_motion,
-                    action_hits,
-                )))
+                .children(nativeview_view::AnyView::new(
+                    IslandToastShowcaseInner::builder()
+                        .pseudo(pseudo)
+                        .sim_mode(sim_mode)
+                        .glass_mode(glass_mode)
+                        .local_reduced_motion(local_reduced_motion)
+                        .action_hits(action_hits)
+                        .build(),
+                ))
                 .build(),
         ),
     )
 }
 
-#[allow(non_snake_case)]
+#[component]
 fn IslandToastShowcaseInner(
-    pseudo: impl Fn() -> bool + Copy + 'static,
+    pseudo: Prop<bool>,
     sim_mode: LocalSignal<CutoutSimMode>,
     glass_mode: LocalSignal<bool>,
     local_reduced_motion: LocalSignal<bool>,
     action_hits: LocalSignal<u32>,
 ) -> impl View {
+    let pseudo = pseudo.into_copy();
     let toast = use_toast();
 
     let surface_prop = move || {
@@ -175,7 +178,7 @@ fn IslandToastShowcaseInner(
         Node(style: TypedStyle::new().width_pct(100.0).flex_col()) {
             DemoStage(
                 test_id: "ks-island-toasts-card",
-                title: move || Some(copy("Display Cutout & Island Toasts", pseudo())),
+                title: move || Some(copy("Display Cutout & Island Toasts", pseudo.get())),
             ) {
                 // Live hardware + active cutout telemetry row
                 Node(

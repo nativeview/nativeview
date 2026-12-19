@@ -42,4 +42,36 @@ void runHostEnvironment(Check c) {
       keys[nvHostEnvironmentMaxTables - 1], 'last kept key');
   final exact = encodeHostEnvironment(nvHostToolkitFlutter, keys.sublist(0, nvHostEnvironmentMaxTables));
   c.eq(exact.length, capped.length, 'exactly MAX keys is not truncated');
+
+  // Display cutout classification & little-endian wire encoding.
+  final (islandKind, islandEdge, islandRadius) = classifyDisplayCutoutRect(133.5, 11, 126, 37, 393, 852);
+  c.eq(islandKind, NvDisplayCutoutKind.dynamicIsland, 'iPhone pill classified as dynamicIsland');
+  c.eq(islandEdge, NvDisplayCutoutEdge.top, 'iPhone pill on top edge');
+  c.that((islandRadius - 18.5).abs() < 0.01, 'iPhone pill corner radius');
+
+  final (holeKind, holeEdge, _) = classifyDisplayCutoutRect(184, 8, 24, 24, 392, 852);
+  c.eq(holeKind, NvDisplayCutoutKind.punchHole, '24x24 cutout classified as punchHole');
+  c.eq(holeEdge, NvDisplayCutoutEdge.top, 'punchHole on top edge');
+
+  final (notchKind, notchEdge, _) = classifyDisplayCutoutRect(110, 0, 170, 32, 390, 844);
+  c.eq(notchKind, NvDisplayCutoutKind.notch, 'edge-attached cutout classified as notch');
+  c.eq(notchEdge, NvDisplayCutoutEdge.top, 'notch on top edge');
+
+  final cutoutBytes = encodeDisplayCutout(
+    safeTop: 59,
+    rects: <NvDisplayCutoutRectData>[
+      const NvDisplayCutoutRectData(
+        x: 133.5,
+        y: 11,
+        width: 126,
+        height: 37,
+        cornerRadius: 18.5,
+        kind: NvDisplayCutoutKind.dynamicIsland,
+        edge: NvDisplayCutoutEdge.top,
+      ),
+    ],
+  );
+  c.eq(cutoutBytes.length, nvDisplayCutoutHeaderBytes + nvDisplayCutoutRectBytes, '1-rect cutout payload length');
+  c.eq(cutoutBytes[16], NvDisplayCutoutKind.dynamicIsland.code, 'cutout header kind');
+  c.eq(cutoutBytes[17], 1, 'cutout header rect count');
 }

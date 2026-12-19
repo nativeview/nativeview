@@ -130,6 +130,30 @@ final class NvMobileHintsInsetsSelectionTests: XCTestCase {
         XCTAssertEqual(m.pushedEvents[1].0, nvServiceWindow)
         XCTAssertEqual(m.pushedEvents[1].1, nvEventWindowSafeAreaInsets)
         XCTAssertEqual(m.pushedEvents[1].2, Array(saBytes))
+
+        // 6. Display cutout encoding (iOS Dynamic Island, iOS Notch, landscape, macOS MacBook notch).
+        let islandBytes = NvDisplayCutout.encodeIOS(
+            viewWidth: 393, viewHeight: 852, safeTop: 59, safeRight: 0, safeBottom: 34, safeLeft: 0, isPhone: true)
+        XCTAssertEqual(islandBytes.count, Int(nvDisplayCutoutHeaderBytes + nvDisplayCutoutRectBytes))
+        XCTAssertEqual(islandBytes[16], UInt8(nvDisplayCutoutKindDynamicIsland))
+        XCTAssertEqual(islandBytes[17], 1)
+
+        let notchBytes = NvDisplayCutout.encodeIOS(
+            viewWidth: 390, viewHeight: 844, safeTop: 47, safeRight: 0, safeBottom: 34, safeLeft: 0, isPhone: true)
+        XCTAssertEqual(notchBytes[16], UInt8(nvDisplayCutoutKindNotch))
+        XCTAssertEqual(notchBytes[17], 1)
+
+        let macNotch = NvDisplayCutout.encodeMacOSNotch(
+            screenMaxY: 982, auxLeftMaxX: 650, auxRightMinX: 862, auxHeight: 37, safeTop: 37,
+            viewInScreenMinX: 0, viewInScreenMaxY: 982, viewWidth: 1512, viewHeight: 982)
+        XCTAssertEqual(macNotch.count, Int(nvDisplayCutoutHeaderBytes + nvDisplayCutoutRectBytes))
+        XCTAssertEqual(macNotch[16], UInt8(nvDisplayCutoutKindNotch))
+        XCTAssertEqual(macNotch[17], 1)
+
+        controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowDisplayCutout, payload: Data(islandBytes))
+        XCTAssertEqual(m.pushedEvents.count, 3)
+        XCTAssertEqual(m.pushedEvents[2].1, nvEventWindowDisplayCutout)
+        XCTAssertEqual(m.pushedEvents[2].2, islandBytes)
     }
 
     func testSceneDecodesSelectableTextOverlays() throws {

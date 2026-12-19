@@ -69,6 +69,27 @@ final class WindowEventsTest {
         c.eq(readLe(safe, 4, 4), 0, "negative right -> 0");
         c.eq(readLe(safe, 8, 4), 0, "infinite bottom -> 0");
         c.that(Float.intBitsToFloat((int) readLe(safe, 12, 4)) == 8.25f, "safe left");
+
+        // Display cutout classification + LE wire encoding.
+        final int[] ke = new int[2];
+        final float[] rad = new float[1];
+        WindowEvents.classifyCutoutRect(184f, 8f, 24f, 24f, 392f, 852f, ke, rad);
+        c.eq(ke[0], NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE, "24x24 Android punch hole");
+        c.eq(ke[1], NvAbi.DISPLAY_CUTOUT_EDGE_TOP, "punch hole on top edge");
+        WindowEvents.classifyCutoutRect(133.5f, 11f, 126f, 37f, 393f, 852f, ke, rad);
+        c.eq(ke[0], NvAbi.DISPLAY_CUTOUT_KIND_DYNAMIC_ISLAND, "detached pill classified as dynamic island");
+        WindowEvents.classifyCutoutRect(110f, 0f, 170f, 32f, 390f, 844f, ke, rad);
+        c.eq(ke[0], NvAbi.DISPLAY_CUTOUT_KIND_NOTCH, "edge-attached camera notch");
+        final byte[] cutout = new byte[NvAbi.DISPLAY_CUTOUT_MAX_BYTES];
+        final int cutoutLen = WindowEvents.encodeDisplayCutout(
+                36f, 0f, 0f, 0f, NvAbi.DISPLAY_CUTOUT_KIND_NONE, 0, 1,
+                new float[] {184f, 8f, 24f, 24f, 12f},
+                new int[] {NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE, NvAbi.DISPLAY_CUTOUT_EDGE_TOP},
+                cutout);
+        c.eq(cutoutLen, NvAbi.DISPLAY_CUTOUT_HEADER_BYTES + NvAbi.DISPLAY_CUTOUT_RECT_BYTES, "1-rect cutout bytes");
+        c.eq(cutout[16] & 0xFF, NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE, "inferred cutout kind from rect");
+        c.eq(cutout[17] & 0xFF, 1, "cutout rect count");
+        c.that(Float.intBitsToFloat((int) readLe(cutout, 0, 4)) == 36f, "cutout safeTop");
     }
 
     private static void registryKeys(Check c) {
