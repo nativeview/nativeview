@@ -6,15 +6,59 @@ order: 1
 
 # Getting Started
 
-## 1. Add the Dependency
+## 1. Installation
 
-Add `nativeview-assets` (and `nativeview-resources` when calling `AssetSource` or matching `AssetError` directly) to your crate's `Cargo.toml`:
+<LangTabs>
 
-```toml
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
-nativeview-assets = { workspace = true }
-nativeview-resources = { workspace = true }
+nativeview-assets = "0.1"
+nativeview-resources = "0.1"
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/assets"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewAssetsDirect", package: "assets"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/assets/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-assets-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_assets_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/assets/cxx)
+target_link_libraries(my_app PRIVATE nv::assets_cxx nv::assets_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/assets": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
 
 By default, `nativeview-assets` links no OS frameworks. On Apple `.app` hosts, enable the `native` feature in the host binary only so `bundle_asset_root()` and `BundleAssetSource` resolve through `NSBundle`:
 
@@ -27,6 +71,47 @@ nativeview-assets = { workspace = true, features = ["native"] }
 <Callout kind="warning" title="Keep `native` Out of Hot-Reloadable App Libraries">
 Enable `nativeview-assets/native` only in the host executable, not in dynamically loaded app crates. Without `native`, Apple targets fall back to `<exe dir>/assets`, matching Linux and Windows development runs.
 </Callout>
+
+## Multi-Language Quick Start
+
+Open a bundled or manifest-backed asset source, load `asset://` URIs synchronously or off-thread (`load_async`), validate relative paths against traversal, and map URIs to browser URLs:
+
+<LangTabs>
+
+```rust
+use nativeview_assets::{asset_web_url, BundleAssetSource};
+use nativeview_resources::{AssetError, AssetSource};
+
+let dir = std::env::temp_dir().join(format!("nv_assets_qs_{}", std::process::id()));
+std::fs::create_dir_all(dir.join("icons"))?;
+std::fs::write(dir.join("icons/logo.txt"), b"nativeview")?;
+
+let bundle = BundleAssetSource::from_dir(&dir);
+let payload = bundle.load("asset://icons/logo.txt").expect("handled")?;
+assert_eq!(&*payload.bytes, b"nativeview");
+assert_eq!(bundle.load("asset://../secret.txt"), Some(Err(AssetError::PathTraversal)));
+assert_eq!(asset_web_url("asset://icons/a b.png"), Some(Ok("assets/icons/a%20b.png".to_owned())));
+
+let _ = std::fs::remove_dir_all(&dir);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+```swift file=../examples/swift/Sources/AssetsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## 2. `asset://` URI Syntax & Validation
 

@@ -1,6 +1,8 @@
-/* Thin C ABI for `nativeview-assets` `HybridAssetSource` (`NVAM0001` manifest + SSRF-hardened
- * HTTP + SHA-256 verification + bounded disk cache), shared by GTK, Qt, Windows C++ shells and
- * Dart/Flutter FFI. Status codes mirror `NvAssetStatus` in `nv/assets/path.h`. */
+/* Thin zero-copy owned C ABI for `nativeview-assets` `HybridAssetSource` (`NVAM0001` manifest +
+ * SSRF-hardened HTTP + SHA-256 verification + bounded disk cache), retained for Flutter
+ * `dart:ffi` external typed-data asset loading. General multi-language asset calls use the
+ * generated Direct-FFI spec surface (`nv/assets/assets_client.generated.hpp`).
+ * Status codes mirror `NvAssetStatus` in `nv/assets/path.h`. */
 #ifndef NV_ASSETS_HYBRID_ABI_H
 #define NV_ASSETS_HYBRID_ABI_H
 
@@ -31,9 +33,9 @@ NvHybridAssetSource *nv_assets_hybrid_create(const char *root_ptr, size_t root_l
 
 void nv_assets_hybrid_destroy(NvHybridAssetSource *handle);
 
-int32_t nv_assets_hybrid_load(const NvHybridAssetSource *handle, const char *uri_ptr, size_t uri_len,
-                              uint64_t max_bytes, uint64_t *size_out, NvAssetBytesCb on_bytes,
-                              void *ctx);
+int32_t nv_assets_hybrid_load_owned(const NvHybridAssetSource *handle, const char *uri_ptr,
+                                    size_t uri_len, uint64_t max_bytes, uint64_t *size_out,
+                                    NvAssetOwnedBytes *out);
 
 int32_t nv_assets_hybrid_load_owned(const NvHybridAssetSource *handle, const char *uri_ptr,
                                     size_t uri_len, uint64_t max_bytes, uint64_t *size_out,

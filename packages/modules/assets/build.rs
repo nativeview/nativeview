@@ -1,6 +1,12 @@
-use nativeview_module_build::{AppleCoreConfig, compile_apple_core, native_feature_enabled, rerun_if_changed};
+use nativeview_module_build::{
+    AppleCoreConfig, compile_apple_core, configure_rust_module_cdylib, native_feature_enabled,
+    rerun_if_changed,
+};
 
 fn main() {
+    nativeview_codegen::build::emit_spec_bindings();
+    configure_rust_module_cdylib("nativeview_assets");
+
     if !native_feature_enabled() {
         return;
     }

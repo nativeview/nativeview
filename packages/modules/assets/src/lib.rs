@@ -37,6 +37,7 @@
 //! `testing-and-platforms.mdx`) for setup, bundled fonts, headless testing, and platform details.
 
 #[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/index.mdx")]
     mod index {}
@@ -48,6 +49,9 @@ mod mdx_doctests {
     mod testing_and_platforms {}
 }
 
+#[macro_use]
+pub mod spec;
+
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,12 +60,16 @@ mod async_font;
 mod cache;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod c_api;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod direct;
 mod font;
 mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 mod remote;
+pub mod runtime_service;
 mod source;
 mod status;
 mod web;
@@ -90,6 +98,11 @@ pub use remote::{
 pub use source::register_assets_from_dir;
 pub use source::{
     bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME,
+};
+pub use direct::DirectAssetsEngine;
+pub use runtime_service::{
+    assets_runtime_service, register_assets_direct_service, unregister_assets_direct_service,
+    wire_to_direct_assets_service,
 };
 pub use status::{asset_status_result, NV_ASSET_STATUS_NAMES};
 pub use web::{

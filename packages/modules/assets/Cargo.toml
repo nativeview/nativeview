@@ -10,11 +10,18 @@ description = "Standalone NV `asset://<rel>` bundled and remote asset capability
 keywords = ["nativeview", "assets", "resources", "gui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewAssetsDirect"
+java_package = "io.github.nativeview.assets"
+
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Standalone cdylib / WASM module exports (`export_assets_direct!` + `export_rust_module_runtime!`).
+cdylib = []
 # Opt-in Apple NSBundle core (`apple/Sources/NativeViewAssetsAppleCore`). Enable only in the host
 # process; without it Apple targets resolve `<exe dir>/assets` like Linux/Windows.
 native = []
@@ -33,8 +40,10 @@ devtools = [
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
 nativeview-engine = { workspace = true, optional = true }
 nativeview-hash = { workspace = true, features = ["sha256"] }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
@@ -46,6 +55,7 @@ nativeview-view = { workspace = true, optional = true }
 nativeview-http = { workspace = true }
 
 [build-dependencies]
+nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [dev-dependencies]

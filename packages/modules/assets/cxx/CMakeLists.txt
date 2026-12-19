@@ -1,11 +1,21 @@
 cmake_minimum_required(VERSION 3.24)
 project(nv_assets_cxx LANGUAGES C CXX)
 
-# Header-only `nv::assets_cxx`: the shared `asset://` path policy (`path.h`) and the
-# desktop C++ file resolver (`file.hpp`) used by the GTK, Qt, and Windows image leaves.
+# Header-only `nv::assets_cxx` (C path/manifest policy & file.hpp) and `nv::assets_lib`
+# (Direct-FFI `nv::hybrid::AssetsClient` over `nv::host_cxx`).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_cxx_abi_target(NAME assets INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(nv_assets_cxx INTERFACE cxx_std_20)
+
+if(NOT TARGET nv::host_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../core/host-cxx" "${CMAKE_CURRENT_BINARY_DIR}/host-cxx")
+endif()
+
+add_library(nv_assets_lib INTERFACE)
+add_library(nv::assets_lib ALIAS nv_assets_lib)
+target_include_directories(nv_assets_lib INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(nv_assets_lib INTERFACE nv::assets_cxx nv::host_cxx)
+target_compile_features(nv_assets_lib INTERFACE cxx_std_20)
 
 if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_STANDARD 20)
@@ -31,4 +41,16 @@ if(PROJECT_IS_TOP_LEVEL)
   endif()
   target_link_libraries(nv_asset_manifest_test PRIVATE nv::assets_cxx)
   add_test(NAME asset_manifest_test COMMAND nv_asset_manifest_test)
+
+  add_executable(nv_assets_client_test tests/client_test.cpp)
+  if(MSVC)
+    target_compile_options(nv_assets_client_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)
+  else()
+    target_compile_options(nv_assets_client_test PRIVATE -Wall -Wextra -Werror)
+  endif()
+  target_link_libraries(nv_assets_client_test PRIVATE nv::assets_lib)
+  if(NOT WIN32 AND NOT APPLE)
+    target_link_libraries(nv_assets_client_test PRIVATE dl)
+  endif()
+  add_test(NAME assets_client_test COMMAND nv_assets_client_test)
 endif()

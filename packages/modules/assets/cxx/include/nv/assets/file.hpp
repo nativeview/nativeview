@@ -242,8 +242,8 @@ inline void read_regular(AssetBytes& out, const std::filesystem::path& file, uin
   return out;
 }
 
-/// Optional remote fallback callback (e.g. wired to `nv_assets_hybrid_resolve_default` from
-/// `nv/assets/hybrid_abi.h` by GTK/Qt/Windows shells linking `nativeview-assets`).
+/// Optional remote fallback callback (e.g. wired to `nv::hybrid::AssetsClient` or
+/// `nv_assets_hybrid_resolve_default` by desktop shells linking `nativeview-assets`).
 using RemoteFallbackFn = NvAssetStatus (*)(std::string_view uri, uint64_t max_bytes,
                                            std::vector<uint8_t>& out_bytes, uint64_t& out_size);
 

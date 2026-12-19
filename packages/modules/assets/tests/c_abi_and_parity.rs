@@ -1,21 +1,19 @@
-//! C ABI (`nv_assets_hybrid_*`) and Rust <-> C (`nv/assets/manifest.h`) parity tests.
+//! DirectAssetsEngine hybrid remote-fetch + disk-cache tests and Rust <-> C (`nv/assets/manifest.h`) parity tests.
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
-use nativeview_assets::c_api::{
-    nv_assets_hybrid_create, nv_assets_hybrid_destroy, nv_assets_hybrid_load,
-};
+use nativeview_abi::NvModStatus;
+use nativeview_assets::spec::{AssetSourceConfig, AssetsHybrid};
 use nativeview_assets::{
-    asset_path_hash, AssetManifest, AssetManifestEntry,
-    ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE, ASSET_MANIFEST_FILENAME,
+    asset_path_hash, AssetManifest, AssetManifestEntry, DirectAssetsEngine, ASSET_FLAG_BUNDLED,
+    ASSET_FLAG_REMOTE, ASSET_MANIFEST_FILENAME,
 };
 use nativeview_hash::{hex_lower, sha256_bytes};
 
@@ -122,17 +120,8 @@ impl Drop for LoopbackServer {
     }
 }
 
-unsafe extern "C" fn capture_cb(ctx: *mut c_void, ptr: *const u8, len: usize) {
-    // SAFETY: `ctx` is `&mut Vec<u8>` valid for this synchronous call.
-    unsafe {
-        let out = &mut *ctx.cast::<Vec<u8>>();
-        out.clear();
-        out.extend_from_slice(std::slice::from_raw_parts(ptr, len));
-    }
-}
-
 #[test]
-fn c_abi_hybrid_create_load_caches_remote_and_enforces_policy() {
+fn direct_assets_engine_hybrid_load_caches_remote_and_enforces_policy() {
     let local_bytes = b"cabi-local-icon".to_vec();
     let remote_bytes = b"cabi-remote-cdn-image-payload".to_vec();
     let local_sha = sha256_bytes(&local_bytes);
@@ -171,127 +160,85 @@ fn c_abi_hybrid_create_load_caches_remote_and_enforces_policy() {
         ],
     )
     .unwrap();
-    std::fs::write(
-        app_dir.0.join(ASSET_MANIFEST_FILENAME),
-        manifest.encode().unwrap(),
-    )
-    .unwrap();
+    let manifest_bytes = manifest.encode().unwrap();
+    std::fs::write(app_dir.0.join(ASSET_MANIFEST_FILENAME), &manifest_bytes).unwrap();
 
-    let root_s = assets_dir.to_str().unwrap();
-    let cache_s = cache_dir.0.to_str().unwrap();
+    let mut engine = DirectAssetsEngine::new();
+    let summary = engine.decode_manifest(&manifest_bytes).unwrap();
+    assert_eq!(summary.base_url, server.base_url);
+    assert_eq!(summary.entry_count, 2);
 
-    // SAFETY: valid UTF-8 pointers for synchronous C ABI calls.
-    unsafe {
-        let handle = nv_assets_hybrid_create(
-            root_s.as_ptr().cast(),
-            root_s.len(),
-            cache_s.as_ptr().cast(),
-            cache_s.len(),
-        );
-        assert!(!handle.is_null());
+    let handle = engine
+        .open_source(AssetSourceConfig {
+            root_dir: Some(assets_dir.to_string_lossy().into_owned()),
+            cache_dir: Some(cache_dir.0.to_string_lossy().into_owned()),
+            cache_max_bytes: 0,
+            max_asset_bytes: 1024,
+            allow_loopback: true,
+        })
+        .unwrap();
 
-        let mut buf = Vec::<u8>::new();
-        let mut size_out = 0u64;
+    // Manifest lookup + remote URL resolution.
+    let hero_entry = engine.lookup_manifest(handle, "hero.png").unwrap().unwrap();
+    assert!(hero_entry.remote && !hero_entry.bundled);
+    assert_eq!(hero_entry.size_bytes, remote_bytes.len() as u64);
+    assert_eq!(
+        engine.remote_url_for(handle, "hero.png").unwrap().unwrap(),
+        format!("{}/{}/hero.png", server.base_url, hex_lower(&remote_sha))
+    );
 
-        // 1. Bundled asset served locally (0 HTTP hits).
-        let uri_local = "asset://icon.png";
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_local.as_ptr().cast(),
-            uri_local.len(),
-            1024,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 0);
-        assert_eq!(buf, local_bytes);
-        assert_eq!(server.hits(), 0);
+    // 1. Bundled asset served locally (0 HTTP hits).
+    let loaded = engine.load(handle, "asset://icon.png", 1024).unwrap();
+    assert_eq!(loaded.bytes, local_bytes);
+    assert_eq!(loaded.mime_hint, "image/png");
+    assert_eq!(server.hits(), 0);
 
-        // 1b. Max-bytes cap enforced BEFORE fetching/caching -> NV_ASSET_TOO_LARGE (7), 0 HTTP hits.
-        let uri_remote = "asset://hero.png";
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_remote.as_ptr().cast(),
-            uri_remote.len(),
-            4,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 7);
-        assert_eq!(size_out, remote_bytes.len() as u64);
-        assert_eq!(server.hits(), 0);
+    // 1b. Max-bytes cap enforced BEFORE fetching/caching -> InvalidArg, 0 HTTP hits.
+    assert_eq!(
+        engine.load(handle, "asset://hero.png", 4),
+        Err(NvModStatus::InvalidArg)
+    );
+    assert_eq!(server.hits(), 0);
 
-        // 2. Remote asset fetched, SHA-256 verified, and cached on disk.
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_remote.as_ptr().cast(),
-            uri_remote.len(),
-            1024,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 0);
-        assert_eq!(buf, remote_bytes);
-        assert_eq!(server.hits(), 1);
+    // 2. Remote asset fetched off-thread via load_async, SHA-256 verified, and cached on disk.
+    let (tx, rx) = mpsc::channel();
+    engine.load_async(1, handle, "asset://hero.png", 1024, move |res| {
+        let _ = tx.send(res);
+    });
+    let remote_loaded = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert_eq!(remote_loaded.bytes, remote_bytes);
+    assert_eq!(remote_loaded.mime_hint, "image/png");
+    assert_eq!(server.hits(), 1);
 
-        // 3. Second load served from disk cache (still 1 HTTP hit).
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_remote.as_ptr().cast(),
-            uri_remote.len(),
-            1024,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 0);
-        assert_eq!(buf, remote_bytes);
-        assert_eq!(server.hits(), 1);
+    // 3. Second load served from disk cache (still 1 HTTP hit).
+    let cached = engine.load(handle, "asset://hero.png", 0).unwrap();
+    assert_eq!(cached.bytes, remote_bytes);
+    assert_eq!(server.hits(), 1);
 
-        // 4. Max-bytes cap enforced -> NV_ASSET_TOO_LARGE (7).
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_remote.as_ptr().cast(),
-            uri_remote.len(),
-            4,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 7);
-        assert_eq!(size_out, remote_bytes.len() as u64);
+    // 4. Max-bytes cap enforced on cached asset as well.
+    assert_eq!(
+        engine.load(handle, "asset://hero.png", 4),
+        Err(NvModStatus::InvalidArg)
+    );
 
-        // 5. Traversal rejected -> NV_ASSET_PATH_TRAVERSAL (4).
-        let uri_bad = "asset://../secret.bin";
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_bad.as_ptr().cast(),
-            uri_bad.len(),
-            1024,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 4);
+    // 5. Traversal rejected -> PermissionDenied.
+    assert_eq!(
+        engine.load(handle, "asset://../secret.bin", 1024),
+        Err(NvModStatus::PermissionDenied)
+    );
 
-        // 6. Non-asset scheme -> NV_ASSET_NOT_HANDLED (1).
-        let uri_http = "https://example.com/a.png";
-        let rc = nv_assets_hybrid_load(
-            handle,
-            uri_http.as_ptr().cast(),
-            uri_http.len(),
-            1024,
-            &raw mut size_out,
-            Some(capture_cb),
-            (&raw mut buf).cast(),
-        );
-        assert_eq!(rc, 1);
+    // 6. Non-asset scheme -> InvalidArg.
+    assert_eq!(
+        engine.load(handle, "https://example.com/a.png", 1024),
+        Err(NvModStatus::InvalidArg)
+    );
 
-        nv_assets_hybrid_destroy(handle);
-    }
+    engine.close_source(handle).unwrap();
+    assert_eq!(engine.close_source(handle), Err(NvModStatus::NullHandle));
+    assert_eq!(
+        engine.load(handle, "asset://icon.png", 1024),
+        Err(NvModStatus::NullHandle)
+    );
 }
 
 #[test]

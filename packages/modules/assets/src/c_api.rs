@@ -1,6 +1,10 @@
-//! Thin C ABI over [`HybridAssetSource`] / [`BundleAssetSource`] for C++ desktop shells
-//! (GTK, Qt, Windows) and Dart/Flutter FFI, so every native host shares one `NVAM0001` +
-//! SSRF-hardened HTTP + SHA-256 + bounded disk-cache implementation.
+//! Zero-copy owned C ABI (`NvAssetOwnedBytes`, `nv_assets_hybrid_load_owned`,
+//! `nv_assets_hybrid_resolve_default_owned`) and default process-global resolver retained for
+//! Flutter `dart:ffi` external typed-data asset loading (`packages/modules/image/flutter`).
+//!
+//! The legacy copying callback `nv_assets_hybrid_load` has been retired in favor of the
+//! generated Direct-FFI spec in [`crate::spec`] (`open_source`, `load`, `load_async`,
+//! `lookup_manifest`, `remote_url_for`, `asset_web_url`) and the zero-copy owned API below.
 //!
 //! Status codes match `NvAssetStatus` in `cxx/include/nv/assets/path.h` and `crate::status`.
 
@@ -110,11 +114,12 @@ unsafe fn slice_str<'a>(ptr: *const c_char, len: usize) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
-/// Creates a new [`NvHybridAssetSource`] rooted at `root_ptr` (NULL = auto-discovered bundle root)
-/// with optional `cache_dir_ptr` (NULL = platform default caches directory).
+/// Creates a new [`NvHybridAssetSource`] rooted at `(root_ptr, root_len)` (or auto-discovered
+/// bundle root when NULL/empty) with optional disk cache directory `(cache_dir_ptr, cache_dir_len)`.
+/// Returns NULL if no bundle root can be discovered.
 ///
 /// # Safety
-/// Non-null `(ptr, len)` pairs must point to valid UTF-8 memory for the duration of the call.
+/// Non-null pointers must be valid for their declared byte lengths.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_assets_hybrid_create(
     root_ptr: *const c_char,
@@ -123,24 +128,9 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
     cache_dir_len: usize,
 ) -> *mut NvHybridAssetSource {
     catch_unwind(AssertUnwindSafe(|| {
-        let root = if root_ptr.is_null() || root_len == 0 {
-            None
-        } else {
-            // SAFETY: the export's contract: a non-null `(root_ptr, root_len)` is readable UTF-8.
-            let Some(s) = (unsafe { slice_str(root_ptr, root_len) }) else {
-                return std::ptr::null_mut();
-            };
-            Some(PathBuf::from(s))
-        };
-        let cache_dir = if cache_dir_ptr.is_null() || cache_dir_len == 0 {
-            None
-        } else {
-            // SAFETY: as for `root_ptr`: a non-null `(cache_dir_ptr, cache_dir_len)` is readable.
-            let Some(s) = (unsafe { slice_str(cache_dir_ptr, cache_dir_len) }) else {
-                return std::ptr::null_mut();
-            };
-            Some(PathBuf::from(s))
-        };
+        // SAFETY: caller guarantees valid slices when pointers are non-null.
+        let root = unsafe { slice_str(root_ptr, root_len) }.map(PathBuf::from);
+        let cache_dir = unsafe { slice_str(cache_dir_ptr, cache_dir_len) }.map(PathBuf::from);
         match build_source(root, cache_dir) {
             Some(src) => Box::into_raw(Box::new(src)),
             None => std::ptr::null_mut(),
@@ -163,49 +153,62 @@ pub unsafe extern "C" fn nv_assets_hybrid_destroy(handle: *mut NvHybridAssetSour
     }));
 }
 
-/// Resolves `uri` (`asset://<rel>`) through `handle`, emitting bytes synchronously via `on_bytes`
-/// and returning an `NvAssetStatus` code (`0` = `NV_ASSET_OK`, `1` = `NV_ASSET_NOT_HANDLED`).
+/// Zero-copy owned-buffer load: moves the resolved [`AssetBytes`] out without copying its payload
+/// into `out`. Caller must release `out.token` via [`nv_assets_owned_bytes_release`].
 ///
 /// # Safety
-/// `handle`, `(uri_ptr, uri_len)`, and `on_bytes` must be valid; `size_out` may be NULL.
+/// `handle`, `(uri_ptr, uri_len)`, and `out` must be valid; `size_out` may be NULL.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_assets_hybrid_load(
+pub unsafe extern "C" fn nv_assets_hybrid_load_owned(
     handle: *const NvHybridAssetSource,
     uri_ptr: *const c_char,
     uri_len: usize,
     max_bytes: u64,
     size_out: *mut u64,
-    on_bytes: Option<NvAssetBytesCb>,
-    ctx: *mut c_void,
+    out: *mut NvAssetOwnedBytes,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Some(cb) = on_bytes else {
-            return 2; // NV_ASSET_INVALID_URI
-        };
-        if handle.is_null() || uri_ptr.is_null() {
-            return 2;
+    if !out.is_null() {
+        // SAFETY: caller guarantees `out` is writable when non-null.
+        unsafe {
+            *out = NvAssetOwnedBytes {
+                ptr: std::ptr::null(),
+                len: 0,
+                token: std::ptr::null_mut(),
+            };
         }
-        // SAFETY: `uri_ptr` is non-null (checked above) and the caller guarantees `uri_len` bytes.
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || uri_ptr.is_null() || out.is_null() {
+            return 2; // NV_ASSET_INVALID_URI
+        }
+        // SAFETY: `uri_ptr` is non-null and caller guarantees `uri_len` readable bytes.
         let Some(uri) = (unsafe { slice_str(uri_ptr, uri_len) }) else {
             return 3; // NV_ASSET_INVALID_ENCODING
         };
         let max_bytes_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-        // SAFETY: `handle` is non-null and valid for the duration of this call.
+        // SAFETY: `handle` is non-null and valid for this call.
         let src = unsafe { &*handle };
         match src.inner.load_with_max_bytes(uri, max_bytes_usize) {
             None => 1, // NV_ASSET_NOT_HANDLED
             Some(Err(err)) => error_to_status(&err, size_out),
             Some(Ok(payload)) => {
-                let bytes: &[u8] = &payload.bytes;
-                if (bytes.len() as u64) > max_bytes {
+                let len = payload.bytes.len();
+                if (len as u64) > max_bytes {
                     if !size_out.is_null() {
                         // SAFETY: `size_out` is non-null.
-                        unsafe { *size_out = bytes.len() as u64 };
+                        unsafe { *size_out = len as u64 };
                     }
                     return 7; // NV_ASSET_TOO_LARGE
                 }
-                // SAFETY: `bytes` is live for the synchronous callback invocation.
-                unsafe { cb(ctx, bytes.as_ptr(), bytes.len()) };
+                if len > 0 {
+                    let boxed = Box::new(payload.bytes);
+                    let ptr = boxed.as_ptr();
+                    let token = Box::into_raw(boxed).cast::<c_void>();
+                    // SAFETY: `out` is non-null and writable.
+                    unsafe {
+                        *out = NvAssetOwnedBytes { ptr, len, token };
+                    }
+                }
                 0 // NV_ASSET_OK
             }
         }
@@ -292,12 +295,61 @@ pub unsafe extern "C" fn nv_assets_hybrid_resolve_default(
     ctx: *mut c_void,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
+        let Some(cb) = on_bytes else {
+            return 2; // NV_ASSET_INVALID_URI
+        };
+        if uri_ptr.is_null() {
+            return 2;
+        }
+        // SAFETY: `uri_ptr` is non-null (checked above) and caller guarantees `uri_len` bytes.
+        let Some(uri) = (unsafe { slice_str(uri_ptr, uri_len) }) else {
+            return 3; // NV_ASSET_INVALID_ENCODING
+        };
         static DEFAULT_SOURCE: OnceLock<Option<NvHybridAssetSource>> = OnceLock::new();
         let Some(src) = DEFAULT_SOURCE.get_or_init(|| build_source(None, None)).as_ref() else {
             return 5; // NV_ASSET_NOT_FOUND
         };
-        // SAFETY: forwarded to `nv_assets_hybrid_load` with valid static reference.
-        unsafe { nv_assets_hybrid_load(src, uri_ptr, uri_len, max_bytes, size_out, on_bytes, ctx) }
+        let max_bytes_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        match src.inner.load_with_max_bytes(uri, max_bytes_usize) {
+            None => 1, // NV_ASSET_NOT_HANDLED
+            Some(Err(err)) => error_to_status(&err, size_out),
+            Some(Ok(payload)) => {
+                let bytes: &[u8] = &payload.bytes;
+                if (bytes.len() as u64) > max_bytes {
+                    if !size_out.is_null() {
+                        // SAFETY: `size_out` is non-null.
+                        unsafe { *size_out = bytes.len() as u64 };
+                    }
+                    return 7; // NV_ASSET_TOO_LARGE
+                }
+                // SAFETY: `bytes` is live for the synchronous callback invocation.
+                unsafe { cb(ctx, bytes.as_ptr(), bytes.len()) };
+                0 // NV_ASSET_OK
+            }
+        }
+    }))
+    .unwrap_or(8) // NV_ASSET_IO
+}
+
+/// Zero-copy owned-buffer variant of [`nv_assets_hybrid_resolve_default`].
+///
+/// # Safety
+/// `(uri_ptr, uri_len)` and `out` must be valid; `size_out` may be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_assets_hybrid_resolve_default_owned(
+    uri_ptr: *const c_char,
+    uri_len: usize,
+    max_bytes: u64,
+    size_out: *mut u64,
+    out: *mut NvAssetOwnedBytes,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        static DEFAULT_SOURCE: OnceLock<Option<NvHybridAssetSource>> = OnceLock::new();
+        let Some(src) = DEFAULT_SOURCE.get_or_init(|| build_source(None, None)).as_ref() else {
+            return 5; // NV_ASSET_NOT_FOUND
+        };
+        // SAFETY: forwarded to `nv_assets_hybrid_load_owned` with valid static reference.
+        unsafe { nv_assets_hybrid_load_owned(src, uri_ptr, uri_len, max_bytes, size_out, out) }
     }))
     .unwrap_or(8) // NV_ASSET_IO
 }

@@ -1,0 +1,5 @@
+module AssetsHybridAbi [system] {
+  header "nv/assets/AssetsHybridAbi.generated.h"
+  header "nv/assets/AssetsHybridWire.generated.h"
+  export *
+}

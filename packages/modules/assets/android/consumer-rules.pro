@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.AssetsClient { *; }
+-keep class io.github.nativeview.assets.AssetsModule { *; }

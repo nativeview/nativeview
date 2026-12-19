@@ -1,0 +1,16 @@
+name: nativeview_assets_dart
+description: >-
+  NativeView Assets Direct-FFI bindings (AssetsClient, AssetsModule) for traversal-safe asset://
+  loading, NVAM0001 manifest inspection, and browser URL mapping.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0
