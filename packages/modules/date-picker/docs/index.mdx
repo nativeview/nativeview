@@ -246,3 +246,81 @@ Because `DatePicker` state lives in `NodeStore` and events travel through `Event
 - **Unset date (`0`) shows a date on Apple/Win32 instead of `placeholder`**: Native `UIDatePicker`, `NSDatePicker`, and `SwiftUI.DatePicker` always require a concrete `Date` to render their calendar UI, so `NvDatePickerModel::displayDate` falls back to today's UTC date clamped to `[min, max]`. Use `placeholder` on trigger-button hosts or render a custom child subtree if you need an explicit empty state on Apple.
 - **Standalone picker did not appear**: Check whether the `DatePicker` node has visible children (`Layout::display != Display::None`). Any visual child puts the node into composite deferral mode across all hosts and `DatePickerMeasureHook`.
 - **Event decoded as `None`**: `date_picker_event_value` rejects non-`DatePickerEvent` records and invalid calendar payloads (such as `20260230`). Always validate dates with `pack_date` or `parse_iso_date` before encoding.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-date-picker` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.date_picker` (via the standard host packs or individual leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! component)"
+use nativeview_i18n::CalendarDate;
+use nativeview_ui::prelude::*;
+
+pub fn ReleaseDateField(date: LocalSignal<Option<CalendarDate>>) -> impl View {
+    view! {
+        NativeDatePicker(
+            value: move || date.get(),
+            placeholder: "YYYY-MM-DD",
+            accessibility_label: "Release date",
+            on_change: move |next| date.set(next),
+        )
+    }
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewDatePickerSwiftUI and call registry.register(NvDatePickerOverlayComponent()).
+// NativeViewDatePickerApple also exports NvDatePickerDisplayView and NvDatePickerModel.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-date-picker-compose / nativeview-date-picker-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.date_picker.compose.NvDatePickerComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.date_picker.NvDatePickerAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_date_picker_flutter/nativeview_date_picker_flutter.dart
+// provides NvDatePickerTablePainter() and const NvDatePickerFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/date_picker/gtk/component.hpp>      // nv::date_picker_gtk::make_date_picker_component()
+// #include <nv/date_picker/qt/component.hpp>    // nv::date_picker_qt::make_date_picker_component()
+// #include <nv/date_picker/windows/component.hpp> // nv::date_picker_windows::make_date_picker_component()
+
+void register_date_picker(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::date_picker_gtk::make_date_picker_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-date-picker` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders `<input type="date">` via `nativeview-date-picker-web`.
+export {};
+```
+
+</LangTabs>

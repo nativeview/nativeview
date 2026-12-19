@@ -17,6 +17,10 @@ For specialized pickers or adjacent capabilities, see the sibling modules:
 - **`nativeview-shortcuts`** for global keyboard shortcuts and key chords.
 - **`nativeview-accessibility`** for custom semantic roles, labels, and live regions.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-text-input` is a UI component crate: foreign-language apps consume it by embedding a NativeView surface (with the standard host pack or `text-input` leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`) or Rust-only engine crates, it ships no standalone RPC client. See [Getting Started & Fields](/modules/text-input/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Add `nativeview-text-input` to your crate (or use `nativeview_ui::TextInput` through the `nativeview` umbrella crate), populate a `TextInput` row in a `NodeStore`, and verify password/multiline rules and event records:

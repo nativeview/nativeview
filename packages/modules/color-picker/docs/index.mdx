@@ -247,3 +247,82 @@ Because `ColorPicker` is a plain `NodeStore` table and `ColorPickerEvent` uses `
 - **Native control disappears when children are added**: Adding any visible child (anything not `Display::None`) switches the node to composite mode across Web, Skia, Apple, Android, GTK, Qt, and Windows so your custom child subtree owns rendering and sizing.
 - **Controlled Web picker snaps back during drag**: `ColorPickerWebSystem` intentionally snaps `<input type="color">` back to the Rust-committed value if your `on_change` handler does not update `ColorPicker::value`. If you only listen to `Commit`, the browser dialog tracks live edits until `change` fires.
 - **Disabled state precedence**: A picker is effectively disabled if either `ColorPicker::disabled` or core `Interaction::disabled` is `true`.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-color-picker` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.color_picker` (via the standard host packs or individual leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! component)"
+use nativeview_abi::ColorRgba;
+use nativeview_ui::prelude::*;
+
+pub fn AccentPicker(color: LocalSignal<ColorRgba>) -> impl View {
+    view! {
+        NativeColorPicker(
+            value: color,
+            supports_alpha: false,
+            accessibility_label: "Accent color",
+            on_change: move |c| color.set(c),
+            on_commit: move |c| color.set(c),
+        )
+    }
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewColorPickerSwiftUI and call registry.register(NvColorPickerOverlayComponent()).
+// NativeViewColorPickerApple also exports NvColorPickerDisplayView and NvColorPickerModel.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-color-picker-compose / nativeview-color-picker-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.color_picker.compose.NvColorPickerComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.color_picker.NvColorPickerAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_color_picker_flutter/nativeview_color_picker_flutter.dart
+// provides NvColorPickerTablePainter() and const NvColorPickerFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/color_picker/gtk/component.hpp>      // nv::color_picker_gtk::make_color_picker_component()
+// #include <nv/color_picker/qt/component.hpp>    // nv::color_picker_qt::make_color_picker_component()
+// #include <nv/color_picker/windows/component.hpp> // nv::color_picker_windows::make_color_picker_component()
+
+void register_color_picker(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::color_picker_gtk::make_color_picker_component());
+}
+```
+
+```typescript title="TypeScript (Web/RN surface + @nativeview/color-picker table helpers)"
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
+// Custom TS hosts can import generated table/policy constants, hex/HSV codecs, and style
+// helpers from `@nativeview/color-picker` (`packages/modules/color-picker/ts`).
+export * from '@nativeview/color-picker';
+```
+
+</LangTabs>

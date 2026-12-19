@@ -183,3 +183,75 @@ Always pair `TextInput` with a descriptive `accessibility_label` in `view!` (or 
 - **Apple / SwiftUI**: forwards `accessibilityLabel` and `accessibilityHelp` to the underlying `NSTextField`/`UITextField`.
 - **GTK4**: maps `InputKind::Search` to `GTK_ACCESSIBLE_ROLE_SEARCH_BOX` and other inputs to `GTK_ACCESSIBLE_ROLE_TEXT_BOX`.
 - **Skia**: exposes text editing operations through `A11yEditOp` on `TextInputSkiaSystem`.
+
+## Using from Other Languages
+
+`nativeview-text-input` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.text_input` with the standard host packs (or individual host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+
+<LangTabs>
+
+```rust title="Rust (NodeStore / view!)"
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_text_input::{InputKind, TextInput};
+
+fn configure_email(store: &mut NodeStore, node: NodeId) {
+    let mut tx = store.tx();
+    tx.edit::<TextInput>(node)
+        .input_kind(InputKind::Email)
+        .placeholder("name@example.com");
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewTextInputSwiftUI and call registry.register(NvTextInputOverlayComponent()).
+// NativeViewTextInputSwiftUI also provides NvPlatformTextInput for SwiftUI hosting.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-text-input-compose / nativeview-text-input-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.textinput.compose.NvTextInputComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.textinput.NvTextInputAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart
+// provides NvTextInputTablePainter() and const NvTextInputFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/text_input/gtk/component.hpp>      // nv::text_input_gtk::make_text_input_component()
+// #include <nv/text_input/qt/component.hpp>    // nv::text_input_qt::make_text_input_component()
+// #include <nv/text_input/windows/component.hpp> // nv::text_input_windows::make_text_input_component()
+
+void register_text_input(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::text_input_gtk::make_text_input_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-text-input` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or generate a typed wrapper with `cargo nv codegen export --target web,rn`.
+// Web renders `<input>` / `<textarea>` via `nativeview-text-input-web`.
+export {};
+```
+
+</LangTabs>

@@ -320,3 +320,81 @@ fn main() {
 - **Seconds are hidden despite setting `step_seconds`**: Seconds display only when `normalize_step_seconds(step_seconds) % 60 != 0` (for example `1`, `15`, or `30`). Values like `0` (normalized to `60`), `60`, `300`, or `900` display hours and minutes only.
 - **Inverted `min` and `max` bounds**: `normalize_time_bounds(min, max)` swaps `min` and `max` if `min > max`, and treats values outside `0..=86_399` as `TIME_NONE` (unbounded).
 - **Native picker does not render when children are attached**: By design, adding any visible child node to an `nv.time_picker` node puts it in composite deferral mode across all hosts. Remove visible children (or set `Display::None`) to mount the standalone native control.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-time-picker` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.time_picker` (via the standard host packs or individual leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! component)"
+use nativeview_i18n::CalendarTime;
+use nativeview_ui::prelude::*;
+
+pub fn StandupTimeField(time: LocalSignal<Option<CalendarTime>>) -> impl View {
+    view! {
+        NativeTimePicker(
+            value: move || time.get(),
+            placeholder: "HH:MM",
+            accessibility_label: "Daily standup time",
+            on_change: move |next| time.set(next),
+        )
+    }
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewTimePickerSwiftUI and call registry.register(NvTimePickerOverlayComponent()).
+// NativeViewTimePickerApple also exports NvAppleTimePickerRepresentable and NvTimePickerDisplayView.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-time-picker-compose / nativeview-time-picker-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.time_picker.compose.NvTimePickerComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.time_picker.NvTimePickerAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_time_picker_flutter/nativeview_time_picker_flutter.dart
+// provides NvTimePickerTablePainter() and const NvTimePickerFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/time_picker/gtk/component.hpp>      // nv::time_picker_gtk::make_time_picker_component()
+// #include <nv/time_picker/qt/component.hpp>    // nv::time_picker_qt::make_time_picker_component()
+// #include <nv/time_picker/windows/component.hpp> // nv::time_picker_windows::make_time_picker_component()
+
+void register_time_picker(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::time_picker_gtk::make_time_picker_component());
+}
+```
+
+```typescript title="TypeScript (Web/RN surface + @nativeview/time-picker table helpers)"
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
+// Custom TS hosts can import generated table/policy constants, time codecs (`time.ts`),
+// and style helpers from `@nativeview/time-picker` (`packages/modules/time-picker/ts`).
+export * from '@nativeview/time-picker';
+```
+
+</LangTabs>
