@@ -2,6 +2,7 @@
 //! `TabPanel`, `nativeview-virtual-list` showcase, and `KeyboardAvoidingView` preview.
 
 pub mod observer;
+pub mod scroll_snap;
 
 use nativeview_abi::{FlexAlign, FlexJustify, KeyboardInsetFlags};
 use nativeview_interop::traits::{use_trait, SafeAreaInsets};
@@ -20,6 +21,7 @@ use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, Chi
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
 use observer::LayoutObserverShowcase;
+use scroll_snap::ScrollSnapShowcase;
 use crate::sections::virtualization::VirtualizationShowcase;
 use crate::sections::{
     caption_muted_style, ui_bold_style, ui_muted_style, ui_secondary_style, ui_text_style,
@@ -474,6 +476,9 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
+
+            // Scroll Snapping Showcase (carousel + wheel picker with native platform scroll physics)
+            ScrollSnapShowcase(pseudo: pseudo)
 
             // Layout Observer Showcase (`use_node_rect` + `on_layout` via lazy `ResizeObserver`)
             LayoutObserverShowcase(pseudo: pseudo)

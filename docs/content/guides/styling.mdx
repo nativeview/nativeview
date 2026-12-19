@@ -658,6 +658,44 @@ pub fn FlipCard(flipped: LocalSignal<bool>) -> impl View {
 - **Projective hit-testing & backface culling**: `LaidOutScene::hit_test` and native host hit-testers unproject pointer coordinates through the exact 3x3 projective homography and skip nodes whose backface faces the viewer with `backface-visibility: hidden`, so a hidden front face never intercepts clicks meant for the visible back face.
 - **Motion interpolation**: `nativeview-motion` interpolates `rotate_x`, `rotate_y`, `translate_z`, and `perspective` across springs, transitions, keyframes, and `MotionValue` bindings (`motion_rotate_x`, `motion_rotate_y`, `motion_translate_z`, `motion_perspective`). Under `prefers-reduced-motion`, transitions snap or can switch to an opacity cross-fade.
 
+## Scroll Snapping
+
+Scroll containers support item-level scroll snapping for carousels, wheel pickers, and paging lists using each platform's own scroll deceleration physics. Configure snap axes, strictness, and snapport padding on the scroll container, and snap alignment and stop behavior on its items.
+
+| `tw!` utility | `TypedStyle` builder | Effect |
+| :--- | :--- | :--- |
+| `snap-none` `snap-x` `snap-y` `snap-both` | `.scroll_snap_none()` `.scroll_snap_x()` `.scroll_snap_y()` `.scroll_snap_both()` | Axes on which the scroll container snaps to aligned items |
+| `snap-mandatory` `snap-proximity` | `.scroll_snap_mandatory()` `.scroll_snap_proximity()` | Mandatory always snaps; proximity snaps only within `min(30% of snapport, 200px)` |
+| `scroll-p-*` `scroll-px-*` `scroll-py-*` `scroll-pt-*` `scroll-pr-*` `scroll-pb-*` `scroll-pl-*` | `.scroll_padding(px)` `.scroll_padding_xy(x, y)` `.scroll_padding_edges(t, r, b, l)` | Insets the container snapport in logical pixels |
+| `snap-start` `snap-center` `snap-end` `snap-align-none` | `.snap_start()` `.snap_center()` `.snap_end()` `.snap_align_none()` | Item alignment edge (`start` and `end` flip automatically in RTL) |
+| `snap-normal` `snap-always` | `.snap_normal()` `.snap_always()` | `snap-always` prevents a fast fling from skipping past the item |
+
+### Observing the snapped item index
+
+Attach `.on_scroll_snap(...)` to the scroll container and read `cx.event().scroll_snap_index()` to observe the 0-based index among visible snap-aligned children (`display: contents` wrappers are flattened and non-snapping spacers are skipped):
+
+```rust title="Horizontal snap carousel with active card index"
+use nativeview::prelude::*;
+
+#[component]
+pub fn CardCarousel(active: LocalSignal<usize>) -> impl View {
+    Node::new()
+        .class(tw!("overflow-x-auto snap-x snap-mandatory flex-row gap-3"))
+        .on_scroll_snap(move |cx| {
+            if let Some(idx) = cx.event().scroll_snap_index() {
+                active.set(idx as usize);
+            }
+        })
+        .children(vec![
+            AnyView::new(Node::new().class(tw!("w-[220px] h-[120px] shrink-0 snap-center snap-always"))),
+            AnyView::new(Node::new().class(tw!("w-[220px] h-[120px] shrink-0 snap-center snap-always"))),
+            AnyView::new(Node::new().class(tw!("w-[220px] h-[120px] shrink-0 snap-center snap-always"))),
+        ])
+}
+```
+
+`ScrollProps` also exposes `.scroll_snap_axis(...)`, `.scroll_snap_strictness(...)`, and `.scroll_padding(...)` for reactive scroll bindings.
+
 ## Custom Shapes
 
 `rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).

@@ -89,6 +89,17 @@ pub(crate) type MountStyleHook = fn(
     ScopeId,
 );
 
+#[inline]
+pub(crate) fn resync_scroll_if_attached(cx: &mut MountCx<'_>, node: NodeId, had_scroll: bool) {
+    if !had_scroll && cx.tx.store().has::<nativeview_tables::tables::Scroll>(node) {
+        cx.events.resync_table_listeners(
+            &mut cx.tx,
+            node,
+            <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::DESC.key,
+        );
+    }
+}
+
 pub(crate) fn apply_reactive_style_cx(
     cx: &mut MountCx<'_>,
     node: NodeId,
@@ -103,6 +114,7 @@ pub(crate) fn apply_reactive_style_cx(
     if overrides == *prev_overrides && prev.as_ref() == next {
         return;
     }
+    let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
     let mut applied = false;
     match next {
         Some(style) => {
@@ -126,6 +138,7 @@ pub(crate) fn apply_reactive_style_cx(
         }
     }
     if applied {
+        resync_scroll_if_attached(cx, node, had_scroll);
         *prev = next.cloned();
         *prev_overrides = overrides;
     }
@@ -153,8 +166,10 @@ pub(crate) fn mount_static_style_only(
     _scope: ScopeId,
 ) {
     if let ElementStyle::Static(style) = style {
+        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
         let overrides = cx.style_overrides(node).copied();
         style.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
+        resync_scroll_if_attached(cx, node, had_scroll);
     }
 }
 
@@ -172,8 +187,10 @@ pub(crate) fn mount_style_only(
         ElementStyle::Static(style)
         | ElementStyle::Required(Prop::Static(style))
         | ElementStyle::Optional(OptProp::Static(Some(style))) => {
+            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
             let overrides = cx.style_overrides(node).copied();
             style.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
+            resync_scroll_if_attached(cx, node, had_scroll);
         }
         ElementStyle::Required(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;

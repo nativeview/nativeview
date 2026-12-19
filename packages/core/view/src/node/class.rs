@@ -111,10 +111,12 @@ fn mount_class_and_style(
         | (Prop::Static(spec), ElementStyle::Optional(OptProp::Static(Some(overlay))))
             if !spec.is_theme_dependent() =>
         {
+            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
             let mut merged = spec.into_static_owned();
             merged.merge(&overlay);
             let overrides = cx.style_overrides(node).copied();
             merged.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
+            super::resync_scroll_if_attached(cx, node, had_scroll);
         }
         (class_prop, style_slot) => {
             mount_combined_reactive(class_prop, style_slot, node, scope);
@@ -127,8 +129,10 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
         // Zero-closure fast path: static non-themed spec applied once during mount with zero
         // reactive effect subscription and zero ThemeStyleCache lookup.
         Prop::Static(spec) if !spec.is_theme_dependent() => {
+            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
             let overrides = cx.style_overrides(node).copied();
             apply_static_spec(&spec, &mut cx.tx, node, overrides.as_ref());
+            super::resync_scroll_if_attached(cx, node, had_scroll);
         }
         // Dynamically composed theme/env closure: apply directly as TypedStyle without borrowing
         // ThemeStyleCache or baking unused PackedStyle patches on every update.
@@ -155,9 +159,11 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
             if let Some(ref ts) = theme_scope
                 && ts.palette_id().is_some()
             {
+                let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
                 let next = untrack(|| resolve_themed_spec_packed(&spec, Some(ts)));
                 let overrides = cx.style_overrides(node).copied();
                 next.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
+                super::resync_scroll_if_attached(cx, node, had_scroll);
             } else {
                 let mut prev: Option<Arc<PackedStyle>> = None;
                 let mut prev_overrides: Option<StyleOverrideMask> = None;
@@ -308,6 +314,7 @@ fn apply_packed_effect(
         if !cx.tx.store().is_live(node) {
             return;
         }
+        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
         let overrides = cx.style_overrides(node).copied();
         if overrides == *prev_overrides {
             if PackedStyle::apply_arc_with_prev(
@@ -317,6 +324,7 @@ fn apply_packed_effect(
                 node,
                 overrides.as_ref(),
             ) {
+                super::resync_scroll_if_attached(cx, node, had_scroll);
                 next_overrides = overrides;
                 applied = true;
             }
@@ -332,6 +340,7 @@ fn apply_packed_effect(
                 node,
                 overrides.as_ref(),
             );
+            super::resync_scroll_if_attached(cx, node, had_scroll);
             next_overrides = overrides;
             applied = true;
         }
@@ -417,8 +426,10 @@ fn apply_dynamic_packed(
         {
             return;
         }
+        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
         if prev.is_none() && overrides.is_none() && next.is_pure_patch() {
             next.apply_to_tx(&mut cx.tx, node);
+            super::resync_scroll_if_attached(cx, node, had_scroll);
             next_overrides = overrides;
             applied = true;
             return;
@@ -434,6 +445,7 @@ fn apply_dynamic_packed(
             node,
             overrides.as_ref(),
         );
+        super::resync_scroll_if_attached(cx, node, had_scroll);
         next_overrides = overrides;
         applied = true;
     });
@@ -456,6 +468,7 @@ fn apply_dynamic_typed(
         if !cx.tx.store().is_live(node) {
             return;
         }
+        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
         let overrides = cx.style_overrides(node).copied();
         if let Some(ref old) = *prev {
             old.as_style()
@@ -468,6 +481,7 @@ fn apply_dynamic_typed(
             node,
             overrides.as_ref(),
         );
+        super::resync_scroll_if_attached(cx, node, had_scroll);
         next_overrides = overrides;
         applied = true;
     });
