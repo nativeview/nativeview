@@ -119,7 +119,7 @@ void runEventBatch(Check c) {
       payload: const [7, 8, 9, 10, 11, 12],
       timestamp: tsBig,
     ),
-    RuntimeEvent.scrollSnap(25, 320.0, 0.0, 960.0, 200.0, timestampUs: 117),
+    RuntimeEvent.scrollSnap(25, 320.0, 0.0, 960.0, 200.0, itemIndexPlusOne: 3, timestampUs: 117),
   ];
 
   final batch = EventBatch.encode(events, defaultSurfaceId: 4);
@@ -245,7 +245,38 @@ void runEventBatch(Check c) {
   // Scroll snap.
   final snap = decoded[22];
   c.eq(snap.scrollEvent, NvScrollEvent.snap, 'scrollSnap enum');
-  c.eq((snap.nodeId, snap.x, snap.y, snap.width, snap.height), (25, 320.0, 0.0, 960.0, 200.0), 'scrollSnap fields');
+  c.eq((snap.nodeId, snap.x, snap.y, snap.width, snap.height, snap.scrollSnapIndex),
+      (25, 320.0, 0.0, 960.0, 200.0, 2), 'scrollSnap fields + itemIndex');
+
+  // Shared item-level scroll-snap solver: Always barrier, Proximity miss, RTL flip.
+  const cards = <NvItemSnapSpan>[
+    (start: 0.0, extent: 200.0, align: NvScrollSnapAlign.center, stop: NvScrollSnapStop.normal, index: 0),
+    (start: 220.0, extent: 200.0, align: NvScrollSnapAlign.center, stop: NvScrollSnapStop.always, index: 1),
+    (start: 440.0, extent: 200.0, align: NvScrollSnapAlign.center, stop: NvScrollSnapStop.normal, index: 2),
+    (start: 660.0, extent: 200.0, align: NvScrollSnapAlign.center, stop: NvScrollSnapStop.normal, index: 3),
+  ];
+  final alwaysRes = nvResolveItemSnapAxis(
+    const NvItemSnapAxisParams(
+      currentOffset: 0.0, projectedOffset: 560.0, velocity: 1200.0, viewport: 300.0,
+      minOffset: 0.0, maxOffset: 560.0, strictness: NvScrollSnapStrictness.mandatory,
+    ),
+    (emit) => cards.forEach(emit),
+  );
+  c.that(alwaysRes != null && alwaysRes.itemIndex == 1 && (alwaysRes.offset - 170.0).abs() < 0.01,
+      'nvResolveItemSnapAxis Always barrier stops at card 1');
+  final proxRes = nvResolveItemSnapAxis(
+    const NvItemSnapAxisParams(
+      currentOffset: 280.0, projectedOffset: 280.0, velocity: 0.0, viewport: 300.0,
+      minOffset: 0.0, maxOffset: 560.0, strictness: NvScrollSnapStrictness.proximity,
+    ),
+    (emit) => cards.forEach(emit),
+  );
+  c.eq(proxRes, null, 'nvResolveItemSnapAxis Proximity misses midpoint');
+  final rtlOff = nvItemSnapOffset(
+    itemStart: 200.0, itemExtent: 100.0, align: NvScrollSnapAlign.start,
+    viewport: 300.0, minOffset: 0.0, maxOffset: 500.0, padStart: 0.0, padEnd: 20.0, isRtl: true,
+  );
+  c.that(rtlOff != null && (rtlOff - 20.0).abs() < 0.01, 'nvItemSnapOffset RTL flips Start to End');
 
   // Scroll prepare.
   final prepDec = EventBatch.fromWireBytes(

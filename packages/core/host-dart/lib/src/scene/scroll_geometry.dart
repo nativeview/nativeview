@@ -3,7 +3,10 @@ library;
 
 import 'dart:math' as math;
 
-import '../generated/nv_tables.generated.dart' show NvScrollAxes;
+import '../generated/nv_abi_const.generated.dart'
+    show nvScrollSnapProximityMaxPx, nvScrollSnapProximityRatioDen, nvScrollSnapProximityRatioNum;
+import '../generated/nv_tables.generated.dart'
+    show NvScrollAxes, NvScrollSnapAlign, NvScrollSnapStop, NvScrollSnapStrictness;
 
 /// Single-axis scroll fading-edge extents `(startPx, endPx)`.
 (double, double) nvComputeFadingEdgeExtents(double scrollOffset, double contentExtent, double viewportExtent, double length) {
@@ -81,4 +84,167 @@ double nvPagingSnapAxis(double offset, double viewport, double content) {
     x: allowX ? nvPagingSnapAxis(x, viewportW, contentW) : (x.isFinite && x > 0.0 ? x : 0.0),
     y: allowY ? nvPagingSnapAxis(y, viewportH, contentH) : (y.isFinite && y > 0.0 ? y : 0.0),
   );
+}
+
+/// One snap-eligible child span along a single axis (container-relative logical px).
+typedef NvItemSnapSpan = ({double start, double extent, int align, int stop, int index});
+
+/// Single-axis item-level scroll-snap parameters matching Rust `AxisSnapParams`.
+final class NvItemSnapAxisParams {
+  const NvItemSnapAxisParams({
+    required this.currentOffset,
+    required this.projectedOffset,
+    required this.velocity,
+    required this.viewport,
+    required this.minOffset,
+    required this.maxOffset,
+    this.padStart = 0.0,
+    this.padEnd = 0.0,
+    this.strictness = NvScrollSnapStrictness.proximity,
+    this.isRtl = false,
+  });
+
+  final double currentOffset;
+  final double projectedOffset;
+  final double velocity;
+  final double viewport;
+  final double minOffset;
+  final double maxOffset;
+  final double padStart;
+  final double padEnd;
+  final int strictness;
+  final bool isRtl;
+}
+
+/// Resolved single-axis snap offset and 0-based snapped item index.
+typedef NvItemSnapAxisResult = ({double offset, int itemIndex});
+
+/// Resolved 2D scroll-snap landing target `(x, y)` and optional 1-based snapped item index (`0` = none).
+typedef NvSceneScrollSnapResult = ({double x, double y, bool snappedX, bool snappedY, int itemIndexPlusOne});
+
+/// Single-source proximity threshold derived from generated `nvScrollSnapProximity*` ABI constants.
+double nvScrollSnapProximityThreshold(double snapportSize) {
+  if (!snapportSize.isFinite || !(snapportSize > 0.0)) return 0.0;
+  final ratio = nvScrollSnapProximityRatioNum / nvScrollSnapProximityRatioDen;
+  return math.min(snapportSize * ratio, nvScrollSnapProximityMaxPx.toDouble());
+}
+
+/// Clamped target scroll offset for a single child span along one axis (matches Rust `item_snap_offset`).
+double? nvItemSnapOffset({
+  required double itemStart,
+  required double itemExtent,
+  required int align,
+  required double viewport,
+  required double minOffset,
+  required double maxOffset,
+  double padStart = 0.0,
+  double padEnd = 0.0,
+  bool isRtl = false,
+}) {
+  if (align == NvScrollSnapAlign.none ||
+      !itemStart.isFinite ||
+      !itemExtent.isFinite ||
+      !viewport.isFinite ||
+      !(viewport > 0.0) ||
+      !minOffset.isFinite ||
+      !maxOffset.isFinite) {
+    return null;
+  }
+  final ps = padStart.isFinite ? padStart.clamp(0.0, viewport).toDouble() : 0.0;
+  final pe = padEnd.isFinite ? padEnd.clamp(0.0, viewport - ps).toDouble() : 0.0;
+  final snapportStart = ps;
+  final snapportEnd = math.max(snapportStart, viewport - pe);
+  final snapportSize = snapportEnd - snapportStart;
+  var eff = align;
+  if (isRtl) {
+    if (eff == NvScrollSnapAlign.start) {
+      eff = NvScrollSnapAlign.end;
+    } else if (eff == NvScrollSnapAlign.end) {
+      eff = NvScrollSnapAlign.start;
+    }
+  }
+  final double raw;
+  switch (eff) {
+    case NvScrollSnapAlign.start:
+      raw = itemStart - snapportStart;
+    case NvScrollSnapAlign.center:
+      raw = (itemStart + 0.5 * itemExtent) - (snapportStart + 0.5 * snapportSize);
+    case NvScrollSnapAlign.end:
+      raw = (itemStart + itemExtent) - snapportEnd;
+    default:
+      return null;
+  }
+  if (!raw.isFinite) return null;
+  final lo = math.min(minOffset, maxOffset);
+  final hi = math.max(minOffset, maxOffset);
+  return raw.clamp(lo, hi).toDouble();
+}
+
+/// Single-pass item-level snap target solver matching Rust `resolve_axis_snap_iter`.
+NvItemSnapAxisResult? nvResolveItemSnapAxis(
+  NvItemSnapAxisParams p,
+  void Function(void Function(NvItemSnapSpan) emit) forEachItem,
+) {
+  const snapEps = 0.5;
+  const tieEps = 1e-4;
+  if (!p.viewport.isFinite || !(p.viewport > 0.0) || !p.minOffset.isFinite || !p.maxOffset.isFinite) {
+    return null;
+  }
+  final lo = math.min(p.minOffset, p.maxOffset);
+  final hi = math.max(p.minOffset, p.maxOffset);
+  final origin = p.currentOffset.isFinite ? p.currentOffset.clamp(lo, hi).toDouble() : lo;
+  final projected = p.projectedOffset.isFinite ? p.projectedOffset.clamp(lo, hi).toDouble() : origin;
+  final ps = p.padStart.isFinite ? p.padStart.clamp(0.0, p.viewport).toDouble() : 0.0;
+  final pe = p.padEnd.isFinite ? p.padEnd.clamp(0.0, p.viewport - ps).toDouble() : 0.0;
+  final snapportSize = math.max(0.0, p.viewport - ps - pe);
+  final movingForward = projected > origin + snapEps;
+  final movingBackward = projected < origin - snapEps;
+
+  double? bestDist;
+  NvItemSnapAxisResult? best;
+  NvItemSnapAxisResult? barrier;
+
+  forEachItem((item) {
+    final target = nvItemSnapOffset(
+      itemStart: item.start,
+      itemExtent: item.extent,
+      align: item.align,
+      viewport: p.viewport,
+      minOffset: lo,
+      maxOffset: hi,
+      padStart: ps,
+      padEnd: pe,
+      isRtl: p.isRtl,
+    );
+    if (target == null) return;
+    final dist = (target - projected).abs();
+    if (best == null ||
+        dist + tieEps < bestDist! ||
+        ((dist - bestDist!).abs() <= tieEps && item.index < best!.itemIndex)) {
+      bestDist = dist;
+      best = (offset: target, itemIndex: item.index);
+    }
+    if (item.stop == NvScrollSnapStop.always) {
+      if (movingForward && target > origin + snapEps && target < projected - snapEps) {
+        if (barrier == null ||
+            target + tieEps < barrier!.offset ||
+            ((target - barrier!.offset).abs() <= tieEps && item.index < barrier!.itemIndex)) {
+          barrier = (offset: target, itemIndex: item.index);
+        }
+      } else if (movingBackward && target < origin - snapEps && target > projected + snapEps) {
+        if (barrier == null ||
+            target > barrier!.offset + tieEps ||
+            ((target - barrier!.offset).abs() <= tieEps && item.index < barrier!.itemIndex)) {
+          barrier = (offset: target, itemIndex: item.index);
+        }
+      }
+    }
+  });
+
+  if (barrier != null) return barrier;
+  if (best == null) return null;
+  if (p.strictness == NvScrollSnapStrictness.proximity && bestDist! > nvScrollSnapProximityThreshold(snapportSize)) {
+    return null;
+  }
+  return best;
 }

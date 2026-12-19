@@ -228,6 +228,7 @@ final class EventBatch {
         p1 = f32ToBits(e.y);
         p2 = f32ToBits(e.width);
         p3 = f32ToBits(e.height);
+        p4 = e.payload4 & 0xFFFFFFFF;
       }
 
       view

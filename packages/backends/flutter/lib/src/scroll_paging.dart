@@ -54,6 +54,7 @@ final class NvScrollPagingCoordinator {
   final Map<int, Offset> _dragStartOffsets = <int, Offset>{};
   bool _awaitingDragSettle = false;
   int? _deferredDragSettleNode;
+  Offset? _deferredDragOrigin;
   final Map<int, Offset> _wheelStartOffsets = <int, Offset>{};
   int? _pendingWheelNode;
   Timer? _settleTimer;
@@ -75,6 +76,7 @@ final class NvScrollPagingCoordinator {
     }
     if (_deferredDragSettleNode == nodeId) {
       _deferredDragSettleNode = null;
+      _deferredDragOrigin = null;
     }
     _wheelStartOffsets.remove(nodeId);
     _dragStartOffsets.remove(nodeId);
@@ -84,6 +86,7 @@ final class NvScrollPagingCoordinator {
   void cancelPending() {
     _pendingWheelNode = null;
     _deferredDragSettleNode = null;
+    _deferredDragOrigin = null;
     _wheelStartOffsets.clear();
     _dragStartOffsets.clear();
     _awaitingDragSettle = false;
@@ -112,7 +115,7 @@ final class NvScrollPagingCoordinator {
         final id = scroll.owner(r);
         if (id == 0 || (keepExisting && dest.containsKey(id))) continue;
         final i = t.s.indexOf(id);
-        if (i <= 0 || t.isDisplayNone(i) || !t.scrollPaging(i) || t.isSubtreeDisabled(i)) continue;
+        if (i <= 0 || t.isDisplayNone(i) || !t.hasScrollSnap(i) || t.isSubtreeDisabled(i)) continue;
         dest[id] = t.scrollShift(i);
       }
     });
@@ -186,6 +189,7 @@ final class NvScrollPagingCoordinator {
   void syncAfterFrame() {
     if (_host.isDisposed()) return;
     int? dragMoved;
+    Offset? dragOrigin;
     _host.withTree((t) {
       final epoch = t.s.sceneEpoch;
       if (_lastSceneEpoch != null && _lastSceneEpoch != epoch) {
@@ -219,10 +223,11 @@ final class NvScrollPagingCoordinator {
       if (_awaitingDragSettle) {
         for (final entry in _dragStartOffsets.entries) {
           final i = t.s.indexOf(entry.key);
-          if (i <= 0 || t.isDisplayNone(i) || !t.scrollPaging(i) || t.isSubtreeDisabled(i)) continue;
+          if (i <= 0 || t.isDisplayNone(i) || !t.hasScrollSnap(i) || t.isSubtreeDisabled(i)) continue;
           final cur = t.scrollShift(i);
           if ((cur.dx - entry.value.dx).abs() > 0.5 || (cur.dy - entry.value.dy).abs() > 0.5) {
             dragMoved = entry.key;
+            dragOrigin = entry.value;
             break;
           }
         }
@@ -233,8 +238,9 @@ final class NvScrollPagingCoordinator {
     if (dragMoved != null && !_host.isDisposed()) {
       if (_host.isAbsorbingFrame()) {
         _deferredDragSettleNode = dragMoved;
+        _deferredDragOrigin = dragOrigin;
       } else {
-        settleNode(dragMoved!);
+        settleNode(dragMoved!, origin: dragOrigin);
       }
     }
   }
@@ -242,9 +248,11 @@ final class NvScrollPagingCoordinator {
   /// Runs a drag settle deferred out of `_absorbFrame` so post-`on_scroll` ticks observe the new scene.
   void flushDeferredDragSettle() {
     final nodeId = _deferredDragSettleNode;
+    final origin = _deferredDragOrigin;
     _deferredDragSettleNode = null;
+    _deferredDragOrigin = null;
     if (nodeId != null && !_host.isDisposed()) {
-      settleNode(nodeId);
+      settleNode(nodeId, origin: origin);
     }
   }
 
@@ -259,50 +267,55 @@ final class NvScrollPagingCoordinator {
     _pendingWheelNode = null;
 
     int? target;
+    Offset? origin;
     if (tracked.isNotEmpty) {
-      target = _host.withTree((t) {
+      final hit = _host.withTree((t) {
         for (final entry in tracked.entries) {
           final i = t.s.indexOf(entry.key);
-          if (i <= 0 || t.isDisplayNone(i) || !t.scrollPaging(i) || t.isSubtreeDisabled(i)) continue;
+          if (i <= 0 || t.isDisplayNone(i) || !t.hasScrollSnap(i) || t.isSubtreeDisabled(i)) continue;
           final cur = t.scrollShift(i);
           if ((cur.dx - entry.value.dx).abs() > 0.5 || (cur.dy - entry.value.dy).abs() > 0.5) {
-            return entry.key;
+            return (entry.key, entry.value);
           }
         }
         return null;
       });
+      target = hit?.$1;
+      origin = hit?.$2;
     } else {
       target = fallback;
     }
-    return target != null && settleNode(target);
+    return target != null && settleNode(target, origin: origin);
   }
 
-  bool settleNode(int nodeId) {
+  bool settleNode(int nodeId, {Offset? origin}) {
     cancelNode(nodeId);
     if (_host.isDisposed() || nodeId == 0) return false;
     final info = _host.withTree((t) {
       final i = t.s.indexOf(nodeId);
-      if (i <= 0 || t.isDisplayNone(i) || !t.isScrollContainer(i) || !t.scrollPaging(i) || t.isSubtreeDisabled(i)) {
+      if (i <= 0 || t.isDisplayNone(i) || !t.isScrollContainer(i) || !t.hasScrollSnap(i) || t.isSubtreeDisabled(i)) {
         return null;
       }
+      final cur = t.scrollShift(i);
+      final start = origin ?? cur;
+      final snap = t.resolveSceneScrollSnap(
+        i,
+        currentX: start.dx,
+        currentY: start.dy,
+        projectedX: cur.dx,
+        projectedY: cur.dy,
+      );
       return (
-        axes: t.scrollAxes(i),
-        rect: t.rectOf(i),
+        snap: snap,
         content: t.contentSize(i),
-        cur: t.scrollShift(i),
+        cur: cur,
         seq: t.scrollRequestedSeq(i),
+        hasItemSnap: t.scrollSnapAxis(i) != NvScrollSnapAxis.none,
+        paging: t.scrollPaging(i),
       );
     });
     if (info == null) return false;
-    final snap = nvPagingSnapTarget(
-      axes: info.axes,
-      x: info.cur.dx,
-      y: info.cur.dy,
-      viewportW: info.rect.width,
-      viewportH: info.rect.height,
-      contentW: info.content.width,
-      contentH: info.content.height,
-    );
+    final snap = info.snap;
     var finalX = snap.x, finalY = snap.y;
     var acted = false;
     if ((snap.x - info.cur.dx).abs() > 0.5 || (snap.y - info.cur.dy).abs() > 0.5) {
@@ -320,18 +333,27 @@ final class NvScrollPagingCoordinator {
     if (_host.isDisposed()) return acted;
     final shouldEmit = _host.withTree((t) {
       final i = t.s.indexOf(nodeId);
+      final activeSnap = info.paging || (info.hasItemSnap && (snap.snappedX || snap.snappedY));
       return i > 0 &&
           !t.isDisplayNone(i) &&
           t.isScrollContainer(i) &&
-          t.scrollPaging(i) &&
+          t.hasScrollSnap(i) &&
+          activeSnap &&
           t.wantsScrollSnap(i) &&
           !t.isSubtreeDisabled(i) &&
           t.scrollRequestedSeq(i) == info.seq;
     });
     if (shouldEmit) {
       _host.dispatch([
-        RuntimeEvent.scrollSnap(nodeId, finalX, finalY, info.content.width, info.content.height,
-            timestampUs: _host.nowUs()),
+        RuntimeEvent.scrollSnap(
+          nodeId,
+          finalX,
+          finalY,
+          info.content.width,
+          info.content.height,
+          itemIndexPlusOne: snap.itemIndexPlusOne,
+          timestampUs: _host.nowUs(),
+        ),
       ]);
       acted = true;
     }

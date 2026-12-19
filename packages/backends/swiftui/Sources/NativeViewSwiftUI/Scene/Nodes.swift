@@ -293,7 +293,7 @@ public struct NvRuntimeTables {
     }
 
     public func effectiveIsRtl(_ i: Int) -> Bool {
-        if i >= 0 && UInt32(scene.facts.layoutDirectionAt(UInt32(i))) == NvDirection.rtl.rawValue {
+        if i >= 0 && UInt32(scene.facts.layoutDirectionAt(UInt32(i))) == nvLayoutDirRtl {
             return true
         }
         guard let layout else { return false }

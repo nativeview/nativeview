@@ -228,7 +228,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.displayContents(s, i)) place(s, i, forcePlace);
         }
         if (!prealloc.isClosed()) {
-            scrollSync.sizeScrollContents(s, density, pass);
+            scrollSync.sizeScrollContents(s, tables, density, pass);
             scrollSync.layoutUpdatedScrollContents(this);
         }
     }
@@ -259,7 +259,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
-        scrollSync.sizeScrollContents(s, density, pass);
+        scrollSync.sizeScrollContents(s, tables, density, pass);
         scrollSync.layoutUpdatedScrollContents(this);
         if (s.dirtyResourceCount() > 0) {
             NvViewStyle.syncDirtyCoreResources(s, surface, root, rootStyle, nodes, tables, textStyle, density, fontScale);

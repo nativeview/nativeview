@@ -518,7 +518,9 @@ class NvSurfaceController(
     }
 
     /** Scroll container settled onto a scroll-snap target: emits `ScrollEvent::Snap`. */
-    fun scrollSnapped(nodeId: Int, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float) { host.send { it.scrollSnap(nodeId, now(), xDp, yDp, contentWDp, contentHDp) } }
+    fun scrollSnapped(nodeId: Int, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float, itemIndexPlusOne: Int = 0) {
+        host.send { it.scrollSnap(nodeId, now(), xDp, yDp, contentWDp, contentHDp, itemIndexPlusOne) }
+    }
 
     /** Speculative lookahead rect `(x, y, w, h)` (dp) ahead of a fling: emits `ScrollEvent::Prepare`. */
     fun scrollPrepared(nodeId: Int, xDp: Float, yDp: Float, widthDp: Float, heightDp: Float) { host.send { it.scrollPrepare(nodeId, now(), xDp, yDp, widthDp, heightDp) } }

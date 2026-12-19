@@ -6,7 +6,9 @@ import android.widget.TextView;
 
 import io.github.nativeview.android.NvAndroidComponent;
 import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.ScrollSnap;
 import io.github.nativeview.host.Transform2D;
+import io.github.nativeview.host.generated.NvTables;
 
 /** One live node's realized View and what {@code NvSceneRenderer} last applied to it. */
 public final class NvViewNode {
@@ -25,10 +27,18 @@ public final class NvViewNode {
     /** Pending layout listener waiting to apply a deferred scroll offset once {@code view} lays out. */
     public View.OnLayoutChangeListener pendingScrollListener;
     public boolean scrollPaging;
+    public int scrollSnapAxis;
+    public ScrollSnap.Config scrollSnap;
+    public float dragStartScrollX;
+    public float dragStartScrollY;
     public int keyboardDismissMode;
     public boolean wantsScrollSnap;
     public boolean wantsScrollPrepare;
     public int lastRequestedSeq;
+
+    public boolean hasScrollSnap() {
+        return scrollPaging || scrollSnapAxis != NvTables.Values.ScrollSnapAxis.NONE;
+    }
     public final NvViewStyle.ViewState style = new NvViewStyle.ViewState();
     /** Renderer pass that last synced this node / sized or laid out its scroll content. */
     public int boundPass;

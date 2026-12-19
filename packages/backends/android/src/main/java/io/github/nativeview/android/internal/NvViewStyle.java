@@ -26,6 +26,7 @@ import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Tables;
+import io.github.nativeview.host.ScrollSnap;
 import io.github.nativeview.host.SceneSemantics.TextStyle;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
@@ -394,6 +395,8 @@ public final class NvViewStyle {
     public static void applyScrollOverscroll(NvViewNode n, SceneReader s, Tables t, int index, int axes, float density) {
         final int r = s.rowOf(t.scroll, index);
         n.scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING);
+        n.scrollSnapAxis = t.scroll.u32(r, NvTables.Scroll.SCROLL_SNAP_AXIS);
+        n.scrollSnap = ScrollSnap.capture(s, t, index);
         n.keyboardDismissMode = t.scroll.u32(r, NvTables.Scroll.KEYBOARD_DISMISS_MODE);
         final int scrollEvents = t.scroll.events(r, NvTables.Scroll.EVENTS_WORD);
         n.wantsScrollSnap = (scrollEvents & NvTables.Values.ScrollEventSet.SNAP) != 0;
@@ -401,7 +404,7 @@ public final class NvViewStyle {
         final int reqSeq = t.scroll.u32(r, NvTables.Scroll.REQUESTED_SCROLL_SEQ);
         final boolean seqChanged = reqSeq != n.lastRequestedSeq && reqSeq != 0;
         n.lastRequestedSeq = reqSeq;
-        if (!n.scrollPaging || seqChanged) NvBoxViews.cancelScrollSettle(n.view);
+        if (!n.hasScrollSnap() || seqChanged) NvBoxViews.cancelScrollSettle(n.view);
         final int mX = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NvTables.Values.OverscrollBehavior.NONE
                 ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
         final int mY = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE

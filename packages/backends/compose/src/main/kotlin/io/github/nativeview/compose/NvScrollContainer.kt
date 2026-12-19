@@ -1,5 +1,12 @@
 package io.github.nativeview.compose
 
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.DecayAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.calculateTargetValue
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
@@ -32,6 +39,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.internal.NvWindowInsetsBridge
 import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.ScrollSnap
 import io.github.nativeview.host.generated.NvTables
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -157,18 +165,19 @@ internal fun NvScrollContainer(
     val vOverscroll = if (node.overscrollBehaviorY == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     val hOverscroll = if (node.overscrollBehaviorX == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     val defaultFling = if (node.scrollsVertically || node.scrollsHorizontally) ScrollableDefaults.flingBehavior() else null
-    val vFling = if (node.scrollsVertically && defaultFling != null) {
-        remember(defaultFling, across, down, controller, density) {
+    val splineDecay = if (node.scrollsVertically || node.scrollsHorizontally) rememberSplineBasedDecay<Float>() else null
+    val vFling = if (node.scrollsVertically && defaultFling != null && splineDecay != null) {
+        remember(defaultFling, splineDecay, across, down, controller, density) {
             prepareFlingBehavior(
-                defaultFling, vertical = true, across, down, controller, density,
+                defaultFling, splineDecay, vertical = true, across, down, controller, density,
                 programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
             ) { content }
         }
     } else null
-    val hFling = if (node.scrollsHorizontally && defaultFling != null) {
-        remember(defaultFling, across, down, controller, density) {
+    val hFling = if (node.scrollsHorizontally && defaultFling != null && splineDecay != null) {
+        remember(defaultFling, splineDecay, across, down, controller, density) {
             prepareFlingBehavior(
-                defaultFling, vertical = false, across, down, controller, density,
+                defaultFling, splineDecay, vertical = false, across, down, controller, density,
                 programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
             ) { content }
         }
@@ -204,6 +213,7 @@ private data class ScrollSample(val ax: Int, val ay: Int, val scrolling: Boolean
  */
 private fun prepareFlingBehavior(
     delegate: FlingBehavior,
+    decay: DecayAnimationSpec<Float>,
     vertical: Boolean,
     across: ScrollState,
     down: ScrollState,
@@ -217,11 +227,11 @@ private fun prepareFlingBehavior(
 ): FlingBehavior = object : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         val cur = latestNode()
+        val (cw, ch) = content()
+        val ox = if (cur.scrollsHorizontally) across.value / density else 0f
+        val oy = if (cur.scrollsVertically) down.value / density else 0f
         if (programmaticDepth.intValue == 0 && !latestDisabled() && cur.wantsScrollPrepare && abs(initialVelocity) > 1f) {
             val velDp = initialVelocity / density
-            val ox = if (cur.scrollsHorizontally) across.value / density else 0f
-            val oy = if (cur.scrollsVertically) down.value / density else 0f
-            val (cw, ch) = content()
             if (SceneSemantics.scrollPrepareRect(
                     ox, oy, cur.width, cur.height, cw, ch,
                     if (vertical) 0f else velDp,
@@ -236,6 +246,37 @@ private fun prepareFlingBehavior(
                     prepareScratch[2],
                     prepareScratch[3],
                 )
+            }
+        }
+        val cfg = cur.scrollSnap
+        if (programmaticDepth.intValue == 0 && !latestDisabled() && cfg != null &&
+            (if (vertical) cfg.snapsY() else cfg.snapsX())
+        ) {
+            val vp = if (vertical) cur.height else cur.width
+            val maxDp = maxOf(0f, (if (vertical) ch else cw) - vp)
+            if (vp > 0f && maxDp > 0.5f) {
+                val curPx = if (vertical) down.value.toFloat() else across.value.toFloat()
+                val projectedPx = decay.calculateTargetValue(curPx, initialVelocity)
+                val res = ScrollSnap.resolveAxis(
+                    cfg, !vertical, curPx / density, projectedPx / density, initialVelocity / density,
+                    vp, 0f, maxDp, false,
+                )
+                if (res != null) {
+                    val targetPx = res.offset * density
+                    var prev = curPx
+                    var remainingVel = initialVelocity
+                    AnimationState(initialValue = curPx, initialVelocity = initialVelocity).animateTo(
+                        targetValue = targetPx,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    ) {
+                        val delta = value - prev
+                        val consumed = scrollBy(delta)
+                        prev = value
+                        remainingVel = velocity
+                        if (abs(delta - consumed) > 0.5f) cancelAnimation()
+                    }
+                    return remainingVel
+                }
             }
         }
         return with(delegate) { performFling(initialVelocity) }
@@ -258,6 +299,8 @@ private suspend fun trackScroll(
     if (!node.scrollsHorizontally && !node.scrollsVertically) return@coroutineScope
     var wasUserScrolling = false
     var userStartSeq = latestNode().requestedScrollSeq
+    var userStartX = reported[0]
+    var userStartY = reported[1]
     var lastProgGen = programmaticGen.intValue
     var selfSnapGen = -1
     var settleJob: Job? = null
@@ -286,7 +329,11 @@ private suspend fun trackScroll(
         val settled = wasUserScrolling && !scrolling
         val user = scrolling || wasUserScrolling
         if (scrolling) {
-            if (!wasUserScrolling) userStartSeq = latestNode().requestedScrollSeq
+            if (!wasUserScrolling) {
+                userStartSeq = latestNode().requestedScrollSeq
+                userStartX = reported[0]
+                userStartY = reported[1]
+            }
             settleJob?.cancel()
             settleJob = null
             wasUserScrolling = true
@@ -311,12 +358,17 @@ private suspend fun trackScroll(
                 ) return@launch
                 wasUserScrolling = false
                 val cur = latestNode()
-                if (!cur.scrollPaging || latestDisabled() || cur.requestedScrollSeq != seqAtStart) return@launch
+                if (!cur.hasScrollSnap || latestDisabled() || cur.requestedScrollSeq != seqAtStart) return@launch
                 val curX = if (cur.scrollsHorizontally) across.value / density else reported[0]
                 val curY = if (cur.scrollsVertically) down.value / density else reported[1]
                 val (cw, ch) = content()
-                val snapX = if (cur.scrollsHorizontally) SceneSemantics.pagingSnapAxis(curX, cur.width, cw) else curX
-                val snapY = if (cur.scrollsVertically) SceneSemantics.pagingSnapAxis(curY, cur.height, ch) else curY
+                val snap = ScrollSnap.resolve2D(
+                    cur.scrollSnap, cur.scrollAxes, cur.scrollPaging,
+                    userStartX, userStartY, curX, curY, curX - userStartX, curY - userStartY,
+                    cur.width, cur.height, cw, ch, false,
+                )
+                val snapX = snap.x
+                val snapY = snap.y
                 val sdx = snapX - reported[0]
                 val sdy = snapY - reported[1]
                 var expectedGen = genAtStart
@@ -337,11 +389,12 @@ private suspend fun trackScroll(
                     controller.scrolled(cur.id, sdx, sdy, snapX, snapY, cw, ch)
                 }
                 val after = latestNode()
-                if (after.scrollPaging && after.wantsScrollSnap && !latestDisabled() &&
+                val activeSnap = after.scrollPaging || (after.scrollSnap != null && snap.snapped())
+                if (activeSnap && after.wantsScrollSnap && !latestDisabled() &&
                     after.requestedScrollSeq == seqAtStart &&
                     programmaticDepth.intValue == 0 && programmaticGen.intValue == expectedGen
                 ) {
-                    controller.scrollSnapped(after.id, snapX, snapY, cw, ch)
+                    controller.scrollSnapped(after.id, snapX, snapY, cw, ch, snap.itemIndexPlusOne)
                 }
             }
         }

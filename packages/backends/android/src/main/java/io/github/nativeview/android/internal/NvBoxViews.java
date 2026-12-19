@@ -35,6 +35,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 
 /**
@@ -68,6 +69,7 @@ public final class NvBoxViews {
     public interface ScrollSettleTarget {
         void setOnUserScrollSettled(Runnable onSettled);
         void setOnFling(IntConsumer onFling);
+        default void setFlingSnapTarget(IntUnaryOperator target) {}
         default void setDragCallbacks(DragCallbacks callbacks) {}
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
@@ -486,6 +488,7 @@ public final class NvBoxViews {
         private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
         private float shapeInsetPx;
         private IntConsumer onFling;
+        private IntUnaryOperator flingSnapTarget;
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -496,10 +499,15 @@ public final class NvBoxViews {
         }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
+        @Override public void setFlingSnapTarget(IntUnaryOperator target) { flingSnapTarget = target; }
         @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
-        @Override public void fling(int velocityY) { super.fling(velocityY); if (onFling != null) onFling.accept(velocityY); }
+        @Override public void fling(int velocityY) {
+            final int t = flingSnapTarget != null ? flingSnapTarget.applyAsInt(velocityY) : -1;
+            if (t >= 0) smoothScrollTo(getScrollX(), t); else super.fling(velocityY);
+            if (onFling != null) onFling.accept(velocityY);
+        }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
@@ -519,6 +527,7 @@ public final class NvBoxViews {
         private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
         private float shapeInsetPx;
         private IntConsumer onFling;
+        private IntUnaryOperator flingSnapTarget;
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -529,10 +538,15 @@ public final class NvBoxViews {
         }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
+        @Override public void setFlingSnapTarget(IntUnaryOperator target) { flingSnapTarget = target; }
         @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
-        @Override public void fling(int velocityX) { super.fling(velocityX); if (onFling != null) onFling.accept(velocityX); }
+        @Override public void fling(int velocityX) {
+            final int t = flingSnapTarget != null ? flingSnapTarget.applyAsInt(velocityX) : -1;
+            if (t >= 0) smoothScrollTo(t, getScrollY()); else super.fling(velocityX);
+            if (onFling != null) onFling.accept(velocityX);
+        }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {

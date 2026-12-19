@@ -313,9 +313,15 @@ public final class EventRingWriter {
 
     /** Scroll container settled onto a scroll-snap target. */
     public EventRingWriter scrollSnap(int nodeId, long timestampUs, float x, float y, float contentWidth, float contentHeight) {
+        return scrollSnap(nodeId, timestampUs, x, y, contentWidth, contentHeight, 0);
+    }
+
+    /** Scroll container settled onto a scroll-snap target with optional 1-based snapped item index ({@code 0} = none). */
+    public EventRingWriter scrollSnap(
+            int nodeId, long timestampUs, float x, float y, float contentWidth, float contentHeight, int itemIndexPlusOne) {
         return writeEvent(TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP, nodeId, timestampUs, 0,
                 Float.floatToRawIntBits(x), Float.floatToRawIntBits(y),
-                Float.floatToRawIntBits(contentWidth), Float.floatToRawIntBits(contentHeight), 0, 0, 0, 0);
+                Float.floatToRawIntBits(contentWidth), Float.floatToRawIntBits(contentHeight), itemIndexPlusOne, 0, 0, 0);
     }
 
     /** Speculative content rect {@code (x, y, width, height)} to pre-mount around the viewport. */

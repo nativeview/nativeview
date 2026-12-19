@@ -104,6 +104,10 @@ final class NvSceneTree {
   /// `@media`, `@container`, state rules, a closed overlay), never the raw `layout.display` row.
   bool isDisplayNone(int index) => s.facts.boxKindsAt(index) == nvBoxKindNone;
 
+  bool isDisplayContents(int index) => index > 0 && s.facts.boxKindsAt(index) == nvBoxKindContents;
+
+  bool effectiveIsRtl(int index) => index >= 0 && s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
+
   /// `Visual.overflow_x / overflow_y` clips children.
   bool clipsChildren(int index) {
     final row = s.rowOf(visual, index);
@@ -122,6 +126,155 @@ final class NvSceneTree {
   bool scrollPaging(int index) {
     final sr = s.rowOf(scroll, index);
     return sr >= 0 && scroll!.boolean(sr, ScrollTable.paging);
+  }
+
+  int scrollSnapAxis(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 ? scroll!.enumValue(sr, ScrollTable.scrollSnapAxis) : NvScrollSnapAxis.none;
+  }
+
+  int scrollSnapStrictness(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 ? scroll!.enumValue(sr, ScrollTable.scrollSnapStrictness) : NvScrollSnapStrictness.proximity;
+  }
+
+  ({double top, double right, double bottom, double left}) scrollPadding(int index) {
+    final sr = s.rowOf(scroll, index);
+    if (sr < 0) return (top: 0.0, right: 0.0, bottom: 0.0, left: 0.0);
+    return (
+      top: scroll!.u32(sr, ScrollTable.scrollPaddingTop).toDouble(),
+      right: scroll!.u32(sr, ScrollTable.scrollPaddingRight).toDouble(),
+      bottom: scroll!.u32(sr, ScrollTable.scrollPaddingBottom).toDouble(),
+      left: scroll!.u32(sr, ScrollTable.scrollPaddingLeft).toDouble(),
+    );
+  }
+
+  int scrollSnapAlign(int index) {
+    final lr = s.rowOf(layout, index);
+    return lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapAlign) : NvScrollSnapAlign.none;
+  }
+
+  int scrollSnapStop(int index) {
+    final lr = s.rowOf(layout, index);
+    return lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapStop) : NvScrollSnapStop.normal;
+  }
+
+  bool hasScrollSnap(int index) => scrollPaging(index) || scrollSnapAxis(index) != NvScrollSnapAxis.none;
+
+  void forEachSnapChild(int containerIdx, void Function(int childIdx, int align, int stop, int itemIndex) visit) {
+    var itemIdx = 0;
+    void walk(int parentIdx, int depth) {
+      if (depth >= 16) return;
+      for (final childId in s.children(parentIdx)) {
+        final idx = s.indexOf(childId);
+        if (idx <= 0 || !s.isLive(idx) || isDisplayNone(idx)) continue;
+        if (isDisplayContents(idx)) {
+          walk(idx, depth + 1);
+          continue;
+        }
+        final align = scrollSnapAlign(idx);
+        if (align == NvScrollSnapAlign.none) continue;
+        visit(idx, align, scrollSnapStop(idx), itemIdx++);
+      }
+    }
+    walk(containerIdx, 0);
+  }
+
+  NvSceneScrollSnapResult resolveSceneScrollSnap(
+    int containerIdx, {
+    required double currentX,
+    required double currentY,
+    required double projectedX,
+    required double projectedY,
+  }) {
+    final box = rectOf(containerIdx);
+    final content = contentSize(containerIdx);
+    final vw = box.width, vh = box.height;
+    final cw = content.width, ch = content.height;
+    final maxX = cw > vw ? cw - vw : 0.0;
+    final maxY = ch > vh ? ch - vh : 0.0;
+    final curX = currentX.isFinite ? currentX.clamp(0.0, maxX).toDouble() : 0.0;
+    final curY = currentY.isFinite ? currentY.clamp(0.0, maxY).toDouble() : 0.0;
+    final projX = projectedX.isFinite ? projectedX.clamp(0.0, maxX).toDouble() : curX;
+    final projY = projectedY.isFinite ? projectedY.clamp(0.0, maxY).toDouble() : curY;
+    final axes = scrollAxes(containerIdx);
+    final allowX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both;
+    final allowY = axes == NvScrollAxes.vertical || axes == NvScrollAxes.both;
+    final snapAxis = scrollSnapAxis(containerIdx);
+
+    if (snapAxis == NvScrollSnapAxis.none) {
+      if (!scrollPaging(containerIdx)) {
+        return (x: projX, y: projY, snappedX: false, snappedY: false, itemIndexPlusOne: 0);
+      }
+      final p = nvPagingSnapTarget(
+        axes: axes, x: projX, y: projY, viewportW: vw, viewportH: vh, contentW: cw, contentH: ch,
+      );
+      return (x: p.x, y: p.y, snappedX: allowX && vw > 0.0, snappedY: allowY && vh > 0.0, itemIndexPlusOne: 0);
+    }
+
+    final strictness = scrollSnapStrictness(containerIdx);
+    final pad = scrollPadding(containerIdx);
+    final isRtl = effectiveIsRtl(containerIdx);
+    final snapX = allowX && (snapAxis == NvScrollSnapAxis.x || snapAxis == NvScrollSnapAxis.both);
+    final snapY = allowY && (snapAxis == NvScrollSnapAxis.y || snapAxis == NvScrollSnapAxis.both);
+
+    var outX = projX, outY = projY;
+    NvItemSnapAxisResult? resX;
+    NvItemSnapAxisResult? resY;
+
+    if (snapX && vw > 0.0) {
+      resX = nvResolveItemSnapAxis(
+        NvItemSnapAxisParams(
+          currentOffset: curX,
+          projectedOffset: projX,
+          velocity: projX - curX,
+          viewport: vw,
+          minOffset: 0.0,
+          maxOffset: maxX,
+          padStart: pad.left,
+          padEnd: pad.right,
+          strictness: strictness,
+          isRtl: isRtl,
+        ),
+        (emit) => forEachSnapChild(containerIdx, (cidx, align, stop, itemIdx) {
+          final cr = rectOf(cidx);
+          emit((start: cr.left - box.left, extent: cr.width, align: align, stop: stop, index: itemIdx));
+        }),
+      );
+      if (resX != null) outX = resX.offset;
+    }
+
+    if (snapY && vh > 0.0) {
+      resY = nvResolveItemSnapAxis(
+        NvItemSnapAxisParams(
+          currentOffset: curY,
+          projectedOffset: projY,
+          velocity: projY - curY,
+          viewport: vh,
+          minOffset: 0.0,
+          maxOffset: maxY,
+          padStart: pad.top,
+          padEnd: pad.bottom,
+          strictness: strictness,
+          isRtl: false,
+        ),
+        (emit) => forEachSnapChild(containerIdx, (cidx, align, stop, itemIdx) {
+          final cr = rectOf(cidx);
+          emit((start: cr.top - box.top, extent: cr.height, align: align, stop: stop, index: itemIdx));
+        }),
+      );
+      if (resY != null) outY = resY.offset;
+    }
+
+    final int idxPlusOne;
+    if (resX != null && (resY == null || (projX - curX).abs() >= (projY - curY).abs())) {
+      idxPlusOne = resX.itemIndex + 1;
+    } else if (resY != null) {
+      idxPlusOne = resY.itemIndex + 1;
+    } else {
+      idxPlusOne = 0;
+    }
+    return (x: outX, y: outY, snappedX: resX != null, snappedY: resY != null, itemIndexPlusOne: idxPlusOne);
   }
 
   bool wantsScrollSnap(int index) {

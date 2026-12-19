@@ -321,6 +321,7 @@ final class RuntimeEvent {
     double y,
     double contentWidth,
     double contentHeight, {
+    int itemIndexPlusOne = 0,
     int surfaceId = 0,
     int timestampUs = 0,
     Key64? timestamp,
@@ -333,6 +334,7 @@ final class RuntimeEvent {
           y: y,
           width: contentWidth,
           height: contentHeight,
+          p4: itemIndexPlusOne & 0xFFFFFFFF,
           timestampUs: timestampUs,
           timestamp: timestamp,
         );
@@ -503,6 +505,8 @@ final class RuntimeEvent {
 
   NvInteractionEvent? get interaction => table == nvTableInteraction ? NvInteractionEvent.fromCode(event) : null;
   NvScrollEvent? get scrollEvent => table == nvTableScroll ? NvScrollEvent.fromCode(event) : null;
+  /// 0-based snapped item index carried on `ScrollEvent::Snap` (`null` when absent).
+  int? get scrollSnapIndex => scrollEvent == NvScrollEvent.snap && payload4 > 0 ? payload4 - 1 : null;
   NvLayoutEvent? get layoutEvent => table == nvTableLayout ? NvLayoutEvent.fromCode(event) : null;
   bool get isCustom => table == nvTableCustom && (flags & nvEventFlagCustomNamed) != 0;
 

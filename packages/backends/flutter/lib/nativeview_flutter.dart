@@ -20,4 +20,5 @@ export 'src/canvas_view.dart';
 export 'src/paired_surface.dart';
 export 'src/leaf_probe.dart';
 export 'src/scene_canvas_controller.dart';
+export 'src/snap_scroll_physics.dart';
 export 'src/table_overlay.dart';

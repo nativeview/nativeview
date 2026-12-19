@@ -4,6 +4,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
+import android.widget.OverScroller;
 
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.android.internal.NvViewNode;
@@ -13,6 +14,8 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.SceneSemantics.Tables;
+import io.github.nativeview.host.ScrollSnap;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.util.ArrayList;
@@ -151,10 +154,14 @@ final class NvScrollSync {
             final NvBoxViews.ScrollSettleTarget target = (NvBoxViews.ScrollSettleTarget) scroller;
             target.setOnUserScrollSettled(() -> onUserScrollSettled(r, node, across, down, surface));
             target.setOnFling(vel -> onUserFling(r, node, across, down, surface, vertical, vel));
+            target.setFlingSnapTarget(vel -> resolveFlingSnapPx(r, node, scroller, across, down, vertical, vel));
             final NvWindowInsetsBridge.InteractiveImeDrag imeDrag = new NvWindowInsetsBridge.InteractiveImeDrag(scroller);
             target.setDragCallbacks(new NvBoxViews.DragCallbacks() {
                 @Override public void onDragBegin() {
                     if (r.reconciling() || r.node(node.id) != node || r.isSubtreeDisabled(node.view)) return;
+                    final float d = r.density();
+                    node.dragStartScrollX = across != null ? across.getScrollX() / d : 0f;
+                    node.dragStartScrollY = down != null ? down.getScrollY() / d : 0f;
                     if (node.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.ON_DRAG) {
                         NvWindowInsetsBridge.hideSoftInput(scroller);
                     } else if (node.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.INTERACTIVE) {
@@ -190,22 +197,56 @@ final class NvScrollSync {
         }
     }
 
+    private int resolveFlingSnapPx(
+            NvSceneRenderer r, NvViewNode n, View scroller, View across, View down, boolean vertical, int velocityPx) {
+        if (r.reconciling() || r.node(n.id) != n || n.scrollSnap == null || r.isSubtreeDisabled(n.view)) return -1;
+        final ScrollSnap.Config cfg = n.scrollSnap;
+        if (vertical ? !cfg.snapsY() : !cfg.snapsX()) return -1;
+        final float density = r.density();
+        final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;
+        final float vpH = down != null && down.getHeight() > 0 ? down.getHeight() / density : n.h;
+        final float cw = Math.max(vpW, n.content.getWidth() / density);
+        final float ch = Math.max(vpH, n.content.getHeight() / density);
+        final float vp = vertical ? vpH : vpW;
+        final float maxDp = Math.max(0f, (vertical ? ch : cw) - vp);
+        if (vp <= 0f || maxDp <= 0.5f) return -1;
+        final int curPx = vertical ? (down != null ? down.getScrollY() : 0) : (across != null ? across.getScrollX() : 0);
+        final int maxPx = Math.max(0, Math.round(maxDp * density));
+        final OverScroller probe = new OverScroller(scroller.getContext());
+        if (vertical) {
+            probe.fling(0, curPx, 0, velocityPx, 0, 0, 0, maxPx);
+        } else {
+            probe.fling(curPx, 0, velocityPx, 0, 0, maxPx, 0, 0);
+        }
+        final int projectedPx = vertical ? probe.getFinalY() : probe.getFinalX();
+        probe.abortAnimation();
+        final float originDp = vertical ? n.dragStartScrollY : n.dragStartScrollX;
+        final ScrollSnap.AxisResult res = ScrollSnap.resolveAxis(
+                cfg, !vertical, originDp, projectedPx / density, velocityPx / density, vp, 0f, maxDp, false);
+        if (res == null) return -1;
+        return Math.max(0, Math.min(maxPx, Math.round(res.offset * density)));
+    }
+
     private void onUserScrollSettled(NvSceneRenderer r, NvViewNode n, View across, View down, FrameHost surface) {
-        if (r.reconciling() || r.node(n.id) != n || !n.scrollPaging || r.isSubtreeDisabled(n.view)) return;
+        if (r.reconciling() || r.node(n.id) != n || !n.hasScrollSnap() || r.isSubtreeDisabled(n.view)) return;
         final float density = r.density();
         final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;
         final float vpH = down != null && down.getHeight() > 0 ? down.getHeight() / density : n.h;
         final float cw = Math.max(vpW, n.content.getWidth() / density), ch = Math.max(vpH, n.content.getHeight() / density);
         final float cx = across != null ? across.getScrollX() / density : 0f, cy = down != null ? down.getScrollY() / density : 0f;
-        final float sx = (n.axes == NvTables.Values.ScrollAxes.HORIZONTAL || n.axes == NvTables.Values.ScrollAxes.BOTH) ? SceneSemantics.pagingSnapAxis(cx, vpW, cw) : cx;
-        final float sy = (n.axes == NvTables.Values.ScrollAxes.VERTICAL || n.axes == NvTables.Values.ScrollAxes.BOTH) ? SceneSemantics.pagingSnapAxis(cy, vpH, ch) : cy;
+        final ScrollSnap.Result snap = ScrollSnap.resolve2D(
+                n.scrollSnap, n.axes, n.scrollPaging,
+                n.dragStartScrollX, n.dragStartScrollY, cx, cy, cx - n.dragStartScrollX, cy - n.dragStartScrollY,
+                vpW, vpH, cw, ch, false);
+        final float sx = snap.x, sy = snap.y;
         if (Math.abs(sx - cx) > 0.5f || Math.abs(sy - cy) > 0.5f) {
             r.quietly(() -> { n.scrollX = sx; n.scrollY = sy; showScroll(r, n); });
             surface.scrollBy(n.id, sx - cx, sy - cy);
             surface.send(ev -> ev.scroll(n.id, NvSceneRenderer.now(), sx, sy, cw, ch));
         }
-        if (n.scrollPaging && n.wantsScrollSnap && r.node(n.id) == n && !r.isSubtreeDisabled(n.view))
-            surface.send(ev -> ev.scrollSnap(n.id, NvSceneRenderer.now(), sx, sy, cw, ch));
+        final boolean activeSnap = n.scrollPaging || (n.scrollSnap != null && snap.snapped());
+        if (activeSnap && n.wantsScrollSnap && r.node(n.id) == n && !r.isSubtreeDisabled(n.view))
+            surface.send(ev -> ev.scrollSnap(n.id, NvSceneRenderer.now(), sx, sy, cw, ch, snap.itemIndexPlusOne));
     }
 
     void sizeScrollOnce(NvViewNode n, int pass) {
@@ -223,12 +264,17 @@ final class NvScrollSync {
     }
 
     /** Sizes each queued scroll content box once: O(children) per container, not per moved child. */
-    void sizeScrollContents(SceneReader s, float density, int pass) {
+    void sizeScrollContents(SceneReader s, Tables t, float density, int pass) {
         try {
             for (int k = 0; k < sizeScrolls.size(); k++) {
                 final NvViewNode n = sizeScrolls.get(k);
                 final int i = s.resolve(n.id);
-                if (i > 0 && sizeScrollContent(s, i, n, density)) markLayoutDirty(n, pass);
+                if (i > 0) {
+                    if (n.scrollSnapAxis != NvTables.Values.ScrollSnapAxis.NONE) {
+                        n.scrollSnap = ScrollSnap.capture(s, t, i);
+                    }
+                    if (sizeScrollContent(s, i, n, density)) markLayoutDirty(n, pass);
+                }
             }
         } finally {
             sizeScrolls.clear();
