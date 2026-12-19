@@ -16,7 +16,7 @@ use nativeview_docs::{
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaLive, CursorKind, Display, Overflow};
+use nativeview_tables::tables::{AriaLive, CursorKind, Display, Overflow, WhiteSpace};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component};
 
@@ -250,6 +250,7 @@ fn module_row(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyVi
                                     .padding_xy(6.0, 1.0)
                                     .radius(999.0)
                                     .bg(theme.status.accent.subtle)
+                                    .white_space(WhiteSpace::NoWrap)
                                     .flex_shrink(0.0)
                             })
                         }))

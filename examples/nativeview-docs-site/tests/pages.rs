@@ -133,6 +133,8 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
         "/docs/guides/ui-components",
         "/docs/guides/native-controls",
         "/docs/guides/local-first-crdt",
+        "/docs/sdks",
+        "/docs/modules/charts/getting-started",
     ] {
         let ssr = render_nv_docs_ssr(route, "", DocsViewport::desktop_default()).expect("docs SSR");
         for client_vp in [
@@ -175,6 +177,33 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
             );
         }
     }
+
+    // Long articles (>16 top-level blocks) must emit 100% of their blocks eagerly during SSR so
+    // sections past block 15 are never truncated in static HTML or mismatched during hydration.
+    let sdks_ssr = render_nv_docs_ssr("/docs/sdks", "", DocsViewport::desktop_default())
+        .expect("/docs/sdks SSR");
+    assert!(
+        sdks_ssr
+            .html
+            .contains("docs-heading-crate-categories-multi-language-sdks-ui-components-and-rust-only-crates"),
+        "/docs/sdks SSR must render the Crate Categories heading past block 15"
+    );
+    assert!(
+        sdks_ssr
+            .html
+            .contains("docs-heading-rust-only-crates-and-their-multi-language-equivalents"),
+        "/docs/sdks SSR must render the Rust-Only Crates heading past block 15"
+    );
+    let charts_ssr = render_nv_docs_ssr(
+        "/docs/modules/charts/getting-started",
+        "",
+        DocsViewport::desktop_default(),
+    )
+    .expect("/docs/modules/charts/getting-started SSR");
+    assert!(
+        charts_ssr.html.contains("docs-heading-using-from-other-languages"),
+        "/docs/modules/charts/getting-started SSR must render Using from Other Languages past block 15"
+    );
 }
 
 #[test]

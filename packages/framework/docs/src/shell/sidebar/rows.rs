@@ -81,7 +81,7 @@ fn row_label(title: String, active: impl Fn() -> bool + 'static, heading: bool) 
 fn row_badge(badge: Option<String>) -> Option<impl View> {
     badge.map(|b| {
         Node::new()
-            .style(above_indicator(TypedStyle::new()))
+            .style(above_indicator(TypedStyle::new()).flex_shrink(0.0))
             .child(count_badge(b))
     })
 }

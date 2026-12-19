@@ -5,7 +5,7 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_motion::{NodeMotionExt, SharedElementConfig, SharedLayer, SpringSpec};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::CursorKind;
+use nativeview_tables::tables::{CursorKind, WhiteSpace};
 use nativeview_tables::StylePatchExt;
 use nativeview_ui::{composite, use_theme, Icon, IconSize, IconSource, Theme};
 use nativeview_view::{Node, Text, View};
@@ -262,6 +262,7 @@ pub fn count_badge(label: impl Into<String>) -> impl View {
         let theme = use_theme();
         text(theme.typography.caption.size, 500, theme.text.secondary)
             .flex_shrink(0.0)
+            .white_space(WhiteSpace::NoWrap)
             .padding_xy(6.0, 0.0)
             .radius(999.0)
             .bg(theme.state.hover)

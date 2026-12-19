@@ -541,6 +541,28 @@ impl DocsHost {
         }
         create_docs_surface_with_state(surface_id, initial_state)
     }
+
+    /// Like [`Self::mount`], installing [`nativeview_view::MountBudget::EAGER`] in `ScopeId::ROOT`
+    /// so long articles emit 100% of their blocks on Frame 1 (used by static SSR and browser
+    /// hydration so static HTML is never truncated and Frame-0 adoption stays zero-mismatch).
+    pub fn mount_eager(
+        &self,
+        surface_id: SurfaceId,
+        site: Arc<CompiledSite>,
+        route: &str,
+        base_path: &str,
+        viewport: DocsViewport,
+    ) -> ReactiveSurface {
+        let surface = self.mount(surface_id, site, route, base_path, viewport);
+        {
+            let _enter = surface.runtime().enter();
+            nativeview_reactive::provide_context_in_scope(
+                nativeview_reactive::ScopeId::ROOT,
+                nativeview_view::MountBudget::EAGER,
+            );
+        }
+        surface
+    }
 }
 
 impl Drop for DocsHost {

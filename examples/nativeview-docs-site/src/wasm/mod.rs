@@ -39,7 +39,10 @@ use wasm_bindgen::prelude::*;
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use direct::DocsDirectHost;
-use pump::{DocsSessionWaker, REPAINT_SESSION, schedule_session_repaint, schedule_session_retry, wake_live_session};
+use pump::{
+    DocsSessionWaker, REPAINT_SESSION, now_ms, schedule_frame_tick, schedule_session_repaint,
+    schedule_session_retry, wake_live_session,
+};
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
@@ -64,7 +67,8 @@ fn mount_app(
     viewport: DocsViewport,
 ) -> (ReactiveRuntimeApp, DocsDirectHost) {
     let direct = DocsDirectHost::new(Arc::new(wake_live_session));
-    let surface = host.mount(DOCS_SURFACE_ID, embedded_compiled_site(), route, base_path, viewport);
+    let surface =
+        host.mount_eager(DOCS_SURFACE_ID, embedded_compiled_site(), route, base_path, viewport);
     let mut app = ReactiveRuntimeApp::new(surface);
     let _ = app.dispatch_host_events(&backend.host_environment_batch());
     app.set_wake_sink(Arc::new(wake_live_session));
@@ -105,7 +109,26 @@ impl DocsWebSession {
         self.app
             .commit_to(self.frame_id, &mut self.backend)
             .map_err(|e| format!("WebBackend commit_to failed: {e}"))?;
+        self.sync_tick_demand();
         Ok(())
+    }
+
+    fn sync_tick_demand(&self) {
+        let demand = self.app.tick_demand(now_ms());
+        schedule_frame_tick(demand);
+    }
+
+    pub(super) fn pump_frame_tick(&mut self) {
+        if self.app.tick(now_ms()) {
+            if let Err(err) = self.render_next_frame() {
+                web_sys::console::error_1(&JsValue::from_str(&format!(
+                    "[nativeview-docs-site frame tick] {err}"
+                )));
+            }
+            self.sync_browser_chrome(false);
+        } else {
+            self.sync_tick_demand();
+        }
     }
 
     fn data_attr_of(&self, id: NodeId, key: &str) -> Option<String> {

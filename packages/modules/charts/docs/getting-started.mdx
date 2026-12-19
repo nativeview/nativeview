@@ -360,7 +360,7 @@ fn main() {
 
 ## Using from Other Languages
 
-The interactive `nv.chart` UI component is consumed across languages through embedded NativeView surfaces, standard host packs, or `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export` wrappers—distinct from Direct-FFI `<Name>Client` service SDKs (such as any separate headless SVG/treemap spec) and Rust-only internal crates.
+The interactive `nv.chart` UI component is consumed across languages through embedded NativeView surfaces, standard host packs, or `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export` wrappers (distinct from the headless `ChartsClient` service SDK documented above and Rust-only internal crates).
 
 <LangTabs>
 

@@ -84,7 +84,8 @@ fn render_store(
     base_path: &str,
     viewport: DocsViewport,
 ) -> ReactiveSurface {
-    let mut surface = host.mount(SurfaceId::ROOT, Arc::clone(site), route, base_path, viewport);
+    let mut surface =
+        host.mount_eager(SurfaceId::ROOT, Arc::clone(site), route, base_path, viewport);
     {
         let _enter = surface.runtime().enter();
         provide_root_host_traits(PlatformOs::Web, &backend.host_environment_batch());

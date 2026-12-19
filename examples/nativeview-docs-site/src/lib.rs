@@ -132,5 +132,11 @@ pub fn create_nv_docs_surface_full(
     viewport: DocsViewport,
     default_dark: bool,
 ) -> ReactiveSurface {
-    DocsHost::headless(default_dark).mount(surface_id, compiled_site, route, base_path, viewport)
+    DocsHost::headless(default_dark).mount_eager(
+        surface_id,
+        compiled_site,
+        route,
+        base_path,
+        viewport,
+    )
 }
