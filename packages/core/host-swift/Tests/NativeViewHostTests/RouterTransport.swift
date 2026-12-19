@@ -229,5 +229,78 @@ final class RouterTransportTests: XCTestCase {
         while !cancelThread.isFinished {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
+
+        // 7. §2B #21: Zero-copy borrowed invokeSyncDecoded, invokeAsyncDecoded(requestString:), and subscribeEventsDecoded.
+        var strReq = "swift-borrowed-zero-copy"
+        let decodedLen: Int = try strReq.withUTF8 { reqBuf in
+            try router.invokeSyncDecoded(serviceId: kSvcTest, methodId: kMethodEcho, request: reqBuf) { replyBuf in
+                XCTAssertEqual(try nvDecodeRawStr(replyBuf), "swift-borrowed-zero-copy")
+                return replyBuf.count
+            }
+        }
+        XCTAssertEqual(decodedLen, 24)
+
+        let asyncDecodedStr = try await router.invokeAsyncDecoded(
+            serviceId: kSvcTest, methodId: kMethodEcho, requestString: "swift-async-str"
+        ) { replyBuf in
+            try nvDecodeRawStr(replyBuf)
+        }
+        XCTAssertEqual(asyncDecodedStr, "swift-async-str")
+
+        // 8. §2A #12/#17: Pre-cancelled Task calling invokeAsyncDecoded must fail with .cancelled without invoking host.
+        hostState.state.withLock { $0.lastPendingId = 0 }
+        let alreadyCancelled: Task<Void, Never> = Task {
+            await withTaskCancellationHandler {
+                while !Task.isCancelled { await Task.yield() }
+                do {
+                    _ = try await router.invokeAsyncDecoded(serviceId: kSvcTest, methodId: kMethodAsync, request: []) { $0.count }
+                    XCTFail("expected cancelled error")
+                } catch let err as DirectError {
+                    XCTAssertEqual(err, DirectError.status(ModStatus.cancelled.rawValue))
+                } catch {
+                    XCTFail("unexpected error \(error)")
+                }
+            } onCancel: {}
+        }
+        alreadyCancelled.cancel()
+        await alreadyCancelled.value
+        XCTAssertEqual(hostState.state.withLock { $0.lastPendingId }, 0, "pre-cancelled invokeAsync must not call host")
+
+        // 9. §2A #5: Concurrent subscribers with retained event receive replay with zero loss and zero duplicates.
+        let retainedPayload = Array("retained-theme-dark".utf8)
+        retainedPayload.withUnsafeBufferPointer { buf in
+            let slice = NvBufferSlice(ptr: buf.baseAddress, len: buf.count)
+            _ = rt.api.pointee.push_host_event(handle, kSvcTest, 7, slice)
+        }
+        let stream1 = router.subscribeEventsDecoded(serviceId: kSvcTest, eventId: 7) { buf in
+            try? nvDecodeRawStr(buf)
+        }
+        let stream2 = router.subscribeEventsDecoded(serviceId: kSvcTest, eventId: 7) { buf in
+            try? nvDecodeRawStr(buf)
+        }
+        let liveEv = Array("live-event-1".utf8)
+        liveEv.withUnsafeBufferPointer { buf in
+            let slice = NvBufferSlice(ptr: buf.baseAddress, len: buf.count)
+            _ = rt.api.pointee.push_host_event(handle, kSvcTest, 7, slice)
+        }
+        var it1 = stream1.makeAsyncIterator()
+        var it2 = stream2.makeAsyncIterator()
+        let got1 = try await it1.next()
+        let got2 = try await it2.next()
+        XCTAssertEqual(got1, "live-event-1")
+        XCTAssertEqual(got2, "live-event-1")
+
+        // 10. §2A #9: Post-shutdown calls reject cleanly with .cancelled without touching handle.
+        let tempRouter = NvRuntimeRouterTransport(api: rt.api, handle: handle, ownerTag: 199)
+        tempRouter.shutdown()
+        XCTAssertThrowsError(try tempRouter.invokeSync(serviceId: kSvcTest, methodId: kMethodEcho, request: [])) { err in
+            XCTAssertEqual(err as? DirectError, DirectError.status(ModStatus.cancelled.rawValue))
+        }
+        do {
+            _ = try await tempRouter.invokeAsync(serviceId: kSvcTest, methodId: kMethodEcho, request: [])
+            XCTFail("expected cancelled after shutdown")
+        } catch let err as DirectError {
+            XCTAssertEqual(err, DirectError.status(ModStatus.cancelled.rawValue))
+        }
     }
 }

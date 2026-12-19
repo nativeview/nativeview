@@ -45,11 +45,11 @@ pub(crate) fn emit_swift_wire_to_direct(
         "        if ops.abi_version != UInt32(NV_DIRECT_ABI_VERSION) || ops.struct_size < UInt32(MemoryLayout<{ops}>.stride) || ops.interface_id != {pascal}DirectConstants.serviceId || ops.schema_hash != {pascal}DirectConstants.schemaHash {{ return ModStatus.schemaMismatch.rawValue }}"
     );
     writeln!(out, "        let _canon = surface.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
-    writeln!(out, "        let _req: [UInt8] = (reqLen > 0 && reqPtr != nil) ? Array(UnsafeBufferPointer(start: reqPtr!, count: reqLen)) : []");
+    writeln!(out, "        let _reqBuf = UnsafeBufferPointer(start: reqLen > 0 ? reqPtr : nil, count: reqLen)");
     writeln!(out, "        if methodId == 0 {{");
-    writeln!(out, "            guard _req.count == 8 else {{ return ModStatus.invalidArg.rawValue }}");
+    writeln!(out, "            guard _reqBuf.count == 8 else {{ return ModStatus.invalidArg.rawValue }}");
     writeln!(out, "            var _cancelId: UInt64 = 0");
-    writeln!(out, "            for _i in 0..<8 {{ _cancelId |= UInt64(_req[_i]) << (UInt64(_i) * 8) }}");
+    writeln!(out, "            for _i in 0..<8 {{ _cancelId |= UInt64(_reqBuf[_i]) << (UInt64(_i) * 8) }}");
     writeln!(out, "            DirectWireOptionAsyncRegistry.shared.cancel(requestId: _cancelId)");
     if has_async {
         writeln!(out, "            ops.cancel?(ops.host_ctx, _canon, _cancelId)");
@@ -122,36 +122,40 @@ fn emit_swift_wire_method_case(
     }
     let ind = if throws { "                " } else { "            " };
 
-    // 1. Decode canonical wire request bytes into `_p0`, `_p1`, ...
+    let passthrough_raw = matches!(
+        req_shape,
+        WirePayloadShape::RawStr
+            | WirePayloadShape::RawBytes
+            | WirePayloadShape::OptRawStr
+            | WirePayloadShape::OptRawBytes
+    );
+    let mut needs_pinning = false;
+    // 1. Decode canonical wire request bytes directly from borrowed `_reqBuf` (zero copy for raw/opt-raw shapes).
     match &req_shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{ind}guard _req.isEmpty else {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "{ind}guard _reqBuf.isEmpty else {{ return ModStatus.codec.rawValue }}");
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{ind}guard Utf8.isValid(_req) else {{ return ModStatus.codec.rawValue }}");
-            writeln!(out, "{ind}let _p0 = String(decoding: _req, as: UTF8.self)");
+            writeln!(out, "{ind}if !_reqBuf.isEmpty && !Utf8.isValid(UnsafeRawBufferPointer(_reqBuf)) {{ return ModStatus.codec.rawValue }}");
         }
-        WirePayloadShape::RawBytes => {
-            writeln!(out, "{ind}let _p0 = _req");
-        }
+        WirePayloadShape::RawBytes => {}
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{ind}guard !_req.isEmpty else {{ return ModStatus.codec.rawValue }}");
-            writeln!(out, "{ind}let _p0: String?");
-            writeln!(out, "{ind}if _req[0] == 0 {{ guard _req.count == 1 else {{ return ModStatus.codec.rawValue }}; _p0 = nil }}");
-            writeln!(out, "{ind}else if _req[0] == 1 {{ let _sl = Array(_req[1...]); guard Utf8.isValid(_sl) else {{ return ModStatus.codec.rawValue }}; _p0 = String(decoding: _sl, as: UTF8.self) }}");
+            writeln!(out, "{ind}guard !_reqBuf.isEmpty else {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "{ind}let _optIs0 = _reqBuf[0]");
+            writeln!(out, "{ind}if _optIs0 == 0 {{ guard _reqBuf.count == 1 else {{ return ModStatus.codec.rawValue }} }}");
+            writeln!(out, "{ind}else if _optIs0 == 1 {{ if _reqBuf.count > 1 && !Utf8.isValid(UnsafeRawBufferPointer(UnsafeBufferPointer(rebasing: _reqBuf[1...]))) {{ return ModStatus.codec.rawValue }} }}");
             writeln!(out, "{ind}else {{ return ModStatus.codec.rawValue }}");
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{ind}guard !_req.isEmpty else {{ return ModStatus.codec.rawValue }}");
-            writeln!(out, "{ind}let _p0: [UInt8]?");
-            writeln!(out, "{ind}if _req[0] == 0 {{ guard _req.count == 1 else {{ return ModStatus.codec.rawValue }}; _p0 = nil }}");
-            writeln!(out, "{ind}else if _req[0] == 1 {{ _p0 = Array(_req[1...]) }}");
-            writeln!(out, "{ind}else {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "{ind}guard !_reqBuf.isEmpty else {{ return ModStatus.codec.rawValue }}");
+            writeln!(out, "{ind}let _optIs0 = _reqBuf[0]");
+            writeln!(out, "{ind}if _optIs0 == 0 {{ guard _reqBuf.count == 1 else {{ return ModStatus.codec.rawValue }} }}");
+            writeln!(out, "{ind}else if _optIs0 != 1 {{ return ModStatus.codec.rawValue }}");
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
-            writeln!(out, "{ind}var _wr = WireReader(_req)");
+            writeln!(out, "{ind}var _wr = WireReader(unsafeBuffer: _reqBuf)");
             for (idx, p) in method.params.iter().enumerate() {
                 writeln!(out, "{ind}let _p{idx}: {}", swift_type(&p.ty));
                 emit_swift_wire_read(out, ind, "_wr", &format!("_p{idx}"), &p.ty, spec, 0);
@@ -161,34 +165,50 @@ fn emit_swift_wire_method_case(
     }
 
     // 2. Prepare all throwing/value parameter conversions before pinning buffers.
-    let mut needs_pinning = false;
-    for (idx, p) in method.params.iter().enumerate() {
-        match classify_direct_param(&p.ty, spec) {
-            DirectParamKind::Scalar => {
-                writeln!(out, "{ind}let _c{idx} = {}", swift_to_c_scalar(&format!("_p{idx}"), &p.ty));
-            }
-            DirectParamKind::OptPod { suffix, inner } => {
-                writeln!(out, "{ind}var _c{idx} = NvHybridOpt{suffix}()");
-                writeln!(
-                    out,
-                    "{ind}if let _v{idx} = _p{idx} {{ _c{idx}.is_some = 1; _c{idx}.value = {} }}",
-                    swift_to_c_scalar(&format!("_v{idx}"), &inner)
-                );
-            }
-            DirectParamKind::WireEncoded => {
-                writeln!(out, "{ind}var _pw{idx} = WireWriter()");
-                emit_swift_wire_write(out, ind, &format!("_pw{idx}"), &format!("_p{idx}"), &p.ty, spec, 0);
-                writeln!(out, "{ind}let _pb{idx} = _pw{idx}.bytes");
-                needs_pinning = true;
-            }
-            DirectParamKind::Str
-            | DirectParamKind::Bytes
-            | DirectParamKind::OptStr
-            | DirectParamKind::OptBytes => {
-                needs_pinning = true;
+    if !passthrough_raw {
+        for (idx, p) in method.params.iter().enumerate() {
+            match classify_direct_param(&p.ty, spec) {
+                DirectParamKind::Scalar => {
+                    writeln!(out, "{ind}let _c{idx} = {}", swift_to_c_scalar(&format!("_p{idx}"), &p.ty));
+                }
+                DirectParamKind::OptPod { suffix, inner } => {
+                    writeln!(out, "{ind}var _c{idx} = NvHybridOpt{suffix}()");
+                    writeln!(
+                        out,
+                        "{ind}if let _v{idx} = _p{idx} {{ _c{idx}.is_some = 1; _c{idx}.value = {} }}",
+                        swift_to_c_scalar(&format!("_v{idx}"), &inner)
+                    );
+                }
+                DirectParamKind::WireEncoded => {
+                    writeln!(out, "{ind}var _pw{idx} = WireWriter()");
+                    emit_swift_wire_write(out, ind, &format!("_pw{idx}"), &format!("_p{idx}"), &p.ty, spec, 0);
+                    writeln!(out, "{ind}let _pb{idx} = _pw{idx}.bytes");
+                    needs_pinning = true;
+                }
+                DirectParamKind::Str
+                | DirectParamKind::Bytes
+                | DirectParamKind::OptStr
+                | DirectParamKind::OptBytes => {
+                    needs_pinning = true;
+                }
             }
         }
     }
+
+    let push_passthrough_args = |args: &mut Vec<String>| {
+        match &req_shape {
+            WirePayloadShape::RawStr | WirePayloadShape::RawBytes => {
+                args.push("_reqBuf.isEmpty ? nil : _reqBuf.baseAddress".to_owned());
+                args.push("_reqBuf.count".to_owned());
+            }
+            WirePayloadShape::OptRawStr | WirePayloadShape::OptRawBytes => {
+                args.push("_optIs0".to_owned());
+                args.push("(_optIs0 != 0 && _reqBuf.count > 1) ? _reqBuf.baseAddress!.advanced(by: 1) : nil".to_owned());
+                args.push("_optIs0 != 0 ? (_reqBuf.count - 1) : 0".to_owned());
+            }
+            _ => {}
+        }
+    };
 
     if method.is_async {
         if ret.is_option_ok() {
@@ -206,7 +226,13 @@ fn emit_swift_wire_method_case(
             tail.push("_onDone".to_owned());
             tail.push("doneCtx".to_owned());
         }
-        emit_pinned_fn_call(out, ind, "_rc", needs_pinning, method, spec, &mut base, &tail);
+        if passthrough_raw {
+            push_passthrough_args(&mut base);
+            base.extend(tail);
+            writeln!(out, "{ind}let _rc: Int32 = _fn({})", base.join(", "));
+        } else {
+            emit_pinned_fn_call(out, ind, "_rc", needs_pinning, method, spec, &mut base, &tail);
+        }
         if ret.is_option_ok() {
             writeln!(out, "{ind}if _rc != ModStatus.ok.rawValue {{");
             writeln!(out, "{ind}    DirectWireOptionAsyncRegistry.shared.cancel(requestId: requestId)");
@@ -247,7 +273,13 @@ fn emit_swift_wire_method_case(
             tail.push("directBytesSinkTrampoline".to_owned());
             tail.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
         }
-        emit_pinned_fn_call(out, ind, "_st", needs_pinning, method, spec, &mut base, &tail);
+        if passthrough_raw {
+            push_passthrough_args(&mut base);
+            base.extend(tail);
+            writeln!(out, "{ind}let _st: Int32 = _fn({})", base.join(", "));
+        } else {
+            emit_pinned_fn_call(out, ind, "_st", needs_pinning, method, spec, &mut base, &tail);
+        }
 
         if ret.uses_sync_ok_sink() {
             writeln!(out, "{ind}if _okSink.violated {{ return ModStatus.codec.rawValue }}");

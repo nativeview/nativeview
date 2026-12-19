@@ -10,28 +10,22 @@ private final class _RouterAsyncRegistry: Sendable {
 
     private struct State {
         var nextId: UInt = 1
-        var entries: [UInt: @Sendable (Result<[UInt8], DirectError>) -> Void] = [:]
+        var entries: [UInt: @Sendable (Int32, UnsafeBufferPointer<UInt8>) -> Void] = [:]
     }
 
     private let state = NvLockedState(State())
 
-    func insert(_ cb: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void) -> UnsafeMutableRawPointer {
+    func insert(_ cb: @escaping @Sendable (Int32, UnsafeBufferPointer<UInt8>) -> Void) -> UnsafeMutableRawPointer {
         let id = state.withLock { s -> UInt in
-            var id = s.nextId
-            s.nextId &+= 1
-            if id == 0 { id = 1; s.nextId = 2 }
-            while s.entries[id] != nil {
-                id = s.nextId
-                s.nextId &+= 1
-                if id == 0 { id = 1; s.nextId = 2 }
-            }
+            var id = s.nextId; s.nextId &+= 1; if id == 0 { id = 1; s.nextId = 2 }
+            while s.entries[id] != nil { id = s.nextId; s.nextId &+= 1; if id == 0 { id = 1; s.nextId = 2 } }
             s.entries[id] = cb
             return id
         }
         return UnsafeMutableRawPointer(bitPattern: id)!
     }
 
-    func take(_ raw: UnsafeMutableRawPointer?) -> (@Sendable (Result<[UInt8], DirectError>) -> Void)? {
+    func take(_ raw: UnsafeMutableRawPointer?) -> (@Sendable (Int32, UnsafeBufferPointer<UInt8>) -> Void)? {
         guard let raw else { return nil }
         let id = UInt(bitPattern: raw)
         return state.withLock { $0.entries.removeValue(forKey: id) }
@@ -54,27 +48,20 @@ private final class _RouterEventHubRegistry: Sendable {
 
     func register(_ transport: NvRuntimeRouterTransport) -> UInt {
         state.withLock { s in
-            var id = s.nextId
-            s.nextId &+= 1
-            if id == 0 { id = 1; s.nextId = 2 }
+            var id = s.nextId; s.nextId &+= 1; if id == 0 { id = 1; s.nextId = 2 }
             s.hubs[id] = WeakBox(transport: transport)
             return id
         }
     }
 
-    func unregister(_ id: UInt) {
-        _ = state.withLock { $0.hubs.removeValue(forKey: id) }
-    }
+    func unregister(_ id: UInt) { _ = state.withLock { $0.hubs.removeValue(forKey: id) } }
 
     func lookup(_ raw: UnsafeMutableRawPointer?) -> NvRuntimeRouterTransport? {
         guard let raw else { return nil }
         let id = UInt(bitPattern: raw)
         return state.withLock { s in
             guard let box = s.hubs[id] else { return nil }
-            guard let transport = box.transport else {
-                s.hubs.removeValue(forKey: id)
-                return nil
-            }
+            guard let transport = box.transport else { s.hubs.removeValue(forKey: id); return nil }
             return transport
         }
     }
@@ -101,22 +88,10 @@ private func _nvRouterOnComplete(
     _ status: Int32,
     _ payload: NvOwnedBuf
 ) {
-    defer {
-        if let rel = payload.release {
-            rel(payload.release_ctx)
-        }
-    }
+    defer { if let rel = payload.release { rel(payload.release_ctx) } }
     _ = reqId
     guard let cb = _RouterAsyncRegistry.shared.take(ctx) else { return }
-    if status == 0 {
-        if payload.len > 0, let ptr = payload.ptr {
-            cb(.success(Array(UnsafeBufferPointer(start: ptr, count: payload.len))))
-        } else {
-            cb(.success([]))
-        }
-    } else {
-        cb(.failure(.status(_mapHostError(status))))
-    }
+    cb(status, UnsafeBufferPointer(start: payload.len > 0 ? payload.ptr : nil, count: payload.len))
 }
 
 private func _nvRouterOnEvent(
@@ -126,19 +101,14 @@ private func _nvRouterOnEvent(
     _ flags: UInt32,
     _ payload: NvOwnedBuf
 ) {
-    defer {
-        if let rel = payload.release {
-            rel(payload.release_ctx)
-        }
-    }
+    defer { if let rel = payload.release { rel(payload.release_ctx) } }
     guard let transport = _RouterEventHubRegistry.shared.lookup(ctx) else { return }
-    let bytes: [UInt8]
-    if payload.len > 0, let ptr = payload.ptr {
-        bytes = Array(UnsafeBufferPointer(start: ptr, count: payload.len))
-    } else {
-        bytes = []
-    }
-    transport._deliverEvent(NvRawHostEvent(serviceId: serviceId, eventId: eventId, flags: flags, payload: bytes))
+    let buf = UnsafeBufferPointer(start: payload.len > 0 ? payload.ptr : nil, count: payload.len)
+    transport._deliverEventBorrowed(serviceId: serviceId, eventId: eventId, flags: flags, payload: buf)
+}
+
+private final class _RouterCancelBox: @unchecked Sendable {
+    let state = NvLockedState<(reqId: UInt64, cancelled: Bool)>((0, false))
 }
 
 private let _nextSwiftOwnerTag = NvLockedState<UInt64>(1)
@@ -153,11 +123,23 @@ private func _allocSwiftOwnerTag() -> UInt64 {
 }
 
 /// `NvServiceTransport` backed by a live `NvRuntimeApi` + `NvRuntimeHandle`.
-public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Sendable {
+public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked Sendable {
     private let api: UnsafePointer<NvRuntimeApi>
     private let handle: NvRuntimeHandle
     public let ownerTag: UInt64
     public let eventBufferingPolicy: AsyncStream<NvRawHostEvent>.Continuation.BufferingPolicy
+
+    private struct SubscriberEntry {
+        let serviceId: UInt32
+        let deliver: @Sendable (UInt32, UInt32, UnsafeBufferPointer<UInt8>) -> Void
+        let finish: @Sendable () -> Void
+        var maxDeliveredSeq: UInt64
+    }
+
+    private struct RetainedEntry {
+        let seq: UInt64
+        let event: NvRawHostEvent
+    }
 
     private struct EventState {
         var hubToken: UInt = 0
@@ -167,12 +149,14 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         var hookGen: UInt64 = 0
         var shutdown: Bool = false
         var nextSubId: UInt64 = 0
-        var subscribers: [UInt64: (UInt32, AsyncStream<NvRawHostEvent>.Continuation)] = [:]
-        var retained: [UInt64: NvRawHostEvent] = [:]
+        var retainedSeq: UInt64 = 0
+        var subscribers: [UInt64: SubscriberEntry] = [:]
+        var retained: [UInt64: RetainedEntry] = [:]
     }
 
     private let cond = NSCondition()
     private var evState = EventState()
+    private let closedFlag = NvLockedState<Bool>(false)
     private let verifiedSchemas = NvLockedState<[UInt32: UInt64]>([:])
 
     public init(
@@ -192,10 +176,16 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
     }
 
     public func shutdown() {
-        let subsToFinish: [AsyncStream<NvRawHostEvent>.Continuation]
+        let alreadyClosed = closedFlag.withLock { c -> Bool in
+            if c { return true }
+            c = true
+            return false
+        }
+        if alreadyClosed { return }
+        let subsToFinish: [@Sendable () -> Void]
         cond.lock()
         evState.shutdown = true
-        subsToFinish = evState.subscribers.values.map { $0.1 }
+        subsToFinish = evState.subscribers.values.map { $0.finish }
         evState.subscribers.removeAll()
         evState.retained.removeAll()
         evState.hookGen &+= 1
@@ -205,8 +195,8 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         }
         cond.unlock()
         syncEventHook()
-        for cont in subsToFinish {
-            cont.finish()
+        for finish in subsToFinish {
+            finish()
         }
         if ownerTag != 0 {
             _ = api.pointee.cancel_host_request(handle, ownerTag, 0)
@@ -217,9 +207,12 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         let me = ObjectIdentifier(Thread.current)
         while true {
             cond.lock()
-            if evState.syncInProgress {
-                cond.unlock()
-                return
+            while evState.syncInProgress {
+                if evState.syncThread == me {
+                    cond.unlock()
+                    return
+                }
+                cond.wait()
             }
             let want = !evState.shutdown && !evState.subscribers.isEmpty
             if want == evState.cbInstalled {
@@ -265,33 +258,36 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
         }
     }
 
-    private func retryBufferTooSmall(
+    private func retryBufferTooSmallDecoded<T>(
         serviceId: UInt32,
         methodId: UInt32,
-        request: [UInt8],
-        initialNeed: Int
-    ) throws -> [UInt8] {
+        request: UnsafeBufferPointer<UInt8>,
+        initialNeed: Int,
+        decode: (UnsafeBufferPointer<UInt8>) throws -> T
+    ) throws -> T {
         var need = initialNeed
+        let reqSlice = NvBufferSlice(ptr: request.isEmpty ? nil : request.baseAddress, len: request.count)
         for _ in 0..<_nvMaxBufferRetries {
             guard need > 0 else {
                 throw DirectError.status(ModStatus.internalError.rawValue)
             }
             var heapBuf = [UInt8](repeating: 0, count: need)
             var retryLen: Int = 0
-            let rc: Int32 = request.withUnsafeBufferPointer { reqPtr in
-                let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
-                return heapBuf.withUnsafeMutableBufferPointer { outPtr in
-                    api.pointee.invoke_host_service(
-                        handle, ownerTag, serviceId, methodId, reqSlice,
-                        outPtr.baseAddress, outPtr.count, &retryLen, nil, nil, nil
-                    )
+            let rc: Int32 = heapBuf.withUnsafeMutableBufferPointer { outPtr in
+                api.pointee.invoke_host_service(
+                    handle, ownerTag, serviceId, methodId, reqSlice,
+                    outPtr.baseAddress, outPtr.count, &retryLen, nil, nil, nil
+                )
+            }
+            if rc == _nvHostOk {
+                return try heapBuf.withUnsafeBufferPointer { buf in
+                    try decode(UnsafeBufferPointer(rebasing: buf.prefix(retryLen)))
                 }
             }
-            if rc == 0 {
-                if retryLen < heapBuf.count { heapBuf.removeLast(heapBuf.count - retryLen) }
-                return heapBuf
-            }
             if rc != _nvHostBufferTooSmall {
+                if rc == _nvHostSchemaMismatch && retryLen > 0 {
+                    throw DirectError.remote(String(decoding: heapBuf.prefix(retryLen), as: UTF8.self))
+                }
                 throw DirectError.status(_mapHostError(rc))
             }
             need = retryLen
@@ -300,6 +296,9 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
     }
 
     public func verifySchema(serviceId: UInt32, schemaHash: UInt64, serviceName: String) throws {
+        if closedFlag.withLock({ $0 }) {
+            throw DirectError.status(ModStatus.cancelled.rawValue)
+        }
         let alreadyOk = verifiedSchemas.withLock { $0[serviceId] == schemaHash }
         if alreadyOk { return }
         var req = [UInt8]()
@@ -323,9 +322,7 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
             return status
         }
         if rc == _nvHostSchemaMismatch {
-            if let msg = diag {
-                throw DirectError.remote(msg)
-            }
+            if let msg = diag { throw DirectError.remote(msg) }
             throw DirectError.status(ModStatus.schemaMismatch.rawValue)
         }
         if rc == _nvHostOk {
@@ -334,93 +331,164 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
     }
 
     public func invokeSync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) throws -> [UInt8] {
-        var outLen: Int = 0
-        var reply: [UInt8]? = nil
-        var diag: String? = nil
-        let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
-            let status: Int32 = request.withUnsafeBufferPointer { reqPtr in
-                let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
-                return api.pointee.invoke_host_service(
-                    handle, ownerTag, serviceId, methodId, reqSlice,
-                    outPtr.baseAddress, outPtr.count, &outLen, nil, nil, nil
-                )
+        try request.withUnsafeBufferPointer { reqPtr in
+            try invokeSyncDecoded(serviceId: serviceId, methodId: methodId, request: reqPtr) { buf in
+                buf.isEmpty ? [] : Array(buf)
             }
+        }
+    }
+
+    public func invokeSyncDecoded<T>(
+        serviceId: UInt32,
+        methodId: UInt32,
+        request: UnsafeBufferPointer<UInt8>,
+        decode: (UnsafeBufferPointer<UInt8>) throws -> T
+    ) throws -> T {
+        if closedFlag.withLock({ $0 }) {
+            throw DirectError.status(ModStatus.cancelled.rawValue)
+        }
+        var outLen: Int = 0
+        var decoded: T? = nil
+        var decodeErr: Error? = nil
+        var diag: String? = nil
+        let reqSlice = NvBufferSlice(ptr: request.isEmpty ? nil : request.baseAddress, len: request.count)
+        let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
+            let status = api.pointee.invoke_host_service(
+                handle, ownerTag, serviceId, methodId, reqSlice,
+                outPtr.baseAddress, outPtr.count, &outLen, nil, nil, nil
+            )
             if status == _nvHostOk {
-                reply = outLen == 0 ? [] : Array(outPtr.prefix(outLen))
+                do {
+                    decoded = try decode(UnsafeBufferPointer(start: outLen > 0 ? outPtr.baseAddress : nil, count: outLen))
+                } catch {
+                    decodeErr = error
+                }
             } else if status == _nvHostSchemaMismatch && outLen > 0 {
                 diag = String(decoding: outPtr.prefix(outLen), as: UTF8.self)
             }
             return status
         }
-        if let bytes = reply {
-            return bytes
-        }
+        if let err = decodeErr { throw err }
+        if let val = decoded { return val }
         if rc == _nvHostBufferTooSmall {
-            return try retryBufferTooSmall(serviceId: serviceId, methodId: methodId, request: request, initialNeed: outLen)
+            return try retryBufferTooSmallDecoded(
+                serviceId: serviceId, methodId: methodId, request: request, initialNeed: outLen, decode: decode
+            )
         }
-        if rc == _nvHostSchemaMismatch, let msg = diag {
-            throw DirectError.remote(msg)
-        }
+        if rc == _nvHostSchemaMismatch, let msg = diag { throw DirectError.remote(msg) }
         throw DirectError.status(_mapHostError(rc))
     }
 
     public func invokeAsync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) async throws -> [UInt8] {
-        final class CancelBox: @unchecked Sendable {
-            let state = NvLockedState<(reqId: UInt64, cancelled: Bool)>((0, false))
+        try await invokeAsyncDecoded(serviceId: serviceId, methodId: methodId, request: request) { buf in
+            buf.isEmpty ? [] : Array(buf)
         }
-        let cancelBox = CancelBox()
+    }
+
+    public func invokeAsyncDecoded<T: Sendable>(
+        serviceId: UInt32,
+        methodId: UInt32,
+        request: [UInt8],
+        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
+    ) async throws -> T {
+        try await _invokeAsyncCore(
+            serviceId: serviceId,
+            methodId: methodId,
+            withRequestBytes: { body in request.withUnsafeBufferPointer { buf in body(buf) } },
+            decode: decode
+        )
+    }
+
+    public func invokeAsyncDecoded<T: Sendable>(
+        serviceId: UInt32,
+        methodId: UInt32,
+        requestString: String,
+        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
+    ) async throws -> T {
+        try await _invokeAsyncCore(
+            serviceId: serviceId,
+            methodId: methodId,
+            withRequestBytes: { body in var s = requestString; return s.withUTF8 { buf in body(buf) } },
+            decode: decode
+        )
+    }
+
+    private func _invokeAsyncCore<T: Sendable>(
+        serviceId: UInt32,
+        methodId: UInt32,
+        withRequestBytes: @escaping @Sendable ((UnsafeBufferPointer<UInt8>) -> Int32) -> Int32,
+        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
+    ) async throws -> T {
+        if closedFlag.withLock({ $0 }) || Task.isCancelled {
+            throw DirectError.status(ModStatus.cancelled.rawValue)
+        }
+        let cancelBox = _RouterCancelBox()
 
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[UInt8], Error>) in
-                let ctx = _RouterAsyncRegistry.shared.insert { result in
-                    switch result {
-                    case .success(let bytes): cont.resume(returning: bytes)
-                    case .failure(let err): cont.resume(throwing: err)
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+                if self.closedFlag.withLock({ $0 }) || Task.isCancelled {
+                    cont.resume(throwing: DirectError.status(ModStatus.cancelled.rawValue))
+                    return
+                }
+                let ctx = _RouterAsyncRegistry.shared.insert { status, buf in
+                    if status == _nvHostOk {
+                        do { cont.resume(returning: try decode(buf)) } catch { cont.resume(throwing: error) }
+                    } else if status == _nvHostSchemaMismatch && !buf.isEmpty {
+                        cont.resume(throwing: DirectError.remote(String(decoding: buf, as: UTF8.self)))
+                    } else {
+                        cont.resume(throwing: DirectError.status(_mapHostError(status)))
                     }
                 }
                 var outLen: Int = 0
                 var reqId: UInt64 = 0
-                var syncBytes: [UInt8]? = nil
+                var syncResult: Result<T, Error>? = nil
+                var diag: String? = nil
                 let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
-                    let status: Int32 = request.withUnsafeBufferPointer { reqPtr in
-                        let reqSlice = NvBufferSlice(ptr: reqPtr.baseAddress, len: reqPtr.count)
-                        return self.api.pointee.invoke_host_service(
+                    withRequestBytes { reqPtr in
+                        let reqSlice = NvBufferSlice(ptr: reqPtr.isEmpty ? nil : reqPtr.baseAddress, len: reqPtr.count)
+                        let status = self.api.pointee.invoke_host_service(
                             self.handle, self.ownerTag, serviceId, methodId, reqSlice,
                             outPtr.baseAddress, outPtr.count, &outLen, &reqId,
                             _nvRouterOnComplete, ctx
                         )
+                        if status == _nvHostOk {
+                            do {
+                                let view = UnsafeBufferPointer(start: outLen > 0 ? outPtr.baseAddress : nil, count: outLen)
+                                syncResult = .success(try decode(view))
+                            } catch {
+                                syncResult = .failure(error)
+                            }
+                        } else if status == _nvHostBufferTooSmall {
+                            do {
+                                syncResult = .success(try self.retryBufferTooSmallDecoded(
+                                    serviceId: serviceId, methodId: methodId, request: reqPtr, initialNeed: outLen, decode: decode
+                                ))
+                            } catch {
+                                syncResult = .failure(error)
+                            }
+                        } else if status == _nvHostSchemaMismatch && outLen > 0 {
+                            diag = String(decoding: outPtr.prefix(outLen), as: UTF8.self)
+                        }
+                        return status
                     }
-                    if status == 0 {
-                        syncBytes = outLen == 0 ? [] : Array(outPtr.prefix(outLen))
-                    }
-                    return status
                 }
                 if rc == _nvHostPending {
                     let shouldCancelNow = cancelBox.state.withLock { s -> Bool in
                         s.reqId = reqId
                         return s.cancelled
                     }
-                    if shouldCancelNow && reqId != 0 {
+                    if shouldCancelNow && reqId != 0 && !self.closedFlag.withLock({ $0 }) {
                         _ = self.api.pointee.cancel_host_request(self.handle, self.ownerTag, reqId)
                     }
                     return
                 }
-                guard let cb = _RouterAsyncRegistry.shared.take(ctx) else { return }
-                if let bytes = syncBytes {
-                    cb(.success(bytes))
-                } else if rc == _nvHostBufferTooSmall {
-                    do {
-                        let bytes = try self.retryBufferTooSmall(
-                            serviceId: serviceId, methodId: methodId, request: request, initialNeed: outLen
-                        )
-                        cb(.success(bytes))
-                    } catch let err as DirectError {
-                        cb(.failure(err))
-                    } catch {
-                        cb(.failure(.status(ModStatus.internalError.rawValue)))
-                    }
+                guard _RouterAsyncRegistry.shared.take(ctx) != nil else { return }
+                if let res = syncResult {
+                    cont.resume(with: res)
+                } else if rc == _nvHostSchemaMismatch, let msg = diag {
+                    cont.resume(throwing: DirectError.remote(msg))
                 } else {
-                    cb(.failure(.status(_mapHostError(rc))))
+                    cont.resume(throwing: DirectError.status(_mapHostError(rc)))
                 }
             }
         } onCancel: {
@@ -428,64 +496,137 @@ public final class NvRuntimeRouterTransport: NvServiceTransport, @unchecked Send
                 s.cancelled = true
                 return s.reqId
             }
-            if idToCancel != 0 {
+            if idToCancel != 0 && !self.closedFlag.withLock({ $0 }) {
                 _ = self.api.pointee.cancel_host_request(self.handle, self.ownerTag, idToCancel)
             }
         }
     }
 
+    private func _subscribeRaw(
+        serviceId: UInt32,
+        deliver: @escaping @Sendable (UInt32, UInt32, UnsafeBufferPointer<UInt8>) -> Void,
+        finish: @escaping @Sendable () -> Void
+    ) -> UInt64? {
+        cond.lock()
+        if evState.shutdown {
+            cond.unlock()
+            finish()
+            return nil
+        }
+        evState.nextSubId &+= 1
+        let subId = evState.nextSubId
+        if !evState.cbInstalled {
+            evState.hookGen &+= 1
+        }
+        evState.subscribers[subId] = SubscriberEntry(
+            serviceId: serviceId, deliver: deliver, finish: finish, maxDeliveredSeq: 0
+        )
+        cond.unlock()
+
+        syncEventHook()
+
+        var toReplay: [NvRawHostEvent] = []
+        cond.lock()
+        if !evState.shutdown, var sub = evState.subscribers[subId] {
+            var maxSeq = sub.maxDeliveredSeq
+            for entry in evState.retained.values where entry.event.serviceId == serviceId && entry.seq > sub.maxDeliveredSeq {
+                toReplay.append(entry.event)
+                if entry.seq > maxSeq { maxSeq = entry.seq }
+            }
+            if maxSeq != sub.maxDeliveredSeq {
+                sub.maxDeliveredSeq = maxSeq
+                evState.subscribers[subId] = sub
+            }
+        }
+        cond.unlock()
+
+        for ev in toReplay {
+            ev.payload.withUnsafeBufferPointer { buf in deliver(ev.eventId, ev.flags, buf) }
+        }
+        return subId
+    }
+
+    private func _unsubscribeRaw(_ subId: UInt64) {
+        cond.lock()
+        evState.subscribers.removeValue(forKey: subId)
+        if evState.subscribers.isEmpty {
+            evState.retained.removeAll()
+            evState.hookGen &+= 1
+        }
+        cond.unlock()
+        syncEventHook()
+    }
+
     public func events(serviceId: UInt32) -> AsyncStream<NvRawHostEvent> {
         AsyncStream(bufferingPolicy: eventBufferingPolicy) { continuation in
-            cond.lock()
-            if evState.shutdown {
-                cond.unlock()
-                continuation.finish()
-                return
-            }
-            evState.nextSubId &+= 1
-            let subId = evState.nextSubId
-            let toReplay: [NvRawHostEvent]
-            if evState.cbInstalled {
-                toReplay = evState.retained.values.filter { $0.serviceId == serviceId }
-            } else {
-                toReplay = []
-                evState.hookGen &+= 1
-            }
-            evState.subscribers[subId] = (serviceId, continuation)
-            cond.unlock()
-
-            syncEventHook()
-
-            for ev in toReplay {
-                continuation.yield(ev)
-            }
-            continuation.onTermination = { [weak self] _ in
-                guard let self else { return }
-                self.cond.lock()
-                self.evState.subscribers.removeValue(forKey: subId)
-                if self.evState.subscribers.isEmpty {
-                    self.evState.retained.removeAll()
-                    self.evState.hookGen &+= 1
-                }
-                self.cond.unlock()
-                self.syncEventHook()
-            }
+            guard let subId = _subscribeRaw(
+                serviceId: serviceId,
+                deliver: { eventId, flags, buf in
+                    let bytes = buf.isEmpty ? [] : Array(buf)
+                    continuation.yield(NvRawHostEvent(serviceId: serviceId, eventId: eventId, flags: flags, payload: bytes))
+                },
+                finish: { continuation.finish() }
+            ) else { return }
+            continuation.onTermination = { [weak self] _ in self?._unsubscribeRaw(subId) }
         }
     }
 
-    fileprivate func _deliverEvent(_ event: NvRawHostEvent) {
-        cond.lock()
-        if (event.flags & nvDirectEventFlagRetained) != 0 {
-            let key = (UInt64(event.serviceId) << 32) | UInt64(event.eventId)
-            evState.retained[key] = event
+    public func subscribeEventsDecoded<T: Sendable>(
+        serviceId: UInt32,
+        eventId: UInt32,
+        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) -> T?
+    ) -> AsyncThrowingStream<T, Error> {
+        AsyncThrowingStream { continuation in
+            guard let subId = _subscribeRaw(
+                serviceId: serviceId,
+                deliver: { evId, _, buf in
+                    guard evId == eventId else { return }
+                    if let val = decode(buf) { continuation.yield(val) }
+                },
+                finish: { continuation.finish() }
+            ) else { return }
+            continuation.onTermination = { [weak self] _ in self?._unsubscribeRaw(subId) }
         }
-        var targets: [AsyncStream<NvRawHostEvent>.Continuation] = []
-        for (_, (svc, cont)) in evState.subscribers where svc == event.serviceId {
-            targets.append(cont)
+    }
+
+    fileprivate func _deliverEventBorrowed(
+        serviceId: UInt32,
+        eventId: UInt32,
+        flags: UInt32,
+        payload: UnsafeBufferPointer<UInt8>
+    ) {
+        let isRetained = (flags & nvDirectEventFlagRetained) != 0
+        var singleTarget: (@Sendable (UInt32, UInt32, UnsafeBufferPointer<UInt8>) -> Void)? = nil
+        var extraTargets: [@Sendable (UInt32, UInt32, UnsafeBufferPointer<UInt8>) -> Void] = []
+
+        cond.lock()
+        var seq: UInt64 = 0
+        if isRetained {
+            evState.retainedSeq &+= 1
+            seq = evState.retainedSeq
+            let key = (UInt64(serviceId) << 32) | UInt64(eventId)
+            let owned = payload.isEmpty ? [] : Array(payload)
+            evState.retained[key] = RetainedEntry(
+                seq: seq,
+                event: NvRawHostEvent(serviceId: serviceId, eventId: eventId, flags: flags, payload: owned)
+            )
+        }
+        for (id, var sub) in evState.subscribers where sub.serviceId == serviceId {
+            if isRetained && seq > sub.maxDeliveredSeq {
+                sub.maxDeliveredSeq = seq
+                evState.subscribers[id] = sub
+            }
+            if singleTarget == nil {
+                singleTarget = sub.deliver
+            } else {
+                extraTargets.append(sub.deliver)
+            }
         }
         cond.unlock()
-        for cont in targets {
-            cont.yield(event)
+
+        if let first = singleTarget {
+            first(eventId, flags, payload)
+            for next in extraTargets { next(eventId, flags, payload) }
         }
     }
 }

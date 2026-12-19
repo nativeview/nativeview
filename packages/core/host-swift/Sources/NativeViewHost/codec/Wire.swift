@@ -119,20 +119,37 @@ public struct WireWriter: Sendable {
     }
 }
 
-public struct WireReader: Sendable {
-    private let data: ArraySlice<UInt8>
+public struct WireReader: @unchecked Sendable {
+    private enum Storage {
+        case array(ArraySlice<UInt8>)
+        case unsafe(UnsafeBufferPointer<UInt8>)
+    }
+
+    private let storage: Storage
     public private(set) var position: Int = 0
     private var depth: UInt32 = 0
 
     public init(_ data: [UInt8]) {
-        self.data = ArraySlice(data)
+        self.storage = .array(ArraySlice(data))
     }
 
     public init(_ data: ArraySlice<UInt8>) {
-        self.data = data
+        self.storage = .array(data)
     }
 
-    public var remaining: Int { data.count - position }
+    /// Borrows a contiguous native byte buffer without copying into `[UInt8]`.
+    public init(unsafeBuffer: UnsafeBufferPointer<UInt8>) {
+        self.storage = .unsafe(unsafeBuffer)
+    }
+
+    public var count: Int {
+        switch storage {
+        case .array(let s): return s.count
+        case .unsafe(let b): return b.count
+        }
+    }
+
+    public var remaining: Int { count - position }
 
     public mutating func enterDepth() throws(WireCodecError) {
         guard depth < wireDefaultMaxDepth else { throw .depthExceeded }
@@ -140,26 +157,38 @@ public struct WireReader: Sendable {
     }
 
     public mutating func leaveDepth() {
-        if depth > 0 {
-            depth -= 1
-        }
+        if depth > 0 { depth -= 1 }
     }
 
     public func requireEnd() throws(WireCodecError) {
         if remaining != 0 { throw .trailingBytes(remaining) }
     }
 
+    @inline(__always)
+    private func byteAt(_ offset: Int) -> UInt8 {
+        switch storage {
+        case .array(let s): return s[s.startIndex + offset]
+        case .unsafe(let b): return b[offset]
+        }
+    }
+
     public mutating func readExact(_ count: Int) throws(WireCodecError) -> ArraySlice<UInt8> {
         guard count >= 0, count <= remaining else { throw .truncated }
-        let start = data.startIndex + position
-        let slice = data[start..<(start + count)]
+        let start = position
         position += count
-        return slice
+        switch storage {
+        case .array(let s):
+            let base = s.startIndex + start
+            return s[base..<(base + count)]
+        case .unsafe(let b):
+            if count == 0 { return ArraySlice() }
+            return ArraySlice(UnsafeBufferPointer(rebasing: b[start..<(start + count)]))
+        }
     }
 
     public mutating func readU8() throws(WireCodecError) -> UInt8 {
-        guard position < data.count else { throw .truncated }
-        let b = data[data.startIndex + position]
+        guard position < count else { throw .truncated }
+        let b = byteAt(position)
         position += 1
         return b
     }
@@ -174,18 +203,20 @@ public struct WireReader: Sendable {
     }
 
     public mutating func readU16() throws(WireCodecError) -> UInt16 {
-        let s = try readExact(2)
-        let i = s.startIndex
-        return UInt16(s[i]) | (UInt16(s[i + 1]) << 8)
+        guard remaining >= 2 else { throw .truncated }
+        let i = position
+        position += 2
+        return UInt16(byteAt(i)) | (UInt16(byteAt(i + 1)) << 8)
     }
 
     public mutating func readU32() throws(WireCodecError) -> UInt32 {
-        let s = try readExact(4)
-        let i = s.startIndex
-        return UInt32(s[i])
-            | (UInt32(s[i + 1]) << 8)
-            | (UInt32(s[i + 2]) << 16)
-            | (UInt32(s[i + 3]) << 24)
+        guard remaining >= 4 else { throw .truncated }
+        let i = position
+        position += 4
+        return UInt32(byteAt(i))
+            | (UInt32(byteAt(i + 1)) << 8)
+            | (UInt32(byteAt(i + 2)) << 16)
+            | (UInt32(byteAt(i + 3)) << 24)
     }
 
     public mutating func readI32() throws(WireCodecError) -> Int32 {
@@ -216,24 +247,51 @@ public struct WireReader: Sendable {
         let rawLen = try readU32()
         guard rawLen <= UInt32(wireDefaultMaxBytes) else { throw .lenOverflow }
         guard UInt64(rawLen) <= UInt64(remaining) else { throw .truncated }
-        return Array(try readExact(Int(rawLen)))
+        let n = Int(rawLen)
+        let start = position
+        position += n
+        if n == 0 { return [] }
+        switch storage {
+        case .array(let s):
+            let base = s.startIndex + start
+            return Array(s[base..<(base + n)])
+        case .unsafe(let b):
+            return Array(UnsafeBufferPointer(rebasing: b[start..<(start + n)]))
+        }
     }
 
     public mutating func readStr() throws(WireCodecError) -> String {
         let rawLen = try readU32()
         guard rawLen <= UInt32(wireDefaultMaxBytes) else { throw .lenOverflow }
         guard UInt64(rawLen) <= UInt64(remaining) else { throw .truncated }
-        let slice = try readExact(Int(rawLen))
-        guard Utf8.isValid(slice) else {
-            throw .invalidUtf8
+        let n = Int(rawLen)
+        let start = position
+        position += n
+        if n == 0 { return "" }
+        switch storage {
+        case .array(let s):
+            let base = s.startIndex + start
+            let slice = s[base..<(base + n)]
+            guard Utf8.isValid(slice) else { throw .invalidUtf8 }
+            return String(decoding: slice, as: UTF8.self)
+        case .unsafe(let b):
+            let sub = UnsafeBufferPointer(rebasing: b[start..<(start + n)])
+            guard Utf8.isValid(UnsafeRawBufferPointer(sub)) else { throw .invalidUtf8 }
+            return String(decoding: sub, as: UTF8.self)
         }
-        return String(decoding: slice, as: UTF8.self)
     }
 }
 
 /// Decodes a raw UTF-8 byte array, throwing `WireCodecError.invalidUtf8` on invalid bytes.
 public func nvDecodeRawStr(_ bytes: [UInt8]) throws(WireCodecError) -> String {
     guard Utf8.isValid(bytes[...]) else { throw .invalidUtf8 }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+/// Zero-copy borrowed overload decoding a raw UTF-8 buffer directly into a `String`.
+public func nvDecodeRawStr(_ bytes: UnsafeBufferPointer<UInt8>) throws(WireCodecError) -> String {
+    if bytes.isEmpty { return "" }
+    guard Utf8.isValid(UnsafeRawBufferPointer(bytes)) else { throw .invalidUtf8 }
     return String(decoding: bytes, as: UTF8.self)
 }
 
@@ -250,6 +308,21 @@ public func nvDecodeOptRawStr(_ bytes: [UInt8]) throws(WireCodecError) -> String
     return String(decoding: tail, as: UTF8.self)
 }
 
+/// Zero-copy borrowed overload decoding an `OptRawStr` buffer directly into `String?`.
+public func nvDecodeOptRawStr(_ bytes: UnsafeBufferPointer<UInt8>) throws(WireCodecError) -> String? {
+    guard !bytes.isEmpty else { throw .truncated }
+    let tag = bytes[0]
+    if tag == 0 {
+        guard bytes.count == 1 else { throw .trailingBytes(bytes.count - 1) }
+        return nil
+    }
+    guard tag == 1 else { throw .badBool(tag) }
+    if bytes.count == 1 { return "" }
+    let tail = UnsafeBufferPointer(rebasing: bytes[1...])
+    guard Utf8.isValid(UnsafeRawBufferPointer(tail)) else { throw .invalidUtf8 }
+    return String(decoding: tail, as: UTF8.self)
+}
+
 /// Decodes an `OptRawBytes` payload (`[0]` -> `nil`, `[1, bytes...]` -> `[UInt8]`).
 public func nvDecodeOptRawBytes(_ bytes: [UInt8]) throws(WireCodecError) -> [UInt8]? {
     guard let tag = bytes.first else { throw .truncated }
@@ -261,18 +334,37 @@ public func nvDecodeOptRawBytes(_ bytes: [UInt8]) throws(WireCodecError) -> [UIn
     return Array(bytes.dropFirst())
 }
 
-/// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`).
-public func nvEncodeOptRawStr(_ value: String?) -> [UInt8] {
-    guard let value else { return [0] }
-    var out: [UInt8] = [1]
-    out.append(contentsOf: value.utf8)
-    return out
+/// Zero-copy borrowed overload decoding an `OptRawBytes` buffer.
+public func nvDecodeOptRawBytes(_ bytes: UnsafeBufferPointer<UInt8>) throws(WireCodecError) -> [UInt8]? {
+    guard !bytes.isEmpty else { throw .truncated }
+    let tag = bytes[0]
+    if tag == 0 {
+        guard bytes.count == 1 else { throw .trailingBytes(bytes.count - 1) }
+        return nil
+    }
+    guard tag == 1 else { throw .badBool(tag) }
+    if bytes.count == 1 { return [] }
+    return Array(UnsafeBufferPointer(rebasing: bytes[1...]))
 }
 
-/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
+/// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`) with a single exact-capacity allocation.
+public func nvEncodeOptRawStr(_ value: String?) -> [UInt8] {
+    guard var value else { return [0] }
+    return value.withUTF8 { utf8 in
+        var out: [UInt8] = []
+        out.reserveCapacity(1 + utf8.count)
+        out.append(1)
+        out.append(contentsOf: utf8)
+        return out
+    }
+}
+
+/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`) with a single exact-capacity allocation.
 public func nvEncodeOptRawBytes(_ value: [UInt8]?) -> [UInt8] {
     guard let value else { return [0] }
-    var out: [UInt8] = [1]
+    var out: [UInt8] = []
+    out.reserveCapacity(1 + value.count)
+    out.append(1)
     out.append(contentsOf: value)
     return out
 }
