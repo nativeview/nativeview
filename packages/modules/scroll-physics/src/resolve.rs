@@ -1,7 +1,7 @@
 //! O(1) per-container [`ScrollPhysics`] override resolution, `Scroll::paging` fallback, and
 //! ancestor-walk helpers shared by [`crate::pool`].
 
-use nativeview_layout::{MAX_TREE_DEPTH, ScrollBoundsLookup};
+use nativeview_layout::{MAX_TREE_DEPTH, ScrollAxis, ScrollBoundsLookup};
 use nativeview_physics::{
     DEFAULT_SMOOTH_WHEEL_EPS, DecaySpec, DecelerationPerMs, RubberBandSpec, SmoothWheelSpec,
     SpringSpec,
@@ -133,7 +133,9 @@ pub(crate) fn resolve_smooth_wheel(
 pub(crate) fn resolve_snap_target(
     behavior: &impl ScrollBehavior,
     store: &NodeStore,
+    bounds: &dyn ScrollBoundsLookup,
     node: NodeId,
+    axis: ScrollAxis,
     query: SnapQuery,
 ) -> Option<f32> {
     let ov = store.try_row::<ScrollPhysics>(node);
@@ -150,11 +152,29 @@ pub(crate) fn resolve_snap_target(
             FixedExtentSnap::new(item_extent, 0.0).snap_target(query)
         }
         ScrollSnapMode::Inherit => {
-            if store.try_row::<Scroll>(node).is_some_and(|s| s.paging()) {
-                PageSnap.snap_target(query)
-            } else {
-                behavior.snap_target(query)
+            if let Some(sc) = store.try_row::<Scroll>(node) {
+                let (snap_x, snap_y) = sc.scroll_snap_axis().axes();
+                let item_snap_active = match axis {
+                    ScrollAxis::X => snap_x,
+                    ScrollAxis::Y => snap_y,
+                };
+                if item_snap_active {
+                    return bounds
+                        .resolve_item_snap(
+                            store,
+                            node,
+                            axis,
+                            query.position,
+                            query.projected_position,
+                            query.velocity,
+                        )
+                        .map(|r| r.offset);
+                }
+                if sc.paging() {
+                    return PageSnap.snap_target(query);
+                }
             }
+            behavior.snap_target(query)
         }
     }
 }

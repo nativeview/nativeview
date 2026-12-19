@@ -9,6 +9,7 @@ mod desktop_scroll_e2e;
 mod edge_cases;
 mod gesture_and_chaining;
 mod isolation_and_reconcile;
+mod item_snap;
 mod overrides_and_custom_engine;
 mod platform_presets;
 mod snap_events;

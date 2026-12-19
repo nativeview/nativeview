@@ -476,7 +476,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if force_emit || scroll.listeners().contains(ScrollEvent::Snap) {
                 let (x, y) = self.scroll.get(id);
                 let (cw, ch) = self.scroll_content_size(store, id).unwrap_or_default();
-                out.push_scroll_snap(nativeview_abi::ScrollEventInput { surface, node: id, timestamp, x, y, content_width: cw, content_height: ch });
+                let item_index = self.active_scroll_snap_index(store, id);
+                out.push_scroll_snap_at(
+                    nativeview_abi::ScrollEventInput {
+                        surface,
+                        node: id,
+                        timestamp,
+                        x,
+                        y,
+                        content_width: cw,
+                        content_height: ch,
+                    },
+                    item_index,
+                );
             }
         }
     }

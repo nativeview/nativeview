@@ -188,6 +188,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
     fn on_gesture_end(
         &mut self,
         store: &NodeStore,
+        bounds: &dyn ScrollBoundsLookup,
         scroll: &mut ScrollOffsets,
         now_ms: ScrollTimestampMs,
         end: ScrollGestureEnd,
@@ -216,7 +217,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 decay,
                 min_fling,
                 spring,
-                |q| resolve_snap_target(&self.behavior, store, id, q),
+                |q| resolve_snap_target(&self.behavior, store, bounds, id, ScrollAxis::X, q),
                 paused_x,
             );
             let y_out = self.entries[idx].y.finish_drag(
@@ -226,7 +227,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 decay,
                 min_fling,
                 spring,
-                |q| resolve_snap_target(&self.behavior, store, id, q),
+                |q| resolve_snap_target(&self.behavior, store, bounds, id, ScrollAxis::Y, q),
                 paused_y,
             );
             if x_out.pos_changed || y_out.pos_changed {
@@ -302,17 +303,51 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 wheel,
                 can_chain_y.is_some(),
             );
+            let mut extra_snap_settled = false;
+            let mut extra_clamped = false;
+            let mut extra_visual = false;
+            if x_out.wheel_settled
+                && let Some(res) = bounds.resolve_item_snap(
+                    store,
+                    id,
+                    ScrollAxis::X,
+                    self.entries[i].x.pos,
+                    self.entries[i].x.pos,
+                    0.0,
+                )
+            {
+                let out = self.entries[i].x.start_snap_to(res.offset, self.reduced_motion);
+                extra_clamped |= out.pos_changed;
+                extra_visual |= out.pos_changed || self.entries[i].x.phase == AxisPhase::Snap;
+                extra_snap_settled |= out.snap_settled;
+            }
+            if y_out.wheel_settled
+                && let Some(res) = bounds.resolve_item_snap(
+                    store,
+                    id,
+                    ScrollAxis::Y,
+                    self.entries[i].y.pos,
+                    self.entries[i].y.pos,
+                    0.0,
+                )
+            {
+                let out = self.entries[i].y.start_snap_to(res.offset, self.reduced_motion);
+                extra_clamped |= out.pos_changed;
+                extra_visual |= out.pos_changed || self.entries[i].y.phase == AxisPhase::Snap;
+                extra_snap_settled |= out.snap_settled;
+            }
+
             let nx = self.entries[i].x.pos;
             let ny = self.entries[i].y.pos;
 
-            if x_out.clamped_changed || y_out.clamped_changed {
+            if x_out.clamped_changed || y_out.clamped_changed || extra_clamped {
                 scroll.set_raw(id, nx, ny);
                 push_unique_node(out_clamped, id);
             }
-            if x_out.visual_changed || y_out.visual_changed {
+            if x_out.visual_changed || y_out.visual_changed || extra_visual {
                 push_unique_node(out_visual, id);
             }
-            if (x_out.snap_settled || y_out.snap_settled)
+            if (x_out.snap_settled || y_out.snap_settled || extra_snap_settled)
                 && self.entries[i].x.phase != AxisPhase::Snap
                 && self.entries[i].y.phase != AxisPhase::Snap
             {

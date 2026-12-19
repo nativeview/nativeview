@@ -381,6 +381,41 @@ impl ActiveScrollAxis {
         FinishDragOutcome::default()
     }
 
+    /// Starts a snap settle from the current resting position to `raw_target` (used after discrete
+    /// wheel smoothing settles on a snap-enabled container).
+    pub(crate) fn start_snap_to(
+        &mut self,
+        raw_target: f32,
+        reduced_motion: bool,
+    ) -> FinishDragOutcome {
+        if !raw_target.is_finite() {
+            return FinishDragOutcome::default();
+        }
+        let target = raw_target.clamp(0.0, self.max);
+        let dist = target - self.pos;
+        if dist.abs() <= SPRING_POS_EPS_PX || reduced_motion {
+            let prev_pos = self.pos;
+            let snap_settled = (target - self.drag_start_pos).abs() > 1e-4
+                || dist.abs() > SPRING_POS_EPS_PX;
+            self.pos = target;
+            self.target = target;
+            self.drag_start_pos = target;
+            self.vel = 0.0;
+            self.phase = AxisPhase::Idle;
+            return FinishDragOutcome {
+                pos_changed: (self.pos - prev_pos).abs() > 1e-4,
+                snap_settled,
+            };
+        }
+        self.start_pos = self.pos.clamp(0.0, self.max);
+        self.target = target;
+        self.start_vel = 0.0;
+        self.vel = 0.0;
+        self.elapsed_s = 0.0;
+        self.phase = AxisPhase::Snap;
+        FinishDragOutcome::default()
+    }
+
     /// Starts free-flight momentum explicitly (used for boundary chaining).
     pub(crate) fn start_momentum(&mut self, pos: f32, vel: f32, min_fling_vel: f32, max_vel: f32) {
         if !vel.is_finite() || vel.abs() < min_fling_vel || self.max <= 0.0 {
@@ -472,6 +507,7 @@ impl ActiveScrollAxis {
                     visual_changed: changed || self.phase == AxisPhase::Idle,
                     clamped_changed: changed,
                     snap_settled: false,
+                    wheel_settled: settled,
                     chain_residual: None,
                 }
             }
@@ -511,6 +547,7 @@ impl ActiveScrollAxis {
                             visual_changed: true,
                             clamped_changed,
                             snap_settled: false,
+                            wheel_settled: false,
                             chain_residual: Some((v_hit, t_rem)),
                         };
                     }
@@ -543,6 +580,7 @@ impl ActiveScrollAxis {
                     visual_changed,
                     clamped_changed,
                     snap_settled: false,
+                    wheel_settled: false,
                     chain_residual: None,
                 }
             }
@@ -556,6 +594,7 @@ impl ActiveScrollAxis {
                     visual_changed,
                     clamped_changed,
                     snap_settled,
+                    wheel_settled: false,
                     chain_residual: None,
                 }
             }
@@ -576,5 +615,6 @@ pub(crate) struct AxisStepOutcome {
     pub(crate) visual_changed: bool,
     pub(crate) clamped_changed: bool,
     pub(crate) snap_settled: bool,
+    pub(crate) wheel_settled: bool,
     pub(crate) chain_residual: Option<(f32, f32)>,
 }

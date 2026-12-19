@@ -77,6 +77,11 @@ pub use scroll::engine::{
     ScrollGestureEnd, ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
     default_px_per_line, normalize_shift_wheel,
 };
+pub use scroll::snap::{
+    AxisSnapParams, ResolvedSnapTarget, SceneSnapItemIter, SnapItemSpan, item_snap_offset,
+    resolve_axis_snap, resolve_axis_snap_iter, resolve_scene_active_snap_index,
+    resolve_scene_axis_snap, scroll_snap_proximity_threshold,
+};
 pub use scroll::extent::{
     SCROLLBAR_THUMB_COLOR, compute_scroll_content_size, effective_scrollbar_content,
     for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, scrollbar_thumb_drag_offset,

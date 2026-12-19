@@ -170,6 +170,7 @@ impl ScrollPhysicsEngine for MockSnapPhysics {
     fn on_gesture_end(
         &mut self,
         _store: &NodeStore,
+        _bounds: &dyn ScrollBoundsLookup,
         scroll: &mut ScrollOffsets,
         _now_ms: ScrollTimestampMs,
         _end: ScrollGestureEnd,

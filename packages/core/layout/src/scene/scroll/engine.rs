@@ -184,6 +184,21 @@ pub trait ScrollBoundsLookup {
     fn is_top_layer_boundary(&self, _node: NodeId) -> bool {
         false
     }
+
+    /// Resolves an item-level scroll-snap target for `node` along `axis` with zero allocations.
+    /// Returns `None` when item snapping is inactive on this axis or proximity does not capture.
+    #[inline]
+    fn resolve_item_snap(
+        &self,
+        _store: &NodeStore,
+        _node: NodeId,
+        _axis: ScrollAxis,
+        _current_offset: f32,
+        _projected_offset: f32,
+        _velocity: f32,
+    ) -> Option<super::snap::ResolvedSnapTarget> {
+        None
+    }
 }
 
 /// Pluggable per-surface scroll physics engine (Tier 3 surface-level engine trait).
@@ -244,6 +259,7 @@ pub trait ScrollPhysicsEngine: Send {
     fn on_gesture_end(
         &mut self,
         _store: &NodeStore,
+        _bounds: &dyn ScrollBoundsLookup,
         _scroll: &mut ScrollOffsets,
         _now_ms: ScrollTimestampMs,
         _end: ScrollGestureEnd,

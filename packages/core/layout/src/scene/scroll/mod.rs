@@ -19,11 +19,13 @@ pub(crate) mod extent;
 mod into_view;
 mod maintain;
 mod reconcile;
+pub mod snap;
 
 pub use maintain::{
     MaintainAnchorParams, ScrollAnchorBox, store_find_maintain_anchor,
     store_maintain_container_affected, store_resolve_maintain_list_parent,
 };
+pub use snap::{ResolvedSnapTarget, resolve_scene_active_snap_index, resolve_scene_axis_snap};
 
 use super::LaidOutScene;
 use anchor::CapturedScrollAnchor;
@@ -461,5 +463,56 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let nx = cur_x + if dx.is_finite() { dx } else { 0.0 };
         let ny = cur_y + if dy.is_finite() { dy } else { 0.0 };
         self.set_scroll_offset_clamped(store, node_id, nx, ny)
+    }
+
+    /// Resolves the item-level scroll-snap target for `node_id` along `axis` using the current
+    /// laid-out box geometry (zero heap allocations).
+    pub fn resolve_scroll_snap(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        axis: engine::ScrollAxis,
+        current_offset: f32,
+        projected_offset: f32,
+        velocity: f32,
+    ) -> Option<ResolvedSnapTarget> {
+        let (_, _, max_x, max_y) = self.scroll_bounds(store, node_id)?;
+        let cascade = self.style_cascade();
+        let is_rtl = cascade.is_rtl(store, node_id);
+        let max_scroll = match axis {
+            engine::ScrollAxis::X => max_x,
+            engine::ScrollAxis::Y => max_y,
+        };
+        resolve_scene_axis_snap(
+            store,
+            |n| self.layout.layout_of(n),
+            |n| cascade.display(store, n),
+            is_rtl,
+            node_id,
+            axis,
+            current_offset,
+            projected_offset,
+            velocity,
+            max_scroll,
+        )
+    }
+
+    /// Resolves the 0-based active snapped child item index at `node_id`'s current scroll offset.
+    pub fn active_scroll_snap_index(&self, store: &NodeStore, node_id: NodeId) -> Option<u32> {
+        let (_, _, max_x, max_y) = self.scroll_bounds(store, node_id)?;
+        let (ox, oy) = self.scroll.get(node_id);
+        let cascade = self.style_cascade();
+        let is_rtl = cascade.is_rtl(store, node_id);
+        resolve_scene_active_snap_index(
+            store,
+            |n| self.layout.layout_of(n),
+            |n| cascade.display(store, n),
+            is_rtl,
+            node_id,
+            ox,
+            oy,
+            max_x,
+            max_y,
+        )
     }
 }

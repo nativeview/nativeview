@@ -357,6 +357,7 @@ fn custom_scroll_physics_engine_contract_hooks_work_on_laid_out_scene() {
         fn on_gesture_end(
             &mut self,
             _store: &NodeStore,
+            _bounds: &dyn ScrollBoundsLookup,
             _scroll: &mut ScrollOffsets,
             _now_ms: ScrollTimestampMs,
             end: ScrollGestureEnd,

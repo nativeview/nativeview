@@ -111,6 +111,36 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
     fn is_top_layer_boundary(&self, node: NodeId) -> bool {
         self.overlays.get(node).is_some()
     }
+
+    fn resolve_item_snap(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        axis: ScrollAxis,
+        current_offset: f32,
+        projected_offset: f32,
+        velocity: f32,
+    ) -> Option<super::snap::ResolvedSnapTarget> {
+        let (_, _, max_x, max_y) = self.scroll_bounds(store, node)?;
+        let cascade = cascade_of(self.layout, self.interaction);
+        let is_rtl = cascade.is_rtl(store, node);
+        let max_scroll = match axis {
+            ScrollAxis::X => max_x,
+            ScrollAxis::Y => max_y,
+        };
+        super::snap::resolve_scene_axis_snap(
+            store,
+            |n| self.layout.layout_of(n),
+            |n| cascade.display(store, n),
+            is_rtl,
+            node,
+            axis,
+            current_offset,
+            projected_offset,
+            velocity,
+            max_scroll,
+        )
+    }
 }
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
@@ -314,8 +344,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     fn finish_scroll_gesture(&mut self, store: &NodeStore, now_ms: ScrollTimestampMs, end: ScrollGestureEnd) {
         let mut out_visual = std::mem::take(&mut self.scroll.chain_changed_scratch);
         let mut out_clamped = std::mem::take(&mut self.scroll.chain_clamped_scratch);
-        self.scroll_physics
-            .on_gesture_end(store, &mut self.scroll, now_ms, end, &mut out_visual, &mut out_clamped);
+        let bounds = SceneScrollBounds {
+            layout: &self.layout,
+            interaction: &self.interaction,
+            overlays: &self.overlays,
+            bounds_cache: &self.scroll_bounds_cache,
+        };
+        self.scroll_physics.on_gesture_end(
+            store,
+            &bounds,
+            &mut self.scroll,
+            now_ms,
+            end,
+            &mut out_visual,
+            &mut out_clamped,
+        );
         self.scroll.chain_changed_scratch = out_visual;
         self.scroll.chain_clamped_scratch = out_clamped;
         self.scroll_physics

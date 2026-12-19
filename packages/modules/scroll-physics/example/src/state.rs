@@ -360,6 +360,7 @@ fn execute_with_behavior<B: ScrollBehavior>(
             }
             engine.on_gesture_end(
                 &store,
+                &bounds,
                 &mut scroll,
                 ScrollTimestampMs::new(116),
                 ScrollGestureEnd { cancelled: false, release_velocity: Some((0.0, v0)) },
@@ -403,6 +404,7 @@ fn execute_with_behavior<B: ScrollBehavior>(
             let pulled = engine.overscroll(scroll_node).1.abs();
             engine.on_gesture_end(
                 &store,
+                &bounds,
                 &mut scroll,
                 ScrollTimestampMs::new(116),
                 ScrollGestureEnd { cancelled: false, release_velocity: None },
