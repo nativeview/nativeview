@@ -159,6 +159,7 @@ final class NvScrollSync {
             View across, View down, FrameHost surface, boolean vertical) {
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
             if (r.reconciling() || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
+            r.markNativeScrollClaimed();
             if (scroller instanceof NvBoxViews.ScrollSettleTarget) ((NvBoxViews.ScrollSettleTarget) scroller).notifyUserScrollChanged();
             final float density = r.density();
             final float cx = across.getScrollX() / density, cy = down.getScrollY() / density;
@@ -184,6 +185,7 @@ final class NvScrollSync {
             target.setOnUserScrollSettled(() -> onUserScrollSettled(r, node, across, down, surface));
             target.setOnFling(vel -> onUserFling(r, node, across, down, surface, vertical, vel));
             target.setFlingSnapTarget(vel -> resolveFlingSnapPx(r, node, scroller, across, down, vertical, vel));
+            target.setOnNativeScrollIntercepted(r::markNativeScrollClaimed);
             final NvWindowInsetsBridge.InteractiveImeDrag imeDrag = new NvWindowInsetsBridge.InteractiveImeDrag(scroller);
             target.setDragCallbacks(new NvBoxViews.DragCallbacks() {
                 @Override public void onDragBegin() {

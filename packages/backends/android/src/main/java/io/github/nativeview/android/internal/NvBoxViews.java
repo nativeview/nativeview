@@ -70,6 +70,7 @@ public final class NvBoxViews {
         void setOnUserScrollSettled(Runnable onSettled);
         void setOnFling(IntConsumer onFling);
         default void setFlingSnapTarget(IntUnaryOperator target) {}
+        default void setOnNativeScrollIntercepted(Runnable listener) {}
         default void setDragCallbacks(DragCallbacks callbacks) {}
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
@@ -499,6 +500,8 @@ public final class NvBoxViews {
         private float shapeInsetPx;
         private IntConsumer onFling;
         private IntUnaryOperator flingSnapTarget;
+        private Runnable onNativeScrollIntercepted;
+        private float downY;
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -510,6 +513,7 @@ public final class NvBoxViews {
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
         @Override public void setFlingSnapTarget(IntUnaryOperator target) { flingSnapTarget = target; }
+        @Override public void setOnNativeScrollIntercepted(Runnable listener) { onNativeScrollIntercepted = listener; }
         @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
@@ -520,9 +524,24 @@ public final class NvBoxViews {
             if (onFling != null) onFling.accept(velocityY);
         }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { settle.onInterceptDown(ev); return super.onInterceptTouchEvent(ev); }
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+            settle.onInterceptDown(ev);
+            final boolean intercepted = super.onInterceptTouchEvent(ev);
+            if (intercepted && onNativeScrollIntercepted != null) onNativeScrollIntercepted.run();
+            return intercepted;
+        }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            final int act = ev.getActionMasked();
+            if (getParent() != null) {
+                if (act == MotionEvent.ACTION_DOWN) {
+                    if (canScrollVertically(1) || canScrollVertically(-1)) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                }
+            }
             return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
         }
         @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
@@ -540,6 +559,8 @@ public final class NvBoxViews {
         private float shapeInsetPx;
         private IntConsumer onFling;
         private IntUnaryOperator flingSnapTarget;
+        private Runnable onNativeScrollIntercepted;
+        private float downX, downY;
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -551,6 +572,7 @@ public final class NvBoxViews {
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
         @Override public void setFlingSnapTarget(IntUnaryOperator target) { flingSnapTarget = target; }
+        @Override public void setOnNativeScrollIntercepted(Runnable listener) { onNativeScrollIntercepted = listener; }
         @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
@@ -561,9 +583,29 @@ public final class NvBoxViews {
             if (onFling != null) onFling.accept(velocityX);
         }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { settle.onInterceptDown(ev); return super.onInterceptTouchEvent(ev); }
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+            settle.onInterceptDown(ev);
+            final boolean intercepted = super.onInterceptTouchEvent(ev);
+            if (intercepted && onNativeScrollIntercepted != null) onNativeScrollIntercepted.run();
+            return intercepted;
+        }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            final int act = ev.getActionMasked();
+            if (getParent() != null) {
+                if (act == MotionEvent.ACTION_DOWN) {
+                    downX = ev.getX();
+                    downY = ev.getY();
+                } else if (act == MotionEvent.ACTION_MOVE) {
+                    final float dx = ev.getX() - downX, dy = ev.getY() - downY;
+                    if (Math.abs(dx) > Math.abs(dy)) {
+                        final boolean can = dx < 0f ? canScrollHorizontally(1) : canScrollHorizontally(-1);
+                        getParent().requestDisallowInterceptTouchEvent(can);
+                    }
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                }
+            }
             return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
         }
         @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }

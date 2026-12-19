@@ -138,6 +138,16 @@ final class NvOverlayLayer {
         return overlayRoot.dispatchRawTouch(ev, root, contentRoot, renderer);
     }
 
+    /** True when an in-flight move may probe native ScrollViews before core's ScrollDrag arena. */
+    boolean canDeferRawMoveToNativeScroll() {
+        return overlayRoot.canDeferRawMoveToNativeScroll();
+    }
+
+    /** Cancels core's active raw pointer stream after a native Android ScrollView claimed the drag. */
+    void yieldRawTouchToNativeScroll(MotionEvent ev) {
+        overlayRoot.yieldRawTouchToNativeScroll(ev);
+    }
+
     /** Forwards surface-level mouse/stylus hover events to core. */
     void dispatchRawGenericMotion(MotionEvent ev) { overlayRoot.dispatchRawGenericMotion(ev); }
 
@@ -503,6 +513,22 @@ final class NvOverlayLayer {
                 if (isPrimaryPress(ev)) closes.dispatchClose(s, NvSceneRenderer.now());
             }
             return true;
+        }
+
+        boolean canDeferRawMoveToNativeScroll() {
+            return surface != null && surface.handlesRawPointer() && !rawClaimed && !rawYielded;
+        }
+
+        void yieldRawTouchToNativeScroll(MotionEvent ev) {
+            if (rawYielded) return;
+            rawYielded = true;
+            rawClaimed = false;
+            rawHandledRelease = inRawTouchUp = false;
+            prevButtons = 0;
+            if (surface == null || !surface.handlesRawPointer()) return;
+            for (int i = 0; i < ev.getPointerCount(); i++) {
+                forwardPointerSample(ev, i, NvAbi.INTERACTION_EVENT_POINTER_CANCEL, 0, 0);
+            }
         }
 
         int dispatchRawTouch(MotionEvent ev, FrameLayout surfaceRoot, ViewGroup contentRoot, NvSceneRenderer renderer) {

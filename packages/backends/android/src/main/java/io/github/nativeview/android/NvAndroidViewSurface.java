@@ -141,7 +141,10 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.hostBinding = NvComponentSync.bindHost(renderer.components(), backend, hostEvents, getContext(), renderer, textMeasurer, leafMeasureScratch);
         if (context != null) {
             final ViewConfiguration vc = ViewConfiguration.get(context);
-            backend.setGestureSettings(vc.getScaledTouchSlop() / density, 0f,
+            // Android ScrollView/HorizontalScrollView uses integer-truncated `abs(delta) > mTouchSlop`,
+            // while core's ScrollDrag uses float `dist >= touchSlop`. Add 2px so native ScrollViews
+            // always intercept scroll drags on their axis before core's ScrollDrag cancels them.
+            backend.setGestureSettings((vc.getScaledTouchSlop() + 2f) / density, 0f,
                     ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(),
                     vc.getScaledMinimumFlingVelocity() / density);
             reducedMotionObserver.sync();
@@ -572,6 +575,27 @@ public final class NvAndroidViewSurface extends FrameLayout {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!destroyed && ev.getActionMasked() == MotionEvent.ACTION_MOVE && renderer.canDeferRawMoveToNativeScroll()) {
+            renderer.beginNativeScrollProbe();
+            final boolean childHandled = super.dispatchTouchEvent(ev);
+            if (renderer.consumeNativeScrollClaimed(ev)) {
+                renderer.finishRawTouchDispatch(isAttachedToWindow());
+                return childHandled;
+            }
+            final int raw = renderer.dispatchRawTouch(ev);
+            try {
+                if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
+                    final MotionEvent c = MotionEvent.obtain(ev);
+                    c.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(c);
+                    c.recycle();
+                    return true;
+                }
+                return raw == NvOverlayLayer.RAW_SWALLOW || childHandled;
+            } finally {
+                if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow());
+            }
+        }
         final int raw = destroyed ? 0 : renderer.dispatchRawTouch(ev);
         try {
             if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {

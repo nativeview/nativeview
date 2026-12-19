@@ -156,7 +156,20 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     boolean hasBackHandler() { return overlayLayer.hasBackHandler(); }
     NvBackCloseRequest.PredictiveBackListener predictiveBackListener() { return zoomTransition; }
     void setReducedMotion(boolean reduced) { zoomTransition.setReducedMotion(reduced); }
+    private boolean nativeScrollProbing;
+    private boolean nativeScrollClaimed;
+
     int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev, this); }
+    boolean canDeferRawMoveToNativeScroll() { return overlayLayer.canDeferRawMoveToNativeScroll(); }
+    void beginNativeScrollProbe() { nativeScrollProbing = true; nativeScrollClaimed = false; }
+    void markNativeScrollClaimed() { if (nativeScrollProbing) nativeScrollClaimed = true; }
+    boolean consumeNativeScrollClaimed(MotionEvent ev) {
+        nativeScrollProbing = false;
+        if (!nativeScrollClaimed) return false;
+        nativeScrollClaimed = false;
+        overlayLayer.yieldRawTouchToNativeScroll(ev);
+        return true;
+    }
     void finishRawTouchDispatch(boolean attachedToWindow) { overlayLayer.finishRawTouchDispatch(attachedToWindow); }
     void clearRawPointerRelease() { overlayLayer.clearRawPointerRelease(); }
     void dispatchRawGenericMotion(MotionEvent ev) { overlayLayer.dispatchRawGenericMotion(ev); }
