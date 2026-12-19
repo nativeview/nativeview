@@ -38,7 +38,7 @@ class ExampleVideoProvider final : public nv::hybrid::VideoProvider {
 
 int main() {
   auto provider = std::make_shared<ExampleVideoProvider>();
-  nv::host::ServiceRegistry::register_provider(nv::hybrid::VideoClient::kServiceId, provider);
+  nv::hybrid::VideoClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::VideoClient video;
@@ -61,7 +61,7 @@ int main() {
 
   assert(sid.has_value() && provider->snap.state == nv::hybrid::VideoPlaybackState::Playing);
   assert(provider->snap.positionMs == 15000u);
-  nv::host::ServiceRegistry::unregister_provider(nv::hybrid::VideoClient::kServiceId);
+  nv::hybrid::VideoClient::unregister_provider();
   std::cout << "C++ VideoClient example passed\n";
   return 0;
 }

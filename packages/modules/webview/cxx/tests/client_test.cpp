@@ -289,7 +289,7 @@ class MemoryWebViewTransport final : public nv::host::ServiceTransport {
 
 void test_in_process_and_default_registry() {
   auto provider = std::make_shared<MemoryWebViewProvider>();
-  nv::host::ServiceRegistry::register_provider(WebViewClient::kServiceId, provider);
+  WebViewClient::register_provider(provider);
   WebViewClient client;
 
   assert(client.capabilities().value().supported);
@@ -322,7 +322,7 @@ void test_in_process_and_default_registry() {
 
   assert(!client.navigate(sid, "javascript:alert(1)").has_value());
   assert(client.close_session(sid).has_value());
-  nv::host::ServiceRegistry::unregister_provider(WebViewClient::kServiceId);
+  WebViewClient::unregister_provider();
 }
 
 void test_wire_transport_and_events() {
@@ -344,12 +344,12 @@ void test_wire_transport_and_events() {
   int start_hits = 0;
   int err_hits = 0;
 
-  auto sub_a = client.on_load_end([&](const WebViewLoadEndEvent& ev) { end_a.push_back(ev.url); });
+  auto sub_a = client.on_load_end([&](const WebViewLoadEndEvent& ev) { end_a.push_back(ev.url); }).value();
   {
-    auto sub_b = client.on_load_end([&](const WebViewLoadEndEvent& ev) { end_b.push_back(ev.url); });
-    auto sub_s = client.on_load_start([&](const WebViewLoadStartEvent&) { ++start_hits; });
-    auto sub_m = client.on_message([&](const WebViewMessageEvent& ev) { msgs.push_back(ev.body); });
-    auto sub_e = client.on_error([&](const WebViewErrorEvent&) { ++err_hits; });
+    auto sub_b = client.on_load_end([&](const WebViewLoadEndEvent& ev) { end_b.push_back(ev.url); }).value();
+    auto sub_s = client.on_load_start([&](const WebViewLoadStartEvent&) { ++start_hits; }).value();
+    auto sub_m = client.on_message([&](const WebViewMessageEvent& ev) { msgs.push_back(ev.body); }).value();
+    auto sub_e = client.on_error([&](const WebViewErrorEvent&) { ++err_hits; }).value();
     assert(tx->subscriber_count() == 5u);
 
     const std::vector<uint8_t> bad{0xFFu, 0x00u};
@@ -373,7 +373,7 @@ void test_wire_transport_and_events() {
   auto rsub = client.on_message([&](const WebViewMessageEvent& ev) {
     if (ring.size() >= 2u) { ring.pop_front(); ++dropped; }
     ring.push_back(ev.body);
-  });
+  }).value();
   for (int i = 1; i <= 5; ++i) tx->emit_message(sid, "m" + std::to_string(i));
   assert(dropped == 3u && ring.size() == 2u && ring[0] == "m4" && ring[1] == "m5");
   rsub.reset();
@@ -425,7 +425,7 @@ void test_live_runtime_router_transport() {
 
   const NvDirectEventSink sink{nullptr, rt->api()->direct_event_emit};
   std::vector<std::string> seen_urls;
-  auto sub = client.on_load_end([&](const WebViewLoadEndEvent& ev) { seen_urls.push_back(ev.url); });
+  auto sub = client.on_load_end([&](const WebViewLoadEndEvent& ev) { seen_urls.push_back(ev.url); }).value();
   assert(WebViewHostRegistration::pushLoadEnd(sink, {0u, 0u}, sid, "https://example.com/", false, false) >= 0);
   assert(seen_urls.size() == 1u && seen_urls[0] == "https://example.com/");
   sub.reset();
@@ -440,7 +440,7 @@ void test_live_runtime_router_transport() {
         for (int i = 0; i < 60; ++i) {
           auto s = client.on_message([&](const WebViewMessageEvent&) {
             hits.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }
@@ -458,7 +458,7 @@ void test_live_runtime_router_transport() {
   }
 
   assert(client.close_session(sid).has_value());
-  auto dangling = client.on_error([](const WebViewErrorEvent&) {});
+  auto dangling = client.on_error([](const WebViewErrorEvent&) {}).value();
   tx.reset();
   dangling.reset();
   (void)session->clear_host_callbacks();

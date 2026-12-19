@@ -204,32 +204,32 @@ final class WidgetsHostClientTests: XCTestCase {
         XCTAssertEqual(try client.sharedContainerDir(), "/tmp/nv-widgets-shared")
         XCTAssertTrue(try client.liveActivityCapabilities().supported)
 
-        let taskA = Task<Int, Never> {
+        let taskA = Task<Int, Error> {
             var count = 0
-            for await _ in client.widgetsChanged {
+            for try await _ in client.widgetsChanged {
                 count += 1
                 if count == 2 { break }
             }
             return count
         }
-        let taskB = Task<Int, Never> {
+        let taskB = Task<Int, Error> {
             var count = 0
-            for await _ in client.widgetsChanged {
+            for try await _ in client.widgetsChanged {
                 count += 1
                 if count == 1 { break }
             }
             return count
         }
-        let taskTok = Task<String?, Never> {
-            for await ev in client.liveActivityPushToken { return "\(ev.activityId):\(ev.tokenHex)" }
+        let taskTok = Task<String?, Error> {
+            for try await ev in client.liveActivityPushToken { return "\(ev.activityId):\(ev.tokenHex)" }
             return nil
         }
-        let taskPts = Task<String?, Never> {
-            for await ev in client.liveActivityPushToStartToken { return ev.tokenHex }
+        let taskPts = Task<String?, Error> {
+            for try await ev in client.liveActivityPushToStartToken { return ev.tokenHex }
             return nil
         }
-        let taskAct = Task<String?, Never> {
-            for await ev in client.liveActivityAction { return "\(ev.actionId)@\(ev.url ?? "")" }
+        let taskAct = Task<String?, Error> {
+            for try await ev in client.liveActivityAction { return "\(ev.actionId)@\(ev.url ?? "")" }
             return nil
         }
 
@@ -257,15 +257,15 @@ final class WidgetsHostClientTests: XCTestCase {
         try wAct.putStr("nv://toggle")
         tx.emit(eventId: WidgetsHostDirectConstants.eventLiveActivityAction, payload: wAct.bytes)
 
-        let countB = await taskB.value
+        let countB = try await taskB.value
         XCTAssertEqual(countB, 1)
 
         tx.emit(eventId: WidgetsHostDirectConstants.eventWidgetsChanged, payload: [])
 
-        let countA = await taskA.value
-        let tok = await taskTok.value
-        let pts = await taskPts.value
-        let act = await taskAct.value
+        let countA = try await taskA.value
+        let tok = try await taskTok.value
+        let pts = try await taskPts.value
+        let act = try await taskAct.value
         XCTAssertEqual(countA, 2)
         XCTAssertEqual(tok, "act-1:deadbeef")
         XCTAssertEqual(pts, "cafebabe")
@@ -329,8 +329,8 @@ final class WidgetsHostClientTests: XCTestCase {
         XCTAssertEqual(dir, "/tmp/nv-widgets-shared")
 
         let sink = NvDirectEventSink(sink_ctx: nil, emit_fn: rt.api.pointee.direct_event_emit)
-        let changedTask = Task<Bool, Never> {
-            for await _ in client.widgetsChanged { return true }
+        let changedTask = Task<Bool, Error> {
+            for try await _ in client.widgetsChanged { return true }
             return false
         }
         try await Task.sleep(nanoseconds: 10_000_000)
@@ -338,7 +338,7 @@ final class WidgetsHostClientTests: XCTestCase {
             sink: sink,
             target: NvSurfaceToken(surface_id: 0, reload_gen: 0)
         )
-        let fired = await changedTask.value
+        let fired = try await changedTask.value
         XCTAssertTrue(fired)
     }
 }

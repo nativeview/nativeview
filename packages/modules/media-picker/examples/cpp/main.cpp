@@ -40,7 +40,7 @@ class ExampleMediaPickerProvider final : public nv::hybrid::MediaPickerProvider 
 
 int main() {
   auto provider = std::make_shared<ExampleMediaPickerProvider>();
-  nv::host::ServiceRegistry::register_provider(nv::hybrid::MediaPickerClient::kServiceId, provider);
+  nv::hybrid::MediaPickerClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::MediaPickerClient picker;
@@ -62,7 +62,7 @@ int main() {
   // #endregion quickstart
 
   assert(selected.size() == 1u && selected[0].assetId == "photo-1");
-  nv::host::ServiceRegistry::unregister_provider(nv::hybrid::MediaPickerClient::kServiceId);
+  nv::hybrid::MediaPickerClient::unregister_provider();
   std::cout << "C++ MediaPickerClient example passed: count=" << selected.size() << "\n";
   return 0;
 }

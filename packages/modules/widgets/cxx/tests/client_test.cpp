@@ -196,7 +196,7 @@ class WireWidgetsTransport final : public ServiceTransport {
 void test_in_process_and_default_registry() {
   ServiceRegistry::clear();
   auto provider = std::make_shared<MemoryWidgetsHostProvider>();
-  ServiceRegistry::register_provider(WidgetsHostClient::kServiceId, provider);
+  WidgetsHostClient::register_provider(provider);
 
   WidgetsHostClient client;
   assert(client.reload_timelines("todos").has_value());
@@ -251,18 +251,18 @@ void test_wire_transport_and_events() {
   std::vector<std::string> pts_tokens;
   std::vector<std::string> actions;
 
-  auto sub_a = client.on_widgets_changed([&](const WidgetsHostWidgetsChangedEvent&) { ++changed_a; });
+  auto sub_a = client.on_widgets_changed([&](const WidgetsHostWidgetsChangedEvent&) { ++changed_a; }).value();
   {
-    auto sub_b = client.on_widgets_changed([&](const WidgetsHostWidgetsChangedEvent&) { ++changed_b; });
+    auto sub_b = client.on_widgets_changed([&](const WidgetsHostWidgetsChangedEvent&) { ++changed_b; }).value();
     auto sub_tok = client.on_live_activity_push_token([&](const WidgetsHostLiveActivityPushTokenEvent& e) {
       tokens.push_back(e.activityId + ":" + e.tokenHex);
-    });
+    }).value();
     auto sub_pts = client.on_live_activity_push_to_start_token([&](const WidgetsHostLiveActivityPushToStartTokenEvent& e) {
       pts_tokens.push_back(e.tokenHex);
-    });
+    }).value();
     auto sub_act = client.on_live_activity_action([&](const WidgetsHostLiveActivityActionEvent& e) {
       actions.push_back(e.actionId + (e.url ? ("@" + *e.url) : ""));
-    });
+    }).value();
     assert(tx->subscriber_count() == 5u);
 
     // Non-empty payload for 0-arg widgets_changed and invalid wire for action are dropped cleanly.
@@ -311,7 +311,7 @@ void test_wire_transport_and_events() {
           ++dropped;
         }
         ring.push_back(e.tokenHex);
-      });
+      }).value();
   for (int i = 1; i <= 6; ++i) {
     const std::string t = "tok-" + std::to_string(i);
     tx->emit_raw(
@@ -368,7 +368,7 @@ void test_live_runtime_router() {
 
   const NvDirectEventSink sink{nullptr, rt->api()->direct_event_emit};
   size_t changed_seen = 0u;
-  auto sub = client.on_widgets_changed([&](const WidgetsHostWidgetsChangedEvent&) { ++changed_seen; });
+  auto sub = client.on_widgets_changed([&](const WidgetsHostWidgetsChangedEvent&) { ++changed_seen; }).value();
   assert(WidgetsHostHostRegistration::pushWidgetsChanged(sink, {0u, 0u}) >= 0);
   assert(changed_seen == 1u);
   sub.reset();
@@ -384,7 +384,7 @@ void test_live_runtime_router() {
           auto s = client.on_live_activity_push_to_start_token(
               [&](const WidgetsHostLiveActivityPushToStartTokenEvent&) {
                 hits.fetch_add(1u, std::memory_order_relaxed);
-              });
+              }).value();
           std::this_thread::yield();
           s.reset();
         }

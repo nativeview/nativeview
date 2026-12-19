@@ -222,28 +222,28 @@ final class DesktopMenuClientTests: XCTestCase {
         let anchor = try client.getTrayAnchorRect(2)
         XCTAssertNotNil(anchor)
 
-        let taskA = Task<[UInt32], Never> {
+        let taskA = Task<[UInt32], Error> {
             var out: [UInt32] = []
-            for await ev in client.menuAction {
+            for try await ev in client.menuAction {
                 out.append(ev.itemId)
                 if out.count == 2 { break }
             }
             return out
         }
-        let taskB = Task<[UInt32], Never> {
+        let taskB = Task<[UInt32], Error> {
             var out: [UInt32] = []
-            for await ev in client.menuAction {
+            for try await ev in client.menuAction {
                 out.append(ev.itemId)
                 if out.count == 1 { break }
             }
             return out
         }
-        let taskClosed = Task<UInt64?, Never> {
-            for await ev in client.contextMenuClosed { return ev.requestId }
+        let taskClosed = Task<UInt64?, Error> {
+            for try await ev in client.contextMenuClosed { return ev.requestId }
             return nil
         }
-        let taskAvail = Task<Bool?, Never> {
-            for await ev in client.trayAvailabilityChanged { return ev.available }
+        let taskAvail = Task<Bool?, Error> {
+            for try await ev in client.trayAvailabilityChanged { return ev.available }
             return nil
         }
 
@@ -269,7 +269,7 @@ final class DesktopMenuClientTests: XCTestCase {
         w3.putBool(true)
         tx.emit(eventId: DesktopMenuDirectConstants.eventTrayAvailabilityChanged, payload: w3.bytes)
 
-        let seenB = await taskB.value
+        let seenB = try await taskB.value
         XCTAssertEqual(seenB, [10])
 
         var w4 = WireWriter()
@@ -278,9 +278,9 @@ final class DesktopMenuClientTests: XCTestCase {
         w4.putU32(11)
         tx.emit(eventId: DesktopMenuDirectConstants.eventMenuAction, payload: w4.bytes)
 
-        let seenA = await taskA.value
-        let closedId = await taskClosed.value
-        let avail = await taskAvail.value
+        let seenA = try await taskA.value
+        let closedId = try await taskClosed.value
+        let avail = try await taskAvail.value
         XCTAssertEqual(seenA, [10, 11])
         XCTAssertEqual(closedId, 7)
         XCTAssertEqual(avail, true)
@@ -343,8 +343,8 @@ final class DesktopMenuClientTests: XCTestCase {
         XCTAssertTrue(caps.hasAppMenuBar)
 
         let sink = NvDirectEventSink(sink_ctx: nil, emit_fn: rt.api.pointee.direct_event_emit)
-        let actionTask = Task<UInt32?, Never> {
-            for await ev in client.menuAction { return ev.itemId }
+        let actionTask = Task<UInt32?, Error> {
+            for try await ev in client.menuAction { return ev.itemId }
             return nil
         }
         try await Task.sleep(nanoseconds: 10_000_000)
@@ -355,7 +355,7 @@ final class DesktopMenuClientTests: XCTestCase {
             surfaceId: 1,
             itemId: 42
         )
-        let got = await actionTask.value
+        let got = try await actionTask.value
         XCTAssertEqual(got, 42)
     }
 }

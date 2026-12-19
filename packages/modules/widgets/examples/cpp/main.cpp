@@ -47,7 +47,7 @@ class DemoWidgetsHostProvider final : public WidgetsHostProvider {
 
 int main() {
   auto provider = std::make_shared<DemoWidgetsHostProvider>();
-  ServiceRegistry::register_provider(WidgetsHostClient::kServiceId, provider);
+  WidgetsHostClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::WidgetsHostClient widgets;

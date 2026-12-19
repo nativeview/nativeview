@@ -41,7 +41,7 @@ class ExampleWebViewProvider final : public nv::hybrid::WebViewProvider {
 
 int main() {
   auto provider = std::make_shared<ExampleWebViewProvider>();
-  nv::host::ServiceRegistry::register_provider(nv::hybrid::WebViewClient::kServiceId, provider);
+  nv::hybrid::WebViewClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::WebViewClient webview;
@@ -62,7 +62,7 @@ int main() {
   // #endregion quickstart
 
   assert(current == "https://example.com/docs");
-  nv::host::ServiceRegistry::unregister_provider(nv::hybrid::WebViewClient::kServiceId);
+  nv::hybrid::WebViewClient::unregister_provider();
   std::cout << "C++ WebViewClient example passed: url=" << current << "\n";
   return 0;
 }

@@ -55,7 +55,7 @@ class DemoAiProvider final : public AiProvider {
 
 int main() {
   auto provider = std::make_shared<DemoAiProvider>();
-  nv::host::ServiceRegistry::register_provider(AiClient::kServiceId, provider);
+  AiClient::register_provider(provider);
 
   std::string output;
   // #region quickstart

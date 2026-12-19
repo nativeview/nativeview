@@ -67,7 +67,7 @@ class DemoAppSceneProvider final : public AppSceneProvider {
 
 int main() {
   auto provider = std::make_shared<DemoAppSceneProvider>();
-  nv::host::ServiceRegistry::register_provider(AppSceneClient::kServiceId, provider);
+  AppSceneClient::register_provider(provider);
 
   // #region quickstart
   AppSceneClient scene;

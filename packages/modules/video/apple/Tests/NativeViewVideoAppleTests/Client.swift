@@ -153,25 +153,25 @@ final class VideoClientTests: XCTestCase {
         let sid = try client.createSession(VideoPlayerConfig(sourceUri: "", volume: 1.0, playbackRate: 1.0))
         defer { try? client.closeSession(sid) }
 
-        let taskA = Task<[UInt64], Never> {
+        let taskA = Task<[UInt64], Error> {
             var out: [UInt64] = []
-            for await ev in client.progress {
+            for try await ev in client.progress {
                 out.append(ev.positionMs)
                 if out.count == 1 { break }
             }
             return out
         }
-        let taskB = Task<[UInt64], Never> {
+        let taskB = Task<[UInt64], Error> {
             var out: [UInt64] = []
-            for await ev in client.progress {
+            for try await ev in client.progress {
                 out.append(ev.positionMs)
                 if out.count == 2 { break }
             }
             return out
         }
-        let taskState = Task<[VideoPlaybackState], Never> {
+        let taskState = Task<[VideoPlaybackState], Error> {
             var out: [VideoPlaybackState] = []
-            for await ev in client.stateChanged {
+            for try await ev in client.stateChanged {
                 out.append(ev.state)
                 if out.count == 1 { break }
             }
@@ -188,9 +188,9 @@ final class VideoClientTests: XCTestCase {
         try tx.emitState(sessionId: sid, state: .playing)
         try tx.emitProgress(sessionId: sid, positionMs: 2000, durationMs: 60000, bufferedMs: 20000)
 
-        let gotA = await taskA.value
-        let gotB = await taskB.value
-        let gotSt = await taskState.value
+        let gotA = try await taskA.value
+        let gotB = try await taskB.value
+        let gotSt = try await taskState.value
         XCTAssertEqual(gotA, [1000])
         XCTAssertEqual(gotB, [1000, 2000])
         XCTAssertEqual(gotSt, [.playing])
@@ -279,8 +279,8 @@ final class VideoClientTests: XCTestCase {
         XCTAssertEqual(try client.playbackState(sid).volume, 0.6, accuracy: 0.01)
 
         let stream = client.progress
-        let reader = Task<UInt64?, Never> {
-            for await ev in stream { return ev.positionMs }
+        let reader = Task<UInt64?, Error> {
+            for try await ev in stream { return ev.positionMs }
             return nil
         }
         let sink = NvDirectEventSink(sink_ctx: nil, emit_fn: rt.api.pointee.direct_event_emit)
@@ -295,7 +295,7 @@ final class VideoClientTests: XCTestCase {
             ),
             0
         )
-        let gotPos = await reader.value
+        let gotPos = try await reader.value
         XCTAssertEqual(gotPos, 4200)
         try client.closeSession(sid)
     }

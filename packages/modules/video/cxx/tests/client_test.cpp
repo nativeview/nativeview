@@ -289,7 +289,7 @@ class MemoryVideoTransport final : public nv::host::ServiceTransport {
 
 void test_in_process_and_default_registry() {
   auto provider = std::make_shared<MemoryVideoProvider>();
-  nv::host::ServiceRegistry::register_provider(VideoClient::kServiceId, provider);
+  VideoClient::register_provider(provider);
   VideoClient client;
 
   assert(client.capabilities().value().supported);
@@ -312,7 +312,7 @@ void test_in_process_and_default_registry() {
   assert(client.pause(sid).has_value());
   assert(client.close_session(sid).has_value());
   assert(!client.play(sid).has_value());
-  nv::host::ServiceRegistry::unregister_provider(VideoClient::kServiceId);
+  VideoClient::unregister_provider();
 }
 
 void test_wire_transport_and_events() {
@@ -330,13 +330,13 @@ void test_wire_transport_and_events() {
   int ended_hits = 0;
   int err_hits = 0;
 
-  auto sub_a = client.on_progress([&](const VideoProgressEvent& ev) { prog_a.push_back(ev.positionMs); });
+  auto sub_a = client.on_progress([&](const VideoProgressEvent& ev) { prog_a.push_back(ev.positionMs); }).value();
   {
-    auto sub_b = client.on_progress([&](const VideoProgressEvent& ev) { prog_b.push_back(ev.positionMs); });
-    auto sub_st = client.on_state_changed([&](const VideoStateChangedEvent& ev) { states.push_back(ev.state); });
-    auto sub_rd = client.on_ready([&](const VideoReadyEvent&) { ++ready_hits; });
-    auto sub_en = client.on_ended([&](const VideoEndedEvent&) { ++ended_hits; });
-    auto sub_er = client.on_error([&](const VideoErrorEvent&) { ++err_hits; });
+    auto sub_b = client.on_progress([&](const VideoProgressEvent& ev) { prog_b.push_back(ev.positionMs); }).value();
+    auto sub_st = client.on_state_changed([&](const VideoStateChangedEvent& ev) { states.push_back(ev.state); }).value();
+    auto sub_rd = client.on_ready([&](const VideoReadyEvent&) { ++ready_hits; }).value();
+    auto sub_en = client.on_ended([&](const VideoEndedEvent&) { ++ended_hits; }).value();
+    auto sub_er = client.on_error([&](const VideoErrorEvent&) { ++err_hits; }).value();
     assert(tx->subscriber_count() == 6u);
 
     const std::vector<uint8_t> bad{0xAAu, 0xBBu};
@@ -362,7 +362,7 @@ void test_wire_transport_and_events() {
   auto ring_sub = client.on_progress([&](const VideoProgressEvent& ev) {
     if (ring.size() >= 2u) { ring.pop_front(); ++dropped; }
     ring.push_back(ev.positionMs);
-  });
+  }).value();
   for (uint64_t i = 1u; i <= 5u; ++i) tx->emit_progress(sid, i * 1000u, 120000u, 20000u);
   assert(dropped == 3u && ring.size() == 2u && ring[0] == 4000u && ring[1] == 5000u);
   ring_sub.reset();
@@ -416,7 +416,7 @@ void test_live_runtime_router_transport() {
 
   const NvDirectEventSink sink{nullptr, rt->api()->direct_event_emit};
   std::vector<uint64_t> seen_pos;
-  auto sub = client.on_progress([&](const VideoProgressEvent& ev) { seen_pos.push_back(ev.positionMs); });
+  auto sub = client.on_progress([&](const VideoProgressEvent& ev) { seen_pos.push_back(ev.positionMs); }).value();
   assert(VideoHostRegistration::pushProgress(sink, {0u, 0u}, sid, 5000u, 120000u, 30000u) >= 0);
   assert(seen_pos.size() == 1u && seen_pos[0] == 5000u);
   sub.reset();
@@ -431,7 +431,7 @@ void test_live_runtime_router_transport() {
         for (int i = 0; i < 60; ++i) {
           auto s = client.on_state_changed([&](const VideoStateChangedEvent&) {
             hits.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }
@@ -449,7 +449,7 @@ void test_live_runtime_router_transport() {
   }
 
   assert(client.close_session(sid).has_value());
-  auto dangling = client.on_ended([](const VideoEndedEvent&) {});
+  auto dangling = client.on_ended([](const VideoEndedEvent&) {}).value();
   tx.reset();
   dangling.reset();
   (void)session->clear_host_callbacks();

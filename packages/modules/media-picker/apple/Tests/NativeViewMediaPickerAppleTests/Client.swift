@@ -273,25 +273,25 @@ final class MediaPickerClientTests: XCTestCase {
         XCTAssertEqual(picked.first?.assetId, "wire-1")
         let pid = try client.openEmbedded(EmbeddedPickerOptions(filter: .images, maxSelection: 2))
 
-        let taskA = Task<[Int], Never> {
+        let taskA = Task<[Int], Error> {
             var out: [Int] = []
-            for await ev in client.selectionChanged {
+            for try await ev in client.selectionChanged {
                 out.append(ev.items.count)
                 if out.count == 1 { break }
             }
             return out
         }
-        let taskB = Task<[Int], Never> {
+        let taskB = Task<[Int], Error> {
             var out: [Int] = []
-            for await ev in client.selectionChanged {
+            for try await ev in client.selectionChanged {
                 out.append(ev.items.count)
                 if out.count == 2 { break }
             }
             return out
         }
-        let taskClose = Task<[EmbeddedCloseReason], Never> {
+        let taskClose = Task<[EmbeddedCloseReason], Error> {
             var out: [EmbeddedCloseReason] = []
-            for await ev in client.embeddedClosed {
+            for try await ev in client.embeddedClosed {
                 out.append(ev.reason)
                 if out.count == 1 { break }
             }
@@ -308,9 +308,9 @@ final class MediaPickerClientTests: XCTestCase {
         try tx.emitClosed(pickerId: pid, reason: .userDismissed)
         try tx.emitSelection(pickerId: pid, items: [makeItem("a", uri: "file:///a.jpg"), makeItem("b", uri: "file:///b.jpg")])
 
-        let gotA = await taskA.value
-        let gotB = await taskB.value
-        let gotClose = await taskClose.value
+        let gotA = try await taskA.value
+        let gotB = try await taskB.value
+        let gotClose = try await taskClose.value
         XCTAssertEqual(gotA, [1])
         XCTAssertEqual(gotB, [1, 2])
         XCTAssertEqual(gotClose, [.userDismissed])
@@ -399,8 +399,8 @@ final class MediaPickerClientTests: XCTestCase {
         XCTAssertEqual(pid, 1)
 
         let stream = client.selectionChanged
-        let reader = Task<UInt32?, Never> {
-            for await ev in stream { return ev.pickerId }
+        let reader = Task<UInt32?, Error> {
+            for try await ev in stream { return ev.pickerId }
             return nil
         }
         let sink = NvDirectEventSink(sink_ctx: nil, emit_fn: rt.api.pointee.direct_event_emit)
@@ -413,7 +413,7 @@ final class MediaPickerClientTests: XCTestCase {
             ),
             0
         )
-        let gotPid = await reader.value
+        let gotPid = try await reader.value
         XCTAssertEqual(gotPid, pid)
         try client.closeEmbedded(pid)
     }

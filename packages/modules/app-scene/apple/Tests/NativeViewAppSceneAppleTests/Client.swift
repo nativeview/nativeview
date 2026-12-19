@@ -131,17 +131,17 @@ final class AppSceneClientTests: XCTestCase {
         let sid = try client.openSurface(makeSpec(key: "wire-win"))
         XCTAssertEqual(sid, 1)
 
-        let taskA = Task<[SurfaceLifecycleKind], Never> {
+        let taskA = Task<[SurfaceLifecycleKind], Error> {
             var seen: [SurfaceLifecycleKind] = []
-            for await ev in client.surfaceLifecycle {
+            for try await ev in client.surfaceLifecycle {
                 seen.append(ev.kind)
                 if seen.count == 2 { break }
             }
             return seen
         }
-        let taskB = Task<[AppPresence], Never> {
+        let taskB = Task<[AppPresence], Error> {
             var seen: [AppPresence] = []
-            for await ev in client.presenceChanged {
+            for try await ev in client.presenceChanged {
                 seen.append(ev.presence)
                 if seen.count == 1 { break }
             }
@@ -159,8 +159,8 @@ final class AppSceneClientTests: XCTestCase {
         var wp = WireWriter(); wp.putU8(AppPresence.accessory.rawValue)
         tx.emit(eventId: AppSceneDirectConstants.eventPresenceChanged, payload: wp.bytes)
 
-        let gotLife = await taskA.value
-        let gotPres = await taskB.value
+        let gotLife = try await taskA.value
+        let gotPres = try await taskB.value
         XCTAssertEqual(gotLife, [.opened, .focused])
         XCTAssertEqual(gotPres, [.accessory])
         tx.finishAll()
@@ -224,8 +224,8 @@ final class AppSceneClientTests: XCTestCase {
         let caps = try client.capabilities()
         XCTAssertTrue(caps.supportsMultiSurface)
 
-        let lifeTask = Task<SurfaceLifecycleKind?, Never> {
-            for await ev in client.surfaceLifecycle { return ev.kind }
+        let lifeTask = Task<SurfaceLifecycleKind?, Error> {
+            for try await ev in client.surfaceLifecycle { return ev.kind }
             return nil
         }
         try await Task.sleep(nanoseconds: 10_000_000)
@@ -233,7 +233,7 @@ final class AppSceneClientTests: XCTestCase {
         _ = AppSceneHostRegistration.emitSurfaceLifecycle(
             sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0), surfaceId: 7, kind: .opened
         )
-        let got = await lifeTask.value
+        let got = try await lifeTask.value
         XCTAssertEqual(got, .opened)
     }
 }

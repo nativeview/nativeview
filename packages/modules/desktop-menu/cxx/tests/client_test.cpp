@@ -276,7 +276,7 @@ class WireDesktopMenuTransport final : public ServiceTransport {
 void test_in_process_and_default_registry() {
   ServiceRegistry::clear();
   auto provider = std::make_shared<MemoryDesktopMenuProvider>();
-  ServiceRegistry::register_provider(DesktopMenuClient::kServiceId, provider);
+  DesktopMenuClient::register_provider(provider);
 
   DesktopMenuClient client;
   const auto caps = client.capabilities().value();
@@ -347,20 +347,20 @@ void test_wire_transport_and_events() {
 
   auto sub_a = client.on_menu_action([&](const DesktopMenuMenuActionEvent& e) {
     actions_a.push_back(e.itemId);
-  });
+  }).value();
   {
     auto sub_b = client.on_menu_action([&](const DesktopMenuMenuActionEvent& e) {
       actions_b.push_back(e.itemId);
-    });
+    }).value();
     auto sub_closed = client.on_context_menu_closed([&](const DesktopMenuContextMenuClosedEvent& e) {
       closed_ids.push_back(e.requestId);
-    });
+    }).value();
     auto sub_tray = client.on_tray_activated([&](const DesktopMenuTrayActivatedEvent& e) {
       triggers.push_back(e.trigger);
-    });
+    }).value();
     auto sub_avail = client.on_tray_availability_changed([&](const DesktopMenuTrayAvailabilityChangedEvent& e) {
       availabilities.push_back(e.available);
-    });
+    }).value();
     assert(tx->subscriber_count() == 5u);
 
     const std::vector<uint8_t> malformed{0xFFu, 0x01u};
@@ -389,7 +389,7 @@ void test_wire_transport_and_events() {
       ++dropped;
     }
     ring.push_back(e.itemId);
-  });
+  }).value();
   for (uint32_t i = 1u; i <= 6u; ++i) {
     tx->emit_menu_action(MenuEventSource::ContextMenu, 1u, i);
   }
@@ -450,7 +450,7 @@ void test_live_runtime_router() {
   std::vector<bool> avail_seen;
   auto avail_sub = client.on_tray_availability_changed([&](const DesktopMenuTrayAvailabilityChangedEvent& e) {
     avail_seen.push_back(e.available);
-  });
+  }).value();
   assert(DesktopMenuHostRegistration::pushTrayAvailabilityChanged(sink, {0u, 0u}, true) >= 0);
   assert(avail_seen.size() == 1u && avail_seen[0]);
   avail_sub.reset();
@@ -465,7 +465,7 @@ void test_live_runtime_router() {
         for (int i = 0; i < 60; ++i) {
           auto s = client.on_menu_action([&](const DesktopMenuMenuActionEvent&) {
             hits.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }

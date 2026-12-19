@@ -53,7 +53,7 @@ class DemoDesktopMenuProvider final : public DesktopMenuProvider {
 
 int main() {
   auto provider = std::make_shared<DemoDesktopMenuProvider>();
-  ServiceRegistry::register_provider(DesktopMenuClient::kServiceId, provider);
+  DesktopMenuClient::register_provider(provider);
 
   // #region quickstart
   nv::hybrid::DesktopMenuClient menu;

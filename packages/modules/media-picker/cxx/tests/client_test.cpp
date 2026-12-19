@@ -271,7 +271,7 @@ class MemoryMediaPickerTransport final : public nv::host::ServiceTransport {
 
 void test_in_process_and_default_registry() {
   auto provider = std::make_shared<MemoryMediaPickerProvider>();
-  nv::host::ServiceRegistry::register_provider(MediaPickerClient::kServiceId, provider);
+  MediaPickerClient::register_provider(provider);
   MediaPickerClient client;
 
   auto caps = client.capabilities();
@@ -328,7 +328,7 @@ void test_in_process_and_default_registry() {
   auto missing = client.close_embedded(*id);
   assert(!missing.has_value() && missing.error().code() == NV_MOD_NOT_FOUND);
 
-  nv::host::ServiceRegistry::unregister_provider(MediaPickerClient::kServiceId);
+  MediaPickerClient::unregister_provider();
 }
 
 void test_wire_transport_and_events() {
@@ -362,17 +362,17 @@ void test_wire_transport_and_events() {
 
   auto sub_a = client.on_selection_changed([&](const MediaPickerSelectionChangedEvent& ev) {
     sub_a_counts.push_back(ev.items.size());
-  });
+  }).value();
   {
     auto sub_b = client.on_selection_changed([&](const MediaPickerSelectionChangedEvent& ev) {
       sub_b_counts.push_back(ev.items.size());
-    });
+    }).value();
     auto sub_close = client.on_embedded_closed([&](const MediaPickerEmbeddedClosedEvent& ev) {
       closed_reasons.push_back(ev.reason);
-    });
+    }).value();
     auto sub_err = client.on_error([&](const MediaPickerErrorEvent& ev) {
       error_codes.push_back(ev.code);
-    });
+    }).value();
     assert(tx->subscriber_count() == 4u);
 
     const std::vector<uint8_t> bad{0xFFu, 0x01u};
@@ -399,7 +399,7 @@ void test_wire_transport_and_events() {
       ++dropped;
     }
     ring.push_back(ev.pickerId);
-  });
+  }).value();
   for (uint32_t i = 1u; i <= 5u; ++i) {
     tx->emit_selection(i, {});
   }
@@ -456,7 +456,7 @@ void test_live_runtime_router_transport() {
   std::vector<uint32_t> live_seen;
   auto sub = client.on_selection_changed([&](const MediaPickerSelectionChangedEvent& ev) {
     live_seen.push_back(ev.pickerId);
-  });
+  }).value();
   assert(MediaPickerHostRegistration::pushSelectionChanged(sink, {0u, 0u}, pid, {make_item("live-1", "file:///live.jpg")}) >= 0);
   assert(live_seen.size() == 1u && live_seen[0] == pid);
   sub.reset();
@@ -471,7 +471,7 @@ void test_live_runtime_router_transport() {
         for (int i = 0; i < 60; ++i) {
           auto s = client.on_embedded_closed([&](const MediaPickerEmbeddedClosedEvent&) {
             delivered.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }
@@ -489,7 +489,7 @@ void test_live_runtime_router_transport() {
   }
 
   assert(client.close_embedded(pid).has_value());
-  auto dangling = client.on_error([](const MediaPickerErrorEvent&) {});
+  auto dangling = client.on_error([](const MediaPickerErrorEvent&) {}).value();
   tx.reset();
   dangling.reset();
   (void)session->clear_host_callbacks();

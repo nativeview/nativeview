@@ -301,7 +301,7 @@ class WireAppSceneTransport final : public ServiceTransport {
 void test_in_process_and_default_registry() {
   ServiceRegistry::clear();
   auto provider = std::make_shared<MemoryAppSceneProvider>();
-  ServiceRegistry::register_provider(AppSceneClient::kServiceId, provider);
+  AppSceneClient::register_provider(provider);
 
   AppSceneClient client;
   assert(client.capabilities().value().supportsMultiSurface);
@@ -346,23 +346,23 @@ void test_wire_transport_and_events() {
 
   auto sub_a = client.on_surface_lifecycle([&](const AppSceneSurfaceLifecycleEvent& e) {
     life_a.push_back(e.kind);
-  });
+  }).value();
   {
     auto sub_b = client.on_surface_lifecycle([&](const AppSceneSurfaceLifecycleEvent& e) {
       life_b.push_back(e.kind);
-    });
+    }).value();
     auto sub_bounds = client.on_surface_bounds_changed([&](const AppSceneSurfaceBoundsChangedEvent& e) {
       widths.push_back(e.update.width);
-    });
+    }).value();
     auto sub_state = client.on_surface_state_changed([&](const AppSceneSurfaceStateChangedEvent& e) {
       states.push_back(e.state);
-    });
+    }).value();
     auto sub_disp = client.on_displays_changed([&](const AppSceneDisplaysChangedEvent& e) {
       display_counts.push_back(e.displays.size());
-    });
+    }).value();
     auto sub_pres = client.on_presence_changed([&](const AppScenePresenceChangedEvent& e) {
       presences.push_back(e.presence);
-    });
+    }).value();
     assert(tx->subscriber_count() == 6u);
 
     const std::vector<uint8_t> malformed{0xFFu, 0x01u};
@@ -392,7 +392,7 @@ void test_wire_transport_and_events() {
       ++dropped;
     }
     ring.push_back(e.surfaceId);
-  });
+  }).value();
   for (uint32_t i = 1u; i <= 6u; ++i) tx->emit_lifecycle(i, SurfaceLifecycleKind::Focused);
   assert(dropped == 4u && ring.size() == 2u && ring[0] == 5u && ring[1] == 6u);
   ring_sub.reset();
@@ -447,7 +447,7 @@ void test_live_runtime_router() {
   std::vector<AppPresence> retained_seen;
   auto pres_sub = client.on_presence_changed([&](const AppScenePresenceChangedEvent& e) {
     retained_seen.push_back(e.presence);
-  });
+  }).value();
   assert(AppSceneHostRegistration::pushPresenceChanged(sink, {0u, 0u}, AppPresence::Accessory) >= 0);
   assert(retained_seen.size() == 1u && retained_seen[0] == AppPresence::Accessory);
   pres_sub.reset();
@@ -462,7 +462,7 @@ void test_live_runtime_router() {
         for (int i = 0; i < 60; ++i) {
           auto s = client.on_surface_lifecycle([&](const AppSceneSurfaceLifecycleEvent&) {
             hits.fetch_add(1u, std::memory_order_relaxed);
-          });
+          }).value();
           std::this_thread::yield();
           s.reset();
         }

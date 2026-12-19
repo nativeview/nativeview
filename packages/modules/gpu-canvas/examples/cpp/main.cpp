@@ -50,7 +50,7 @@ class DemoGpuSurfaceProvider final : public GpuSurfaceProvider {
 
 int main() {
   auto provider = std::make_shared<DemoGpuSurfaceProvider>();
-  nv::host::ServiceRegistry::register_provider(GpuSurfaceClient::kServiceId, provider);
+  GpuSurfaceClient::register_provider(provider);
 
   // #region quickstart
   GpuSurfaceClient gpu;

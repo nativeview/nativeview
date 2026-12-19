@@ -208,7 +208,7 @@ void test_in_process_default_registry_and_cancel() {
   assert(!empty_client.availability().has_value());
 
   auto provider = std::make_shared<MemoryAiProvider>();
-  ServiceRegistry::register_provider(AiClient::kServiceId, provider);
+  AiClient::register_provider(provider);
 
   AiClient client;
   assert(client.availability().value() == AiAvailability::Available);

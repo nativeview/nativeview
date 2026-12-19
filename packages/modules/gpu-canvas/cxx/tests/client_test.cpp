@@ -171,10 +171,10 @@ void test_in_process_and_default_registry() {
   GpuSurfaceClient empty_client;
   auto no_caps = empty_client.capabilities();
   assert(!no_caps.has_value());
-  assert(no_caps.error().code() == NV_MOD_NULL_HANDLE);
+  assert(no_caps.error().code() == NV_MOD_UNSUPPORTED);
 
   auto provider = std::make_shared<MemoryGpuSurfaceProvider>();
-  ServiceRegistry::register_provider(GpuSurfaceClient::kServiceId, provider);
+  GpuSurfaceClient::register_provider(provider);
 
   GpuSurfaceClient client;
   auto caps = client.capabilities();

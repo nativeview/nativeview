@@ -222,19 +222,19 @@ final class WebViewClientTests: XCTestCase {
         let evalOk = try await client.evaluateScript(sessionId: sid, script: "ok")
         XCTAssertEqual(evalOk, "eval:ok")
 
-        let taskA = Task<[String], Never> {
+        let taskA = Task<[String], Error> {
             var out: [String] = []
-            for await ev in client.loadEnd { out.append(ev.url); if out.count == 1 { break } }
+            for try await ev in client.loadEnd { out.append(ev.url); if out.count == 1 { break } }
             return out
         }
-        let taskB = Task<[String], Never> {
+        let taskB = Task<[String], Error> {
             var out: [String] = []
-            for await ev in client.loadEnd { out.append(ev.url); if out.count == 2 { break } }
+            for try await ev in client.loadEnd { out.append(ev.url); if out.count == 2 { break } }
             return out
         }
-        let taskMsg = Task<[String], Never> {
+        let taskMsg = Task<[String], Error> {
             var out: [String] = []
-            for await ev in client.message { out.append(ev.body); if out.count == 1 { break } }
+            for try await ev in client.message { out.append(ev.body); if out.count == 1 { break } }
             return out
         }
 
@@ -248,9 +248,9 @@ final class WebViewClientTests: XCTestCase {
         try tx.emitMessage(sessionId: sid, body: "hello")
         try tx.emitLoadEnd(sessionId: sid, url: "https://example.com/2")
 
-        let gotA = await taskA.value
-        let gotB = await taskB.value
-        let gotMsg = await taskMsg.value
+        let gotA = try await taskA.value
+        let gotB = try await taskB.value
+        let gotMsg = try await taskMsg.value
         XCTAssertEqual(gotA, ["https://example.com/1"])
         XCTAssertEqual(gotB, ["https://example.com/1", "https://example.com/2"])
         XCTAssertEqual(gotMsg, ["hello"])
@@ -336,8 +336,8 @@ final class WebViewClientTests: XCTestCase {
         XCTAssertEqual(try client.currentUrl(sid), "https://example.com/")
 
         let stream = client.loadEnd
-        let reader = Task<String?, Never> {
-            for await ev in stream { return ev.url }
+        let reader = Task<String?, Error> {
+            for try await ev in stream { return ev.url }
             return nil
         }
         let sink = NvDirectEventSink(sink_ctx: nil, emit_fn: rt.api.pointee.direct_event_emit)
@@ -352,7 +352,7 @@ final class WebViewClientTests: XCTestCase {
             ),
             0
         )
-        let gotUrl = await reader.value
+        let gotUrl = try await reader.value
         XCTAssertEqual(gotUrl, "https://example.com/done")
         try client.closeSession(sid)
     }
