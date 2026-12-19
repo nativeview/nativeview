@@ -34,8 +34,8 @@ already-closed mark is rejected, and a rejected write leaves no bytes.
 | `src/scene/field_write.dart` | `FieldWrite` on `FieldSpec`: `write`, `writeF32`, `writeLength`, `writeI64`, `writeSpan`, `writeOpt` (the inverse of the `TableReader` getters) |
 | `src/scene/builder.dart` | `SceneBuilder` / `TableShape`: builds a validated `SceneReader` frame in memory (previews, showcase stages, host tests) |
 | `src/hybrid_runtime.dart` | `HybridStatus`, `HostStatus`, `HybridException`, `DynamicValue` |
-| `src/hybrid_ffi.dart` | Native `dart:ffi` hybrid vtable typedefs, `HybridOwnedBytes`, `HybridArena`, owned-bytes helpers (`ffi.dart`) |
-| `src/value_tree.dart` | Native `NvValueTree` FFI tree builder and `HybridPropsBuilder` / `HybridPropsWriter` (`ffi.dart`) |
+| `src/ffi/hybrid.dart` | Native `dart:ffi` `HybridArena` bump arena and Direct-FFI helpers (`ffi.dart`) |
+| `src/ffi/value_tree.dart` | Native `NvValueTree` FFI tree builder (`ffi.dart`) |
 
 ## Generated data
 

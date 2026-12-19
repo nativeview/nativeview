@@ -78,10 +78,10 @@ Inside a `#[nativeview_hybrid_spec(namespace = "...")]` module you can declare:
   signed domain error enums.
 - `#[nv_hybrid_struct]` on `#[repr(C)] pub struct` (POD) or owned `pub struct` (with
   `String`, `Vec<u8>`, `Vec<T>`, `Option<T>`).
-- `#[nv_hybrid_module(name = "...", binding = "direct" | "vtable", impl = "host" | "rust")]`
+- `#[nv_hybrid_module(name = "...", binding = "direct", impl = "host" | "rust")]`
   on `pub trait` — capability APIs supporting sync methods, `async fn`, `#[optional]`,
   `#[batchable]` command buffers, and `#[event]` / `#[event(retained)]` push events.
-- `#[nv_hybrid_view(name = "...", binding = "vtable")]` on `pub trait` — native view
+- `#[nv_hybrid_view(name = "...")]` on `pub trait` — native view
   contracts with `#[prop]`, `#[prop(default = ...)]`, `#[event]`, and `#[method]`, ready to
   export to React Native Fabric, Nitro UI, Flutter, SwiftUI, Jetpack Compose, and Web Components.
 

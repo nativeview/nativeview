@@ -84,7 +84,7 @@ cargo nv codegen export src/spec.rs --target rn,nitro-ui,web --out generated/exp
 
 ## Hybrid FFI (`hybrid`)
 
-Author custom native modules once in a Rust `src/spec.rs` module annotated with `#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "...")]` and `#[nv_hybrid_module]` / `#[nv_hybrid_view]`. Rust bindings expand inline via the proc macro, while `cargo nv codegen hybrid` generates matching binary FFI bindings for the 5 foreign targets (`cpp`, `swift`, `kotlin`, `dart`, `ts`):
+Author custom native modules once in a Rust `src/spec.rs` module annotated with `#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "...")]` and `#[nv_hybrid_module(binding = "direct", ...)]` / `#[nv_hybrid_view]`. Rust bindings expand inline via the proc macro, while `cargo nv codegen hybrid` generates matching direct binary FFI bindings for the 5 foreign targets (`cpp`, `swift`, `kotlin`, `dart`, `ts`): each `#[nv_hybrid_module]` emits a unified `<Name>Client` (plus implementor host bindings for `impl = "host"` modules), and each `#[nv_hybrid_view]` emits typed `<Name>Props` and event structs paired with `cargo nv codegen export` surface wrappers.
 
 ```bash title="Generate 5-target foreign binary hybrid FFI bindings"
 cargo nv codegen hybrid packages/modules/my-audio/src/spec.rs --target all --out generated/hybrid

@@ -40,7 +40,7 @@ use nativeview_codegen::{
 let spec = parse_hybrid_rust_spec(r#"
     #[nativeview_hybrid_spec(namespace = "badge")]
     pub mod ffi {
-        #[nv_hybrid_view(name = "StatusBadge", binding = "vtable")]
+        #[nv_hybrid_view(name = "StatusBadge")]
         pub trait StatusBadgeSpec {
             #[prop]
             fn label(&self) -> String;
