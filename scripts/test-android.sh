@@ -63,6 +63,7 @@ fi
 # Default to `testDebugUnitTest` when callers pass only Gradle flags (or no arguments).
 has_task_arg=0
 has_settings_arg=0
+has_project_dir_arg=0
 skip_next=0
 for arg in "$@"; do
   if [ "$skip_next" -eq 1 ]; then
@@ -77,7 +78,14 @@ for arg in "$@"; do
     --settings-file=*)
       has_settings_arg=1
       ;;
-    -b|--build-file|-g|--gradle-user-home|-I|--init-script|-p|--project-dir|-x|--exclude-task|--max-workers|--console|--warning-mode|-P|-D|--project-prop|--system-prop)
+    -p|--project-dir)
+      has_project_dir_arg=1
+      skip_next=1
+      ;;
+    --project-dir=*)
+      has_project_dir_arg=1
+      ;;
+    -b|--build-file|-g|--gradle-user-home|-I|--init-script|-x|--exclude-task|--max-workers|--console|--warning-mode|-P|-D|--project-prop|--system-prop)
       skip_next=1
       ;;
     -*)
@@ -96,5 +104,11 @@ if [ "$has_task_arg" -eq 0 ]; then
   gradle_args+=(testDebugUnitTest)
 fi
 gradle_args+=(--parallel "$@")
+
+# Run from $REPO_ROOT so Gradle's launcher loads root `gradle.properties` (`org.gradle.jvmargs`,
+# `org.gradle.workers.max`) before spawning the daemon when using the unified settings file.
+if [ "$has_settings_arg" -eq 0 ] && [ "$has_project_dir_arg" -eq 0 ]; then
+  cd "$REPO_ROOT"
+fi
 
 exec "$REPO_ROOT/gradlew" "${gradle_args[@]}"
