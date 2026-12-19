@@ -1,0 +1,1 @@
+extern module IconsHybridAbi "../../../../cxx/include/module.modulemap"

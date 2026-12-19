@@ -85,6 +85,49 @@ impl IconRegistry {
         }
     }
 
+    /// Unmounts a dynamically mounted [`OwnedIconPack`] for `prefix`, returning `true` if one was
+    /// present.
+    pub fn unmount_pack(&self, prefix: &str) -> bool {
+        let key = Key64::of(prefix);
+        self.inner
+            .write()
+            .ok()
+            .is_some_and(|mut g| g.owned_packs.remove(&key).is_some())
+    }
+
+    /// Returns all short icon names stored in the mounted [`OwnedIconPack`] for `prefix`.
+    /// Returns an empty list if `prefix` is not mounted or was built without a name table.
+    pub fn list_pack_names(&self, prefix: &str) -> Vec<String> {
+        let key = Key64::of(prefix);
+        let Ok(g) = self.inner.read() else {
+            return Vec::new();
+        };
+        let Some(pack) = g.owned_packs.get(&key) else {
+            return Vec::new();
+        };
+        pack.as_pack()
+            .iter_names()
+            .map(|(name, _)| name.to_owned())
+            .collect()
+    }
+
+    /// Returns up to `limit` closest short icon names to `query` (Levenshtein distance <= 3) from
+    /// the mounted [`OwnedIconPack`] for `prefix`.
+    pub fn suggest(&self, prefix: &str, query: &str, limit: usize) -> Vec<String> {
+        let key = Key64::of(prefix);
+        let Ok(g) = self.inner.read() else {
+            return Vec::new();
+        };
+        let Some(pack) = g.owned_packs.get(&key) else {
+            return Vec::new();
+        };
+        pack.as_pack()
+            .suggest(query, limit)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Resolves `"<prefix>:<name>"` across static defs → static packs → owned packs → lazy asset
     /// pack loading.
     pub fn resolve(&self, full_id: &str) -> Option<ResolvedIcon> {

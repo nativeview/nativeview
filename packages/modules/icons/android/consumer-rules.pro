@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.IconsClient { *; }
+-keep class io.github.nativeview.icons.IconsModule { *; }

@@ -1,0 +1,5 @@
+module IconsHybridAbi [system] {
+  header "nv/icons/IconsHybridAbi.generated.h"
+  header "nv/icons/IconsHybridWire.generated.h"
+  export *
+}

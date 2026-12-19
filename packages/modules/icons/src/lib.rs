@@ -58,14 +58,23 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 mod builder;
 mod def;
+pub mod direct;
 mod format;
 mod pack;
 mod registry;
+pub mod runtime_service;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 
 pub use builder::{IconPackBuildError, IconPackBuilder};
 pub use def::{IconDef, IconFlags, ResolvedIcon};
+pub use direct::DirectIconsEngine;
 pub use format::{
     ByteLen, IconIndexEntry, IconPackError, IconPackHeader, IconPackInfo, WordLen, MAX_PACK_BYTES,
     MAX_PACK_ICONS, NVIP_FLAG_HAS_NAMES, NVIP_HEADER_BYTES, NVIP_HEADER_WORDS,
@@ -73,6 +82,11 @@ pub use format::{
 };
 pub use pack::{IconPack, OwnedIconPack, StaticIconPack};
 pub use registry::{IconRegistry, DEFAULT_ICON_ASSET_DIR};
+pub use runtime_service::{
+    icons_runtime_service, icons_runtime_service_with_engine, register_icons_direct_service,
+    unregister_icons_direct_service, wire_to_direct_icons_service, IconsRuntimeServiceHandle,
+    IconsRuntimeServiceOps,
+};
 
 use nativeview_hash::Key64;
 
@@ -212,6 +226,7 @@ mod tests {
 }
 
 #[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/index.mdx")]
     mod index {}

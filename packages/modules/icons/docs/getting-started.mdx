@@ -10,15 +10,103 @@ This guide covers adding `nativeview-icons`, generating `.nvpack` collections fr
 
 ## Installation
 
-Add `nativeview-icons` (and optionally `nativeview-icons-macros` for compile-time `icon!()` / `icon_pack!()`) to `Cargo.toml`:
+<LangTabs>
 
-```toml
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 nativeview-icons = "0.1"
 nativeview-icons-macros = "0.1"
 ```
 
-If your app already depends on the `nativeview` umbrella crate with `features = ["ui"]`, `nativeview_ui` re-exports `Icon`, `IconSource`, `IconSize`, `IconDef`, `IconFlags`, `IconPack`, `OwnedIconPack`, `StaticIconPack`, `IconRegistry`, and `provide_icon_registry`.
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/icons"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewIconsDirect", package: "icons"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/icons/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-icons-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_icons_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/icons/cxx)
+target_link_libraries(my_app PRIVATE nv::icons_cxx nv::icons_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/icons": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+If your Rust app already depends on the `nativeview` umbrella crate with `features = ["ui"]`, `nativeview_ui` re-exports `Icon`, `IconSource`, `IconSize`, `IconDef`, `IconFlags`, `IconPack`, `OwnedIconPack`, `StaticIconPack`, `IconRegistry`, and `provide_icon_registry`.
+
+## Multi-Language Quick Start
+
+Build a binary `NVIP` icon pack, mount it into an isolated registry, resolve an icon to canonical vector words and tinted inline SVG, and query typo suggestions:
+
+<LangTabs>
+
+```rust
+use nativeview_icons::{
+    is_directional_icon_name, IconFlags, IconPackBuilder, IconRegistry, OwnedIconPack,
+};
+use nativeview_svg::SvgPicture;
+
+let pic = SvgPicture::from_markup(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#,
+)?;
+let mut builder = IconPackBuilder::new("lucide").license_spdx("ISC");
+builder.add_icon("arrow-right", &pic, IconFlags::MIRROR_RTL)?;
+let bytes = builder.build()?;
+
+let registry = IconRegistry::new();
+registry.mount_pack(OwnedIconPack::from_bytes(bytes)?);
+let resolved = registry.resolve("lucide:arrow-right").expect("icon");
+assert!(resolved.mirror_rtl());
+assert!(is_directional_icon_name("arrow-right"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+```swift file=../examples/swift/Sources/IconsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Fetching and Compiling `.nvpack` Files
 

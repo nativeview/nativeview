@@ -1,0 +1,16 @@
+name: nativeview_icons_dart
+description: >-
+  NativeView Icons Direct-FFI bindings (IconsClient, IconsModule) for NVIP icon packs, registry
+  resolution, inline SVG emission, and typo suggestions.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0
