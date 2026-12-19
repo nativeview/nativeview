@@ -1,0 +1,130 @@
+---
+title: "Getting Started"
+description: "Install Query in Rust, Swift, Kotlin, Dart, C++, or TypeScript for a byte-erased query and mutation cache with tag invalidation, NV0Q dehydration/hydration, off-thread HTTP RPC, and push slot change events."
+order: 1
+---
+
+# Getting Started
+
+`query` provides a stateful query and mutation cache with `Tag64` invalidation, in-flight fetch deduplication, `NV0Q` v2 snapshot dehydration and hydration, built-in HTTP RPC transport, and push `slots_changed` events implemented once in Rust and callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-query = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/query"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewQueryDirect", package: "query"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/query/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-query-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_query_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/query/cxx)
+target_link_libraries(my_app PRIVATE nv::query_cxx nv::query_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/query": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Create a query cache client, subscribe to a procedure key with invalidation tags, seed or fetch cached bytes, invalidate by tag, and dehydrate a binary `NV0Q` v2 snapshot:
+
+<LangTabs>
+
+```rust
+use nativeview_query::spec::{QueryClientConfig, QueryHybrid, QueryOptions};
+use nativeview_query::DirectQueryEngine;
+
+let mut engine = DirectQueryEngine::new();
+let client = engine
+    .create_client(QueryClientConfig {
+        base_url: "https://api.example.com".to_owned(),
+        rpc_prefix: "/rpc".to_owned(),
+        default_stale_time_ms: 60_000,
+        default_gc_time_ms: 300_000,
+        bearer_token: None,
+        allow_loopback: false,
+        timeout_ms: 10_000,
+    })
+    .unwrap();
+
+let opts = QueryOptions {
+    stale_time_ms: Some(60_000),
+    gc_time_ms: Some(300_000),
+    retry_count: 0,
+    refetch_on_focus: true,
+    refetch_on_reconnect: true,
+};
+let slot = engine
+    .subscribe(client, "app.v1.Users/Get", b"id=42", vec!["users".to_owned()], opts)
+    .unwrap();
+engine
+    .set_query_data(client, "app.v1.Users/Get", b"id=42", b"alice")
+    .unwrap();
+
+let snap = engine.read(client, slot).unwrap();
+let invalidated = engine.invalidate_tag(client, "users").unwrap();
+let snapshot_bytes = engine.dehydrate(client).unwrap();
+assert_eq!(invalidated, 1);
+assert!(snapshot_bytes.starts_with(b"NV0Q"));
+engine.destroy_client(client).unwrap();
+```
+
+```swift file=../examples/swift/Sources/QuerySwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Async Fetches, Actions & Push Events
+
+- **`fetch` & `run_action`**: Execute queries and mutations off-thread against the configured HTTP RPC origin (`POST <base_url><rpc_prefix>/<proc_name>`). On native targets, requests run through `nativeview-http`'s worker pool with cooperative cancellation; on WebAssembly, `loadQueryWasm` bridges requests through `fetch` and `AbortController`. Server `Nv-Invalidate` response headers automatically invalidate matching cache slots (or `*` for wildcard invalidation).
+- **`slots_changed` push events**: Subscribe to `slots_changed` to receive `QueryDirtyEvent { client_id, query_handles }` whenever fetches settle, `set_query_data` writes bytes, tags invalidate, or `hydrate` populates slots.
+- **Snapshots & Lifecycle**: Use `dehydrate` / `hydrate` for compact binary `NV0Q` v2 transfer across processes or SSR boundaries, and call `on_focus` / `on_reconnect` to retrieve stale or errored handles marked for automatic refetch.

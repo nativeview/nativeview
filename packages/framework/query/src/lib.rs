@@ -80,10 +80,16 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 pub mod actions;
+#[cfg(feature = "cdylib")]
+mod cdylib_exports;
 /// Opt-in Query Cache inspection snapshots and runtime NativeView `view!` DevTools plugin.
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod direct;
 pub mod engine;
 pub mod erased;
 pub mod fetch;
@@ -91,6 +97,8 @@ pub mod hydrate;
 pub mod invalidation;
 pub mod optimistic;
 pub mod persist;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime_service;
 pub mod slab;
 pub mod sleep;
 pub mod slot_tasks;
@@ -99,6 +107,14 @@ pub mod suspense;
 pub mod sync;
 pub mod types;
 
+pub use direct::DirectQueryEngine;
+#[cfg(target_arch = "wasm32")]
+pub use direct::wasm_fetch::nv_query_wasm_complete;
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime_service::{
+    query_runtime_service, register_query_direct_service, unregister_query_direct_service,
+    wire_to_direct_query_service, QueryRuntimeServiceHandle, QueryRuntimeServiceOps,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     pack_query_handle_id, query_devtools_plugin, unpack_query_handle_id, QueryCacheSnapshot,

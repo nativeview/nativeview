@@ -1,0 +1,28 @@
+{
+  "name": "@nativeview/query",
+  "version": "0.1.0",
+  "description": "NativeView Query (impl = rust) TypeScript bindings: QueryClient (.fromWasm and .fromTransport) with cache invalidation, NV0Q v2 hydration, async fetch/action, and push events.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    }
+  },
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

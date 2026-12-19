@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.query.** { *; }
+-keep class io.github.nativeview.hybrid.Query* { *; }

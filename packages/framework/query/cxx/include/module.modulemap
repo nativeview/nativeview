@@ -1,0 +1,5 @@
+module QueryHybridAbi [system] {
+  header "nv/query/QueryHybridAbi.generated.h"
+  header "nv/query/QueryHybridWire.generated.h"
+  export *
+}

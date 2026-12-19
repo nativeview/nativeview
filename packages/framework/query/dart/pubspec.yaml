@@ -1,0 +1,24 @@
+name: nativeview_query_dart
+description: >-
+  Pure-Dart NativeView query and mutation cache client bindings with Tag64 invalidation,
+  NV0Q v2 hydration, built-in HTTP RPC transport, and push events backed by nativeview-query.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - query
+  - cache
+  - rpc
+  - cross-platform
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0
