@@ -20,7 +20,7 @@ import {
 import type { NvInteractionEvent, NvTrackpadPhase } from '../generated/nv_abi.generated.ts';
 import { Key64 } from '../codec/key64.ts';
 import { f32FromBits, f64FromBits, isIntIn } from '../scene/table_reader.ts';
-import { UTF8_DECODER, isValidUtf8, requireWellFormed } from '../codec/utf8.ts';
+import { UTF8_DECODER, encodeUtf8Into, isValidUtf8, requireWellFormed, utf8ByteLen } from '../codec/utf8.ts';
 import { EventError, canonicalHandle, isTrackpadKind, validateGestureEvent, validatePointerEvent } from './ingress.ts';
 
 export { EventError } from './ingress.ts';
@@ -45,17 +45,21 @@ function pointerWord3(buttons: number, pointerType: number, isPrimary: boolean):
   return ((buttons & 0xffff) | ((pointerType & 0xff) << NV_POINTER_TYPE_SHIFT) | (isPrimary ? NV_POINTER_PRIMARY_BIT : 0)) >>> 0;
 }
 
-/** `ext` as its 32 little-endian bytes (`coalesced_count = 0`), clamped into the accepted ranges. */
-function pointerExtBytes(ext: PointerExt): Uint8Array {
-  const out = new Uint8Array(NV_POINTER_EXT_SIZE);
-  const v = new DataView(out.buffer);
-  const fit = (x: number, lo: number, hi: number): number => (Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : 0);
-  const fields = [
-    fit(ext.pressure, 0, 1), fit(ext.tangentialPressure, -1, 1), fit(ext.tiltX, -90, 90), fit(ext.tiltY, -90, 90),
-    fit(ext.twist, 0, 359), fit(ext.width, 0, 3.4e38), fit(ext.height, 0, 3.4e38),
-  ];
-  fields.forEach((x, i) => v.setFloat32(i * 4, x, true));
-  return out;
+/** Clamps a finite scalar into `[lo, hi]`, mapping non-finite values to `0`. */
+function clampExt(x: number, lo: number, hi: number): number {
+  return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : 0;
+}
+
+/** Writes `ext`'s 32 little-endian bytes (`coalesced_count = 0`) directly into `view` at `off`. */
+function writePointerExt(view: DataView, off: number, ext: PointerExt): void {
+  view.setFloat32(off, clampExt(ext.pressure, 0, 1), true);
+  view.setFloat32(off + 4, clampExt(ext.tangentialPressure, -1, 1), true);
+  view.setFloat32(off + 8, clampExt(ext.tiltX, -90, 90), true);
+  view.setFloat32(off + 12, clampExt(ext.tiltY, -90, 90), true);
+  view.setFloat32(off + 16, clampExt(ext.twist, 0, 359), true);
+  view.setFloat32(off + 20, clampExt(ext.width, 0, 3.4e38), true);
+  view.setFloat32(off + 24, clampExt(ext.height, 0, 3.4e38), true);
+  view.setUint32(off + 28, 0, true);
 }
 
 /** Little-endian `"NV0V"` magic word for binary event batch frames. */
@@ -76,7 +80,6 @@ const EV = NV_EVENT_LAYOUT;
 const RB = RAW_EVENT_BYTES_LAYOUT;
 const BATCH = NV_EVENT_BATCH_LAYOUT;
 const INLINE_KEY_OFF = EV.payload + 8; // payload[2..6]
-const UTF8_ENCODER = new TextEncoder();
 const F32_SCRATCH = new DataView(new ArrayBuffer(4));
 const EMPTY_BYTES = new Uint8Array(0);
 const ZERO_PAYLOAD: readonly [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
@@ -366,6 +369,7 @@ export class EventBatchBuilder {
   private evView: DataView;
   private count = 0;
   private arenaBuf: Uint8Array;
+  private arenaView: DataView;
   private arenaLen = 0;
 
   constructor(eventCapacity = 8, byteCapacity = 128) {
@@ -375,6 +379,7 @@ export class EventBatchBuilder {
     this.evBuf = new Uint8Array(Math.max(1, eventCapacity) * NV_EVENT_SIZE);
     this.evView = new DataView(this.evBuf.buffer);
     this.arenaBuf = new Uint8Array(Math.max(16, byteCapacity));
+    this.arenaView = new DataView(this.arenaBuf.buffer);
   }
 
   get length(): number { return this.count; }
@@ -411,7 +416,18 @@ export class EventBatchBuilder {
     table: Key64, surface: number, node: number, timestamp: Key64, eventId: number, flags: number,
     payload: readonly [number, number, number, number, number, number] = ZERO_PAYLOAD, data: Uint8Array = EMPTY_BYTES,
   ): void {
-    this.pushSealedPair(table, surface, node, timestamp, eventId, (flags & ~INTERNAL_FRAMING_MASK) >>> 0, payload, data, EMPTY_BYTES);
+    const cleanFlags = (flags & ~INTERNAL_FRAMING_MASK) >>> 0;
+    const len = data.byteLength;
+    const off = this.reserveEventAndArena(len);
+    if (len > 0) {
+      this.arenaBuf.set(data, off);
+      this.arenaLen = off + len;
+    }
+    this.writeRecord(
+      table, surface, node, timestamp, eventId, cleanFlags,
+      payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
+      off, len,
+    );
   }
 
   pushEventText(
@@ -419,8 +435,18 @@ export class EventBatchBuilder {
     payload: readonly [number, number, number, number, number, number], text: string,
   ): void {
     requireWellFormed(text);
-    const encoded = text.length === 0 ? EMPTY_BYTES : UTF8_ENCODER.encode(text);
-    this.pushSealedPair(table, surface, node, timestamp, eventId, ((flags & ~INTERNAL_FRAMING_MASK) | NV_EVENT_FLAG_UTF8_BYTES) >>> 0, payload, encoded, EMPTY_BYTES);
+    const len = text.length === 0 ? 0 : utf8ByteLen(text);
+    const off = this.reserveEventAndArena(len);
+    if (len > 0) {
+      encodeUtf8Into(text, this.arenaBuf, off);
+      this.arenaLen = off + len;
+    }
+    const f = ((flags & ~INTERNAL_FRAMING_MASK) | NV_EVENT_FLAG_UTF8_BYTES) >>> 0;
+    this.writeRecord(
+      table, surface, node, timestamp, eventId, f,
+      payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
+      off, len,
+    );
   }
 
   pushTableEventText(
@@ -431,31 +457,41 @@ export class EventBatchBuilder {
   }
 
   pushPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PRESS, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
+    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PRESS, 0, f32ToBits(x), f32ToBits(y), 0, 0, 0, 0);
   }
   pushContextMenu(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.CONTEXT_MENU, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
+    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.CONTEXT_MENU, 0, f32ToBits(x), f32ToBits(y), 0, 0, 0, 0);
   }
   pushFocus(surface: number, node: number, timestamp: Key64): void {
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.FOCUS, 0);
+    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.FOCUS, 0, 0, 0, 0, 0, 0, 0);
   }
   pushBlur(surface: number, node: number, timestamp: Key64): void {
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.BLUR, 0);
+    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.BLUR, 0, 0, 0, 0, 0, 0, 0);
   }
 
   pushKey(surface: number, node: number, timestamp: Key64, event: NvInteractionEvent, key: string, code: string, flags: number, keyCode: number): void {
     requireWellFormed(key);
     requireWellFormed(code);
-    const keyBytes = key.length === 0 ? EMPTY_BYTES : UTF8_ENCODER.encode(key);
-    const codeBytes = code.length === 0 ? EMPTY_BYTES : UTF8_ENCODER.encode(code);
+    const keyLen = key.length === 0 ? 0 : utf8ByteLen(key);
+    const codeLen = code.length === 0 ? 0 : utf8ByteLen(code);
     const baseFlags = (flags & ~INTERNAL_FRAMING_MASK) >>> 0;
-    if (keyBytes.length <= NV_EVENT_INLINE_KEY_CAP) {
-      const f = (baseFlags | NV_EVENT_FLAG_INLINE_KEY_UTF8 | (codeBytes.length > 0 ? NV_EVENT_FLAG_UTF8_BYTES : 0)) >>> 0;
-      const base = this.pushSealedPair(NV_TABLE_INTERACTION, surface, node, timestamp, event, f, [keyCode >>> 0, keyBytes.length, 0, 0, 0, 0], codeBytes, EMPTY_BYTES);
-      this.evBuf.set(keyBytes, base + INLINE_KEY_OFF);
+    if (keyLen <= NV_EVENT_INLINE_KEY_CAP) {
+      const f = (baseFlags | NV_EVENT_FLAG_INLINE_KEY_UTF8 | (codeLen > 0 ? NV_EVENT_FLAG_UTF8_BYTES : 0)) >>> 0;
+      const off = this.reserveEventAndArena(codeLen);
+      if (codeLen > 0) {
+        encodeUtf8Into(code, this.arenaBuf, off);
+        this.arenaLen = off + codeLen;
+      }
+      const base = this.writeRecord(NV_TABLE_INTERACTION, surface, node, timestamp, event, f, keyCode >>> 0, keyLen, 0, 0, 0, 0, off, codeLen);
+      if (keyLen > 0) encodeUtf8Into(key, this.evBuf, base + INLINE_KEY_OFF);
     } else {
       const f = (baseFlags | NV_EVENT_FLAG_KEY_SPLIT_BYTES | NV_EVENT_FLAG_UTF8_BYTES) >>> 0;
-      this.pushSealedPair(NV_TABLE_INTERACTION, surface, node, timestamp, event, f, [keyCode >>> 0, keyBytes.length, 0, 0, 0, 0], keyBytes, codeBytes);
+      const total = keyLen + codeLen;
+      const off = this.reserveEventAndArena(total);
+      encodeUtf8Into(key, this.arenaBuf, off);
+      if (codeLen > 0) encodeUtf8Into(code, this.arenaBuf, off + keyLen);
+      this.arenaLen = off + total;
+      this.writeRecord(NV_TABLE_INTERACTION, surface, node, timestamp, event, f, keyCode >>> 0, keyLen, 0, 0, 0, 0, off, total);
     }
   }
 
@@ -471,7 +507,11 @@ export class EventBatchBuilder {
     x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0, isPrimary = false,
   ): void {
     const p3 = pointerWord3(buttons, pointerType, isPrimary);
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, event, flags & ~POINTER_BUILDER_BITS, [f32ToBits(x), f32ToBits(y), pointerId >>> 0, p3, 0, 0]);
+    this.pushWords(
+      NV_TABLE_INTERACTION, surface, node, timestamp, event,
+      (flags & ~POINTER_BUILDER_BITS & ~INTERNAL_FRAMING_MASK) >>> 0,
+      f32ToBits(x), f32ToBits(y), pointerId >>> 0, p3, 0, 0,
+    );
   }
   /**
    * An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` / `try_push_pointer_raw_ext`)
@@ -482,9 +522,18 @@ export class EventBatchBuilder {
     surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, pointerId: number,
     flags: number, buttons = 0, pointerType = 0, ext: PointerExt | null = null,
   ): void {
-    const f = ((flags & ~POINTER_BUILDER_BITS) | NV_EVENT_FLAG_RAW_POINTER | (ext ? NV_EVENT_FLAG_POINTER_EXT : 0)) >>> 0;
-    const payload = [f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0] as const;
-    this.pushSealedPair(NV_TABLE_INTERACTION, surface, 0, timestamp, event, (f & ~INTERNAL_FRAMING_MASK) >>> 0, payload, ext ? pointerExtBytes(ext) : EMPTY_BYTES, EMPTY_BYTES);
+    const f = (((flags & ~POINTER_BUILDER_BITS) | NV_EVENT_FLAG_RAW_POINTER | (ext ? NV_EVENT_FLAG_POINTER_EXT : 0)) & ~INTERNAL_FRAMING_MASK) >>> 0;
+    const len = ext ? NV_POINTER_EXT_SIZE : 0;
+    const off = this.reserveEventAndArena(len);
+    if (ext) {
+      writePointerExt(this.arenaView, off, ext);
+      this.arenaLen = off + NV_POINTER_EXT_SIZE;
+    }
+    this.writeRecord(
+      NV_TABLE_INTERACTION, surface, 0, timestamp, event, f,
+      f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0,
+      off, len,
+    );
   }
   /**
    * An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`) the core hit-tests at its
@@ -497,13 +546,15 @@ export class EventBatchBuilder {
     phase: NvTrackpadPhase, flags = 0,
   ): boolean {
     // Checked after rounding to `f32`, the width ingress sees (`1e39` is infinite there, `1e-50` zero).
-    const [fx, fy, fd] = [Math.fround(x), Math.fround(y), Math.fround(delta)];
+    const fx = Math.fround(x);
+    const fy = Math.fround(y);
+    const fd = Math.fround(delta);
     if (!isTrackpadKind(event) || !Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fd)
       || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !isIntIn(phase, 0, NV_TRACKPAD_PHASE.CANCELLED)) {
       return false;
     }
     const f = ((flags & NV_EVENT_FLAG_MOD_MASK) | NV_EVENT_FLAG_RAW_POINTER) >>> 0;
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, 0, timestamp, event, f, [f32ToBits(x), f32ToBits(y), f32ToBits(delta), phase, 0, 0]);
+    this.pushWords(NV_TABLE_INTERACTION, surface, 0, timestamp, event, f, f32ToBits(x), f32ToBits(y), f32ToBits(delta), phase, 0, 0);
     return true;
   }
   /** `pushTrackpadRaw` of a pinch sample (`scale`: multiplier, `> 0`). */
@@ -515,45 +566,58 @@ export class EventBatchBuilder {
     return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.ROTATE, x, y, radians, phase, flags);
   }
   pushWheel(surface: number, node: number, timestamp: Key64, deltaX: number, deltaY: number, flags: number): void {
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.WHEEL, flags, [f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0]);
+    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.WHEEL, (flags & ~INTERNAL_FRAMING_MASK) >>> 0, f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0);
   }
   pushScroll(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void {
-    this.pushTableEvent(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SCROLL, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0]);
+    this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SCROLL, 0, f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0);
   }
   pushScrollSnap(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void {
-    this.pushTableEvent(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SNAP, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0]);
+    this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SNAP, 0, f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0);
   }
   pushScrollPrepare(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
-    this.pushTableEvent(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.PREPARE, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0]);
+    this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.PREPARE, 0, f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0);
   }
   pushLayout(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
-    this.pushTableEvent(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.LAYOUT, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0]);
+    this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.LAYOUT, 0, f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0);
   }
   pushResize(surface: number, node: number, timestamp: Key64, width: number, height: number): void {
-    this.pushTableEvent(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.RESIZE, 0, [f32ToBits(0), f32ToBits(0), f32ToBits(width), f32ToBits(height), 0, 0]);
+    this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.RESIZE, 0, 0, 0, f32ToBits(width), f32ToBits(height), 0, 0);
   }
   pushCustom(surface: number, node: number, timestamp: Key64, name: string, data: Uint8Array = EMPTY_BYTES, flags = 0): void {
     requireWellFormed(name);
-    const nameBytes = name.length === 0 ? EMPTY_BYTES : UTF8_ENCODER.encode(name);
+    const nameLen = name.length === 0 ? 0 : utf8ByteLen(name);
+    const dataLen = data.byteLength;
+    const total = nameLen + dataLen;
+    const off = this.reserveEventAndArena(total);
+    if (nameLen > 0) encodeUtf8Into(name, this.arenaBuf, off);
+    if (dataLen > 0) this.arenaBuf.set(data, off + nameLen);
+    if (total > 0) this.arenaLen = off + total;
     const f = ((flags & ~INTERNAL_FRAMING_MASK) | NV_EVENT_FLAG_CUSTOM_NAMED) >>> 0;
-    this.pushSealedPair(NV_TABLE_CUSTOM, surface, node, timestamp, 0, f, [nameBytes.length, 0, 0, 0, 0, 0], nameBytes, data);
+    this.writeRecord(NV_TABLE_CUSTOM, surface, node, timestamp, 0, f, nameLen, 0, 0, 0, 0, 0, off, total);
   }
 
-  private pushSealedPair(
+  private pushWords(
     table: Key64, surface: number, node: number, timestamp: Key64, eventId: number, flags: number,
-    payload: readonly [number, number, number, number, number, number], first: Uint8Array, second: Uint8Array,
-  ): number {
+    p0: number, p1: number, p2: number, p3: number, p4: number, p5: number,
+  ): void {
+    this.reserveEventAndArena(0);
+    this.writeRecord(table, surface, node, timestamp, eventId, flags, p0, p1, p2, p3, p4, p5, 0, 0);
+  }
+
+  private reserveEventAndArena(totalBytes: number): number {
     if (this.count >= 0xffff_ffff) throw new EventError('overflow', 'event count exceeds u32');
-    const totalBytes = first.byteLength + second.byteLength;
     if (this.arenaLen + totalBytes > 0xffff_ffff) throw new EventError('overflow', 'event arena exceeds u32');
     this.ensureEvents(this.count + 1);
-    let off = 0;
-    if (totalBytes > 0) {
-      this.ensureArena(this.arenaLen + totalBytes);
-      off = this.arenaLen;
-      if (first.byteLength > 0) { this.arenaBuf.set(first, this.arenaLen); this.arenaLen += first.byteLength; }
-      if (second.byteLength > 0) { this.arenaBuf.set(second, this.arenaLen); this.arenaLen += second.byteLength; }
-    }
+    if (totalBytes === 0) return 0;
+    this.ensureArena(this.arenaLen + totalBytes);
+    return this.arenaLen;
+  }
+
+  private writeRecord(
+    table: Key64, surface: number, node: number, timestamp: Key64, eventId: number, flags: number,
+    p0: number, p1: number, p2: number, p3: number, p4: number, p5: number,
+    off: number, totalBytes: number,
+  ): number {
     const base = this.count * NV_EVENT_SIZE;
     this.count += 1;
     const v = this.evView;
@@ -565,7 +629,12 @@ export class EventBatchBuilder {
     v.setUint32(base + EV.node, canonicalHandle(node), true);
     v.setUint32(base + EV.event, eventId >>> 0, true);
     v.setUint32(base + EV.flags, flags >>> 0, true);
-    for (let i = 0; i < 6; i++) v.setUint32(base + EV.payload + i * 4, payload[i]! >>> 0, true);
+    v.setUint32(base + EV.payload, p0 >>> 0, true);
+    v.setUint32(base + EV.payload + 4, p1 >>> 0, true);
+    v.setUint32(base + EV.payload + 8, p2 >>> 0, true);
+    v.setUint32(base + EV.payload + 12, p3 >>> 0, true);
+    v.setUint32(base + EV.payload + 16, p4 >>> 0, true);
+    v.setUint32(base + EV.payload + 20, p5 >>> 0, true);
     v.setUint32(base + EV.bytes + RB.offset, off >>> 0, true);
     v.setUint32(base + EV.bytes + RB.len, totalBytes >>> 0, true);
     return base;
@@ -589,5 +658,6 @@ export class EventBatchBuilder {
     const grown = new Uint8Array(next);
     grown.set(this.arenaBuf.subarray(0, this.arenaLen));
     this.arenaBuf = grown;
+    this.arenaView = new DataView(grown.buffer);
   }
 }

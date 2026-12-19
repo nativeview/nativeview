@@ -46,7 +46,7 @@ const TOAST: Ov = [T, 0, 350, 0, 50, 50, 0];
 let lastItems = new DataView(new ArrayBuffer(0));
 
 /** The same scene as the Java `OverlaySlabTest` and the Dart `overlay_slab_suite`. */
-function open(ovs: readonly Ov[], states?: Uint8Array, treeScratch?: TopLayerTreeScratch): SceneReader {
+function open(ovs: readonly Ov[], states?: Uint8Array, treeScratch?: TopLayerTreeScratch | null): SceneReader {
   const rows = new DataView(new ArrayBuffer(CAP * ROW.size));
   const rects = new DataView(new ArrayBuffer(CAP * RECT.size));
   const node = (i: number, parent: number, x: number, y: number, w: number, h: number): void => {
@@ -100,12 +100,39 @@ test('a reused tree scratch is captured into, never reallocated, frame after fra
   const scratch = new TopLayerTreeScratch();
   assert.ok(open([MOD, NESTED], undefined, scratch).overlays.isWithin(N, M));
   const ids = scratch.ids;
+  const items = scratch.items;
+  const itemsView = scratch.itemsView;
   assert.equal(ids.length, CAP, 'grown once to the frame capacity');
+  assert.equal(items.byteLength, 2 * OVL.size, 'items scratch grown once to 2 overlays');
   const next = open([POP], undefined, scratch).overlays;
-  assert.equal(scratch.ids, ids, 'the next frame reuses the same buffers');
+  assert.equal(scratch.ids, ids, 'the next frame reuses the same tree buffers');
+  assert.equal(scratch.items, items, 'the next frame reuses the same items buffer');
+  assert.equal(scratch.itemsView, itemsView, 'the next frame reuses the same items DataView');
+  assert.equal(next.count, 1, 'count shrinks cleanly while scratch keeps capacity');
+  assert.equal(next.nodeId(0), P);
+  assert.throws(() => next.nodeId(1), RangeError, 'stale second slot is unreachable');
+  assert.equal(next.find(NESTED[0]), -1, 'stale second slot is not matched by find');
   assert.ok(next.isWithin(N, M) && !next.isWithin(M, N), 'the capture is the new frame');
   assert.equal(open([], undefined, scratch).overlays.isWithin(N, M), false, 'no overlay open: nothing captured');
   assert.equal(scratch.ids, ids);
+  assert.equal(scratch.items, items);
+});
+
+test('borrowed mode (treeScratch = null) reads live frame slabs with zero copies', () => {
+  const s = open([MOD, NESTED], undefined, null);
+  const o = s.overlays;
+  assert.equal(o.count, 2);
+  assert.equal(o.nodeId(0), M);
+  assert.equal(o.nodeId(1), N);
+  assert.ok(o.isWithin(N, M) && o.isWithin(M, M) && !o.isWithin(M, N) && !o.isWithin(2, M));
+  assert.ok(!o.isWithin(N | (1 << 24), M) && !o.isWithin(99, 1));
+  const dismissed: number[] = [];
+  assert.deepEqual(
+    o.pressOutcome(5, 5, 2, (id) => dismissed.push(id)),
+    { outcome: OverlayPress.lightDismiss, target: N, modalBarrier: true },
+  );
+  assert.deepEqual(dismissed, [N]);
+  assert.equal(o.pressOutcome(155, 155, N).outcome, OverlayPress.inside);
 });
 
 test('every generated conformance vector matches the Rust reference', () => {

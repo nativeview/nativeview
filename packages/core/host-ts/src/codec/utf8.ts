@@ -121,3 +121,23 @@ export function utf8ByteLen(s: string): number {
   }
   return bytes;
 }
+
+/**
+ * Encodes a well-formed JS string directly into `out[offset ..]` with zero temporary allocations
+ * and returns the UTF-8 byte count written. Callers must validate `requireWellFormed(s)` first and
+ * ensure `out` has room for `utf8ByteLen(s)` bytes.
+ */
+export function encodeUtf8Into(s: string, out: Uint8Array, offset: number): number {
+  const n = s.length;
+  let o = offset;
+  let i = 0;
+  for (; i < n; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c >= 0x80) break;
+    out[o++] = c;
+  }
+  for (; i < n; i += utf16UnitsAt(s, i)) {
+    o = encodeCodePointAt(s, i, out, o);
+  }
+  return o - offset;
+}

@@ -79,7 +79,19 @@ export function topLayerPress(
   tree: TopLayerTree,
   dismiss: (nodeId: number) => void = () => {},
 ): TopLayerPress {
-  const count = items.byteLength / OVL.size;
+  return topLayerPressCount(items, items.byteLength / OVL.size, topmostModal, x, y, hit, tree, dismiss);
+}
+
+function topLayerPressCount(
+  items: DataView,
+  count: number,
+  topmostModal: number,
+  x: number,
+  y: number,
+  hit: number,
+  tree: TopLayerTree,
+  dismiss: (nodeId: number) => void = () => {},
+): TopLayerPress {
   const node = (i: number): number => items.getUint32(i * OVL.size + OVL.nodeId, true);
   const flags = (i: number): number => items.getUint16(i * OVL.size + OVL.flags, true);
   const within = (n: number): boolean => hit !== 0 && n !== 0 && tree.isWithin(hit, n);
@@ -137,14 +149,21 @@ export function topLayerPress(
 let seen = new Uint32Array(0);
 let stamp = 0;
 
+const EMPTY_U32 = new Uint32Array(0);
+const EMPTY_U8 = new Uint8Array(0);
+const EMPTY_ITEMS_VIEW = new DataView(EMPTY_U8.buffer);
+
 /**
- * Grow-only buffers for an {@link OverlaySlab}'s scene-tree capture (live node id and parent id per
- * slot), reused across a host's frames: no per-frame `nodeCapacity` allocation while an overlay is
- * open. A slab captured into it is valid until the next slab captured into it.
+ * Grow-only buffers for an {@link OverlaySlab}'s snapshot capture (overlay items plus live node id
+ * and parent id per slot), reused across a host's frames: zero per-frame allocations (`ArrayBuffer`
+ * / `DataView` / `Uint32Array`) while an overlay is open. A slab captured into it is valid until
+ * the next slab captured into it.
  */
 export class TopLayerTreeScratch {
-  ids = new Uint32Array(0);
-  parents = new Uint32Array(0);
+  ids = EMPTY_U32;
+  parents = EMPTY_U32;
+  items = EMPTY_U8;
+  itemsView = EMPTY_ITEMS_VIEW;
 }
 
 export class OverlaySlab implements TopLayerTree {
@@ -156,6 +175,8 @@ export class OverlaySlab implements TopLayerTree {
   private readonly treeParents: Uint32Array;
   /** Slots of the capture (the scratch may be longer, from a bigger earlier frame). */
   private readonly treeLen: number;
+  /** True when `treeScratch === null` (borrowed view over live frame memory, zero copies). */
+  private readonly borrowed: boolean;
   private readonly scene: SceneReader;
   /** The `topmost_modal` fact the press reads (`0`: none), captured with the items. */
   private readonly topmostModal: number;
@@ -163,9 +184,20 @@ export class OverlaySlab implements TopLayerTree {
   /**
    * Validates `items` against `scene`'s rows and its `top_layer_states` scene fact (`states`,
    * already validated by `resolveSceneFacts`); throws `SceneError` on the first invalid entry.
-   * The tree capture goes into `treeScratch` (a fresh one when omitted).
+   *
+   * - Passing a reused `TopLayerTreeScratch` captures `items` and the scene tree into grow-only
+   *   buffers with zero steady-state allocations (valid after the frame buffer is reused).
+   * - Omitting `treeScratch` allocates a fresh snapshot only when `count > 0`.
+   * - Passing `null` borrows `items` and `scene` directly with zero copies and zero allocations
+   *   (valid only while the frame's slabs stay live).
    */
-  constructor(scene: SceneReader, items: DataView, states: Uint8Array, topmostModal: number, treeScratch = new TopLayerTreeScratch()) {
+  constructor(
+    scene: SceneReader,
+    items: DataView,
+    states: Uint8Array,
+    topmostModal: number,
+    treeScratch?: TopLayerTreeScratch | null,
+  ) {
     this.scene = scene;
     this.topmostModal = topmostModal;
     const cap = scene.nodeCapacity;
@@ -206,15 +238,43 @@ export class OverlaySlab implements TopLayerTree {
         throw new SceneError('invalidTopLayerState', `overlay ${i} node ${nid} not hoisted`);
       }
     }
-    this.items = this.count === 0 ? items : new DataView(items.buffer.slice(items.byteOffset, items.byteOffset + items.byteLength));
-    this.treeLen = this.count === 0 ? 0 : cap;
-    if (treeScratch.ids.length < this.treeLen) {
-      treeScratch.ids = new Uint32Array(this.treeLen);
-      treeScratch.parents = new Uint32Array(this.treeLen);
+    if (this.count === 0) {
+      this.items = items;
+      this.treeLen = 0;
+      this.borrowed = false;
+      this.treeIds = EMPTY_U32;
+      this.treeParents = EMPTY_U32;
+      return;
     }
-    this.treeIds = treeScratch.ids;
-    this.treeParents = treeScratch.parents;
-    for (let i = 0; i < this.treeLen; i++) {
+    if (treeScratch === null) {
+      this.items = items;
+      this.treeLen = cap;
+      this.borrowed = true;
+      this.treeIds = EMPTY_U32;
+      this.treeParents = EMPTY_U32;
+      return;
+    }
+    const scratch = treeScratch ?? new TopLayerTreeScratch();
+    const byteLen = this.count * OVL.size;
+    if (scratch.items.byteLength < byteLen) {
+      const next = Math.max(byteLen, scratch.items.byteLength * 2);
+      scratch.items = new Uint8Array(next);
+      scratch.itemsView = new DataView(scratch.items.buffer);
+    }
+    const dst = scratch.itemsView;
+    for (let off = 0; off < byteLen; off += 4) {
+      dst.setUint32(off, items.getUint32(off, true), true);
+    }
+    this.items = dst;
+    this.borrowed = false;
+    this.treeLen = cap;
+    if (scratch.ids.length < cap) {
+      scratch.ids = new Uint32Array(cap);
+      scratch.parents = new Uint32Array(cap);
+    }
+    this.treeIds = scratch.ids;
+    this.treeParents = scratch.parents;
+    for (let i = 0; i < cap; i++) {
       const live = i > 0 && scene.isLive(i);
       this.treeIds[i] = live ? scene.nodeId(i) : 0;
       this.treeParents[i] = live ? scene.parentId(i) : 0;
@@ -303,13 +363,23 @@ export class OverlaySlab implements TopLayerTree {
     return idx <= 0 ? NV_TOP_LAYER_STATE_NONE : (this.states[idx] ?? NV_TOP_LAYER_STATE_NONE);
   }
 
-  /** Inclusive containment over the captured tree (valid after the frame is reused). O(depth). */
+  /** Inclusive containment over the captured (or borrowed) tree. O(depth). */
   isWithin(node: number, ancestor: number): boolean {
     let cur = node >>> 0;
+    const target = ancestor >>> 0;
+    if (this.borrowed) {
+      for (let depth = 0; cur !== 0 && depth <= this.treeLen; depth++) {
+        const idx = this.scene.indexOf(cur);
+        if (idx <= 0) return false;
+        if (cur === target) return true;
+        cur = this.scene.parentId(idx);
+      }
+      return false;
+    }
     for (let depth = 0; cur !== 0 && depth <= this.treeLen; depth++) {
       const idx = cur & 0xffffff;
       if (idx >= this.treeLen || this.treeIds[idx] !== cur) return false;
-      if (cur === ancestor >>> 0) return true;
+      if (cur === target) return true;
       cur = this.treeParents[idx]!;
     }
     return false;
@@ -317,6 +387,6 @@ export class OverlaySlab implements TopLayerTree {
 
   /** {@link topLayerPress} over the captured items, `topmost_modal` fact and tree; stateless. */
   pressOutcome(x: number, y: number, hit: number, dismiss?: (nodeId: number) => void): TopLayerPress {
-    return topLayerPress(this.items, this.topmostModal, x, y, hit >>> 0, this, dismiss);
+    return topLayerPressCount(this.items, this.count, this.topmostModal, x, y, hit >>> 0, this, dismiss);
   }
 }

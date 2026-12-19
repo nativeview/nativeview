@@ -2,9 +2,7 @@
  * Positional little-endian binary codec (`WireWriter` / `WireReader`) bit-identical to Rust
  * `nativeview-codec` (`ByteWriter` / `ByteReader`). Erasable TypeScript, zero dependencies.
  */
-import { UTF8_DECODER, encodeCodePointAt, requireWellFormed, utf16UnitsAt, utf8ByteLen } from './utf8.ts';
-
-const UTF8_ENCODER = new TextEncoder();
+import { UTF8_DECODER, encodeUtf8Into, requireWellFormed, utf8ByteLen } from './utf8.ts';
 
 /** Shared immutable empty byte buffer (0 allocations for empty requests/replies). */
 export const EMPTY_BYTES: Uint8Array = new Uint8Array(0);
@@ -203,12 +201,28 @@ export class WireWriter extends LeByteWriter {
 
   putStr(s: string): void {
     requireWellFormed(s);
-    const encoded = UTF8_ENCODER.encode(s);
-    if (encoded.byteLength > WIRE_DEFAULT_MAX_BYTES) {
-      throw new WireCodecError('lenOverflow', `${encoded.byteLength}`);
+    const n = s.length;
+    if (n === 0) {
+      this.putLen(0);
+      return;
     }
-    this.putLen(encoded.length);
-    this.putRaw(encoded);
+    const maxBytes = n * 3;
+    if (maxBytes <= WIRE_DEFAULT_MAX_BYTES && this.len + 4 + maxBytes <= this.buf.length) {
+      const lenPos = this.len;
+      const written = encodeUtf8Into(s, this.buf, lenPos + 4);
+      this.view.setUint32(lenPos, written >>> 0, true);
+      this.len = lenPos + 4 + written;
+      return;
+    }
+    const byteLen = utf8ByteLen(s);
+    if (byteLen > WIRE_DEFAULT_MAX_BYTES) {
+      throw new WireCodecError('lenOverflow', `${byteLen}`);
+    }
+    this.ensure(4 + byteLen);
+    this.view.setUint32(this.len, byteLen >>> 0, true);
+    this.len += 4;
+    encodeUtf8Into(s, this.buf, this.len);
+    this.len += byteLen;
   }
 }
 
@@ -408,20 +422,10 @@ export function decodeOptRawBytes(bytes: Uint8Array): Uint8Array | null {
 export function encodeOptRawStr(value: string | null): Uint8Array {
   if (value === null) return OPT_NONE_BYTES;
   requireWellFormed(value);
-  const n = value.length;
   const byteLen = utf8ByteLen(value);
   const out = new Uint8Array(1 + byteLen);
   out[0] = 1;
-  if (byteLen === n) {
-    for (let i = 0; i < n; i += 1) {
-      out[i + 1] = value.charCodeAt(i);
-    }
-  } else {
-    let o = 1;
-    for (let i = 0; i < n; i += utf16UnitsAt(value, i)) {
-      o = encodeCodePointAt(value, i, out, o);
-    }
-  }
+  encodeUtf8Into(value, out, 1);
   return out;
 }
 

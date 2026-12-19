@@ -103,9 +103,9 @@ export class SceneReader {
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
-  /** `treeScratch`: the reused overlay tree capture (see {@link TopLayerTreeScratch}). */
+  /** `treeScratch`: the reused overlay tree capture (`null` for borrowed synchronous view; see {@link TopLayerTreeScratch}). */
   /** `validationCache`: optional per-session cache skipping steady-state UTF-8 & paragraph re-validation. */
-  constructor(s: SceneSlabs, treeScratch?: TopLayerTreeScratch, validationCache?: SceneValidationCache) {
+  constructor(s: SceneSlabs, treeScratch?: TopLayerTreeScratch | null, validationCache?: SceneValidationCache) {
     try {
       if (!s.schemaHash.equals(s.expectedSchema)) {
         throw new SceneError('schemaMismatch', `expected ${s.expectedSchema}, got ${s.schemaHash}`);
@@ -273,7 +273,7 @@ export class SceneReader {
     viewPtr: number,
     layout: SceneLayout,
     expectedSchema: Key64,
-    treeScratch?: TopLayerTreeScratch,
+    treeScratch?: TopLayerTreeScratch | null,
     validationCache?: SceneValidationCache,
   ): SceneReader {
     try {
