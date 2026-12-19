@@ -8,8 +8,7 @@ use crate::model::direct::{
 };
 use crate::naming::{strip_on_prefix, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::{
-    HybridBinding, HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec,
-    HybridType,
+    HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 
 /// Lowered description of one callable method on `<Pascal>Client`.
@@ -87,13 +86,9 @@ pub struct DirectClientModel<'a> {
 }
 
 impl<'a> DirectClientModel<'a> {
-    /// Lowers `m` into a target-neutral [`DirectClientModel`]. Returns `None` for non-direct
-    /// (`binding = "vtable"`) modules.
+    /// Lowers `m` into a target-neutral [`DirectClientModel`].
     #[must_use]
     pub fn from_module(m: &'a HybridModuleSpec, spec: &'a HybridFileSpec) -> Option<Self> {
-        if m.binding != HybridBinding::Direct {
-            return None;
-        }
         let pascal = to_pascal_case(&m.name);
         let snake = to_snake_case(&m.name);
         let client_name = format!("{pascal}Client");

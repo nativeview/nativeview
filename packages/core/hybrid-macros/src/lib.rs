@@ -64,10 +64,10 @@
 //!   signed domain error enums.
 //! - `#[nv_hybrid_struct]` on `#[repr(C)] pub struct` (POD) or owned `pub struct` (with
 //!   `String`, `Vec<u8>`, `Vec<T>`, `Option<T>`).
-//! - `#[nv_hybrid_module(name = "...", binding = "direct" | "vtable", impl = "host" | "rust")]`
+//! - `#[nv_hybrid_module(name = "...", binding = "direct", impl = "host" | "rust")]`
 //!   on `pub trait` — capability APIs supporting sync methods, `async fn`, `#[optional]`,
 //!   `#[batchable]` command buffers, and `#[event]` / `#[event(retained)]` push events.
-//! - `#[nv_hybrid_view(name = "...", binding = "vtable")]` on `pub trait` — native view
+//! - `#[nv_hybrid_view(name = "...")]` on `pub trait` — native view
 //!   contracts with `#[prop]`, `#[prop(default = ...)]`, `#[event]`, and `#[method]`, ready to
 //!   export to React Native Fabric, Nitro UI, Flutter, SwiftUI, Jetpack Compose, and Web Components.
 //!
@@ -89,7 +89,7 @@ use syn::{AttrStyle, Attribute, Expr, ItemMod, Lit, MacroDelimiter, Meta, Visibi
 /// The macro parses the annotated `mod` with `nativeview-hybrid-spec` and replaces its body with
 /// deterministic schema hashes (`NV_HYBRID_FILE_SCHEMA_HASH`), `#[repr(C)]` POD/owned types,
 /// Direct-FFI client/host traits and batch command buffers (`#[nv_hybrid_module]`), and typed
-/// view props/events/vtable builders (`#[nv_hybrid_view]`).
+/// view props and event emitters (`#[nv_hybrid_view]`).
 ///
 /// Safe module attributes (`#[doc]`, `#[allow]`, `#[deprecated]`, inner `#![allow]`) are
 /// preserved verbatim, and the emitted module carries `#[allow(missing_docs)]` so consumer crates
@@ -150,7 +150,7 @@ use syn::{AttrStyle, Attribute, Expr, ItemMod, Lit, MacroDelimiter, Meta, Visibi
 ///         Hd = 1,
 ///     }
 ///
-///     #[nv_hybrid_view(name = "VideoSurface", binding = "vtable")]
+///     #[nv_hybrid_view(name = "VideoSurface")]
 ///     pub trait VideoSurfaceSpec {
 ///         #[prop]
 ///         fn source_url(&self) -> String;

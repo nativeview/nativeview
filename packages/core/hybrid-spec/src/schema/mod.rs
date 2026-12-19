@@ -110,22 +110,19 @@ pub enum HybridTarget {
     TypeScript,
 }
 
-/// FFI binding mechanism for a hybrid module or view (`binding = "direct"` default, or `"vtable"`).
+/// FFI binding mechanism for a hybrid module (`binding = "direct"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HybridBinding {
     /// Direct C-ABI exports (`impl = "rust"`) or `NvMod<Name>HostOps` table (`impl = "host"`).
     #[default]
     Direct,
-    /// Legacy `nv_get_interface` vtable with `NvBinValue` payloads.
-    Vtable,
 }
 
 impl HybridBinding {
-    /// Returns the canonical lowercase attribute string (`"direct"` or `"vtable"`).
+    /// Returns the canonical lowercase attribute string (`"direct"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Direct => "direct",
-            Self::Vtable => "vtable",
         }
     }
 }
@@ -490,7 +487,7 @@ pub struct HybridModuleSpec {
     pub name: String,
     /// Original Rust trait identifier in the spec source.
     pub trait_name: String,
-    /// Binding transport (`direct` or `vtable`).
+    /// Binding transport (`direct`).
     pub binding: HybridBinding,
     /// Implementing side (`rust` or `host`) for direct modules.
     pub implementation: HybridImpl,
@@ -511,8 +508,6 @@ pub struct HybridModuleSpec {
     pub events: Vec<HybridEventSpec>,
     /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
-    /// Optional explicit C vtable struct name (e.g. `"NvSurfaceApi"`, `binding = "vtable"` only).
-    pub c_name: Option<String>,
 }
 
 impl Default for HybridModuleSpec {
@@ -530,7 +525,6 @@ impl Default for HybridModuleSpec {
             methods: Vec::new(),
             events: Vec::new(),
             doc: None,
-            c_name: None,
         }
     }
 }
@@ -611,8 +605,6 @@ pub struct HybridViewSpec {
     pub name: String,
     /// Original Rust trait identifier in the spec source.
     pub trait_name: String,
-    /// Binding transport (`vtable` or `direct`).
-    pub binding: HybridBinding,
     /// Declared `#[prop]` properties in source order.
     pub props: Vec<HybridPropSpec>,
     /// Declared `#[event]` callbacks in source order.

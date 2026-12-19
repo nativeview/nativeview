@@ -6,7 +6,7 @@
 use crate::naming::{to_pascal_case, to_snake_case};
 pub use super::client::{DirectClientEvent, DirectClientMethod, DirectClientModel};
 use crate::schema::{
-    HybridBinding, HybridEnumSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec,
+    HybridEnumSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec,
     HybridParamSpec, HybridType,
 };
 
@@ -440,10 +440,10 @@ pub fn classify_wire_params(params: &[HybridParamSpec], spec: &HybridFileSpec) -
     }
 }
 
-/// Returns `true` iff any module uses `binding = "vtable"`, any view is present (views use
-/// `nativeview_abi::hybrid` props/events), or any signature references `HybridType::Value`.
+/// Returns `true` iff any view is present (views use `nativeview_abi::hybrid` props/events)
+/// or any signature references `HybridType::Value`.
 pub fn spec_uses_legacy_hybrid_runtime(spec: &HybridFileSpec) -> bool {
-    if spec.modules.iter().any(|m| m.binding == HybridBinding::Vtable) || !spec.views.is_empty() {
+    if !spec.views.is_empty() {
         return true;
     }
     fn has_value(ty: &HybridType) -> bool {
@@ -487,23 +487,21 @@ pub fn spec_uses_legacy_hybrid_runtime(spec: &HybridFileSpec) -> bool {
         .any(has_value)
 }
 
-/// Returns `true` iff any module in `spec` uses `binding = "direct"`.
+/// Returns `true` iff `spec` declares any module (all modules use `binding = "direct"`).
 pub fn spec_has_direct_modules(spec: &HybridFileSpec) -> bool {
-    spec.modules
-        .iter()
-        .any(|m| m.binding == HybridBinding::Direct)
+    !spec.modules.is_empty()
 }
 
-/// Returns `true` iff `m` is `binding = "direct"` and `impl = "host"`.
+/// Returns `true` iff `m` is `impl = "host"`.
 #[inline]
 pub fn is_direct_host(m: &HybridModuleSpec) -> bool {
-    m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Host
+    m.implementation == HybridImpl::Host
 }
 
-/// Returns `true` iff `m` is `binding = "direct"` and `impl = "rust"`.
+/// Returns `true` iff `m` is `impl = "rust"`.
 #[inline]
 pub fn is_direct_rust(m: &HybridModuleSpec) -> bool {
-    m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Rust
+    m.implementation == HybridImpl::Rust
 }
 
 /// Returns `mod_name` converted to `SCREAMING_SNAKE_CASE`.

@@ -2,9 +2,8 @@
 //!
 //! Emits the module body holding only what a spec declares: `#[repr(u32)]`/`#[repr(u8)]`/`#[repr(i32)]`
 //! enums, `#[repr(C)]` POD and owned structs, POD `NvHybridOpt*` options, `<Name>Hybrid` /
-//! `<Name>Backend` traits, Direct-FFI C-ABI clients/exports, batch command buffers, `#[repr(C)]`
-//! vtables (`build_<name>_vtable::<Impl>()`), and typed view props / events. Everything static
-//! (owned C buffers, status codes, codecs, trampoline error plumbing) lives in `nativeview_abi`.
+//! `<Name>Backend` traits, Direct-FFI C-ABI clients/exports, batch command buffers, and typed
+//! view props / events. Everything static lives in `nativeview_abi`.
 //!
 //! Emitted code names every `nativeview_abi` item by its path and imports nothing, so no spec can
 //! cause an unused or shadowed import.
@@ -13,7 +12,6 @@ mod direct;
 mod type_map;
 mod types_emitter;
 mod view_emitter;
-mod vtable_emitter;
 mod wire;
 
 use crate::error::SpecError;
@@ -35,7 +33,7 @@ use wire::emitter::emit_wire_module;
 pub(super) const GENERATED_ALLOW_ATTR: &str = "#[allow(missing_docs, clippy::too_many_arguments, clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc, clippy::redundant_closure, clippy::needless_borrow, clippy::needless_question_mark, clippy::deref_addrof, clippy::let_unit_value)]";
 
 /// Validates `spec` and expands its Rust hybrid module body (Direct-First wire-free by default, or
-/// `nativeview_abi::hybrid` when `binding = "vtable"`, views, or `HybridType::Value` are used).
+/// `nativeview_abi::hybrid` when views or `HybridType::Value` are used).
 ///
 /// # Examples
 ///
@@ -69,12 +67,7 @@ pub fn generate_hybrid_rust_body_validated(spec: &HybridFileSpec) -> Result<Stri
 
     let mut body = CodeWriter::with_capacity(16 * 1024);
     if uses_legacy {
-        writeln!(body, "pub use nativeview_abi::hybrid::{{");
-        writeln!(
-            body,
-            "    NvHybridOwnedBytes, NvHybridStatus, NvHybridValue, NV_HYBRID_ABI_VERSION,"
-        );
-        writeln!(body, "}};");
+        writeln!(body, "pub use nativeview_abi::hybrid::NvHybridValue;");
         writeln!(body);
     }
     writeln!(

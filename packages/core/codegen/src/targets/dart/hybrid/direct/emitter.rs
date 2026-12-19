@@ -19,7 +19,6 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::super::client_emitter::dart_read_ptr_expr;
 use super::batch::{
     emit_dart_batch_builder, emit_dart_client_submit_batch_lookup,
     emit_dart_client_submit_batch_method, emit_dart_client_submit_batch_typedefs,
@@ -32,7 +31,9 @@ use super::codec::{
 };
 use super::host::emit_dart_direct_host_module;
 use super::super::pod_abi::pod_opt_struct_name;
-use super::super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
+use super::super::type_helpers::{
+    dart_direct_method_sig, dart_key64_const, dart_read_ptr_expr, dart_type,
+};
 
 pub(crate) fn emit_dart_direct_host_ffi_only(
     out: &mut CodeWriter,

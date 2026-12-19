@@ -2,12 +2,11 @@
 //!
 //! Emits:
 //! 1. `<Stem>HybridSpec.generated.kt`: `enum class`, `data class` structs/props/events with
-//!    `NvBinValue` codecs, `interface Hybrid<Name>Spec`, and `class <Name>HybridClient` with
-//!    `external fun` bindings. The codec, `DynamicValue`, and direct-buffer helpers are the static
-//!    `io.github.nativeview.host` runtime (`packages/core/host-java`), never copied into generated code.
-//! 2. `<Stem>HybridJni.generated.cpp`: C++20 JNI glue calling `NvHybrid<Name>VTable` directly over
-//!    JNI primitives, borrowed direct `ByteBuffer`s (`GetDirectBufferAddress`), and `byte[]`
-//!    results, reusing the static `nv::host` C++ runtime (`nv/host/jni.hpp`).
+//!    wire & `NvBinValue` codecs, `<Name>Provider`, and unified `class <Name>Client` over
+//!    `NvTransport` / Direct JNI. The codec, `DynamicValue`, and direct-buffer helpers are the
+//!    static `io.github.nativeview.host` runtime (`packages/core/host-java`).
+//! 2. `<Stem>HybridJni.generated.cpp`: C++20 Direct-FFI JNI glue for `impl = "rust"` clients
+//!    and `impl = "host"` bridges over `nv/host/jni.hpp`.
 
 mod client_emitter;
 mod direct;
@@ -28,13 +27,11 @@ use crate::error::CodegenError;
 use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec,
-    HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
-    NV_HYBRID_ABI_VERSION,
+    HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
+    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
 };
 use crate::naming::{
-    cpp_ident, escape_kotlin_string, format_float_literal, kotlin_ident, to_camel_case,
-    to_pascal_case, to_snake_case,
+    escape_kotlin_string, format_float_literal, kotlin_ident, to_pascal_case,
 };
 
 const KOTLIN_PACKAGE: &str = "io.github.nativeview.hybrid";
@@ -104,11 +101,9 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
         }
         writeln!(out, "import io.github.nativeview.host.generated.NvAbi");
         let any_direct_async = spec.modules.iter().any(|m| {
-            m.binding == HybridBinding::Direct && m.methods.iter().any(|mt| mt.is_async)
+            m.methods.iter().any(|mt| mt.is_async)
         });
-        let any_direct_events = spec.modules.iter().any(|m| {
-            m.binding == HybridBinding::Direct && !m.events.is_empty()
-        });
+        let any_direct_events = spec.modules.iter().any(|m| !m.events.is_empty());
         if any_direct_async {
             writeln!(out, "import kotlinx.coroutines.suspendCancellableCoroutine");
         }

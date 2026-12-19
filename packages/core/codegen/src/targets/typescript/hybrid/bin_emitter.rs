@@ -21,20 +21,6 @@ pub(super) fn ts_param_ident(raw: &str) -> String {
     }
 }
 
-pub(super) fn ts_method_sig(m: &HybridMethodSpec, imports: &mut TsImports) -> String {
-    let mname = to_camel_case(&m.name);
-    let params: Vec<String> = m
-        .params
-        .iter()
-        .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
-        .collect();
-    let ret = match &m.return_type {
-        HybridType::Result { ok, .. } => ts_type(ok, imports),
-        other => ts_type(other, imports),
-    };
-    format!("{mname}({}): {ret}", params.join(", "))
-}
-
 pub(super) fn ts_type(ty: &HybridType, imports: &mut TsImports) -> String {
     match ty {
         HybridType::Void => "void".to_string(),

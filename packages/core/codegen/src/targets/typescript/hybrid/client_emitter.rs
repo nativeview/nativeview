@@ -1,9 +1,7 @@
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_block_doc};
 use crate::writer::CodeWriter;
 
-use super::bin_emitter::{
-    emit_ts_bin_read, emit_ts_bin_write, ts_method_sig, ts_param_ident, ts_type,
-};
+use super::bin_emitter::{emit_ts_bin_read, emit_ts_bin_write, ts_type};
 use super::direct::emitter::emit_ts_direct_module;
 use super::direct::codec::{emit_ts_wire_read, emit_ts_wire_write};
 use super::*;
@@ -238,34 +236,7 @@ pub(super) fn emit_ts_module(
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
-    if m.binding == HybridBinding::Direct {
-        emit_ts_direct_module(out, imports, api, m, spec);
-        return;
-    }
-    let pascal = to_pascal_case(&m.name);
-    let upper = to_snake_case(&m.name).to_ascii_uppercase();
-    let snake = to_snake_case(&m.name);
-
-    writeln!(
-        out,
-        "export const NV_HYBRID_{upper}_INTERFACE_ID = 0x{:08X} as const;",
-        m.interface_id()
-    );
-    writeln!(
-        out,
-        "export const NV_HYBRID_{upper}_SCHEMA_HASH = {};",
-        format_key64(m.schema_hash(spec))
-    );
-    writeln!(out);
-
-    writeln!(out, "export interface Hybrid{pascal}Spec {{");
-    for method in &m.methods {
-        writeln!(out, "  {};", ts_method_sig(method, imports));
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    emit_ts_wasm_client(out, imports, &pascal, &snake, &upper, &m.methods, None);
+    emit_ts_direct_module(out, imports, api, m, spec);
 }
 
 pub(super) fn emit_ts_view(
@@ -276,7 +247,6 @@ pub(super) fn emit_ts_view(
 ) {
     let pascal = to_pascal_case(&v.name);
     let upper = to_snake_case(&v.name).to_ascii_uppercase();
-    let snake = to_snake_case(&v.name);
 
     writeln!(
         out,
@@ -313,184 +283,4 @@ pub(super) fn emit_ts_view(
         writeln!(out, "}}");
         writeln!(out);
     }
-
-    writeln!(out, "export interface Hybrid{pascal}Spec {{");
-    writeln!(out, "  setProps(props: {pascal}Props): void;");
-    for method in &v.methods {
-        writeln!(out, "  {};", ts_method_sig(method, imports));
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    emit_ts_wasm_client(out, imports, &pascal, &snake, &upper, &v.methods, Some(v));
-}
-
-fn emit_ts_wasm_client(
-    out: &mut CodeWriter,
-    imports: &mut TsImports,
-    pascal: &str,
-    snake: &str,
-    upper: &str,
-    methods: &[HybridMethodSpec],
-    view: Option<&HybridViewSpec>,
-) {
-    imports.ty("HybridWasmExports");
-
-    writeln!(
-        out,
-        "export interface {pascal}WasmExports extends HybridWasmExports {{"
-    );
-    writeln!(out, "  nv_hybrid_{snake}_schema_hash(): bigint;");
-    writeln!(out, "  nv_hybrid_{snake}_create(): number;");
-    writeln!(out, "  nv_hybrid_{snake}_destroy(handle: number): void;");
-    if view.is_some() {
-        writeln!(
-            out,
-            "  nv_hybrid_{snake}_set_props_bin(handle: number, ptr: number, len: number): number;"
-        );
-    }
-    for m in methods {
-        let msnake = to_snake_case(&m.name);
-        writeln!(
-            out,
-            "  nv_hybrid_{snake}_{msnake}_bin(handle: number, reqPtr: number, reqLen: number, outLenPtr: number): number;"
-        );
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    writeln!(
-        out,
-        "export class {pascal}HybridClient implements Hybrid{pascal}Spec {{"
-    );
-    writeln!(
-        out,
-        "  static readonly INTERFACE_ID = NV_HYBRID_{upper}_INTERFACE_ID;"
-    );
-    writeln!(
-        out,
-        "  static readonly SCHEMA_HASH = NV_HYBRID_{upper}_SCHEMA_HASH;"
-    );
-    writeln!(out, "  private readonly wasm: {pascal}WasmExports;");
-    writeln!(out, "  private handle: number;");
-    writeln!(out);
-    writeln!(out, "  constructor(wasm: {pascal}WasmExports) {{");
-    writeln!(out, "    this.wasm = wasm;");
-    writeln!(out, "    this.handle = _nv.wasmCreateHandle(");
-    writeln!(out, "      '{pascal}',");
-    writeln!(out, "      {pascal}HybridClient.SCHEMA_HASH,");
-    writeln!(out, "      wasm.nv_hybrid_{snake}_schema_hash(),");
-    writeln!(out, "      () => wasm.nv_hybrid_{snake}_create(),");
-    writeln!(out, "    );");
-    writeln!(out, "  }}");
-    writeln!(out);
-    writeln!(out, "  dispose(): void {{");
-    writeln!(out, "    const h = this.handle;");
-    writeln!(out, "    this.handle = 0;");
-    writeln!(out, "    if (h !== 0) {{");
-    writeln!(out, "      this.wasm.nv_hybrid_{snake}_destroy(h);");
-    writeln!(out, "    }}");
-    writeln!(out, "  }}");
-    writeln!(out);
-
-    if let Some(v) = view {
-        if v.props.is_empty() {
-            writeln!(out, "  setProps(_props: {pascal}Props): void {{");
-            writeln!(out, "    const _nv_w = new _nv.BinWriter();");
-            writeln!(out, "    const _nv_mark = _nv_w.beginMap(0);");
-            writeln!(out, "    _nv_w.end(_nv_mark);");
-        } else {
-            writeln!(out, "  setProps(props: {pascal}Props): void {{");
-            writeln!(out, "    let _nv_count = 0;");
-            for p in &v.props {
-                let pname = to_camel_case(&p.name);
-                writeln!(out, "    if (props.{pname} !== undefined) _nv_count += 1;");
-            }
-            writeln!(out, "    const _nv_w = new _nv.BinWriter();");
-            writeln!(out, "    const _nv_mark = _nv_w.beginMap(_nv_count);");
-            for p in &v.props {
-                let pname = to_camel_case(&p.name);
-                let key_lit = escape_ts_single_quoted(&p.name);
-                writeln!(out, "    if (props.{pname} !== undefined) {{");
-                writeln!(out, "      _nv_w.writeMapKey('{key_lit}');");
-                emit_ts_bin_write(
-                    out,
-                    "      ",
-                    "_nv_w",
-                    &format!("props.{pname}"),
-                    &p.ty,
-                );
-                writeln!(out, "    }}");
-            }
-            writeln!(out, "    _nv_w.end(_nv_mark);");
-        }
-        writeln!(out, "    _nv.wasmSetPropsBin(");
-        writeln!(out, "      this.wasm,");
-        writeln!(out, "      '{pascal}',");
-        writeln!(out, "      this.handle,");
-        writeln!(out, "      _nv_w.bytes,");
-        writeln!(
-            out,
-            "      (h, p, l) => this.wasm.nv_hybrid_{snake}_set_props_bin(h, p, l),"
-        );
-        writeln!(out, "    );");
-        writeln!(out, "  }}");
-        writeln!(out);
-    }
-
-    for m in methods {
-        let msnake = to_snake_case(&m.name);
-        writeln!(out, "  {} {{", ts_method_sig(m, imports));
-        writeln!(out, "    const _nv_w = new _nv.BinWriter();");
-        writeln!(out, "    const _nv_mark = _nv_w.beginArray({});", m.params.len());
-        for p in &m.params {
-            let pname = ts_param_ident(&p.name);
-            emit_ts_bin_write(out, "    ", "_nv_w", &pname, &p.ty);
-        }
-        writeln!(out, "    _nv_w.end(_nv_mark);");
-
-        let has_resp = !matches!(m.return_type, HybridType::Void);
-        if has_resp {
-            writeln!(out, "    const _nv_resp = _nv.wasmCallBin(");
-        } else {
-            writeln!(out, "    _nv.wasmCallBin(");
-        }
-        writeln!(out, "      this.wasm,");
-        writeln!(out, "      '{pascal}',");
-        writeln!(out, "      this.handle,");
-        writeln!(out, "      _nv_w.bytes,");
-        writeln!(
-            out,
-            "      (h, rp, rl, olp) => this.wasm.nv_hybrid_{snake}_{msnake}_bin(h, rp, rl, olp),"
-        );
-        writeln!(out, "    );");
-
-        match &m.return_type {
-            HybridType::Void => {}
-            HybridType::Result { ok, .. } => {
-                writeln!(out, "    const _nv_r = new _nv.BinReader(_nv_resp);");
-                writeln!(out, "    _nv.readResultOk(_nv_r);");
-                if matches!(ok.as_ref(), HybridType::Void) {
-                    writeln!(out, "    _nv_r.requireEnd();");
-                } else {
-                    writeln!(out, "    let _nv_out!: {};", ts_type(ok, imports));
-                    emit_ts_bin_read(out, imports, "    ", "_nv_r", "_nv_out", ok);
-                    writeln!(out, "    _nv_r.requireEnd();");
-                    writeln!(out, "    return _nv_out;");
-                }
-            }
-            other => {
-                writeln!(out, "    const _nv_r = new _nv.BinReader(_nv_resp);");
-                writeln!(out, "    let _nv_out!: {};", ts_type(other, imports));
-                emit_ts_bin_read(out, imports, "    ", "_nv_r", "_nv_out", other);
-                writeln!(out, "    _nv_r.requireEnd();");
-                writeln!(out, "    return _nv_out;");
-            }
-        }
-        writeln!(out, "  }}");
-        writeln!(out);
-    }
-
-    writeln!(out, "}}");
-    writeln!(out);
 }

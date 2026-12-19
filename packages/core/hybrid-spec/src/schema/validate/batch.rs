@@ -32,13 +32,6 @@ pub(super) fn validate_batchable_module(
     if !m.has_batchable() {
         return Ok(());
     }
-    // R5 — Direct-only
-    if m.binding != HybridBinding::Direct {
-        return Err(SpecError::validation(format!(
-            "module '{}': #[batchable] requires binding = \"direct\"",
-            m.name
-        )));
-    }
     // R10 — u16 opcode cap (1-based: 1..=65_535)
     if m.methods.len() > usize::from(u16::MAX) {
         return Err(SpecError::validation(format!(

@@ -216,56 +216,6 @@ pub(super) fn default_expr(ty: &HybridType) -> String {
     }
 }
 
-/// Crosses a vtable signature by value (scalars, enums, POD structs, serializable handles).
-/// A top-level fixed-size array does not (C passes arrays by pointer), so it crosses as
-/// `NvBinValue` like other aggregates.
-pub(super) fn is_by_value(ty: &HybridType, spec: &HybridFileSpec) -> bool {
-    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
-        return true;
-    }
-    ty.is_pod(spec) && !matches!(ty, HybridType::FixedArray { .. })
-}
-
-pub(super) fn c_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("NvHybridOpt{suffix}");
-    }
-    match ty {
-        _ if is_by_value(ty, spec) => raw_c_type(ty, spec),
-        HybridType::String => "nativeview_abi::NvStrSlice".to_owned(),
-        HybridType::Value => "nativeview_abi::NvValue".to_owned(),
-        _ => "nativeview_abi::NvBufferSlice".to_owned(),
-    }
-}
-
-/// Whether `ty` returns through an owned `NvHybridOwnedBytes` buffer.
-pub(super) fn returns_owned_bytes(ty: &HybridType, spec: &HybridFileSpec) -> bool {
-    ty.optional_pod_suffix(spec).is_none() && *ty != HybridType::Void && !is_by_value(ty, spec)
-}
-
-pub(super) fn c_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("NvHybridOpt{suffix}");
-    }
-    match ty {
-        HybridType::Void => "()".to_owned(),
-        _ if is_by_value(ty, spec) => raw_c_type(ty, spec),
-        _ => "NvHybridOwnedBytes".to_owned(),
-    }
-}
-
-/// Value a trampoline returns when it cannot call the implementation (null handle, bad argument).
-pub(super) fn c_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
-        return "0u64".to_owned();
-    }
-    if returns_owned_bytes(ty, spec) {
-        "NvHybridOwnedBytes::EMPTY".to_owned()
-    } else {
-        default_expr(ty)
-    }
-}
-
 pub(super) fn rust_prop_default_expr(ty: &HybridType, def: Option<&HybridDefaultValue>) -> String {
     let Some(def) = def else {
         return default_expr(ty);

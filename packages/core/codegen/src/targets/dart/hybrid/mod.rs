@@ -2,16 +2,12 @@
 //!
 //! Emits a binary `dart:ffi` binding file (`<stem>_hybrid.generated.dart`) backed by the static
 //! zero-dependency `package:nativeview_host` runtime (`packages/core/host-dart`):
-//! - Reuses `BinReader`, `BinWriter`, `DynamicValue`, `Key64`, `HybridStatus`, `HybridException`
-//!   (`package:nativeview_host/nativeview_host.dart`) and `HybridOwnedBytes`, `HybridArena`, `NvValueTree`,
-//!   `HybridPropsEncodable`, `HybridPropsBuilder`, `HybridPropsWriter`, plus core ABI structs and
-//!   vtable typedefs (`package:nativeview_host/ffi.dart`)
-//! - Emits POD `ffi.Struct`s, private POD `_NvHybridOpt*`, and `NvHybrid<Name>VTable`
-//! - Emits `abstract interface class Hybrid<Name>Spec` and `class <Name>HybridClient` verifying
-//!   `abiVersion` + `schemaHash`, caching vtable function closures at construction, and using
-//!   scoped `HybridArena.using` for leak-free FFI calls.
+//! - Reuses `BinReader`, `BinWriter`, `WireReader`, `WireWriter`, `DynamicValue`, `Key64`,
+//!   `HybridStatus`, `HybridException` (`package:nativeview_host/nativeview_host.dart`) and
+//!   `HybridArena` / Direct-FFI helpers (`package:nativeview_host/ffi.dart`)
+//! - Emits POD `ffi.Struct`s, private POD `_NvHybridOpt*`, Direct-FFI `<Name>Provider` /
+//!   `<Name>HostBridge`, unified `<Name>Client`, and pure view `<View>Props` / event classes.
 
-mod client_emitter;
 mod direct;
 mod pod_abi;
 mod type_helpers;
@@ -22,13 +18,11 @@ use std::collections::BTreeSet;
 use crate::schema::api::{GeneratedApi, GeneratedApiKind};
 use crate::targets::direct_model::DirectClientModel;
 use crate::writer::CodeWriter;
-use client_emitter::{DartClientTarget, emit_dart_client, emit_dart_direct_prop_write};
 use direct::client::emit_dart_unified_client;
 use direct::codec::{emit_dart_module_event_class, emit_dart_module_event_emitter};
 use direct::emitter::{emit_dart_direct_host_ffi_only, emit_dart_direct_module};
 use pod_abi::{
     dart_ffi_array_annotation, emit_dart_pod_ffi_struct, emit_dart_pod_option_structs,
-    pod_opt_struct_name, record_optional_pod,
 };
 use type_helpers::*;
 use types_emitter::{
@@ -41,9 +35,8 @@ use crate::naming::{
 };
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    DefaultLiteral, HybridBinding, HybridDefaultValue, HybridFileSpec, HybridImpl,
-    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType,
-    HybridViewSpec, NV_HYBRID_ABI_VERSION, PodOptionScope,
+    DefaultLiteral, HybridDefaultValue, HybridFileSpec, HybridImpl, HybridMethodSpec,
+    HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, PodOptionScope,
 };
 
 /// Emits `<stem>_hybrid.generated.dart` using `dart:ffi` and `package:nativeview_host`.
@@ -70,7 +63,7 @@ pub fn generate_hybrid_dart_with_api(
         && spec
             .modules
             .iter()
-            .all(|m| m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Host);
+            .all(|m| m.implementation == HybridImpl::Host);
 
     if split_web_types {
         let mut types_body = CodeWriter::with_capacity(8 * 1024);
@@ -240,7 +233,7 @@ pub fn generate_hybrid_dart_with_api(
     }
 
     for v in &spec.views {
-        emit_dart_view(&mut iface_body, v, spec, &mut used_opt_pods);
+        emit_dart_view(&mut iface_body, v, spec);
     }
     let iface_str = iface_body.into_string();
 
@@ -337,43 +330,13 @@ fn emit_dart_module(
     spec: &HybridFileSpec,
     used_opt_pods: &mut BTreeSet<String>,
 ) {
-    if m.binding == HybridBinding::Direct {
-        emit_dart_direct_module(out, api, m, spec, used_opt_pods);
-        return;
-    }
-    let pascal = to_pascal_case(&m.name);
-    emit_dart_vtable_struct(out, &pascal, &m.methods, false, spec, used_opt_pods);
-
-    writeln!(out, "abstract interface class Hybrid{pascal}Spec {{");
-    for method in &m.methods {
-        writeln!(out, "  {};", dart_method_sig(method));
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    emit_dart_client(
-        out,
-        &DartClientTarget {
-            pascal: &pascal,
-            interface_id: m.interface_id(),
-            schema_hash: m.schema_hash(spec),
-            methods: &m.methods,
-            view: None,
-        },
-        spec,
-        used_opt_pods,
-    );
+    emit_dart_direct_module(out, api, m, spec, used_opt_pods);
 }
 
-fn emit_dart_view(
-    out: &mut CodeWriter,
-    v: &HybridViewSpec,
-    spec: &HybridFileSpec,
-    used_opt_pods: &mut BTreeSet<String>,
-) {
+fn emit_dart_view(out: &mut CodeWriter, v: &HybridViewSpec, spec: &HybridFileSpec) {
     let pascal = to_pascal_case(&v.name);
 
-    writeln!(out, "class {pascal}Props implements HybridPropsEncodable {{");
+    writeln!(out, "class {pascal}Props {{");
     for p in &v.props {
         let pname = dart_ident(&p.name);
         writeln!(out, "  final {} {pname};", dart_type(&p.ty));
@@ -410,18 +373,6 @@ fn emit_dart_view(
     } else {
         writeln!(out, "      ;");
     }
-    writeln!(out);
-    writeln!(out, "  @override");
-    writeln!(out, "  int get directPropCount => {};", v.props.len());
-    writeln!(out);
-    writeln!(out, "  @override");
-    writeln!(out, "  void encodeDirect(HybridPropsBuilder _nvB) {{");
-    for (idx, p) in v.props.iter().enumerate() {
-        let pname = dart_ident(&p.name);
-        let key_lit = escape_dart_single_quoted_string(&p.name);
-        emit_dart_direct_prop_write(out, &key_lit, &pname, &p.ty, idx);
-    }
-    writeln!(out, "  }}");
     writeln!(out, "}}");
     writeln!(out);
 
@@ -443,116 +394,4 @@ fn emit_dart_view(
         writeln!(out, "}}");
         writeln!(out);
     }
-
-    emit_dart_vtable_struct(out, &pascal, &v.methods, true, spec, used_opt_pods);
-
-    writeln!(out, "abstract interface class Hybrid{pascal}Spec {{");
-    writeln!(out, "  void setProps({pascal}Props props);");
-    for method in &v.methods {
-        writeln!(out, "  {};", dart_method_sig(method));
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    emit_dart_client(
-        out,
-        &DartClientTarget {
-            pascal: &pascal,
-            interface_id: v.interface_id(),
-            schema_hash: v.schema_hash(spec),
-            methods: &v.methods,
-            view: Some(v),
-        },
-        spec,
-        used_opt_pods,
-    );
-}
-
-fn emit_dart_vtable_struct(
-    out: &mut CodeWriter,
-    pascal: &str,
-    methods: &[HybridMethodSpec],
-    is_view: bool,
-    spec: &HybridFileSpec,
-    used_opt_pods: &mut BTreeSet<String>,
-) {
-    for m in methods {
-        let mp = to_pascal_case(&m.name);
-        record_optional_pod(&m.return_type, spec, used_opt_pods);
-        let native_ret = dart_native_return_type(&m.return_type, spec);
-        let dart_ret = dart_ffi_call_return_type(&m.return_type, spec);
-        let mut native_params = vec!["ffi.Pointer<ffi.Void>".to_string()];
-        let mut dart_params = vec!["ffi.Pointer<ffi.Void>".to_string()];
-        for p in &m.params {
-            record_optional_pod(&p.ty, spec, used_opt_pods);
-            native_params.push(dart_native_param_type(&p.ty, spec));
-            dart_params.push(dart_ffi_call_param_type(&p.ty, spec));
-        }
-        if let HybridType::Result { ok, .. } = &m.return_type {
-            if !matches!(ok.as_ref(), HybridType::Void) {
-                record_optional_pod(ok, spec, used_opt_pods);
-                let ptr_ty = format!("ffi.Pointer<{}>", dart_native_value_type(ok, spec));
-                native_params.push(ptr_ty.clone());
-                dart_params.push(ptr_ty);
-            }
-            native_params.push("ffi.Pointer<HybridOwnedBytes>".to_string());
-            dart_params.push("ffi.Pointer<HybridOwnedBytes>".to_string());
-        }
-        writeln!(
-            out,
-            "typedef _{pascal}{mp}Native = {native_ret} Function({});",
-            native_params.join(", ")
-        );
-        writeln!(
-            out,
-            "typedef _{pascal}{mp}Dart = {dart_ret} Function({});",
-            dart_params.join(", ")
-        );
-    }
-    if !methods.is_empty() {
-        writeln!(out);
-    }
-
-    writeln!(
-        out,
-        "final class NvHybrid{pascal}VTable extends ffi.Struct {{"
-    );
-    writeln!(out, "  @ffi.Uint32()");
-    writeln!(out, "  external int abiVersion;");
-    writeln!(out, "  @ffi.Uint32()");
-    writeln!(out, "  external int interfaceId;");
-    writeln!(out, "  @ffi.Uint64()");
-    writeln!(out, "  external int schemaHash;");
-    writeln!(
-        out,
-        "  external ffi.Pointer<ffi.NativeFunction<HybridCreateNative>> create;"
-    );
-    writeln!(
-        out,
-        "  external ffi.Pointer<ffi.NativeFunction<HybridDestroyNative>> destroy;"
-    );
-    writeln!(
-        out,
-        "  external ffi.Pointer<ffi.NativeFunction<HybridAllocBytesNative>> allocBytes;"
-    );
-    writeln!(
-        out,
-        "  external ffi.Pointer<ffi.NativeFunction<HybridFreeBytesNative>> freeBytes;"
-    );
-    if is_view {
-        writeln!(
-            out,
-            "  external ffi.Pointer<ffi.NativeFunction<HybridSetPropsDirectNative>> setPropsDirect;"
-        );
-    }
-    for m in methods {
-        let mp = to_pascal_case(&m.name);
-        let mfield = dart_ident(&m.name);
-        writeln!(
-            out,
-            "  external ffi.Pointer<ffi.NativeFunction<_{pascal}{mp}Native>> {mfield};"
-        );
-    }
-    writeln!(out, "}}");
-    writeln!(out);
 }

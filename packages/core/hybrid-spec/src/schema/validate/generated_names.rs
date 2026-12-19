@@ -43,18 +43,16 @@ impl Registry {
 /// Checks every generated type name of every target against every other:
 /// - user aliases, enums, and structs: verbatim `Name` everywhere; enums and structs also the C
 ///   type `NvHybrid<Name>` (C, Swift, Dart FFI), and structs the Rust carrier `NvHybridRaw<Name>`;
-/// - modules / views: `Hybrid<P>Spec`, `<P>Client` (C++), `<P>HybridClient` (Swift, Kotlin, Dart,
-///   TS), `<P>Hybrid` (Rust trait), `<P>WasmExports` (TS), `NvHybrid<P>VTable`; views also
-///   `<P>Props` and `<P><Event>Event`;
+/// - modules: `<P>Client` (all 5 foreign targets), `<P>Provider` / `<P>Hybrid` (Rust trait);
+///   views: `<P>Props` and `<P><Event>Event`;
 /// - C options `NvHybridOpt<Suffix>` (one inner type per suffix), the file's `<Stem>HybridFile` (Swift) and
-///   `<Stem>HybridSchema` (Kotlin), and the runtime's `NvHybridStatus` / `NvHybridOwnedBytes`
+///   `<Stem>HybridSchema` (Kotlin), and the runtime's `NvHybridStatus` / `NvModStatus`
 ///   (everywhere) / `NvHybridValue` (Rust).
 pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(), SpecError> {
     let mut names = Registry(BTreeMap::new());
     let runtime = "the hybrid runtime";
     names.claim(EVERY_SCOPE, "NvHybridStatus", runtime)?;
     names.claim(EVERY_SCOPE, "NvModStatus", runtime)?;
-    names.claim(EVERY_SCOPE, "NvHybridOwnedBytes", runtime)?;
     names.claim(&[Scope::Rust], "NvHybridValue", runtime)?;
     let stem = spec.stem_pascal();
     names.claim(EVERY_SCOPE, &format!("{stem}HybridFile"), "the spec file")?;
@@ -85,6 +83,9 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
     for m in &spec.modules {
         let origin = format!("module '{}'", m.name);
         let pascal = to_pascal_case(&m.name);
+        for pattern in ["{}Client", "{}Hybrid"] {
+            names.claim(EVERY_SCOPE, &pattern.replace("{}", &pascal), &origin)?;
+        }
         if m.has_batchable() {
             names.claim(EVERY_SCOPE, &format!("{pascal}Batch"), &origin)?;
             names.claim(&[Scope::Rust], &format!("{pascal}BatchOpRef"), &origin)?;
@@ -99,21 +100,9 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
             )?;
         }
     }
-    let modules = spec.modules.iter().map(|m| ("module", &m.name, None));
-    for (kind, name, view) in modules.chain(spec.views.iter().map(|v| ("view", &v.name, Some(v)))) {
-        let origin = format!("{kind} '{name}'");
-        let pascal = to_pascal_case(name);
-        for pattern in [
-            "Hybrid{}Spec",
-            "{}Client",
-            "{}HybridClient",
-            "{}Hybrid",
-            "{}WasmExports",
-            "NvHybrid{}VTable",
-        ] {
-            names.claim(EVERY_SCOPE, &pattern.replace("{}", &pascal), &origin)?;
-        }
-        let Some(view) = view else { continue };
+    for view in &spec.views {
+        let origin = format!("view '{}'", view.name);
+        let pascal = to_pascal_case(&view.name);
         names.claim(EVERY_SCOPE, &format!("{pascal}Props"), &origin)?;
         for ev in &view.events {
             let event = format!("{pascal}{}Event", to_pascal_case(&ev.name));

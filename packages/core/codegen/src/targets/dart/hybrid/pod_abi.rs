@@ -76,18 +76,6 @@ pub(super) fn pod_opt_struct_name(suffix: &str, used: &mut BTreeSet<String>) -> 
     format!("_NvHybridOpt{suffix}")
 }
 
-/// Records the POD Option suffix of `ty`, if `ty` lowers to a library-private `_NvHybridOpt*`
-/// `ffi.Struct`.
-pub(super) fn record_optional_pod(
-    ty: &HybridType,
-    spec: &HybridFileSpec,
-    used: &mut BTreeSet<String>,
-) {
-    if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        used.insert(suffix.into_owned());
-    }
-}
-
 /// Emits library-private POD Option `ffi.Struct`s (`_NvHybridOpt*`) whose suffixes were actually
 /// emitted into `used`, so generated files stay free of `unused_element` warnings without scanning
 /// raw Dart text.
@@ -230,7 +218,7 @@ mod tests {
                     fn write_opt(&self, v: Option<i32>) -> Result<(), NvModStatus>;
                 }
 
-                #[nv_hybrid_view(name = "ProbeView", binding = "vtable")]
+                #[nv_hybrid_view(name = "ProbeView")]
                 pub trait ProbeViewSpec {
                     #[prop(default = "// _NvHybridOptU32 _NvHybridOptU32")]
                     fn hint(&self) -> String;

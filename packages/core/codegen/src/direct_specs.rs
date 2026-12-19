@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::build::parse_spec_crate_metadata;
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
-use crate::schema::hybrid::{HybridBinding, HybridImpl, HybridTarget};
+use crate::schema::hybrid::{HybridImpl, HybridTarget};
 
 /// Output path relative to the workspace root for the Android Direct-FFI JNI CMake manifest.
 pub const ANDROID_DIRECT_JNI_CMAKE_PATH: &str = "cxx/cmake/NvAndroidDirectJni.generated.cmake";
@@ -195,7 +195,7 @@ pub fn load_spec_crate(workspace_root: &Path, crate_dir: &Path) -> Result<SpecCr
     let android_host_jni = parsed
         .modules
         .iter()
-        .any(|m| m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Host)
+        .any(|m| m.implementation == HybridImpl::Host)
         && !parsed
             .modules
             .iter()

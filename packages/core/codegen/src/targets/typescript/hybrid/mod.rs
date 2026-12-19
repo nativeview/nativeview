@@ -6,8 +6,8 @@
 //! - Exact `INTERFACE_ID` and `SCHEMA_HASH` (`Key64`) constants
 //! - Bounds- and depth-checked `NvBinValue` struct encoders/decoders over `BinWriter`/`BinReader`
 //! - Lossless `DynamicValue` (`HybridType::Value`) marshaling preserving true `NvValue` tags
-//! - Direct WASM linear-memory client classes (`<Name>HybridClient`) calling WASM exports
-//!   without `JSON.parse` / `JSON.stringify`.
+//! - Direct WASM linear-memory / `NvTransport` unified `<Pascal>Client` classes without
+//!   `JSON.parse` / `JSON.stringify`.
 
 mod bin_emitter;
 mod client_emitter;
@@ -21,8 +21,8 @@ use crate::naming::{escape_ts_single_quoted, to_camel_case, to_pascal_case, to_s
 use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridBinding, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
+    HybridEnumSpec, HybridFileSpec, HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType,
+    HybridViewSpec, NV_HYBRID_ABI_VERSION,
 };
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;

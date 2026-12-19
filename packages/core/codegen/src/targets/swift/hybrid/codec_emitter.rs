@@ -107,35 +107,6 @@ pub(super) fn swift_default_value(
     }
 }
 
-pub(super) fn swift_c_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    match ty {
-        HybridType::Bool => "false".to_string(),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64
-        | HybridType::Enum(_) => "0".to_string(),
-        HybridType::F32 | HybridType::F64 => "0.0".to_string(),
-        HybridType::Struct(name) if ty.is_pod(spec) => format!("NvHybrid{name}()"),
-        _ => "NvHybridOwnedBytes(ptr: nil, len: 0, cap: 0)".to_string(),
-    }
-}
-
-pub(super) fn swift_c_return_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    if let (HybridType::Optional(inner), Some(suffix)) = (ty, ty.optional_pod_suffix(spec)) {
-        let zero = if matches!(inner.as_ref(), HybridType::Bool) {
-            "0".to_string()
-        } else {
-            swift_c_zero_value(inner, spec)
-        };
-        return format!("NvHybridOpt{suffix}(is_some: 0, value: {zero})");
-    }
-    swift_c_zero_value(ty, spec)
-}
-
 /// Writes `expr` as one `NvBinValue` into the `BinWriter` named `w`. `depth` suffixes the locals,
 /// so nested sequences and options never shadow each other or user field names.
 pub(super) fn emit_swift_bin_write(
@@ -293,78 +264,4 @@ pub(super) fn emit_swift_bin_read(
             }
         }
     }
-}
-
-/// `expr` as a C `NvValue` built in the `NvValueTree` named `tree`, for types with their own
-/// `NvValue` tag (`HybridType::Value` keeps its true tags); `None` for `Bytes`-encoded types.
-fn swift_direct_nv_value(tree: &str, expr: &str, ty: &HybridType) -> Option<String> {
-    Some(match ty {
-        HybridType::Bool => format!("{tree}.bool({expr})"),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::U32 => format!("{tree}.int(Int64({expr}))"),
-        HybridType::I64 => format!("{tree}.int({expr})"),
-        HybridType::U64 => format!("{tree}.int(Int64(bitPattern: {expr}))"),
-        HybridType::F32 | HybridType::F64 => format!("{tree}.float(Double({expr}))"),
-        HybridType::Enum(_) => format!("{tree}.int(Int64({expr}.rawValue))"),
-        HybridType::String => format!("{tree}.string({expr})"),
-        HybridType::Bytes => format!("{tree}.bytes({expr})"),
-        HybridType::Value => format!("try {tree}.value({expr})"),
-        _ => return None,
-    })
-}
-
-/// `let {dst} = <expr as a C NvValue in tree>`: scalars, strings, bytes, and dynamic values keep
-/// their own tags; `Struct` / `Vec` / `[T; N]` cross as one `NvBinValue` in `Bytes`; an absent option is
-/// `Null` itself (never an encoded null inside `Bytes`).
-pub(super) fn emit_swift_nv_value(
-    out: &mut CodeWriter,
-    indent: &str,
-    tree: &str,
-    dst: &str,
-    expr: &str,
-    ty: &HybridType,
-) {
-    if let Some(value) = swift_direct_nv_value(tree, expr, ty) {
-        writeln!(out, "{indent}let {dst} = {value}");
-        return;
-    }
-    let nested = format!("{indent}    ");
-    match ty {
-        HybridType::Optional(inner) => {
-            if let Some(value) = swift_direct_nv_value(tree, "_nvSome", inner) {
-                let t = if value.starts_with("try ") { "try " } else { "" };
-                writeln!(
-                    out,
-                    "{indent}let {dst} = {t}{expr}.map {{ _nvSome in {value} }} ?? {tree}.null()"
-                );
-                return;
-            }
-            if !matches!(
-                inner.as_ref(),
-                HybridType::Struct(_) | HybridType::Vec(_) | HybridType::FixedArray { .. }
-            ) {
-                writeln!(out, "{indent}let {dst} = {tree}.null()"); // no wire form, as below
-                return;
-            }
-            writeln!(out, "{indent}let {dst} = try {expr}.map {{ _nvSome in");
-            emit_swift_encoded(out, &nested, tree, "_nvSome", inner);
-            writeln!(out, "{indent}}} ?? {tree}.null()");
-        }
-        HybridType::Struct(_) | HybridType::Vec(_) | HybridType::FixedArray { .. } => {
-            writeln!(out, "{indent}let {dst} =");
-            emit_swift_encoded(out, &nested, tree, expr, ty);
-        }
-        // Types with no wire form (pointers, handles) cross as `null`, like their codec.
-        _ => writeln!(out, "{indent}let {dst} = {tree}.null()"),
-    }
-}
-
-/// `try tree.encoded { ... }`: `expr` as one `NvBinValue` in a `Bytes` value.
-fn emit_swift_encoded(out: &mut CodeWriter, indent: &str, tree: &str, expr: &str, ty: &HybridType) {
-    writeln!(out, "{indent}try {tree}.encoded {{ _nvW in");
-    emit_swift_bin_write(out, &format!("{indent}    "), "_nvW", expr, ty, 0);
-    writeln!(out, "{indent}}}");
 }

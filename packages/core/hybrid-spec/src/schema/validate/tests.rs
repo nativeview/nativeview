@@ -249,18 +249,13 @@ fn with_struct(name: &str) -> HybridFileSpec {
 
 #[test]
 fn rejects_type_names_spelling_another_generated_type() {
-    // `NvHybridStatus` (runtime), `NvHybridProbeVTable`, `NvHybridOptShape` (C option of
-    // `Shape`), `HybridProbeSpec` / `ProbeClient` / `ProbeHybridClient` / `ProbeHybrid` (bindings
-    // of module `Probe`), and `HybridSpec` file types of the default stem.
+    // `NvHybridStatus` (runtime), `NvHybridOptShape` (C option of `Shape`), and
+    // `ProbeClient` / `ProbeHybrid` (bindings of module `Probe`).
     for name in [
         "Status",
-        "ProbeVTable",
         "OptShape",
-        "HybridProbeSpec",
         "ProbeClient",
-        "ProbeHybridClient",
         "ProbeHybrid",
-        "ProbeWasmExports",
     ] {
         assert!(
             error_of(&with_struct(name)).contains("collides with the one of"),
@@ -296,16 +291,6 @@ fn rejects_generated_names_that_collide_with_each_other() {
     let mut s = with_struct("PanelProps");
     s.views = vec![view("Panel", vec![])];
     assert!(error_of(&s).contains("generated type name 'PanelProps'"));
-    // `NvHybridOptVTable` would be both module `Opt`'s vtable and the C option of struct `VTable`.
-    let mut s = with_struct("VTable");
-    s.modules[0].methods[0].params[0].ty =
-        HybridType::Optional(Box::new(HybridType::Struct("VTable".to_owned())));
-    s.modules.push(HybridModuleSpec {
-        name: "Opt".to_owned(),
-        trait_name: "OptSpec".to_owned(),
-        ..Default::default()
-    });
-    assert!(error_of(&s).contains("generated type name 'NvHybridOptVTable'"));
     // Two different option types on one `NvHybridOpt<Suffix>`: `Option<u32>` and `Option<U32>`
     // (struct `U32`), `Option<point_2d>` and `Option<Point2d>` (both pascal-case to `Point2d`).
     for (first, second, suffix) in [("U32", None, "U32"), ("point_2d", Some("Point2d"), "Point2d")] {

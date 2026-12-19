@@ -1,21 +1,16 @@
-//! Android C++20 JNI glue: `extern "C"` JNI entry points over the generated C++ client, with the
-//! static `nv::host_cxx` runtime (`nv/host/jni.hpp`) for buffers, strings, and exceptions.
+//! Android C++20 Direct-First JNI glue: `extern "C"` JNI entry points over the generated C++
+//! Direct-FFI clients/bridges, using the static `nv::host_cxx` runtime (`nv/host/jni.hpp`).
 //!
 //! Every entry point converts C++ exceptions (any kind) into a pending Java exception and returns
 //! a zero value. User parameters are spelled `arg<index>`, so they never collide with `env`,
 //! `handle`, or the generated locals, and a parameter `_x` never becomes the reserved `arg__x`.
 
-use crate::naming::escape_c_like_string;
-use crate::schema::hybrid::HybridPropSpec;
 use crate::targets::direct_model::{enum_repr, enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 
 use super::direct::jni_emitter::emit_jni_cpp_direct_module;
-use super::type_helpers::*;
 use super::*;
-use crate::targets::c_cpp::hybrid::{
-    cpp_owned_type, emit_cpp_bin_read, emit_cpp_bin_write, emit_cpp_wire_write,
-};
+use crate::targets::c_cpp::hybrid::emit_cpp_wire_write;
 
 pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     let mut out = CodeWriter::with_capacity(16 * 1024);
@@ -25,7 +20,7 @@ pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     );
     writeln!(
         out,
-        "// Binary direct JNI bindings over primitives & DirectByteBuffer -> NvHybrid*VTable / Direct FFI."
+        "// Binary direct JNI bindings over primitives & DirectByteBuffer -> Direct FFI."
     );
     writeln!(out, "#include <array>");
     writeln!(out, "#include <cstdint>");
@@ -51,14 +46,7 @@ pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     writeln!(out, "using namespace nv::host::jni;");
     writeln!(out);
     for m in &spec.modules {
-        if m.binding == HybridBinding::Direct {
-            emit_jni_cpp_direct_module(&mut out, m, spec);
-        } else {
-            emit_jni_cpp_target(&mut out, &m.name, &m.methods, None, spec);
-        }
-    }
-    for v in &spec.views {
-        emit_jni_cpp_target(&mut out, &v.name, &v.methods, Some(&v.props), spec);
+        emit_jni_cpp_direct_module(&mut out, m, spec);
     }
     out.into_string()
 }
@@ -77,277 +65,12 @@ pub(super) fn emit_jni_catch(out: &mut CodeWriter, zero: &str) {
     writeln!(out, "  }}");
 }
 
-/// The JNI entry points of one module (`view_props: None`) or view (its props).
-fn emit_jni_cpp_target(
-    out: &mut CodeWriter,
-    name: &str,
-    methods: &[HybridMethodSpec],
-    view_props: Option<&[HybridPropSpec]>,
-    spec: &HybridFileSpec,
-) {
-    let pascal = to_pascal_case(name);
-    let upper = to_snake_case(name).to_ascii_uppercase();
-    let cls_jni = format!("{JNI_PACKAGE_PREFIX}_{pascal}HybridClient");
-    let client = format!("{pascal}Client");
-
-    writeln!(out, "extern \"C\" {{");
-    writeln!(out);
-    writeln!(
-        out,
-        "JNIEXPORT jlong JNICALL {cls_jni}_nativeCreate(JNIEnv* env, jclass) {{"
-    );
-    writeln!(out, "  try {{");
-    writeln!(
-        out,
-        "    const auto* vt = static_cast<const NvHybrid{pascal}VTable*>(nv_get_interface(NV_HYBRID_{upper}_INTERFACE_ID));"
-    );
-    writeln!(out, "    return reinterpret_cast<jlong>(new {client}(vt));");
-    emit_jni_catch(out, " 0");
-    writeln!(out, "}}");
-    writeln!(out);
-
-    writeln!(
-        out,
-        "JNIEXPORT void JNICALL {cls_jni}_nativeDestroy(JNIEnv*, jclass, jlong handle) {{"
-    );
-    writeln!(out, "  delete reinterpret_cast<{client}*>(handle);");
-    writeln!(out, "}}");
-    writeln!(out);
-
-    let open = |out: &mut CodeWriter, zero: &str| {
-        writeln!(out, "  auto* client = reinterpret_cast<{client}*>(handle);");
-        writeln!(
-            out,
-            "  if (!client) {{ throw_java_exception(env, \"null hybrid handle\"); return{zero}; }}"
-        );
-        writeln!(out, "  try {{");
-    };
-
-    if let Some(props) = view_props {
-        writeln!(
-            out,
-            "JNIEXPORT void JNICALL {cls_jni}_nativeSetProps(JNIEnv* env, jclass, jlong handle, jobject props_buf) {{"
-        );
-        open(out, "");
-        emit_jni_set_props(out, &pascal, props);
-        emit_jni_catch(out, "");
-        writeln!(out, "}}");
-        writeln!(out);
-    }
-
-    for m in methods {
-        let jni_fn = format!("{cls_jni}_native{}", to_pascal_case(&m.name));
-        let cpp_mname = cpp_ident(&to_camel_case(&m.name));
-        let jni_ret = jni_cpp_return_type(&m.return_type);
-        write!(
-            out,
-            "JNIEXPORT {jni_ret} JNICALL {jni_fn}(JNIEnv* env, jclass, jlong handle"
-        );
-        for (idx, p) in m.params.iter().enumerate() {
-            write!(out, ", {} arg{idx}", jni_cpp_param_type(&p.ty));
-        }
-        writeln!(out, ") {{");
-        let zero = jni_cpp_zero_return(&m.return_type);
-        open(out, zero);
-        let call_args: Vec<String> = m
-            .params
-            .iter()
-            .enumerate()
-            .map(|(idx, p)| emit_jni_arg(out, idx, &format!("arg{idx}"), &p.ty))
-            .collect();
-        let effective_ret = match &m.return_type {
-            HybridType::Result { ok, .. } => ok.as_ref(),
-            other => other,
-        };
-        emit_jni_return(
-            out,
-            &format!("client->{cpp_mname}({})", call_args.join(", ")),
-            effective_ret,
-            spec,
-            false,
-        );
-        emit_jni_catch(out, zero);
-        writeln!(out, "}}");
-        writeln!(out);
-    }
-
-    writeln!(out, "}} // extern \"C\"");
-    writeln!(out);
-}
-
-/// Whether a prop's value crosses as its encoded `NvBinValue` bytes (Rust `decode_props_direct`
-/// parses `Struct` / `Vec` props from `NV_VAL_BYTES`), rather than as an `NvValue`.
-fn prop_crosses_encoded(ty: &HybridType) -> bool {
-    match ty {
-        HybridType::Optional(inner) => prop_crosses_encoded(inner),
-        HybridType::Struct(_) | HybridType::Vec(_) | HybridType::FixedArray { .. } => true,
-        _ => false,
-    }
-}
-
-/// `nativeSetProps`: the Kotlin-encoded props map, forwarded as `NvMapEntry`s that borrow the
-/// direct buffer (it outlives the call). Scalars, strings, and bytes are read in place; `Struct` /
-/// `Vec` props pass their encoded bytes as a zero-copy `NV_VAL_BYTES` slice; only containers of
-/// `Value` props (and of undeclared keys) materialize a lossless `NvValueTree`.
-fn emit_jni_set_props(out: &mut CodeWriter, pascal: &str, props: &[HybridPropSpec]) {
-    let count = props.len();
-    writeln!(out, "    BinReader r(direct_buffer_span(env, props_buf));");
-    writeln!(out, "    const auto map = r.begin_map();");
-    writeln!(
-        out,
-        "    if (map.count > {count}u) throw std::invalid_argument(\"more props than {pascal} declares\");"
-    );
-    writeln!(out, "    std::array<NvMapEntry, {count}u> entries{{}};");
-    writeln!(out, "    std::optional<NvValueTree> trees;");
-    writeln!(
-        out,
-        "    for (uint32_t i = 0; i < map.count && r.ok(); ++i) {{"
-    );
-    writeln!(out, "      const std::string_view key = r.read_map_key();");
-    writeln!(out, "      if (!r.ok()) break;");
-    writeln!(out, "      NvMapEntry& entry = entries[i];");
-    writeln!(
-        out,
-        "      entry.key = NvStrSlice{{reinterpret_cast<const uint8_t*>(key.data()), key.size()}};"
-    );
-    writeln!(out, "      switch (r.peek_tag()) {{");
-    writeln!(
-        out,
-        "        case nv::host::BinTag::Null: (void)r.read_null(); entry.value.tag = NV_VAL_NULL; break;"
-    );
-    writeln!(
-        out,
-        "        case nv::host::BinTag::Bool: entry.value.tag = NV_VAL_BOOL; entry.value.data.bool_val = r.read_bool() ? 1u : 0u; break;"
-    );
-    writeln!(
-        out,
-        "        case nv::host::BinTag::I64: entry.value.tag = NV_VAL_I64; entry.value.data.i64_val = r.read_i64(); break;"
-    );
-    writeln!(
-        out,
-        "        case nv::host::BinTag::F64: entry.value.tag = NV_VAL_F64; entry.value.data.f64_val = r.read_f64(); break;"
-    );
-    writeln!(out, "        case nv::host::BinTag::Str: {{");
-    writeln!(out, "          const std::string_view s = r.read_str();");
-    writeln!(out, "          entry.value.tag = NV_VAL_STR;");
-    writeln!(
-        out,
-        "          entry.value.data.str_val = NvStrSlice{{reinterpret_cast<const uint8_t*>(s.data()), s.size()}};"
-    );
-    writeln!(out, "          break;");
-    writeln!(out, "        }}");
-    writeln!(out, "        case nv::host::BinTag::Bytes: {{");
-    writeln!(out, "          const auto b = r.read_bytes();");
-    writeln!(out, "          entry.value.tag = NV_VAL_BYTES;");
-    writeln!(
-        out,
-        "          entry.value.data.bytes_val = NvBufferSlice{{b.data(), b.size()}};"
-    );
-    writeln!(out, "          break;");
-    writeln!(out, "        }}");
-    writeln!(out, "        case nv::host::BinTag::Array:");
-    writeln!(out, "        case nv::host::BinTag::Map: {{");
-    let encoded: Vec<String> = props
-        .iter()
-        .filter(|p| prop_crosses_encoded(&p.ty))
-        .map(|p| format!("key == \"{}\"", escape_c_like_string(&p.name)))
-        .collect();
-    if !encoded.is_empty() {
-        writeln!(out, "          if ({}) {{", encoded.join(" || "));
-        writeln!(out, "            const auto raw = r.read_raw_value();");
-        writeln!(out, "            entry.value.tag = NV_VAL_BYTES;");
-        writeln!(
-            out,
-            "            entry.value.data.bytes_val = NvBufferSlice{{raw.data(), raw.size()}};"
-        );
-        writeln!(out, "            break;");
-        writeln!(out, "          }}");
-    }
-    writeln!(out, "          if (!trees) trees.emplace();");
-    writeln!(out, "          entry.value = trees->read_value(r);");
-    writeln!(out, "          break;");
-    writeln!(out, "        }}");
-    writeln!(out, "      }}");
-    writeln!(out, "    }}");
-    writeln!(out, "    r.end(map);");
-    writeln!(out, "    require_done(r);");
-    writeln!(
-        out,
-        "    const int32_t st = client->vtable()->set_props_direct(client->handle(), entries.data(), map.count);"
-    );
-    writeln!(
-        out,
-        "    if (st != NV_HYBRID_OK) throw std::runtime_error(\"setProps failed on {pascal}\");"
-    );
-}
-
-/// Converts JNI argument `arg` (parameter `idx`) for the C++ client; returns the call argument.
-fn emit_jni_arg(out: &mut CodeWriter, idx: usize, arg: &str, ty: &HybridType) -> String {
-    let cast = |ty: &str| format!("static_cast<{ty}>({arg})");
-    match ty {
-        HybridType::Bool => format!("{arg} != JNI_FALSE"),
-        HybridType::U8 => cast("uint8_t"),
-        HybridType::U16 => cast("uint16_t"),
-        HybridType::Usize => cast("size_t"),
-        HybridType::I32 => cast("int32_t"),
-        HybridType::U32 => cast("uint32_t"),
-        HybridType::I64 => cast("int64_t"),
-        HybridType::U64 => cast("uint64_t"),
-        HybridType::F32 => cast("float"),
-        HybridType::F64 => cast("double"),
-        HybridType::Enum(e) => format!("static_cast<{e}>(static_cast<uint32_t>({arg}))"),
-        HybridType::String => {
-            writeln!(
-                out,
-                "    const std::string _str_{idx} = utf8_of(env, {arg});"
-            );
-            format!("_str_{idx}")
-        }
-        HybridType::Bytes => {
-            writeln!(
-                out,
-                "    const auto _span_{idx} = direct_buffer_span(env, {arg});"
-            );
-            format!("_span_{idx}")
-        }
-        HybridType::Value => {
-            writeln!(
-                out,
-                "    const auto _value_{idx} = DynamicValue::from_bytes(direct_buffer_span(env, {arg}));"
-            );
-            writeln!(
-                out,
-                "    if (!_value_{idx}) throw std::invalid_argument(\"malformed NvBinValue argument\");"
-            );
-            format!("*_value_{idx}")
-        }
-        other => {
-            writeln!(
-                out,
-                "    BinReader _r_{idx}(direct_buffer_span(env, {arg}));"
-            );
-            writeln!(out, "    {} _arg_{idx}{{}};", cpp_owned_type(other));
-            emit_cpp_bin_read(
-                out,
-                "    ",
-                &format!("_r_{idx}"),
-                &format!("_arg_{idx}"),
-                other,
-            );
-            writeln!(out, "    require_done(_r_{idx});");
-            format!("_arg_{idx}")
-        }
-    }
-}
-
-/// Returns `call`'s result (of type `ty`) to Java, encoding complex types with either `WireWriter`
-/// (`use_wire = true`, Direct-First FFI) or `BinWriter` (`use_wire = false`, legacy vtable).
+/// Returns `call`'s result (of type `ty`) to Java, encoding complex types with `WireWriter`.
 pub(super) fn emit_jni_return(
     out: &mut CodeWriter,
     call: &str,
     ty: &HybridType,
     spec: &HybridFileSpec,
-    use_wire: bool,
 ) {
     match ty {
         HybridType::Void => writeln!(out, "    {call};"),
@@ -378,22 +101,12 @@ pub(super) fn emit_jni_return(
             writeln!(out, "    const auto _res = {call};");
             writeln!(out, "    return to_jbyte_array(env, _res);");
         }
-        HybridType::Value if !use_wire => {
-            writeln!(out, "    const auto _res = {call};");
-            writeln!(out, "    return to_jbyte_array(env, _res.bytes());");
-        }
         other => {
             writeln!(out, "    const auto _res = {call};");
-            if use_wire {
-                writeln!(out, "    WireWriter _rw;");
-                emit_cpp_wire_write(out, "    ", "_rw", "_res", other, spec);
-                writeln!(out, "    if (!_rw.ok()) throw std::runtime_error(\"wire encode failed\");");
-                writeln!(out, "    return to_jbyte_array(env, _rw.bytes());");
-            } else {
-                writeln!(out, "    BinWriter _rw;");
-                emit_cpp_bin_write(out, "    ", "_rw", "_res", other);
-                writeln!(out, "    return to_jbyte_array(env, checked_bytes(_rw));");
-            }
+            writeln!(out, "    WireWriter _rw;");
+            emit_cpp_wire_write(out, "    ", "_rw", "_res", other, spec);
+            writeln!(out, "    if (!_rw.ok()) throw std::runtime_error(\"wire encode failed\");");
+            writeln!(out, "    return to_jbyte_array(env, _rw.bytes());");
         }
     }
 }

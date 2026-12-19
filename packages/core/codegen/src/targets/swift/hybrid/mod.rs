@@ -3,17 +3,14 @@
 //! Emits `<Stem>HybridSpec.generated.swift` against `<Stem>HybridAbi.generated.h` (imported by the
 //! consumer, e.g. as its bridging header) and the static runtime in `packages/core/host-swift`:
 //! - `NativeViewHost`: `HybridError`, `HybridStatus`, `HybridEnum`, `DynamicValue`, `BinReader` /
-//!   `BinWriter` (no codec is copied into generated code)
-//! - `NativeViewHostAbi`: `NvValueTree`, the C `NvValue` graphs `set_props_direct` and `NvValue`
-//!   parameters borrow (dynamic values keep their true tags, never wrapped as `Bytes`)
+//!   `BinWriter`, `WireReader` / `WireWriter` (no codec is copied into generated code)
+//! - `NativeViewHostAbi`: Direct-FFI C-interop helpers
 //!
-//! Zero `@objc`, zero `NSObject`: native Swift `enum` / `struct`, `protocol Hybrid<Name>Spec`, and
-//! `final class <Name>HybridClient` calling the C vtable directly with zero-copy pinned slices,
-//! releasing owned buffers through the peer's `free_bytes`.
+//! Zero `@objc`, zero `NSObject`: native Swift `enum` / `struct`, Direct-FFI `<Name>Provider`
+//! protocols, and unified `final class <Name>Client` over `NvTransport` / Direct C-ABI.
 
 mod codec_emitter;
 mod direct;
-mod methods_emitter;
 mod types_emitter;
 
 use crate::targets::direct_model::{enum_repr_swift_type, spec_has_direct_modules};
@@ -30,9 +27,8 @@ use crate::naming::{
 use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    DefaultLiteral, HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec,
-    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
-    NV_HYBRID_ABI_VERSION,
+    DefaultLiteral, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridModuleSpec,
+    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
 };
 
 /// `name` after `.`: Swift reserves `init`, `self`, `Self`, `Type`, and `Protocol` there, so C field

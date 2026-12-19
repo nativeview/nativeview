@@ -3,8 +3,7 @@
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::{
-    HybridBinding, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
-    HybridType,
+    HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridType,
 };
 use crate::model::batch::DirectBatchSpec;
 use crate::model::direct::{
@@ -26,7 +25,7 @@ pub(crate) fn emit_wire_module(out: &mut CodeWriter, spec: &HybridFileSpec) {
     let wire_mods: Vec<&HybridModuleSpec> = spec
         .modules
         .iter()
-        .filter(|m| m.binding == HybridBinding::Direct && m.emit_wire)
+        .filter(|m| m.emit_wire)
         .collect();
     if wire_mods.is_empty() {
         return;

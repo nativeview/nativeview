@@ -158,7 +158,7 @@ HybridFileSpec {
         HybridModuleSpec {
             name: "Camera",
             trait_name: "CameraSpec",
-            binding: Vtable,
+            binding: Direct,
             implementation: Rust,
             emit_wire: true,
             stateless: false,
@@ -209,7 +209,7 @@ HybridFileSpec {
                     ),
                     doc: None,
                     has_self: true,
-                    optional: true,
+                    optional: false,
                     is_async: false,
                     batchable: false,
                 },
@@ -267,16 +267,46 @@ HybridFileSpec {
             doc: Some(
                 "Camera.\nSecond line.",
             ),
-            c_name: Some(
-                "NvCameraApi",
-            ),
+        },
+        HybridModuleSpec {
+            name: "CameraHost",
+            trait_name: "CameraHostSpec",
+            binding: Direct,
+            implementation: Host,
+            emit_wire: true,
+            stateless: false,
+            surface_scoped: false,
+            web_config: None,
+            contract: None,
+            methods: [
+                HybridMethodSpec {
+                    name: "flash",
+                    params: [
+                        HybridParamSpec {
+                            name: "on",
+                            ty: Bool,
+                            doc: None,
+                        },
+                    ],
+                    return_type: Result {
+                        ok: Void,
+                        err: String,
+                    },
+                    doc: None,
+                    has_self: true,
+                    optional: true,
+                    is_async: false,
+                    batchable: false,
+                },
+            ],
+            events: [],
+            doc: None,
         },
     ],
     views: [
         HybridViewSpec {
             name: "Preview",
             trait_name: "PreviewSpec",
-            binding: Direct,
             props: [
                 HybridPropSpec {
                     name: "mode",

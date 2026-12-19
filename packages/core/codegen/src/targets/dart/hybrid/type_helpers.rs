@@ -7,7 +7,6 @@ use super::*;
 
 pub(super) fn spec_needs_dart_ffi(spec: &HybridFileSpec) -> bool {
     !spec.modules.is_empty()
-        || !spec.views.is_empty()
         || !spec.collect_pod_option_types(PodOptionScope::Interfaces).is_empty()
         || spec.structs.iter().any(|s| s.is_pod(spec))
         || spec_any_type(spec, type_needs_dart_ffi)
@@ -16,17 +15,18 @@ pub(super) fn spec_needs_dart_ffi(spec: &HybridFileSpec) -> bool {
 pub(super) fn spec_needs_dart_isolate(spec: &HybridFileSpec) -> bool {
     spec.modules
         .iter()
-        .any(|m| m.binding == HybridBinding::Direct && m.implementation == crate::schema::hybrid::HybridImpl::Host)
+        .any(|m| m.implementation == crate::schema::hybrid::HybridImpl::Host)
 }
 
 pub(super) fn spec_needs_nv_host_ffi(spec: &HybridFileSpec) -> bool {
-    !spec.modules.is_empty() || !spec.views.is_empty()
+    !spec.modules.is_empty()
 }
 
 pub(super) fn spec_needs_typed_data(spec: &HybridFileSpec) -> bool {
-    spec.modules.iter().any(|m| {
-        m.binding == HybridBinding::Direct && (!m.events.is_empty() || m.has_batchable())
-    }) || spec_any_type(spec, type_contains_bytes)
+    spec.modules
+        .iter()
+        .any(|m| !m.events.is_empty() || m.has_batchable())
+        || spec_any_type(spec, type_contains_bytes)
 }
 
 fn spec_any_type(spec: &HybridFileSpec, pred: fn(&HybridType) -> bool) -> bool {
@@ -75,20 +75,6 @@ fn type_needs_dart_ffi(ty: &HybridType) -> bool {
         HybridType::Result { ok, err } => type_needs_dart_ffi(ok) || type_needs_dart_ffi(err),
         _ => false,
     }
-}
-
-pub(super) fn dart_method_sig(m: &HybridMethodSpec) -> String {
-    let mname = dart_ident(&to_camel_case(&m.name));
-    let ret = match &m.return_type {
-        HybridType::Result { ok, .. } => dart_type(ok),
-        other => dart_type(other),
-    };
-    let params: Vec<String> = m
-        .params
-        .iter()
-        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
-        .collect();
-    format!("{ret} {mname}({})", params.join(", "))
 }
 
 pub(super) fn dart_direct_method_sig(m: &HybridMethodSpec) -> String {
@@ -247,15 +233,26 @@ pub(super) fn dart_native_value_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         HybridType::F32 => "ffi.Float".to_string(),
         HybridType::F64 => "ffi.Double".to_string(),
         HybridType::Struct(name) if ty.is_pod(spec) => format!("NvHybrid{name}"),
-        _ => "HybridOwnedBytes".to_string(),
+        _ => "NvBufferSlice".to_string(),
     }
 }
 
-pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
+pub(super) fn dart_ffi_call_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
+    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
+        return "int".to_string();
+    }
+    dart_scalar_type(ty, true)
+        .map(str::to_string)
+        .unwrap_or_else(|| match ty {
+            HybridType::String => "NvStrSlice".to_string(),
+            HybridType::Bytes => "NvBufferSlice".to_string(),
+            HybridType::Value => "NvValue".to_string(),
+            other => dart_native_value_type(other, spec),
+        })
+}
+
+pub(super) fn dart_read_ptr_expr(ptr: &str, ty: &HybridType) -> String {
     match ty {
-        HybridType::String => "NvStrSlice".to_string(),
-        HybridType::Bytes => "NvBufferSlice".to_string(),
-        HybridType::Value => "NvValue".to_string(),
         HybridType::Bool
         | HybridType::U8
         | HybridType::U16
@@ -267,38 +264,9 @@ pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         | HybridType::U64
         | HybridType::F32
         | HybridType::F64
-        | HybridType::Enum(_) => dart_native_value_type(ty, spec),
-        HybridType::Struct(_) if ty.is_pod(spec) => dart_native_value_type(ty, spec),
-        HybridType::Handle(name) if spec.is_serializable_handle(name) => "ffi.Uint64".to_string(),
-        _ if ty.optional_pod_suffix(spec).is_some() => dart_native_value_type(ty, spec),
-        _ => "NvBufferSlice".to_string(),
-    }
-}
-
-pub(super) fn dart_ffi_call_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
-        return "int".to_string();
-    }
-    dart_scalar_type(ty, true)
-        .map(str::to_string)
-        .unwrap_or_else(|| dart_native_param_type(ty, spec))
-}
-
-pub(super) fn dart_native_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    match ty {
-        HybridType::Result { .. } => "ffi.Int32".to_string(),
-        other => dart_native_value_type(other, spec),
-    }
-}
-
-pub(super) fn dart_ffi_call_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    match ty {
-        HybridType::Result { .. } => "int".to_string(),
-        HybridType::Void => "void".to_string(),
-        HybridType::Handle(name) if spec.is_serializable_handle(name) => "int".to_string(),
-        other => dart_scalar_type(other, true)
-            .map(str::to_string)
-            .unwrap_or_else(|| dart_native_value_type(other, spec)),
+        | HybridType::Enum(_)
+        | HybridType::Handle(_) => format!("{ptr}.value"),
+        _ => format!("{ptr}.ref"),
     }
 }
 

@@ -55,14 +55,8 @@ pub(super) fn emit_cpp20_spec(
     writeln!(out, "namespace nv::hybrid {{");
     writeln!(out);
 
-    let has_legacy = spec
-        .modules
-        .iter()
-        .any(|m| m.binding != HybridBinding::Direct)
-        || !spec.views.is_empty()
-        || !spec.c_functions.is_empty();
     let has_direct = spec_has_direct_modules(spec);
-    emit_cpp_bin_codec(&mut out, has_direct, has_legacy);
+    emit_cpp_bin_codec(&mut out, has_direct);
 
     for alias in spec.serializable_handles() {
         emit_cpp_handle(&mut out, api, alias);
@@ -119,7 +113,7 @@ pub(super) fn emit_cpp20_spec(
     }
 
     for v in &spec.views {
-        emit_cpp_view(&mut out, v, spec);
+        emit_cpp_view(&mut out, v);
     }
 
     writeln!(out, "}} // namespace nv::hybrid");
@@ -187,7 +181,7 @@ fn emit_order_structs_and_tagged_enums(spec: &HybridFileSpec) -> Vec<CppRecordOr
     out
 }
 
-pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool, has_legacy: bool) {
+pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool) {
     // The `NvBinValue` codec and `DynamicValue` are the static `nv::host_cxx` runtime
     // (`packages/core/host-cxx`); only the bridge to this file's C slices is generated.
     writeln!(out, "#ifndef NV_HYBRID_CPP_COMMON_DEFINED");
@@ -254,34 +248,5 @@ pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool, has_leg
         writeln!(out, "using nv::host::WireReader;");
         writeln!(out, "using nv::host::WireWriter;");
         writeln!(out, "#endif // NV_HYBRID_CPP_DIRECT_COMMON_DEFINED");
-    }
-    if has_legacy {
-        writeln!(out, "#ifndef NV_HYBRID_CPP_VTABLE_COMMON_DEFINED");
-        writeln!(out, "#define NV_HYBRID_CPP_VTABLE_COMMON_DEFINED 1");
-        writeln!(
-            out,
-            "/// A peer-allocated `NvHybridOwnedBytes`, freed however the owning scope ends."
-        );
-        writeln!(out, "class OwnedBytes {{");
-        writeln!(out, " public:");
-        writeln!(
-            out,
-            "  OwnedBytes(NvHybridOwnedBytes raw, void (*free_bytes)(NvHybridOwnedBytes)) noexcept : raw_(raw), free_(free_bytes) {{}}"
-        );
-        writeln!(out, "  OwnedBytes(const OwnedBytes&) = delete;");
-        writeln!(out, "  OwnedBytes& operator=(const OwnedBytes&) = delete;");
-        writeln!(
-            out,
-            "  ~OwnedBytes() {{ if (raw_.ptr && free_) free_(raw_); }}"
-        );
-        writeln!(
-            out,
-            "  std::span<const uint8_t> span() const noexcept {{ return raw_.ptr ? std::span<const uint8_t>(raw_.ptr, raw_.len) : std::span<const uint8_t>(); }}"
-        );
-        writeln!(out, " private:");
-        writeln!(out, "  NvHybridOwnedBytes raw_;");
-        writeln!(out, "  void (*free_)(NvHybridOwnedBytes);");
-        writeln!(out, "}};");
-        writeln!(out, "#endif // NV_HYBRID_CPP_VTABLE_COMMON_DEFINED");
     }
 }

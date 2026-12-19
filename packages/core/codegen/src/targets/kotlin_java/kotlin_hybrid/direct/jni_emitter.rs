@@ -107,10 +107,10 @@ fn emit_jni_direct_rust_client(
                 } else {
                     writeln!(out, "    if (_ast != NV_MOD_OK) throw nv::host::DirectError(NV_MOD_CODEC, \"unexpected direct async status\");");
                 }
-                emit_jni_return(out, "_aval", eff_ret, spec, true);
+                emit_jni_return(out, "_aval", eff_ret, spec);
             }
         } else {
-            emit_jni_return(out, &format!("client->{cpp_mname}({})", call_args.join(", ")), eff_ret, spec, true);
+            emit_jni_return(out, &format!("client->{cpp_mname}({})", call_args.join(", ")), eff_ret, spec);
         }
         emit_jni_catch(out, zero);
         writeln!(out, "}}");

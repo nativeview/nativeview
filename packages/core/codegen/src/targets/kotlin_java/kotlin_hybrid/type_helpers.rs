@@ -1,3 +1,4 @@
+use crate::naming::to_camel_case;
 use crate::writer::CodeWriter;
 
 use super::*;

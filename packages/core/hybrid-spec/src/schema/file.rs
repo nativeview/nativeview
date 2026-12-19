@@ -425,7 +425,7 @@ impl HybridViewSpec {
         let mut h = Xxh64Hasher::new(0);
         hash_str(&mut h, "nv.hybrid.view.v2");
         hash_str(&mut h, &self.name);
-        hash_str(&mut h, self.binding.as_str());
+        hash_str(&mut h, HybridBinding::Direct.as_str());
         if let Some(sym) = &self.symbol {
             hash_str(&mut h, "symbol");
             hash_str(&mut h, sym);

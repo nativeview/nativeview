@@ -1,19 +1,17 @@
-//! Swift hybrid enums, structs (C ABI + `NvBinValue` codecs), module / view protocols, and the
-//! vtable clients over the static `NativeViewHost` / `NativeViewHostAbi` runtime.
+//! Swift hybrid enums, structs (C ABI + wire + `NvBinValue` codecs), Direct-FFI modules, and
+//! view props/events over the static `NativeViewHost` / `NativeViewHostAbi` runtime.
 
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_triple_slash_doc};
 use crate::schema::hybrid::{HybridAliasSpec, HybridTaggedEnumSpec, HybridTaggedVariantFields};
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::{
-    emit_swift_bin_read, emit_swift_bin_write, emit_swift_nv_value, swift_default_value,
-    swift_type,
+    emit_swift_bin_read, emit_swift_bin_write, swift_default_value, swift_type,
 };
 use super::direct::codec::{
     emit_swift_struct_wire_methods, emit_swift_wire_read, emit_swift_wire_write,
 };
 use super::direct::emitter::emit_swift_direct_module;
-use super::methods_emitter::{emit_swift_client_method, swift_method_sig};
 use super::*;
 
 pub(super) fn swift_type_has_default(ty: &HybridType, spec: &HybridFileSpec) -> bool {
@@ -443,19 +441,7 @@ pub(super) fn emit_swift_module(
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
-    if m.binding == HybridBinding::Direct {
-        emit_swift_direct_module(out, api, m, spec);
-        return;
-    }
-    let pascal = to_pascal_case(&m.name);
-    writeln!(out, "public protocol Hybrid{pascal}Spec: AnyObject {{");
-    for method in &m.methods {
-        writeln!(out, "    {}", swift_method_sig(method));
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    emit_swift_client(out, &pascal, m.interface_id(), m.schema_hash(spec), &m.methods, None, spec);
+    emit_swift_direct_module(out, api, m, spec);
 }
 
 pub(super) fn emit_swift_view(out: &mut CodeWriter, v: &HybridViewSpec, spec: &HybridFileSpec) {
@@ -511,128 +497,4 @@ pub(super) fn emit_swift_view(out: &mut CodeWriter, v: &HybridViewSpec, spec: &H
         writeln!(out, "}}");
         writeln!(out);
     }
-
-    writeln!(out, "public protocol Hybrid{pascal}Spec: AnyObject {{");
-    writeln!(out, "    func setProps(_ props: {pascal}Props) throws");
-    for method in &v.methods {
-        writeln!(out, "    {}", swift_method_sig(method));
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-
-    emit_swift_client(out, &pascal, v.interface_id(), v.schema_hash(spec), &v.methods, Some(v), spec);
-}
-
-pub(super) fn emit_swift_client(
-    out: &mut CodeWriter,
-    pascal: &str,
-    interface_id: crate::schema::hybrid::InterfaceId,
-    schema_hash: u64,
-    methods: &[HybridMethodSpec],
-    view: Option<&HybridViewSpec>,
-    spec: &HybridFileSpec,
-) {
-    let vtable = format!("NvHybrid{pascal}VTable");
-    writeln!(out, "public final class {pascal}HybridClient: Hybrid{pascal}Spec {{");
-    writeln!(out, "    public static let interfaceId: UInt32 = 0x{interface_id:08X}");
-    writeln!(out, "    public static let schemaHash: UInt64 = 0x{schema_hash:016X}");
-    writeln!(out);
-    writeln!(out, "    private let vtable: UnsafePointer<{vtable}>");
-    writeln!(out, "    private let handle: NvAppHandle");
-    writeln!(out);
-    writeln!(
-        out,
-        "    public static func resolve(getInterface: HybridInterfaceResolver?) throws -> {pascal}HybridClient {{"
-    );
-    writeln!(out, "        guard let getInterface else {{ throw HybridError.nullInterfaceResolver }}");
-    writeln!(
-        out,
-        "        guard let raw = getInterface(interfaceId) else {{ throw HybridError.interfaceNotFound(interfaceId) }}"
-    );
-    writeln!(
-        out,
-        "        return try {pascal}HybridClient(vtable: raw.assumingMemoryBound(to: {vtable}.self))"
-    );
-    writeln!(out, "    }}");
-    writeln!(out);
-    writeln!(out, "    public init(vtable: UnsafePointer<{vtable}>) throws {{");
-    writeln!(
-        out,
-        "        try HybridError.checkAbiVersion(expected: {}HybridFile.abiVersion, actual: vtable.pointee.abi_version)",
-        spec.stem_pascal()
-    );
-    writeln!(
-        out,
-        "        try HybridError.checkSchema(expected: Key64(Self.schemaHash), actual: Key64(vtable.pointee.schema_hash))"
-    );
-    writeln!(
-        out,
-        "        guard let create = vtable.pointee.create else {{ throw HybridError.nullFunction(\"create\") }}"
-    );
-    writeln!(out, "        guard let handle = create() else {{ throw HybridError.nullHandle }}");
-    writeln!(out, "        self.vtable = vtable");
-    writeln!(out, "        self.handle = handle");
-    writeln!(out, "    }}");
-    writeln!(out);
-    writeln!(out, "    deinit {{");
-    writeln!(out, "        self.vtable.pointee.destroy?(self.handle)");
-    writeln!(out, "    }}");
-    writeln!(out);
-
-    if let Some(v) = view {
-        emit_swift_set_props(out, pascal, v);
-    }
-    for method in methods {
-        emit_swift_client_method(out, method, spec);
-    }
-
-    // Owned buffers the peer returns: copied out, then released through its own allocator.
-    writeln!(out, "    private func takeBytes(_ raw: NvHybridOwnedBytes) -> [UInt8] {{");
-    writeln!(out, "        defer {{ self.vtable.pointee.free_bytes?(raw) }}");
-    writeln!(out, "        guard let ptr = raw.ptr, raw.len > 0 else {{ return [] }}");
-    writeln!(out, "        return Array(UnsafeBufferPointer(start: ptr, count: Int(raw.len)))");
-    writeln!(out, "    }}");
-    writeln!(out);
-    writeln!(out, "    private func takeString(_ raw: NvHybridOwnedBytes) -> String {{");
-    writeln!(out, "        String(decoding: self.takeBytes(raw), as: UTF8.self)");
-    writeln!(out, "    }}");
-    writeln!(out, "}}");
-    writeln!(out);
-}
-
-/// `setProps`: every prop becomes one `NvMapEntry` whose `NvValue` lives in an `NvValueTree`
-/// kept alive across `set_props_direct` (keys are borrowed `StaticString`s).
-fn emit_swift_set_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
-    writeln!(out, "    public func setProps(_ props: {pascal}Props) throws {{");
-    writeln!(
-        out,
-        "        guard let _nvFn = self.vtable.pointee.set_props_direct else {{ throw HybridError.nullFunction(\"set_props_direct\") }}"
-    );
-    writeln!(out, "        let _nvTree = NvValueTree()");
-    for (idx, p) in v.props.iter().enumerate() {
-        let pname = swift_ident(&p.name);
-        emit_swift_nv_value(
-            out,
-            "        ",
-            "_nvTree",
-            &format!("_nvProp{idx}"),
-            &format!("props.{pname}"),
-            &p.ty,
-        );
-    }
-    writeln!(out, "        let _nvEntries: [NvMapEntry] = [");
-    for (idx, p) in v.props.iter().enumerate() {
-        let key_lit = escape_c_like_string(&p.name);
-        writeln!(out, "            _nvTree.entry(\"{key_lit}\", _nvProp{idx}),");
-    }
-    writeln!(out, "        ]");
-    writeln!(out, "        let _nvStatus = withExtendedLifetime(_nvTree) {{");
-    writeln!(
-        out,
-        "            _nvEntries.withUnsafeBufferPointer {{ _nvFn(self.handle, $0.baseAddress, UInt32($0.count)) }}"
-    );
-    writeln!(out, "        }}");
-    writeln!(out, "        try HybridStatus.check(_nvStatus)");
-    writeln!(out, "    }}");
-    writeln!(out);
 }

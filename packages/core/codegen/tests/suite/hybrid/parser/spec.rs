@@ -52,15 +52,20 @@ pub extern "C" fn nv_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packet
 
 /// Camera.
 /// Second line.
-#[nv_hybrid_module(name = "Camera", binding = "vtable", c_name = "NvCameraApi")]
+#[nv_hybrid_module(name = "Camera", binding = "direct", impl = "rust")]
 pub trait CameraSpec {
     /// Opens.
     fn open(&mut self, handle: CameraHandle) -> Result<Packet, String>;
-    #[optional]
     fn torch(&self, on: bool) -> Option<Vec<Mode>>;
     fn data(&self, buf: &[u8], tags: &[String]) -> Vec<u8>;
     fn dynamic(&self, v: NvValue) -> NvValue;
     fn nothing(&self) -> ();
+}
+
+#[nv_hybrid_module(name = "CameraHost", binding = "direct", impl = "host")]
+pub trait CameraHostSpec {
+    #[optional]
+    fn flash(&self, on: bool) -> Result<(), String>;
 }
 
 #[nv_hybrid_view]
@@ -155,22 +160,20 @@ fn parses_every_declaration_form() {
 
     let camera = &spec.modules[0];
     assert_eq!(
-        (
-            camera.name.as_str(),
-            camera.interface_id(),
-            camera.c_name.as_deref()
-        ),
+        (camera.name.as_str(), camera.interface_id()),
         (
             "Camera",
             nativeview_codegen::compute_hybrid_interface_id("module", "Camera"),
-            Some("NvCameraApi")
         )
     );
     assert_eq!(camera.doc.as_deref(), Some("Camera.\nSecond line."));
     let [open_m, torch, data, dynamic, nothing] = camera.methods.as_slice() else {
         panic!("five methods")
     };
-    assert!(open_m.has_self && !open_m.optional && torch.optional);
+    assert!(open_m.has_self && !open_m.optional && !torch.optional);
+    let camera_host = &spec.modules[1];
+    assert_eq!(camera_host.name.as_str(), "CameraHost");
+    assert!(camera_host.methods[0].optional);
     assert_eq!(
         torch.return_type,
         HybridType::Optional(Box::new(HybridType::Vec(Box::new(HybridType::Enum(
@@ -703,11 +706,11 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
     .expect_err("error enum with 0 discriminant must fail");
     assert!(err.to_string().contains("all negative discriminants"), "{err}");
 
-    // Vtable rejects async fn, impl = "host", and module events.
+    // Legacy `binding = "vtable"` and `c_name` are rejected, along with invalid attribute combinations.
     for bad in [
-        r#"#[nv_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { async fn f(&self); }"#,
+        r#"#[nv_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { fn f(&self); }"#,
         r#"#[nv_hybrid_module(name = "A", binding = "vtable", impl = "host")] pub trait ASpec { fn f(&self) -> Result<(), String>; }"#,
-        r#"#[nv_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { #[event] fn on_x(&self); }"#,
+        r#"#[nv_hybrid_view(name = "V", binding = "vtable")] pub trait VSpec { #[prop] fn x(&self) -> i32; }"#,
         r#"#[nv_hybrid_module(name = "A", binding = "direct", c_name = "Foo")] pub trait ASpec { fn f(&self); }"#,
         r#"#[nv_hybrid_module(name = "A", binding = "direct", impl = "rust")] pub trait ASpec { #[optional] fn f(&self); }"#,
         r#"#[nv_hybrid_union(default = false)] pub union BadUnion { a: u32, b: f32 }"#,

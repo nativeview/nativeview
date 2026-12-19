@@ -51,9 +51,8 @@ pub(super) mod keys {
         "surface_scoped",
         "web_config",
         "contract",
-        "c_name",
     ];
-    pub const VIEW: &[&str] = &["name", "binding", "symbol"];
+    pub const VIEW: &[&str] = &["name", "symbol"];
     pub const PROP: &[&str] = &["default"];
     pub const NONE: &[&str] = &[];
 }

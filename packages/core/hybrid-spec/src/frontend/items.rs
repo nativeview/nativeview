@@ -224,15 +224,18 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
     let name = args
         .string("name")?
         .unwrap_or_else(|| strip_spec_suffix(&trait_name));
-    let binding = match args.string("binding")?.as_deref() {
-        None | Some("direct") => HybridBinding::Direct,
-        Some("vtable") => HybridBinding::Vtable,
-        Some(other) => {
-            return Err(error_at(
-                attrs::span(marker),
-                format!("unknown binding `{other}` (expected \"direct\" or \"vtable\")"),
-            ));
+    let binding = if module.is_some() {
+        match args.string("binding")?.as_deref() {
+            None | Some("direct") => HybridBinding::Direct,
+            Some(other) => {
+                return Err(error_at(
+                    attrs::span(marker),
+                    format!("unknown binding `{other}` (only \"direct\" is supported)"),
+                ));
+            }
         }
+    } else {
+        HybridBinding::Direct
     };
     let doc = attrs::docs(&t.attrs);
     // This trait kind's member attributes, and the other kind's with the message naming the mix-up.
@@ -411,22 +414,18 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
             let stateless = match explicit_stateless {
                 Some(v) => v,
                 None => {
-                    binding == HybridBinding::Direct
-                        && implementation == HybridImpl::Rust
+                    implementation == HybridImpl::Rust
                         && !methods.is_empty()
                         && methods.iter().all(|m| !m.has_self)
                 }
             };
             let surface_scoped = args.bool("surface_scoped")?.unwrap_or(false);
-            if surface_scoped
-                && (binding != HybridBinding::Direct || implementation != HybridImpl::Host)
-            {
+            if surface_scoped && implementation != HybridImpl::Host {
                 return Err(error_at(
                     attrs::span(marker),
                     "`surface_scoped = true` is only valid on `binding = \"direct\", impl = \"host\"` modules",
                 ));
             }
-            let c_name = args.string("c_name")?;
             let web_config = args.string("web_config")?;
             if web_config.is_some() && implementation != HybridImpl::Host {
                 return Err(error_at(
@@ -454,7 +453,6 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
                 methods,
                 events,
                 doc,
-                c_name,
             })
         }
         None => {
@@ -462,7 +460,6 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
             TraitSpec::View(HybridViewSpec {
                 name,
                 trait_name,
-                binding,
                 props,
                 events,
                 methods,

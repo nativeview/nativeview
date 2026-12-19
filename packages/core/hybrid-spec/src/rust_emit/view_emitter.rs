@@ -1,59 +1,31 @@
-//! Modules and views: their `<Name>Hybrid` traits, view props, and view events.
+//! Direct modules and native views (typed `<View>Props` and `<View><Event>Event` emitters).
 
 use crate::naming::{
     escape_c_like_string, rust_ident, sanitize_single_line_comment, to_pascal_case, to_snake_case,
 };
-use crate::schema::{
-    HybridBinding, HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType,
-    HybridViewSpec, InterfaceId,
-};
+use crate::schema::{HybridEventSpec, HybridFileSpec, HybridModuleSpec, HybridViewSpec};
 use crate::writer::CodeWriter;
 
 use super::direct::emitter::emit_direct_rust_module;
 use super::emit_doc_comments;
-use super::type_map::{
-    DEFAULT, RESULT, rust_owned_type, rust_param_type, rust_prop_default_expr,
-};
+use super::type_map::{DEFAULT, RESULT, rust_owned_type, rust_prop_default_expr};
 use super::types_emitter::{RecordField, emit_record_with_default, emit_struct_codec};
-use super::vtable_emitter::{VtableOwner, emit_rust_vtable};
 
 pub(super) fn emit_rust_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
-    if m.binding == HybridBinding::Direct {
-        emit_direct_rust_module(out, m, spec);
-        return;
-    }
-    let owner = VtableOwner::new(&m.name, false);
-    emit_section_header(out, "Module", &owner, m.interface_id(), m.schema_hash(spec));
-    emit_doc_comments(out, "", m.doc.as_deref());
-    emit_trait(out, &owner, &m.methods);
-    emit_rust_vtable(out, &owner, &m.methods, spec);
+    emit_direct_rust_module(out, m, spec);
 }
 
 pub(super) fn emit_rust_view(out: &mut CodeWriter, v: &HybridViewSpec, spec: &HybridFileSpec) {
-    let owner = VtableOwner::new(&v.name, true);
-    emit_section_header(out, "View", &owner, v.interface_id(), v.schema_hash(spec));
-    emit_props(out, &owner.pascal, v);
-    for ev in &v.events {
-        emit_event(out, &owner, ev, spec);
-    }
-    emit_doc_comments(out, "", v.doc.as_deref());
-    emit_trait(out, &owner, &v.methods);
-    emit_rust_vtable(out, &owner, &v.methods, spec);
-}
-
-fn emit_section_header(
-    out: &mut CodeWriter,
-    kind: &str,
-    owner: &VtableOwner,
-    iface_id: InterfaceId,
-    schema_hash: u64,
-) {
-    let (pascal, upper) = (&owner.pascal, &owner.upper);
+    let pascal = to_pascal_case(&v.name);
+    let snake = to_snake_case(&v.name);
+    let upper = snake.to_ascii_uppercase();
+    let iface_id = v.interface_id();
+    let schema_hash = v.schema_hash(spec);
     writeln!(
         out,
         "// ==========================================================================="
     );
-    writeln!(out, "// Hybrid {kind}: {pascal}");
+    writeln!(out, "// Hybrid View: {pascal}");
     writeln!(
         out,
         "// ==========================================================================="
@@ -68,27 +40,10 @@ fn emit_section_header(
         "pub const NV_HYBRID_{upper}_SCHEMA_HASH: u64 = 0x{schema_hash:016X};"
     );
     writeln!(out);
-}
-
-fn emit_trait(out: &mut CodeWriter, owner: &VtableOwner, methods: &[HybridMethodSpec]) {
-    let pascal = &owner.pascal;
-    writeln!(out, "pub trait {pascal}Hybrid {{");
-    if owner.is_view {
-        writeln!(out, "    fn apply_props(&mut self, props: {pascal}Props);");
+    emit_props(out, &pascal, v);
+    for ev in &v.events {
+        emit_event(out, &pascal, &snake, ev, spec);
     }
-    for method in methods {
-        emit_doc_comments(out, "    ", method.doc.as_deref());
-        write!(out, "    fn {}(&mut self", rust_ident(&method.name));
-        for p in &method.params {
-            write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
-        }
-        match &method.return_type {
-            HybridType::Void => writeln!(out, ");"),
-            ret => writeln!(out, ") -> {};", rust_owned_type(ret)),
-        }
-    }
-    writeln!(out, "}}");
-    writeln!(out);
 }
 
 fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
@@ -204,11 +159,11 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
 /// byte-arena payload is the encoded map.
 fn emit_event(
     out: &mut CodeWriter,
-    owner: &VtableOwner,
+    pascal: &str,
+    snake: &str,
     ev: &HybridEventSpec,
     spec: &HybridFileSpec,
 ) {
-    let pascal = &owner.pascal;
     let ev_struct = format!("{pascal}{}Event", to_pascal_case(&ev.name));
     emit_doc_comments(out, "", ev.doc.as_deref());
     let fields: Vec<_> = ev
@@ -262,8 +217,7 @@ fn emit_event(
     );
     write!(
         out,
-        "pub fn emit_{}_{}(_nv_surface: nativeview_abi::SurfaceId, _nv_node: nativeview_abi::NodeId, _nv_timestamp: nativeview_abi::TimestampUs",
-        owner.snake,
+        "pub fn emit_{snake}_{}(_nv_surface: nativeview_abi::SurfaceId, _nv_node: nativeview_abi::NodeId, _nv_timestamp: nativeview_abi::TimestampUs",
         to_snake_case(&ev.name)
     );
     for p in &ev.params {

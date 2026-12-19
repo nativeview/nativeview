@@ -1,13 +1,13 @@
 //! C11 & C++20 target emitter for NV Hybrid FFI codegen.
 //!
-//! Emits two clean, binary FFI headers:
+//! Emits three clean, binary FFI headers:
 //! 1. `<Stem>HybridAbi.generated.h`: pure C11 header including `nv_abi.generated.h`, declaring
-//!    `NV_HYBRID_<NAME>_INTERFACE_ID`, `NV_HYBRID_<NAME>_SCHEMA_HASH`, `#[repr(C)]` POD
-//!    structs/enums, `NvHybridOwnedBytes`, POD `NvHybridOpt*`, and `NvHybrid<Name>VTable`.
+//!    `NV_MOD_<NAME>_SERVICE_ID`, `NV_MOD_<NAME>_SCHEMA_HASH`, `#[repr(C)]` POD structs/enums,
+//!    POD `NvHybridOpt*`, and Direct-FFI C exports / `NvMod<Name>HostOps` tables.
 //! 2. `<Stem>HybridSpec.generated.hpp`: C++20 `namespace nv::hybrid` with `enum class`, native
-//!    structs with `NvBinValue` `encode_bin` / `decode_bin` over the static `nv::host_cxx`
-//!    runtime (`packages/core/host-cxx`), Nitro-style abstract `class Hybrid<Name>Spec`, and RAII
-//!    `class <Name>Client` resolving `nv_get_interface` + checking `schema_hash` on construction.
+//!    structs with `encode_wire`/`decode_wire` and `NvBinValue` codecs over the static
+//!    `nv::host_cxx` runtime (`packages/core/host-cxx`), and unified `class <Name>Client`.
+//! 3. `<Stem>HybridWire.generated.h`: pure C11 positional wire codec & direct host helpers.
 
 mod bin_emitter;
 mod client_emitter;
@@ -16,8 +16,6 @@ mod direct;
 mod type_helpers;
 mod types_emitter;
 
-// The JNI glue includes the C++ client, so it reuses its codec emitters.
-pub(crate) use bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write};
 pub(crate) use direct::emitter::push_c11_direct_params;
 pub(crate) use direct::cpp::emitter::{c11_pod_type, cpp_to_c11_scalar};
 pub(crate) use direct::codec::{emit_cpp_wire_read, emit_cpp_wire_write};
@@ -29,21 +27,18 @@ use crate::targets::direct_model::{enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 use codec_emitter::emit_cpp20_spec;
 use direct::emitter::emit_c11_direct_module;
-use type_helpers::{
-    c_abi_struct_fields, c_fn_type, c_param_type, c_return_type, require_c_value_type,
-};
+use type_helpers::{c_abi_struct_fields, c_fn_type, require_c_value_type};
 
 use crate::error::CodegenError;
 use crate::naming::{
-    c_field_ident, cpp_ident, escape_c_like_string, format_float_literal, to_camel_case,
-    to_pascal_case, to_snake_case,
+    c_field_ident, cpp_ident, escape_c_like_string, format_float_literal, to_pascal_case,
+    to_snake_case,
 };
 use crate::schema::api::GeneratedApi;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridBinding, HybridDefaultValue, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
-    PodOptionScope,
+    HybridDefaultValue, HybridFileSpec, HybridModuleSpec, HybridStructSpec, HybridTarget,
+    HybridType, HybridViewSpec, PodOptionScope,
 };
 
 /// Emits `<Stem>HybridAbi.generated.h` (pure C11 ABI), `<Stem>HybridSpec.generated.hpp` (C++20),
@@ -118,37 +113,6 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
     writeln!(out, "extern \"C\" {{");
     writeln!(out, "#endif");
     writeln!(out);
-
-    let has_legacy = spec
-        .modules
-        .iter()
-        .any(|m| m.binding != HybridBinding::Direct)
-        || !spec.views.is_empty()
-        || !spec.c_functions.is_empty();
-    if has_legacy {
-        writeln!(out, "#ifndef NV_HYBRID_ABI_COMMON_DEFINED");
-        writeln!(out, "#define NV_HYBRID_ABI_COMMON_DEFINED 1");
-        writeln!(
-            out,
-            "#define NV_HYBRID_ABI_VERSION {NV_HYBRID_ABI_VERSION}u"
-        );
-        writeln!(out);
-        writeln!(out, "typedef enum NvHybridStatus {{");
-        writeln!(out, "  NV_HYBRID_OK = 0,");
-        writeln!(out, "  NV_HYBRID_ERR = 1,");
-        writeln!(out, "  NV_HYBRID_ERR_INVALID_ARG = 2,");
-        writeln!(out, "  NV_HYBRID_ERR_SCHEMA_MISMATCH = 3,");
-        writeln!(out, "  NV_HYBRID_ERR_NULL_HANDLE = 4,");
-        writeln!(out, "}} NvHybridStatus;");
-        writeln!(out);
-        writeln!(out, "typedef struct NvHybridOwnedBytes {{");
-        writeln!(out, "  uint8_t* ptr;");
-        writeln!(out, "  size_t len;");
-        writeln!(out, "  size_t cap;");
-        writeln!(out, "}} NvHybridOwnedBytes;");
-        writeln!(out, "#endif /* NV_HYBRID_ABI_COMMON_DEFINED */");
-        writeln!(out);
-    }
 
     writeln!(
         out,
@@ -287,97 +251,13 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
         writeln!(out);
     }
 
-    // Modules: Direct-First (`binding = "direct"`) or opt-in vtables (`binding = "vtable"`)
+    // Direct-First C ABI module declarations
     for m in &spec.modules {
-        if m.binding == HybridBinding::Direct {
-            emit_c11_direct_module(&mut out, m, spec);
-        } else {
-            emit_c11_vtable(
-                &mut out,
-                &m.name,
-                m.interface_id(),
-                m.schema_hash(spec),
-                &m.methods,
-                false,
-                spec,
-            );
-        }
-    }
-
-    // View vtables
-    for v in &spec.views {
-        emit_c11_vtable(
-            &mut out,
-            &v.name,
-            v.interface_id(),
-            v.schema_hash(spec),
-            &v.methods,
-            true,
-            spec,
-        );
+        emit_c11_direct_module(&mut out, m, spec);
     }
 
     writeln!(out, "#ifdef __cplusplus");
     writeln!(out, "}}");
     writeln!(out, "#endif");
     Ok(out.into_string())
-}
-
-fn emit_c11_vtable(
-    out: &mut CodeWriter,
-    name: &str,
-    interface_id: crate::schema::hybrid::InterfaceId,
-    schema_hash: u64,
-    methods: &[HybridMethodSpec],
-    is_view: bool,
-    spec: &HybridFileSpec,
-) {
-    let pascal = to_pascal_case(name);
-    let upper = to_snake_case(name).to_ascii_uppercase();
-
-    writeln!(
-        out,
-        "#define NV_HYBRID_{upper}_INTERFACE_ID UINT32_C(0x{interface_id:08X})"
-    );
-    writeln!(
-        out,
-        "#define NV_HYBRID_{upper}_SCHEMA_HASH UINT64_C(0x{schema_hash:016X})"
-    );
-    writeln!(out);
-    writeln!(out, "typedef struct NvHybrid{pascal}VTable {{");
-    writeln!(out, "  uint32_t abi_version;");
-    writeln!(out, "  uint32_t interface_id;");
-    writeln!(out, "  uint64_t schema_hash;");
-    writeln!(out, "  NvAppHandle (*create)(void);");
-    writeln!(out, "  void (*destroy)(NvAppHandle handle);");
-    writeln!(out, "  NvHybridOwnedBytes (*alloc_bytes)(size_t len);");
-    writeln!(out, "  void (*free_bytes)(NvHybridOwnedBytes buf);");
-    if is_view {
-        writeln!(
-            out,
-            "  int32_t (*set_props_direct)(NvAppHandle handle, const NvMapEntry* entries, uint32_t count);"
-        );
-    }
-    for m in methods {
-        let mname = c_field_ident(&m.name);
-        let ret_ty = match &m.return_type {
-            HybridType::Result { .. } => "int32_t".to_string(),
-            HybridType::Void => "void".to_string(),
-            other => c_return_type(other, spec),
-        };
-        write!(out, "  {ret_ty} (*{mname})(NvAppHandle _nv_handle");
-        for p in &m.params {
-            let pname = c_field_ident(&p.name);
-            write!(out, ", {} {pname}", c_param_type(&p.ty, spec));
-        }
-        if let HybridType::Result { ok, .. } = &m.return_type {
-            if !matches!(ok.as_ref(), HybridType::Void) {
-                write!(out, ", {}* _nv_out_ok", c_return_type(ok, spec));
-            }
-            write!(out, ", NvHybridOwnedBytes* _nv_out_err");
-        }
-        writeln!(out, ");");
-    }
-    writeln!(out, "}} NvHybrid{pascal}VTable;");
-    writeln!(out);
 }

@@ -213,20 +213,8 @@ impl HybridFileSpec {
                     m.name
                 )));
             }
-            if m.binding == HybridBinding::Direct && m.c_name.is_some() {
-                return Err(SpecError::validation(format!(
-                    "module '{}': `c_name` is only supported when `binding = \"vtable\"`",
-                    m.name
-                )));
-            }
-            if m.binding == HybridBinding::Vtable && m.implementation == HybridImpl::Host {
-                return Err(SpecError::validation(format!(
-                    "module '{}': `impl = \"host\"` requires `binding = \"direct\"`",
-                    m.name
-                )));
-            }
             if m.stateless {
-                if m.binding != HybridBinding::Direct || m.implementation != HybridImpl::Rust {
+                if m.implementation != HybridImpl::Rust {
                     return Err(SpecError::validation(format!(
                         "module '{}': `stateless = true` is only supported for `binding = \"direct\"` + `impl = \"rust\"`",
                         m.name
@@ -239,43 +227,19 @@ impl HybridFileSpec {
                     )));
                 }
             }
-            if m.binding == HybridBinding::Vtable && !m.events.is_empty() {
-                return Err(SpecError::validation(format!(
-                    "module '{}': `#[event]` on modules requires `binding = \"direct\"`",
-                    m.name
-                )));
-            }
             let mut module_member_names = BTreeSet::new();
             for method in &m.methods {
                 validate_vtable_method_ident(&format!("module '{}'", m.name), &method.name, false)?;
                 module_member_names.insert(ident_key(&method.name));
-                if m.binding == HybridBinding::Vtable && method.is_async {
+                if m.implementation == HybridImpl::Rust && method.optional {
                     return Err(SpecError::validation(format!(
-                        "module '{}' method '{}': `async fn` requires `binding = \"direct\"`",
-                        m.name, method.name
-                    )));
-                }
-                if m.binding == HybridBinding::Direct
-                    && m.implementation == HybridImpl::Rust
-                    && method.optional
-                {
-                    return Err(SpecError::validation(format!(
-                        "module '{}' method '{}': `#[optional]` is only supported on `impl = \"host\"` or `binding = \"vtable\"`",
+                        "module '{}' method '{}': `#[optional]` is only supported on `impl = \"host\"`",
                         m.name, method.name
                     )));
                 }
                 if m.implementation == HybridImpl::Host && !method.return_type.is_result() {
                     return Err(SpecError::validation(format!(
                         "module '{}' (`impl = \"host\"`) method '{}': host methods must return `Result<T, E>` (bare infallible returns cannot surface missing hosts, panics, or codec errors)",
-                        m.name, method.name
-                    )));
-                }
-                if m.binding == HybridBinding::Vtable
-                    && let HybridType::Result { err, .. } = &method.return_type
-                    && !matches!(err.as_ref(), HybridType::String)
-                {
-                    return Err(SpecError::validation(format!(
-                        "module '{}' (`binding = \"vtable\"`) method '{}': vtable Result error type must be String",
                         m.name, method.name
                     )));
                 }
@@ -422,21 +386,6 @@ impl HybridFileSpec {
                     return Err(SpecError::validation(format!(
                         "duplicate member '{}' in view '{}'",
                         m.name, v.name
-                    )));
-                }
-                if v.binding == HybridBinding::Vtable && m.is_async {
-                    return Err(SpecError::validation(format!(
-                        "view '{}' method '{}': `async fn` requires `binding = \"direct\"`",
-                        v.name, m.name
-                    )));
-                }
-                if v.binding == HybridBinding::Vtable
-                    && let HybridType::Result { err, .. } = &m.return_type
-                    && !matches!(err.as_ref(), HybridType::String)
-                {
-                    return Err(SpecError::validation(format!(
-                        "view '{}' (`binding = \"vtable\"`) method '{}': vtable Result error type must be String",
-                        v.name, m.name
                     )));
                 }
             }
