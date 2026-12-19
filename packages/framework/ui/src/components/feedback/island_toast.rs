@@ -2,7 +2,7 @@
 //! [`nativeview_primitives::toast`] and [`nativeview_primitives::toast::island`] (zero duplicate
 //! toast silos).
 //!
-//! - **Dynamic Island**: anchors directly to the exact hardware pill rect, engulfs it seamlessly,
+//! - **Dynamic Island**: anchors directly to the exact hardware pill rect, matches its bounds and corner radius,
 //!   springs open into a compact pill or expanded toast card with content clear of the camera
 //!   sensors, and springs back into the pill on dismiss or timeout.
 //! - **Top Notch (iPhone / MacBook Pro)**: emerges from the notch and drops cleanly below the
@@ -260,7 +260,7 @@ pub fn IslandToastViewport(
                     ColorRgba::rgba(255, 255, 255, 86),
                 )
             } else if is_obsidian {
-                (ColorRgba::rgba(10, 10, 14, 248), ColorRgba::rgba(255, 255, 255, 34))
+                (ColorRgba::rgba(8, 8, 12, 255), ColorRgba::rgba(255, 255, 255, 34))
             } else {
                 (theme.surface.overlay, theme.border.default)
             };

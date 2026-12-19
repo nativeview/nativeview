@@ -36,7 +36,7 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         bridge.applyInsetsApi30(root, shown, 250)
-        assertEquals(2, pushes.size)
+        assertEquals(3, pushes.size)
 
         val safePush = pushes[0]
         assertEquals(NvAbi.SERVICE_WINDOW, safePush.first)
@@ -48,7 +48,14 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         assertEquals(34f, safeBb.getFloat(8), 0.01f)
         assertEquals(0f, safeBb.getFloat(12), 0.01f)
 
-        val kbPush = pushes[1]
+        val cutoutPush = pushes[1]
+        assertEquals(NvAbi.SERVICE_WINDOW, cutoutPush.first)
+        assertEquals(NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT, cutoutPush.second)
+        assertEquals(NvAbi.DISPLAY_CUTOUT_HEADER_BYTES, cutoutPush.third.size)
+        assertEquals(NvAbi.DISPLAY_CUTOUT_KIND_NONE, cutoutPush.third[16].toInt() and 0xFF)
+        assertEquals(0, cutoutPush.third[17].toInt() and 0xFF)
+
+        val kbPush = pushes[2]
         assertEquals(NvAbi.SERVICE_WINDOW, kbPush.first)
         assertEquals(NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, kbPush.second)
         assertEquals(NvAbi.WINDOW_KEYBOARD_INSETS_BYTES, kbPush.third.size)
@@ -59,9 +66,9 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
 
         // Identical insets deduplicate cleanly (0 extra pushes).
         bridge.applyInsetsApi30(root, shown, 250)
-        assertEquals("deduplicated steady-state insets", 2, pushes.size)
+        assertEquals("deduplicated steady-state insets", 3, pushes.size)
 
-        // Keyboard hide pushes height=0, flags=0 (safe area unchanged -> deduped).
+        // Keyboard hide pushes height=0, flags=0 (safe area & cutout unchanged -> deduped).
         val hidden = WindowInsets.Builder()
             .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, 96, 0, 0))
             .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
@@ -69,8 +76,8 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setVisible(WindowInsets.Type.ime(), false)
             .build()
         bridge.applyInsetsApi30(root, hidden, 0)
-        assertEquals(3, pushes.size)
-        val hideBb = ByteBuffer.wrap(pushes[2].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(4, pushes.size)
+        val hideBb = ByteBuffer.wrap(pushes[3].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0f, hideBb.getFloat(0), 0.01f)
         assertEquals(0, hideBb.getShort(6).toInt() and 0xFFFF)
 
@@ -78,20 +85,20 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         // must NOT jump to final IME height on frame 0; only `onProgress` and `onEnd` advance IME.
         bridge.onImeAnimationPrepared()
         bridge.applyInsetsApi30(root, shown, 250)
-        assertEquals("imeAnimating suppresses frame-0 IME jump in onApplyWindowInsets", 3, pushes.size)
+        assertEquals("imeAnimating suppresses frame-0 IME jump in onApplyWindowInsets", 4, pushes.size)
 
         val midAnim = WindowInsets.Builder()
             .setInsets(WindowInsets.Type.ime(), AndroidInsets.of(0, 0, 0, 320))
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         bridge.onImeAnimationProgress(root, midAnim)
-        assertEquals(4, pushes.size)
-        val midBb = ByteBuffer.wrap(pushes[3].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(5, pushes.size)
+        val midBb = ByteBuffer.wrap(pushes[4].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(160f, midBb.getFloat(0), 0.01f)
 
         bridge.onImeAnimationEnded(shown)
-        assertEquals(5, pushes.size)
-        val endBb = ByteBuffer.wrap(pushes[4].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(6, pushes.size)
+        val endBb = ByteBuffer.wrap(pushes[5].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(320f, endBb.getFloat(0), 0.01f)
 
         // Empty-frame keyboard show (`isVisible(IME) == true`, `Insets.NONE`) must transition open
@@ -103,12 +110,12 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         bridge.applyInsetsApi30(root, emptyShow, 200)
-        assertEquals(6, pushes.size)
-        val emptyShowBb = ByteBuffer.wrap(pushes[5].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(7, pushes.size)
+        val emptyShowBb = ByteBuffer.wrap(pushes[6].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0f, emptyShowBb.getFloat(0), 0.01f)
         assertEquals(0, emptyShowBb.getShort(6).toInt() and NvAbi.KEYBOARD_INSET_FLAG_VISIBLE)
 
-        // Legacy API 28+ DisplayCutout merge preserves notch safe-area insets.
+        // Legacy API 28+ DisplayCutout merge preserves notch safe-area insets and publishes cutout.
         val legacyPushes = ArrayList<Triple<Int, Int, ByteArray>>()
         val legacyBridge = NvWindowInsetsBridge(root, 2f, false) { svc, ev, bytes ->
             legacyPushes.add(Triple(svc, ev, bytes.copyOf()))
@@ -120,9 +127,12 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setDisplayCutout(cutout)
             .build()
         legacyBridge.applySafeAreaLegacy(legacyInsets)
-        assertEquals(1, legacyPushes.size)
+        assertEquals(2, legacyPushes.size)
         val legacyBb = ByteBuffer.wrap(legacyPushes[0].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals("DisplayCutout top (120px / 2 = 60dp) merges over 48px system bar", 60f, legacyBb.getFloat(0), 0.01f)
         assertEquals(30f, legacyBb.getFloat(8), 0.01f)
+        assertEquals(NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT, legacyPushes[1].second)
+        val legacyCutoutBb = ByteBuffer.wrap(legacyPushes[1].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(60f, legacyCutoutBb.getFloat(0), 0.01f)
     }
 }
