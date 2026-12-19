@@ -94,6 +94,11 @@ void deliver_event_on_js_thread(napi_env env, SessionState* s, uint32_t service_
   (void)napi_close_handle_scope(env, scope);
 }
 
+struct TsfnHolder {
+  std::shared_ptr<SessionState> session;
+  napi_threadsafe_function SessionState::* slot;
+};
+
 }  // namespace
 
 uintptr_t PendingCallbackTable::insert(napi_ref ref) {
@@ -168,7 +173,7 @@ bool SessionState::init_tsfns(napi_env env) {
     return false;
   }
 
-  auto* complete_holder = new std::shared_ptr<SessionState>(shared_from_this());
+  auto* complete_holder = new TsfnHolder{shared_from_this(), &SessionState::completion_tsfn};
   if (napi_create_threadsafe_function(env, nullptr, nullptr, res_complete, 0u, 1u, complete_holder,
                                       &SessionState::finalize_tsfn_holder, this,
                                       &SessionState::call_js_complete,
@@ -178,16 +183,22 @@ bool SessionState::init_tsfns(napi_env env) {
   }
   (void)napi_unref_threadsafe_function(env, completion_tsfn);
 
-  auto* event_holder = new std::shared_ptr<SessionState>(shared_from_this());
+  auto* event_holder = new TsfnHolder{shared_from_this(), &SessionState::event_tsfn};
   if (napi_create_threadsafe_function(env, nullptr, nullptr, res_event, 0u, 1u, event_holder,
                                       &SessionState::finalize_tsfn_holder, this,
                                       &SessionState::call_js_event, &event_tsfn) != napi_ok) {
     delete event_holder;
-    (void)napi_release_threadsafe_function(completion_tsfn, napi_tsfn_abort);
-    completion_tsfn = nullptr;
+    napi_threadsafe_function to_release = std::exchange(completion_tsfn, nullptr);
+    if (to_release != nullptr) {
+      (void)napi_release_threadsafe_function(to_release, napi_tsfn_abort);
+    }
     return false;
   }
   (void)napi_unref_threadsafe_function(env, event_tsfn);
+
+  if (napi_add_env_cleanup_hook(env, &SessionState::on_env_cleanup, this) == napi_ok) {
+    cleanup_hook_registered = true;
+  }
 
   event_trampoline_ctx.inner_cb = reinterpret_cast<void*>(&SessionState::on_event_native);
   event_trampoline_ctx.inner_ctx = this;
@@ -209,7 +220,20 @@ void SessionState::release_async_loop(napi_env env) noexcept {
 }
 
 void SessionState::finalize_tsfn_holder(napi_env, void* finalize_data, void*) noexcept {
-  delete static_cast<std::shared_ptr<SessionState>*>(finalize_data);
+  auto* holder = static_cast<TsfnHolder*>(finalize_data);
+  if (holder == nullptr) return;
+  if (holder->session) {
+    std::lock_guard<std::mutex> lock(holder->session->tsfn_mu);
+    holder->session.get()->*(holder->slot) = nullptr;
+  }
+  delete holder;
+}
+
+void SessionState::on_env_cleanup(void* arg) noexcept {
+  auto* s = static_cast<SessionState*>(arg);
+  if (s == nullptr) return;
+  s->cleanup_hook_registered = false;
+  s->dispose(s->js_env);
 }
 
 void SessionState::on_complete_native(void* raw_ctx, NvHostRequestId req_id, int32_t status,
@@ -353,6 +377,11 @@ void SessionState::complete_on_worker(uint64_t request_id, int32_t status,
 
 void SessionState::dispose(napi_env env) noexcept {
   if (closed.exchange(true, std::memory_order_acq_rel)) return;
+
+  if (cleanup_hook_registered && env != nullptr) {
+    cleanup_hook_registered = false;
+    (void)napi_remove_env_cleanup_hook(env, &SessionState::on_env_cleanup, this);
+  }
 
   if (handle != nullptr && rt.api != nullptr) {
     if (event_cb_installed) {

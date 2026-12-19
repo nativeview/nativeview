@@ -64,6 +64,7 @@ struct SessionState : public std::enable_shared_from_this<SessionState> {
   napi_ref event_cb_ref = nullptr;
   bool event_cb_installed = false;
   bool test_backend_installed = false;
+  bool cleanup_hook_registered = false;
 
   std::mutex tsfn_mu;
   napi_threadsafe_function completion_tsfn = nullptr;
@@ -122,6 +123,7 @@ struct SessionState : public std::enable_shared_from_this<SessionState> {
   static void call_js_complete(napi_env env, napi_value js_cb, void* context, void* data) noexcept;
   static void call_js_event(napi_env env, napi_value js_cb, void* context, void* data) noexcept;
   static void finalize_tsfn_holder(napi_env env, void* finalize_data, void* finalize_hint) noexcept;
+  static void on_env_cleanup(void* arg) noexcept;
 
   int32_t set_test_backend(bool enabled) noexcept;
   void complete_on_worker(uint64_t request_id, int32_t status, std::vector<uint8_t> payload,
